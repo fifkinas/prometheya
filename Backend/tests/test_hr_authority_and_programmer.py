@@ -287,19 +287,20 @@ class TestTheDoorTheRaiseNeeded:
 
 
 class TestThePostStillGrantsWhatItAlwaysDid:
-    async def test_programmer_is_not_a_post_default(self, db):
-        """The one item of the plan that could not be built as written.
+    async def test_programmer_post_base_grants_no_more_than_worker(self, db):
+        """The one item of that plan that could not be built as written.
 
-        «Посада programmer: default_role_code='programmer'» would have made the
-        post impossible to register anybody onto:
-        `assert_usable_as_post_default` refuses a long-session bundle as a post
-        default, and refuses it again at every registration. The reason is this
-        bundle exactly — a password bundle needs a linked Telegram account, a
-        new hire has none, and the account would be created unable to log in.
+        «Посада programmer: default_role_code='programmer'» would have let a
+        job title in a hiring form hand out delete_action_logs. Before D1 the
+        post therefore defaulted to «Працівник»; since D1 it owns a hidden
+        bundle like every post, and the promise moves with it: that bundle is
+        a clone of «Працівник», not of the post's namesake. The «Програміст»
+        BUNDLE is still granted from the dossier by a person, never by the
+        dictionary.
         """
         from sqlalchemy import select
 
-        from database.models import Specialization
+        from database.models import RolePermission, Specialization
 
         row = (
             await db.execute(select(Specialization).where(Specialization.code == "programmer"))
@@ -310,4 +311,19 @@ class TestThePostStillGrantsWhatItAlwaysDid:
         # database this assertion has nothing to say about.
         if row is None:
             pytest.skip("посада «programmer» ще не засіяна в цій базі")
-        assert row.default_role_code == "worker"
+        assert row.default_role_code == f"post_{row.id}"
+
+        async def granted(code: str) -> set[str]:
+            return set(
+                (
+                    await db.execute(
+                        select(RolePermission.permission_code).where(
+                            RolePermission.role_code == code
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
+        assert await granted(row.default_role_code) == await granted("worker")

@@ -20,11 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.permissions import PERMISSION_LABELS, Permission
 from core.ratelimit import RateLimit
 from core.role_registry import (
-    DEFAULT_ROLE_CODE,
     FULL_AUTHORITY_RANK,
     password_2fa_roles,
-    permissions_for_role,
-    role_label,
     role_rank,
 )
 from core.schemas import ROLE_TRANSLATIONS, EmploymentKind
@@ -42,6 +39,7 @@ from database.config import get_db
 from database.models import Worker
 from services import (
     admin_incomplete,
+    admin_rights,
     admin_service,
     kiosk_service,
     photo_service,
@@ -149,9 +147,9 @@ class WorkerCreate(BaseModel):
 
 class SpecializationCreate(BaseModel):
     name: str = Field(min_length=2, max_length=60)
-    # «Набір прав» for whoever is registered onto the post later. Omitted
-    # means «Працівник» — what every post granted before posts had rights.
-    default_role_code: str | None = Field(default=None, max_length=40)
+    # No «набір прав» field any more: since D1 every post owns its bundle,
+    # seeded as a clone of «Працівник» and raised afterwards from
+    # «Права посади» by whoever holds MANAGE_SYSTEM.
 
 
 class SpecializationUpdate(BaseModel):
@@ -159,11 +157,22 @@ class SpecializationUpdate(BaseModel):
     # a retire-only payload must not reset the pay tier, and vice versa.
     is_retired: bool | None = None
     is_high_rate: bool | None = None
-    default_role_code: str | None = Field(default=None, max_length=40)
 
 
-class EliteUpdate(BaseModel):
-    is_elite: bool
+class PostRightsUpdate(BaseModel):
+    # The same shape RoleEdit sends, minus identity: the bundle's name is the
+    # post's name and its code is machinery, so neither is editable here.
+    rank: int | None = Field(default=None, ge=0, le=6)
+    permissions: list[str] | None = None
+    is_management: bool | None = None
+    long_session: bool | None = None
+
+
+class WorkerPermissionUpdate(BaseModel):
+    # One checkbox, not the whole list: two open dossiers must not silently
+    # undo each other, and the journal names the single right that changed.
+    permission: str = Field(min_length=2, max_length=40)
+    enabled: bool
 
 
 class RoleUpdate(BaseModel):
@@ -186,12 +195,9 @@ async def list_specializations(
 ):
     """Posts that may be assigned from the dashboard, already translated.
 
-    Each carries the «набір прав» it hands out. The registration form has no
-    business asking /specializations/manage for it — that route is the posts
-    dictionary and wants MANAGE_POSTS, which the foreman registering people
-    does not hold. The label is what the form says out loud under the
-    dropdown, because until now a post granted rights and no screen mentioned
-    it.
+    No «набір прав» label any more: since D1 the post's bundle IS the post —
+    its name is the post's name — so the old line under the dropdown would
+    only say every post's name twice.
     """
     rows = await admin_service.get_specializations(db)
     return {
@@ -200,11 +206,6 @@ async def list_specializations(
             {
                 "value": row.code,
                 "label": _spec_label(row.code),
-                # `or DEFAULT_ROLE_CODE` because an empty default_role_code
-                # means «Працівник» — that is what default_role_for_specialization
-                # actually hands out — and role_label(None) would say nothing at
-                # all, which reads as «ця посада не дає нічого».
-                "default_role_label": role_label(row.default_role_code or DEFAULT_ROLE_CODE),
             }
             for row in rows
         ],
@@ -237,8 +238,6 @@ async def list_specializations_for_management(
                 "is_high_rate": row.is_high_rate,
                 "display_order": row.display_order,
                 "holders": holders.get(row.code, 0),
-                "default_role_code": row.default_role_code,
-                "default_role_label": role_label(row.default_role_code),
             }
             for row in rows
         ],
@@ -524,9 +523,7 @@ async def create_specialization(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_POSTS)),
 ):
-    spec = await admin_service.create_specialization(
-        db, data.name, current_user, data.default_role_code, background_tasks
-    )
+    spec = await admin_service.create_specialization(db, data.name, current_user, background_tasks)
     return {
         "status": "success",
         "data": {"id": spec.id, "value": spec.code, "label": _spec_label(spec.code)},
@@ -541,9 +538,58 @@ async def update_specialization(
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_POSTS)),
 ):
     await admin_service.update_specialization_flags(
-        db, spec_id, data.is_retired, data.is_high_rate, current_user, data.default_role_code
+        db, spec_id, data.is_retired, data.is_high_rate, current_user
     )
     return {"status": "success"}
+
+
+@router.get("/specializations/{spec_id}/permissions")
+async def get_specialization_permissions(
+    spec_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """«Права посади»: the post's own bundle, read fresh from the tables.
+
+    MANAGE_SYSTEM and not MANAGE_POSTS, deliberately: naming a post is HR's
+    work, deciding what it may do is not — the same split that keeps the
+    roles CRUD above the dictionary.
+    """
+    return {
+        "status": "success",
+        "data": await admin_rights.post_rights_payload(db, spec_id, current_user),
+    }
+
+
+@router.put("/specializations/{spec_id}/permissions")
+async def update_specialization_permissions(
+    spec_id: int,
+    data: PostRightsUpdate,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Edit what the post grants — role_service.update_role under a post's
+    address, so the ladder guards, the protected floor, the holders' session
+    bump and the journal are all the same rules as «Системні ролі».
+
+    The cookie dance below is the same repair update_system_role makes: the
+    actor may be wearing the very bundle they narrowed, and `session_refreshed`
+    says the bump reached them too.
+    """
+    result = await admin_rights.update_post_rights(
+        db, spec_id, data, current_user, keep_session=session_id_of(request)
+    )
+    if result.get("session_refreshed"):
+        minutes = session_expire_minutes(current_user.system_role)
+        token = create_session_token(
+            current_user,
+            expires_delta=timedelta(minutes=minutes),
+            session_id=session_id_of(request),
+        )
+        response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
+    return {"status": "success", "data": result}
 
 
 @router.post("/workers", status_code=201)
@@ -589,10 +635,10 @@ async def get_leaderboard(
     full_authority = role_rank(current_user.system_role) >= FULL_AUTHORITY_RANK
     # «Офіційно/неофіційно» and «Працює з» ride on EXPORT_SALARY, which is the
     # right that already separates the office from the shop floor — see the
-    # docstring of get_leaderboard_data. Read off the person's live rights
-    # rather than their rank, so the owner can hand the two columns to somebody
-    # else from «Системні ролі» without a deploy.
-    office = Permission.EXPORT_SALARY in permissions_for_role(current_user.system_role)
+    # docstring of get_leaderboard_data. Read off the person's EFFECTIVE
+    # rights (bundle plus the per-person overlay), so a right handed out in
+    # the dossier opens the same columns a bundle row would.
+    office = Permission.EXPORT_SALARY in permissions_for(current_user)
     data = await admin_service.get_leaderboard_data(
         db, full_authority=full_authority, office=office
     )
@@ -606,11 +652,12 @@ async def update_worker_specialization(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
 ):
-    suggestion = await admin_service.update_worker_profile(db, worker_id, data, current_user)
-    # `role_suggestion` is a question, not a change: the post's default bundle,
-    # when the person does not already hold it and this caller could grant it.
-    # The panel asks it and applies nothing by itself (audit 26.08.2026, M-3).
-    return {"status": "success", "data": {"role_suggestion": suggestion}}
+    rights_reset = await admin_service.update_worker_profile(db, worker_id, data, current_user)
+    # `rights_reset` is a report, not a question: a post change resets the
+    # person's rights to the new post's base (owner decision, 29.08.2026),
+    # and the panel warned about it BEFORE sending. None when the post did
+    # not change or the move landed on the bundle already worn.
+    return {"status": "success", "data": {"rights_reset": rights_reset}}
 
 
 @router.get("/worker/{worker_id}/contacts")
@@ -629,15 +676,39 @@ async def get_worker_contacts(
     return {"status": "success", "data": data}
 
 
-@router.put("/worker/{worker_id}/elite")
-async def update_worker_elite(
+@router.get("/worker/{worker_id}/permissions")
+async def get_worker_permissions(
     worker_id: int,
-    data: EliteUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.ASSIGN_ROLES)),
 ):
-    await admin_service.set_worker_elite(db, worker_id, data.is_elite, current_user)
-    return {"status": "success"}
+    """The dossier's «Права» tab: the post's base, the person's deviations,
+    the effective set, and what THIS viewer may touch — sent as data
+    (`editable`, `locked`, `viewer_permissions`) so the panel greys a checkbox
+    out instead of letting the save come back 403."""
+    return {
+        "status": "success",
+        "data": await admin_rights.worker_rights_payload(db, worker_id, current_user),
+    }
+
+
+@router.put("/worker/{worker_id}/permissions")
+async def set_worker_permission(
+    worker_id: int,
+    data: WorkerPermissionUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.ASSIGN_ROLES)),
+):
+    """One checkbox of one person's rights («окремо від посади»).
+
+    Replaced PUT /worker/{id}/elite in D1: the per-person Control Panel
+    switch became an ordinary ACCESS_CONTROL_PANEL row in the granted array.
+    Taking a right away ends the person's sessions; handing one out does not.
+    """
+    result = await admin_rights.set_worker_permission(
+        db, worker_id, data.permission, data.enabled, current_user
+    )
+    return {"status": "success", "data": result}
 
 
 @router.put("/worker/{worker_id}/role")
@@ -934,7 +1005,7 @@ async def list_incomplete_workers(
     this is told about photographs and telephone numbers and is not told, by
     omission, how his colleagues are employed.
     """
-    office = Permission.EXPORT_SALARY in permissions_for_role(current_user.system_role)
+    office = Permission.EXPORT_SALARY in permissions_for(current_user)
     data = await admin_incomplete.list_incomplete_workers(db, current_user, office=office)
     return {"status": "success", "data": data}
 

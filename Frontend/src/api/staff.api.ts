@@ -14,15 +14,8 @@ import { validate, validateList } from '@/api/validate';
 export const SpecializationSchema = z.object({
     value: z.string(),
     label: z.string(),
-    /**
-     * The «набір прав» anybody registered onto this post receives.
-     *
-     * Optional so an older backend does not blank the dropdown, and the form
-     * simply says nothing when it is missing. It is here rather than read from
-     * /specializations/manage because that route asks for MANAGE_POSTS, which
-     * the shift supervisor doing the registering does not hold.
-     */
-    default_role_label: z.string().optional(),
+    // No bundle label any more: since D1 the post's bundle IS the post, so a
+    // line naming it would only repeat the post's own name.
 });
 export type Specialization = z.infer<typeof SpecializationSchema>;
 
@@ -44,11 +37,8 @@ export const ManagedSpecializationSchema = z.object({
     display_order: z.number().optional(),
     // How many people currently hold the post — for the info modal.
     holders: z.number().optional(),
-    // The «набір прав» anyone registered onto this post is given (batch 10).
-    // Not what the people already holding it have — changing a post's bundle
-    // never re-rights the people on it, that is a decision of its own.
-    default_role_code: z.string().optional(),
-    default_role_label: z.string().optional(),
+    // No default_role_code since D1: the post owns its bundle outright, and
+    // «Права посади» edits it through its own endpoint below.
 });
 export type ManagedSpecialization = z.infer<typeof ManagedSpecializationSchema>;
 
@@ -124,6 +114,35 @@ export interface SystemRoleCreatePayload {
 /** A partial edit: an omitted field is left exactly as it was. */
 export interface SystemRoleUpdatePayload {
     label?: string;
+    rank?: number;
+    permissions?: string[];
+    is_management?: boolean;
+    long_session?: boolean;
+}
+
+/**
+ * «Права посади»: one post's own bundle, plus the viewer's limits.
+ *
+ * The same matrix «Системні ролі» edits, addressed by the post: since D1
+ * every post owns a hidden bundle, and this is the one screen that raises it.
+ */
+export const PostRightsSchema = z.object({
+    spec_id: z.number(),
+    spec_code: z.string(),
+    role_code: z.string(),
+    rank: z.number(),
+    is_management: z.boolean(),
+    long_session: z.boolean(),
+    /** How many people wear the bundle right now — narrowing it logs them out. */
+    holders: z.number(),
+    permissions: z.array(z.string()),
+    all_permissions: z.array(PermissionInfoSchema),
+    viewer_permissions: z.array(z.string()),
+});
+export type PostRights = z.infer<typeof PostRightsSchema>;
+
+/** A partial edit of a post's bundle. No label or code — the post IS the name. */
+export interface PostRightsUpdatePayload {
     rank?: number;
     permissions?: string[];
     is_management?: boolean;
@@ -353,15 +372,15 @@ export const staffApi = {
     },
 
     /**
-     * Add a post. `defaultRoleCode` is the «набір прав» whoever is registered
-     * onto it later receives; omitted means «Працівник», which is what every
-     * post granted before posts carried rights at all.
+     * Add a post. It seeds its own bundle as a clone of «Працівник» — the
+     * least privileged thing in the system — and whoever holds MANAGE_SYSTEM
+     * raises it afterwards from «Права посади».
      */
-    createSpecialization: (name: string, defaultRoleCode?: string) =>
-        api.post<{ status: string }>('/api/v1/admin/specializations', {
-            name,
-            default_role_code: defaultRoleCode ?? null,
-        }),
+    createSpecialization: (name: string) =>
+        api.post<{ status: string; data: { id: number; value: string; label: string } }>(
+            '/api/v1/admin/specializations',
+            { name },
+        ),
 
     /** Retire or restore a post. Never touches the workers holding it. */
     setSpecializationRetired: (id: number, isRetired: boolean) =>
@@ -376,13 +395,32 @@ export const staffApi = {
         }),
 
     /**
-     * Point the post at another «набір прав». Affects future registrations
-     * only — the people already on the post keep the rights they have.
+     * «Права посади»: the post's own bundle, read fresh from the tables.
+     * MANAGE_SYSTEM — naming a post is HR's work, deciding what it may do is not.
      */
-    setSpecializationDefaultRole: (id: number, defaultRoleCode: string) =>
-        api.put<{ status: string }>(`/api/v1/admin/specializations/${id}`, {
-            default_role_code: defaultRoleCode,
-        }),
+    getPostRights: async (specId: number): Promise<PostRights> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/admin/specializations/${specId}/permissions`,
+        );
+        return validate(PostRightsSchema, res.data, 'admin/specializations/permissions');
+    },
+
+    /**
+     * Edit what the post grants. The same guards, holder session bump and
+     * journal as «Системні ролі» — this is role_service.update_role under the
+     * post's own address. `session_refreshed` means the actor wears the very
+     * bundle they narrowed and the response carried a replacement cookie.
+     */
+    updatePostRights: (specId: number, payload: PostRightsUpdatePayload) =>
+        api.put<{
+            status: string;
+            data: {
+                code: string;
+                changed: boolean;
+                sessions_ended: number;
+                session_refreshed: boolean;
+            };
+        }>(`/api/v1/admin/specializations/${specId}/permissions`, payload),
 
     /** Persist the drag-order. Must name EVERY dictionary id, retired included. */
     reorderSpecializations: (orderedIds: number[]) =>

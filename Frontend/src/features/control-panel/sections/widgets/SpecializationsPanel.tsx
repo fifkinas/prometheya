@@ -25,19 +25,13 @@ import {
     EmptyState,
     Input,
     Modal,
-    Select,
     Switch,
     useToast,
 } from '@/components/ui';
 import { staffApi, type ManagedSpecialization, type SystemRole } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
+import PostRightsModal from './PostRightsModal';
 import RoleBundleModal from './RoleBundleModal';
-
-/** The bundle a post falls back to — the least privileged thing in the system. */
-const DEFAULT_ROLE_CODE = 'worker';
-
-/** The sentinel option that opens the create-a-bundle dialog from a dropdown. */
-const CREATE_BUNDLE = '__create__';
 
 /**
  * The dictionary of assignable posts (owner decision D-5).
@@ -61,6 +55,7 @@ const CREATE_BUNDLE = '__create__';
 function SortableSpecRow({
     spec,
     onInfo,
+    onRights,
     retirePending,
     ratePending,
     onRetire,
@@ -68,6 +63,8 @@ function SortableSpecRow({
 }: {
     spec: ManagedSpecialization;
     onInfo: (spec: ManagedSpecialization) => void;
+    /** Opens «Права посади» — absent for a viewer without MANAGE_SYSTEM. */
+    onRights?: (spec: ManagedSpecialization) => void;
     retirePending: boolean;
     ratePending: boolean;
     onRetire: (spec: ManagedSpecialization) => void;
@@ -107,13 +104,21 @@ function SortableSpecRow({
                     >
                         {spec.label}
                     </span>
-                    {/* What a NEW hire on this post is given — not what the
-                        people already on it hold. Changing it never re-rights
-                        anyone; that is a decision of its own, in the dossier. */}
-                    <span className="truncate text-xs text-ink-muted">
-                        Права: {spec.default_role_label ?? 'Працівник'}
-                    </span>
                 </span>
+                {/* The post's own bundle: what everybody on this post may do,
+                    and what a move onto it resets a person's rights to. */}
+                {onRights && (
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="shrink-0"
+                        aria-label={`Права посади: ${spec.label}`}
+                        onClick={() => onRights(spec)}
+                    >
+                        <ShieldCheck size={16} aria-hidden="true" />
+                    </Button>
+                )}
                 <Button
                     type="button"
                     variant="ghost"
@@ -162,8 +167,9 @@ export default function SpecializationsPanel({
     const toast = useToast();
     const queryClient = useQueryClient();
     const [newName, setNewName] = useState('');
-    const [newRoleCode, setNewRoleCode] = useState(DEFAULT_ROLE_CODE);
     const [infoSpec, setInfoSpec] = useState<ManagedSpecialization | null>(null);
+    /** «Права посади» for one row — the post whose bundle is being edited. */
+    const [rightsSpec, setRightsSpec] = useState<ManagedSpecialization | null>(null);
     // `null` in the tuple is create-mode; the outer null means the dialog is
     // shut. A bare `SystemRole | null` could not tell those two apart.
     const [bundleEdit, setBundleEdit] = useState<{ bundle: SystemRole | null } | null>(null);
@@ -189,47 +195,17 @@ export default function SpecializationsPanel({
         (a, b) => a.display_order - b.display_order,
     );
 
-    /**
-     * A post hands its bundle to whoever is registered onto it, and such a
-     * person has neither a password nor a linked Telegram — so a `long_session`
-     * bundle would create an account that cannot log in at all. The server
-     * refuses it (422); the dropdown simply does not offer it.
-     */
-    const bundleOptions = [
-        ...rolesInOrder
-            .filter((role) => !role.long_session)
-            .map((role) => ({ value: role.role, label: role.label })),
-        { value: CREATE_BUNDLE, label: '+ Створити новий набір прав…' },
-    ];
-
     // The prefix covers both the dictionary view and the assignable dropdowns.
     const refresh = () =>
         void queryClient.invalidateQueries({ queryKey: staffKeys.specializations() });
 
     const createMut = useMutation({
-        mutationFn: ({ name, roleCode }: { name: string; roleCode: string }) =>
-            staffApi.createSpecialization(name, roleCode),
+        mutationFn: (name: string) => staffApi.createSpecialization(name),
         onSuccess: () => {
+            // The new post starts on a clone of «Працівник»; its rights are
+            // raised afterwards from the row's own «Права посади» button.
             toast.success(`Посаду «${newName.trim()}» додано`);
             setNewName('');
-            refresh();
-        },
-        onError: (err: Error) => toast.error(err.message, 6000),
-    });
-
-    const defaultRoleMut = useMutation({
-        mutationFn: ({ id, roleCode }: { id: number; roleCode: string }) =>
-            staffApi.setSpecializationDefaultRole(id, roleCode),
-        onSuccess: (_res, { roleCode }) => {
-            const label = rolesInOrder.find((r) => r.role === roleCode)?.label ?? roleCode;
-            toast.success(`Нові призначення на посаду отримають набір «${label}»`);
-            // The open modal holds its own copy of the row; keep it in step so
-            // the Select does not snap back to the previous bundle.
-            setInfoSpec((current) =>
-                current
-                    ? { ...current, default_role_code: roleCode, default_role_label: label }
-                    : current,
-            );
             refresh();
         },
         onError: (err: Error) => toast.error(err.message, 6000),
@@ -293,16 +269,7 @@ export default function SpecializationsPanel({
             toast.error('Вкажіть назву посади');
             return;
         }
-        createMut.mutate({ name, roleCode: newRoleCode });
-    };
-
-    /** The «створити новий набір…» item is an action, never a value. */
-    const pickBundle = (value: string, apply: (code: string) => void) => {
-        if (value === CREATE_BUNDLE) {
-            setBundleEdit({ bundle: null });
-            return;
-        }
-        apply(value);
+        createMut.mutate(name);
     };
 
     return (
@@ -317,8 +284,11 @@ export default function SpecializationsPanel({
                 subtitle="Перетягніть посади у потрібному порядку — саме так вони сортуються у табелях, звітах і списках. Виведена з ужитку посада лишається в людей, які її мають."
             />
 
-            {/* Two fields, because a post now decides two things: where it sorts
-                in every report, and what a person registered onto it may do. */}
+            {/* One field: a new post starts on a clone of «Працівник» — the
+                least privileged thing in the system — and its rights are
+                raised afterwards from the row's «Права посади». Creating and
+                empowering are two acts on purpose: MANAGE_POSTS alone must
+                not assemble authority. */}
             <form onSubmit={submit} className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end">
                 <div className="min-w-0 flex-1">
                     <Input
@@ -329,20 +299,6 @@ export default function SpecializationsPanel({
                         onChange={(e) => setNewName(e.target.value)}
                     />
                 </div>
-                {/* Without the matrix there is nothing to choose FROM, so
-                    the post is created on «Працівник» — the least privileged
-                    thing in the system, and what every post granted before
-                    posts carried rights at all. A director can re-point it. */}
-                {canEditBundles && (
-                    <div className="min-w-0 sm:w-64">
-                        <Select
-                            aria-label="Набір прав для нової посади"
-                            value={newRoleCode}
-                            options={bundleOptions}
-                            onChange={(e) => pickBundle(e.target.value, setNewRoleCode)}
-                        />
-                    </div>
-                )}
                 <Button type="submit" className="shrink-0" isLoading={createMut.isPending}>
                     Додати
                 </Button>
@@ -377,6 +333,7 @@ export default function SpecializationsPanel({
                                     key={spec.id}
                                     spec={spec}
                                     onInfo={setInfoSpec}
+                                    {...(canEditBundles && { onRights: setRightsSpec })}
                                     retirePending={retireMut.isPending}
                                     ratePending={rateMut.isPending}
                                     onRetire={(s) =>
@@ -497,38 +454,37 @@ export default function SpecializationsPanel({
                         </div>
                         <div className="border-t border-line pt-3">
                             {canEditBundles ? (
-                                <Select
-                                    label="Набір прав"
-                                    selectSize="sm"
-                                    value={infoSpec.default_role_code ?? DEFAULT_ROLE_CODE}
-                                    disabled={defaultRoleMut.isPending}
-                                    options={bundleOptions}
-                                    onChange={(e) =>
-                                        pickBundle(e.target.value, (roleCode) =>
-                                            defaultRoleMut.mutate({ id: infoSpec.id, roleCode }),
-                                        )
-                                    }
-                                    hint="Права, які отримає той, кого зареєструють на цю посаду. Людей, які вже на ній, це не змінює — їхні права правляться в досьє. Наборів із входом за паролем («HR-Менеджер», «Бригадир», «Керівник») тут немає: новачок ще не має ні пароля, ні привʼязаного Telegram, тож такі права дають персонально в досьє."
-                                />
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                        setRightsSpec(infoSpec);
+                                        setInfoSpec(null);
+                                    }}
+                                >
+                                    <ShieldCheck size={14} aria-hidden="true" />
+                                    Права посади
+                                </Button>
                             ) : (
-                                // Readable, not editable: the label already
-                                // travels with every row of /specializations/manage,
-                                // so saying which rights a post grants costs
-                                // nothing. Changing them is a director's call.
-                                <div className="flex flex-col gap-1">
-                                    <span className="overline">Набір прав</span>
-                                    <span className="font-semibold text-ink">
-                                        {infoSpec.default_role_label ?? 'Працівник'}
-                                    </span>
-                                    <span className="text-xs text-ink-muted">
-                                        Права, які отримає той, кого зареєструють на цю посаду.
-                                        Змінює їх «Керівник».
-                                    </span>
-                                </div>
+                                <p className="text-xs text-ink-muted">
+                                    Посада сама несе базові права кожного, хто її обіймає. Змінює їх
+                                    «Керівник» у «Правах посади».
+                                </p>
                             )}
                         </div>
                     </div>
                 </Modal>
+            )}
+
+            {/* «ПРАВА ПОСАДИ» — the post's own bundle, editable. */}
+            {rightsSpec && rolesPayload && (
+                <PostRightsModal
+                    specId={rightsSpec.id}
+                    specLabel={rightsSpec.label}
+                    payload={rolesPayload}
+                    onClose={() => setRightsSpec(null)}
+                />
             )}
 
             {/* RIGHTS MATRIX — one «набір прав» in full, editable. */}
@@ -537,11 +493,6 @@ export default function SpecializationsPanel({
                     bundle={bundleEdit.bundle}
                     payload={rolesPayload}
                     onClose={() => setBundleEdit(null)}
-                    // Created from a post dropdown: the new bundle becomes the
-                    // answer to the question that opened the dialog.
-                    onSaved={(code) => {
-                        if (!bundleEdit.bundle) setNewRoleCode(code);
-                    }}
                 />
             )}
         </Card>

@@ -33,7 +33,7 @@ import re
 from collections.abc import Iterable
 from typing import Any, Protocol, cast
 
-from sqlalchemy import CursorResult, func, select, update
+from sqlalchemy import CursorResult, and_, any_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
@@ -215,6 +215,10 @@ async def list_roles(db: AsyncSession) -> list[dict]:
     Read from the database, not from the cache: this is the screen the director
     edits, and it must show what was just saved rather than what the registry
     happened to have loaded.
+
+    Post bundles are filtered out: their screen is «Права посади» on the
+    dictionary row they belong to, and listing them here would offer every
+    post twice under two names.
     """
     # Columns rather than the entity, here and everywhere else this module
     # reads a role it does not intend to edit — see `_load_role` for why.
@@ -229,7 +233,7 @@ async def list_roles(db: AsyncSession) -> list[dict]:
                     Role.is_builtin,
                     Role.is_management,
                     Role.long_session,
-                )
+                ).where(Role.is_post_base.isnot(True))
             )
         )
         .tuples()
@@ -364,14 +368,21 @@ async def update_role(
     data: RoleEditDraft,
     current_user: Worker,
     keep_session: str | None = None,
+    allow_post_base: bool = False,
 ) -> dict:
     """Rename a bundle, move it on the ladder, or re-tick its rights.
 
     The permission list is sent whole — the matrix in the panel has no notion of
     a partial row — so an omitted list means "leave the rights alone" and a
     present one replaces them.
+
+    `allow_post_base` is set only by the «Права посади» route, which owns the
+    auto-managed post bundles. The direct roles CRUD refuses them: one row
+    edited from two screens is one change under two names in the journal.
     """
     row = await _load_role(db, code)
+    if row.is_post_base and not allow_post_base:
+        raise ForbiddenError("Це базові права посади — їх редагують у «Довіднику посад»")
     _assert_rank_within_actor(current_user, row.rank)
 
     changes: list[str] = []
@@ -469,6 +480,11 @@ async def update_role(
 async def delete_role(db: AsyncSession, code: str, current_user: Worker) -> None:
     row = await _load_role(db, code)
     _assert_deletable(code)
+    if row.is_post_base:
+        # No route sends this today — the panel never lists post bundles —
+        # but the refusal is the rule, not the screen: a post's bundle lives
+        # and dies with the post, and posts are never deleted, only retired.
+        raise ForbiddenError("Це базові права посади — окремо від посади їх видалити не можна")
     if row.is_builtin:
         raise ForbiddenError(
             "Вбудований набір прав видалити не можна — його коди зашиті в перевірки"
@@ -532,13 +548,24 @@ async def workers_with_permission(
     stealth they ordered has just expired. A hidden director is still the
     director. The other two filters hold in both modes — there is nowhere to
     send to without a chat id, and somebody who has left is not on call.
+
+    Overlay-aware since D1, and it has to be: this function and
+    `permissions_for` are two readings of the same question, and an audience
+    that ignored the per-person arrays would tell a director whose right was
+    revoked yesterday and skip the solderer it was granted to. In SQL rather
+    than loading everybody: a bundle grant counts unless the person revoked
+    it, and a personal grant counts on its own.
     """
     codes = roles_with(permission)
-    if not codes:
-        return []
+    by_bundle = and_(
+        Worker.system_role.in_(codes),
+        ~(any_(Worker.revoked_permissions) == permission.value),
+    )
+    by_grant = any_(Worker.granted_permissions) == permission.value
+    holds = or_(by_bundle, by_grant) if codes else by_grant
 
     stmt = select(Worker).where(
-        Worker.system_role.in_(codes),
+        holds,
         Worker.tg_chat_id.isnot(None),
         Worker.archived_at.is_(None),
     )

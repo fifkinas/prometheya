@@ -31,8 +31,8 @@ vi.mock('@/features/control-panel/sections/widgets/PhasesChart', () => ({ defaul
 
 vi.mock('@/api/admin.api', () => ({
     adminApi: {
-        setWorkerElite: vi.fn(),
-        updateWorkerRole: vi.fn(),
+        getWorkerRights: vi.fn(),
+        setWorkerPermission: vi.fn(),
         updateWorkerProfile: vi.fn(),
         getWorkerContacts: vi.fn(),
     },
@@ -53,10 +53,26 @@ const FOREMAN = {
     unique_code: 'B-021',
     specialization: 'solderer',
     system_role: 'sub_admin',
-    is_elite: false,
     is_hidden: false,
     is_hidden_from_status: false,
 } as StaffMember;
+
+/** The rights payload as GET /admin/worker/{id}/permissions answers it. */
+const FOREMAN_RIGHTS = {
+    worker_id: 21,
+    full_name: 'Бригадир Тестовий',
+    role_label: 'Паяльщик',
+    long_session: false,
+    base: [],
+    granted: [],
+    revoked: [],
+    effective: [],
+    locked: [],
+    editable: true,
+    refusal: null,
+    all_permissions: [{ code: 'access_control_panel', label: 'Доступ до панелі керування' }],
+    viewer_permissions: ['access_control_panel'],
+};
 
 const dataWith = (workers: StaffMember[]): DashboardData => ({
     liveShifts: [],
@@ -83,7 +99,7 @@ function renderMainTab(data: DashboardData) {
         <MainTab
             data={d}
             live={false}
-            canGrantElite
+            canManageSystem
             canAssignRoles
             canOverrideAttendance
             canEditContacts
@@ -112,7 +128,7 @@ beforeEach(() => {
     vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
     vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({ phone: null, email: null });
     vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
-    vi.mocked(adminApi.setWorkerElite).mockResolvedValue({ status: 'success' });
+    vi.mocked(adminApi.getWorkerRights).mockResolvedValue(FOREMAN_RIGHTS);
 });
 
 describe('the sections of «Огляд»', () => {
@@ -142,44 +158,60 @@ describe('the sections of «Огляд»', () => {
 /**
  * «Кнопка доступу до панелі керування не рабочая вообще» — the owner, batch 10.
  *
- * The elite switch is the one control that re-reads its subject immediately
+ * The panel-access control is the one that re-reads its subject immediately
  * after writing to it, so a stale subject showed there first: granting access
  * succeeded on the server and the switch flipped back to `false` under the
  * director's finger.
  *
- * Batch 10 fixed it by deriving the dossier's subject from the live roster.
- * Batch 13 took that back — every attendance push in the shop re-rendered a
- * thousand-line modal — and settled the switch on the answer the server gave
- * instead. Same guarantee, so the same test: what the server confirmed stays on
- * screen, and the refetch that follows cannot undo it.
+ * Since D1 the grant is a personal checkbox in the rights matrix, settled on
+ * the arrays the PUT itself answers with — the roster no longer carries the
+ * flag at all. Same guarantee, so the same test: what the server confirmed
+ * stays on screen, and the refetch that follows cannot undo it.
  */
 describe('MainTab dossier subject', () => {
     it('keeps the access the server just granted, whatever the next refetch says', async () => {
+        vi.mocked(adminApi.setWorkerPermission).mockResolvedValue({
+            status: 'success',
+            data: {
+                changed: true,
+                sessions_ended: 0,
+                granted: ['access_control_panel'],
+                revoked: [],
+                effective: ['access_control_panel'],
+            },
+        });
         const { update } = renderMainTab(dataWith([FOREMAN]));
 
         await userEvent.click(
             screen.getByRole('button', { name: `Відкрити досьє: ${FOREMAN.full_name}` }),
         );
-        // The switch lives on the dossier's «Права» tab since batch 21.
+        // The matrix lives on the dossier's «Права» tab.
         await userEvent.click(await screen.findByRole('tab', { name: 'Права' }));
-        const eliteSwitch = () =>
-            screen.getByRole('switch', { name: /Доступ до Панелі керування/ });
+        const accessSwitch = () =>
+            screen.getByRole('switch', { name: /Доступ до панелі керування/ });
         expect(
-            await screen.findByRole('switch', { name: /Доступ до Панелі керування/ }),
+            await screen.findByRole('switch', { name: /Доступ до панелі керування/ }),
         ).not.toBeChecked();
 
-        await userEvent.click(eliteSwitch());
+        await userEvent.click(accessSwitch());
 
-        await waitFor(() => expect(adminApi.setWorkerElite).toHaveBeenCalledWith(FOREMAN.id, true));
-        await waitFor(() => expect(eliteSwitch()).toBeChecked());
+        await waitFor(() =>
+            expect(adminApi.setWorkerPermission).toHaveBeenCalledWith(
+                FOREMAN.id,
+                'access_control_panel',
+                true,
+            ),
+        );
+        await waitFor(() => expect(accessSwitch()).toBeChecked());
 
         // The refetch the invalidation kicks off can easily be in flight while
         // the switch is being read, and land carrying the old value. That is
         // the exact shape of the snap-back, so it is the exact shape of the
-        // test: a fresh array still saying «не елітний» changes nothing.
-        update(dataWith([{ ...FOREMAN, is_elite: false }]));
+        // test: a fresh roster array changes nothing — the matrix reads its
+        // own payload, not the roster.
+        update(dataWith([{ ...FOREMAN }]));
 
-        expect(eliteSwitch()).toBeChecked();
+        expect(accessSwitch()).toBeChecked();
     });
 
     it('closes itself when the worker leaves the roster', async () => {

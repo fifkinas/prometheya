@@ -26,14 +26,14 @@ interface MainTabProps {
     data: DashboardData;
     /** The push channel is up — StatsRow shows the live dot. */
     live: boolean;
-    /** Passed to the dossier: only a manage_system holder may grant elite access. */
-    canGrantElite: boolean;
+    /** manage_system — the change feed, the final merge, stealth in the dossier. */
+    canManageSystem: boolean;
     /**
-     * Whether the viewer may put a «набір прав» on a person — `assign_roles`,
-     * split off manage_system on 27.08.2026 so the HR manager could keep a
-     * foreman's card whole. Separate from `canGrantElite` because the two
+     * Whether the viewer may edit a person's rights — `assign_roles`, split
+     * off manage_system on 27.08.2026 so the HR manager could keep a
+     * foreman's card whole. Separate from `canManageSystem` because the two
      * answer different questions: this one opens the dossier's «Права» tab,
-     * that one opens the stealth block and the elite switch.
+     * that one opens the stealth block and the journal.
      */
     canAssignRoles: boolean;
     /** Passed to the dossier: who may rewrite and erase somebody else's day. */
@@ -93,7 +93,7 @@ const OVERVIEW_TABS = [
 export default function MainTab({
     data,
     live,
-    canGrantElite,
+    canManageSystem,
     canAssignRoles,
     canOverrideAttendance,
     canEditContacts,
@@ -117,12 +117,12 @@ export default function MainTab({
      *
      * This used to be `useState<StaffMember | null>` holding the object itself:
      * a snapshot taken the moment the card was clicked, which nothing ever
-     * refreshed. The dossier's «Доступ до Панелі керування» switch reads
-     * `worker.is_elite` from it, so the grant looked broken — the request
-     * succeeded, the invalidation refetched `data.workers`, and the switch
-     * still snapped back under the director's finger because the object behind
-     * it was the frozen copy. Anything else the dossier shows was equally
-     * stale; the switch is only where it was visible.
+     * refreshed. The dossier's panel-access switch of the time read its flag
+     * from it, so the grant looked broken — the request succeeded, the
+     * invalidation refetched `data.workers`, and the switch still snapped back
+     * under the director's finger because the object behind it was the frozen
+     * copy. Anything else the dossier shows was equally stale; the switch is
+     * only where it was visible.
      */
     const [selectedWorkerId, setSelectedWorkerId] = useState<number | null>(null);
     const selectedWorker = useMemo(
@@ -172,7 +172,7 @@ export default function MainTab({
             {selectedWorker && (
                 <WorkerDossierModal
                     worker={selectedWorker}
-                    canGrantElite={canGrantElite}
+                    canManageSystem={canManageSystem}
                     canAssignRoles={canAssignRoles}
                     canOverrideAttendance={canOverrideAttendance}
                     canEditContacts={canEditContacts}
@@ -235,14 +235,13 @@ export default function MainTab({
                         happening now; this one says what happened while the
                         reader was away (C-14).
 
-                        Behind canGrantElite — which doubles as «holds
-                        manage_system» here, as it does for the final merge. The
+                        Behind manage_system, as the final merge is. The
                         journal moved to that right on 26.08.2026 (audit L-1): it
                         carries temporary passwords, stealth reasons and edited
-                        phone numbers in plain text, and an elite foreman opening
-                        this panel is exactly who ACCESS_CONTROL_PANEL says may
+                        phone numbers in plain text, and a foreman granted the
+                        panel is exactly who ACCESS_CONTROL_PANEL says may
                         see the panel and not the log. */}
-                    {canGrantElite && <ChangeFeed goToJournal={goToJournal} />}
+                    {canManageSystem && <ChangeFeed goToJournal={goToJournal} />}
 
                     {/* scroll-mt: the app's header is sticky, so a bare
                         scrollIntoView parks the card's title underneath it. */}
@@ -312,10 +311,10 @@ export default function MainTab({
                 <PrintMatrixPanel analytics={analytics} />
             </TabPanel>
 
-            {/* canGrantElite doubles as "holds manage_system" — the same
-                permission that gates the final merge on the backend. */}
+            {/* manage_system is the same permission that gates the final
+                merge on the backend. */}
             <TabPanel id="export" active={section}>
-                <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canGrantElite} />
+                <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canManageSystem} />
             </TabPanel>
 
             <TabPanel id="specs" active={section}>

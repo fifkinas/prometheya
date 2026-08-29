@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import SpecializationsPanel from './SpecializationsPanel';
-import { staffApi, type SystemRolesPayload } from '@/api/staff.api';
+import { staffApi, type PostRights, type SystemRolesPayload } from '@/api/staff.api';
 
 vi.mock('@/api/staff.api', () => ({
     staffApi: {
@@ -14,8 +14,9 @@ vi.mock('@/api/staff.api', () => ({
         createSpecialization: vi.fn(),
         setSpecializationRetired: vi.fn(),
         setSpecializationHighRate: vi.fn(),
-        setSpecializationDefaultRole: vi.fn(),
         reorderSpecializations: vi.fn(),
+        getPostRights: vi.fn(),
+        updatePostRights: vi.fn(),
         getSystemRoles: vi.fn(),
         createSystemRole: vi.fn(),
         updateSystemRole: vi.fn(),
@@ -87,8 +88,6 @@ beforeEach(() => {
             is_high_rate: true,
             display_order: 1,
             holders: 7,
-            default_role_code: 'worker',
-            default_role_label: 'Працівник',
         },
         {
             id: 2,
@@ -98,8 +97,6 @@ beforeEach(() => {
             is_high_rate: false,
             display_order: 2,
             holders: 0,
-            default_role_code: 'worker',
-            default_role_label: 'Працівник',
         },
     ]);
     // Deliberately handed over out of order, and with the two top roles sharing
@@ -179,8 +176,11 @@ describe('SpecializationsPanel', () => {
         });
     });
 
-    it('creates a post from the trimmed input, carrying the chosen bundle', async () => {
-        vi.mocked(staffApi.createSpecialization).mockResolvedValue({ status: 'success' });
+    it('creates a post from the trimmed name alone — rights are a second act', async () => {
+        vi.mocked(staffApi.createSpecialization).mockResolvedValue({
+            status: 'success',
+            data: { id: 3, value: 'фрезерувальник', label: 'Фрезерувальник' },
+        });
         renderPanel();
 
         await userEvent.type(
@@ -189,25 +189,20 @@ describe('SpecializationsPanel', () => {
         );
         await userEvent.click(screen.getByRole('button', { name: /Додати$/ }));
 
+        // No bundle argument (D1): the server clones «Працівник» itself, and
+        // MANAGE_POSTS alone must not be able to assemble authority.
         await waitFor(() => {
-            expect(staffApi.createSpecialization).toHaveBeenCalledWith('Фрезерувальник', 'worker');
+            expect(staffApi.createSpecialization).toHaveBeenCalledWith('Фрезерувальник');
         });
     });
 
-    it('never offers a password-login bundle to a post', async () => {
+    it('offers no bundle picker anywhere — the post owns its rights (D1)', async () => {
         renderPanel();
 
-        // The matrix below renders from the same query — waiting for it is
-        // waiting for the bundles to have arrived at all.
         await screen.findByRole('button', { name: /Контролери якості/ });
-        const picker = screen.getByLabelText('Набір прав для нової посади');
-        const options = [...picker.querySelectorAll('option')].map((o) => o.textContent);
-        // A person registered onto a post has no password and no Telegram, so
-        // a long-session bundle would create an account nobody can log into.
-        expect(options).not.toContain('Директор');
-        expect(options).not.toContain('Керівник');
-        expect(options).toContain('Працівник');
-        expect(options).toContain('Контролери якості');
+        expect(screen.queryByLabelText('Набір прав для нової посади')).not.toBeInTheDocument();
+        // Instead every row carries the door to the post's own rights.
+        expect(screen.getByRole('button', { name: 'Права посади: Паяльщик' })).toBeInTheDocument();
     });
 
     it('refuses a blank name without calling the API', async () => {
@@ -229,7 +224,7 @@ describe('SpecializationsPanel', () => {
         expect(screen.getByRole('button', { name: 'Перетягнути: мотальник' })).toBeInTheDocument();
     });
 
-    it('opens the info modal with the holders count and the post’s bundle', async () => {
+    it('opens the info modal with the holders count and the door to the rights', async () => {
         renderPanel();
 
         await userEvent.click(await screen.findByRole('button', { name: 'Про посаду: Паяльщик' }));
@@ -237,19 +232,92 @@ describe('SpecializationsPanel', () => {
         expect(screen.getByText('Осіб на посаді')).toBeInTheDocument();
         expect(screen.getByText('7')).toBeInTheDocument();
         expect(screen.getByText('Висока')).toBeInTheDocument();
-        expect(screen.getByLabelText('Набір прав')).toHaveValue('worker');
+        // No bundle Select since D1 — the modal points at «Права посади».
+        const dialog = within(screen.getByRole('dialog'));
+        expect(dialog.getByRole('button', { name: /Права посади/ })).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Права посади» — the post's own bundle, edited as the post's property (D1).
+ * The dialog reads GET /admin/specializations/{id}/permissions fresh and saves
+ * through PUT on the same route; the machinery behind it is role_service.
+ */
+describe('SpecializationsPanel post rights', () => {
+    const postRights = (over: Partial<PostRights> = {}): PostRights => ({
+        spec_id: 1,
+        spec_code: 'solderer',
+        role_code: 'post_1',
+        rank: 0,
+        is_management: false,
+        long_session: false,
+        holders: 7,
+        permissions: ['print_labels'],
+        all_permissions: [
+            { code: 'print_labels', label: 'Друкує етикетки' },
+            { code: 'manage_system', label: 'Керує системою' },
+            { code: 'delete_workers', label: 'Видаляє працівників' },
+        ],
+        viewer_permissions: ['print_labels', 'manage_system'],
+        ...over,
     });
 
-    it('repoints a post at another bundle without touching the people on it', async () => {
-        vi.mocked(staffApi.setSpecializationDefaultRole).mockResolvedValue({ status: 'success' });
+    it('saves the edited set through the post’s own route', async () => {
+        vi.mocked(staffApi.getPostRights).mockResolvedValue(postRights());
+        vi.mocked(staffApi.updatePostRights).mockResolvedValue({
+            status: 'success',
+            data: { code: 'post_1', changed: true, sessions_ended: 0, session_refreshed: false },
+        });
         renderPanel();
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Про посаду: Паяльщик' }));
-        await userEvent.selectOptions(screen.getByLabelText('Набір прав'), 'testers');
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Права посади: Паяльщик' }),
+        );
+        await userEvent.click(await screen.findByRole('switch', { name: /Керує системою/ }));
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => {
-            expect(staffApi.setSpecializationDefaultRole).toHaveBeenCalledWith(1, 'testers');
+            expect(staffApi.updatePostRights).toHaveBeenCalledWith(1, {
+                rank: 0,
+                permissions: ['print_labels', 'manage_system'],
+                is_management: false,
+                long_session: false,
+            });
         });
+    });
+
+    it('greys out a right the viewer does not hold themselves', async () => {
+        vi.mocked(staffApi.getPostRights).mockResolvedValue(postRights());
+        renderPanel();
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Права посади: Паяльщик' }),
+        );
+
+        expect(await screen.findByRole('switch', { name: /Друкує етикетки/ })).toBeEnabled();
+        expect(screen.getByRole('switch', { name: /Видаляє працівників/ })).toBeDisabled();
+    });
+
+    it('asks out loud before a save that takes rights off the post’s wearers', async () => {
+        vi.mocked(staffApi.getPostRights).mockResolvedValue(postRights());
+        vi.mocked(staffApi.updatePostRights).mockResolvedValue({
+            status: 'success',
+            data: { code: 'post_1', changed: true, sessions_ended: 7, session_refreshed: false },
+        });
+        renderPanel();
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Права посади: Паяльщик' }),
+        );
+        await userEvent.click(await screen.findByRole('switch', { name: /Друкує етикетки/ }));
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        // The confirm names the rights and the people about to be logged out.
+        expect(await screen.findByText(/Осіб із цими правами: 7/)).toBeInTheDocument();
+        expect(staffApi.updatePostRights).not.toHaveBeenCalled();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Забрати права' }));
+        await waitFor(() => expect(staffApi.updatePostRights).toHaveBeenCalled());
     });
 });
 
@@ -406,32 +474,35 @@ describe('SpecializationsPanel without the rights matrix', () => {
         expect(screen.queryByText('Набори прав не завантажилися')).not.toBeInTheDocument();
     });
 
-    it('creates a post without offering a bundle to point it at', async () => {
-        vi.mocked(staffApi.createSpecialization).mockResolvedValue({ status: 'success' });
+    it('creates a post and keeps the rights door shut without MANAGE_SYSTEM', async () => {
+        vi.mocked(staffApi.createSpecialization).mockResolvedValue({
+            status: 'success',
+            data: { id: 3, value: 'фрезерувальник', label: 'Фрезерувальник' },
+        });
         renderPanel({ canEditBundles: false });
 
         await screen.findByText('Паяльщик');
-        expect(screen.queryByLabelText('Набір прав для нової посади')).not.toBeInTheDocument();
+        // No «Права посади» on the rows: editing a post's base rights is
+        // MANAGE_SYSTEM's, and a button that only 403s is not a button.
+        expect(screen.queryByRole('button', { name: /Права посади/ })).not.toBeInTheDocument();
 
         await userEvent.type(screen.getByLabelText('Назва нової посади'), 'Фрезерувальник');
         await userEvent.click(screen.getByRole('button', { name: 'Додати' }));
 
-        // «Працівник» — the least privileged bundle, and what every post
-        // granted before posts carried rights at all. A director re-points it.
+        // The new post starts on the server's own clone of «Працівник» — the
+        // least privileged thing in the system.
         await waitFor(() => {
-            expect(staffApi.createSpecialization).toHaveBeenCalledWith('Фрезерувальник', 'worker');
+            expect(staffApi.createSpecialization).toHaveBeenCalledWith('Фрезерувальник');
         });
     });
 
-    it('shows which bundle a post grants, without letting it be changed', async () => {
+    it('says in the info modal that the post carries its rights, offering no editor', async () => {
         renderPanel({ canEditBundles: false });
 
         await userEvent.click(await screen.findByRole('button', { name: 'Про посаду: Паяльщик' }));
 
-        // The label travels with every row of /specializations/manage, so
-        // saying what a post grants costs nothing. Changing it is a director's.
         const dialog = within(screen.getByRole('dialog'));
-        expect(dialog.getByText('Працівник')).toBeInTheDocument();
-        expect(dialog.queryByLabelText('Набір прав')).not.toBeInTheDocument();
+        expect(dialog.getByText(/Посада сама несе базові права/)).toBeInTheDocument();
+        expect(dialog.queryByRole('button', { name: /Права посади/ })).not.toBeInTheDocument();
     });
 });

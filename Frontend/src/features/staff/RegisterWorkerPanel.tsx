@@ -245,15 +245,6 @@ export default function RegisterWorkerPanel({
         staleTime: 1000 * 60 * 60,
     });
 
-    // A post hands out a «набір прав», and until now no screen said so: HR
-    // picked «Керівник зміни»-like post from a dropdown and the new hire came
-    // out holding that post's rights, mentioned nowhere on the form. Nothing
-    // is forbidden here — it is said out loud.
-    const chosenSpec = specs.find((s) => s.value === specialization);
-    const grantedRights = chosenSpec?.default_role_label
-        ? `Ця посада дає права: «${chosenSpec.default_role_label}»`
-        : 'Можна залишити порожнім — людина отримає номер і буде без посади';
-
     const createMut = useMutation({
         mutationFn: staffApi.createWorker,
         onSuccess: (worker) => {
@@ -442,7 +433,7 @@ export default function RegisterWorkerPanel({
                         value={specialization}
                         onChange={(e) => setSpecialization(e.target.value)}
                         options={specs.map((s) => ({ value: s.value, label: s.label }))}
-                        hint={grantedRights}
+                        hint="Посада сама несе базові права. Можна залишити порожнім — людина отримає номер і буде без посади"
                         disabled={specsLoading}
                     />
 

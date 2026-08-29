@@ -13,7 +13,8 @@ import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 interface PeopleTabProps {
     workers: StaffMember[];
     liveAttendance: LiveAttendanceRow[];
-    canGrantElite: boolean;
+    /** manage_system — «Журнал», visibility and stealth on the person's card. */
+    canManageSystem: boolean;
     /** Whether the viewer holds `assign_roles` — see MainTab for the split. */
     canAssignRoles: boolean;
     canOverrideAttendance: boolean;
@@ -65,7 +66,7 @@ type PeopleSectionId = 'roster' | 'register' | 'archive';
 export default function PeopleTab({
     workers,
     liveAttendance,
-    canGrantElite,
+    canManageSystem,
     canAssignRoles,
     canOverrideAttendance,
     canRegister,
@@ -180,7 +181,7 @@ export default function PeopleTab({
                         <PersonCard
                             key={selected.id}
                             worker={selected}
-                            canGrantElite={canGrantElite}
+                            canManageSystem={canManageSystem}
                             canAssignRoles={canAssignRoles}
                             canOverrideAttendance={canOverrideAttendance}
                             canEditContacts={canRegister}

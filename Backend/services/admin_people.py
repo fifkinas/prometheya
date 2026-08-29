@@ -17,10 +17,7 @@ from sqlalchemy.future import select
 
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
-from core.role_registry import (
-    SENIOR_POST_BUNDLES,
-    role_label,
-)
+from core.role_registry import role_label
 from core.schemas import EMPLOYMENT_KIND_LABELS, ROLE_TRANSLATIONS
 from core.sessions import revoke_all
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
@@ -31,13 +28,12 @@ from database.models import (
 from services.admin_authority import (
     assert_can_manage,
     has_full_authority,
-    role_grant_refusal,
-    self_role_change_refusal,
 )
 from services.admin_posts import (
     assert_assignable_specialization,
-    assert_usable_as_post_default,
+    assert_registrable_bundle,
 )
+from services.admin_rights import apply_post_rights
 
 # Shared with the QR registration path: the same Postgres advisory lock, so two
 # people being registered at the same time can never get the same number. The
@@ -318,10 +314,12 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
 
     # The post decides the rights (batch 10). Re-checked against the registrar's
     # own rank rather than trusted from the dictionary: REGISTER_WORKERS is held
-    # by the foreman and HR too, and a post whose default outranks them would
-    # otherwise be a way to mint an account above themselves.
+    # by the foreman and HR too, and a post whose base outranks them would
+    # otherwise be a way to mint an account above themselves. A long-session
+    # post additionally demands a contact — the password login is found by
+    # phone or e-mail, and an account with neither can never sign in.
     granted_role = await default_role_for_specialization(db, specialization)
-    assert_usable_as_post_default(current_user, granted_role)
+    assert_registrable_bundle(current_user, granted_role, has_contact=bool(phone or email))
 
     # A date already gone by is not a future start, it is somebody who works
     # here: stored as NULL so no roster has to compare it every time it is read.
@@ -395,57 +393,21 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     return worker
 
 
-async def _default_role_suggestion(
-    db: AsyncSession, worker: Worker, actor: Worker, spec_code: str
-) -> dict | None:
-    """What the new post grants by default, when that is not what they hold.
-
-    «Довідник посад» stores a default bundle per post, and until 26.08.2026 it
-    was read in exactly one place: registration. Move somebody from
-    «Пакувальник» to «Бригадир» afterwards and the dictionary said they get a
-    foreman's rights while the account kept the old ones — the screen states a
-    rule that held for new people only (audit M-3).
-
-    Applying it silently was the other wrong answer: a post edit would become a
-    rights edit, and the two are not the same act. So the save answers with a
-    question instead, and the panel asks it out loud as a separate, named act:
-    «Посада „X“ за замовчуванням дає „Y“ — застосувати?»
-    Pressing it goes through the ordinary role change,
-    with its ladder checks, its session revocation and its journal line.
-
-    Nothing is offered that the actor could not carry out: both refusals are
-    the ones `set_worker_role` would raise, asked in advance rather than after
-    the button produces a 403.
-
-    `SENIOR_POST_BUNDLES` overlays the dictionary for the two senior trades.
-    Their default cannot be stored in the column — see the constant — so
-    without it a move to «Старший зварник» offered nothing at all, and the
-    screen's whole promise («посада дає права») held for every post but the two
-    where it matters most.
-    """
-    default_code = SENIOR_POST_BUNDLES.get(spec_code) or await default_role_for_specialization(
-        db, spec_code
-    )
-    if default_code == worker.system_role:
-        return None
-    if self_role_change_refusal(actor, worker, default_code):
-        return None
-    if role_grant_refusal(actor, default_code):
-        return None
-    return {
-        "spec_code": spec_code,
-        "spec_label": ROLE_TRANSLATIONS.get(spec_code, spec_code),
-        "role_code": default_code,
-        "role_label": role_label(default_code),
-        "current_role_code": worker.system_role,
-        "current_role_label": role_label(worker.system_role),
-    }
-
-
 async def update_worker_profile(
     db: AsyncSession, worker_id: int, data, current_user: Worker
 ) -> dict | None:
-    """Save the card. Returns the post's default-role question, if there is one."""
+    """Save the card. A post change resets the rights to the new post's base.
+
+    The reset (`apply_post_rights`) replaced the old suggestion machinery
+    («Посада „X“ за замовчуванням дає „Y“ — застосувати?») on the owner's
+    decision of 29.08.2026: rights follow the post, and manual deviations do
+    not survive a move. The panel warns BEFORE saving instead of asking
+    after; a guard refusal in the reset aborts this whole save, which is what
+    keeps MANAGE_POSTS + REGISTER_WORKERS from assembling into ASSIGN_ROLES.
+
+    Returns the reset summary for the route's answer, or None when the post
+    did not change or the move landed on the bundle already worn.
+    """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
     if not worker:
@@ -457,12 +419,27 @@ async def update_worker_profile(
     new_spec = data.specialization if data.specialization else None
     changes = []
 
+    rights_reset = None
     if old_spec != new_spec:
         # Only a CHANGE is checked against the dictionary: a rates-only edit
         # carries the current value back, and a worker holding a retired post
         # keeps it (D-5 — retirement never mutates holders). Clearing is free.
         if new_spec is not None:
             await assert_assignable_specialization(db, new_spec)
+        # The reset runs BEFORE a single field of the card is written: its
+        # guards are the authority check for the whole save, and a refusal
+        # must abort with the row untouched — not lean on the session's
+        # on-exception rollback to sweep up half-written edits. This is what
+        # keeps MANAGE_POSTS + REGISTER_WORKERS from assembling into
+        # ASSIGN_ROLES.
+        rights_reset = await apply_post_rights(
+            db,
+            worker,
+            new_spec=new_spec,
+            old_spec_label=ROLE_TRANSLATIONS.get(old_spec or "", old_spec or "Без посади"),
+            new_spec_label=ROLE_TRANSLATIONS.get(new_spec or "", new_spec or "Без посади"),
+            actor=current_user,
+        )
         changes.append(f"посаду з '{old_spec or 'Без посади'}' на '{new_spec or 'Без посади'}'")
     worker.specialization = new_spec
 
@@ -709,15 +686,6 @@ async def update_worker_profile(
 
         changes.extend(stealth_changes)
 
-    # Asked before the commit, answered after it: the post has to be the one
-    # that was actually saved, and the question must not be raised at all if
-    # the save fails on a conflict below.
-    suggestion = (
-        await _default_role_suggestion(db, worker, current_user, new_spec)
-        if old_spec != new_spec and new_spec
-        else None
-    )
-
     if changes:
         db.add(
             AdminActionLog(
@@ -727,7 +695,7 @@ async def update_worker_profile(
             )
         )
     await db.commit()
-    return suggestion
+    return rights_reset
 
 
 async def code_conflict_detail(db: AsyncSession, code: str) -> str | None:

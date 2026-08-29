@@ -78,10 +78,10 @@ class Permission(str, Enum):
     # handing all of that over so somebody may type «Фрезерувальник» is not a
     # trade anybody would make.
     #
-    # It does NOT carry the rights matrix with it. Which bundle a post grants
-    # is still a MANAGE_SYSTEM question — see the panel's `canEditBundles`,
-    # and _assert_usable_as_post_default, which already refuses a post whose
-    # default outranks its author.
+    # It does NOT carry the rights matrix with it. What a post's own bundle
+    # CONTAINS («Права посади») is still a MANAGE_SYSTEM question, and the
+    # registration path re-checks the bundle's rank against the registrar's —
+    # a post whose base outranks its author grants nothing through him.
     MANAGE_POSTS = "manage_posts"
     # Putting a named bundle on a person, and reading the list of bundles to
     # pick from. NOT editing what a bundle contains — that is MANAGE_SYSTEM and
@@ -100,11 +100,12 @@ class Permission(str, Enum):
     # that «Керівник» could not is nothing at all.
     ASSIGN_ROLES = "assign_roles"
     MANAGE_SYSTEM = "manage_system"
-    # Opens the Control Panel («Панель керування») route. Granted by role to
-    # super_admin/director and per-person via workers.is_elite — the "elite
-    # foreman" mechanism. Deliberately NOT bundled into MANAGE_SYSTEM: an
-    # elite foreman may open the panel yet still cannot touch the audit log
-    # or system settings.
+    # Opens the Control Panel («Панель керування») route. Granted by bundle to
+    # super_admin/programmer and per-person as an ordinary row in
+    # workers.granted_permissions (which is where the old is_elite switch
+    # retired to). Deliberately NOT bundled into MANAGE_SYSTEM: a foreman
+    # given the panel may open it yet still cannot touch the audit log or
+    # system settings.
     ACCESS_CONTROL_PANEL = "access_control_panel"
     # Erasing one row of the audit journal, and nothing else in it.
     #

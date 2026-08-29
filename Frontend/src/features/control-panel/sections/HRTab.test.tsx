@@ -34,7 +34,6 @@ const worker = (over: Partial<StaffMember>): StaffMember => ({
     unique_code: '014',
     specialization: 'solderer',
     system_role: 'worker',
-    is_elite: false,
     is_hidden: false,
     today_total: 0,
     today_output: 0,

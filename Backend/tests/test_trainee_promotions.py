@@ -30,6 +30,7 @@ from database.models import (
     Shift,
     Specialization,
     TraineePromotion,
+    Worker,
 )
 from services import trainee_promotions
 
@@ -552,6 +553,59 @@ class TestAnsweringIt:
         assert refreshed.resolved_at is not None
         assert refreshed.chosen_spec == "connector_end"
         assert refreshed.resolved_by_name == foreman.full_name
+
+    async def test_the_move_resets_hand_written_rights(
+        self,
+        client,
+        db,
+        make_worker,
+        make_post,
+        worked,
+        auth_cookie,
+        job_session,
+        quiet_telegram,
+    ):
+        """A promotion is a post change like any other since D1: the manual
+        checkboxes belong to the trainee post's context and do not survive
+        the move onto the real one — the same reset, the same journal line."""
+        await make_post("solder_end")
+        await make_post("connector_end")
+        await make_post(
+            "trial_solderer",
+            is_trainee=True,
+            trainee_next_posts=["solder_end", "connector_end"],
+        )
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(
+            specialization="trial_solderer",
+            granted_permissions=["export_salary"],
+        )
+        await worked(foreman, trainee, 5)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        await db.commit()
+
+        res = await client.post(
+            RESOLVE.format(id=row.id),
+            json={"chosen_spec": "solder_end"},
+            headers=auth_cookie(foreman),
+        )
+        assert res.status_code == 200, res.text
+
+        db.expunge_all()
+        fresh = (await db.execute(select(Worker).where(Worker.id == trainee.id))).scalar_one()
+        assert fresh.specialization == "solder_end"
+        assert fresh.granted_permissions == []
+
+        lines = (
+            (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Ролі")))
+            .scalars()
+            .all()
+        )
+        assert any(
+            fresh.full_name in line.description and "знято 1 особистих змін" in line.description
+            for line in lines
+        )
 
     async def test_the_second_brigade_no_longer_sees_it(
         self,

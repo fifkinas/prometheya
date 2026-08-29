@@ -8,7 +8,6 @@ import { staffApi } from '@/api/staff.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { useConfirm, useToast, type SelectOption } from '@/components/ui';
 import { workerPhotoSourceUrl } from '@/api/workerPhotos.api';
-import { postRoleConfirm } from '@/features/staff/postRolePrompt';
 import {
     emailError,
     firstError,
@@ -25,11 +24,7 @@ import {
     FULL_AUTHORITY_RANK,
     MANAGEMENT_SPECIALIZATIONS,
     SYSTEM_ROLE_LABELS,
-    SYSTEM_ROLE_ORDER,
     SYSTEM_ROLE_RANK,
-    UNORDERED_ROLE,
-    canAssignRank,
-    canManageRank,
     getRoleLabel,
     normalizeRoleKey,
 } from '@/lib/roles';
@@ -110,10 +105,6 @@ export function useWorkerDossier({
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
-    // Up only while the actor's own role change settles: the server has already
-    // swapped the session cookie, and the panel is re-reading itself under the
-    // new rights. See the role mutation below.
-    const [isRefreshingSession, setIsRefreshingSession] = useState(false);
     // Whether the «Змінити пароль» form is up. It asks for the person's current
     // password, so it is a thing the two of them do together at one screen —
     // not a step the dossier can complete on its own.
@@ -130,10 +121,6 @@ export function useWorkerDossier({
         specialization: normalizeRoleKey(worker.specialization),
     });
     const [modalError, setModalError] = useState<string | null>(null);
-    // Collapsed by default, and that is the whole point of the section: the
-    // post decides the rights, and the full ladder is only unfolded for the one
-    // solderer who is also a foreman.
-    const [showOtherRights, setShowOtherRights] = useState(false);
 
     // The assignable posts come from the server dictionary (owner decision
     // D-5), not the static list: the director adds and retires posts at
@@ -145,23 +132,14 @@ export function useWorkerDossier({
         staleTime: 1000 * 60 * 60,
     });
 
-    // The bundles as they are RIGHT NOW, not the map compiled into this build:
-    // since batch 10 a director can add one from «Довідник посад», and a
-    // dossier offering yesterday's list would refuse to hand out today's role.
-    // Both queries stand behind `assign_roles`: GET /admin/roles moved to it in
-    // the same change, and the posts dictionary is read here only to say what
-    // the person's post would grant — which is a sentence about a bundle.
+    // The bundles as they are RIGHT NOW, not the map compiled into this build.
+    // Since D1 they are machinery, not a menu: the list is read only to name
+    // the bundle in the header and to place the viewer on the rank ladder.
+    // Post bundles are filtered out of it server-side — the post's own name
+    // does their naming.
     const { data: rolesPayload } = useQuery({
         queryKey: staffKeys.systemRoles(),
         queryFn: staffApi.getSystemRoles,
-        enabled: canAssignRoles,
-        staleTime: 1000 * 60,
-    });
-    // For one field only: which «набір прав» the person's post hands out. The
-    // manage view is the only one that carries it.
-    const { data: postDictionary = [] } = useQuery({
-        queryKey: staffKeys.specializationDictionary(),
-        queryFn: staffApi.getSpecializationDictionary,
         enabled: canAssignRoles,
         staleTime: 1000 * 60,
     });
@@ -309,37 +287,9 @@ export function useWorkerDossier({
         resetMutation.mutate();
     };
 
-    const eliteMutation = useMutation({
-        mutationFn: (next: boolean) => adminApi.setWorkerElite(worker.id, next),
-        onSuccess: (_res, next) => {
-            // The server agreed, so the switch shows the value it agreed to.
-            // It used to wait for the roster to come back round and say it,
-            // which is why it snapped back and forth; now that the subject is
-            // a snapshot again, waiting would mean never moving at all.
-            setWorker((prev) => ({ ...prev, is_elite: next }));
-            // Silence was the other half of "the button does nothing": the
-            // request went out, nothing said whether the server agreed, and the
-            // switch snapped back when the fresh roster landed. This says out
-            // loud what was granted, the way every other permission change in
-            // this modal already does.
-            toast.success(
-                next ? 'Доступ до Панелі керування надано' : 'Доступ до Панелі керування скасовано',
-            );
-            // The dashboard key carries a date this modal does not know, so the
-            // `all` prefix covers every date's copy of it.
-            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
-            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
-        },
-        onError: (error: Error) => toast.error(error.message, 6000),
-    });
-
     // The ladder comes from the server, and falls back to the map shipped in
     // this build — the same fallback core/role_registry.py keeps, for the same
-    // reason: an unreadable list of bundles must not turn every dossier into a
-    // read-only page. canManageRank/canAssignRank keep the rule itself in one
-    // file: the Select offers only roles the server would accept, and the
-    // section turns read-only when it would refuse. A director sees peers here
-    // — «Директор» and «Керівник» are both on offer.
+    // reason: an unreadable list of bundles must not break every dossier.
     const serverRoles = rolesPayload?.data ?? [];
     const roleLabelOf = (code: string) =>
         serverRoles.find((r) => r.role === code)?.label ?? SYSTEM_ROLE_LABELS[code] ?? code;
@@ -347,27 +297,20 @@ export function useWorkerDossier({
         serverRoles.find((r) => r.role === code)?.rank ?? SYSTEM_ROLE_RANK[code] ?? 0;
 
     const viewerRank = roleRankOf(viewerRole);
-    const targetRank = roleRankOf(worker.system_role);
 
     // Pay is a director's business and nobody else's. The endpoint behind this
     // form writes rates only for full authority, and /admin/leaderboard now
     // sends them only to full authority — so below that line the block would
     // draw four empty inputs that save nothing. Better it is not there.
 
-    // Does this person's ROLE already open the panel? If it does, `is_elite`
-    // is dead weight on them — security.py only consults it when the role has
-    // not granted the right — and a switch that changes nothing must not be
-    // drawn as though it does.
-    const panelAccessFromRole = serverRoles
-        .find((r) => r.role === worker.system_role)
-        ?.permissions.some((p) => p.code === 'access_control_panel');
-
-    // What the person's post hands out, and whether they are actually on it.
-    // The post is read from the FORM: a director who has just picked another
-    // post should see what that one grants before saving anything.
-    const postBundleCode =
-        postDictionary.find((s) => s.value === editData.specialization)?.default_role_code ?? null;
-    const rightsMatchPost = postBundleCode !== null && postBundleCode === worker.system_role;
+    // A NAMED bundle beside the post in the header — «Директор», «Бригадир».
+    // Null for a post-bundle wearer: their bundle is named after the post the
+    // header already shows, and post bundles are filtered out of GET
+    // /admin/roles anyway, so the raw `post_17` code must never leak out.
+    const wearsNamedBundle =
+        serverRoles.some((r) => r.role === worker.system_role) ||
+        worker.system_role in SYSTEM_ROLE_LABELS;
+    const roleBadge = wearsNamedBundle ? roleLabelOf(worker.system_role) : null;
 
     // The one account nothing can remove, mirroring remove_worker's last guard.
     // It used to read `system_role === 'super_admin'`, which locked the delete
@@ -379,78 +322,6 @@ export function useWorkerDossier({
     // is how «Керівник» → «Директор», a swap between two equals, read as a
     // flat refusal (owner report, 19.08.2026).
     const isSelf = viewerCode !== null && worker.unique_code === viewerCode;
-    const canChangeRole = canAssignRoles && canManageRank(viewerRank, targetRank);
-    // Ordered explicitly, by the server's display_order. The list used to come
-    // out in the order the keys of SYSTEM_ROLE_RANK were typed, which put
-    // «Керівник» above «Директор» — they share a rank, so nothing was deciding
-    // that but the source file.
-    const roleOptions = (
-        serverRoles.length > 0
-            ? serverRoles.map((r) => ({
-                  value: r.role,
-                  label: r.label,
-                  rank: r.rank,
-                  order: r.display_order,
-              }))
-            : Object.entries(SYSTEM_ROLE_RANK).map(([value, rank]) => ({
-                  value,
-                  label: SYSTEM_ROLE_LABELS[value] ?? value,
-                  rank,
-                  order: SYSTEM_ROLE_ORDER[value] ?? UNORDERED_ROLE,
-              }))
-    )
-        .filter((option) =>
-            isSelf ? option.rank === viewerRank : canAssignRank(viewerRank, option.rank),
-        )
-        .sort((a, b) => a.order - b.order)
-        .map(({ value, label }) => ({ value, label }));
-
-    const roleMutation = useMutation({
-        mutationFn: (newRole: string) => adminApi.updateWorkerRole(worker.id, newRole),
-        onSuccess: async (res, newRole) => {
-            // Read from the answer rather than from `isSelf`: only the server
-            // knows whether it actually replaced the cookie, and guessing wrong
-            // either parks the panel behind a curtain forever or drops the
-            // actor onto a login form they did not need.
-            if (res.session_refreshed) {
-                setIsRefreshingSession(true);
-                toast.success(`Роль змінено: ${roleLabelOf(newRole)}. Права оновлено.`);
-                try {
-                    // Every cached answer was read under the old role. The
-                    // replacement cookie came back with THIS response, so these
-                    // refetches already carry it — including the session query
-                    // the management gate reads to decide what may be shown.
-                    await queryClient.refetchQueries({ type: 'active' });
-                } finally {
-                    // finally, not after the await: a refetch that fails must
-                    // not leave the plant staring at a curtain with no way out.
-                    setIsRefreshingSession(false);
-                }
-                loadData();
-                onClose();
-                return;
-            }
-            toast.success(
-                `Роль змінено: ${roleLabelOf(newRole)}. ` + 'Активну сесію користувача завершено.',
-            );
-            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
-            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
-            // The promotion left the person without a credential, and there is
-            // nothing to do about it from here: the login form asks them for a
-            // password of their own the next time they type their number. Said
-            // out loud so nobody goes looking for the step that used to be here.
-            if (res.needs_password) {
-                toast.info(
-                    `${shortenName(worker.full_name)} придумає собі пароль під час наступного входу — ` +
-                        'достатньо ввести свій номер телефону на сторінці входу.',
-                    9000,
-                );
-            }
-            loadData();
-            onClose();
-        },
-        onError: (error: Error) => toast.error(error.message, 6000),
-    });
 
     // Two different acts, and the difference is whether the current password is
     // on the table. A change is consented to — the person typed their own
@@ -477,35 +348,6 @@ export function useWorkerDossier({
         },
         onError: (error: Error) => toast.error(error.message, 6000),
     });
-
-    // Roles whose holders sign in with a password. Read from the server's own
-    // bundle list rather than a literal set here: `long_session` is editable
-    // data, so a bundle the director created this morning has to warn about the
-    // password the same way «Директор» does.
-    const rolePayloadOf = (code: string) => serverRoles.find((r) => r.role === code);
-    const signsInWithPassword = (code: string) => rolePayloadOf(code)?.long_session === true;
-
-    const handleRoleChange = async (newRole: string) => {
-        if (!newRole || newRole === worker.system_role) return;
-        const promotedToPasswordRole =
-            !isSelf && signsInWithPassword(newRole) && !signsInWithPassword(worker.system_role);
-        const ok = await confirm({
-            title: 'Змінити системну роль?',
-            message:
-                `${worker.full_name}: ` +
-                `${roleLabelOf(worker.system_role)} → ${roleLabelOf(newRole)}. ` +
-                (isSelf
-                    ? 'Це ваш власний профіль — панель оновиться сама, виходити з акаунта не доведеться.'
-                    : promotedToPasswordRole
-                      ? 'Людина вийде з акаунта. Далі вона вводить свій номер на сторінці входу, ' +
-                        'сама придумує пароль і підтверджує себе в Telegram-боті.'
-                      : 'Активну сесію користувача буде завершено — увійти доведеться заново.'),
-            confirmLabel: 'Змінити роль',
-            danger: true,
-        });
-        if (!ok) return;
-        roleMutation.mutate(newRole);
-    };
 
     const handleResetPassword = async () => {
         const ok = await confirm({
@@ -571,17 +413,24 @@ export function useWorkerDossier({
                 ...(nextPhone !== storedPhone && { phone: nextPhone }),
                 ...(nextEmail !== storedEmail && { email: nextEmail }),
             }),
-        onSuccess: async (res) => {
+        onSuccess: (res) => {
             void queryClient.invalidateQueries({ queryKey: staffKeys.workerContacts(worker.id) });
-            // Asked here, at the moment the post actually changed, and not
-            // only by the button on «Права» that nobody opens after renaming
-            // somebody's post (audit M-3). Yes goes through the ordinary role
-            // change: same ladder checks, same session revocation, same line
-            // in the journal.
-            const suggestion = res.data?.role_suggestion;
-            if (suggestion && (await confirm(postRoleConfirm(suggestion)))) {
-                roleMutation.mutate(suggestion.role_code);
-                return;
+            // Since D1 a post change resets the personal overlay on the
+            // server; the question was already asked BEFORE the save (see
+            // handleSaveWorker). Here we only report what happened and drop
+            // the stale rights matrix from the cache.
+            const reset = res.data?.rights_reset;
+            if (reset) {
+                toast.success(
+                    `Права скинуто до базових: ${reset.new_role_label}` +
+                        (reset.removed_overrides > 0
+                            ? ` (знято особистих змін: ${reset.removed_overrides})`
+                            : ''),
+                    8000,
+                );
+                void queryClient.invalidateQueries({
+                    queryKey: staffKeys.workerRights(worker.id),
+                });
             }
             if (closeOnSave) onClose();
             loadData();
@@ -687,13 +536,37 @@ export function useWorkerDossier({
         onError: (e: Error) => setModalError(e.message || 'Помилка перезапису'),
     });
 
-    const handleSaveWorker = () => {
+    const handleSaveWorker = async () => {
         setModalError(null);
         // Refused here rather than by the server, because the fields are on
         // screen and the person can see which one is wrong. The server still
         // checks: the API is reachable without this dialog.
         const problem = firstError(identityProblem, contactProblem);
         if (problem) return setModalError(problem);
+        // Since D1 the post carries the base rights, so changing it is a
+        // rights event, not a dictionary edit: the server resets the personal
+        // overlay and ends the person's sessions. Asked BEFORE the save —
+        // after it there is nothing left to decline (audit M-3 moved the old
+        // question off the «Права» button for the same reason).
+        const nextSpec = editData.specialization || '';
+        if (nextSpec !== normalizeRoleKey(worker.specialization)) {
+            const fromLabel = worker.specialization
+                ? getRoleLabel(worker.specialization)
+                : 'Без посади';
+            const toLabel = nextSpec ? getRoleLabel(nextSpec) : 'Без посади';
+            const ok = await confirm({
+                title: 'Змінити посаду?',
+                message:
+                    `${worker.full_name}: ${fromLabel} → ${toLabel}. ` +
+                    'Права буде скинуто до базових нової посади, особисті винятки зникнуть. ' +
+                    (isSelf
+                        ? 'Це ваш власний профіль — ваша сесія завершиться, увійти доведеться заново.'
+                        : 'Активні сесії людини буде завершено — увійти доведеться заново.'),
+                confirmLabel: 'Змінити посаду',
+                danger: true,
+            });
+            if (!ok) return;
+        }
         saveMutation.mutate();
     };
 
@@ -760,7 +633,6 @@ export function useWorkerDossier({
         patchEdit: (patch: Partial<StaffMember>) => setEditData((prev) => ({ ...prev, ...patch })),
         modalError,
         setModalError,
-        isRefreshingSession,
         specOptions,
         currentIsManagement,
         /** «Фото», ready to spread into DossierPhoto. */
@@ -807,20 +679,13 @@ export function useWorkerDossier({
         isOverriding: overrideMutation.isPending,
 
         isSelf,
-        canChangeRole,
-        postBundleCode,
-        rightsMatchPost,
-        /** Whether the viewer may hand out the post's own bundle in particular. */
-        canApplyPostBundle:
-            postBundleCode !== null && canAssignRank(viewerRank, roleRankOf(postBundleCode)),
         roleLabelOf,
-        roleOptions,
-        showOtherRights,
-        toggleOtherRights: () => setShowOtherRights((open) => !open),
-        handleRoleChange,
-        isChangingRole: roleMutation.isPending,
-        /** Whether THIS person signs in with a password rather than a code. */
-        signsInWithPassword: signsInWithPassword(worker.system_role),
+        /**
+         * The named bundle worn ON TOP of the post, or null for the ordinary
+         * case of wearing the post's own hidden bundle. Frames append it to
+         * the header only when non-null — «post_17» is not a title.
+         */
+        roleBadge,
         passwordFormOpen,
         openPasswordForm: () => setPasswordFormOpen(true),
         closePasswordForm: () => setPasswordFormOpen(false),
@@ -834,9 +699,6 @@ export function useWorkerDossier({
         canResetPassword: !isSelf && viewerRank >= FULL_AUTHORITY_RANK,
         handleResetPassword,
         isResettingPassword: resetPasswordMutation.isPending,
-        panelAccessFromRole,
-        setElite: (next: boolean) => eliteMutation.mutate(next),
-        isSettingElite: eliteMutation.isPending,
 
         isFounder,
         handleSaveWorker,

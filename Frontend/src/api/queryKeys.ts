@@ -106,6 +106,14 @@ export const staffKeys = {
      * contacts have no business sitting in a browser that never draws them.
      */
     workerContacts: (workerId: number) => ['staff', 'worker-contacts', workerId] as const,
+    /**
+     * One person's rights: the post's base, the personal deviations and the
+     * effective set (GET /admin/worker/:id/permissions). Per worker for the
+     * same reason the contacts are — nothing else needs the full matrix.
+     */
+    workerRights: (workerId: number) => ['staff', 'worker-rights', workerId] as const,
+    /** «Права посади»: one post's own bundle (GET /admin/specializations/:id/permissions). */
+    postRights: (specId: number) => ['staff', 'post-rights', specId] as const,
 };
 
 export const directorKeys = {

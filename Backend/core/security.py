@@ -19,7 +19,7 @@ from core.passwords import hash_secret, verify_secret
 # The rights themselves live in core.permissions and the bundles that hold them
 # in core.role_registry; both are re-exported here, because every call site in
 # the repository says `from core.security import Permission`.
-from core.permissions import PERMISSION_LABELS, Permission  # noqa: F401
+from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions  # noqa: F401
 from core.role_registry import (
     BUILTIN_ROLES,
     password_2fa_roles,
@@ -242,22 +242,45 @@ def payroll_number(user: "Worker") -> str:
     return user.unique_code
 
 
+def _overlay(user: "Worker", column: str) -> set[Permission]:
+    """One of the two per-person arrays, decoded. Unknown codes are skipped
+    with a warning rather than refused — the same rule `_read_roles` applies
+    to role_permissions rows, and for the same reason: a right removed from
+    the code leaves values behind, and a person must still be able to sign in.
+
+    getattr with a default, because tests build bare Worker objects that never
+    touched the database and hold None where the schema holds `'{}'`.
+    """
+    decoded: set[Permission] = set()
+    for code in getattr(user, column, None) or []:
+        try:
+            decoded.add(Permission(code))
+        except ValueError:
+            logger.warning(f"[ПРАВА] Невідоме право «{code}» у {column} працівника {user.id}")
+    return decoded
+
+
 def permissions_for(user: "Worker") -> list[Permission]:
     """The single place effective permissions are computed.
 
-    Bundle grants + the per-person elite override. Every consumer — route
-    guards, the WebSocket subscribe check, session responses — must call
-    this rather than reading a role map, or the is_elite override silently
-    stops applying there.
+    The bundle's grants, plus the person's own granted_permissions, minus
+    their revoked_permissions — in that order, so a revocation beats a bundle
+    row and a grant never resurrects what was revoked (the CHECK constraint
+    keeps the two arrays disjoint anyway). Every consumer — route guards, the
+    WebSocket subscribe check, session responses — must call this rather than
+    reading a role map, or the per-person overlay silently stops applying
+    there. The old is_elite override lives on as an ordinary
+    ACCESS_CONTROL_PANEL row in granted_permissions.
 
     Synchronous, and it must stay that way: half its callers hold no database
-    session. It reads the registry cache, which the API refreshes after every
-    edit and on a 60 s timer.
+    session. The bundle comes from the registry cache, which the API refreshes
+    after every edit and on a 60 s timer; the two arrays are columns of the
+    Worker row already in hand.
     """
-    perms = list(permissions_for_role(user.system_role))
-    if getattr(user, "is_elite", False) and Permission.ACCESS_CONTROL_PANEL not in perms:
-        perms.append(Permission.ACCESS_CONTROL_PANEL)
-    return perms
+    perms = set(permissions_for_role(user.system_role))
+    perms |= _overlay(user, "granted_permissions")
+    perms -= _overlay(user, "revoked_permissions")
+    return list(ordered_permissions(perms))
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:

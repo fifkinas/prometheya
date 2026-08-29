@@ -304,7 +304,7 @@ export default function ControlPanel() {
                     <MainTab
                         data={dashboardData}
                         live={isLive}
-                        canGrantElite={permissions.includes('manage_system')}
+                        canManageSystem={permissions.includes('manage_system')}
                         canAssignRoles={permissions.includes('assign_roles')}
                         canOverrideAttendance={permissions.includes('override_attendance')}
                         canEditContacts={permissions.includes('register_workers')}
@@ -343,7 +343,7 @@ export default function ControlPanel() {
                     <PeopleTab
                         workers={dashboardData.workers}
                         liveAttendance={dashboardData.liveAttendance}
-                        canGrantElite={permissions.includes('manage_system')}
+                        canManageSystem={permissions.includes('manage_system')}
                         canAssignRoles={permissions.includes('assign_roles')}
                         canOverrideAttendance={permissions.includes('override_attendance')}
                         canRegister={permissions.includes('register_workers')}

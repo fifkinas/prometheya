@@ -53,6 +53,7 @@ class RoleRecord:
         "display_order",
         "is_builtin",
         "is_management",
+        "is_post_base",
         "label_uk",
         "long_session",
         "permissions",
@@ -69,6 +70,7 @@ class RoleRecord:
         is_builtin: bool = True,
         is_management: bool = False,
         long_session: bool = False,
+        is_post_base: bool = False,
     ) -> None:
         self.code = code
         self.label_uk = label_uk
@@ -77,6 +79,7 @@ class RoleRecord:
         self.is_builtin = is_builtin
         self.is_management = is_management
         self.long_session = long_session
+        self.is_post_base = is_post_base
         self.permissions = ordered_permissions(permissions)
 
 
@@ -129,29 +132,22 @@ SUPERVISOR_RANK = 5
 # list is closed and will only ever shrink.
 LEGACY_MANAGEMENT_SPECIALIZATIONS = ("director", "shift_supervisor")
 
-# The posts whose default bundle cannot be written in «Довідник посад».
+# Every post carries its own auto-managed bundle («базові права посади»),
+# created by the D1 migration and by create_specialization, and named after
+# the dictionary row it belongs to: `post_{spec.id}`. The id and not the code,
+# because a post's code is free Ukrainian text the director may rename, and a
+# bundle code is a stable key stored in workers.system_role.
 #
-# `assert_usable_as_post_default` refuses a long-session bundle as a post's
-# default, and it is right to: registering a new hire straight onto such a post
-# would mint an account that cannot sign in at all, because a password role
-# with no linked Telegram is answered 403. The two senior trades are exactly
-# that shape -- their whole point is authority over their own trade, which is
-# the `senior` bundle -- so the dictionary holds `worker` for them and always
-# will.
-#
-# Which left a real hole. A director moves somebody onto «Старший зварник» and
-# the panel offers no rights at all, because the dictionary has nothing to
-# offer; the owner asked on 28.08.2026 why rights do not follow the post.
-# Moving an EXISTING person is not registering a new one: they already hold an
-# account, and the promotion path asks them for a password and a Telegram link
-# before the new rights are usable. So the suggestion is overlaid here instead.
-# Named, and short, because it is a claim about two specific job titles rather
-# than a rule; a post a director invents is not in it and gets the dictionary's
-# answer.
-SENIOR_POST_BUNDLES: dict[str, str] = {
-    "senior_solderer": "senior",
-    "senior_welder": "senior",
-}
+# The prefix is a naming convention, not the truth — `roles.is_post_base` is
+# the flag everything filters on. It exists so a bundle created by hand in
+# «Системні ролі» can never collide with the next post's clone.
+POST_ROLE_PREFIX = "post_"
+
+
+def post_role_code(spec_id: int) -> str:
+    """The code of the bundle that belongs to the post with this id."""
+    return f"{POST_ROLE_PREFIX}{spec_id}"
+
 
 # A role nobody ordered sorts to the BOTTOM. Defaulting to 0 would park an
 # unknown role above «Керівник», which is the one place it must not be.
@@ -404,21 +400,23 @@ async def _read_roles(db: AsyncSession) -> dict[str, RoleRecord]:
                 Role.is_builtin,
                 Role.is_management,
                 Role.long_session,
+                Role.is_post_base,
             )
         )
     ).all()
     return {
-        code: RoleRecord(
-            code=code,
-            label_uk=label_uk,
-            rank=rank,
-            display_order=display_order,
-            is_builtin=bool(is_builtin),
-            is_management=bool(is_management),
-            long_session=bool(long_session),
-            permissions=granted.get(code, []),
+        row.code: RoleRecord(
+            code=row.code,
+            label_uk=row.label_uk,
+            rank=row.rank,
+            display_order=row.display_order,
+            is_builtin=bool(row.is_builtin),
+            is_management=bool(row.is_management),
+            long_session=bool(row.long_session),
+            is_post_base=bool(row.is_post_base),
+            permissions=granted.get(row.code, []),
         )
-        for code, label_uk, rank, display_order, is_builtin, is_management, long_session in rows
+        for row in rows
     }
 
 
@@ -444,9 +442,40 @@ async def refresh_roles(db: AsyncSession) -> dict[str, RoleRecord]:
         logger.error("[РОЛІ] Таблиця roles порожня — працюємо на зашитій карті прав")
         _ROLES = {}
     else:
+        await _check_worn_codes(db, loaded)
         _ROLES = loaded
     _LOADED_AT = time.monotonic()
     return roles_snapshot()
+
+
+async def _check_worn_codes(db: AsyncSession, loaded: dict[str, RoleRecord]) -> None:
+    """CRITICAL when somebody wears a code the snapshot cannot name.
+
+    Post bundles made this possible where it was not before: `roles` rows are
+    now created and repointed by machinery, and a bug in that machinery — a
+    post bundle deleted by hand, a restore of a partial dump — leaves its
+    wearers with a code `permissions_for` resolves to nothing. The FK is
+    RESTRICT, so reaching this line means the database itself was edited
+    around the application; the person affected sees only «доступ заборонено»,
+    which is why the log has to say the real sentence. CRITICAL, because
+    invariant 22's Telegram alarm is watching that level.
+
+    A failed check must not fail the refresh — the snapshot is still the best
+    available map, and the alarm is the point.
+    """
+    from database.models import Worker
+
+    try:
+        worn = (await db.execute(select(Worker.system_role).distinct())).scalars().all()
+    except Exception as e:
+        logger.error(f"[РОЛІ] Не вдалося звірити коди, що носяться: {e}")
+        return
+    for code in worn:
+        if code and code not in loaded:
+            logger.critical(
+                f"[РОЛІ] КРИТИЧНО: хтось носить набір «{code}», якого немає в таблиці roles — "
+                "ці люди зараз без жодного права"
+            )
 
 
 async def ensure_roles_fresh(
@@ -469,7 +498,25 @@ async def ensure_roles_fresh(
 
 
 def get_role(code: str | None) -> RoleRecord | None:
-    return roles_snapshot().get(code or "")
+    """The bundle behind a code — with a floor under the post bundles.
+
+    A post code the snapshot cannot name resolves to «Працівник» instead of
+    to nothing. Two ways to get here, and the answer is right for both:
+    the process is running on BUILTIN_ROLES (where no post bundle can ever
+    be listed, yet most of the plant wears one — resolving to None would be
+    a factory nobody can log into, the exact thing the fallback map exists
+    to prevent), or the row was deleted around the application (which
+    `_check_worn_codes` is already shouting about). Least privilege either
+    way: rank 0, no password login, a line worker's rights.
+
+    The record returned still says `code="worker"` — every caller reads the
+    rank, the rights and the flags off it, never the identity.
+    """
+    snapshot = roles_snapshot()
+    role = snapshot.get(code or "")
+    if role is None and (code or "").startswith(POST_ROLE_PREFIX):
+        return snapshot.get(DEFAULT_ROLE_CODE) or BUILTIN_ROLES[DEFAULT_ROLE_CODE]
+    return role
 
 
 def known_role(code: str | None) -> bool:

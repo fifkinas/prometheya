@@ -16,9 +16,8 @@ from sqlalchemy.future import select
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.permissions import Permission
 from core.role_registry import (
-    DEFAULT_ROLE_CODE,
     get_role,
-    role_label,
+    refresh_roles,
     role_rank,
 )
 from database.models import (
@@ -61,46 +60,47 @@ async def get_specializations(
     return list((await db.execute(stmt)).scalars().all())
 
 
-def assert_usable_as_post_default(actor: Worker, code: str) -> None:
-    """May this bundle stand as a post's default?
+def assert_registrable_bundle(actor: Worker, code: str, *, has_contact: bool) -> None:
+    """May this registrar mint an account carrying this post's bundle?
 
-    Two refusals, and both of them are about the people the default will be
-    applied to rather than about the person setting it:
+    Two refusals, both about the account being created rather than the post:
 
-    - a **long-session** bundle signs in with a password and a linked Telegram
-      account. A new hire has neither, so registering them onto such a post
-      would produce an account that cannot log in at all (get_current_user
-      answers 403 for a password role with no Telegram). Those bundles are
-      granted person by person, after the Telegram link exists.
-    - a bundle **at or above the setter's own rank** would let a supervisor
-      build a post that hands out more than they hold and then register people
-      onto it — the ladder rule from `assert_can_manage`, one level up.
+    - a bundle **at or above the registrar's own rank** would let a foreman
+      register somebody straight above himself — the ladder rule from
+      `assert_can_manage`, applied at the door. Re-checked here rather than
+      trusted from the dictionary, because REGISTER_WORKERS is held by people
+      the post's own editor outranks.
+    - a **long-session** bundle signs in with a password, and the login is
+      found by phone or e-mail — an account with neither is an account nobody
+      can ever sign into. This used to refuse such bundles as post defaults
+      outright; since D1 the two senior posts carry their `senior` clones
+      honestly, so the wall moved to the one place it was ever about: the
+      registration form, which simply has to fill in a contact.
     """
     role = get_role(code)
     if role is None:
         raise ValidationError("Невідомий набір прав")
-    if role.long_session:
-        raise ValidationError(
-            f"«{role.label_uk}» входить за паролем — такий набір призначають персонально, "
-            "а не посадою за замовчуванням"
-        )
     if role.rank >= role_rank(actor.system_role):
-        raise ForbiddenError("Не можна поставити посаді набір прав, рівний вашому або вищий")
+        raise ForbiddenError("Не можна зареєструвати людину з правами, рівними вашим або вищими")
+    if role.long_session and not has_contact:
+        raise ValidationError(
+            f"Посада «{role.label_uk}» входить за паролем — вкажіть телефон або пошту"
+        )
 
 
 async def create_specialization(
     db: AsyncSession,
     name: str,
     current_user: Worker,
-    default_role_code: str | None = None,
     background_tasks=None,
 ):
     """A new assignable post. The director types it in Ukrainian; the code IS
     the display string (reports already show unknown codes as-is).
 
-    `default_role_code` is «набір прав за замовчуванням» — what a person gets
-    when they are registered onto this post. It defaults to «Працівник», which
-    is what every post granted before posts carried rights at all.
+    Since D1 every post owns its bundle, seeded here as a clone of
+    «Працівник» (rank 0): MANAGE_POSTS on its own must not assemble
+    authority, so a fresh post grants exactly what no post granted — whoever
+    holds MANAGE_SYSTEM raises it afterwards from «Права посади».
 
     Whoever keeps the dictionary is told it changed. The owner, 21.08.2026:
     «когда бригадир добавит специальность hr, а не только в права доступа» —
@@ -111,14 +111,16 @@ async def create_specialization(
     `background_tasks` is optional so the service stays callable from a test
     or a script; without it the post is still created and nobody is told.
     """
+    # Imported here rather than at module scope: admin_rights imports
+    # role_service, which sits beside this module in admin_service's façade —
+    # a top-level import would make the two service layers a cycle.
+    from services.admin_rights import seed_post_bundle
+
     code = " ".join((name or "").split())
     if len(code) < 2:
         raise ValidationError("Вкажіть назву посади")
     if code in MANAGEMENT_SPECIALIZATIONS:
         raise ValidationError("Керівні посади призначаються не через довідник")
-
-    role_code = (default_role_code or DEFAULT_ROLE_CODE).strip()
-    assert_usable_as_post_default(current_user, role_code)
 
     dup = await db.execute(
         select(Specialization).where(func.lower(Specialization.code) == code.lower())
@@ -137,19 +139,26 @@ async def create_specialization(
     max_order = (
         await db.execute(select(func.coalesce(func.max(Specialization.display_order), 0)))
     ).scalar_one()
-    spec = Specialization(code=code, display_order=max_order + 1, default_role_code=role_code)
+    spec = Specialization(code=code, display_order=max_order + 1)
     db.add(spec)
+    # Flushed for its id: the bundle's code is `post_{id}`, so the row has to
+    # exist before its bundle can be named after it.
+    await db.flush()
+    await seed_post_bundle(db, spec)
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Посади",
-            description=f"Додано посаду «{code}», права: «{role_label(role_code)}»",
+            description=f"Додано посаду «{code}» — базові права як у «Працівник»",
         )
     )
     # A race between two directors lands on uq_specializations_code and the
     # central IntegrityError handler answers in Ukrainian (invariant 9).
     await db.commit()
     await db.refresh(spec)
+    # The very next registration onto this post reads the registry, and the
+    # registry must already know the bundle.
+    await refresh_roles(db)
 
     if background_tasks is not None:
         # After the commit, never before: a notice about a post that failed to
@@ -164,7 +173,7 @@ async def create_specialization(
                 {w.tg_chat_id for w in keepers},
                 f"🗂 <b>Нова посада:</b> «{html.escape(code)}»\n"
                 f"Додав: {html.escape(current_user.full_name)}\n"
-                f"Права нових призначень: «{html.escape(role_label(role_code))}»",
+                f"Права нових призначень: базові, як у «Працівник»",
             )
 
     return spec
@@ -176,19 +185,17 @@ async def update_specialization_flags(
     retired: bool | None,
     high_rate: bool | None,
     current_user: Worker,
-    default_role_code: str | None = None,
 ):
-    """Retire/restore a post, flip its pay tier, or change the rights it grants.
-    Never touches holders (D-5).
+    """Retire/restore a post, or flip its pay tier. Never touches holders (D-5).
 
     None means "leave unchanged" — the same partial-payload contract as the
     worker profile: an is_retired-only payload must not silently reset the
     rate flag, and vice versa.
 
-    Changing the bundle changes what the NEXT person registered onto the post
-    gets, and nothing else: people already holding the post keep the role they
-    were given. Re-permissioning a whole trade in one click is exactly the
-    silent, unreviewable change this batch exists to prevent.
+    The rights the post grants are no longer a field here: since D1 the post
+    owns its bundle, edited in «Права посади» through role_service.update_role
+    — which, unlike the old default swap, also revokes the sessions of
+    everybody already wearing it.
     """
     res = await db.execute(select(Specialization).where(Specialization.id == spec_id))
     spec = res.scalar_one_or_none()
@@ -196,22 +203,6 @@ async def update_specialization_flags(
         raise NotFoundError("Посаду не знайдено")
 
     changed = False
-    if default_role_code is not None and spec.default_role_code != default_role_code:
-        assert_usable_as_post_default(current_user, default_role_code)
-        old_label = role_label(spec.default_role_code)
-        spec.default_role_code = default_role_code
-        db.add(
-            AdminActionLog(
-                admin_name=current_user.full_name,
-                action_type="Посади",
-                description=(
-                    f"Права посади «{spec.code}»: «{old_label}» → "
-                    f"«{role_label(default_role_code)}» (для нових призначень)"
-                ),
-            )
-        )
-        changed = True
-
     if retired is not None and bool(spec.is_retired) != retired:
         spec.is_retired = retired
         action = "Виведено з ужитку" if retired else "Повернуто в ужиток"

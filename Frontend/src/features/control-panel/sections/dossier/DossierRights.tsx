@@ -1,31 +1,15 @@
 import { KeyRound, ShieldAlert, UserCog } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { Button, Select, type SelectOption } from '@/components/ui';
-import { getRoleLabel } from '@/lib/roles';
+import { adminApi, type WorkerRights } from '@/api/admin.api';
+import { staffKeys } from '@/api/queryKeys';
+import { Button, useToast } from '@/components/ui';
+import PermissionMatrix from '@/features/control-panel/sections/widgets/PermissionMatrix';
 
 interface DossierRightsProps {
-    /** The saved bundle this person holds — not the one the form is editing. */
-    roleCode: string;
-    /** The post currently chosen in the form, which may not be the saved one. */
-    formSpecialization: string;
-    /** Whether this dossier is the viewer's own. */
+    workerId: number;
+    /** Whether this dossier is the viewer's own — the password tools hide. */
     isSelf: boolean;
-    /** Whether the ladder lets the viewer change this person's bundle at all. */
-    canChangeRole: boolean;
-    /** The bundle the chosen post hands out, or null when it hands out none. */
-    postBundleCode: string | null;
-    /** Whether the person is already on the bundle their post hands out. */
-    rightsMatchPost: boolean;
-    /** Whether the viewer may hand out that bundle in particular. */
-    canApplyPostBundle: boolean;
-    roleLabelOf: (code: string) => string;
-    roleOptions: SelectOption[];
-    showOtherRights: boolean;
-    onToggleOtherRights: () => void;
-    onRoleChange: (code: string) => void;
-    isRoleChanging: boolean;
-    /** Whether this person's bundle signs in with a password rather than a code. */
-    signsInWithPassword: boolean;
     /** Opens the form that asks for the person's current password first. */
     onChangePassword: () => void;
     /** Whether the viewer is «Керівник» or «Програміст» — the server checks too. */
@@ -35,108 +19,132 @@ interface DossierRightsProps {
 }
 
 /**
- * Access rights, not the trade, and normally not a decision at all: the post
- * carries a set of rights and the person wears it. The full ladder is one click
- * away for the one solderer who is also a foreman. The Select offers only roles
- * the viewer may hand out (the server enforces the same ladder); below the top
- * tier the section turns read-only for a peer or superior.
+ * The dossier's «Права» tab: the post's base plus personal checkboxes.
  *
- * Promoting somebody with no password, or no Telegram, is allowed and always
- * was the point: both are demanded at their first login, which is where
- * refusing them actually keeps anybody out. Since 28.08.2026 nobody hands a
- * password over either — the person types one in themselves at that login — so
- * the buttons below are repairs, not steps in the promotion.
+ * Since D1 the post carries the base rights and the person carries the
+ * deviations — «в досье огромнейший список прав, поиск, галочки» (owner,
+ * 29.08.2026). Each click writes ONE cell through its own PUT, so two open
+ * panels cannot silently undo each other and the journal names the right.
  *
- * Presentational: every rule is decided in WorkerDossierModal and arrives here
- * already answered, so this file cannot disagree with the server about who may
- * hand out what.
+ * Every rule arrives as data (`editable`, `refusal`, `locked`,
+ * `viewer_permissions`), so a checkbox the server would refuse is grey with
+ * the reason under it instead of answering 403 after the click.
  */
 export default function DossierRights({
-    roleCode,
-    formSpecialization,
+    workerId,
     isSelf,
-    canChangeRole,
-    postBundleCode,
-    rightsMatchPost,
-    canApplyPostBundle,
-    roleLabelOf,
-    roleOptions,
-    showOtherRights,
-    onToggleOtherRights,
-    onRoleChange,
-    isRoleChanging,
-    signsInWithPassword,
     onChangePassword,
     canResetPassword,
     onResetPassword,
     isResettingPassword,
 }: DossierRightsProps) {
+    const toast = useToast();
+    const queryClient = useQueryClient();
+
+    // Fresh per open, like the contacts: rights are edited from two panels
+    // and a stale matrix would offer to grant what is already granted.
+    const { data: rights, error } = useQuery({
+        queryKey: staffKeys.workerRights(workerId),
+        queryFn: () => adminApi.getWorkerRights(workerId),
+        staleTime: 0,
+    });
+
+    const toggleMut = useMutation({
+        mutationFn: ({ code, enabled }: { code: string; enabled: boolean }) =>
+            adminApi.setWorkerPermission(workerId, code, enabled),
+        onSuccess: (res, { code, enabled }) => {
+            const { changed, sessions_ended, granted, revoked, effective } = res.data;
+            if (changed && granted && revoked && effective) {
+                // The answer carries the arrays; writing them into the cache
+                // beats refetching a matrix the server just described.
+                queryClient.setQueryData<WorkerRights>(
+                    staffKeys.workerRights(workerId),
+                    (current) => (current ? { ...current, granted, revoked, effective } : current),
+                );
+            }
+            const label = rights?.all_permissions.find((p) => p.code === code)?.label ?? code;
+            toast.success(
+                enabled
+                    ? `Надано право «${label}»`
+                    : sessions_ended > 0
+                      ? `Знято право «${label}». Активних сесій завершено: ${sessions_ended}`
+                      : `Знято право «${label}»`,
+            );
+        },
+        onError: (err: Error) => toast.error(err.message, 6000),
+    });
+
     return (
-        <div className="mt-6 rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50">
+        <div className="rounded-lg border border-line-strong bg-surface-raised/40 p-4">
             <span className="mb-2 inline-flex items-center gap-2 text-sm font-semibold">
                 <UserCog size={16} aria-hidden="true" />
                 Права доступу
             </span>
-            {canChangeRole ? (
+
+            {error ? (
+                <p role="alert" className="text-sm font-semibold text-danger">
+                    {error.message}
+                </p>
+            ) : !rights ? (
+                <p className="text-sm text-ink-subtle">Завантаження…</p>
+            ) : (
                 <>
-                    <p className="text-sm font-semibold text-ink">
-                        {rightsMatchPost
-                            ? `Права: за посадою — ${roleLabelOf(roleCode)}`
-                            : `Права: ${roleLabelOf(roleCode)}`}
+                    <p className="text-sm text-ink">
+                        База — за посадою: <b>{rights.role_label}</b>
                     </p>
-                    {!rightsMatchPost && postBundleCode && (
-                        <p className="mt-1 text-xs text-ink-muted">
-                            {/* One template string, not three JSX children:
-                                a sentence split across text nodes is a
-                                sentence a screen reader reads in pieces. */}
-                            {`Посада «${getRoleLabel(formSpecialization)}» за замовчуванням дає «${roleLabelOf(postBundleCode)}».`}
+                    <p className="mb-3 mt-1 text-xs text-ink-muted">
+                        Галочки нижче — особисті винятки понад базу чи всупереч їй. Зміна посади
+                        знімає їх і повертає людину до бази нової посади.
+                    </p>
+
+                    {!rights.editable && rights.refusal && (
+                        <p className="mb-3 rounded-md bg-surface-raised px-3 py-2 text-sm text-ink-muted">
+                            {rights.refusal}
                         </p>
                     )}
-                    <div className="mt-2 flex flex-wrap gap-2">
-                        {!rightsMatchPost && postBundleCode && canApplyPostBundle && (
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={isRoleChanging}
-                                onClick={() => onRoleChange(postBundleCode)}
-                            >
-                                Застосувати права посади
-                            </Button>
-                        )}
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={onToggleOtherRights}
-                        >
-                            {showOtherRights ? 'Згорнути' : 'Інші права…'}
-                        </Button>
-                    </div>
-                    {showOtherRights && (
-                        <>
-                            <Select
-                                selectSize="sm"
-                                className="mt-3 font-semibold"
-                                value={roleCode}
-                                disabled={isRoleChanging}
-                                options={roleOptions}
-                                onChange={(e) => onRoleChange(e.target.value)}
-                            />
-                            <p className="mt-2 text-xs text-ink-muted">
-                                {isSelf
-                                    ? 'Це ваш профіль: собі можна призначити лише роль того самого рівня — знизити або підвищити її може лише інший керівник. Після зміни вашу сесію буде завершено.'
-                                    : 'Права окремо від посади — для людини, яка виконує ще й іншу роботу. Посада вгорі лишається професією у звітах. Після зміни активну сесію людини буде завершено.'}
-                            </p>
-                        </>
-                    )}
+
+                    <PermissionMatrix
+                        rows={rights.all_permissions.map(({ code, label }) => {
+                            const checked = rights.effective.includes(code);
+                            const isLocked = rights.locked.includes(code);
+                            const held = rights.viewer_permissions.includes(code);
+                            // Granting needs the right in the viewer's own
+                            // hands; taking away does not — the server draws
+                            // the same line in set_worker_permission.
+                            const unreachable = !checked && !held;
+                            return {
+                                code,
+                                label,
+                                checked,
+                                disabled:
+                                    !rights.editable ||
+                                    isLocked ||
+                                    unreachable ||
+                                    toggleMut.isPending,
+                                ...(isLocked
+                                    ? {
+                                          description:
+                                              '«Керівник» — аварійний доступ, це право незнімне',
+                                      }
+                                    : unreachable
+                                      ? { description: 'Цього права немає у вас' }
+                                      : {}),
+                                ...(rights.granted.includes(code)
+                                    ? { badge: 'змінено вручну' }
+                                    : rights.revoked.includes(code)
+                                      ? { badge: 'знято вручну' }
+                                      : {}),
+                            };
+                        })}
+                        onToggle={(code, enabled) => toggleMut.mutate({ code, enabled })}
+                    />
 
                     {/* Two doors, and which one is right depends on whether the
                         person still knows their password. Neither is offered on
                         your own dossier: the server refuses both there, and your
                         own password is changed in your own cabinet. */}
-                    {!isSelf && signsInWithPassword && (
-                        <div className="mt-3 flex flex-col gap-3 border-t border-line pt-3">
+                    {!isSelf && rights.long_session && (
+                        <div className="mt-4 flex flex-col gap-3 border-t border-line pt-3">
                             <div>
                                 <Button
                                     type="button"
@@ -174,11 +182,6 @@ export default function DossierRights({
                         </div>
                     )}
                 </>
-            ) : (
-                <p className="text-sm text-ink-muted">
-                    {roleLabelOf(roleCode)} — роль, рівну вашій або вищу, може змінити лише вищий
-                    керівник.
-                </p>
             )}
         </div>
     );

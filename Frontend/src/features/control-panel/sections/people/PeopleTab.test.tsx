@@ -21,8 +21,8 @@ vi.mock('@/api/director.api', () => ({
 }));
 vi.mock('@/api/admin.api', () => ({
     adminApi: {
-        setWorkerElite: vi.fn(),
-        updateWorkerRole: vi.fn(),
+        getWorkerRights: vi.fn(),
+        setWorkerPermission: vi.fn(),
         updateWorkerProfile: vi.fn(),
         changeWorkerPassword: vi.fn(),
         resetWorkerPassword: vi.fn(),
@@ -51,7 +51,6 @@ const person = (over: Partial<StaffMember>): StaffMember => ({
     unique_code: '014',
     specialization: 'solderer',
     system_role: 'worker',
-    is_elite: false,
     is_hidden: false,
     today_total: 0,
     today_output: 0,
@@ -68,7 +67,7 @@ const WORKERS = [
 ];
 
 interface Overrides {
-    canGrantElite?: boolean;
+    canManageSystem?: boolean;
     canAssignRoles?: boolean;
     canArchive?: boolean;
     canDelete?: boolean;
@@ -78,8 +77,8 @@ interface Overrides {
 const baseProps = (over: Overrides = {}) => ({
     workers: WORKERS,
     liveAttendance: [],
-    canGrantElite: over.canGrantElite ?? false,
-    canAssignRoles: over.canAssignRoles ?? over.canGrantElite ?? false,
+    canManageSystem: over.canManageSystem ?? false,
+    canAssignRoles: over.canAssignRoles ?? over.canManageSystem ?? false,
     canOverrideAttendance: false,
     canRegister: true,
     canArchive: over.canArchive ?? true,
@@ -166,7 +165,7 @@ describe('PeopleTab', () => {
 
     it('opens the person on the right, with a tab for each thing about them', async () => {
         const user = userEvent.setup();
-        renderTab({ canGrantElite: true });
+        renderTab({ canManageSystem: true });
 
         await user.click(screen.getByText('Петренко Петро'));
 
@@ -179,12 +178,11 @@ describe('PeopleTab', () => {
     });
 
     it('hides «Права» and «Журнал» from a viewer who cannot hand rights out', async () => {
-        // «Журнал» joined «Права» behind the same flag on 26.08.2026: the
-        // action journal is the plant's audit trail, and the server gates it
-        // on `manage_system` (audit L-1). A foreman opening the tab would get
-        // «Недостатньо прав» — better not to draw it.
+        // «Права» reads `assign_roles` (D1); «Журнал» reads `manage_system` —
+        // the action journal is the plant's audit trail (audit L-1). A foreman
+        // opening either tab would get «Недостатньо прав» — better not drawn.
         const user = userEvent.setup();
-        renderTab({ canGrantElite: false });
+        renderTab({ canManageSystem: false });
 
         await user.click(screen.getByText('Петренко Петро'));
 
@@ -288,7 +286,7 @@ describe('the three sections of «Люди»', () => {
         const user = userEvent.setup();
         vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({
             status: 'success',
-            data: { role_suggestion: null },
+            data: { rights_reset: null },
         });
         renderTab();
 

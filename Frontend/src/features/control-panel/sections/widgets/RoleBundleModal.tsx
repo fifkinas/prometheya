@@ -1,25 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-import {
-    Badge,
-    Button,
-    Input,
-    Modal,
-    Select,
-    Switch,
-    useConfirm,
-    useToast,
-    type SelectOption,
-} from '@/components/ui';
-import {
-    staffApi,
-    type PermissionInfo,
-    type SystemRole,
-    type SystemRolesPayload,
-} from '@/api/staff.api';
+import { Badge, Button, Input, Modal, Select, Switch, useConfirm, useToast } from '@/components/ui';
+import { staffApi, type SystemRole, type SystemRolesPayload } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
-import { FULL_AUTHORITY_RANK, canAssignRank, canManageRank, roleCodeFromLabel } from '@/lib/roles';
+import PermissionMatrix from './PermissionMatrix';
+import { rankOptions } from './rankOptions';
+import { canManageRank, roleCodeFromLabel } from '@/lib/roles';
 
 /**
  * Creating and editing one «набір прав» (batch 10).
@@ -49,49 +36,9 @@ interface RoleBundleModalProps {
     /** Everything GET /admin/roles said — the columns, the ladder, the limits. */
     payload: SystemRolesPayload;
     onClose: () => void;
-    /** Called with the saved bundle's code, so a caller can select it. */
-    onSaved?: (code: string) => void;
 }
 
-/**
- * «Рівень 3 — як «Бригадир»»: the number alone means nothing to a director.
- * Derived from the bundles that actually sit on that step rather than from a
- * table of names — a hardcoded one would be wrong the day a bundle moves.
- */
-function rankOptions(
-    roles: SystemRole[],
-    viewerRank: number,
-    currentRank: number,
-    floor: number,
-): SelectOption[] {
-    const namesByRank = new Map<number, string[]>();
-    for (const role of roles) {
-        namesByRank.set(role.rank, [...(namesByRank.get(role.rank) ?? []), role.label]);
-    }
-    // Full authority reaches its own step; everyone below stops one short of
-    // theirs. That is the difference that used to grey out «Директор».
-    const ceiling = viewerRank >= FULL_AUTHORITY_RANK ? viewerRank : viewerRank - 1;
-    const highest = Math.max(ceiling, currentRank, 0);
-    const options: SelectOption[] = [];
-    for (let rank = 0; rank <= highest; rank += 1) {
-        const peers = namesByRank.get(rank) ?? [];
-        options.push({
-            value: String(rank),
-            label: peers.length ? `Рівень ${rank} — як «${peers.join('», «')}»` : `Рівень ${rank}`,
-            // Out of the viewer's reach, or below the floor a protected bundle
-            // may not sink under.
-            disabled: !canAssignRank(viewerRank, rank) || rank < floor,
-        });
-    }
-    return options;
-}
-
-export default function RoleBundleModal({
-    bundle,
-    payload,
-    onClose,
-    onSaved,
-}: RoleBundleModalProps) {
+export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundleModalProps) {
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
@@ -163,7 +110,7 @@ export default function RoleBundleModal({
                 sessionRefreshed: res.data.session_refreshed,
             };
         },
-        onSuccess: ({ code: savedCode, sessionsEnded, sessionRefreshed }) => {
+        onSuccess: ({ sessionsEnded, sessionRefreshed }) => {
             // A director editing the bundle on their own back is counted among
             // the holders the server logged out, but the same response handed
             // them a replacement cookie -- so they are not one of the people
@@ -177,7 +124,6 @@ export default function RoleBundleModal({
                       : 'Набір прав збережено',
             );
             refresh();
-            onSaved?.(savedCode);
             onClose();
         },
         onError: (err: Error) => toast.error(err.message, 6000),
@@ -192,13 +138,6 @@ export default function RoleBundleModal({
         },
         onError: (err: Error) => toast.error(err.message, 6000),
     });
-
-    const toggle = (permission: PermissionInfo, next: boolean) =>
-        setGranted((current) =>
-            next
-                ? [...current, permission.code]
-                : current.filter((existing) => existing !== permission.code),
-        );
 
     const submit = async () => {
         if (label.trim().length < 2) {
@@ -330,29 +269,30 @@ export default function RoleBundleModal({
                     <p className="mb-3 text-xs text-ink-muted">
                         Видати право, якого немає у вас, не можна — такі рядки неактивні.
                     </p>
-                    <div className="flex flex-col gap-2">
-                        {payload.all_permissions.map((permission) => {
+                    <PermissionMatrix
+                        rows={payload.all_permissions.map((permission) => {
                             const held = payload.viewer_permissions.includes(permission.code);
                             const isLocked = locked.includes(permission.code);
-                            return (
-                                <Switch
-                                    key={permission.code}
-                                    checked={toSave.includes(permission.code)}
-                                    disabled={!editable || !held || isLocked}
-                                    onChange={(next) => toggle(permission, next)}
-                                    label={permission.label}
-                                    description={
-                                        isLocked
-                                            ? 'Незнімне: цим правом систему відновлюють'
-                                            : held
-                                              ? undefined
-                                              : 'Цього права немає у вас'
-                                    }
-                                    className="rounded-md bg-surface-raised px-3 py-2"
-                                />
-                            );
+                            return {
+                                code: permission.code,
+                                label: permission.label,
+                                checked: toSave.includes(permission.code),
+                                disabled: !editable || !held || isLocked,
+                                ...(isLocked
+                                    ? { description: 'Незнімне: цим правом систему відновлюють' }
+                                    : held
+                                      ? {}
+                                      : { description: 'Цього права немає у вас' }),
+                            };
                         })}
-                    </div>
+                        onToggle={(code, next) =>
+                            setGranted((current) =>
+                                next
+                                    ? [...current, code]
+                                    : current.filter((existing) => existing !== code),
+                            )
+                        }
+                    />
                 </div>
 
                 <div className="flex flex-wrap justify-between gap-2 border-t border-line pt-4">

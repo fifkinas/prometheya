@@ -15,7 +15,7 @@ import uuid
 import pytest
 from sqlalchemy.future import select
 
-from database.models import Worker
+from database.models import Role, Specialization, Worker
 
 pytestmark = pytest.mark.db
 
@@ -392,23 +392,42 @@ async def test_the_hr_manager_keeps_the_dictionary_without_the_rights_matrix(
 
 
 async def test_the_hr_manager_cannot_arm_a_post_with_a_management_bundle(
-    client, make_worker, auth_cookie
+    client, db, make_worker, auth_cookie
 ):
     """The split hands out no new capability: she may name a post, not arm one.
 
-    Every shipped management bundle signs in with a password, so this one is
-    refused by the long-session rule; a bundle a director builds by hand would
-    hit the rank rule in the same guard, which compares with the AUTHOR.
+    Before D1 the danger was the creation payload's default bundle; now a new
+    post is born as a worker clone whoever adds it, and the only door that
+    raises it — «Права посади» — is MANAGE_SYSTEM, refused to HR since
+    21.08.2026. So the post lands harmless, and her attempt to arm it lands
+    on the closed door.
     """
     hr = await make_worker("hr")
 
-    resp = await client.post(
+    created = await client.post(
         "/api/v1/admin/specializations",
-        json={"name": "Начальник цеху", "default_role_code": "super_admin"},
+        json={"name": "Начальник цеху"},
         headers=auth_cookie(hr),
     )
-    assert resp.status_code == 422, resp.text
-    assert "парол" in resp.text, "відмова має пояснювати причину українською"
+    assert created.status_code == 201, created.text
+    post = created.json()["data"]
+
+    armed = await client.put(
+        f"/api/v1/admin/specializations/{post['id']}/permissions",
+        json={"rank": 3, "is_management": True, "long_session": True},
+        headers=auth_cookie(hr),
+    )
+    assert armed.status_code == 403, armed.text
+
+    stored = (
+        await db.execute(Specialization.__table__.select().where(Specialization.id == post["id"]))
+    ).one()
+    bundle = (
+        await db.execute(Role.__table__.select().where(Role.code == stored.default_role_code))
+    ).one()
+    assert bundle.is_management is False
+    assert bundle.long_session is False
+    assert bundle.rank == 0
 
 
 async def test_the_programmer_post_reads_first_and_hr_stops_sinking(db):

@@ -383,7 +383,7 @@ async def test_a_new_post_is_announced_to_whoever_keeps_the_dictionary(db, make_
 
     background = BackgroundTasks()
     name = f"Фрезерувальник {uuid.uuid4().hex[:6]}"
-    await admin_service.create_specialization(db, name, author, None, background)
+    await admin_service.create_specialization(db, name, author, background)
 
     assert len(background.tasks) == 1, "оповіщення ставиться у чергу після коміту, один раз"
     task = background.tasks[0]
@@ -410,7 +410,7 @@ async def test_a_post_added_by_the_only_keeper_notifies_nobody(db, make_worker):
 
     background = BackgroundTasks()
     await admin_service.create_specialization(
-        db, f"Шліфувальник {uuid.uuid4().hex[:6]}", author, None, background
+        db, f"Шліфувальник {uuid.uuid4().hex[:6]}", author, background
     )
 
     assert background.tasks == []

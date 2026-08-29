@@ -2,20 +2,10 @@ import { Archive, Save, Trash2 } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow } from '@/api/director.api';
-import {
-    BlockingOverlay,
-    Button,
-    Card,
-    Input,
-    Select,
-    TabPanel,
-    Tabs,
-    type TabItem,
-} from '@/components/ui';
+import { Button, Card, Input, Select, TabPanel, Tabs, type TabItem } from '@/components/ui';
 import DossierAttendance from '@/features/control-panel/sections/dossier/DossierAttendance';
 import DossierContacts from '@/features/control-panel/sections/dossier/DossierContacts';
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
-import DossierPanelAccess from '@/features/control-panel/sections/dossier/DossierPanelAccess';
 import DossierPasswordForm from '@/features/control-panel/sections/dossier/DossierPasswordForm';
 import DossierRights from '@/features/control-panel/sections/dossier/DossierRights';
 import DossierVisibility from '@/features/control-panel/sections/dossier/DossierVisibility';
@@ -29,7 +19,8 @@ import { getRoleLabel } from '@/lib/roles';
 
 interface PersonCardProps {
     worker: StaffMember;
-    canGrantElite: boolean;
+    /** manage_system — «Журнал», visibility and stealth are behind it. */
+    canManageSystem: boolean;
     /** Whether the viewer may put a bundle on this person (`assign_roles`). */
     canAssignRoles: boolean;
     canOverrideAttendance: boolean;
@@ -71,7 +62,7 @@ type PersonTabId = 'data' | 'attendance' | 'output' | 'pay' | 'rights' | 'journa
  */
 export default function PersonCard({
     worker,
-    canGrantElite,
+    canManageSystem,
     canAssignRoles,
     canOverrideAttendance,
     canEditContacts,
@@ -114,25 +105,16 @@ export default function PersonCard({
         // The same days as «Явка», read for money. Behind export_salary, like
         // the payroll workbook and the «Оплати» section of the panel.
         ...(canSeePay ? [{ id: 'pay', label: 'Оплати' }] : []),
-        // See WorkerDossierModal: the tab opens on either right, and each
-        // block inside it is then gated on its own.
-        ...(canAssignRoles || canGrantElite ? [{ id: 'rights', label: 'Права' }] : []),
+        // Since D1 the tab is the personal-rights matrix and nothing else,
+        // so the one right that edits the matrix is the one that opens it.
+        ...(canAssignRoles ? [{ id: 'rights', label: 'Права' }] : []),
         // «Журнал» reads /director/action-logs, which asks for manage_system
-        // since the audit (L-1) — the same flag «Права» is behind.
-        ...(canGrantElite ? [{ id: 'journal', label: 'Журнал' }] : []),
+        // since the audit (L-1).
+        ...(canManageSystem ? [{ id: 'journal', label: 'Журнал' }] : []),
     ];
     // The remembered tab may be one this viewer cannot see — «Права» is behind
-    // manage_system — so fall back rather than render an empty card.
+    // assign_roles — so fall back rather than render an empty card.
     const activeTab: PersonTabId = tabs.some((t) => t.id === storedTab) ? storedTab : 'data';
-
-    if (d.isRefreshingSession) {
-        return (
-            <BlockingOverlay
-                label="Оновлюємо ваші права…"
-                hint="Роль змінено. Панель перечитує дані — це займе кілька секунд."
-            />
-        );
-    }
 
     return (
         // `min-w-0`: the card is a grid item, and its automatic minimum is
@@ -161,8 +143,11 @@ export default function PersonCard({
                     № {d.worker.unique_code}
                 </span>
                 <p className="w-full text-sm text-ink-muted">
-                    {getRoleLabel(d.worker.specialization) || 'Без посади'} ·{' '}
-                    {d.roleLabelOf(d.worker.system_role)}
+                    {/* The badge names a bundle worn ON TOP of the post —
+                        «Директор», «Бригадир». Wearing the post's own bundle
+                        is the ordinary case and adds nothing to the title. */}
+                    {getRoleLabel(d.worker.specialization) || 'Без посади'}
+                    {d.roleBadge && ` · ${d.roleBadge}`}
                 </p>
             </header>
 
@@ -210,7 +195,7 @@ export default function PersonCard({
                     </div>
 
                     {canEditContacts && <DossierContacts {...d.contacts} />}
-                    {canGrantElite && (
+                    {canManageSystem && (
                         <DossierVisibility form={d.editData} onChange={d.patchEdit} />
                     )}
 
@@ -296,42 +281,16 @@ export default function PersonCard({
                 </TabPanel>
             )}
 
-            {(canAssignRoles || canGrantElite) && (
+            {canAssignRoles && (
                 <TabPanel id="rights" active={activeTab}>
-                    <div className="flex flex-col gap-4">
-                        {canAssignRoles && (
-                            <DossierRights
-                                roleCode={d.worker.system_role}
-                                formSpecialization={d.editData.specialization}
-                                isSelf={d.isSelf}
-                                canChangeRole={d.canChangeRole}
-                                postBundleCode={d.postBundleCode}
-                                rightsMatchPost={d.rightsMatchPost}
-                                canApplyPostBundle={d.canApplyPostBundle}
-                                roleLabelOf={d.roleLabelOf}
-                                roleOptions={d.roleOptions}
-                                showOtherRights={d.showOtherRights}
-                                onToggleOtherRights={d.toggleOtherRights}
-                                onRoleChange={(code) => void d.handleRoleChange(code)}
-                                isRoleChanging={d.isChangingRole}
-                                signsInWithPassword={d.signsInWithPassword}
-                                onChangePassword={d.openPasswordForm}
-                                canResetPassword={d.canResetPassword}
-                                onResetPassword={() => void d.handleResetPassword()}
-                                isResettingPassword={d.isResettingPassword}
-                            />
-                        )}
-                        {canGrantElite && (
-                            <DossierPanelAccess
-                                roleCode={d.worker.system_role}
-                                roleLabel={d.roleLabelOf(d.worker.system_role)}
-                                isElite={Boolean(d.worker.is_elite)}
-                                panelAccessFromRole={d.panelAccessFromRole}
-                                onChange={d.setElite}
-                                isPending={d.isSettingElite}
-                            />
-                        )}
-                    </div>
+                    <DossierRights
+                        workerId={d.worker.id}
+                        isSelf={d.isSelf}
+                        onChangePassword={d.openPasswordForm}
+                        canResetPassword={d.canResetPassword}
+                        onResetPassword={() => void d.handleResetPassword()}
+                        isResettingPassword={d.isResettingPassword}
+                    />
                 </TabPanel>
             )}
 

@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive } from 'lucide-react';
 
 import { AvatarPicker, Button, Input, Modal, Select, useConfirm, useToast } from '@/components/ui';
-import { postRoleConfirm } from '@/features/staff/postRolePrompt';
 import {
     adminApi,
     type PhotoCrop,
@@ -294,29 +293,51 @@ export default function WorkerCardModal({
             };
             return adminApi.updateWorkerProfile(worker.id, payload);
         },
-        onSuccess: async (res) => {
+        onSuccess: (res) => {
             void queryClient.invalidateQueries({ queryKey: directorKeys.all });
             void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
             void queryClient.invalidateQueries({ queryKey: staffKeys.workerContacts(worker.id) });
             toast.success('Картку збережено');
-            // The post's default bundle, if this save moved the person onto a
-            // post that grants a different one (audit M-3). The card is saved
-            // either way — this is a second, named act.
-            const suggestion = res.data?.role_suggestion;
-            if (suggestion && (await confirm(postRoleConfirm(suggestion)))) {
-                try {
-                    await adminApi.updateWorkerRole(worker.id, suggestion.role_code);
-                    void queryClient.invalidateQueries({ queryKey: directorKeys.all });
-                    void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
-                    toast.success(`Права змінено: ${suggestion.role_label}`);
-                } catch (e) {
-                    toast.error(e instanceof Error ? e.message : 'Не вдалося змінити права', 6000);
-                }
+            // Since D1 a post change resets the personal overlay server-side.
+            // The question was asked BEFORE the save (see submit); here we
+            // only say what the server did.
+            const reset = res.data?.rights_reset;
+            if (reset) {
+                toast.success(
+                    `Права скинуто до базових: ${reset.new_role_label}` +
+                        (reset.removed_overrides > 0
+                            ? ` (знято особистих змін: ${reset.removed_overrides})`
+                            : ''),
+                    8000,
+                );
+                void queryClient.invalidateQueries({
+                    queryKey: staffKeys.workerRights(worker.id),
+                });
             }
             onClose();
         },
         onError: (e: Error) => setError(e.message || "Помилка з'єднання з сервером"),
     });
+
+    // The post carries the base rights (D1), so changing it is a rights
+    // event: the server resets personal exceptions and ends the person's
+    // sessions. Asked before the save — after it there is nothing to decline.
+    const submit = async () => {
+        if (specialization !== normalizeRoleKey(worker.specialization)) {
+            const ok = await confirm({
+                title: 'Змінити посаду?',
+                message:
+                    `${worker.full_name}: ${getRoleLabel(worker.specialization) || 'Без посади'} → ` +
+                    `${getRoleLabel(specialization) || 'Без посади'}. ` +
+                    'Права буде скинуто до базових нової посади, особисті винятки зникнуть. ' +
+                    'Активні сесії людини буде завершено — увійти доведеться заново.',
+                confirmLabel: 'Змінити посаду',
+                danger: true,
+            });
+            if (!ok) return;
+        }
+        save.mutate();
+    };
 
     return (
         <Modal
@@ -330,7 +351,7 @@ export default function WorkerCardModal({
                         variant="success"
                         size="lg"
                         className="flex-[2]"
-                        onClick={() => save.mutate()}
+                        onClick={() => void submit()}
                         isLoading={save.isPending}
                         disabled={!changed || Boolean(problem) || archiveMut.isPending}
                     >

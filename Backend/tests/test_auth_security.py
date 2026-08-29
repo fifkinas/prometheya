@@ -231,23 +231,23 @@ async def test_a_senior_may_open_the_roster_the_promotion_was_for(client, make_w
 
 
 # ---------------------------------------------------------------------------
-# Elite access: the per-person Control Panel override («елітний бригадир»)
+# Per-person rights: the Control Panel override rides the granted array (D1)
 
 
-async def test_non_elite_sub_admin_cannot_grant_elite(client, make_worker, auth_cookie):
-    """The toggle needs MANAGE_SYSTEM, which a plain foreman never holds."""
+async def test_a_foreman_cannot_reach_the_permissions_route(client, make_worker, auth_cookie):
+    """The checkbox needs ASSIGN_ROLES, which a plain foreman never holds."""
     foreman = await make_worker(role="sub_admin")
     target = await make_worker(role="sub_admin")
 
     resp = await client.put(
-        f"/api/v1/admin/worker/{target.id}/elite",
-        json={"is_elite": True},
+        f"/api/v1/admin/worker/{target.id}/permissions",
+        json={"permission": "access_control_panel", "enabled": True},
         headers=auth_cookie(foreman),
     )
     assert resp.status_code == 403
 
 
-async def test_director_grants_elite_and_it_is_audited(client, make_worker, auth_cookie, db):
+async def test_director_grants_the_panel_and_it_is_audited(client, make_worker, auth_cookie, db):
     from sqlalchemy.future import select
 
     from database.models import AdminActionLog
@@ -256,56 +256,60 @@ async def test_director_grants_elite_and_it_is_audited(client, make_worker, auth
     target = await make_worker(role="sub_admin")
 
     resp = await client.put(
-        f"/api/v1/admin/worker/{target.id}/elite",
-        json={"is_elite": True},
+        f"/api/v1/admin/worker/{target.id}/permissions",
+        json={"permission": "access_control_panel", "enabled": True},
         headers=auth_cookie(director),
     )
-    assert resp.status_code == 200
+    assert resp.status_code == 200, resp.text
 
     await db.refresh(target)
-    assert target.is_elite is True
+    assert "access_control_panel" in (target.granted_permissions or [])
 
     logs_res = await db.execute(
         select(AdminActionLog).where(AdminActionLog.action_type == "Доступ")
     )
     logs = logs_res.scalars().all()
     assert any(target.full_name in log.description for log in logs), (
-        "перемикання доступу не залишило запису в журналі дій"
+        "видане право не залишило запису в журналі дій"
     )
 
 
-async def test_elite_toggle_on_plain_worker_is_refused(client, make_worker, auth_cookie):
-    """A worker has no management session to carry the permission — no dead flags."""
+async def test_own_rights_are_refused_even_at_the_top(client, make_worker, auth_cookie):
+    """
+    Rank 6 does not open your own card: the road from one compromised
+    director session to «everything, forever» has to run through a second
+    person, the same rule update_worker_role enforces.
+    """
     director = await make_worker(role="super_admin")
+
+    resp = await client.put(
+        f"/api/v1/admin/worker/{director.id}/permissions",
+        json={"permission": "delete_action_logs", "enabled": True},
+        headers=auth_cookie(director),
+    )
+    assert resp.status_code == 403
+
+
+async def test_nobody_hands_out_a_right_they_do_not_hold(client, make_worker, auth_cookie):
+    """
+    HR holds ASSIGN_ROLES but not MANAGE_SYSTEM: the checkbox passes on what
+    the granter carries, it does not mint rights out of thin air. Without
+    this rule ASSIGN_ROLES alone would be a road to the whole system.
+    """
+    hr = await make_worker(role="hr")
     target = await make_worker(role="worker")
 
     resp = await client.put(
-        f"/api/v1/admin/worker/{target.id}/elite",
-        json={"is_elite": True},
-        headers=auth_cookie(director),
+        f"/api/v1/admin/worker/{target.id}/permissions",
+        json={"permission": "manage_system", "enabled": True},
+        headers=auth_cookie(hr),
     )
-    assert resp.status_code == 422
+    assert resp.status_code == 403
+    assert "немає у вас" in resp.json()["detail"]
 
 
-async def test_elite_toggle_on_a_senior_is_refused(client, make_worker, auth_cookie):
-    """
-    Elite eligibility keys on MANAGEMENT_ROLES, not PASSWORD_2FA_ROLES: a
-    senior holds the password login but stays a line worker, and the
-    control-panel override must not become reachable through their role.
-    """
-    director = await make_worker(role="super_admin")
-    target = await make_worker(role="senior")
-
-    resp = await client.put(
-        f"/api/v1/admin/worker/{target.id}/elite",
-        json={"is_elite": True},
-        headers=auth_cookie(director),
-    )
-    assert resp.status_code == 422
-
-
-async def test_check_session_carries_elite_permission(client, make_worker, auth_cookie):
-    foreman = await make_worker(role="sub_admin", is_elite=True)
+async def test_check_session_carries_a_granted_permission(client, make_worker, auth_cookie):
+    foreman = await make_worker(role="sub_admin", granted_permissions=["access_control_panel"])
 
     resp = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(foreman))
     assert resp.status_code == 200

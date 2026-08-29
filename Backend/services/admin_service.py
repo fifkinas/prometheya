@@ -57,7 +57,6 @@ from services.admin_reports import (
 from services.admin_roles import (
     change_worker_password,
     reset_worker_password,
-    set_worker_elite,
     update_worker_role,
 )
 
@@ -89,7 +88,6 @@ __all__ = [
     "reorder_specializations",
     "reset_worker_password",
     "restore_worker",
-    "set_worker_elite",
     "update_specialization_flags",
     "update_worker_profile",
     "update_worker_role",

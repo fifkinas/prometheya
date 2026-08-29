@@ -730,6 +730,9 @@ describe('opening a worker card from the calendar', () => {
         const card = within(await screen.findByRole('dialog'));
         await user.selectOptions(card.getByLabelText('Посада'), 'welder');
         await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+        // Since D1 the post carries the base rights, so the card asks before
+        // it sends a post change — the save travels only after the yes.
+        await user.click(await screen.findByRole('button', { name: 'Змінити посаду' }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
         expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(
@@ -753,6 +756,8 @@ describe('opening a worker card from the calendar', () => {
         const card = within(await screen.findByRole('dialog'));
         await user.selectOptions(card.getByLabelText('Посада'), 'trainee');
         await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+        // The D1 confirm again — a post change is a rights event now.
+        await user.click(await screen.findByRole('button', { name: 'Змінити посаду' }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
         expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(21, {

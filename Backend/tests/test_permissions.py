@@ -194,11 +194,24 @@ def test_choosing_a_bundle_is_a_narrower_right_than_editing_one():
     assert Permission.ASSIGN_ROLES not in ROLE_PERMISSIONS["sub_admin"]
 
 
-def test_permissions_for_elite_override(make_worker_obj):
-    foreman = make_worker_obj(system_role="sub_admin", is_elite=False)
+def test_permissions_for_reads_the_personal_overlay(make_worker_obj):
+    """The D1 formula: bundle ∪ granted − revoked, and nothing else.
+
+    The old is_elite flag is the first branch — a foreman with the panel in
+    `granted_permissions` holds it exactly as the elite toggle used to give
+    it. The second is the other direction, which is_elite never had: a right
+    the bundle grants, personally taken away.
+    """
+    foreman = make_worker_obj(system_role="sub_admin")
     assert Permission.ACCESS_CONTROL_PANEL not in permissions_for(foreman)
-    foreman.is_elite = True
+
+    foreman.granted_permissions = [Permission.ACCESS_CONTROL_PANEL.value]
     assert Permission.ACCESS_CONTROL_PANEL in permissions_for(foreman)
+
+    foreman.granted_permissions = []
+    assert Permission.SUBMIT_REPORTS in permissions_for(foreman)
+    foreman.revoked_permissions = [Permission.SUBMIT_REPORTS.value]
+    assert Permission.SUBMIT_REPORTS not in permissions_for(foreman)
 
 
 def test_every_role_has_a_place_in_the_list():

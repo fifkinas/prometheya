@@ -41,22 +41,15 @@ describe('getSpecializationDictionary', () => {
 });
 
 describe('createSpecialization', () => {
-    it('posts the name the director typed', async () => {
+    it('posts the name and nothing else — a new post starts at the base', async () => {
         await staffApi.createSpecialization('Фрезерувальник');
 
         const [url, payload] = vi.mocked(api.post).mock.calls[0]!;
         expect(url).toBe('/api/v1/admin/specializations');
-        // Explicitly null, not omitted: the server reads null as «Працівник»,
-        // and the key's presence is what makes that a decision rather than a
-        // field the client forgot about.
-        expect(payload).toEqual({ name: 'Фрезерувальник', default_role_code: null });
-    });
-
-    it('carries the chosen «набір прав» when the director picked one', async () => {
-        await staffApi.createSpecialization('Фрезерувальник', 'testers');
-
-        const [, payload] = vi.mocked(api.post).mock.calls[0]!;
-        expect(payload).toEqual({ name: 'Фрезерувальник', default_role_code: 'testers' });
+        // No rights field on purpose (D1): the server clones «Працівник» for
+        // every new post, and raising it is a separate MANAGE_SYSTEM act in
+        // the post's own rights dialog.
+        expect(payload).toEqual({ name: 'Фрезерувальник' });
     });
 });
 

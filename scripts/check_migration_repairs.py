@@ -16,6 +16,7 @@ about this: an empty database satisfies every constraint ever written.
 Run from the repo root. Needs CREATE DATABASE rights; the scratch database is
 dropped at the end whether or not the check passes.
 """
+
 from __future__ import annotations
 
 import os
@@ -26,6 +27,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
+
 
 def _alembic_dir() -> Path:
     """
@@ -40,7 +42,9 @@ def _alembic_dir() -> Path:
     for candidate in (here.parent / "Backend", here.parent, Path("/app")):
         if (candidate / "alembic.ini").is_file():
             return candidate
-    sys.exit("alembic.ini not found -- run this from the repo root or the backend container")
+    sys.exit(
+        "alembic.ini not found -- run this from the repo root or the backend container"
+    )
 
 
 SCRATCH_DB = "migration_repair_check"
@@ -463,6 +467,37 @@ VALUES ('Стажер пакувальник', false, 93, false, 'worker'),
 
 
 # --------------------------------------------------------------------------
+# Also applied once the printers exist: the state b8e2d4a7c951 walks into.
+#
+# Four shapes, each a different answer:
+#
+#   * the two overlay arrays already added by hand, with a right sitting in
+#     BOTH on one worker. The CHECK the migration adds would refuse the row,
+#     so it has to repair first — and the safe direction for a repair of
+#     rights is fewer: the revocation wins, the grant goes.
+#   * `is_elite` on a line worker (9002), whose bundle does not open the
+#     panel. The switch granted something real, so the array must inherit it.
+#   * `is_elite` on the plant's «Директор» (9011), whose bundle already opens
+#     the panel. The switch granted nothing, and a copied grant would show a
+#     false «змінено вручну» badge in the new dossier tab.
+#   * a senior solderer wearing «Старший» (9013) — the no-op repoint case for
+#     a post whose clone source is NOT its dictionary default: the column was
+#     never allowed to say `senior`, the code kept that mapping, and the
+#     migration has to reproduce it rather than clone the column.
+# --------------------------------------------------------------------------
+RIGHTS_BY_HAND = """
+ALTER TABLE workers ADD COLUMN granted_permissions VARCHAR[];
+ALTER TABLE workers ADD COLUMN revoked_permissions VARCHAR[];
+UPDATE workers SET granted_permissions = ARRAY['export_salary', 'view_warehouse'],
+                   revoked_permissions = ARRAY['export_salary']
+WHERE id = 9003;
+UPDATE workers SET is_elite = true WHERE id IN (9002, 9011);
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, specialization) VALUES
+    (9013, 'Старша Паяльниця', 'D013', 'senior', false, 'senior_solderer');
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -491,24 +526,41 @@ def main() -> int:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
         print(f"[1/9] schema at {BEFORE}")
-        subprocess.run(["alembic", "upgrade", BEFORE], cwd=backend, env=env, check=True,
-                       stdout=subprocess.DEVNULL)
+        subprocess.run(
+            ["alembic", "upgrade", BEFORE],
+            cwd=backend,
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
 
         print("[2/9] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
         print(f"[3/9] alembic upgrade {MIDPOINT}")
-        subprocess.run(["alembic", "upgrade", MIDPOINT], cwd=backend, env=env, check=True,
-                       stdout=subprocess.DEVNULL)
+        subprocess.run(
+            ["alembic", "upgrade", MIDPOINT],
+            cwd=backend,
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
 
         print("[4/9] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
-        print(f"[5/9] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own")
-        subprocess.run(["alembic", "upgrade", ROLES_ARE_DATA], cwd=backend, env=env, check=True,
-                       stdout=subprocess.DEVNULL)
+        print(
+            f"[5/9] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+        )
+        subprocess.run(
+            ["alembic", "upgrade", ROLES_ARE_DATA],
+            cwd=backend,
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(DIRECTOR_MADE_BUNDLE)
             conn.execute(DRAFT_STILL_OPEN)
@@ -517,20 +569,33 @@ def main() -> int:
             conn.execute(ARCHIVE_TICKED_BY_HAND)
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
-        print(f"[6/9] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
-              "two office columns somebody added, a journal nobody had a policy for and "
-              "trainee posts typed in by hand")
-        subprocess.run(["alembic", "upgrade", PRINTERS_LANDED], cwd=backend, env=env, check=True,
-                       stdout=subprocess.DEVNULL)
+        print(
+            f"[6/9] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            "two office columns somebody added, a journal nobody had a policy for, "
+            "trainee posts typed in by hand and rights columns half-installed"
+        )
+        subprocess.run(
+            ["alembic", "upgrade", PRINTERS_LANDED],
+            cwd=backend,
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(PRINTER_REGISTRY_DAMAGE)
             conn.execute(OFFICE_COLUMNS_BY_HAND)
             conn.execute(JOURNAL_BEFORE_THE_POLICY)
             conn.execute(TRAINEE_POSTS_BY_HAND)
+            conn.execute(RIGHTS_BY_HAND)
 
         print("[7/9] alembic upgrade head")
-        result = subprocess.run(["alembic", "upgrade", "head"], cwd=backend, env=env,
-                                capture_output=True, text=True)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
         print(result.stdout.rstrip())
         if result.returncode != 0:
             print(result.stderr.rstrip())
@@ -542,11 +607,18 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
-        print(f"[9/9] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it")
+        print(
+            f"[9/9] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
+        )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
-        result = subprocess.run(["alembic", "downgrade", BEFORE_OPTIONAL_STEALTH], cwd=backend,
-                                env=env, capture_output=True, text=True)
+        result = subprocess.run(
+            ["alembic", "downgrade", BEFORE_OPTIONAL_STEALTH],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
         if result.returncode != 0:
             print(result.stderr.rstrip())
             check(False, "the downgrade repaired the rows its constraint would reject")
@@ -572,155 +644,318 @@ def verify_downgrade(conn: psycopg.Connection) -> None:
     one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
 
     print("\n and the way back down")
-    check(one("SELECT count(*) FROM pg_constraint "
-              "WHERE conname = 'ck_workers_stealth_reason'") == 1,
-          "the constraint is back")
-    check(one("SELECT is_hidden FROM workers WHERE id = 9009") is True,
-          "the reasonless hidden worker is still hidden — a repair may not undo a decision")
-    check(one("SELECT stealth_reason FROM workers WHERE id = 9009") ==
-          "Причину не вказано (до впровадження журналу стелсу)",
-          "and carries the same placeholder c4e8b7d3f2a6 used, not a second wording")
+    check(
+        one(
+            "SELECT count(*) FROM pg_constraint "
+            "WHERE conname = 'ck_workers_stealth_reason'"
+        )
+        == 1,
+        "the constraint is back",
+    )
+    check(
+        one("SELECT is_hidden FROM workers WHERE id = 9009") is True,
+        "the reasonless hidden worker is still hidden — a repair may not undo a decision",
+    )
+    check(
+        one("SELECT stealth_reason FROM workers WHERE id = 9009")
+        == "Причину не вказано (до впровадження журналу стелсу)",
+        "and carries the same placeholder c4e8b7d3f2a6 used, not a second wording",
+    )
 
 
 def verify(conn: psycopg.Connection) -> None:
     one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
 
     print("\n duplicates merged rather than dropped")
-    check(one("SELECT count(*) FROM shifts WHERE date = DATE '2026-03-02'") == 1,
-          "one shift remains for the duplicated foreman/date")
-    check(one("SELECT status FROM shifts WHERE date = DATE '2026-03-02'") == "closed",
-          "the survivor kept the furthest-advanced status of the two")
-    check(one("SELECT submitted_at IS NOT NULL FROM shifts WHERE date = DATE '2026-03-02'"),
-          "the survivor kept the submitted_at that existed")
-    check(one("SELECT count(*) FROM work_logs WHERE id IN (9401, 9402)") == 2,
-          "output from both halves of the duplicate survived")
-    check(one("SELECT count(DISTINCT shift_id) FROM work_logs WHERE id IN (9401, 9402)") == 1,
-          "and now hangs off the one surviving shift")
+    check(
+        one("SELECT count(*) FROM shifts WHERE date = DATE '2026-03-02'") == 1,
+        "one shift remains for the duplicated foreman/date",
+    )
+    check(
+        one("SELECT status FROM shifts WHERE date = DATE '2026-03-02'") == "closed",
+        "the survivor kept the furthest-advanced status of the two",
+    )
+    check(
+        one(
+            "SELECT submitted_at IS NOT NULL FROM shifts WHERE date = DATE '2026-03-02'"
+        ),
+        "the survivor kept the submitted_at that existed",
+    )
+    check(
+        one("SELECT count(*) FROM work_logs WHERE id IN (9401, 9402)") == 2,
+        "output from both halves of the duplicate survived",
+    )
+    check(
+        one("SELECT count(DISTINCT shift_id) FROM work_logs WHERE id IN (9401, 9402)")
+        == 1,
+        "and now hangs off the one surviving shift",
+    )
 
     print("\n timesheet rows deduplicated by the payroll rule")
-    check(one("SELECT count(*) FROM attendances a JOIN shifts s ON s.id = a.shift_id "
-              "WHERE s.date = DATE '2026-03-02' AND a.worker_id = 9002") == 1,
-          "one timesheet row per worker per shift")
-    check(one("SELECT hours FROM attendances a JOIN shifts s ON s.id = a.shift_id "
-              "WHERE s.date = DATE '2026-03-02' AND a.worker_id = 9002") == 4,
-          "the surviving row is the minimum hours among those marked present")
-    check(one("SELECT count(*) FROM attendance_audit WHERE id = 9301") == 1,
-          "the audit trail was moved, not cascaded away with the duplicate")
-    check(one("SELECT a.shift_id IS NOT NULL FROM attendance_audit au "
-              "JOIN attendances a ON a.id = au.attendance_id WHERE au.id = 9301"),
-          "and it points at a timesheet row that still exists")
+    check(
+        one(
+            "SELECT count(*) FROM attendances a JOIN shifts s ON s.id = a.shift_id "
+            "WHERE s.date = DATE '2026-03-02' AND a.worker_id = 9002"
+        )
+        == 1,
+        "one timesheet row per worker per shift",
+    )
+    check(
+        one(
+            "SELECT hours FROM attendances a JOIN shifts s ON s.id = a.shift_id "
+            "WHERE s.date = DATE '2026-03-02' AND a.worker_id = 9002"
+        )
+        == 4,
+        "the surviving row is the minimum hours among those marked present",
+    )
+    check(
+        one("SELECT count(*) FROM attendance_audit WHERE id = 9301") == 1,
+        "the audit trail was moved, not cascaded away with the duplicate",
+    )
+    check(
+        one(
+            "SELECT a.shift_id IS NOT NULL FROM attendance_audit au "
+            "JOIN attendances a ON a.id = au.attendance_id WHERE au.id = 9301"
+        ),
+        "and it points at a timesheet row that still exists",
+    )
 
     print("\n out-of-range values clamped")
     check(one("SELECT hours FROM attendances WHERE id = 9204") == 24, "99 hours -> 24")
-    check(one("SELECT minutes FROM attendances WHERE id = 9204") == 0, "-5 minutes -> 0")
-    check(one("SELECT minutes FROM attendances WHERE id = 9205") == 59, "61 minutes -> 59")
-    check(one("SELECT is_present FROM attendances WHERE id = 9203") is False,
-          "a NULL presence flag -> absent, which is what payroll already read")
-    check(one("SELECT amount FROM work_logs WHERE id = 9403") == 0, "negative output -> 0")
-    check(one("SELECT battery_name FROM work_logs WHERE id = 9402") == "Невідомо",
-          "output with no battery name")
-    check(one("SELECT amount FROM print_logs WHERE id = 9501") == 0, "NULL print amount -> 0")
-    check(one("SELECT amount FROM print_logs WHERE id = 9502") == 0, "negative print amount -> 0")
+    check(
+        one("SELECT minutes FROM attendances WHERE id = 9204") == 0, "-5 minutes -> 0"
+    )
+    check(
+        one("SELECT minutes FROM attendances WHERE id = 9205") == 59, "61 minutes -> 59"
+    )
+    check(
+        one("SELECT is_present FROM attendances WHERE id = 9203") is False,
+        "a NULL presence flag -> absent, which is what payroll already read",
+    )
+    check(
+        one("SELECT amount FROM work_logs WHERE id = 9403") == 0, "negative output -> 0"
+    )
+    check(
+        one("SELECT battery_name FROM work_logs WHERE id = 9402") == "Невідомо",
+        "output with no battery name",
+    )
+    check(
+        one("SELECT amount FROM print_logs WHERE id = 9501") == 0,
+        "NULL print amount -> 0",
+    )
+    check(
+        one("SELECT amount FROM print_logs WHERE id = 9502") == 0,
+        "negative print amount -> 0",
+    )
 
     print("\n unknown enum values mapped")
-    check(one("SELECT status FROM shifts WHERE id = 9103") == "draft", "NULL shift status")
-    check(one("SELECT status FROM shifts WHERE id = 9104") == "draft", "unknown shift status")
-    check(one("SELECT system_role FROM workers WHERE id = 9003") == "worker", "NULL role")
-    check(one("SELECT system_role FROM workers WHERE id = 9004") == "worker",
-          "unknown role -> least privilege, never more")
-    check(one("SELECT system_role FROM workers WHERE id = 9008") == "worker",
-          "a role invented after the CHECK was dropped -> «Працівник», not the FK failing")
-    check(one("SELECT count(*) FROM admin_action_logs WHERE action_type = 'Ролі' "
-              "AND description LIKE '%Роль-Привид%'") == 1,
-          "and the rescue is in the action log by name, not silent")
-    check(one("SELECT tx_type FROM material_transactions WHERE id = 9701") == "IN",
-          "unknown movement type with a positive amount -> IN")
-    check(one("SELECT tx_type FROM material_transactions WHERE id = 9702") == "OUT",
-          "unknown movement type with a negative amount -> OUT")
+    check(
+        one("SELECT status FROM shifts WHERE id = 9103") == "draft", "NULL shift status"
+    )
+    check(
+        one("SELECT status FROM shifts WHERE id = 9104") == "draft",
+        "unknown shift status",
+    )
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9003") == "worker", "NULL role"
+    )
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9004") == "worker",
+        "unknown role -> least privilege, never more",
+    )
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9008") == "worker",
+        "a role invented after the CHECK was dropped -> «Працівник», not the FK failing",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM admin_action_logs WHERE action_type = 'Ролі' "
+            "AND description LIKE '%Роль-Привид%'"
+        )
+        == 1,
+        "and the rescue is in the action log by name, not silent",
+    )
+    check(
+        one("SELECT tx_type FROM material_transactions WHERE id = 9701") == "IN",
+        "unknown movement type with a positive amount -> IN",
+    )
+    check(
+        one("SELECT tx_type FROM material_transactions WHERE id = 9702") == "OUT",
+        "unknown movement type with a negative amount -> OUT",
+    )
 
     print("\n client-only defaults now live in the schema")
-    check(one("SELECT is_defect FROM work_logs WHERE id = 9401") is False,
-          "NULL is_defect -> false, matching what the defect report already read")
-    check(one("SELECT is_defect FROM work_logs WHERE id = 9402") is True,
-          "an explicit defect flag was left alone")
-    check(one("SELECT time_period FROM work_logs WHERE id = 9401") == "MORNING",
-          "NULL time_period -> MORNING")
-    check(one("SELECT time_period FROM work_logs WHERE id = 9403") == "EVENING",
-          "an explicit phase was left alone")
-    check(one("SELECT is_active FROM battery_configs WHERE id = 9901") is False,
-          "NULL is_active -> archived: it was invisible to foremen all along, "
-          "and true would silently put it back on every tablet")
-    check(one("SELECT status FROM production_orders WHERE id = 9951") == "active",
-          "NULL order status -> active")
+    check(
+        one("SELECT is_defect FROM work_logs WHERE id = 9401") is False,
+        "NULL is_defect -> false, matching what the defect report already read",
+    )
+    check(
+        one("SELECT is_defect FROM work_logs WHERE id = 9402") is True,
+        "an explicit defect flag was left alone",
+    )
+    check(
+        one("SELECT time_period FROM work_logs WHERE id = 9401") == "MORNING",
+        "NULL time_period -> MORNING",
+    )
+    check(
+        one("SELECT time_period FROM work_logs WHERE id = 9403") == "EVENING",
+        "an explicit phase was left alone",
+    )
+    check(
+        one("SELECT is_active FROM battery_configs WHERE id = 9901") is False,
+        "NULL is_active -> archived: it was invisible to foremen all along, "
+        "and true would silently put it back on every tablet",
+    )
+    check(
+        one("SELECT status FROM production_orders WHERE id = 9951") == "active",
+        "NULL order status -> active",
+    )
 
     print("\n the warehouse")
-    check(one("SELECT current_stock FROM materials WHERE id = 9601") == 0, "negative stock -> 0")
-    check(one("SELECT current_stock FROM materials WHERE id = 9602") == 0, "NULL stock -> 0")
-    check(one("SELECT current_stock FROM materials WHERE id = 9603") == 0, "NaN stock -> 0")
-    check(one("SELECT current_stock FROM materials WHERE id = 9604") == 0,
-          "a stock figure that would overflow numeric -> 0, instead of failing the migration")
-    check(one("SELECT current_stock FROM materials WHERE id = 9605") == 40,
-          "a stock figure that was fine was left alone")
-    check(one("SELECT count(*) FROM battery_specs WHERE battery_name = '6СТ-190'") == 1,
-          "one bill-of-material line per battery and material")
-    check(one("SELECT quantity_per_unit FROM battery_specs WHERE battery_name = '6СТ-190'") == 3,
-          "the surviving line is the one last written")
-    check(one("SELECT quantity_per_unit FROM battery_specs WHERE id = 9803") == Decimal("1.5"),
-          "a negative consumption norm -> its absolute value")
+    check(
+        one("SELECT current_stock FROM materials WHERE id = 9601") == 0,
+        "negative stock -> 0",
+    )
+    check(
+        one("SELECT current_stock FROM materials WHERE id = 9602") == 0,
+        "NULL stock -> 0",
+    )
+    check(
+        one("SELECT current_stock FROM materials WHERE id = 9603") == 0,
+        "NaN stock -> 0",
+    )
+    check(
+        one("SELECT current_stock FROM materials WHERE id = 9604") == 0,
+        "a stock figure that would overflow numeric -> 0, instead of failing the migration",
+    )
+    check(
+        one("SELECT current_stock FROM materials WHERE id = 9605") == 40,
+        "a stock figure that was fine was left alone",
+    )
+    check(
+        one("SELECT count(*) FROM battery_specs WHERE battery_name = '6СТ-190'") == 1,
+        "one bill-of-material line per battery and material",
+    )
+    check(
+        one(
+            "SELECT quantity_per_unit FROM battery_specs WHERE battery_name = '6СТ-190'"
+        )
+        == 3,
+        "the surviving line is the one last written",
+    )
+    check(
+        one("SELECT quantity_per_unit FROM battery_specs WHERE id = 9803")
+        == Decimal("1.5"),
+        "a negative consumption norm -> its absolute value",
+    )
 
     print("\n deleting a worker no longer deletes the timesheet")
-    check(one("SELECT confdeltype FROM pg_constraint "
-              "WHERE conname = 'attendances_worker_id_fkey'") == "n",
-          "attendances.worker_id is ON DELETE SET NULL (D-3), not CASCADE")
-    check(one("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'attendances' "
-              "AND column_name = 'worker_id'") == "YES",
-          "attendances.worker_id accepts NULL, so the SET NULL has somewhere to go")
-    check(one("SELECT confdeltype FROM pg_constraint "
-              "WHERE conname = 'shifts_foreman_id_fkey'") == "n",
-          "shifts.foreman_id is ON DELETE SET NULL (D-4), not RESTRICT")
+    check(
+        one(
+            "SELECT confdeltype FROM pg_constraint "
+            "WHERE conname = 'attendances_worker_id_fkey'"
+        )
+        == "n",
+        "attendances.worker_id is ON DELETE SET NULL (D-3), not CASCADE",
+    )
+    check(
+        one(
+            "SELECT is_nullable FROM information_schema.columns WHERE table_name = 'attendances' "
+            "AND column_name = 'worker_id'"
+        )
+        == "YES",
+        "attendances.worker_id accepts NULL, so the SET NULL has somewhere to go",
+    )
+    check(
+        one(
+            "SELECT confdeltype FROM pg_constraint "
+            "WHERE conname = 'shifts_foreman_id_fkey'"
+        )
+        == "n",
+        "shifts.foreman_id is ON DELETE SET NULL (D-4), not RESTRICT",
+    )
 
     print("\n the specialization dictionary")
-    check(one("SELECT count(*) FROM specializations WHERE is_retired = false") >= 14,
-          "the assignable posts are seeded")
-    check(one("SELECT is_retired FROM specializations WHERE code = 'мотальник'") is True,
-          "a legacy free-text post was captured as retired, not made assignable")
-    check(one("SELECT count(*) FROM specializations WHERE code IN "
-              "('sub_admin', 'shift_supervisor', 'director', 'super_admin', 'hr')") == 0,
-          "management roles stayed out of the dictionary — including 'director' and "
-          "'shift_supervisor', which are nobody's bundle since e5b2c8a41f36 but are "
-          "still the post four people carry, so a dictionary row spelled the same "
-          "would be a second, unguarded way of becoming management")
-    check(one("SELECT specialization FROM workers WHERE id = 9005") == 'мотальник',
-          "the worker holding the legacy post was not mutated")
+    check(
+        one("SELECT count(*) FROM specializations WHERE is_retired = false") >= 14,
+        "the assignable posts are seeded",
+    )
+    check(
+        one("SELECT is_retired FROM specializations WHERE code = 'мотальник'") is True,
+        "a legacy free-text post was captured as retired, not made assignable",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM specializations WHERE code IN "
+            "('sub_admin', 'shift_supervisor', 'director', 'super_admin', 'hr')"
+        )
+        == 0,
+        "management roles stayed out of the dictionary — including 'director' and "
+        "'shift_supervisor', which are nobody's bundle since e5b2c8a41f36 but are "
+        "still the post four people carry, so a dictionary row spelled the same "
+        "would be a second, unguarded way of becoming management",
+    )
+    check(
+        one("SELECT specialization FROM workers WHERE id = 9005") == "мотальник",
+        "the worker holding the legacy post was not mutated",
+    )
 
     print("\n days exported before the export history existed")
-    check(one("SELECT count(*) FROM day_exports WHERE work_date = DATE '2026-03-05'") == 1,
-          "an already-exported date was given a revision to count from")
-    check(one("SELECT revision FROM day_exports WHERE work_date = DATE '2026-03-05'") == 1,
-          "and that revision is 1, so the next export of the date is a correction")
-    check(one("SELECT drive_file_id IS NULL FROM day_exports WHERE work_date = DATE '2026-03-05'"),
-          "with no Drive file id invented for it — the links were only ever in Telegram")
-    check(one("SELECT count(*) FROM day_exports WHERE work_date = DATE '2026-03-02'") == 0,
-          "a day that was never exported got no revision")
+    check(
+        one("SELECT count(*) FROM day_exports WHERE work_date = DATE '2026-03-05'")
+        == 1,
+        "an already-exported date was given a revision to count from",
+    )
+    check(
+        one("SELECT revision FROM day_exports WHERE work_date = DATE '2026-03-05'")
+        == 1,
+        "and that revision is 1, so the next export of the date is a correction",
+    )
+    check(
+        one(
+            "SELECT drive_file_id IS NULL FROM day_exports WHERE work_date = DATE '2026-03-05'"
+        ),
+        "with no Drive file id invented for it — the links were only ever in Telegram",
+    )
+    check(
+        one("SELECT count(*) FROM day_exports WHERE work_date = DATE '2026-03-02'")
+        == 0,
+        "a day that was never exported got no revision",
+    )
 
     print("\n stealth that predates the paperwork")
-    check(one("SELECT is_hidden FROM workers WHERE id = 9007") is True,
-          "an already-hidden worker stayed hidden — a repair may not undo a decision")
-    check(one("SELECT stealth_reason IS NOT NULL FROM workers WHERE id = 9007"),
-          "and was given a reason by c4e8b7d3f2a6, which is what let its constraint go on")
-    check(one("SELECT count(*) FROM pg_constraint "
-              "WHERE conname = 'ck_workers_stealth_reason'") == 0,
-          "the rule itself is gone at head — hiding somebody no longer demands paperwork")
-    check(one("SELECT stealth_reason IS NULL FROM workers WHERE id = 9002"),
-          "a visible worker got no invented reason")
-    check(one("SELECT is_hidden_from_rating FROM workers WHERE id = 9002") is False,
-          "the rating flag was backfilled false, not left NULL for a filter to miss")
+    check(
+        one("SELECT is_hidden FROM workers WHERE id = 9007") is True,
+        "an already-hidden worker stayed hidden — a repair may not undo a decision",
+    )
+    check(
+        one("SELECT stealth_reason IS NOT NULL FROM workers WHERE id = 9007"),
+        "and was given a reason by c4e8b7d3f2a6, which is what let its constraint go on",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM pg_constraint "
+            "WHERE conname = 'ck_workers_stealth_reason'"
+        )
+        == 0,
+        "the rule itself is gone at head — hiding somebody no longer demands paperwork",
+    )
+    check(
+        one("SELECT stealth_reason IS NULL FROM workers WHERE id = 9002"),
+        "a visible worker got no invented reason",
+    )
+    check(
+        one("SELECT is_hidden_from_rating FROM workers WHERE id = 9002") is False,
+        "the rating flag was backfilled false, not left NULL for a filter to miss",
+    )
 
     print("\n roles became data")
-    check(one("SELECT count(*) FROM roles WHERE is_builtin") == 6,
-          "the bundles the code ships with are rows now — six of them: the original "
-          "seven less the two e5b2c8a41f36 retired for naming nothing (a duplicate of "
-          "«Керівник» and a rank the plant never staffed), plus «Програміст»")
+    check(
+        one("SELECT count(*) FROM roles WHERE is_builtin") == 6,
+        "the bundles the code ships with are rows now — six of them: the original "
+        "seven less the two e5b2c8a41f36 retired for naming nothing (a duplicate of "
+        "«Керівник» and a rank the plant never staffed), plus «Програміст»",
+    )
     # 10 rights at f2a6c9b4d817, plus print_trainee_labels from b7d1c93a0f45,
     # view_warehouse from d8b3f1c6a742, manage_posts from f7d3a2c8e061,
     # override_attendance from a3f6b2e70c94, and export_salary from
@@ -735,640 +970,1323 @@ def verify(conn: psycopg.Connection) -> None:
     # person stopped requiring the right to rewrite what bundles contain —
     # and archive_workers from d4b7e2a9c163 is the seventeenth, split off
     # delete_workers so that HR could archive without being able to delete.
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 17,
-          "«Керівник» kept every right it held in the hardcoded map, and gained only the "
-          "trainee labels, the warehouse read, the posts dictionary, the attendance "
-          "correction, the payroll export and the archive door split out of it")
-    check(one("SELECT count(*) FROM role_permissions "
-              "WHERE role_code = 'hr' AND permission_code = 'manage_posts'") == 1,
-          "the HR manager keeps the posts dictionary — the owner's ask of 21.08.2026, and "
-          "the reason manage_posts was split off manage_system at all")
-    check(one("SELECT count(*) FROM role_permissions "
-              "WHERE role_code = 'hr' AND permission_code = 'manage_system'") == 0,
-          "and nothing else came with it: the audit log, the printer registry and "
-          "«скинути явку за день» stayed with «Керівник»")
-    places = [row[0] for row in conn.execute(
-        "SELECT display_order FROM roles WHERE is_builtin"
-    ).fetchall()]
-    check(len(set(places)) == len(places),
-          "no two bundles share a place in the list. The tie this column was added to "
-          "settle is gone with «Директор», but the column is not: rank is a coarse "
-          "ladder for «who may edit whom», and the plant can put two bundles on one "
-          "step any morning")
-    check(one("SELECT code FROM roles WHERE is_builtin ORDER BY display_order LIMIT 1")
-          == "super_admin",
-          "and «Керівник» heads it, which rank alone cannot decide")
-    check(one("SELECT count(*) FROM specializations WHERE default_role_code <> 'worker'") == 0,
-          "every existing post defaults to «Працівник» — exactly what it granted before")
-    check(one("SELECT count(*) FROM pg_constraint WHERE conname = 'ck_workers_system_role'") == 0,
-          "the CHECK naming seven roles is gone")
-    check(one("SELECT confdeltype FROM pg_constraint "
-              "WHERE conname = 'fk_workers_system_role'") == "r",
-          "and the FK replacing it is ON DELETE RESTRICT — a worn bundle cannot vanish")
+    check(
+        one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'")
+        == 17,
+        "«Керівник» kept every right it held in the hardcoded map, and gained only the "
+        "trainee labels, the warehouse read, the posts dictionary, the attendance "
+        "correction, the payroll export and the archive door split out of it",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions "
+            "WHERE role_code = 'hr' AND permission_code = 'manage_posts'"
+        )
+        == 1,
+        "the HR manager keeps the posts dictionary — the owner's ask of 21.08.2026, and "
+        "the reason manage_posts was split off manage_system at all",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions "
+            "WHERE role_code = 'hr' AND permission_code = 'manage_system'"
+        )
+        == 0,
+        "and nothing else came with it: the audit log, the printer registry and "
+        "«скинути явку за день» stayed with «Керівник»",
+    )
+    places = [
+        row[0]
+        for row in conn.execute(
+            "SELECT display_order FROM roles WHERE is_builtin"
+        ).fetchall()
+    ]
+    check(
+        len(set(places)) == len(places),
+        "no two bundles share a place in the list. The tie this column was added to "
+        "settle is gone with «Директор», but the column is not: rank is a coarse "
+        "ladder for «who may edit whom», and the plant can put two bundles on one "
+        "step any morning",
+    )
+    check(
+        one("SELECT code FROM roles WHERE is_builtin ORDER BY display_order LIMIT 1")
+        == "super_admin",
+        "and «Керівник» heads it, which rank alone cannot decide",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM specializations s "
+            "WHERE s.default_role_code <> 'post_' || s.id::text"
+        )
+        == 0,
+        "every post defaults to its own hidden bundle — b8e2d4a7c951 repointed the "
+        "column f2a6c9b4d817 seeded with «Працівник», and the clone carries exactly "
+        "what the old default granted (checked by set below)",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_workers_system_role'"
+        )
+        == 0,
+        "the CHECK naming seven roles is gone",
+    )
+    check(
+        one(
+            "SELECT confdeltype FROM pg_constraint "
+            "WHERE conname = 'fk_workers_system_role'"
+        )
+        == "r",
+        "and the FK replacing it is ON DELETE RESTRICT — a worn bundle cannot vanish",
+    )
 
     print("\n two bundles leave the access map")
-    check(one("SELECT count(*) FROM roles WHERE code IN ('director', 'shift_supervisor')") == 0,
-          "«Директор» and «Керівник зміни» are gone from «Права доступу»")
-    check(one("SELECT count(*) FROM role_permissions "
-              "WHERE role_code IN ('director', 'shift_supervisor')") == 0,
-          "and their rights went with them, rather than staying behind as rows a bundle "
-          "created tomorrow under the same code would silently inherit")
-    check(one("SELECT system_role FROM workers WHERE id = 9011") == "super_admin",
-          "the «Директор» in the fixture came out holding «Керівник» — the same fourteen "
-          "rights at the same rank, which is what made the two names one bundle")
-    check(one("SELECT system_role FROM workers WHERE id = 9010") == "sub_admin",
-          "and the «Керівник зміни» came out holding «Бригадир». fk_workers_system_role "
-          "is RESTRICT: a migration that deleted the bundle first would not have demoted "
-          "him, it would have refused to start — which on the plant's server is the "
-          "backend not coming up")
-    check(one("SELECT role_notice_from FROM workers WHERE id = 9011") is None,
-          "neither move left a «вашу роль змінено» stamp. The notice screen renders the "
-          "old bundle through role_label(), which falls back to the raw code once the "
-          "row is deleted, so the stamp would have greeted him with «director»")
-    check(one("SELECT default_role_code FROM specializations WHERE code = 'начальник цеху'")
-          == "worker",
-          "a post whose default bundle was «Директор» fell back to «Працівник», the floor "
-          "— the FK under that column is RESTRICT too")
-    check(one("SELECT is_retired FROM specializations WHERE code = 'начальник цеху'") is True,
-          "and nothing else on the post moved: it is still retired, so the repair did not "
-          "hand a withdrawn job title back to the person filling in a hiring form")
-    check(one("SELECT display_order FROM specializations WHERE code = 'начальник цеху'") == 88,
-          "and still sits where the director put it")
-    check(one("SELECT count(*) FROM admin_action_logs WHERE description LIKE '%D010%'") == 1,
-          "and the demotion is in the journal by name and payroll number. The downgrade "
-          "puts the two bundles back but cannot say who held them, so this row is the "
-          "only place a person can read back what deploy day did to somebody's rights")
+    check(
+        one("SELECT count(*) FROM roles WHERE code IN ('director', 'shift_supervisor')")
+        == 0,
+        "«Директор» and «Керівник зміни» are gone from «Права доступу»",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions "
+            "WHERE role_code IN ('director', 'shift_supervisor')"
+        )
+        == 0,
+        "and their rights went with them, rather than staying behind as rows a bundle "
+        "created tomorrow under the same code would silently inherit",
+    )
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9011") == "super_admin",
+        "the «Директор» in the fixture came out holding «Керівник» — the same fourteen "
+        "rights at the same rank, which is what made the two names one bundle",
+    )
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9010") == "sub_admin",
+        "and the «Керівник зміни» came out holding «Бригадир». fk_workers_system_role "
+        "is RESTRICT: a migration that deleted the bundle first would not have demoted "
+        "him, it would have refused to start — which on the plant's server is the "
+        "backend not coming up",
+    )
+    check(
+        one("SELECT role_notice_from FROM workers WHERE id = 9011") is None,
+        "neither move left a «вашу роль змінено» stamp. The notice screen renders the "
+        "old bundle through role_label(), which falls back to the raw code once the "
+        "row is deleted, so the stamp would have greeted him with «director»",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions rp "
+            "JOIN specializations s ON rp.role_code = s.default_role_code "
+            "WHERE s.code = 'начальник цеху' AND rp.permission_code NOT IN "
+            "(SELECT permission_code FROM role_permissions WHERE role_code = 'worker')"
+        )
+        == 0,
+        "a post whose default bundle was «Директор» fell back to «Працівник», the floor "
+        "— the FK under that column is RESTRICT too. Its Д1 clone still grants nothing "
+        "beyond «Працівник», so the fallback survived the repoint",
+    )
+    check(
+        one("SELECT is_retired FROM specializations WHERE code = 'начальник цеху'")
+        is True,
+        "and nothing else on the post moved: it is still retired, so the repair did not "
+        "hand a withdrawn job title back to the person filling in a hiring form",
+    )
+    check(
+        one("SELECT display_order FROM specializations WHERE code = 'начальник цеху'")
+        == 88,
+        "and still sits where the director put it",
+    )
+    check(
+        one("SELECT count(*) FROM admin_action_logs WHERE description LIKE '%D010%'")
+        == 1,
+        "and the demotion is in the journal by name and payroll number. The downgrade "
+        "puts the two bundles back but cannot say who held them, so this row is the "
+        "only place a person can read back what deploy day did to somebody's rights",
+    )
 
     print("\n the devices somebody is signed in on")
-    check(one("SELECT count(*) FROM information_schema.tables "
-              "WHERE table_name = 'worker_sessions'") == 1,
-          "the table exists after a chain that started broken — it is new, so there was "
-          "nothing to repair, but it still has to survive the same run as everything "
-          "before it")
-    check(one("SELECT confdeltype FROM pg_constraint "
-              "WHERE conname = 'fk_worker_sessions_worker_id'") == "c",
-          "and its foreign key is ON DELETE CASCADE, unlike every other reference to "
-          "workers in this schema. A shift or a print is a fact about the plant's "
-          "history; a session is a live credential, and a deleted person's credentials "
-          "have no business outliving them")
-    check(one("SELECT count(*) FROM pg_constraint "
-              "WHERE conname = 'uq_worker_sessions_jti'") == 1,
-          "`jti` is unique. It is what a cookie names its device by, and two rows under "
-          "one id would make signing out of one device end whichever the query happened "
-          "to return")
-    check(one("SELECT count(*) FROM pg_indexes "
-              "WHERE indexname = 'ix_worker_sessions_jti'") == 1,
-          "and it is indexed: that lookup runs on every authenticated request, so a "
-          "sequential scan here is a sequential scan on the whole site")
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_name = 'worker_sessions'"
+        )
+        == 1,
+        "the table exists after a chain that started broken — it is new, so there was "
+        "nothing to repair, but it still has to survive the same run as everything "
+        "before it",
+    )
+    check(
+        one(
+            "SELECT confdeltype FROM pg_constraint "
+            "WHERE conname = 'fk_worker_sessions_worker_id'"
+        )
+        == "c",
+        "and its foreign key is ON DELETE CASCADE, unlike every other reference to "
+        "workers in this schema. A shift or a print is a fact about the plant's "
+        "history; a session is a live credential, and a deleted person's credentials "
+        "have no business outliving them",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM pg_constraint "
+            "WHERE conname = 'uq_worker_sessions_jti'"
+        )
+        == 1,
+        "`jti` is unique. It is what a cookie names its device by, and two rows under "
+        "one id would make signing out of one device end whichever the query happened "
+        "to return",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM pg_indexes WHERE indexname = 'ix_worker_sessions_jti'"
+        )
+        == 1,
+        "and it is indexed: that lookup runs on every authenticated request, so a "
+        "sequential scan here is a sequential scan on the whole site",
+    )
 
     print("\n labels for a trainee")
-    check(one("SELECT count(*) FROM print_logs WHERE id IN (9501, 9502) "
-              "AND trainee_code IS NULL") == 2,
-          "years of print rows pass ck_print_logs_trainee untouched — the CHECK is "
-          "NULL-safe, so there was nothing to repair and nothing was invented")
-    check(one("SELECT count(*) FROM role_permissions "
-              "WHERE permission_code = 'print_trainee_labels'") == 4,
-          "the right reached exactly the builtin bundles whose holders meet trainees: "
-          "five when b7d1c93a0f45 handed it out, three after e5b2c8a41f36 retired two "
-          "of the five, four since «Програміст» arrived holding everything the owner "
-          "holds")
-    check(one("SELECT count(*) FROM role_permissions WHERE permission_code = "
-              "'print_trainee_labels' AND role_code IN ('worker', 'hr')") == 0,
-          "and not the line worker, who prints only their own labels, nor hr")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'night_lead'") == 1,
-          "a bundle the director invented was left exactly as found — who prints for "
-          "trainees is their decision to make, not a migration's")
+    check(
+        one(
+            "SELECT count(*) FROM print_logs WHERE id IN (9501, 9502) "
+            "AND trainee_code IS NULL"
+        )
+        == 2,
+        "years of print rows pass ck_print_logs_trainee untouched — the CHECK is "
+        "NULL-safe, so there was nothing to repair and nothing was invented",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions rp JOIN roles r "
+            "ON r.code = rp.role_code WHERE rp.permission_code = "
+            "'print_trainee_labels' AND r.is_post_base IS NOT TRUE"
+        )
+        == 4,
+        "the right reached exactly the builtin bundles whose holders meet trainees: "
+        "five when b7d1c93a0f45 handed it out, three after e5b2c8a41f36 retired two "
+        "of the five, four since «Програміст» arrived holding everything the owner "
+        "holds — post clones (the two senior posts carry it since b8e2d4a7c951) "
+        "counted apart",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code = "
+            "'print_trainee_labels' AND role_code IN ('worker', 'hr')"
+        )
+        == 0,
+        "and not the line worker, who prints only their own labels, nor hr",
+    )
+    check(
+        one("SELECT count(*) FROM role_permissions WHERE role_code = 'night_lead'")
+        == 1,
+        "a bundle the director invented was left exactly as found — who prints for "
+        "trainees is their decision to make, not a migration's",
+    )
 
     print("\n the warehouse door gets its own key")
-    check(one("SELECT count(*) FROM role_permissions WHERE permission_code = 'view_warehouse' "
-              "AND role_code = 'hr'") == 0,
-          "«HR-Менеджер» is the one bundle that came out of the split without the "
-          "warehouse — the whole reason the right was split off view_all_logs")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'hr' "
-              "AND permission_code = 'view_all_logs'") == 1,
-          "and kept view_all_logs, because the attendance calendar is built on it")
-    check(one("SELECT count(*) FROM role_permissions rp WHERE rp.permission_code = 'view_all_logs' "
-              "AND rp.role_code <> 'hr' AND NOT EXISTS (SELECT 1 FROM role_permissions w "
-              "WHERE w.role_code = rp.role_code AND w.permission_code = 'view_warehouse')") == 0,
-          "every other holder of view_all_logs kept the screen it already opened — the "
-          "split renamed a capability and was not allowed to take one away")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'stock_keeper' "
-              "AND permission_code = 'view_warehouse'") == 1,
-          "including a bundle the director invented. This is the deliberate difference "
-          "from the trainee labels above: that migration handed out NEW capability and "
-          "had no business touching an invented bundle, while this one gave an existing "
-          "capability a name — passing it over would have shut a door already open")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'night_lead' "
-              "AND permission_code = 'view_warehouse'") == 0,
-          "and no further: a bundle that never opened the warehouse did not acquire it")
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code = 'view_warehouse' "
+            "AND role_code = 'hr'"
+        )
+        == 0,
+        "«HR-Менеджер» is the one bundle that came out of the split without the "
+        "warehouse — the whole reason the right was split off view_all_logs",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'hr' "
+            "AND permission_code = 'view_all_logs'"
+        )
+        == 1,
+        "and kept view_all_logs, because the attendance calendar is built on it",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions rp WHERE rp.permission_code = 'view_all_logs' "
+            "AND rp.role_code <> 'hr' AND NOT EXISTS (SELECT 1 FROM role_permissions w "
+            "WHERE w.role_code = rp.role_code AND w.permission_code = 'view_warehouse')"
+        )
+        == 0,
+        "every other holder of view_all_logs kept the screen it already opened — the "
+        "split renamed a capability and was not allowed to take one away",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'stock_keeper' "
+            "AND permission_code = 'view_warehouse'"
+        )
+        == 1,
+        "including a bundle the director invented. This is the deliberate difference "
+        "from the trainee labels above: that migration handed out NEW capability and "
+        "had no business touching an invented bundle, while this one gave an existing "
+        "capability a name — passing it over would have shut a door already open",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'night_lead' "
+            "AND permission_code = 'view_warehouse'"
+        )
+        == 0,
+        "and no further: a bundle that never opened the warehouse did not acquire it",
+    )
 
     print("\n when a person was marked, not when the statement was handed in")
-    check(one("SELECT marked_at = TIMESTAMPTZ '2026-03-02 17:05+02' "
-              "FROM attendances WHERE id = 9202"),
-          "a mark on a submitted statement took that statement's time — the best thing "
-          "the shift can honestly say about when somebody decided")
-    check(one("SELECT marked_at = TIMESTAMPTZ '2026-03-06 11:20+02' "
-              "FROM attendances WHERE id = 9206"),
-          "and one on a draft fell back to its last autosave, which is the only time an "
-          "unsubmitted day has at all")
-    check(one("SELECT marked_at IS NULL FROM attendances WHERE id = 9204"),
-          "a shift carrying neither stamp left the time empty — an invented one would "
-          "read on the calendar as a precise fact")
-    check(one("SELECT count(*) FROM attendances "
-              "WHERE marked_at > TIMESTAMPTZ '2026-06-01'") == 0,
-          "and no row was stamped with the moment of the deploy: since PostgreSQL 11 "
-          "ADD COLUMN with a DEFAULT fills every existing row, so e4a9c7b2f651 adds the "
-          "column bare, backfills, and only then sets the default")
+    check(
+        one(
+            "SELECT marked_at = TIMESTAMPTZ '2026-03-02 17:05+02' "
+            "FROM attendances WHERE id = 9202"
+        ),
+        "a mark on a submitted statement took that statement's time — the best thing "
+        "the shift can honestly say about when somebody decided",
+    )
+    check(
+        one(
+            "SELECT marked_at = TIMESTAMPTZ '2026-03-06 11:20+02' "
+            "FROM attendances WHERE id = 9206"
+        ),
+        "and one on a draft fell back to its last autosave, which is the only time an "
+        "unsubmitted day has at all",
+    )
+    check(
+        one("SELECT marked_at IS NULL FROM attendances WHERE id = 9204"),
+        "a shift carrying neither stamp left the time empty — an invented one would "
+        "read on the calendar as a precise fact",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM attendances "
+            "WHERE marked_at > TIMESTAMPTZ '2026-06-01'"
+        )
+        == 0,
+        "and no row was stamped with the moment of the deploy: since PostgreSQL 11 "
+        "ADD COLUMN with a DEFAULT fills every existing row, so e4a9c7b2f651 adds the "
+        "column bare, backfills, and only then sets the default",
+    )
 
     print("\n three printers, seeded as a photograph of the code they replaced")
-    check(one("SELECT usb_serial = '250207F4' AND width_mm = 30 AND height_mm = 20 "
-              "AND gap_mm = 2 AND darkness = 12 AND speed = 5 FROM printers WHERE code = 'people'"),
-          "the worker-sticker printer kept every number printer_service hardcoded — a "
-          "wrong one here does not fail, it prints onto the wrong roll and nobody finds "
-          "out until somebody collects the labels")
-    check(one("SELECT usb_serial = '254607DA' AND width_mm = 65 AND height_mm = 20 "
-              "AND gap_mm = 3 AND darkness = 12 AND speed = 4 FROM printers "
-              "WHERE code = 'batteries'"),
-          "and so did the battery printer")
-    check(one("SELECT usb_serial = '254607F6' AND width_mm = 58 AND height_mm = 40 "
-              "FROM printers WHERE code = 'spec'"),
-          "the third machine carries the serial off its own self-test page and the roll "
-          "the owner measured — 58x40, not a guess copied off a neighbour")
-    check(one("SELECT count(DISTINCT usb_serial) FROM printers") == 3,
-          "and no two printers answer to one serial: 254607DA and 254607F6 are one batch "
-          "apart, and a copy-paste between them is invisible until the rolls come out wrong")
-    check(one("SELECT count(*) FROM label_kinds k WHERE NOT EXISTS "
-              "(SELECT 1 FROM printers p WHERE p.code = k.printer_code)") == 0,
-          "every label kind points at a printer that exists — the FK is RESTRICT, so the "
-          "database refuses to lose the machine a sticker is still assigned to")
-    check(one("SELECT count(*) FROM label_kinds WHERE printer_code = 'spec'") == 1,
-          "the third machine is left carrying the extended battery label alone — the box "
-          "label moved off it on 22.08.2026 and the 58x40 roll is now single-purpose")
-    check(one("SELECT printer_code = 'batteries' FROM label_kinds WHERE code = 'box'"),
-          "and it came back pointing at the long 65x20 roll even though the whole row had "
-          "been deleted first: an UPDATE would have moved nothing and reported success")
-    check(one("SELECT count(*) FROM printers WHERE code = 'batteries'") == 1,
-          "the machine it points at was re-seeded before it was pointed at, because the FK "
-          "is RESTRICT and a missing printer is a deploy that will not start")
-    check(one("SELECT count(*) FROM printers WHERE graphic_invert") == 0,
-          "and every one of them came out of b3e7a1d5c084 reading «a set bit is "
-          "black»: which way a Godex packs a GW bitmap is the one thing nobody can "
-          "settle without the machine, so it is a checkbox on the card and the "
-          "migration takes the reading that costs a single label to disprove")
-    check(one("SELECT is_nullable FROM information_schema.columns "
-              "WHERE table_name = 'printers' AND column_name = 'graphic_invert'") == "NO",
-          "and NOT NULL, because a NULL polarity is neither black nor white and would "
-          "reach the packer as «do not invert» by accident rather than by decision")
+    check(
+        one(
+            "SELECT usb_serial = '250207F4' AND width_mm = 30 AND height_mm = 20 "
+            "AND gap_mm = 2 AND darkness = 12 AND speed = 5 FROM printers WHERE code = 'people'"
+        ),
+        "the worker-sticker printer kept every number printer_service hardcoded — a "
+        "wrong one here does not fail, it prints onto the wrong roll and nobody finds "
+        "out until somebody collects the labels",
+    )
+    check(
+        one(
+            "SELECT usb_serial = '254607DA' AND width_mm = 65 AND height_mm = 20 "
+            "AND gap_mm = 3 AND darkness = 12 AND speed = 4 FROM printers "
+            "WHERE code = 'batteries'"
+        ),
+        "and so did the battery printer",
+    )
+    check(
+        one(
+            "SELECT usb_serial = '254607F6' AND width_mm = 58 AND height_mm = 40 "
+            "FROM printers WHERE code = 'spec'"
+        ),
+        "the third machine carries the serial off its own self-test page and the roll "
+        "the owner measured — 58x40, not a guess copied off a neighbour",
+    )
+    check(
+        one("SELECT count(DISTINCT usb_serial) FROM printers") == 3,
+        "and no two printers answer to one serial: 254607DA and 254607F6 are one batch "
+        "apart, and a copy-paste between them is invisible until the rolls come out wrong",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM label_kinds k WHERE NOT EXISTS "
+            "(SELECT 1 FROM printers p WHERE p.code = k.printer_code)"
+        )
+        == 0,
+        "every label kind points at a printer that exists — the FK is RESTRICT, so the "
+        "database refuses to lose the machine a sticker is still assigned to",
+    )
+    check(
+        one("SELECT count(*) FROM label_kinds WHERE printer_code = 'spec'") == 1,
+        "the third machine is left carrying the extended battery label alone — the box "
+        "label moved off it on 22.08.2026 and the 58x40 roll is now single-purpose",
+    )
+    check(
+        one("SELECT printer_code = 'batteries' FROM label_kinds WHERE code = 'box'"),
+        "and it came back pointing at the long 65x20 roll even though the whole row had "
+        "been deleted first: an UPDATE would have moved nothing and reported success",
+    )
+    check(
+        one("SELECT count(*) FROM printers WHERE code = 'batteries'") == 1,
+        "the machine it points at was re-seeded before it was pointed at, because the FK "
+        "is RESTRICT and a missing printer is a deploy that will not start",
+    )
+    check(
+        one("SELECT count(*) FROM printers WHERE graphic_invert") == 0,
+        "and every one of them came out of b3e7a1d5c084 reading «a set bit is "
+        "black»: which way a Godex packs a GW bitmap is the one thing nobody can "
+        "settle without the machine, so it is a checkbox on the card and the "
+        "migration takes the reading that costs a single label to disprove",
+    )
+    check(
+        one(
+            "SELECT is_nullable FROM information_schema.columns "
+            "WHERE table_name = 'printers' AND column_name = 'graphic_invert'"
+        )
+        == "NO",
+        "and NOT NULL, because a NULL polarity is neither black nor white and would "
+        "reach the packer as «do not invert» by accident rather than by decision",
+    )
 
     print("\n what a battery card may say about its box and its big label")
-    check(one("SELECT units_per_box IS NULL FROM battery_configs WHERE id = 9901"),
-          "every battery that predates a7d2e4f81c93 reads as «скільки в коробці — "
-          "не вказано»: a guessed number here is not a blank field, it is a wrong "
-          "count printed on a box and shipped")
-    check(one("SELECT count(*) FROM battery_label_lines") == 0,
-          "and no label line was seeded — the five items off the plant's own labels "
-          "are what the screen offers when a card is first opened, not words the "
-          "migration puts on a hundred cards nobody chose")
-    check(refused(conn, "UPDATE battery_configs SET units_per_box = 0 WHERE id = 9901"),
-          "a box holding zero batteries is refused, and refused by the database: it "
-          "is not «не вказано», it is a division that never terminates")
-    check(refused(conn, "INSERT INTO battery_label_lines (battery_id, position, label, "
-                        "value) VALUES (9901, 1, 'Ємність', "
-                        "'15 Ah' || chr(13) || chr(10) || '^Q100,3,0')"),
-          "and a carriage return inside a value is refused by the schema, not only by "
-          "the router: EZPL is a line protocol, so that value hands the printer over "
-          "to anyone who can edit a battery card")
-    check(one("SELECT confdeltype FROM pg_constraint WHERE contype = 'f' AND "
-              "conrelid = 'battery_label_lines'::regclass") == "c",
-          "the FK is ON DELETE CASCADE — a label line without its battery describes "
-          "nothing")
+    check(
+        one("SELECT units_per_box IS NULL FROM battery_configs WHERE id = 9901"),
+        "every battery that predates a7d2e4f81c93 reads as «скільки в коробці — "
+        "не вказано»: a guessed number here is not a blank field, it is a wrong "
+        "count printed on a box and shipped",
+    )
+    check(
+        one("SELECT count(*) FROM battery_label_lines") == 0,
+        "and no label line was seeded — the five items off the plant's own labels "
+        "are what the screen offers when a card is first opened, not words the "
+        "migration puts on a hundred cards nobody chose",
+    )
+    check(
+        refused(conn, "UPDATE battery_configs SET units_per_box = 0 WHERE id = 9901"),
+        "a box holding zero batteries is refused, and refused by the database: it "
+        "is not «не вказано», it is a division that never terminates",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO battery_label_lines (battery_id, position, label, "
+            "value) VALUES (9901, 1, 'Ємність', "
+            "'15 Ah' || chr(13) || chr(10) || '^Q100,3,0')",
+        ),
+        "and a carriage return inside a value is refused by the schema, not only by "
+        "the router: EZPL is a line protocol, so that value hands the printer over "
+        "to anyone who can edit a battery card",
+    )
+    check(
+        one(
+            "SELECT confdeltype FROM pg_constraint WHERE contype = 'f' AND "
+            "conrelid = 'battery_label_lines'::regclass"
+        )
+        == "c",
+        "the FK is ON DELETE CASCADE — a label line without its battery describes "
+        "nothing",
+    )
 
     print("\n the director's attendance lock")
-    check(one("SELECT count(*) FROM attendances WHERE locked_at IS NOT NULL") == 0,
-          "every attendance row that predates c4e8b2f7a091 reads as unlocked — two "
-          "nullable columns, nothing to repair, and above all nothing invented: a "
-          "backfilled lock would freeze historic days against every foreman")
-    check(one("SELECT count(*) FROM attendances WHERE id = 9204 AND locked_by_id IS NULL") == 1,
-          "including the rows the earlier repairs had to rewrite")
-    check(one("SELECT confdeltype FROM pg_constraint "
-              "WHERE conname = 'fk_attendances_locked_by_id'") == "n",
-          "and the FK is ON DELETE SET NULL — deleting a director forgets whose "
-          "signature it was, it does not unlock the day")
+    check(
+        one("SELECT count(*) FROM attendances WHERE locked_at IS NOT NULL") == 0,
+        "every attendance row that predates c4e8b2f7a091 reads as unlocked — two "
+        "nullable columns, nothing to repair, and above all nothing invented: a "
+        "backfilled lock would freeze historic days against every foreman",
+    )
+    check(
+        one("SELECT count(*) FROM attendances WHERE id = 9204 AND locked_by_id IS NULL")
+        == 1,
+        "including the rows the earlier repairs had to rewrite",
+    )
+    check(
+        one(
+            "SELECT confdeltype FROM pg_constraint "
+            "WHERE conname = 'fk_attendances_locked_by_id'"
+        )
+        == "n",
+        "and the FK is ON DELETE SET NULL — deleting a director forgets whose "
+        "signature it was, it does not unlock the day",
+    )
 
     print("\n scrap gets a cause")
-    check(one("SELECT count(*) FROM work_logs WHERE id IN (9401, 9402, 9403) "
-              "AND defect_reason IS NULL AND defect_stage IS NULL") == 3,
-          "every output row that predates d2f9a4c1e7b6 reads as «cause not recorded» — "
-          "two nullable columns, and nothing invented for them")
-    check(one("SELECT count(*) FROM work_logs WHERE id = 9402 AND is_defect = true "
-              "AND defect_reason IS NULL") == 1,
-          "including the historic DEFECT row: the plant has years of scrap nobody was "
-          "ever asked to explain, and a backfilled reason would be a guess printed as "
-          "a fact in the quality report")
-    check(one("SELECT count(*) FROM work_logs WHERE defect_stage = task_type") == 0,
-          "and defect_stage was NOT copied from task_type — they look alike but answer "
-          "different questions, and the copy would read as every foreman in the plant's "
-          "history having said «знайдено там само, де й зроблено»")
-    check(one("SELECT count(*) FROM defect_reasons WHERE is_retired IS NOT TRUE") == 5,
-          "the dictionary is seeded with the five reasons the shop already says out loud")
-    check(one("SELECT count(DISTINCT display_order) FROM defect_reasons") == 5,
-          "each at its own position, so the foreman's dropdown has a stable order")
+    check(
+        one(
+            "SELECT count(*) FROM work_logs WHERE id IN (9401, 9402, 9403) "
+            "AND defect_reason IS NULL AND defect_stage IS NULL"
+        )
+        == 3,
+        "every output row that predates d2f9a4c1e7b6 reads as «cause not recorded» — "
+        "two nullable columns, and nothing invented for them",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM work_logs WHERE id = 9402 AND is_defect = true "
+            "AND defect_reason IS NULL"
+        )
+        == 1,
+        "including the historic DEFECT row: the plant has years of scrap nobody was "
+        "ever asked to explain, and a backfilled reason would be a guess printed as "
+        "a fact in the quality report",
+    )
+    check(
+        one("SELECT count(*) FROM work_logs WHERE defect_stage = task_type") == 0,
+        "and defect_stage was NOT copied from task_type — they look alike but answer "
+        "different questions, and the copy would read as every foreman in the plant's "
+        "history having said «знайдено там само, де й зроблено»",
+    )
+    check(
+        one("SELECT count(*) FROM defect_reasons WHERE is_retired IS NOT TRUE") == 5,
+        "the dictionary is seeded with the five reasons the shop already says out loud",
+    )
+    check(
+        one("SELECT count(DISTINCT display_order) FROM defect_reasons") == 5,
+        "each at its own position, so the foreman's dropdown has a stable order",
+    )
 
     print("\n a promotion that no longer needs Telegram first")
-    check(one("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'workers' "
-              "AND column_name = 'must_change_password'") == "NO",
-          "must_change_password is NOT NULL — a leftover NULL reads as neither true nor "
-          "false and would slip straight through the gate meant to hold the panel shut")
-    check(one("SELECT count(*) FROM workers WHERE must_change_password IS NOT FALSE") == 0,
-          "and every worker that predates c1f7b4e3d902 reads as false: deploy day must "
-          "not shove the whole plant's management into a change-your-password form")
-    check(one("SELECT count(*) FROM workers "
-              "WHERE role_notice_from IS NOT NULL OR role_notice_at IS NOT NULL") == 0,
-          "the two notice columns are empty — the stamp is written by whoever changes a "
-          "role, so a backfilled one would greet somebody with news of a change that "
-          "never happened")
+    check(
+        one(
+            "SELECT is_nullable FROM information_schema.columns WHERE table_name = 'workers' "
+            "AND column_name = 'must_change_password'"
+        )
+        == "NO",
+        "must_change_password is NOT NULL — a leftover NULL reads as neither true nor "
+        "false and would slip straight through the gate meant to hold the panel shut",
+    )
+    check(
+        one("SELECT count(*) FROM workers WHERE must_change_password IS NOT FALSE")
+        == 0,
+        "and every worker that predates c1f7b4e3d902 reads as false: deploy day must "
+        "not shove the whole plant's management into a change-your-password form",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM workers "
+            "WHERE role_notice_from IS NOT NULL OR role_notice_at IS NOT NULL"
+        )
+        == 0,
+        "the two notice columns are empty — the stamp is written by whoever changes a "
+        "role, so a backfilled one would greet somebody with news of a change that "
+        "never happened",
+    )
 
     print("\n which kind of «no password» an account has")
-    check(one("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'workers' "
-              "AND column_name = 'password_reset_required'") == "NO",
-          "password_reset_required is NOT NULL — the login screen branches on it to "
-          "choose between «вас підвищено» and «ваш пароль скинуло керівництво», and a "
-          "NULL is neither")
-    check(one("SELECT count(*) FROM workers WHERE password_reset_required IS NOT FALSE") == 0,
-          "and everybody that predates e7a4d1c9b380 reads as false, including the "
-          "accounts already sitting there with no password: one of those is a promotion "
-          "nobody finished, not a reset, and telling them otherwise would blame "
-          "management for something that never happened")
+    check(
+        one(
+            "SELECT is_nullable FROM information_schema.columns WHERE table_name = 'workers' "
+            "AND column_name = 'password_reset_required'"
+        )
+        == "NO",
+        "password_reset_required is NOT NULL — the login screen branches on it to "
+        "choose between «вас підвищено» and «ваш пароль скинуло керівництво», and a "
+        "NULL is neither",
+    )
+    check(
+        one("SELECT count(*) FROM workers WHERE password_reset_required IS NOT FALSE")
+        == 0,
+        "and everybody that predates e7a4d1c9b380 reads as false, including the "
+        "accounts already sitting there with no password: one of those is a promotion "
+        "nobody finished, not a reset, and telling them otherwise would blame "
+        "management for something that never happened",
+    )
 
     print("\n the post that is pinned to the top of every list")
-    check(one("SELECT count(*) FROM specializations WHERE code = 'programmer'") == 1,
-          "«Програміст» is there exactly once — the seed is ON CONFLICT DO NOTHING, so "
-          "a post the director had already typed in is not duplicated")
-    check(one("SELECT is_retired FROM specializations WHERE code = 'programmer'") is False,
-          "and it is back in service: a retired post cannot be assigned to anybody, so "
-          "the one the owner asked to pin first would have been pinned and unusable")
-    check(one("SELECT is_high_rate FROM specializations WHERE code = 'programmer'") is True,
-          "while the director's own settings on it are left alone — un-retiring a post "
-          "is a repair, resetting its pay tier would be an opinion")
+    check(
+        one("SELECT count(*) FROM specializations WHERE code = 'programmer'") == 1,
+        "«Програміст» is there exactly once — the seed is ON CONFLICT DO NOTHING, so "
+        "a post the director had already typed in is not duplicated",
+    )
+    check(
+        one("SELECT is_retired FROM specializations WHERE code = 'programmer'")
+        is False,
+        "and it is back in service: a retired post cannot be assigned to anybody, so "
+        "the one the owner asked to pin first would have been pinned and unusable",
+    )
+    check(
+        one("SELECT is_high_rate FROM specializations WHERE code = 'programmer'")
+        is True,
+        "while the director's own settings on it are left alone — un-retiring a post "
+        "is a repair, resetting its pay tier would be an opinion",
+    )
 
     print("\n whether a person is in their own attendance list")
-    check(one("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'workers' "
-              "AND column_name = 'can_mark_self'") == "NO",
-          "can_mark_self is NOT NULL even though the column was already there, nullable "
-          "— every reader asks `.is_(True)`, and a NULL is neither")
-    check(one("SELECT can_mark_self FROM workers WHERE id = 9001") is True,
-          "«Бригадир Дубль» may mark himself: f1b6d3e9c257 moved the DEFAULT for the "
-          "ranks that have somewhere to record it — until then a senior between shifts "
-          "reached the timesheet only if somebody thought of them")
-    check(one("SELECT count(*) FROM workers WHERE system_role IN ('worker', 'ghost_role') "
-              "AND can_mark_self IS NOT FALSE") == 0,
-          "and a line worker is untouched, an invented bundle at rank 0 with them: their "
-          "day is recorded by whoever watched them work, which is what «Явка» is for")
-    check(one("SELECT can_mark_self FROM workers WHERE id = 9003") is False,
-          "a NULL system_role reads as rank 0 rather than falling through the IN() list "
-          "— two rows in this fixture have no bundle at all")
+    check(
+        one(
+            "SELECT is_nullable FROM information_schema.columns WHERE table_name = 'workers' "
+            "AND column_name = 'can_mark_self'"
+        )
+        == "NO",
+        "can_mark_self is NOT NULL even though the column was already there, nullable "
+        "— every reader asks `.is_(True)`, and a NULL is neither",
+    )
+    check(
+        one("SELECT can_mark_self FROM workers WHERE id = 9001") is True,
+        "«Бригадир Дубль» may mark himself: f1b6d3e9c257 moved the DEFAULT for the "
+        "ranks that have somewhere to record it — until then a senior between shifts "
+        "reached the timesheet only if somebody thought of them",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM workers WHERE system_role IN ('worker', 'ghost_role') "
+            "AND can_mark_self IS NOT FALSE"
+        )
+        == 0,
+        "and a line worker is untouched, an invented bundle at rank 0 with them: their "
+        "day is recorded by whoever watched them work, which is what «Явка» is for",
+    )
+    check(
+        one("SELECT can_mark_self FROM workers WHERE id = 9003") is False,
+        "a NULL system_role reads as rank 0 rather than falling through the IN() list "
+        "— two rows in this fixture have no bundle at all",
+    )
 
     print("\n who may rewrite somebody else's attendance")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'hr' "
-              "AND permission_code = 'override_attendance'") == 1,
-          "a right somebody had already ticked by hand is not inserted twice")
-    check(one("SELECT count(*) FROM role_permissions WHERE permission_code = 'override_attendance' "
-              "AND role_code IN ('super_admin', 'hr')") == 2,
-          "both bundles that settle the plant's day hold it — a3f6b2e70c94 granted it to "
-          "four, and e5b2c8a41f36 retired two of the four")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'sub_admin' "
-              "AND permission_code = 'override_attendance'") == 0,
-          "«Бригадир» does not — he marks his own shift through the foreman panel, and "
-          "erasing anybody's day from behind a READ right is the hole this closes")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'sub_admin' "
-              "AND permission_code = 'view_all_logs'") == 1,
-          "while he still reads the calendar: only the write moved")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'stock_keeper' "
-              "AND permission_code = 'override_attendance'") == 0,
-          "and a bundle the director built with view_all_logs does not pick the write up "
-          "by following the capability — that would have reproduced the hole and called "
-          "it a migration")
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'hr' "
+            "AND permission_code = 'override_attendance'"
+        )
+        == 1,
+        "a right somebody had already ticked by hand is not inserted twice",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code = 'override_attendance' "
+            "AND role_code IN ('super_admin', 'hr')"
+        )
+        == 2,
+        "both bundles that settle the plant's day hold it — a3f6b2e70c94 granted it to "
+        "four, and e5b2c8a41f36 retired two of the four",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'sub_admin' "
+            "AND permission_code = 'override_attendance'"
+        )
+        == 0,
+        "«Бригадир» does not — he marks his own shift through the foreman panel, and "
+        "erasing anybody's day from behind a READ right is the hole this closes",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'sub_admin' "
+            "AND permission_code = 'view_all_logs'"
+        )
+        == 1,
+        "while he still reads the calendar: only the write moved",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'stock_keeper' "
+            "AND permission_code = 'override_attendance'"
+        )
+        == 0,
+        "and a bundle the director built with view_all_logs does not pick the write up "
+        "by following the capability — that would have reproduced the hole and called "
+        "it a migration",
+    )
 
-    check(one("SELECT action FROM attendance_history WHERE id = 9111") == 'override',
-          "a history row with an action nobody recognises becomes «override» — the "
-          "narrowest claim in the vocabulary — instead of failing the ADD CONSTRAINT")
-    check(one("SELECT count(*) FROM pg_constraint "
-              "WHERE conname = 'ck_attendance_history_action'") == 1,
-          "and the CHECK the drift dropped is back, one row wider")
+    check(
+        one("SELECT action FROM attendance_history WHERE id = 9111") == "override",
+        "a history row with an action nobody recognises becomes «override» — the "
+        "narrowest claim in the vocabulary — instead of failing the ADD CONSTRAINT",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM pg_constraint "
+            "WHERE conname = 'ck_attendance_history_action'"
+        )
+        == 1,
+        "and the CHECK the drift dropped is back, one row wider",
+    )
 
     print("\n the payroll workbook gets its own key")
-    check(one("SELECT count(*) FROM role_permissions WHERE permission_code = 'export_salary' "
-              "AND role_code IN ('super_admin', 'hr')") == 2,
-          "«Керівник» through manage_system, the HR manager by name — the two bundles "
-          "c3a8f1e7d420 says it seeds, and no double insert for either")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'sub_admin' "
-              "AND permission_code = 'export_salary'") == 0,
-          "«Бригадир» is the group the right exists to exclude — every foreman could "
-          "download what every colleague earns from behind VIEW_ALL_LOGS (audit M-4)")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'night_lead' "
-              "AND permission_code = 'export_salary'") == 0,
-          "a bundle the director invented without manage_system gains nothing — the "
-          "grant follows the capability, not the roster of role names")
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code = 'export_salary' "
+            "AND role_code IN ('super_admin', 'hr')"
+        )
+        == 2,
+        "«Керівник» through manage_system, the HR manager by name — the two bundles "
+        "c3a8f1e7d420 says it seeds, and no double insert for either",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'sub_admin' "
+            "AND permission_code = 'export_salary'"
+        )
+        == 0,
+        "«Бригадир» is the group the right exists to exclude — every foreman could "
+        "download what every colleague earns from behind VIEW_ALL_LOGS (audit M-4)",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'night_lead' "
+            "AND permission_code = 'export_salary'"
+        )
+        == 0,
+        "a bundle the director invented without manage_system gains nothing — the "
+        "grant follows the capability, not the roster of role names",
+    )
 
     print("\n «Програміст», and HR one step up the ladder")
-    check(one("SELECT rank FROM roles WHERE code = 'hr'") == 4,
-          "the HR manager clears rank 3, so a foreman's card is hers to edit — the "
-          "photograph and the telephone number the ladder used to refuse her")
-    check(one("SELECT rank FROM roles WHERE code = 'sub_admin'") == 3,
-          "and «Бригадир» did not move with her: the point of the raise is the step "
-          "between them, so a migration lifting both would have achieved nothing")
-    check(one("SELECT rank FROM roles WHERE code = 'programmer'") == 6,
-          "«Програміст» sits at full authority — the tier where equals edit equals, so "
-          "the owner can take the bundle back from whoever holds it")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'programmer'") == 18,
-          "every right «Керівник» holds, plus delete_action_logs")
-    check(one("SELECT count(*) FROM role_permissions "
-              "WHERE permission_code = 'assign_roles' AND role_code = 'hr'") == 1,
-          "the HR manager can put a bundle on a person — without which the rank raise "
-          "above buys her nothing, because the route was gated on manage_system")
-    check(one("SELECT count(*) FROM role_permissions "
-              "WHERE permission_code = 'assign_roles' AND role_code = 'super_admin'") == 1,
-          "and «Керівник» kept it: the split follows the capability, so every bundle "
-          "holding manage_system was seeded the new right and nobody lost a screen")
-    check(one("SELECT count(*) FROM role_permissions "
-              "WHERE permission_code = 'assign_roles' AND role_code = 'sub_admin'") == 0,
-          "«Бригадир» did not gain it. He never held manage_system, and a foreman who "
-          "could hand out bundles below his own rank is a foreman promoting his friends")
-    check(one("SELECT count(*) FROM role_permissions "
-              "WHERE permission_code = 'delete_action_logs'") == 1,
-          "and that one right went nowhere else — not to «Керівник», who is who the "
-          "journal is a record OF. It is data like every other right, so the owner can "
-          "still tick it elsewhere from «Системні ролі»; a migration may not")
-    check(one("SELECT default_role_code FROM specializations WHERE code = 'programmer'")
-          == "worker",
-          "the post «Програміст» still grants «Працівник». A post default may not be a "
-          "long-session bundle — assert_usable_as_post_default refuses one at every "
-          "registration — so pointing the post at its namesake would have made the post "
-          "impossible to register anybody onto. The bundle is granted from the dossier")
+    check(
+        one("SELECT rank FROM roles WHERE code = 'hr'") == 4,
+        "the HR manager clears rank 3, so a foreman's card is hers to edit — the "
+        "photograph and the telephone number the ladder used to refuse her",
+    )
+    check(
+        one("SELECT rank FROM roles WHERE code = 'sub_admin'") == 3,
+        "and «Бригадир» did not move with her: the point of the raise is the step "
+        "between them, so a migration lifting both would have achieved nothing",
+    )
+    check(
+        one("SELECT rank FROM roles WHERE code = 'programmer'") == 6,
+        "«Програміст» sits at full authority — the tier where equals edit equals, so "
+        "the owner can take the bundle back from whoever holds it",
+    )
+    check(
+        one("SELECT count(*) FROM role_permissions WHERE role_code = 'programmer'")
+        == 18,
+        "every right «Керівник» holds, plus delete_action_logs",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions "
+            "WHERE permission_code = 'assign_roles' AND role_code = 'hr'"
+        )
+        == 1,
+        "the HR manager can put a bundle on a person — without which the rank raise "
+        "above buys her nothing, because the route was gated on manage_system",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions "
+            "WHERE permission_code = 'assign_roles' AND role_code = 'super_admin'"
+        )
+        == 1,
+        "and «Керівник» kept it: the split follows the capability, so every bundle "
+        "holding manage_system was seeded the new right and nobody lost a screen",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions "
+            "WHERE permission_code = 'assign_roles' AND role_code = 'sub_admin'"
+        )
+        == 0,
+        "«Бригадир» did not gain it. He never held manage_system, and a foreman who "
+        "could hand out bundles below his own rank is a foreman promoting his friends",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions "
+            "WHERE permission_code = 'delete_action_logs'"
+        )
+        == 1,
+        "and that one right went nowhere else — not to «Керівник», who is who the "
+        "journal is a record OF. It is data like every other right, so the owner can "
+        "still tick it elsewhere from «Системні ролі»; a migration may not",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions rp "
+            "JOIN specializations s ON rp.role_code = s.default_role_code "
+            "WHERE s.code = 'programmer' AND rp.permission_code NOT IN "
+            "(SELECT permission_code FROM role_permissions WHERE role_code = 'worker')"
+        )
+        == 0,
+        "the post «Програміст» still grants what «Працівник» grants: its Д1 bundle was "
+        "cloned from the floor, not from its namesake — pointing the post at the "
+        "«Програміст» BUNDLE would make typing a job title into a hiring form hand "
+        "out delete_action_logs. The bundle is granted from the dossier",
+    )
 
     print("\n the two columns the office kept on paper")
-    check(one("SELECT employment_kind IS NULL FROM workers WHERE id = 9005"),
-          "«офіційно» typed into a hand-added column came out NULL — the right fact in "
-          "a vocabulary the CHECK does not know, and leaving it would have failed the "
-          "ADD CONSTRAINT and with it the whole upgrade")
-    check(one("SELECT employment_kind FROM workers WHERE id = 9006") == "unofficial",
-          "while a value the vocabulary does know was left alone: clearing the column "
-          "wholesale is easier to write and throws away the only paperwork the office "
-          "had already entered")
-    check(refused(conn, "UPDATE workers SET employment_kind = 'офіційно' WHERE id = 9002"),
-          "and the rule bites now — a fourth spelling reaching this column from any of "
-          "the three screens that write it would tint the HR calendar by a string "
-          "nobody recognises")
-    check(not refused(conn, "UPDATE workers SET employment_kind = NULL WHERE id = 9002"),
-          "NULL still passes: «не вказано» is the state most of the roster is in, not "
-          "an error")
+    check(
+        one("SELECT employment_kind IS NULL FROM workers WHERE id = 9005"),
+        "«офіційно» typed into a hand-added column came out NULL — the right fact in "
+        "a vocabulary the CHECK does not know, and leaving it would have failed the "
+        "ADD CONSTRAINT and with it the whole upgrade",
+    )
+    check(
+        one("SELECT employment_kind FROM workers WHERE id = 9006") == "unofficial",
+        "while a value the vocabulary does know was left alone: clearing the column "
+        "wholesale is easier to write and throws away the only paperwork the office "
+        "had already entered",
+    )
+    check(
+        refused(
+            conn, "UPDATE workers SET employment_kind = 'офіційно' WHERE id = 9002"
+        ),
+        "and the rule bites now — a fourth spelling reaching this column from any of "
+        "the three screens that write it would tint the HR calendar by a string "
+        "nobody recognises",
+    )
+    check(
+        not refused(conn, "UPDATE workers SET employment_kind = NULL WHERE id = 9002"),
+        "NULL still passes: «не вказано» is the state most of the roster is in, not "
+        "an error",
+    )
 
     print("\n «Працює з», backfilled from the timesheet and nowhere else")
-    check(one("SELECT employed_since = DATE '2026-03-02' FROM workers WHERE id = 9002"),
-          "somebody marked present across three days starts on the earliest of them")
-    check(one("SELECT employed_since = DATE '2026-03-03' FROM workers WHERE id = 9003"),
-          "and somebody whose earliest mark says ABSENT starts on the day after it — "
-          "`is_present IS TRUE` is the whole difference between a first working day and "
-          "the first day a foreman typed the person's name")
-    check(one("SELECT employed_since IS NULL FROM workers WHERE id = 9001"),
-          "a foreman who submits shifts but is never marked present in one comes out "
-          "empty, and lands on «До заповнення» — which is honest: the database does "
-          "not know, and the office does")
-    check(one("SELECT employed_since = DATE '2019-04-01' FROM workers WHERE id = 9006"),
-          "a date already typed into the hand-added column survived. The correlated "
-          "MIN returns NULL for somebody with no marks, so without `WHERE "
-          "employed_since IS NULL` this backfill would have erased it")
-    check(one("SELECT count(*) FROM workers w WHERE w.employed_since IS NOT NULL "
-              "AND w.id <> 9006 AND NOT EXISTS (SELECT 1 FROM attendances a "
-              "JOIN shifts s ON s.id = a.shift_id "
-              "WHERE a.worker_id = w.id AND a.is_present IS TRUE)") == 0,
-          "and nobody the timesheet is silent about was given a start date — an "
-          "invented one reads on the card as a fact somebody checked")
+    check(
+        one("SELECT employed_since = DATE '2026-03-02' FROM workers WHERE id = 9002"),
+        "somebody marked present across three days starts on the earliest of them",
+    )
+    check(
+        one("SELECT employed_since = DATE '2026-03-03' FROM workers WHERE id = 9003"),
+        "and somebody whose earliest mark says ABSENT starts on the day after it — "
+        "`is_present IS TRUE` is the whole difference between a first working day and "
+        "the first day a foreman typed the person's name",
+    )
+    check(
+        one("SELECT employed_since IS NULL FROM workers WHERE id = 9001"),
+        "a foreman who submits shifts but is never marked present in one comes out "
+        "empty, and lands on «До заповнення» — which is honest: the database does "
+        "not know, and the office does",
+    )
+    check(
+        one("SELECT employed_since = DATE '2019-04-01' FROM workers WHERE id = 9006"),
+        "a date already typed into the hand-added column survived. The correlated "
+        "MIN returns NULL for somebody with no marks, so without `WHERE "
+        "employed_since IS NULL` this backfill would have erased it",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM workers w WHERE w.employed_since IS NOT NULL "
+            "AND w.id <> 9006 AND NOT EXISTS (SELECT 1 FROM attendances a "
+            "JOIN shifts s ON s.id = a.shift_id "
+            "WHERE a.worker_id = w.id AND a.is_present IS TRUE)"
+        )
+        == 0,
+        "and nobody the timesheet is silent about was given a start date — an "
+        "invented one reads on the card as a fact somebody checked",
+    )
 
     print("\n what the journal may forget, decided by the database")
     kept = lambda action: one(  # noqa: E731
         "SELECT keep_forever FROM admin_action_logs "
-        f"WHERE action_type = '{action}' AND admin_name = 'Директор'")
+        f"WHERE action_type = '{action}' AND admin_name = 'Директор'"
+    )
     # The rows above were written before the column existed. ADD COLUMN of a
     # generated column computes it for every one of them; if it did not, the
     # whole of the plant's history would arrive NULL — and NULL is not TRUE.
-    check(kept("Фото") is False and kept("Профіль") is False,
-          "a photograph and a corrected telephone number written in 2024 are marked cosmetic")
-    check(kept("Ролі") is True and kept("Доступ") is True,
-          "who got which role, and who was handed the panel, are NOT — the audit of "
-          "26.08.2026 was about exactly these two lines")
+    check(
+        kept("Фото") is False and kept("Профіль") is False,
+        "a photograph and a corrected telephone number written in 2024 are marked cosmetic",
+    )
+    check(
+        kept("Ролі") is True and kept("Доступ") is True,
+        "who got which role, and who was handed the panel, are NOT — the audit of "
+        "26.08.2026 was about exactly these two lines",
+    )
     check(kept("Явка") is True, "and neither is a rewritten attendance mark")
-    check(kept("Транспорт") is True,
-          "an action type nobody had heard of when the policy was written is kept — the "
-          "predicate is a NOT IN, so the default is «назавжди»")
-    check(one("SELECT count(*) FROM admin_action_logs WHERE keep_forever IS NULL") == 0,
-          "and no row is undecided: the database computes this column, nothing writes it")
+    check(
+        kept("Транспорт") is True,
+        "an action type nobody had heard of when the policy was written is kept — the "
+        "predicate is a NOT IN, so the default is «назавжди»",
+    )
+    check(
+        one("SELECT count(*) FROM admin_action_logs WHERE keep_forever IS NULL") == 0,
+        "and no row is undecided: the database computes this column, nothing writes it",
+    )
     # Not through `refused()`: that helper watches for a rejected VALUE, and
     # this is a rejected WRITE — PostgreSQL answers a generated column with
     # errors.GeneratedAlways, which is a different branch of the hierarchy.
     try:
-        conn.execute("UPDATE admin_action_logs SET keep_forever = true "
-                     "WHERE action_type = 'Фото'")
+        conn.execute(
+            "UPDATE admin_action_logs SET keep_forever = true "
+            "WHERE action_type = 'Фото'"
+        )
         by_hand = False
     except psycopg.errors.GeneratedAlways:
         by_hand = True
-    check(by_hand,
-          "nothing can overwrite it by hand either — not psql, not a migration, not the ORM")
-    check(one("SELECT count(*) FROM pg_indexes "
-              "WHERE indexname = 'ix_admin_action_logs_purgeable'") == 1,
-          "the partial index the monthly pass reads is in the schema")
+    check(
+        by_hand,
+        "nothing can overwrite it by hand either — not psql, not a migration, not the ORM",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM pg_indexes "
+            "WHERE indexname = 'ix_admin_action_logs_purgeable'"
+        )
+        == 1,
+        "the partial index the monthly pass reads is in the schema",
+    )
 
     print("\n which posts end, and what they end in")
     trial = lambda code: one(  # noqa: E731
-        f"SELECT is_trainee FROM specializations WHERE code = '{code}'")
-    check(trial("trainee") is True and trial("Стажер паяльщик") is True
-          and trial("Стажер зварник") is True,
-          "the three trial posts the plant actually holds are marked")
-    check(trial("Стажер пакувальник") is True,
-          "and so is one nobody predicted — the flag is what the nightly pass reads, and "
-          "an unmarked trial post is a trainee who is never promoted")
-    check(trial("Студент") is False,
-          "«Студент» is not: a student goes back to school in September, and promoting "
-          "them into a trade on the fifth day is what a «%стаж%» match would have done")
-    check(trial("welder") is False and trial("packer") is False,
-          "and neither is any ordinary post")
+        f"SELECT is_trainee FROM specializations WHERE code = '{code}'"
+    )
+    check(
+        trial("trainee") is True
+        and trial("Стажер паяльщик") is True
+        and trial("Стажер зварник") is True,
+        "the three trial posts the plant actually holds are marked",
+    )
+    check(
+        trial("Стажер пакувальник") is True,
+        "and so is one nobody predicted — the flag is what the nightly pass reads, and "
+        "an unmarked trial post is a trainee who is never promoted",
+    )
+    check(
+        trial("Студент") is False,
+        "«Студент» is not: a student goes back to school in September, and promoting "
+        "them into a trade on the fifth day is what a «%стаж%» match would have done",
+    )
+    check(
+        trial("welder") is False and trial("packer") is False,
+        "and neither is any ordinary post",
+    )
     ends = lambda code: one(  # noqa: E731
-        f"SELECT trainee_next_posts FROM specializations WHERE code = '{code}'")
-    check(ends("Стажер зварник") == ["welder"],
-          "a welding trial has one end, so nobody is asked about it")
-    check(ends("Стажер паяльщик") == ["solderer", "connector_solderer"],
-          "a soldering trial has two, and only the foreman who watched knows which")
-    check(ends("trainee") is None,
-          "and a trial in nothing in particular names none — the foreman picks from the "
-          "whole dictionary")
-    check(one("SELECT count(*) FROM specializations WHERE code = 'storekeeper'") == 1,
-          "«Комірник» is in the dictionary")
-    check(one("SELECT count(*) FROM specializations WHERE code = 'connector_solderer'") == 1,
-          "and «Паяльник конекторів» is there exactly once")
-    check(one("SELECT is_high_rate FROM specializations WHERE code = 'connector_solderer'")
-          is False,
-          "at the rate the DIRECTOR typed, not the one the seed carries — his row was "
-          "already there, and ON CONFLICT DO NOTHING is what leaves it alone")
-    check(one("SELECT display_order FROM specializations WHERE code = 'connector_solderer'") == 95,
-          "in the place he put it, too")
+        f"SELECT trainee_next_posts FROM specializations WHERE code = '{code}'"
+    )
+    check(
+        ends("Стажер зварник") == ["welder"],
+        "a welding trial has one end, so nobody is asked about it",
+    )
+    check(
+        ends("Стажер паяльщик") == ["solderer", "connector_solderer"],
+        "a soldering trial has two, and only the foreman who watched knows which",
+    )
+    check(
+        ends("trainee") is None,
+        "and a trial in nothing in particular names none — the foreman picks from the "
+        "whole dictionary",
+    )
+    check(
+        one("SELECT count(*) FROM specializations WHERE code = 'storekeeper'") == 1,
+        "«Комірник» is in the dictionary",
+    )
+    check(
+        one("SELECT count(*) FROM specializations WHERE code = 'connector_solderer'")
+        == 1,
+        "and «Паяльник конекторів» is there exactly once",
+    )
+    check(
+        one(
+            "SELECT is_high_rate FROM specializations WHERE code = 'connector_solderer'"
+        )
+        is False,
+        "at the rate the DIRECTOR typed, not the one the seed carries — his row was "
+        "already there, and ON CONFLICT DO NOTHING is what leaves it alone",
+    )
+    check(
+        one(
+            "SELECT display_order FROM specializations WHERE code = 'connector_solderer'"
+        )
+        == 95,
+        "in the place he put it, too",
+    )
     # The worklist itself. The partial unique index is what lets the nightly
     # pass insert blindly (invariant 8), so it has to hold exactly one rule:
     # one OPEN question per person, and any number of closed ones.
-    conn.execute("INSERT INTO trainee_promotions "
-                 "(worker_id, worker_name, spec_code, qualifying_days, ended_on) "
-                 "VALUES (9005, 'Перевірка Індексу', 'trainee', 5, DATE '2024-05-01')")
-    check(refused(conn, "INSERT INTO trainee_promotions "
-                        "(worker_id, worker_name, spec_code, qualifying_days, ended_on) "
-                        "VALUES (9005, 'Перевірка Індексу', 'trainee', 5, DATE '2024-05-02')"),
-          "one open question per person: a second run of the nightly pass cannot put the "
-          "same trainee on a tablet twice")
-    conn.execute("UPDATE trainee_promotions SET resolved_at = now(), "
-                 "resolved_by_name = 'Система', chosen_spec = 'welder' WHERE worker_id = 9005")
-    conn.execute("INSERT INTO trainee_promotions "
-                 "(worker_id, worker_name, spec_code, qualifying_days, ended_on) "
-                 "VALUES (9005, 'Перевірка Індексу', 'trainee', 5, DATE '2025-05-01')")
-    check(one("SELECT count(*) FROM trainee_promotions WHERE worker_id = 9005") == 2,
-          "but somebody rehired onto a trial post a year later gets a second one")
-    check(refused(conn, "UPDATE trainee_promotions SET resolved_at = now() "
-                        "WHERE worker_id = 9005 AND resolved_at IS NULL"),
-          "and a promotion cannot be half-closed — the post, the name and the moment go "
-          "in together or not at all")
+    conn.execute(
+        "INSERT INTO trainee_promotions "
+        "(worker_id, worker_name, spec_code, qualifying_days, ended_on) "
+        "VALUES (9005, 'Перевірка Індексу', 'trainee', 5, DATE '2024-05-01')"
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO trainee_promotions "
+            "(worker_id, worker_name, spec_code, qualifying_days, ended_on) "
+            "VALUES (9005, 'Перевірка Індексу', 'trainee', 5, DATE '2024-05-02')",
+        ),
+        "one open question per person: a second run of the nightly pass cannot put the "
+        "same trainee on a tablet twice",
+    )
+    conn.execute(
+        "UPDATE trainee_promotions SET resolved_at = now(), "
+        "resolved_by_name = 'Система', chosen_spec = 'welder' WHERE worker_id = 9005"
+    )
+    conn.execute(
+        "INSERT INTO trainee_promotions "
+        "(worker_id, worker_name, spec_code, qualifying_days, ended_on) "
+        "VALUES (9005, 'Перевірка Індексу', 'trainee', 5, DATE '2025-05-01')"
+    )
+    check(
+        one("SELECT count(*) FROM trainee_promotions WHERE worker_id = 9005") == 2,
+        "but somebody rehired onto a trial post a year later gets a second one",
+    )
+    check(
+        refused(
+            conn,
+            "UPDATE trainee_promotions SET resolved_at = now() "
+            "WHERE worker_id = 9005 AND resolved_at IS NULL",
+        ),
+        "and a promotion cannot be half-closed — the post, the name and the moment go "
+        "in together or not at all",
+    )
     conn.execute("DELETE FROM trainee_promotions WHERE worker_id = 9005")
 
     print("\n a day is paid once")
     # The whole payments feature rests on one unique constraint. Everything
     # else about it is arithmetic that can be re-run; this is the rule that
     # cannot be re-run, because the second run is somebody paid twice.
-    conn.execute("INSERT INTO payouts "
-                 "(worker_id, worker_name, rate_high, rate_low, total_amount) "
-                 "VALUES (9005, 'Перевірка Оплат', 200, 160, 1600)")
+    conn.execute(
+        "INSERT INTO payouts "
+        "(worker_id, worker_name, rate_high, rate_low, total_amount) "
+        "VALUES (9005, 'Перевірка Оплат', 200, 160, 1600)"
+    )
     payout = one("SELECT id FROM payouts WHERE worker_id = 9005")
-    conn.execute("INSERT INTO paid_days "
-                 "(payout_id, worker_id, work_date, hours, spec_code, amount) "
-                 f"VALUES ({payout}, 9005, DATE '2025-03-03', 8, 'welder', 1600)")
-    check(refused(conn, "INSERT INTO paid_days "
-                        "(payout_id, worker_id, work_date, hours, spec_code, amount) "
-                        f"VALUES ({payout}, 9005, DATE '2025-03-03', 8, 'welder', 1600)"),
-          "the same day cannot be paid twice, whichever payout the second line hangs off")
-    check(refused(conn, "INSERT INTO paid_days "
-                        "(payout_id, worker_id, work_date, hours, spec_code, amount) "
-                        f"VALUES ({payout}, 9005, DATE '2025-03-04', 0, 'welder', 0)"),
-          "and a day with no hours in it is not a day anybody was paid for")
+    conn.execute(
+        "INSERT INTO paid_days "
+        "(payout_id, worker_id, work_date, hours, spec_code, amount) "
+        f"VALUES ({payout}, 9005, DATE '2025-03-03', 8, 'welder', 1600)"
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO paid_days "
+            "(payout_id, worker_id, work_date, hours, spec_code, amount) "
+            f"VALUES ({payout}, 9005, DATE '2025-03-03', 8, 'welder', 1600)",
+        ),
+        "the same day cannot be paid twice, whichever payout the second line hangs off",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO paid_days "
+            "(payout_id, worker_id, work_date, hours, spec_code, amount) "
+            f"VALUES ({payout}, 9005, DATE '2025-03-04', 0, 'welder', 0)",
+        ),
+        "and a day with no hours in it is not a day anybody was paid for",
+    )
     conn.execute(f"DELETE FROM payouts WHERE id = {payout}")
-    check(one("SELECT count(*) FROM paid_days WHERE worker_id = 9005") == 0,
-          "deleting a payout takes its day lines with it — a paid day whose receipt is "
-          "gone would make a day look settled with nothing behind it")
+    check(
+        one("SELECT count(*) FROM paid_days WHERE worker_id = 9005") == 0,
+        "deleting a payout takes its day lines with it — a paid day whose receipt is "
+        "gone would make a day look settled with nothing behind it",
+    )
 
     print("\n the senior who may hand a shift in, and the HR manager who may not")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'senior' "
-              "AND permission_code = 'submit_reports'") == 1,
-          "«Старший» holds submit_reports exactly once — a3f7c81b5d24 is an INSERT ... ON "
-          "CONFLICT DO NOTHING, so a director who ticked it by hand this morning gains no "
-          "duplicate row")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'worker' "
-              "AND permission_code = 'submit_reports'") == 0,
-          "and the line worker did not follow him up — the grant names one bundle, it does "
-          "not walk the ladder below it")
-    check(one("SELECT count(*) FROM workers WHERE system_role = 'hr' "
-              "AND can_mark_self IS NOT FALSE") == 0,
-          "no HR manager records their own day. f1b6d3e9c257 switched it on for every rank "
-          "at or above 1 and swept HR in with the seniors; the owner drew the line by name "
-          "on 28.08.2026, and rank cannot express it — HR sits at 4, between the foreman at "
-          "3 and the director at 6, both of whom do mark themselves")
-    check(one("SELECT can_mark_self FROM workers WHERE id = 9001") is True,
-          "while «Бригадир Дубль» keeps his: the UPDATE is keyed on the one code, so the "
-          "ranks either side of HR are untouched")
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'senior' "
+            "AND permission_code = 'submit_reports'"
+        )
+        == 1,
+        "«Старший» holds submit_reports exactly once — a3f7c81b5d24 is an INSERT ... ON "
+        "CONFLICT DO NOTHING, so a director who ticked it by hand this morning gains no "
+        "duplicate row",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'worker' "
+            "AND permission_code = 'submit_reports'"
+        )
+        == 0,
+        "and the line worker did not follow him up — the grant names one bundle, it does "
+        "not walk the ladder below it",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM workers WHERE system_role = 'hr' "
+            "AND can_mark_self IS NOT FALSE"
+        )
+        == 0,
+        "no HR manager records their own day. f1b6d3e9c257 switched it on for every rank "
+        "at or above 1 and swept HR in with the seniors; the owner drew the line by name "
+        "on 28.08.2026, and rank cannot express it — HR sits at 4, between the foreman at "
+        "3 and the director at 6, both of whom do mark themselves",
+    )
+    check(
+        one("SELECT can_mark_self FROM workers WHERE id = 9001") is True,
+        "while «Бригадир Дубль» keeps his: the UPDATE is keyed on the one code, so the "
+        "ranks either side of HR are untouched",
+    )
 
     print("\n how loud the workshop is told things")
-    check(one("SELECT announce_gain FROM audio_settings WHERE id = 1") == 250,
-          "a database built from scratch announces at 250% of the recording. The default "
-          "is not 100 on purpose: the level the recordings are mastered at is the level "
-          "the owner could not hear over the machines, so a deploy landing at unity is a "
-          "deploy that changed nothing until somebody goes and moves a slider")
-    check(refused(conn, "UPDATE audio_settings SET announce_gain = 99 WHERE id = 1"),
-          "quieter than the recording is refused — turning the announcement down is what "
-          "the ducking percentage is for, and this knob only ever goes up")
-    check(refused(conn, "UPDATE audio_settings SET announce_gain = 301 WHERE id = 1"),
-          "and so is louder than 300%, past which the limiter is doing all the work and "
-          "the extra decibels arrive as the distortion loudnorm was introduced to end")
-    conn.execute("INSERT INTO announcement_slots (time, text, enabled, chime) "
-                 "VALUES (TIME '10:20', 'Перевірка гучності', false, false)")
-    check(one("SELECT gain FROM announcement_slots WHERE text = 'Перевірка гучності'") is None,
-          "a new slot carries no loudness of its own — NULL means «як загальна», so it "
-          "follows the plant-wide slider, including when that slider later moves")
-    check(refused(conn, "UPDATE announcement_slots SET gain = 99 "
-                        "WHERE text = 'Перевірка гучності'"),
-          "a slot's own loudness obeys the same floor as the plant-wide one")
-    check(refused(conn, "UPDATE announcement_slots SET gain = 301 "
-                        "WHERE text = 'Перевірка гучності'"),
-          "and the same ceiling")
+    check(
+        one("SELECT announce_gain FROM audio_settings WHERE id = 1") == 250,
+        "a database built from scratch announces at 250% of the recording. The default "
+        "is not 100 on purpose: the level the recordings are mastered at is the level "
+        "the owner could not hear over the machines, so a deploy landing at unity is a "
+        "deploy that changed nothing until somebody goes and moves a slider",
+    )
+    check(
+        refused(conn, "UPDATE audio_settings SET announce_gain = 99 WHERE id = 1"),
+        "quieter than the recording is refused — turning the announcement down is what "
+        "the ducking percentage is for, and this knob only ever goes up",
+    )
+    check(
+        refused(conn, "UPDATE audio_settings SET announce_gain = 301 WHERE id = 1"),
+        "and so is louder than 300%, past which the limiter is doing all the work and "
+        "the extra decibels arrive as the distortion loudnorm was introduced to end",
+    )
+    conn.execute(
+        "INSERT INTO announcement_slots (time, text, enabled, chime) "
+        "VALUES (TIME '10:20', 'Перевірка гучності', false, false)"
+    )
+    check(
+        one("SELECT gain FROM announcement_slots WHERE text = 'Перевірка гучності'")
+        is None,
+        "a new slot carries no loudness of its own — NULL means «як загальна», so it "
+        "follows the plant-wide slider, including when that slider later moves",
+    )
+    check(
+        refused(
+            conn,
+            "UPDATE announcement_slots SET gain = 99 WHERE text = 'Перевірка гучності'",
+        ),
+        "a slot's own loudness obeys the same floor as the plant-wide one",
+    )
+    check(
+        refused(
+            conn,
+            "UPDATE announcement_slots SET gain = 301 "
+            "WHERE text = 'Перевірка гучності'",
+        ),
+        "and the same ceiling",
+    )
     conn.execute("DELETE FROM announcement_slots WHERE text = 'Перевірка гучності'")
 
     print("\n the tablets' password moves in from the environment")
-    check(one("SELECT count(*) FROM kiosk_settings") == 1,
-          "the singleton is seeded — a panel with no row to edit would be a card that "
-          "cannot close an open kiosk")
-    check(one("SELECT password_hash IS NULL OR password_hash LIKE '$2%' "
-              "FROM kiosk_settings WHERE id = 1") is True,
-          "seeded from whatever TABLET_KIOSK_PASSWORD held: either open (NULL) or bcrypt, "
-          "never the password itself in a readable form")
-    check(one("SELECT length(version_tag) BETWEEN 16 AND 32 FROM kiosk_settings WHERE id = 1")
-          is True,
-          "and the version tag the kiosk cookies are checked against is in place")
-    check(refused(conn, "INSERT INTO kiosk_settings (id, password_hash, version_tag) "
-                        "VALUES (2, NULL, 'druhyi')"),
-          "one row is all there is — a second one would be a second password some check "
-          "might read instead")
+    check(
+        one("SELECT count(*) FROM kiosk_settings") == 1,
+        "the singleton is seeded — a panel with no row to edit would be a card that "
+        "cannot close an open kiosk",
+    )
+    check(
+        one(
+            "SELECT password_hash IS NULL OR password_hash LIKE '$2%' "
+            "FROM kiosk_settings WHERE id = 1"
+        )
+        is True,
+        "seeded from whatever TABLET_KIOSK_PASSWORD held: either open (NULL) or bcrypt, "
+        "never the password itself in a readable form",
+    )
+    check(
+        one(
+            "SELECT length(version_tag) BETWEEN 16 AND 32 FROM kiosk_settings WHERE id = 1"
+        )
+        is True,
+        "and the version tag the kiosk cookies are checked against is in place",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO kiosk_settings (id, password_hash, version_tag) "
+            "VALUES (2, NULL, 'druhyi')",
+        ),
+        "one row is all there is — a second one would be a second password some check "
+        "might read instead",
+    )
 
     print("\n archiving splits off deletion")
-    check(one("SELECT count(*) FROM role_permissions WHERE permission_code = 'archive_workers' "
-              "AND role_code IN ('super_admin', 'programmer', 'sub_admin')") == 3,
-          "every bundle that held delete_workers kept what it could already do — the "
-          "split follows the capability, like view_warehouse before it")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'hr' "
-              "AND permission_code = 'archive_workers'") == 1,
-          "the HR manager holds it exactly once — the fixture ticked the box by hand "
-          "before d4b7e2a9c163 ran, and ON CONFLICT DO NOTHING stepped over the row "
-          "instead of failing the deploy")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'hr' "
-              "AND permission_code = 'delete_workers'") == 0,
-          "and still cannot delete outright, which is the whole point of the split: the "
-          "archive is reversible and the deletion frees the payroll number for good")
-    check(one("SELECT count(*) FROM role_permissions WHERE permission_code = 'archive_workers' "
-              "AND role_code IN ('worker', 'senior')") == 0,
-          "the line did not pick it up")
-    check(one("SELECT count(*) FROM role_permissions WHERE permission_code = 'archive_workers' "
-              "AND role_code IN ('night_lead', 'stock_keeper')") == 0,
-          "nor did a bundle the director invented without delete_workers — a rights "
-          "migration hands out names for capabilities, not new keys")
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code = 'archive_workers' "
+            "AND role_code IN ('super_admin', 'programmer', 'sub_admin')"
+        )
+        == 3,
+        "every bundle that held delete_workers kept what it could already do — the "
+        "split follows the capability, like view_warehouse before it",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'hr' "
+            "AND permission_code = 'archive_workers'"
+        )
+        == 1,
+        "the HR manager holds it exactly once — the fixture ticked the box by hand "
+        "before d4b7e2a9c163 ran, and ON CONFLICT DO NOTHING stepped over the row "
+        "instead of failing the deploy",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'hr' "
+            "AND permission_code = 'delete_workers'"
+        )
+        == 0,
+        "and still cannot delete outright, which is the whole point of the split: the "
+        "archive is reversible and the deletion frees the payroll number for good",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code = 'archive_workers' "
+            "AND role_code IN ('worker', 'senior')"
+        )
+        == 0,
+        "the line did not pick it up",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code = 'archive_workers' "
+            "AND role_code IN ('night_lead', 'stock_keeper')"
+        )
+        == 0,
+        "nor did a bundle the director invented without delete_workers — a rights "
+        "migration hands out names for capabilities, not new keys",
+    )
+
+    print("\n every post carries its own rights, and a person their deviations")
+    check(
+        one(
+            "SELECT w.system_role = 'post_' || s.id::text FROM workers w "
+            "JOIN specializations s ON s.code = w.specialization WHERE w.id = 9005"
+        ),
+        "«Мотальник Легасі» wears his post's bundle now — he wore exactly what the "
+        "post granted, so the repoint changed nothing and revoked no session",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = "
+            "(SELECT system_role FROM workers WHERE id = 9005) AND permission_code NOT IN "
+            "(SELECT permission_code FROM role_permissions WHERE role_code = 'worker')"
+        )
+        == 0
+        and one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'worker' "
+            "AND permission_code NOT IN (SELECT permission_code FROM role_permissions "
+            "WHERE role_code = (SELECT system_role FROM workers WHERE id = 9005))"
+        )
+        == 0,
+        "and that bundle grants exactly what «Працівник» granted — the clone is a "
+        "copy, not an interpretation",
+    )
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9006") == "worker",
+        "«Спец Керівник» holds a post the dictionary refused to know, so there is no "
+        "bundle to land him on and nothing moved him",
+    )
+    check(
+        one(
+            "SELECT w.system_role = 'post_' || s.id::text FROM workers w "
+            "JOIN specializations s ON s.code = w.specialization WHERE w.id = 9013"
+        ),
+        "the senior solderer moved onto her post's bundle like everybody who wore "
+        "exactly the base of their post",
+    )
+    check(
+        one(
+            "SELECT r.long_session AND NOT r.is_management AND r.rank = 1 "
+            "FROM roles r JOIN workers w ON w.system_role = r.code WHERE w.id = 9013"
+        ),
+        "and it is a clone of «Старший» — password login, rank 1, not management. The "
+        "dictionary column was never allowed to say `senior`, so that mapping lived "
+        "in code, and the migration had to reproduce it rather than copy the column",
+    )
+    check(
+        one("SELECT count(*) FROM roles WHERE is_post_base")
+        == one("SELECT count(*) FROM specializations"),
+        "one hidden bundle per dictionary row, retired posts included — a retired "
+        "post still has wearers, and their next rights reset needs a base to land on",
+    )
+    check(
+        one("SELECT count(*) FROM roles WHERE is_post_base AND is_builtin") == 0,
+        "and none of them claims to be builtin, which is what would lock it against "
+        "the «Права посади» editor",
+    )
+    check(
+        one("SELECT granted_permissions FROM workers WHERE id = 9003")
+        == ["view_warehouse"],
+        "the right that sat in both hand-added arrays came out of GRANTED — the "
+        "revocation wins, because a repair of rights may hand back fewer, never more",
+    )
+    check(
+        one("SELECT revoked_permissions FROM workers WHERE id = 9003")
+        == ["export_salary"],
+        "and stayed in REVOKED",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM admin_action_logs WHERE action_type = 'Доступ' "
+            "AND description LIKE '%Робітник Два%'"
+        )
+        == 1,
+        "with the repair in the journal by name — this is somebody's access changing "
+        "overnight, and the director must be able to read whose",
+    )
+    check(
+        refused(
+            conn,
+            "UPDATE workers SET granted_permissions = ARRAY['print_labels'], "
+            "revoked_permissions = ARRAY['print_labels'] WHERE id = 9002",
+        ),
+        "and the rule bites now: a right cannot be granted and revoked at once",
+    )
+    check(
+        one(
+            "SELECT 'access_control_panel' = ANY(granted_permissions) "
+            "FROM workers WHERE id = 9002"
+        ),
+        "the elite line worker keeps the panel as a personal grant — the switch is "
+        "retired, the door it opened is not",
+    )
+    check(
+        one(
+            "SELECT 'access_control_panel' = ANY(granted_permissions) "
+            "FROM workers WHERE id = 9011"
+        )
+        is False,
+        "while the elite «Директор» got no copied grant: his bundle already opens "
+        "the panel, and a redundant row would read as «змінено вручну» in the dossier",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns WHERE table_name = 'workers' "
+            "AND column_name = 'is_elite'"
+        )
+        == 1,
+        "is_elite itself is still there, unread — it is the cheap rollback, and it "
+        "leaves one release later",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM workers WHERE granted_permissions IS NULL "
+            "OR revoked_permissions IS NULL"
+        )
+        == 0,
+        "no row is undecided about its deviations — the hand-added nullable columns "
+        "were repaired to empty and locked NOT NULL",
+    )
 
     print("\n types and constraints")
-    check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
-              "AND column_name = 'current_stock'") == "numeric",
-          "the ledger is numeric, not double precision")
+    check(
+        one(
+            "SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
+            "AND column_name = 'current_stock'"
+        )
+        == "numeric",
+        "the ledger is numeric, not double precision",
+    )
     expected = {
-        "uq_shifts_foreman_date", "uq_attendances_shift_worker", "uq_specializations_code",
-        "uq_battery_specs_name_material", "ck_shifts_status", "uq_roles_code",
-        "ck_roles_rank", "uq_role_permissions_role_perm",
-        "ck_attendances_hours", "ck_attendances_minutes", "ck_work_logs_amount",
-        "ck_print_logs_amount", "ck_print_logs_trainee",
+        "uq_shifts_foreman_date",
+        "uq_attendances_shift_worker",
+        "uq_specializations_code",
+        "uq_battery_specs_name_material",
+        "ck_shifts_status",
+        "uq_roles_code",
+        "ck_roles_rank",
+        "uq_role_permissions_role_perm",
+        "ck_attendances_hours",
+        "ck_attendances_minutes",
+        "ck_work_logs_amount",
+        "ck_print_logs_amount",
+        "ck_print_logs_trainee",
         "ck_materials_stock_non_negative",
-        "ck_material_transactions_tx_type", "ck_battery_specs_quantity_non_negative",
-        "ck_battery_configs_units_per_box", "uq_battery_label_lines_battery_position",
-        "ck_battery_label_lines_no_newlines", "ck_workers_employment_kind",
-        "ck_trainee_promotions_resolved", "ck_trainee_promotions_days",
-        "uq_paid_days_worker_date", "ck_paid_days_hours", "ck_paid_days_amount",
-        "ck_payouts_total", "ck_payouts_rates", "ck_audio_settings_announce_gain",
-        "ck_announcement_slots_gain", "ck_kiosk_settings_singleton",
+        "ck_material_transactions_tx_type",
+        "ck_battery_specs_quantity_non_negative",
+        "ck_battery_configs_units_per_box",
+        "uq_battery_label_lines_battery_position",
+        "ck_battery_label_lines_no_newlines",
+        "ck_workers_employment_kind",
+        "ck_trainee_promotions_resolved",
+        "ck_trainee_promotions_days",
+        "uq_paid_days_worker_date",
+        "ck_paid_days_hours",
+        "ck_paid_days_amount",
+        "ck_payouts_total",
+        "ck_payouts_rates",
+        "ck_audio_settings_announce_gain",
+        "ck_announcement_slots_gain",
+        "ck_kiosk_settings_singleton",
+        "ck_workers_permission_overlap",
         # ck_workers_stealth_reason is deliberately absent: a4e7c2b9f513 drops
         # it. Its going is checked by name above, in «stealth that predates the
         # paperwork» — leaving it listed here would fail this check instead.
     }
-    present = {row[0] for row in conn.execute(
-        "SELECT conname FROM pg_constraint WHERE contype IN ('u', 'c')"
-    ).fetchall()}
+    present = {
+        row[0]
+        for row in conn.execute(
+            "SELECT conname FROM pg_constraint WHERE contype IN ('u', 'c')"
+        ).fetchall()
+    }
     missing = expected - present
-    check(not missing, f"every constraint is in place{'' if not missing else f' (missing {missing})'}")
+    check(
+        not missing,
+        f"every constraint is in place{'' if not missing else f' (missing {missing})'}",
+    )
 
 
 if __name__ == "__main__":

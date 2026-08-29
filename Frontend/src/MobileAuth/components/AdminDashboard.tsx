@@ -7,8 +7,8 @@ import { useLogout } from '@/features/auth/hooks/useLogout';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { staffApi } from '@/api/staff.api';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
-import { postRoleConfirm } from '@/features/staff/postRolePrompt';
 import { staffKeys } from '@/api/queryKeys';
+import { getRoleLabel, normalizeRoleKey } from '@/lib/roles';
 import { todayLocalISO } from '@/lib/date';
 import StaffCard, { type EditableField } from '@/MobileAuth/components/StaffCard';
 
@@ -85,7 +85,7 @@ export function AdminDashboard({
                 // director may send it at all. This panel edits posts; hiding
                 // people is the dossier's job.
             }),
-        onSuccess: async (res, { worker }) => {
+        onSuccess: (res, { worker }) => {
             // Drop the draft only once the server has it, then refetch — this
             // is what makes a failed save visible instead of silently lost.
             setDrafts((prev) => {
@@ -95,19 +95,21 @@ export function AdminDashboard({
                 return next;
             });
             void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
-            // The post here is a picker that saves on change, so this is the
-            // one screen where a post change is a single tap — which is
-            // exactly why the rights question has to be asked out loud
-            // (audit M-3).
-            const suggestion = res.data?.role_suggestion;
-            if (suggestion && (await confirm(postRoleConfirm(suggestion)))) {
-                try {
-                    await adminApi.updateWorkerRole(worker.id, suggestion.role_code);
-                    void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
-                    toast.success(`Права змінено: ${suggestion.role_label}`);
-                } catch (e) {
-                    toast.error(e instanceof Error ? e.message : 'Не вдалося змінити права', 6000);
-                }
+            // Since D1 a post change resets the personal overlay server-side;
+            // the question was asked BEFORE the save (see handleSave). Here we
+            // only report what the server did.
+            const reset = res.data?.rights_reset;
+            if (reset) {
+                toast.success(
+                    `Права скинуто до базових: ${reset.new_role_label}` +
+                        (reset.removed_overrides > 0
+                            ? ` (знято особистих змін: ${reset.removed_overrides})`
+                            : ''),
+                    8000,
+                );
+                void queryClient.invalidateQueries({
+                    queryKey: staffKeys.workerRights(worker.id),
+                });
             }
         },
         onError: (error: Error) => {
@@ -115,6 +117,28 @@ export function AdminDashboard({
             toast.error(error.message || 'Не вдалося зберегти зміни', 6000);
         },
     });
+
+    // The post here is a picker on a card, so this is the one screen where a
+    // post change is nearly a single tap — which is exactly why the rights
+    // consequence has to be said out loud, and BEFORE the save: since D1 the
+    // server resets the personal overlay and ends the person's sessions.
+    const handleSave = async (worker: StaffMember) => {
+        const nextSpec = String(valueOf(worker, 'specialization') || '');
+        if (nextSpec !== normalizeRoleKey(worker.specialization)) {
+            const ok = await confirm({
+                title: 'Змінити посаду?',
+                message:
+                    `${worker.full_name}: ${getRoleLabel(worker.specialization) || 'Без посади'} → ` +
+                    `${getRoleLabel(nextSpec) || 'Без посади'}. ` +
+                    'Права буде скинуто до базових нової посади, особисті винятки зникнуть. ' +
+                    'Активні сесії людини буде завершено — увійти доведеться заново.',
+                confirmLabel: 'Змінити посаду',
+                danger: true,
+            });
+            if (!ok) return;
+        }
+        saveMutation.mutate({ worker });
+    };
 
     // Which card is mid-save. The mutation is shared by the whole roster, so
     // its own isPending would freeze every card at once.
@@ -186,7 +210,7 @@ export function AdminDashboard({
                                 setDraft={setDraft}
                                 isSaving={savingWorkerId === w.id}
                                 specOptions={specOptions}
-                                onSave={(worker) => saveMutation.mutate({ worker })}
+                                onSave={(worker) => void handleSave(worker)}
                                 onPrint={(code) => onPrintClick(code)}
                             />
                         ))}

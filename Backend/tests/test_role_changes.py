@@ -19,8 +19,11 @@ and the person invents their own at the login screen, which is
 tests/test_first_password.py — what is pinned here is that the promotion leaves
 it that way and that both doors still refuse the account until it is repaired.
 
-The per-person Control Panel grant («елітний бригадир») is tested here too: it
-is not a role, but it hands out access, and it is subject to the same ladder.
+The per-person Control Panel grant is tested here too: since D1 it is one
+checkbox of the rights overlay rather than the is_elite switch, but it still
+hands out access and is still subject to the same ladder. The full overlay
+semantics live in tests/test_worker_permissions.py; what stays here is the
+pair the elite switch used to pin — the grant lands, and the ladder holds.
 """
 
 from datetime import timedelta
@@ -34,7 +37,8 @@ from core.passwords import hash_secret
 from core.redis_client import redis_client
 from core.security import create_session_token
 from database.models import AdminActionLog, Worker
-from services.admin_service import set_worker_elite, update_worker_role
+from services.admin_rights import set_worker_permission
+from services.admin_service import update_worker_role
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -550,25 +554,25 @@ async def test_a_director_grants_the_control_panel_to_a_foreman(
     foreman = await make_worker("sub_admin")
 
     resp = await client.put(
-        f"/api/v1/admin/worker/{foreman.id}/elite",
-        json={"is_elite": True},
+        f"/api/v1/admin/worker/{foreman.id}/permissions",
+        json={"permission": "access_control_panel", "enabled": True},
         headers=auth_cookie(director),
     )
     assert resp.status_code == 200, resp.text
 
     await db.refresh(foreman)
-    assert foreman.is_elite is True
+    assert "access_control_panel" in (foreman.granted_permissions or [])
 
 
-async def test_the_elite_switch_obeys_the_same_ladder(db, make_worker):
+async def test_the_panel_checkbox_obeys_the_same_ladder(db, make_worker):
     """
-    Granting the panel is a write to another person's access, and it was the
-    one such write that skipped _assert_can_manage.
+    Granting the panel is a write to another person's access, and the old
+    elite switch was the one such write that skipped _assert_can_manage.
 
     Called on the service directly, like the strictly-below test above: only the
-    top tier carries MANAGE_SYSTEM today, so the route guard stops a foreman long
+    top tier carries ASSIGN_ROLES today, so the route guard stops a foreman long
     before the ladder runs, and the rule would go untested. It stops being
-    theoretical the moment a role holding MANAGE_SYSTEM can exist further down —
+    theoretical the moment a role holding ASSIGN_ROLES can exist further down —
     handing a peer the control panel is exactly the sideways promotion the ladder
     exists to refuse.
     """
@@ -576,12 +580,12 @@ async def test_the_elite_switch_obeys_the_same_ladder(db, make_worker):
     peer = await make_worker("sub_admin")
 
     with pytest.raises(HTTPException) as exc:
-        await set_worker_elite(db, peer.id, True, foreman)
+        await set_worker_permission(db, peer.id, "access_control_panel", True, foreman)
     assert exc.value.status_code == 403
     assert "рівного або вищого" in exc.value.detail
 
     await db.refresh(peer)
-    assert not peer.is_elite
+    assert "access_control_panel" not in (peer.granted_permissions or [])
 
 
 # ---------------------------------------------------------------------------

@@ -198,13 +198,27 @@ class Worker(Base):
     )
     stealth_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    # Per-person Control Panel access override («елітний бригадир»).
-    # Role-based access lives in ROLE_PERMISSIONS; this is the exception
-    # switch a director flips in the worker dossier. Same NOT NULL +
-    # server_default pattern as is_hidden — a nullable boolean here would
-    # resurrect the NULL-rows bug documented above.
+    # Historic, as of the D1 migration: the per-person Control Panel override
+    # became an ordinary row in granted_permissions below, and nothing reads
+    # this column any more. It stays one release as the cheap rollback — the
+    # downgrade writes it back from the array.
     is_elite: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false", nullable=False
+    )
+
+    # Per-person deviations from the bundle: effective rights are
+    # bundle ∪ granted − revoked, computed in core/security.permissions_for
+    # and nowhere else. Arrays rather than a child table, deliberately:
+    # `permissions_for` is synchronous with six sessionless callers, and only
+    # columns of the Worker row itself arrive there for free on the bare
+    # `select(Worker)` in get_current_user. Codes are Permission values;
+    # an unknown one (a right removed from the code) is skipped with a
+    # warning, the same rule the registry applies to role_permissions rows.
+    granted_permissions: Mapped[list[str]] = mapped_column(
+        ARRAY(String), default=list, server_default="{}", nullable=False
+    )
+    revoked_permissions: Mapped[list[str]] = mapped_column(
+        ARRAY(String), default=list, server_default="{}", nullable=False
     )
     # Session revocation counter: the JWT carries {"ver": token_version} and
     # get_current_user rejects a mismatch. Bumped on role change, so demoting
@@ -302,6 +316,15 @@ class Worker(Base):
         CheckConstraint(
             "employment_kind IS NULL OR employment_kind IN ('official', 'unofficial')",
             name="ck_workers_employment_kind",
+        ),
+        # A right cannot be granted and revoked at once — the pair would read
+        # differently in permissions_for (revoked wins) and on the screen
+        # (both boxes ticked), and only one writer exists, so overlap is a bug
+        # in that writer. The schema says so (invariant 9); message in
+        # CONSTRAINT_MESSAGES.
+        CheckConstraint(
+            "NOT (granted_permissions && revoked_permissions)",
+            name="ck_workers_permission_overlap",
         ),
         # This used to be a CHECK naming the seven roles. Roles became data in
         # batch 10, so the closed set moved into `roles` and the guarantee is
@@ -417,6 +440,15 @@ class Role(Base):
         Boolean, default=False, server_default="false", nullable=False
     )
     long_session: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    # A post's own bundle («базові права посади», code `post_{spec.id}`),
+    # created and repointed only by the post machinery in
+    # services/admin_rights.py. Hidden from «Системні ролі» and refused by the
+    # direct roles CRUD: the screen that edits it is the post's own
+    # «Права посади», and letting both edit the same row would put one change
+    # under two names in the journal.
+    is_post_base: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false", nullable=False
     )
 

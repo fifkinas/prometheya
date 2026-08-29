@@ -14,7 +14,6 @@ vi.mock('@/api/admin.api', () => ({
     adminApi: {
         getWorkerContacts: vi.fn(),
         updateWorkerProfile: vi.fn(),
-        updateWorkerRole: vi.fn(),
         uploadWorkerPhoto: vi.fn(),
         deleteWorkerPhoto: vi.fn(),
     },
@@ -32,7 +31,6 @@ const worker = {
     unique_code: '007',
     specialization: 'solderer',
     system_role: 'worker',
-    is_elite: false,
     is_hidden: false,
     is_hidden_from_status: false,
 } as StaffMember;
@@ -81,12 +79,6 @@ beforeEach(() => {
         email: 'old@example.com',
     });
     vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
-    vi.mocked(adminApi.updateWorkerRole).mockResolvedValue({
-        status: 'success',
-        system_role: 'sub_admin',
-        session_refreshed: true,
-        needs_password: true,
-    });
     vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValue({
         version: 1,
         bg_removed: true,
@@ -310,26 +302,13 @@ describe('WorkerCardModal and the photograph', () => {
 });
 
 /**
- * A post change is not a rights change — but it must stop being a silent
- * non-change either.
- *
- * «Довідник посад» has always held a default role per post, and until
- * 26.08.2026 only registration read it. Move somebody onto «Бригадир»
- * afterwards and the dictionary said foreman while the account stayed
- * «Працівник» (audit M-3). The server now answers the save with the question;
- * the card asks it out loud and grants nothing unless the answer is yes.
+ * Since D1 the post carries the base rights, so moving a person onto another
+ * post is a rights event: the server resets their personal overlay and ends
+ * their sessions. The card says so BEFORE the save — after it there would be
+ * nothing left to decline — and reports the reset the server confirms.
  */
-describe('WorkerCardModal post change and the rights that come with it', () => {
-    const suggestion = {
-        spec_code: 'welder',
-        spec_label: 'Зварювальник',
-        role_code: 'sub_admin',
-        role_label: 'Бригадир',
-        current_role_code: 'worker',
-        current_role_label: 'Працівник',
-    };
-
-    /** Change the post and save — the only way the server offers a suggestion. */
+describe('WorkerCardModal post change and the rights reset that comes with it', () => {
+    /** Change the post and press «Зберегти» — the act the confirm guards. */
     async function changePost() {
         renderCard();
         await contactsLoaded();
@@ -337,53 +316,61 @@ describe('WorkerCardModal post change and the rights that come with it', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
     }
 
-    it('applies the post default once the question is answered yes', async () => {
-        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({
-            status: 'success',
-            data: { role_suggestion: suggestion },
-        });
-
+    it('asks before the save, naming both posts and the reset', async () => {
         await changePost();
 
-        expect(
-            await screen.findByText(/Посада «Зварювальник» за замовчуванням дає «Бригадир»/),
-        ).toBeInTheDocument();
-        await userEvent.click(screen.getByRole('button', { name: 'Так, застосувати' }));
-
-        await waitFor(() => expect(adminApi.updateWorkerRole).toHaveBeenCalledWith(7, 'sub_admin'));
+        expect(await screen.findByText('Змінити посаду?')).toBeInTheDocument();
+        expect(screen.getByText(/Права буде скинуто до базових/)).toBeInTheDocument();
+        // Nothing was sent yet: the question comes first.
+        expect(adminApi.updateWorkerProfile).not.toHaveBeenCalled();
     });
 
-    it('leaves the rights where they are when the answer is no', async () => {
-        // The post is saved either way: the card said «Картку збережено» before
-        // the question was asked, and «Залишити права як є» must not undo it.
+    it('saves and reports the reset once the answer is yes', async () => {
         vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({
             status: 'success',
-            data: { role_suggestion: suggestion },
+            data: {
+                rights_reset: {
+                    old_role: 'post_1',
+                    new_role: 'post_2',
+                    new_role_label: 'Зварювальник',
+                    removed_overrides: 2,
+                },
+            },
         });
 
         await changePost();
-        await userEvent.click(await screen.findByRole('button', { name: 'Залишити права як є' }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Змінити посаду' }));
 
-        await waitFor(() => expect(onClose).toHaveBeenCalled());
-        expect(adminApi.updateWorkerRole).not.toHaveBeenCalled();
-        expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(
-            7,
-            expect.objectContaining({ specialization: 'welder' }),
+        await waitFor(() =>
+            expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(
+                7,
+                expect.objectContaining({ specialization: 'welder' }),
+            ),
         );
+        // The toast names the base and how many personal exceptions went.
+        expect(
+            await screen.findByText(/Права скинуто до базових: Зварювальник/),
+        ).toBeInTheDocument();
+        await waitFor(() => expect(onClose).toHaveBeenCalled());
     });
 
-    it('asks nothing when the post already matches the rights', async () => {
-        // The server decides that, not the card: no suggestion, no dialog.
-        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({
-            status: 'success',
-            data: { role_suggestion: null },
-        });
-
+    it('sends nothing at all when the answer is no', async () => {
         await changePost();
+        await userEvent.click(await screen.findByRole('button', { name: 'Скасувати' }));
 
-        await waitFor(() => expect(onClose).toHaveBeenCalled());
-        expect(screen.queryByText(/за замовчуванням дає/)).not.toBeInTheDocument();
-        expect(adminApi.updateWorkerRole).not.toHaveBeenCalled();
+        expect(adminApi.updateWorkerProfile).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('asks nothing on a save that leaves the post alone', async () => {
+        renderCard();
+        await contactsLoaded();
+        await userEvent.clear(screen.getByLabelText('Табельний номер'));
+        await userEvent.type(screen.getByLabelText('Табельний номер'), '042');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        expect(screen.queryByText('Змінити посаду?')).not.toBeInTheDocument();
     });
 });
 

@@ -2,21 +2,11 @@ import { Archive, FileText, Save, Trash2 } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow, ShiftLiveStatus } from '@/api/director.api';
-import {
-    BlockingOverlay,
-    Button,
-    Input,
-    Modal,
-    Select,
-    TabPanel,
-    Tabs,
-    type TabItem,
-} from '@/components/ui';
+import { Button, Input, Modal, Select, TabPanel, Tabs, type TabItem } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import DossierAttendance from '@/features/control-panel/sections/dossier/DossierAttendance';
 import DossierContacts from '@/features/control-panel/sections/dossier/DossierContacts';
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
-import DossierPanelAccess from '@/features/control-panel/sections/dossier/DossierPanelAccess';
 import DossierPasswordForm from '@/features/control-panel/sections/dossier/DossierPasswordForm';
 import DossierRights from '@/features/control-panel/sections/dossier/DossierRights';
 import DossierVisibility from '@/features/control-panel/sections/dossier/DossierVisibility';
@@ -27,8 +17,8 @@ import { digitsOnly } from '@/lib/validators';
 
 interface WorkerDossierModalProps {
     worker: StaffMember;
-    /** Whether the viewer holds manage_system — only they may flip the elite switch. */
-    canGrantElite: boolean;
+    /** Whether the viewer holds manage_system — visibility and stealth are theirs. */
+    canManageSystem: boolean;
     /** Whether the viewer may put a bundle on this person (`assign_roles`). */
     canAssignRoles: boolean;
     /** Whether the viewer holds register_workers — the right «Контакти» is behind. */
@@ -86,7 +76,7 @@ type DossierTabId = 'data' | 'attendance' | 'pay' | 'rights';
  */
 export default function WorkerDossierModal({
     worker,
-    canGrantElite,
+    canManageSystem,
     canAssignRoles,
     canEditContacts,
     canOverrideAttendance,
@@ -125,11 +115,9 @@ export default function WorkerDossierModal({
         // money instead of for hours, and because the question it answers —
         // «скільки ми йому винні» — is asked with the card already open.
         ...(canSeePay ? [{ id: 'pay', label: 'Оплати' }] : []),
-        // Either right opens the tab; what is INSIDE it is then decided
-        // right by right. An HR manager gets the bundle Select and no
-        // elite switch; a bundle holding manage_system without
-        // assign_roles gets the switch and no Select.
-        ...(canAssignRoles || canGrantElite ? [{ id: 'rights', label: 'Права' }] : []),
+        // Since D1 the tab is the personal-rights matrix and nothing else,
+        // so the one right that edits the matrix is the one that opens it.
+        ...(canAssignRoles ? [{ id: 'rights', label: 'Права' }] : []),
     ];
     // The remembered tab may be one this viewer cannot see — «Права» is behind
     // manage_system — so fall back rather than open on an empty dialog.
@@ -184,15 +172,6 @@ export default function WorkerDossierModal({
             )}
         </div>
     );
-
-    if (d.isRefreshingSession) {
-        return (
-            <BlockingOverlay
-                label="Оновлюємо ваші права…"
-                hint="Роль змінено. Панель перечитує дані — це займе кілька секунд."
-            />
-        );
-    }
 
     // Over the dossier rather than beside it: the person whose password it is
     // has to reach the keyboard, and everything behind this form is theirs to
@@ -275,7 +254,7 @@ export default function WorkerDossierModal({
 
                     {canEditContacts && <DossierContacts {...d.contacts} />}
 
-                    {canGrantElite && (
+                    {canManageSystem && (
                         <DossierVisibility form={d.editData} onChange={d.patchEdit} />
                     )}
 
@@ -309,42 +288,16 @@ export default function WorkerDossierModal({
                 </TabPanel>
             )}
 
-            {(canAssignRoles || canGrantElite) && (
+            {canAssignRoles && (
                 <TabPanel id="rights" active={activeTab}>
-                    <div className="flex flex-col gap-4">
-                        {canAssignRoles && (
-                            <DossierRights
-                                roleCode={d.worker.system_role}
-                                formSpecialization={d.editData.specialization}
-                                isSelf={d.isSelf}
-                                canChangeRole={d.canChangeRole}
-                                postBundleCode={d.postBundleCode}
-                                rightsMatchPost={d.rightsMatchPost}
-                                canApplyPostBundle={d.canApplyPostBundle}
-                                roleLabelOf={d.roleLabelOf}
-                                roleOptions={d.roleOptions}
-                                showOtherRights={d.showOtherRights}
-                                onToggleOtherRights={d.toggleOtherRights}
-                                onRoleChange={(code) => void d.handleRoleChange(code)}
-                                isRoleChanging={d.isChangingRole}
-                                signsInWithPassword={d.signsInWithPassword}
-                                onChangePassword={d.openPasswordForm}
-                                canResetPassword={d.canResetPassword}
-                                onResetPassword={() => void d.handleResetPassword()}
-                                isResettingPassword={d.isResettingPassword}
-                            />
-                        )}
-                        {canGrantElite && (
-                            <DossierPanelAccess
-                                roleCode={d.worker.system_role}
-                                roleLabel={d.roleLabelOf(d.worker.system_role)}
-                                isElite={Boolean(d.worker.is_elite)}
-                                panelAccessFromRole={d.panelAccessFromRole}
-                                onChange={d.setElite}
-                                isPending={d.isSettingElite}
-                            />
-                        )}
-                    </div>
+                    <DossierRights
+                        workerId={d.worker.id}
+                        isSelf={d.isSelf}
+                        onChangePassword={d.openPasswordForm}
+                        canResetPassword={d.canResetPassword}
+                        onResetPassword={() => void d.handleResetPassword()}
+                        isResettingPassword={d.isResettingPassword}
+                    />
                 </TabPanel>
             )}
         </Modal>

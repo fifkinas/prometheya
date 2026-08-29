@@ -54,7 +54,8 @@ export const StaffMemberSchema = z.object({
     // card resolves them locally instead of the server joining for it.
     stealth_set_by_id: z.number().nullable().optional(),
     stealth_set_at: z.string().nullable().optional(),
-    is_elite: z.boolean().optional(),
+    // No is_elite since D1: the per-person Control Panel override became an
+    // ordinary access_control_panel row in the dossier's rights matrix.
     // No pay rates: the four columns were edited on three screens and read by
     // no calculation anywhere, so the server stopped sending them and the
     // screens stopped offering them (audit 26.08.2026, M-6).
@@ -179,20 +180,45 @@ export interface WorkerProfileUpdate {
 }
 
 /**
- * The post's default bundle, when the person who was just moved onto that post
- * does not hold it — and the person saving could hand it over.
+ * What a post change did to the person's rights — a report, not a question.
  *
- * Both labels travel with the codes: the panel prints the sentence and must
- * not have to resolve a bundle it may not even be offered in its own list.
+ * Since D1 moving somebody onto a post APPLIES that post's base and wipes
+ * their personal checkboxes (owner decision, 29.08.2026); the card warns
+ * BEFORE sending, and the server answers with what actually happened. Null
+ * when the post did not change, or the move landed on the bundle already worn.
  */
-export interface RoleSuggestion {
-    spec_code: string;
-    spec_label: string;
-    role_code: string;
-    role_label: string;
-    current_role_code: string;
-    current_role_label: string;
+export interface RightsReset {
+    old_role: string;
+    new_role: string;
+    new_role_label: string;
+    removed_overrides: number;
 }
+
+/**
+ * One person's rights, as the dossier's «Права» tab draws them: the post's
+ * base, the two arrays of personal deviations, the effective set, and what
+ * THIS viewer may touch — `editable`/`refusal`/`locked` are data, so the
+ * panel greys a checkbox out instead of letting the save come back 403.
+ */
+export const WorkerRightsSchema = z.object({
+    worker_id: z.number(),
+    full_name: z.string(),
+    /** The bundle's name — for a post wearer, the post's own name. */
+    role_label: z.string(),
+    /** Whether this person signs in with a password rather than the tablet QR. */
+    long_session: z.boolean(),
+    base: z.array(z.string()),
+    granted: z.array(z.string()),
+    revoked: z.array(z.string()),
+    effective: z.array(z.string()),
+    /** The break-glass pair on a «Керівник» wearer — not strippable by anybody. */
+    locked: z.array(z.string()),
+    editable: z.boolean(),
+    refusal: z.string().nullable(),
+    all_permissions: z.array(z.object({ code: z.string(), label: z.string() })),
+    viewer_permissions: z.array(z.string()),
+});
+export type WorkerRights = z.infer<typeof WorkerRightsSchema>;
 
 /** What the worker card reads before it can offer the two fields for editing. */
 export const WorkerContactsSchema = z.object({
@@ -241,16 +267,13 @@ export const adminApi = {
     },
 
     /**
-     * Saves the card, and may answer with a question rather than only «ok».
-     *
-     * `role_suggestion` appears when the save CHANGED the post and the new
-     * post's default bundle is not the one the person holds — «Довідник посад»
-     * used to state that rule and apply it to new hires only (audit M-3).
-     * Nothing has been granted: the caller asks, and applies it through
-     * `updateWorkerRole` if the answer is yes.
+     * Saves the card. A post change RESETS the person's rights to the new
+     * post's base (owner decision, 29.08.2026) — the caller confirms BEFORE
+     * sending, and `rights_reset` reports what happened. A refusal of the
+     * reset aborts the whole save with the card untouched.
      */
     updateWorkerProfile: (workerId: number, payload: WorkerProfileUpdate) =>
-        api.put<{ status: string; data?: { role_suggestion: RoleSuggestion | null } }>(
+        api.put<{ status: string; data?: { rights_reset: RightsReset | null } }>(
             `/api/v1/admin/worker/${workerId}/specialization`,
             payload,
         ),
@@ -299,34 +322,35 @@ export const adminApi = {
     deleteWorkerPhoto: (workerId: number) =>
         api.delete<{ status: string }>(`/api/v1/admin/workers/${workerId}/photo`),
 
-    /** Grants or revokes the per-person Control Panel access («елітний бригадир»). */
-    setWorkerElite: (workerId: number, isElite: boolean) =>
-        api.put<{ status: string }>(`/api/v1/admin/worker/${workerId}/elite`, {
-            is_elite: isElite,
-        }),
+    /** The dossier's «Права» tab: base, deviations, effective, viewer limits. */
+    getWorkerRights: async (workerId: number): Promise<WorkerRights> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/admin/worker/${workerId}/permissions`,
+        );
+        return validate(WorkerRightsSchema, res.data, 'admin/worker/permissions');
+    },
 
     /**
-     * Changes the SYSTEM role — access rights, not the trade. The server
-     * enforces the strictly-below ladder and kills the person's live session
-     * (token_version bump), so their next request answers 401.
+     * One checkbox of one person's rights («окремо від посади»).
      *
-     * Changing your own role is the exception: the response carries a
-     * replacement cookie and `session_refreshed: true`, so the panel refreshes
-     * in place instead of dropping the actor onto the login form.
-     *
-     * `needs_password` says the promotion left the person without a credential
-     * — a role that signs in with a password is useless to somebody who has
-     * none, and a shop-floor worker never had one. Nothing has to be done
-     * about it here: they choose their own the next time they type their
-     * number into the login form. The dossier just says so.
+     * A single cell rather than the whole list: two open dossiers must not
+     * silently undo each other, and the journal names the right that changed.
+     * Taking a right away ends the person's sessions — `sessions_ended` says
+     * how many; handing one out ends none. `changed: false` means the cell
+     * was already in the asked-for state (a double click, or a second panel
+     * got there first) and the arrays did not travel back.
      */
-    updateWorkerRole: (workerId: number, systemRole: string) =>
+    setWorkerPermission: (workerId: number, permission: string, enabled: boolean) =>
         api.put<{
             status: string;
-            system_role: string;
-            session_refreshed: boolean;
-            needs_password: boolean;
-        }>(`/api/v1/admin/worker/${workerId}/role`, { system_role: systemRole }),
+            data: {
+                changed: boolean;
+                sessions_ended: number;
+                granted?: string[];
+                revoked?: string[];
+                effective?: string[];
+            };
+        }>(`/api/v1/admin/worker/${workerId}/permissions`, { permission, enabled }),
 
     /**
      * Sets somebody else's password, having been shown their current one.

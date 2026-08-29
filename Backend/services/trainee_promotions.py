@@ -18,12 +18,11 @@ Three parts, in the order they run:
 - `resolve_promotion` — the answer. Changes the post through the same kind of
   journal line an ordinary post change writes, and stamps the row closed.
 
-What this module deliberately does NOT do is touch the person's permission
-bundle. «Довідник посад» carries a default bundle per post and the panel asks
-about it out loud, as a separate act (`_default_role_suggestion` in
-admin_people). A trainee becoming a welder is a trade change decided by a
-foreman on a tablet, and a foreman handing out rights from that screen — even
-the dictionary's own suggestion — is not something anybody asked for.
+Since D1 a promotion moves the rights along with the post: every post owns
+its base bundle, and `apply_post_rights` resets the person to the new post's
+base exactly as a dossier post change would. That cannot smuggle authority
+through a tablet — `_choices_for` filters every offer through
+`promotion_refusal`, which refuses any post whose base outranks «Працівник».
 """
 
 from typing import Any
@@ -47,6 +46,7 @@ from database.models import (
     TraineePromotion,
     Worker,
 )
+from services.admin_rights import apply_post_rights
 from services.role_service import workers_with_permission
 from services.telegram_service import notify_chats
 
@@ -204,14 +204,21 @@ async def _apply_promotion(
     promotion: TraineePromotion,
     chosen: str,
     *,
-    actor_id: int | None,
+    actor: Worker | None,
     actor_name: str,
 ) -> None:
     """Move the person onto the new post and close the row. No commit.
 
-    Both writers land here — the nightly job for the automatic ones and a
-    foreman for the rest — so «стажування закінчилось» means one thing in the
-    database and reads as one line in the journal whoever caused it.
+    Both writers land here — the nightly job for the automatic ones (`actor
+    is None`) and a foreman for the rest — so «стажування закінчилось» means
+    one thing in the database and reads as one line in the journal whoever
+    caused it.
+
+    The rights move with the post (D1): `apply_post_rights` repoints the
+    bundle and wipes any personal deviations, in this same transaction. For
+    the foreman path its guards run against the foreman; the offers were
+    already filtered through `promotion_refusal`, so a refusal here means the
+    dictionary changed between the screen and the press — aborting is right.
     """
     worker = None
     if promotion.worker_id is not None:
@@ -225,10 +232,20 @@ async def _apply_promotion(
         raise NotFoundError("Картку працівника видалено — підвищувати нікого")
 
     old = worker.specialization or "Без посади"
+    # Rights first, post second: the reset's guards decide the whole move,
+    # and a refusal must leave the row untouched (see apply_post_rights).
+    await apply_post_rights(
+        db,
+        worker,
+        new_spec=chosen,
+        old_spec_label=spec_label(old),
+        new_spec_label=spec_label(chosen),
+        actor=actor,
+    )
     worker.specialization = chosen
 
     promotion.resolved_at = now_kyiv()
-    promotion.resolved_by_id = actor_id
+    promotion.resolved_by_id = actor.id if actor is not None else None
     promotion.resolved_by_name = actor_name
     promotion.chosen_spec = chosen
 
@@ -311,7 +328,7 @@ async def open_promotions() -> int:
                     continue
                 try:
                     await _apply_promotion(
-                        db, promotion, choices[0]["code"], actor_id=None, actor_name="Система"
+                        db, promotion, choices[0]["code"], actor=None, actor_name="Система"
                     )
                 except NotFoundError:
                     # A deleted card. Nothing to promote and nothing to ask, so
@@ -446,9 +463,7 @@ async def resolve_promotion(
         )
 
     try:
-        await _apply_promotion(
-            db, promotion, chosen_spec, actor_id=actor.id, actor_name=actor.full_name
-        )
+        await _apply_promotion(db, promotion, chosen_spec, actor=actor, actor_name=actor.full_name)
         await db.commit()
     except Exception:
         await db.rollback()

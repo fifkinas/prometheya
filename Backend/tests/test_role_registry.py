@@ -315,23 +315,11 @@ async def test_registering_onto_a_post_applies_its_bundle(client, db, make_worke
     assert hired.system_role == BUNDLE
 
 
-async def test_a_post_cannot_default_to_a_password_login_bundle(
-    client, db, make_worker, auth_cookie
-):
-    """A new hire has no password and no Telegram, so such an account could not
-    sign in at all — get_current_user answers 403 for exactly that shape."""
-    director = await make_worker("super_admin")
-
-    res = await client.post(
-        "/api/v1/admin/specializations",
-        json={"name": "Технолог", "default_role_code": "sub_admin"},
-        headers=auth_cookie(director),
-    )
-    assert res.status_code == 422, res.text
-    assert "персонально" in res.json()["detail"]
-
-
-async def test_a_new_post_defaults_to_the_worker_bundle(client, db, make_worker, auth_cookie):
+async def test_a_new_post_seeds_its_own_worker_clone(client, db, make_worker, auth_cookie):
+    """Since D1 the post OWNS its bundle: `post_{id}`, flagged is_post_base,
+    born as a clone of «Працівник». Rank 0 is the security half — MANAGE_POSTS
+    on its own must not assemble authority, so a fresh post grants exactly
+    what no post granted until MANAGE_SYSTEM raises it from «Права посади»."""
     director = await make_worker("super_admin")
 
     res = await client.post(
@@ -346,7 +334,45 @@ async def test_a_new_post_defaults_to_the_worker_bundle(client, db, make_worker,
             Specialization.__table__.select().where(Specialization.code == "Фрезерувальник")
         )
     ).one()
-    assert stored.default_role_code == "worker"
+    assert stored.default_role_code == f"post_{stored.id}"
+
+    bundle = (
+        await db.execute(Role.__table__.select().where(Role.code == stored.default_role_code))
+    ).one()
+    assert bundle.is_post_base is True
+    assert bundle.is_builtin is False
+    assert bundle.rank == 0
+    assert bundle.long_session is False
+
+    granted = {
+        row.permission_code
+        for row in (
+            await db.execute(
+                RolePermission.__table__.select().where(RolePermission.role_code == bundle.code)
+            )
+        ).all()
+    }
+    assert granted == {p.value for p in BUILTIN_ROLES["worker"].permissions}
+
+
+async def test_the_old_default_role_payload_is_dead(client, db, make_worker, auth_cookie):
+    """`default_role_code` in the creation payload was the door batch-10
+    registration climbed through; D1 removed the field. A client still
+    sending it must get a post that ignores it — its own worker clone, not
+    the bundle named in the payload."""
+    director = await make_worker("super_admin")
+
+    res = await client.post(
+        "/api/v1/admin/specializations",
+        json={"name": "Технолог", "default_role_code": "sub_admin"},
+        headers=auth_cookie(director),
+    )
+    assert res.status_code == 201, res.text
+
+    stored = (
+        await db.execute(Specialization.__table__.select().where(Specialization.code == "Технолог"))
+    ).one()
+    assert stored.default_role_code == f"post_{stored.id}"
 
 
 async def test_todays_shift_supervisors_are_exactly_who_they_were(db):

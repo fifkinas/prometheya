@@ -15,14 +15,12 @@ from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from core.errors import NotFoundError, ValidationError
 from core.logger import logger
 from core.passwords import hash_secret, verify_and_upgrade_secret
 from core.redis_client import redis_client
 from core.role_registry import (
     FULL_AUTHORITY_RANK,
     known_role,
-    management_roles,
     password_2fa_roles,
     role_label,
     role_rank,
@@ -371,35 +369,7 @@ async def reset_worker_password(
     logger.info("[ПАРОЛІ] %s скинув пароль %s", current_user.full_name, worker.unique_code)
 
 
-async def set_worker_elite(
-    db: AsyncSession, worker_id: int, is_elite: bool, current_user: Worker
-) -> None:
-    res = await db.execute(select(Worker).where(Worker.id == worker_id))
-    worker = res.scalar_one_or_none()
-    if not worker:
-        raise NotFoundError("Співробітника не знайдено")
-    # The one write to a worker that skipped the ladder. It changes nothing
-    # today -- MANAGE_SYSTEM is held only by director and super_admin, both at
-    # the top rank, and full authority covers peers anyway. It stops mattering
-    # the moment a role carrying MANAGE_SYSTEM can be created at a lower rank,
-    # because handing a peer the control panel is exactly the sideways
-    # promotion this guard exists to refuse.
-    assert_can_manage(current_user, worker)
-    if worker.system_role not in management_roles():
-        # A plain worker has no management session to carry the permission —
-        # the switch is only offered for management roles in the UI, and the
-        # backend refuses it outright rather than storing a dead flag.
-        raise ValidationError("Доступ до Панелі керування можна надати лише керівному складу")
-    if worker.is_elite == is_elite:
-        return
-
-    worker.is_elite = is_elite
-    verb = "Надав" if is_elite else "Відкликав"
-    db.add(
-        AdminActionLog(
-            admin_name=current_user.full_name,
-            action_type="Доступ",
-            description=f"{verb} доступ до Панелі керування: {worker.full_name}",
-        )
-    )
-    await db.commit()
+# set_worker_elite lived here until D1. The per-person Control Panel switch
+# became an ordinary row in workers.granted_permissions, written by
+# services/admin_rights.set_worker_permission — which, unlike this one ever
+# did, also revokes sessions when it takes the right away.

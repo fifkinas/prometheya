@@ -1,0 +1,199 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { Button, Modal, Select, Switch, useConfirm, useToast } from '@/components/ui';
+import {
+    staffApi,
+    type PostRights,
+    type PostRightsUpdatePayload,
+    type SystemRolesPayload,
+} from '@/api/staff.api';
+import { staffKeys } from '@/api/queryKeys';
+import PermissionMatrix from './PermissionMatrix';
+import { rankOptions } from './rankOptions';
+
+/**
+ * «Права посади» — what the post grants, edited as the post's own property.
+ *
+ * Since D1 every post owns its bundle: a new post starts as a clone of
+ * «Працівник», and this dialog is where MANAGE_SYSTEM raises it. The name and
+ * the code are not here on purpose — the bundle's name IS the post's name,
+ * and renaming a post is the dictionary's business, not a rights edit.
+ *
+ * Narrowing the bundle logs its wearers out the moment «Зберегти» is pressed
+ * (the server bumps every holder), so a removal is confirmed out loud first —
+ * the same words «Системні ролі» uses, because it is the same act.
+ */
+
+interface PostRightsModalProps {
+    specId: number;
+    specLabel: string;
+    /** The bundle list — the rank Select derives its «як «Бригадир»» names from it. */
+    payload: SystemRolesPayload;
+    onClose: () => void;
+}
+
+function PostRightsForm({
+    specId,
+    specLabel,
+    rights,
+    payload,
+    onClose,
+}: PostRightsModalProps & { rights: PostRights }) {
+    const toast = useToast();
+    const confirm = useConfirm();
+    const queryClient = useQueryClient();
+
+    const [rank, setRank] = useState(rights.rank);
+    const [isManagement, setIsManagement] = useState(rights.is_management);
+    const [longSession, setLongSession] = useState(rights.long_session);
+    const [granted, setGranted] = useState<string[]>(rights.permissions);
+
+    const labelOf = (code: string) =>
+        rights.all_permissions.find((p) => p.code === code)?.label ?? code;
+    const removed = rights.permissions.filter((code) => !granted.includes(code));
+
+    const saveMut = useMutation({
+        mutationFn: () => {
+            const body: PostRightsUpdatePayload = {
+                rank,
+                permissions: granted,
+                is_management: isManagement,
+                long_session: longSession,
+            };
+            return staffApi.updatePostRights(specId, body);
+        },
+        onSuccess: (res) => {
+            // The actor may wear this very bundle: the response then carried a
+            // replacement cookie, and they are not among the people who have
+            // to sign in again — the number must not say they are.
+            const { sessions_ended, session_refreshed } = res.data;
+            const others = session_refreshed ? sessions_ended - 1 : sessions_ended;
+            toast.success(
+                others > 0
+                    ? `Права посади «${specLabel}» збережено. Активних сесій завершено: ${others}`
+                    : `Права посади «${specLabel}» збережено`,
+            );
+            void queryClient.invalidateQueries({ queryKey: staffKeys.postRights(specId) });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.specializations() });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.systemRoles() });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+            onClose();
+        },
+        onError: (err: Error) => toast.error(err.message, 6000),
+    });
+
+    const submit = async () => {
+        // Taking a right away logs the post's wearers out the moment the save
+        // lands, and pressing «Зберегти» again does not undo it — said first.
+        if (removed.length > 0 && rights.holders > 0) {
+            const ok = await confirm({
+                title: 'Забрати права?',
+                message:
+                    `Посада «${specLabel}» втрачає права: ${removed.map(labelOf).join(', ')}. ` +
+                    `Осіб із цими правами: ${rights.holders} — їхні активні сесії буде завершено, ` +
+                    'увійти доведеться заново.',
+                confirmLabel: 'Забрати права',
+                danger: true,
+            });
+            if (!ok) return;
+        }
+        saveMut.mutate();
+    };
+
+    return (
+        <div className="flex flex-col gap-4">
+            <p className="rounded-md bg-surface-raised px-3 py-2 text-sm text-ink-muted">
+                Базові права кожного, хто обіймає цю посаду. Зміна посади в картці людини скидає її
+                права саме до цього набору; особисті винятки правляться в досьє.
+            </p>
+
+            <Select
+                label="Рівень"
+                value={String(rank)}
+                options={rankOptions(payload.data, payload.viewer_rank, rank, 0)}
+                onChange={(e) => setRank(Number(e.target.value))}
+                hint="Рівень вирішує, хто кого може редагувати. Підняти посаду до свого рівня або вище не можна."
+            />
+
+            <Switch
+                checked={isManagement}
+                onChange={setIsManagement}
+                label="Керівна посада"
+                description="Людина зникає зі списків бригадира й авто-явки: керівник не стоїть на позиції"
+                className="rounded-lg border border-line px-3 py-2.5"
+            />
+            <Switch
+                checked={longSession}
+                onChange={setLongSession}
+                label="Вхід із паролем і Telegram"
+                description="Замість сканування QR на планшеті. Реєстрація на таку посаду вимагатиме телефон або пошту — інакше людина не увійде взагалі"
+                className="rounded-lg border border-line px-3 py-2.5"
+            />
+
+            <div className="border-t border-line pt-4">
+                <h4 className="mb-1 text-sm font-semibold text-ink">Права</h4>
+                <p className="mb-3 text-xs text-ink-muted">
+                    Видати право, якого немає у вас, не можна — такі рядки неактивні.
+                </p>
+                <PermissionMatrix
+                    rows={rights.all_permissions.map((permission) => {
+                        const held = rights.viewer_permissions.includes(permission.code);
+                        return {
+                            code: permission.code,
+                            label: permission.label,
+                            checked: granted.includes(permission.code),
+                            disabled: !held,
+                            ...(held ? {} : { description: 'Цього права немає у вас' }),
+                        };
+                    })}
+                    onToggle={(code, next) =>
+                        setGranted((current) =>
+                            next
+                                ? [...current, code]
+                                : current.filter((existing) => existing !== code),
+                        )
+                    }
+                />
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-line pt-4">
+                <Button type="button" variant="ghost" onClick={onClose}>
+                    Закрити
+                </Button>
+                <Button type="button" isLoading={saveMut.isPending} onClick={() => void submit()}>
+                    Зберегти
+                </Button>
+            </div>
+        </div>
+    );
+}
+
+export default function PostRightsModal(props: PostRightsModalProps) {
+    const { specId, specLabel, onClose } = props;
+    // Fresh from the tables, not the registry cache: this is the screen
+    // somebody just saved on, and it must show what was saved.
+    const { data: rights, error } = useQuery({
+        queryKey: staffKeys.postRights(specId),
+        queryFn: () => staffApi.getPostRights(specId),
+        staleTime: 0,
+    });
+
+    return (
+        <Modal isOpen onClose={onClose} size="md" title={`Права посади: ${specLabel}`}>
+            {error ? (
+                <p role="alert" className="py-4 text-center text-sm font-semibold text-danger">
+                    {error.message}
+                </p>
+            ) : rights ? (
+                // The form seeds its state from the answer, so it must not
+                // mount before the answer exists — hence the split component.
+                <PostRightsForm {...props} rights={rights} />
+            ) : (
+                <p className="py-4 text-center text-sm font-semibold text-ink-subtle">
+                    Завантаження…
+                </p>
+            )}
+        </Modal>
+    );
+}

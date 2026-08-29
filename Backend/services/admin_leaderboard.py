@@ -186,7 +186,6 @@ async def get_leaderboard_data(
                 "is_hidden_from_rating": getattr(w, "is_hidden_from_rating", False),
                 "can_mark_self": getattr(w, "can_mark_self", False),
                 "starts_on": w.starts_on.isoformat() if w.starts_on else None,
-                "is_elite": getattr(w, "is_elite", False),
                 # Labels PRINTED today. Kept under its old name because every
                 # roster in the panel reads it, and renamed nowhere on purpose:
                 # what it needed was not a better name but a companion.

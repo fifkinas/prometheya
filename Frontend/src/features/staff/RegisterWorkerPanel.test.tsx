@@ -68,8 +68,8 @@ async function typeName(user: ReturnType<typeof userEvent.setup>, name: string) 
 describe('RegisterWorkerPanel and the namesake', () => {
     beforeEach(() => {
         vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'solderer', label: 'Паяльщик', default_role_label: 'Працівник' },
-            { value: 'shift_lead', label: 'Керівник зміни', default_role_label: 'Керівник зміни' },
+            { value: 'solderer', label: 'Паяльщик' },
+            { value: 'shift_lead', label: 'Керівник зміни' },
         ]);
         vi.mocked(staffApi.createWorker).mockReset();
     });
@@ -147,25 +147,22 @@ describe('RegisterWorkerPanel and the namesake', () => {
 describe('RegisterWorkerPanel says what the form is about to do', () => {
     beforeEach(() => {
         vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'solderer', label: 'Паяльщик', default_role_label: 'Працівник' },
-            { value: 'shift_lead', label: 'Керівник зміни', default_role_label: 'Керівник зміни' },
+            { value: 'solderer', label: 'Паяльщик' },
+            { value: 'shift_lead', label: 'Керівник зміни' },
         ]);
         vi.mocked(staffApi.createWorker).mockReset();
     });
 
-    it('names the rights the chosen post hands out', async () => {
-        const user = userEvent.setup();
+    it('says the post itself carries the base rights (D1)', async () => {
         renderPanel();
 
-        const posts = await screen.findByLabelText(/Посада/);
         // Awaited: the dictionary arrives from a query, and the <select> is on
         // screen with nothing but the placeholder in it until it does.
         await screen.findByRole('option', { name: 'Керівник зміни' });
-        await user.selectOptions(posts, 'shift_lead');
 
-        expect(
-            await screen.findByText('Ця посада дає права: «Керівник зміни»'),
-        ).toBeInTheDocument();
+        // One static sentence for every post — the dictionary no longer names
+        // a bundle, because the post's own bundle IS its rights.
+        expect(screen.getByText(/Посада сама несе базові права/)).toBeInTheDocument();
     });
 
     it('refuses a one-word name before the round trip, in the server’s words', async () => {
@@ -190,7 +187,7 @@ describe('RegisterWorkerPanel says what the form is about to do', () => {
 describe('RegisterWorkerPanel and the photograph', () => {
     beforeEach(() => {
         vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'solderer', label: 'Паяльщик', default_role_label: 'Працівник' },
+            { value: 'solderer', label: 'Паяльщик' },
         ]);
         vi.mocked(staffApi.createWorker).mockReset();
         vi.mocked(adminApi.uploadWorkerPhoto).mockReset();
@@ -427,7 +424,7 @@ describe('RegisterWorkerPanel and the photograph', () => {
 describe('RegisterWorkerPanel and how the plant employs somebody', () => {
     beforeEach(() => {
         vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'solderer', label: 'Паяльщик', default_role_label: 'Працівник' },
+            { value: 'solderer', label: 'Паяльщик' },
         ]);
         vi.mocked(staffApi.createWorker).mockReset();
         vi.mocked(staffApi.createWorker).mockResolvedValue(created);
@@ -491,7 +488,7 @@ describe('RegisterWorkerPanel and the preview circle', () => {
         // keystroke. The pause under test is still driven explicitly below.
         vi.useFakeTimers({ shouldAdvanceTime: true });
         vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'solderer', label: 'Паяльщик', default_role_label: 'Працівник' },
+            { value: 'solderer', label: 'Паяльщик' },
         ]);
     });
     afterEach(() => vi.useRealTimers());
