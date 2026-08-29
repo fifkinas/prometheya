@@ -70,6 +70,23 @@ class WorkedDay:
     worker_name: str
 
 
+@dataclass(frozen=True)
+class AbsentDay:
+    """One person, one date the merge settled as «not here», and why.
+
+    Not a payable unit and never priced — the payments calendar shows these so
+    a month reads as a story («хворів тиждень, тому і боргу немає») instead of
+    a row of blanks that could equally mean nobody handed a shift in.
+    """
+
+    worker_id: int | str
+    work_date: date
+    # The reason code («sick», «vacation», …) as the mark carries it; the
+    # panel owns the labels. No reason recorded means «truancy», which is the
+    # same default the foreman tablet applies.
+    reason: str
+
+
 def _daily_records(shifts: Sequence[Shift], attendances: Sequence[_Mark]) -> dict:
     """Group attendance by (worker, day), each entry carrying its report time."""
     # Look a shift up by id through a dict rather than scanning linearly in a loop.
@@ -163,6 +180,38 @@ def days_from_marks(shifts: Sequence[Shift], attendances: Sequence[_Mark]) -> li
     return days
 
 
+def absences_from_marks(shifts: Sequence[Shift], attendances: Sequence[_Mark]) -> list[AbsentDay]:
+    """The days the merge settled as absent, with the reason that won.
+
+    The exact mirror of `days_from_marks`, run through the SAME
+    `consolidate_attendance`: an absence here is a day that pays nothing there,
+    by construction. A separate walk rather than a flag on `WorkedDay`, so the
+    payroll path — which shares `days_from_marks` and has no use for absences —
+    is not touched (the merge it reads is the merge it has always read).
+    """
+    grouped = _daily_records(shifts, attendances)
+    absences: list[AbsentDay] = []
+
+    for key in sorted(grouped, key=lambda k: (str(k[0]), k[1])):
+        records = grouped[key]
+        pool = manual_records(records)
+        if not pool:
+            continue
+        settled = consolidate_attendance(records)
+        if settled is None or settled["is_present"]:
+            continue
+        latest = max(pool, key=lambda x: x["submitted_at"])
+        absences.append(
+            AbsentDay(
+                worker_id=latest["worker_id"],
+                work_date=key[1],
+                reason=settled.get("absence_reason") or "truancy",
+            )
+        )
+
+    return absences
+
+
 def _marks_query(
     start_date: date | None, end_date: date | None, worker_ids: list[int] | None
 ) -> Select:
@@ -219,6 +268,37 @@ async def load_worked_days(
 
     attendances = (await db.execute(_marks_query(start_date, end_date, worker_ids))).all()
     return days_from_marks(shifts, attendances)
+
+
+async def load_absent_days(
+    db: AsyncSession,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    *,
+    worker_ids: list[int] | None = None,
+) -> list[AbsentDay]:
+    """Every day the window settled as absent, with its reason.
+
+    The same shift and mark queries as `load_worked_days`, walked the other
+    way. Only the payments calendar asks; the queries stay cheap for the same
+    reason they do there — filtered to the shifts these people were marked in.
+    """
+    shifts_query = select(Shift).where(Shift.status.in_(CLOSED))
+    if start_date is not None:
+        shifts_query = shifts_query.where(Shift.date >= start_date)
+    if end_date is not None:
+        shifts_query = shifts_query.where(Shift.date <= end_date)
+    if worker_ids is not None:
+        shifts_query = shifts_query.where(
+            Shift.id.in_(select(Attendance.shift_id).where(Attendance.worker_id.in_(worker_ids)))
+        )
+
+    shifts = (await db.execute(shifts_query)).scalars().all()
+    if not shifts:
+        return []
+
+    attendances = (await db.execute(_marks_query(start_date, end_date, worker_ids))).all()
+    return absences_from_marks(shifts, attendances)
 
 
 async def closed_shift_exists(db: AsyncSession, start_date: date, end_date: date) -> bool:

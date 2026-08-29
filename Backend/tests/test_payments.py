@@ -399,6 +399,146 @@ class TestTheArchivedAndTheGrid:
         assert row["debt_amount"] == Decimal("1200.00")
 
 
+class TestFlexiblePayments:
+    """Batch «Г4»: the calendar explains absences, receipts stand apart from
+    the timesheet, and a wrong payout can be cancelled whole."""
+
+    async def test_an_absence_shows_in_the_month_with_its_reason(
+        self, db, make_worker, make_post, worked
+    ):
+        """An empty cell could mean «no shift handed in»; a dot with a reason
+        means the merge settled the day as «not here». The panel needs the
+        code, not a label — the dictionary lives on the frontend."""
+        await make_post("pay_f1", is_high_rate=False)
+        foreman = await make_worker("sub_admin")
+        person = await make_worker("worker", specialization="pay_f1")
+        await worked(foreman, person, days_ago(2), minutes=0, absence_reason="sick")
+        await worked(foreman, person, days_ago(3), minutes=0)
+
+        data = await payments.worker_payments(db, person.id, today_kyiv())
+
+        by_date = {a["date"]: a["reason"] for a in data["absences"]}
+        assert by_date.get(days_ago(2).isoformat()) == "sick"
+        # No reason recorded is the tablet's own default, and the same one.
+        assert by_date.get(days_ago(3).isoformat()) == "truancy"
+        # An absence is never money: not in the debt, not among the cells.
+        assert data["unpaid"] == []
+        assert data["days"] == []
+
+    async def test_absences_are_bounded_by_the_month_shown(
+        self, db, make_worker, make_post, worked
+    ):
+        """Unlike the debt, which reaches back forever: an old absence owes
+        nothing and explains nothing that is on screen."""
+        await make_post("pay_f2", is_high_rate=False)
+        foreman = await make_worker("sub_admin")
+        person = await make_worker("worker", specialization="pay_f2")
+        long_ago = today_kyiv() - timedelta(days=120)
+        await worked(foreman, person, long_ago, minutes=0, absence_reason="vacation")
+
+        data = await payments.worker_payments(db, person.id, today_kyiv())
+
+        assert data["absences"] == []
+
+    async def test_a_paid_day_carries_its_receipt_beside_the_timesheet(
+        self, db, make_worker, make_post, worked
+    ):
+        """After a correction the cell must show BOTH figures: the hours the
+        timesheet says now, and the pair frozen when the cash changed hands."""
+        await make_post("pay_f3", is_high_rate=False)
+        foreman = await make_worker("sub_admin")
+        boss = await make_worker("super_admin")
+        person = await make_worker("worker", specialization="pay_f3")
+        day = days_ago(2)
+        await worked(foreman, person, day)
+        await payments.pay_days(db, person.id, [day], Decimal(200), Decimal(160), boss)
+
+        mark = (
+            await db.execute(select(Attendance).where(Attendance.worker_id == person.id))
+        ).scalar_one()
+        mark.hours = 4
+        await db.flush()
+
+        data = await payments.worker_payments(db, person.id, today_kyiv())
+        settled = next(d for d in data["days"] if d["date"] == day.isoformat())
+        assert settled["hours"] == Decimal("4.00")
+        assert settled["receipt"] == {"hours": Decimal("8.00"), "amount": Decimal("1280.00")}
+        # An unpaid day has no receipt to show.
+        unpaid_views = data["unpaid"]
+        assert all(d["receipt"] is None for d in unpaid_views)
+
+    async def test_voiding_a_payout_returns_its_days_to_the_debt(
+        self, db, make_worker, make_post, worked
+    ):
+        await make_post("pay_f4", is_high_rate=False)
+        foreman = await make_worker("sub_admin")
+        boss = await make_worker("super_admin")
+        person = await make_worker("worker", specialization="pay_f4")
+        for n in (2, 3):
+            await worked(foreman, person, days_ago(n))
+        paid = await payments.pay_days(
+            db, person.id, [days_ago(3), days_ago(2)], Decimal(200), Decimal(160), boss
+        )
+
+        result = await payments.void_payout(db, paid["payout_id"], boss)
+
+        assert result["days"] == 2
+        assert result["total_amount"] == Decimal("2560.00")
+        # The receipt and its day rows are gone together (the CASCADE), so the
+        # debt definition — a worked day with no receipt line — recovers both.
+        assert (await db.execute(select(Payout))).scalars().all() == []
+        assert (await db.execute(select(PaidDay))).scalars().all() == []
+        data = await payments.worker_payments(db, person.id, today_kyiv())
+        assert data["debt"]["days"] == 2
+
+    async def test_voiding_writes_the_journal_and_a_missing_payout_is_named(
+        self, db, make_worker, make_post, worked
+    ):
+        from core.errors import NotFoundError
+
+        await make_post("pay_f5", is_high_rate=False)
+        foreman = await make_worker("sub_admin")
+        boss = await make_worker("super_admin", full_name="Скасувальник Тест")
+        person = await make_worker("worker", specialization="pay_f5")
+        await worked(foreman, person, days_ago(2))
+        paid = await payments.pay_days(db, person.id, [days_ago(2)], Decimal(200), Decimal(160), boss)
+
+        await payments.void_payout(db, paid["payout_id"], boss)
+
+        entry = (
+            (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Оплати")))
+            .scalars()
+            .all()[-1]
+        )
+        assert entry.admin_name == "Скасувальник Тест"
+        assert f"№{paid['payout_id']}" in entry.description
+        assert "повернуто в борг" in entry.description
+
+        with pytest.raises(NotFoundError) as exc:
+            await payments.void_payout(db, paid["payout_id"], boss)
+        assert "Виплату не знайдено" in str(exc.value)
+
+    async def test_a_foreman_may_not_void_a_payout(
+        self, client, db, make_worker, make_post, worked, auth_cookie
+    ):
+        await make_post("pay_f6", is_high_rate=False)
+        foreman = await make_worker("sub_admin")
+        boss = await make_worker("super_admin")
+        person = await make_worker("worker", specialization="pay_f6")
+        await worked(foreman, person, days_ago(2))
+        paid = await payments.pay_days(db, person.id, [days_ago(2)], Decimal(200), Decimal(160), boss)
+        url = f"/api/v1/director/payments/payout/{paid['payout_id']}"
+
+        refused = await client.delete(url, headers=auth_cookie(foreman))
+        assert refused.status_code == 403
+        assert len((await db.execute(select(Payout))).scalars().all()) == 1
+
+        allowed = await client.delete(url, headers=auth_cookie(boss))
+        assert allowed.status_code == 200, allowed.text
+        assert allowed.json()["days"] == 1
+        assert (await db.execute(select(Payout))).scalars().all() == []
+
+
 class TestWhoMayLook:
     async def test_a_foreman_may_not_read_the_payments_panel(
         self, client, make_worker, auth_cookie

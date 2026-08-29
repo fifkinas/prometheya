@@ -19,6 +19,8 @@ import { todayLocalISO } from '@/lib/date';
 interface PaymentsTabProps {
     /** export_salary: the same right that opens the payroll workbook. */
     canPay: boolean;
+    /** override_attendance: whether a day opens for correction from the calendar. */
+    canOverride: boolean;
     rateHigh: number;
     setRateHigh: (rate: number) => void;
     rateLow: number;
@@ -39,6 +41,7 @@ interface PaymentsTabProps {
  */
 export default function PaymentsTab({
     canPay,
+    canOverride,
     rateHigh,
     setRateHigh,
     rateLow,
@@ -245,7 +248,11 @@ export default function PaymentsTab({
                     size="md"
                     title={`Оплати: ${shortenName(openWorker.name)}`}
                 >
-                    <WorkerPaymentsPanel workerId={openWorker.id} canPay={canPay} />
+                    <WorkerPaymentsPanel
+                        workerId={openWorker.id}
+                        canPay={canPay}
+                        canOverride={canOverride}
+                    />
                 </Modal>
             )}
         </div>

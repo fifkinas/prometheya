@@ -361,6 +361,7 @@ export default function ControlPanel() {
             <TabPanel id="payments" active={activeTab}>
                 <PaymentsTab
                     canPay={permissions.includes('export_salary')}
+                    canOverride={permissions.includes('override_attendance')}
                     rateHigh={rateHigh}
                     setRateHigh={setRateHigh}
                     rateLow={rateLow}

@@ -134,6 +134,12 @@ export const PayDaySchema = z.object({
     amount: z.number(),
     paid: z.boolean(),
     payout_id: z.number().nullable(),
+    /**
+     * The pair frozen when the cash changed hands, for a settled day. Shown
+     * beside the timesheet's figures when they disagree — a day corrected
+     * after payment — because the difference is the fact worth arguing about.
+     */
+    receipt: z.object({ hours: z.number(), amount: z.number() }).nullable(),
 });
 export type PayDay = z.infer<typeof PayDaySchema>;
 
@@ -148,6 +154,12 @@ export const WorkerPaymentsSchema = z.object({
     rates: PayRatesSchema,
     /** The days of the month on screen — worked days only, absences are not days. */
     days: z.array(PayDaySchema),
+    /**
+     * Days the month settled as «не був», with the reason CODE — the label
+     * dictionary is ABSENCE_REASONS on this side. Month-bounded, unlike the
+     * debt: an absence owes nothing and only explains a gap that is on screen.
+     */
+    absences: z.array(z.object({ date: z.string(), reason: z.string() })),
     /** Every unpaid day ever, oldest first. What «Оплатити зараз» offers. */
     unpaid: z.array(PayDaySchema),
     debt: z.object({
@@ -742,4 +754,14 @@ export const directorApi = {
             rate_low: rateLow,
             ...(comment ? { comment } : {}),
         }),
+
+    /**
+     * Cancel one receipt whole; its days go back into the debt. The only
+     * undo payments have — there is no per-day un-pay, a wrong receipt is
+     * cancelled and the right days are paid again.
+     */
+    voidPayout: (payoutId: number) =>
+        api.delete<{ status: string; days: number; total_amount: number }>(
+            `/api/v1/director/payments/payout/${payoutId}`,
+        ),
 };

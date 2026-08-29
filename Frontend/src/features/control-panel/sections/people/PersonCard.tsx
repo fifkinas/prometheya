@@ -284,7 +284,11 @@ export default function PersonCard({
 
             {canSeePay && (
                 <TabPanel id="pay" active={activeTab}>
-                    <WorkerPaymentsPanel workerId={d.worker.id} canPay={canSeePay} />
+                    <WorkerPaymentsPanel
+                        workerId={d.worker.id}
+                        canPay={canSeePay}
+                        canOverride={canOverrideAttendance}
+                    />
                 </TabPanel>
             )}
 

@@ -29,6 +29,7 @@ from decimal import Decimal
 from sqlalchemy import desc, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.timeutils import today_kyiv
@@ -37,6 +38,7 @@ from services.spec_order import spec_priority_map, worker_sort_key
 from services.worked_days import (
     WorkedDay,
     day_amount,
+    load_absent_days,
     load_high_rate_codes,
     load_worked_days,
 )
@@ -97,6 +99,11 @@ def _day_view(day: WorkedDay, amount: Decimal, paid: PaidDay | None) -> dict:
     A paid day reports the amount from the receipt, not the recomputed one. The
     two differ exactly when the day was corrected after payment, and the number
     that was handed over is the true one.
+
+    `receipt` carries the frozen pair separately, so the panel can put the
+    timesheet's hours and the receipt's hours side by side when they disagree —
+    which is a day corrected after payment, and the difference is the fact the
+    freeze exists to preserve.
     """
     return {
         "date": day.work_date.isoformat(),
@@ -106,6 +113,11 @@ def _day_view(day: WorkedDay, amount: Decimal, paid: PaidDay | None) -> dict:
         "amount": paid.amount if paid is not None else amount,
         "paid": paid is not None,
         "payout_id": paid.payout_id if paid is not None else None,
+        "receipt": (
+            {"hours": paid.hours.quantize(Decimal("0.01")), "amount": paid.amount}
+            if paid is not None
+            else None
+        ),
     }
 
 
@@ -128,6 +140,11 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
     high_codes = await load_high_rate_codes(db)
     paid = await _paid_by_date(db, worker_id)
     rates = await default_rates(db)
+    # Absences are drawn only for the month on screen: they explain a gap in
+    # the calendar, and a gap is only visible where the calendar is. The debt,
+    # by contrast, stays unbounded — an absent day owes nothing and never
+    # enters it.
+    absent = await load_absent_days(db, first, last, worker_ids=[worker_id])
 
     month_days = []
     unpaid = []
@@ -154,6 +171,9 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
         "month": f"{first:%Y-%m}",
         "rates": rates,
         "days": month_days,
+        "absences": [
+            {"date": a.work_date.isoformat(), "reason": a.reason} for a in absent
+        ],
         "unpaid": unpaid,
         "debt": {
             "days": len(unpaid),
@@ -285,6 +305,52 @@ async def pay_days(
         "total_amount": total,
         "period": period,
     }
+
+
+async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
+    """Cancel one receipt whole: its days go back into the debt.
+
+    All-or-nothing on purpose. A receipt records one handing-over of cash, and
+    half a handing-over is not a thing that happened — a wrong receipt is
+    cancelled and the correct days are paid again. The `paid_days` rows ride
+    the CASCADE off the payout, so the debt definition («a day worked with no
+    receipt line») recovers the days without touching the attendance.
+    """
+    payout = (
+        await db.execute(
+            select(Payout)
+            .options(selectinload(Payout.days))
+            .where(Payout.id == payout_id)
+        )
+    ).scalar_one_or_none()
+    if payout is None:
+        raise NotFoundError("Виплату не знайдено")
+
+    days_count = len(payout.days)
+    total = payout.total_amount
+    worker_name = payout.worker_name
+
+    await db.delete(payout)
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type="Оплати",
+            description=(
+                f"Скасував виплату №{payout_id} '{worker_name}': "
+                f"{days_count} дн., {total} ₴ — дні повернуто в борг"
+            ),
+        )
+    )
+    await db.commit()
+    logger.info(
+        "[ОПЛАТИ] %s скасував виплату №%s працівнику %s (%s дн., %s ₴)",
+        actor.full_name,
+        payout_id,
+        worker_name,
+        days_count,
+        total,
+    )
+    return {"payout_id": payout_id, "days": days_count, "total_amount": total}
 
 
 async def month_grid(db: AsyncSession, month: date) -> dict:

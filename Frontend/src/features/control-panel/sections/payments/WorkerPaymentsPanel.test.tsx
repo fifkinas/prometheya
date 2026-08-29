@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,12 @@ import { directorApi, type WorkerPayments } from '@/api/director.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
 vi.mock('@/api/director.api', () => ({
-    directorApi: { getWorkerPayments: vi.fn(), payWorkerDays: vi.fn() },
+    directorApi: {
+        getWorkerPayments: vi.fn(),
+        payWorkerDays: vi.fn(),
+        overrideDayAttendance: vi.fn(),
+        voidPayout: vi.fn(),
+    },
 }));
 
 const day = (date: string, over: Partial<WorkerPayments['days'][number]> = {}) => ({
@@ -20,6 +25,7 @@ const day = (date: string, over: Partial<WorkerPayments['days'][number]> = {}) =
     amount: 1440,
     paid: false,
     payout_id: null,
+    receipt: null,
     ...over,
 });
 
@@ -33,12 +39,13 @@ const payload = (over: Partial<WorkerPayments> = {}): WorkerPayments => ({
     month: '2026-08-01',
     rates: { rate_high: 180, rate_low: 150, source: 'розрахунок 01.07.2026–31.07.2026' },
     days: [day('2026-08-03', { paid: true }), day('2026-08-04')],
+    absences: [],
     unpaid: [day('2026-08-04')],
     debt: { days: 1, hours: 8, amount: 1440, oldest: '2026-08-04' },
     ...over,
 });
 
-function renderPanel(canPay = true) {
+function renderPanel(canPay = true, canOverride = false) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -49,8 +56,18 @@ function renderPanel(canPay = true) {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<WorkerPaymentsPanel workerId={7} canPay={canPay} />, { wrapper });
+    return render(<WorkerPaymentsPanel workerId={7} canPay={canPay} canOverride={canOverride} />, {
+        wrapper,
+    });
 }
+
+/** Two owed days, so a partial selection has something to leave out. */
+const twoOwed = () =>
+    payload({
+        days: [day('2026-08-03'), day('2026-08-04')],
+        unpaid: [day('2026-08-03'), day('2026-08-04')],
+        debt: { days: 2, hours: 16, amount: 2880, oldest: '2026-08-03' },
+    });
 
 beforeEach(() => {
     vi.clearAllMocks();
@@ -145,5 +162,184 @@ describe('WorkerPaymentsPanel', () => {
         renderPanel();
 
         expect(await screen.findByText('З: розрахунок 01.07.2026–31.07.2026')).toBeInTheDocument();
+    });
+});
+
+/**
+ * Batch «Г4», the owner's ask of 28.08.2026: pay the 14th and the 24th
+ * separately, fix a day right where its money is looked at, and see why an
+ * empty cell is empty.
+ */
+describe('picking the days to pay', () => {
+    beforeEach(() => {
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(twoOwed());
+    });
+
+    it('pays only the ticked days, and unticks them once the payment lands', async () => {
+        vi.mocked(directorApi.payWorkerDays).mockResolvedValue({
+            status: 'success',
+            payout_id: 3,
+            days: 1,
+            total_amount: 1440,
+            period: '03.08.2026',
+        });
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
+        await userEvent.click(screen.getAllByRole('checkbox')[0]!);
+        await userEvent.click(screen.getByRole('button', { name: /Оплатити вибрані: 1 дн\./ }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Оплатити' }));
+
+        await waitFor(() =>
+            expect(directorApi.payWorkerDays).toHaveBeenCalledWith(7, ['2026-08-03'], 180, 150),
+        );
+        // The selection is spent: the next press offers the whole debt again.
+        expect(await screen.findByRole('button', { name: 'Оплатити зараз' })).toBeInTheDocument();
+    });
+
+    it('offers the whole selection through «Обрати всі» and takes it back through «Очистити»', async () => {
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Обрати всі' }));
+        expect(
+            screen.getByRole('button', { name: /Оплатити вибрані: 2 дн\./ }),
+        ).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Очистити' }));
+        expect(screen.getByRole('button', { name: 'Оплатити зараз' })).toBeInTheDocument();
+    });
+
+    it('adds a stretch of days by its two dates', async () => {
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
+        fireEvent.change(screen.getByLabelText('З дати'), { target: { value: '2026-08-03' } });
+        fireEvent.change(screen.getByLabelText('По дату'), { target: { value: '2026-08-04' } });
+        await userEvent.click(screen.getByRole('button', { name: 'Додати період (2 дн.)' }));
+
+        expect(
+            screen.getByRole('button', { name: /Оплатити вибрані: 2 дн\./ }),
+        ).toBeInTheDocument();
+    });
+
+    it('keeps the ticks when the server refuses: the days are still owed', async () => {
+        vi.mocked(directorApi.payWorkerDays).mockRejectedValue(
+            new Error('Ці дні вже оплачені: 03.08.2026'),
+        );
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
+        await userEvent.click(screen.getAllByRole('checkbox')[0]!);
+        await userEvent.click(screen.getByRole('button', { name: /Оплатити вибрані: 1 дн\./ }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Оплатити' }));
+
+        expect(await screen.findByText('Ці дні вже оплачені: 03.08.2026')).toBeInTheDocument();
+        expect(
+            screen.getByRole('button', { name: /Оплатити вибрані: 1 дн\./ }),
+        ).toBeInTheDocument();
+    });
+});
+
+describe('a day opened from the calendar', () => {
+    it('rewrites the day through the same override the dossier uses', async () => {
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(twoOwed());
+        vi.mocked(directorApi.overrideDayAttendance).mockResolvedValue({
+            status: 'success',
+            message: 'Явку перезаписано в усіх бригадирів',
+        });
+        renderPanel(true, true);
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Відкрити день 04.08.2026' }),
+        );
+        const hoursField = screen.getByLabelText('Годин:');
+        await userEvent.clear(hoursField);
+        await userEvent.type(hoursField, '6');
+        await userEvent.click(
+            screen.getByRole('button', { name: 'Перезаписати явку в усіх бригадирів' }),
+        );
+
+        await waitFor(() =>
+            expect(directorApi.overrideDayAttendance).toHaveBeenCalledWith(7, '2026-08-04', {
+                is_present: true,
+                hours: 6,
+                minutes: 0,
+                absence_reason: null,
+            }),
+        );
+    });
+
+    it("relays the server's refusal in its own words", async () => {
+        vi.mocked(directorApi.overrideDayAttendance).mockRejectedValue(
+            new Error('Немає змін за цю дату'),
+        );
+        renderPanel(true, true);
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Відкрити день 20.08.2026' }),
+        );
+        await userEvent.click(
+            screen.getByRole('button', { name: 'Перезаписати явку в усіх бригадирів' }),
+        );
+
+        expect(await screen.findByText('Немає змін за цю дату')).toBeInTheDocument();
+    });
+
+    it('shows the frozen receipt beside the corrected timesheet, and cancels it whole', async () => {
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(
+            payload({
+                days: [
+                    day('2026-08-03', {
+                        paid: true,
+                        payout_id: 12,
+                        hours: 4,
+                        receipt: { hours: 8, amount: 1440 },
+                    }),
+                ],
+                unpaid: [],
+                debt: { days: 0, hours: 0, amount: 0, oldest: null },
+            }),
+        );
+        vi.mocked(directorApi.voidPayout).mockResolvedValue({
+            status: 'success',
+            days: 1,
+            total_amount: 1440,
+        });
+        renderPanel();
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Відкрити день 03.08.2026' }),
+        );
+        expect(screen.getByText(/Оплачено:/)).toBeInTheDocument();
+        expect(screen.getByText(/різниця залишиться видимою/)).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Скасувати виплату' }));
+        // The confirm dialog repeats the label; the second one commits.
+        const confirms = await screen.findAllByRole('button', { name: 'Скасувати виплату' });
+        await userEvent.click(confirms[confirms.length - 1]!);
+
+        await waitFor(() => expect(directorApi.voidPayout).toHaveBeenCalledWith(12));
+    });
+
+    it('marks an absence with its reason, named on the cell', async () => {
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(
+            payload({ absences: [{ date: '2026-08-05', reason: 'sick' }] }),
+        );
+        renderPanel();
+
+        await screen.findByText(/Не оплачено/);
+        expect(screen.getByTitle('Лікарняний')).toBeInTheDocument();
+    });
+
+    it('gives a reader no way in: cells are readings, not controls', async () => {
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(twoOwed());
+        renderPanel(false, false);
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Відкрити день 04.08.2026' }),
+        ).not.toBeInTheDocument();
     });
 });

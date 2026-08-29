@@ -30,6 +30,7 @@ function renderTab(setRateHigh = vi.fn()) {
     render(
         <PaymentsTab
             canPay
+            canOverride
             rateHigh={120}
             setRateHigh={setRateHigh}
             rateLow={95}

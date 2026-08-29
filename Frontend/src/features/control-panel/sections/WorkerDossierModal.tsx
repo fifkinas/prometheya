@@ -296,7 +296,11 @@ export default function WorkerDossierModal({
 
             {canSeePay && (
                 <TabPanel id="pay" active={activeTab}>
-                    <WorkerPaymentsPanel workerId={d.worker.id} canPay={canSeePay} />
+                    <WorkerPaymentsPanel
+                        workerId={d.worker.id}
+                        canPay={canSeePay}
+                        canOverride={canOverrideAttendance}
+                    />
                 </TabPanel>
             )}
 

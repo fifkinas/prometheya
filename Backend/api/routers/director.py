@@ -746,3 +746,19 @@ async def pay_worker_days(
         payload.comment,
     )
     return {"status": "success", **data}
+
+
+@router.delete("/payments/payout/{payout_id}")
+async def void_payout(
+    payout_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """Cancels one receipt whole; its days return to the debt.
+
+    The only undo payments have. There is no per-day un-pay on purpose: a
+    receipt records one handing-over of cash, and the correction for a wrong
+    one is to cancel it and pay the right days again.
+    """
+    data = await payments.void_payout(db, payout_id, current_user)
+    return {"status": "success", **data}
