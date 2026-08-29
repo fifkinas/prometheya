@@ -241,3 +241,58 @@ async def test_editing_a_machine_that_is_gone_is_a_404(db, make_worker):
 
     with pytest.raises(NotFoundError):
         await printer_admin_service.update_printer(db, "nosuch", PrinterPatch(speed=5), director)
+
+
+# ---------------------------------------------------------------------------
+# «Знайти новий принтер» (batch «Г6»)
+#
+# The one field on the creation form nobody in the office could answer was the
+# USB serial — it lived on the printer's self-test page or in
+# scripts/list_printers.py on the server, so «a fourth printer without a
+# deploy» still ended with somebody logging into the server after all.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_discover_names_only_the_serials_no_card_knows(db, monkeypatch, tmp_path):
+    # Two machines on the bus: the big-label printer the plant already runs,
+    # and a fourth machine fresh out of the box. Only the new one is news —
+    # repeating the known three would bury the serial worth copying.
+    from tests.test_printer_service import _fake_usb_bus
+
+    dev_root = _fake_usb_bus(monkeypatch, tmp_path, {0: "254607F6", 3: "NEWCOMER01"})
+
+    found = await printer_admin_service.discover_new_printers(db)
+
+    assert found == [{"serial": "NEWCOMER01", "dev_path": str(dev_root / "lp3")}]
+
+
+@pytest.mark.asyncio
+async def test_discover_answers_empty_when_nothing_new_is_attached(db, monkeypatch, tmp_path):
+    # A real answer, not a failure: the panel says «нічого нового» instead of
+    # inventing a candidate.
+    from tests.test_printer_service import _fake_usb_bus
+
+    _fake_usb_bus(monkeypatch, tmp_path, {0: "250207F4"})
+
+    assert await printer_admin_service.discover_new_printers(db) == []
+
+
+@pytest.mark.asyncio
+async def test_discover_is_behind_manage_system(
+    db, client, make_worker, auth_cookie, monkeypatch, tmp_path
+):
+    # The same right as the rest of «Принтери та формати»: what is plugged
+    # into the server's USB bus is the system's business, not a foreman's.
+    from tests.test_printer_service import _fake_usb_bus
+
+    _fake_usb_bus(monkeypatch, tmp_path, {5: "NEWCOMER01"})
+    foreman = await make_worker(role="sub_admin", tg_chat_id="3100001")
+    boss = await make_worker(role="super_admin", tg_chat_id="3100002")
+
+    refused = await client.get("/api/v1/admin/printers/discover", headers=auth_cookie(foreman))
+    assert refused.status_code == 403
+
+    answered = await client.get("/api/v1/admin/printers/discover", headers=auth_cookie(boss))
+    assert answered.status_code == 200
+    assert [p["serial"] for p in answered.json()["data"]] == ["NEWCOMER01"]

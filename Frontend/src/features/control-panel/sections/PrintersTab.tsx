@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import {
     staffApi,
+    type DiscoveredPrinter,
     type PrinterCard,
     type PrinterCreatePayload,
     type PrinterProbe,
@@ -256,6 +257,9 @@ export default function PrintersTab({ viewerRole }: { viewerRole: string }) {
     const [modalOpen, setModalOpen] = useState(false);
     const [editingCode, setEditingCode] = useState<string | null>(null);
     const [draft, setDraft] = useState<PrinterCreatePayload>(emptyDraft());
+    // What «Знайти новий принтер» answered: null — not asked yet, [] — nothing
+    // new on the bus, several — the person picks which serial goes in the field.
+    const [discovered, setDiscovered] = useState<DiscoveredPrinter[] | null>(null);
 
     const { data, isLoading } = useQuery({
         queryKey: staffKeys.printers(),
@@ -326,9 +330,28 @@ export default function PrintersTab({ viewerRole }: { viewerRole: string }) {
         onError: (error: Error) => toast.error(error.message || 'Не вдалося видалити', 6000),
     });
 
+    // The way a serial gets into a new card without anybody opening a shell on
+    // the server (batch «Г6»). One unknown machine — the common case — goes
+    // straight into the field; several stay on screen as a choice.
+    const discoverMutation = useMutation({
+        mutationFn: staffApi.discoverPrinters,
+        onSuccess: (found) => {
+            const only = found.length === 1 ? found[0] : undefined;
+            if (only) {
+                setDraft((prev) => ({ ...prev, usb_serial: only.serial }));
+                setDiscovered(null);
+                return;
+            }
+            setDiscovered(found);
+        },
+        onError: (error: Error) =>
+            toast.error(error.message || 'Не вдалося опитати USB на сервері', 6000),
+    });
+
     const openNew = () => {
         setEditingCode(null);
         setDraft(emptyDraft());
+        setDiscovered(null);
         setModalOpen(true);
     };
 
@@ -504,8 +527,56 @@ export default function PrintersTab({ viewerRole }: { viewerRole: string }) {
                         value={draft.usb_serial}
                         onChange={(e) => setDraft({ ...draft, usb_serial: e.target.value })}
                         placeholder="254607F6"
-                        hint="З самотесту принтера або scripts/list_printers.py на сервері"
+                        hint={
+                            editingCode
+                                ? 'З самотесту принтера або scripts/list_printers.py на сервері'
+                                : 'Підключіть принтер до сервера і натисніть «Знайти новий принтер»'
+                        }
                     />
+
+                    {!editingCode && (
+                        <div className="flex flex-col gap-2">
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                className="self-start"
+                                disabled={discoverMutation.isPending}
+                                onClick={() => discoverMutation.mutate()}
+                            >
+                                {discoverMutation.isPending
+                                    ? 'Опитую USB на сервері…'
+                                    : 'Знайти новий принтер'}
+                            </Button>
+                            {discovered?.length === 0 && (
+                                <p className="m-0 text-sm text-ink-muted">
+                                    Нічого нового не підключено: всі принтери на USB вже мають
+                                    картки. Перевірте кабель і живлення.
+                                </p>
+                            )}
+                            {discovered && discovered.length > 1 && (
+                                <div className="flex flex-col gap-2">
+                                    <p className="m-0 text-sm text-ink-muted">
+                                        Знайдено кілька нових — оберіть серійник цього принтера:
+                                    </p>
+                                    <div className="flex flex-wrap gap-2">
+                                        {discovered.map((p) => (
+                                            <Button
+                                                key={p.serial}
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => {
+                                                    setDraft({ ...draft, usb_serial: p.serial });
+                                                    setDiscovered(null);
+                                                }}
+                                            >
+                                                {p.serial}
+                                            </Button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     <Input
                         label="Пристрій, якщо серійник не знайдено"

@@ -50,13 +50,15 @@ Every caller still puts onto `print_queue`; `print_worker` is now a dispatcher t
 
 Do not "tidy" this into explicit `devices:` entries. A printer switched off at the wall takes its udev symlink with it, and compose refuses to *start* a container whose `devices:` names a path that is not there: one printer off in the morning would mean no login and no shift entry, for everybody. A device handed over at create time is also frozen at that minor number, so replugging a printer would point the container at the wrong machine in silence.
 
-To read the serials off a machine nobody has configured yet:
+To read the serials off a machine nobody has configured yet, the panel is the primary way (batch «Г6»): «Знайти новий принтер» in the new-card form calls `GET /api/v1/admin/printers/discover` (`MANAGE_SYSTEM`), which scans `lp0..lp9` and answers only with serials no `printers` row claims — one hit is written into the field, several become a choice, an empty list is said out loud. The shell alternative still works:
 
 ```bash
 docker compose exec backend python /app/list_printers.py
 ```
 
 It reports every slot, its serial, and whether a printer card already claims it. The known serials come from `BUILTIN_PRINTERS`, never from a copy pasted into the script.
+
+**The udev symlink is optional for a new machine.** The serial scan is how every print finds its device (`get_printer_port_by_serial` runs on each job), so a card whose serial is right prints before any rule exists on the server. What the card should still carry is a real path in `device_fallback` — `/dev/godex_<code>` by convention, even while no rule creates it — because the fallback is only consulted when the serial probe fails, and at that moment a nonexistent path raises loudly while `MOCK` would emulate and say «Готово» (the 20.08.2026 trap above). Create the rule when the machine becomes permanent; it is a resilience step, not a precondition for the first label.
 
 ## EZPL
 

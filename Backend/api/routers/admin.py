@@ -432,6 +432,25 @@ async def list_printers(
     return {"status": "success", **await printer_admin_service.list_printers(db)}
 
 
+@router.get("/printers/discover")
+async def discover_printers(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """The serials plugged in that no card names — for «Знайти новий принтер».
+
+    The one field on the creation form nobody in the office could answer was
+    the USB serial: it lived on the printer's self-test page or in
+    `scripts/list_printers.py` on the server, so adding a fourth machine meant
+    logging into the server after all (owner, 28.08.2026). The kernel already
+    knows it. Known serials are filtered out — the answer is what is NEW.
+    """
+    return {
+        "status": "success",
+        "data": await printer_admin_service.discover_new_printers(db),
+    }
+
+
 @router.post("/printers", status_code=201)
 async def create_printer(
     data: PrinterCreate,

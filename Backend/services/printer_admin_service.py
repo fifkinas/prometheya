@@ -34,7 +34,7 @@ from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.printer_registry import BUILTIN_PRINTERS, refresh_printers
 from database.models import AdminActionLog, LabelKind, Printer, Worker
-from services.printer_service import probe_printer
+from services.printer_service import probe_printer, scan_attached_printers
 
 # Latin lowercase, like a role code and for the same reason: `printer_for_kind`
 # is called with string literals, and the Ukrainian name lives in `label_uk`.
@@ -168,6 +168,19 @@ async def list_printers(db: AsyncSession) -> dict:
             {"code": k.code, "label_uk": k.label_uk, "printer_code": k.printer_code} for k in kinds
         ],
     }
+
+
+async def discover_new_printers(db: AsyncSession) -> list[dict[str, str]]:
+    """USB printers plugged in right now that no card describes yet.
+
+    Only the unknown ones: the three machines already on cards are not news,
+    and a list that repeated them would make the one serial worth copying
+    indistinguishable from the noise. An empty answer is a real answer —
+    nothing new is attached — and the panel says so rather than guessing.
+    """
+    known = set((await db.execute(select(Printer.usb_serial))).scalars().all())
+    attached = await asyncio.to_thread(scan_attached_printers)
+    return [p for p in attached if p["serial"] not in known]
 
 
 def _check_geometry(values: dict) -> None:

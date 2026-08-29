@@ -25,7 +25,7 @@ vi.mock('@/api/admin.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/admin.api')>();
     return {
         ...actual,
-        adminApi: { uploadWorkerPhoto: vi.fn() },
+        adminApi: { uploadWorkerPhoto: vi.fn(), recropWorkerPhoto: vi.fn() },
     };
 });
 
@@ -338,6 +338,79 @@ describe('RegisterWorkerPanel and the photograph', () => {
 
         await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalledTimes(1));
         expect(adminApi.uploadWorkerPhoto).not.toHaveBeenCalled();
+    });
+
+    it('keeps «Додати до штату» free while the photograph is still uploading', async () => {
+        // Batch «Г6»: awaiting the upload inside onSuccess kept the mutation
+        // pending for the length of it, so the button sat disabled while a
+        // photograph crossed the factory Wi-Fi and HR could not start typing
+        // the next person (owner, 28.08.2026).
+        const user = userEvent.setup();
+        let uploadDone: (() => void) | undefined;
+        vi.mocked(staffApi.createWorker).mockResolvedValueOnce(created);
+        vi.mocked(adminApi.uploadWorkerPhoto).mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    uploadDone = () =>
+                        resolve({ version: 1, bg_removed: true, crop: { x: 0, y: 0, size: 100 } });
+                }),
+        );
+        renderPanel();
+
+        await choosePhoto(user);
+        await typeName(user, 'Петренко Іван');
+        await waitFor(() => expect(adminApi.uploadWorkerPhoto).toHaveBeenCalled());
+
+        // The person exists, the row says the picture is on its way, and the
+        // form is ready for the next name.
+        expect(screen.getByText(/Фото завантажується/)).toBeVisible();
+        expect(screen.getByRole('button', { name: SUBMIT })).toBeEnabled();
+
+        act(() => uploadDone?.());
+        await waitFor(() =>
+            expect(screen.queryByText(/Фото завантажується/)).not.toBeInTheDocument(),
+        );
+    });
+
+    it('offers «Кадрування» on the row once the photograph is stored', async () => {
+        // Batch «Г6»: fixing a crooked automatic crop used to mean finding the
+        // person again in «Люди» — while HR is looking at the freshly uploaded
+        // face right here.
+        const user = userEvent.setup();
+        vi.mocked(staffApi.createWorker).mockResolvedValueOnce(created);
+        vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValueOnce({
+            version: 3,
+            bg_removed: true,
+            crop: { x: 10, y: 20, size: 300 },
+        });
+        renderPanel();
+
+        await choosePhoto(user);
+        await typeName(user, 'Петренко Іван');
+
+        await user.click(await screen.findByRole('button', { name: /Кадрування/ }));
+
+        expect(await screen.findByText('Кадрування фото')).toBeVisible();
+        // The uncropped frame at the stored version — re-cropping needs the
+        // pixels outside the part that was kept. By src, not by role: the
+        // editor's pictures are aria-hidden on purpose.
+        expect(
+            document.querySelector('img[src="/api/v1/admin/workers/77/photo/source?v=3"]'),
+        ).not.toBeNull();
+    });
+
+    it('draws no «Кадрування» while the upload is still failed', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.createWorker).mockResolvedValueOnce(created);
+        vi.mocked(adminApi.uploadWorkerPhoto).mockRejectedValueOnce(new Error("Помилка з'єднання"));
+        renderPanel();
+
+        await choosePhoto(user);
+        await typeName(user, 'Петренко Іван');
+
+        // There is no frame to crop yet; «Повторити» is the row's one offer.
+        expect(await screen.findByRole('button', { name: 'Повторити' })).toBeVisible();
+        expect(screen.queryByRole('button', { name: /Кадрування/ })).not.toBeInTheDocument();
     });
 });
 

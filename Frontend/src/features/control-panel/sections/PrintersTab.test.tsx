@@ -12,6 +12,7 @@ vi.mock('@/api/staff.api', () => ({
     staffApi: {
         getPrinters: vi.fn(),
         createPrinter: vi.fn(),
+        discoverPrinters: vi.fn(),
         updatePrinter: vi.fn(),
         deletePrinter: vi.fn(),
         assignLabelKind: vi.fn(),
@@ -106,6 +107,7 @@ beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(staffApi.getPrinters).mockResolvedValue(PAYLOAD);
     vi.mocked(staffApi.createPrinter).mockResolvedValue({ status: 'success' });
+    vi.mocked(staffApi.discoverPrinters).mockResolvedValue([]);
     vi.mocked(staffApi.updatePrinter).mockResolvedValue({ status: 'success' });
     vi.mocked(staffApi.deletePrinter).mockResolvedValue({ status: 'success' });
     vi.mocked(staffApi.assignLabelKind).mockResolvedValue({ status: 'success' });
@@ -270,6 +272,66 @@ describe('PrintersTab', () => {
         await user.click(screen.getByRole('button', { name: 'Тестовий друк' }));
 
         expect(await screen.findByText(/наклейка не друкувалася/)).toBeInTheDocument();
+    });
+});
+
+describe('discovering a new printer', () => {
+    /** Opens the creation form and returns the user driving it. */
+    async function openCreation() {
+        renderTab();
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: /Новий принтер/ }));
+        return user;
+    }
+
+    it('fills the serial field from the one unknown machine on the bus', async () => {
+        // Batch «Г6»: the serial reaches the card without anybody opening a
+        // shell on the server.
+        vi.mocked(staffApi.discoverPrinters).mockResolvedValue([
+            { serial: 'NEWCOMER01', dev_path: '/dev/usb/lp3' },
+        ]);
+        const user = await openCreation();
+
+        await user.click(screen.getByRole('button', { name: 'Знайти новий принтер' }));
+
+        await waitFor(() => {
+            expect(screen.getByLabelText('Серійний номер USB')).toHaveValue('NEWCOMER01');
+        });
+    });
+
+    it('says so when nothing new is attached', async () => {
+        vi.mocked(staffApi.discoverPrinters).mockResolvedValue([]);
+        const user = await openCreation();
+
+        await user.click(screen.getByRole('button', { name: 'Знайти новий принтер' }));
+
+        expect(await screen.findByText(/Нічого нового не підключено/)).toBeInTheDocument();
+        expect(screen.getByLabelText('Серійний номер USB')).toHaveValue('');
+    });
+
+    it('lets the person choose when several unknown machines are attached', async () => {
+        vi.mocked(staffApi.discoverPrinters).mockResolvedValue([
+            { serial: 'NEWCOMER01', dev_path: '/dev/usb/lp3' },
+            { serial: 'NEWCOMER02', dev_path: '/dev/usb/lp4' },
+        ]);
+        const user = await openCreation();
+
+        await user.click(screen.getByRole('button', { name: 'Знайти новий принтер' }));
+
+        await user.click(await screen.findByRole('button', { name: 'NEWCOMER02' }));
+        expect(screen.getByLabelText('Серійний номер USB')).toHaveValue('NEWCOMER02');
+        expect(screen.queryByRole('button', { name: 'NEWCOMER01' })).not.toBeInTheDocument();
+    });
+
+    it('does not offer the scan on an existing card', async () => {
+        // The scan answers only with machines no card describes, so on a card
+        // being edited it could never name the machine in question.
+        renderTab();
+        await openCard('Великі наклейки');
+
+        expect(
+            screen.queryByRole('button', { name: 'Знайти новий принтер' }),
+        ).not.toBeInTheDocument();
     });
 });
 

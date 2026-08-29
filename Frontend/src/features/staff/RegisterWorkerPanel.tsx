@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Crop as CropIcon } from 'lucide-react';
 
 import {
     Avatar,
@@ -8,13 +9,15 @@ import {
     Button,
     Card,
     Input,
+    PhotoCropEditor,
     Select,
+    Spinner,
     useConfirm,
     useToast,
 } from '@/components/ui';
-import { workerPhotoUrl } from '@/api/workerPhotos.api';
+import { workerPhotoSourceUrl, workerPhotoUrl } from '@/api/workerPhotos.api';
 import { ApiError } from '@/api/client';
-import { adminApi } from '@/api/admin.api';
+import { adminApi, type PhotoCrop } from '@/api/admin.api';
 import { staffApi, type CreatedWorker, type WorkerCreatePayload } from '@/api/staff.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { useIdleValue } from '@/hooks/useIdleValue';
@@ -116,10 +119,14 @@ export default function RegisterWorkerPanel({
     const [photoState, setPhotoState] = useState<
         Record<
             number,
-            | { status: 'saving' | 'saved'; version?: number }
+            | { status: 'saving' }
+            | { status: 'saved'; version: number; crop: PhotoCrop }
             | { status: 'failed'; error: string; file: File }
         >
     >({});
+
+    /** Whose picture is open in the crop editor, when one is. */
+    const [cropping, setCropping] = useState<CreatedWorker | null>(null);
 
     // The photograph waits here until the person exists. It cannot ride along
     // in the create request: a namesake is answered with 409 and the form
@@ -189,7 +196,9 @@ export default function RegisterWorkerPanel({
             const result = await adminApi.uploadWorkerPhoto(id, file);
             setPhotoState((prev) => ({
                 ...prev,
-                [id]: { status: 'saved', version: result.version },
+                // The crop rides along so «Кадрування» opens on the window the
+                // server actually cut, not on the middle of the frame.
+                [id]: { status: 'saved', version: result.version, crop: result.crop },
             }));
             if (!result.bg_removed) {
                 // Not an error. The owner: a photo the model could not read is
@@ -211,6 +220,25 @@ export default function RegisterWorkerPanel({
         refetchEverywhere();
     };
 
+    // The same act as the card's «Кадрування», an hour earlier: the server
+    // centres the face on its own reading of the silhouette, and this list is
+    // where HR is already looking at the result. The editor closes on save and
+    // the toast reports the outcome — the row keeps showing the old frame for
+    // the second the request takes, which is the truth.
+    const recrop = useMutation({
+        mutationFn: ({ id, box }: { id: number; box: PhotoCrop }) =>
+            adminApi.recropWorkerPhoto(id, box),
+        onSuccess: (result, { id }) => {
+            setPhotoState((prev) => ({
+                ...prev,
+                [id]: { status: 'saved', version: result.version, crop: result.crop },
+            }));
+            refetchEverywhere();
+            toast.success('Кадр збережено');
+        },
+        onError: (e: Error) => toast.error(e.message || "Помилка з'єднання з сервером", 6000),
+    });
+
     const { data: specs = [], isLoading: specsLoading } = useQuery({
         queryKey: staffKeys.specializations(),
         queryFn: staffApi.getSpecializations,
@@ -228,7 +256,7 @@ export default function RegisterWorkerPanel({
 
     const createMut = useMutation({
         mutationFn: staffApi.createWorker,
-        onSuccess: async (worker) => {
+        onSuccess: (worker) => {
             // Read before the form is cleared, and cleared straight away, so
             // the next person cannot be created carrying this one's face.
             const file = photo;
@@ -250,10 +278,15 @@ export default function RegisterWorkerPanel({
             toast.success(`${worker.full_name} — табельний № ${worker.unique_code}`, 6000);
 
             // The second request, and only now: until the first answered there
-            // was no id to hang a photograph on. Awaited, so the refetch that
-            // follows sees a person who already has one.
+            // was no id to hang a photograph on. Fired, not awaited — awaiting
+            // here kept the mutation pending for the length of the upload, so
+            // «Додати до штату» sat disabled while a photograph crossed the
+            // factory Wi-Fi and HR could not start on the next person (owner,
+            // 28.08.2026). The ordering that matters — upload first, refetch
+            // after, so no screen draws initials for a face already sent —
+            // lives inside sendPhoto and is unchanged.
             if (file) {
-                await sendPhoto(worker.id, file);
+                void sendPhoto(worker.id, file);
             } else {
                 refetchEverywhere();
             }
@@ -499,6 +532,10 @@ export default function RegisterWorkerPanel({
                     <AvatarPicker
                         name={previewName}
                         src={photoPreview ?? undefined}
+                        // The object URL again, so the thumbnail opens full
+                        // screen before anything is saved: «чи той це файл» is
+                        // a question best answered before «Додати до штату».
+                        fullSrc={photoPreview ?? undefined}
                         size="lg"
                         disabled={createMut.isPending}
                         onPick={choosePhoto}
@@ -532,24 +569,46 @@ export default function RegisterWorkerPanel({
                                         be one: this list is where HR checks
                                         that the picture that just uploaded is
                                         the picture they meant to upload. */}
-                                    <Avatar
-                                        name={w.full_name}
-                                        src={workerPhotoUrl(
-                                            w.id,
-                                            'thumb',
-                                            state?.status === 'saved' ? state.version : null,
+                                    <span className="relative shrink-0">
+                                        <Avatar
+                                            name={w.full_name}
+                                            src={workerPhotoUrl(
+                                                w.id,
+                                                'thumb',
+                                                state?.status === 'saved' ? state.version : null,
+                                            )}
+                                            fullSrc={workerPhotoUrl(
+                                                w.id,
+                                                'full',
+                                                state?.status === 'saved' ? state.version : null,
+                                            )}
+                                            size="sm"
+                                        />
+                                        {/* On the circle the picture is headed
+                                            for, because that is where the eye
+                                            checks whether it arrived. */}
+                                        {state?.status === 'saving' && (
+                                            <span className="absolute inset-0 flex items-center justify-center rounded-full bg-surface/70">
+                                                <Spinner size="sm" />
+                                            </span>
                                         )}
-                                        fullSrc={workerPhotoUrl(
-                                            w.id,
-                                            'full',
-                                            state?.status === 'saved' ? state.version : null,
-                                        )}
-                                        size="sm"
-                                    />
+                                    </span>
                                     <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">
                                         {w.full_name}
                                     </span>
                                     <Badge tone="success">№ {w.unique_code}</Badge>
+
+                                    {state?.status === 'saved' && (
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            onClick={() => setCropping(w)}
+                                        >
+                                            <CropIcon size={16} aria-hidden="true" />
+                                            Кадрування
+                                        </Button>
+                                    )}
 
                                     {state?.status === 'saving' && (
                                         <span className="w-full text-xs text-ink-subtle">
@@ -581,6 +640,29 @@ export default function RegisterWorkerPanel({
                     </ul>
                 </Card>
             )}
+
+            {cropping &&
+                (() => {
+                    // Resolved at render, not stored: a retry that finished
+                    // while the editor was open bumps the version, and the
+                    // frame fetched must be the one the row shows.
+                    const saved = photoState[cropping.id];
+                    if (saved?.status !== 'saved') return null;
+                    return (
+                        <PhotoCropEditor
+                            isOpen
+                            onClose={() => setCropping(null)}
+                            sourceUrl={workerPhotoSourceUrl(cropping.id, saved.version)}
+                            initialCrop={saved.crop}
+                            name={cropping.full_name}
+                            isSaving={recrop.isPending}
+                            onSave={(box) => {
+                                recrop.mutate({ id: cropping.id, box });
+                                setCropping(null);
+                            }}
+                        />
+                    );
+                })()}
         </div>
     );
 }

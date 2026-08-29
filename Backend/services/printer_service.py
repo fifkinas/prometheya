@@ -137,6 +137,33 @@ def probe_printer(usb_serial: str, device_fallback: str) -> dict[str, str]:
     return {"state": PROBE_MISSING, "device": device_fallback}
 
 
+def scan_attached_printers() -> list[dict[str, str]]:
+    """Every USB printer the kernel can see right now — serial and device node.
+
+    The reverse question of `get_printer_port_by_serial`: not «where is the
+    machine this card names», but «what is plugged in at all». It exists so a
+    fourth printer can be added from the panel without anybody logging into
+    the server to run `scripts/list_printers.py` — the serial is the one field
+    on the creation form that could not be known from a chair in the office
+    (owner, 28.08.2026). Same `/sys` layout note as `USB_SYS_ROOT` above; same
+    thread rule as `probe_printer` — this touches the filesystem, callers hand
+    it to `asyncio.to_thread` (invariant 21).
+    """
+    found: list[dict[str, str]] = []
+    for i in range(10):
+        sys_path = USB_SYS_ROOT / f"lp{i}" / "device" / ".." / "serial"
+        lp_path = USB_DEV_ROOT / f"lp{i}"
+        if not (sys_path.exists() and lp_path.exists()):
+            continue
+        try:
+            serial = sys_path.read_text().strip()
+        except Exception:  # noqa: S112 — an unreadable lp slot is normal; probe the next one
+            continue
+        if serial:
+            found.append({"serial": serial, "dev_path": str(lp_path)})
+    return found
+
+
 # What goes before the number on a person's label, and where that text starts.
 # A table rather than the `"Св" if welder else "П"` this used to be: that
 # conditional printed EVERY unknown role as a solderer, so a third kind of

@@ -208,11 +208,12 @@ const WorkerCard = memo(function WorkerCard({
                     className={`pointer-events-none absolute inset-0 -z-10 ${EMPLOYMENT_TINT[worker.employment_kind]}`}
                 />
             )}
-            {/* Below `sm` the badge takes its own line. The longest of them,
-                «Не потребує відмітки», is most of a phone's card width, and
-                next to it every name was cut to four letters (390px pass,
-                27.08.2026). */}
-            <span className="mb-5 flex w-full flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            {/* The badge takes its own line at every width. It used to sit
+                beside the name from `sm` up, but `sm` measures the viewport
+                while the card lives in a grid: at 1280px the grid is three
+                columns, the card is narrower than a phone, and every name in
+                the plant read «Керівн…» again (1280px pass, batch «Г6»). */}
+            <span className="mb-5 flex w-full flex-col gap-3">
                 {/* The two markers below used to live INSIDE the truncating span,
                     which carries white-space:nowrap and overflow:hidden — so
                     «Конфлікт даних» was clipped by the very rule meant for the
@@ -657,7 +658,10 @@ export default function RosterPanel({
                                             className={`pointer-events-none absolute inset-0 -z-10 ${EMPLOYMENT_TINT[w.employment_kind]}`}
                                         />
                                     )}
-                                    <span className="mb-5 flex w-full flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                    {/* Badge on its own line at every width, like the
+                                        ordinary card above — the card sits in the same
+                                        three-column grid. */}
+                                    <span className="mb-5 flex w-full flex-col gap-3">
                                         <span className="flex min-w-0 items-start gap-3">
                                             <Avatar
                                                 name={w.full_name}

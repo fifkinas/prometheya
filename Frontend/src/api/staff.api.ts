@@ -298,6 +298,21 @@ const PrintersResponseSchema = z.object({
 });
 export type PrintersPayload = z.infer<typeof PrintersResponseSchema>;
 
+/**
+ * A machine the server can see on USB that no card describes yet — the one
+ * serial worth copying into a new card. Batch «Г6».
+ */
+export const DiscoveredPrinterSchema = z.object({
+    serial: z.string(),
+    dev_path: z.string(),
+});
+export type DiscoveredPrinter = z.infer<typeof DiscoveredPrinterSchema>;
+
+const DiscoverPrintersResponseSchema = z.object({
+    status: z.string(),
+    data: z.array(DiscoveredPrinterSchema),
+});
+
 /** A new machine. Everything is required — a card with a guess in it prints. */
 export interface PrinterCreatePayload {
     code: string;
@@ -471,6 +486,18 @@ export const staffApi = {
 
     createPrinter: (payload: PrinterCreatePayload) =>
         api.post<{ status: string }>('/api/v1/admin/printers', payload),
+
+    /**
+     * USB printers plugged in right now that no card describes yet.
+     *
+     * The way a new machine gets its serial without anybody opening a shell on
+     * the server (owner, 28.08.2026). An empty list is a real answer — nothing
+     * new is attached — and the form says so instead of guessing.
+     */
+    discoverPrinters: async (): Promise<DiscoveredPrinter[]> => {
+        const data = await api.get<unknown>('/api/v1/admin/printers/discover');
+        return validate(DiscoverPrintersResponseSchema, data, 'admin/printers/discover').data;
+    },
 
     updatePrinter: (code: string, payload: PrinterUpdatePayload) =>
         api.put<{ status: string }>(`/api/v1/admin/printers/${code}`, payload),

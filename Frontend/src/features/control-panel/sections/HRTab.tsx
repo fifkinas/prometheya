@@ -587,9 +587,8 @@ export default function HRTab({
                     list — «простір виділяється, а карток не видно» (owner
                     report, 19.08.2026). The count above says how many there
                     are; the scrollbar says there are more below. */}
-                {/* 240, not 220: the track has to hold a name and the status
-                    badge on one line, and at 220 every card in the plant read
-                    «Керівник…» with «Не потребує відмітки» beside it. */}
+                {/* 240, not 220: «Не потребує відмітки» is the widest line a
+                    card must hold, and at 220 it truncated. */}
                 <div className="-m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(240px,1fr))]">
                     {visible.length === 0 ? (
                         <div className="col-span-full">
@@ -646,14 +645,15 @@ export default function HRTab({
                                             className={`pointer-events-none absolute inset-0 -z-10 ${EMPLOYMENT_TINT[person.employmentKind]}`}
                                         />
                                     )}
-                                    {/* The status drops to its own line below
-                                        `sm`. «Не потребує відмітки» is 200px of
-                                        a 310px card, and beside it every name
-                                        in the plant was cut to «Керівник…» —
-                                        which is the one thing on the card the
-                                        reader came for (390px pass,
-                                        27.08.2026). */}
-                                    <div className="mb-3 flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:flex-nowrap sm:items-start sm:justify-between">
+                                    {/* The status lives on its own line at every
+                                        width. It used to sit beside the name from
+                                        `sm` up, but `sm` measures the viewport
+                                        while the card lives in a 240px-minimum
+                                        track: at 1280px «Не потребує відмітки»
+                                        pushed every name back to «Керівник…» —
+                                        the one thing on the card the reader came
+                                        for (1280px pass, batch «Г6»). */}
+                                    <div className="mb-3 flex w-full min-w-0 flex-col gap-2">
                                         <span className="flex min-w-0 flex-1 items-center gap-2">
                                             <Avatar
                                                 name={person.name}
@@ -683,12 +683,11 @@ export default function HRTab({
                                         <Badge
                                             tone={person.statusTone}
                                             size="sm"
-                                            // A cap and truncation, because the
-                                            // longest of these labels is 200px
-                                            // of a 220px track: shrink-0 alone
-                                            // let it take the whole line and
-                                            // leave the name as «Керівник…».
-                                            className="max-w-[50%] shrink-0 self-start truncate"
+                                            // On its own line the label no longer
+                                            // competes with the name; max-w-full +
+                                            // truncate only guard a track narrower
+                                            // than the longest label.
+                                            className="max-w-full shrink-0 self-start truncate"
                                         >
                                             {person.statusLabel}
                                         </Badge>
