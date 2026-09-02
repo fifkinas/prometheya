@@ -1010,6 +1010,22 @@ async def list_incomplete_workers(
     return {"status": "success", "data": data}
 
 
+@router.get("/workers/trainee-employment")
+async def list_finished_paper_trainees(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """«Стажування закінчено»: whose paperwork still says «стажер».
+
+    Behind EXPORT_SALARY, the right that gates `employment_kind` everywhere
+    else — a list that exists only to name paper trainees would otherwise tell
+    every foreman how people are employed. The reminder is computed, never
+    stored: the row disappears the moment HR re-files the person.
+    """
+    data = await admin_incomplete.finished_paper_trainees(db, current_user)
+    return {"status": "success", "data": data}
+
+
 @router.get("/export/logs")
 async def export_logs(
     start_date: date | None = None,

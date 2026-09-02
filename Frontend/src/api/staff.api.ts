@@ -195,6 +195,29 @@ const IncompleteWorkersResponseSchema = z.object({
     data: z.array(IncompleteWorkerSchema),
 });
 
+/**
+ * Somebody the office still carries as «стажер» after the trial days are worked.
+ *
+ * The second worklist beside «До заповнення», and computed the same way: the
+ * server counts the qualifying days every time it is asked, so the row leaves
+ * the list the moment HR re-files the person. `days` is what the reminder
+ * says out loud — five is «щойно», twelve is a week of paying the wrong rate.
+ */
+export const TraineeEmploymentSchema = z.object({
+    id: z.number(),
+    full_name: z.string(),
+    unique_code: z.string(),
+    specialization: z.string(),
+    days: z.number(),
+    photo_version: z.number().nullable().optional(),
+});
+export type TraineeEmployment = z.infer<typeof TraineeEmploymentSchema>;
+
+const TraineeEmploymentResponseSchema = z.object({
+    status: z.string(),
+    data: z.array(TraineeEmploymentSchema),
+});
+
 export interface WorkerCreatePayload {
     full_name: string;
     /** Empty means «без посади» — a legal state, not a missing field. */
@@ -209,13 +232,13 @@ export interface WorkerCreatePayload {
      */
     starts_on?: string | null;
     /**
-     * «Офіційно» / «неофіційно». Asked for at registration and not required:
-     * a foreman adding somebody to today's crew does not know how the office
-     * will employ them, and refusing the form over it would put the answer in
-     * the hands of the person least likely to have it. The blank shows up in
-     * «До заповнення» the same evening.
+     * «Офіційно» / «неофіційно» / «стажер». Asked for at registration and not
+     * required: a foreman adding somebody to today's crew does not know how
+     * the office will employ them, and refusing the form over it would put the
+     * answer in the hands of the person least likely to have it. The blank
+     * shows up in «До заповнення» the same evening.
      */
-    employment_kind?: 'official' | 'unofficial' | null;
+    employment_kind?: 'official' | 'unofficial' | 'trainee' | null;
     /**
      * «Це інша людина» — sent only on the second attempt, after the server
      * named the namesake and the person confirmed. It lifts the name check
@@ -468,6 +491,12 @@ export const staffApi = {
     getIncompleteWorkers: async (): Promise<IncompleteWorker[]> => {
         const data = await api.get<unknown>('/api/v1/admin/workers/incomplete');
         return validate(IncompleteWorkersResponseSchema, data, 'admin/workers/incomplete').data;
+    },
+
+    getFinishedTrainees: async (): Promise<TraineeEmployment[]> => {
+        const data = await api.get<unknown>('/api/v1/admin/workers/trainee-employment');
+        return validate(TraineeEmploymentResponseSchema, data, 'admin/workers/trainee-employment')
+            .data;
     },
 
     createWorker: async (payload: WorkerCreatePayload): Promise<CreatedWorker> => {

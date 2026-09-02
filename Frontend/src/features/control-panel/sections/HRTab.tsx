@@ -97,14 +97,14 @@ interface Person {
     role: string;
     specOrder: number;
     /**
-     * «Офіційно» / «неофіційно», or null.
+     * «Офіційно» / «неофіційно» / «стажер», or null.
      *
      * Null carries two different facts that look the same here: the card has
      * no answer yet, or this viewer may not have one — the server ships the
      * column only to holders of export_salary. Both are drawn as no tint,
      * which is right for each: a foreman sees the calendar he always saw.
      */
-    employmentKind: 'official' | 'unofficial' | null;
+    employmentKind: 'official' | 'unofficial' | 'trainee' | null;
     /**
      * The first working day, ISO, or null. Null on two different grounds, the
      * same two as `employmentKind`: nobody has filled it in (the backfill
@@ -146,7 +146,9 @@ export default function HRTab({
     // somebody is employed and whether they came in today are different
     // questions, and folding the second into the first row of pills would make
     // «Офіційно» look like an attendance state.
-    const [employmentFilter, setEmploymentFilter] = useState<'' | 'official' | 'unofficial'>('');
+    const [employmentFilter, setEmploymentFilter] = useState<
+        '' | 'official' | 'unofficial' | 'trainee'
+    >('');
 
     // The owner, 20.08.2026: «поменять ему спецификацию прям на заводе».
     // Trainees become solderers on the day it happens, and the person who has
@@ -508,7 +510,8 @@ export default function HRTab({
                                 value={employmentFilter}
                                 onChange={(e) =>
                                     setEmploymentFilter(
-                                        e.target.value as '' | 'official' | 'unofficial',
+                                        e.target.value as
+                                            '' | 'official' | 'unofficial' | 'trainee',
                                     )
                                 }
                                 className="min-h-11 min-w-0 flex-1 cursor-pointer appearance-none rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent sm:flex-none md:min-h-0"
@@ -516,6 +519,7 @@ export default function HRTab({
                                 <option value="">Будь-яке оформлення</option>
                                 <option value="official">Офіційно</option>
                                 <option value="unofficial">Неофіційно</option>
+                                <option value="trainee">Стажер</option>
                             </select>
                         )}
                         <div className="w-full sm:w-[240px]">

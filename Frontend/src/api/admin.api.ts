@@ -40,13 +40,17 @@ export const StaffMemberSchema = z.object({
     // them out of get_allowed_workers, and the screens that show a roster for
     // a chosen DATE compare against that date, not against today.
     starts_on: z.string().nullable().optional(),
-    // «Офіційно» / «неофіційно», or absent. Absent has two causes that look
-    // identical here and must not be conflated on screen: the card really has
-    // no answer yet, or this viewer is not allowed one. The server ships the
-    // pair only to holders of export_salary — the same line that keeps a
-    // foreman out of the payroll workbook — so the tint and the filters are
-    // drawn only where `employment_kind` can be present at all.
-    employment_kind: z.enum(['official', 'unofficial']).nullable().optional(),
+    // «Офіційно» / «неофіційно» / «стажер», or absent. Absent has two causes
+    // that look identical here and must not be conflated on screen: the card
+    // really has no answer yet, or this viewer is not allowed one. The server
+    // ships the pair only to holders of export_salary — the same line that
+    // keeps a foreman out of the payroll workbook — so the tint and the
+    // filters are drawn only where `employment_kind` can be present at all.
+    //
+    // «Стажер» is the paper status, unrelated to the trainee POSTS in
+    // «Довідник посад»: the post says what somebody does, this says how the
+    // office carries them. They routinely disagree, and nothing joins them.
+    employment_kind: z.enum(['official', 'unofficial', 'trainee']).nullable().optional(),
     // The first working day, as a fact. `starts_on` above is the plan and is
     // cleared once it arrives, so it cannot answer «відколи ця людина працює».
     employed_since: z.string().nullable().optional(),
@@ -175,7 +179,7 @@ export interface WorkerProfileUpdate {
      * reaches deliberately when a card was filled in wrongly, so a save from a
      * form that does not show them must leave the keys out entirely.
      */
-    employment_kind?: 'official' | 'unofficial' | null;
+    employment_kind?: 'official' | 'unofficial' | 'trainee' | null;
     employed_since?: string | null;
 }
 

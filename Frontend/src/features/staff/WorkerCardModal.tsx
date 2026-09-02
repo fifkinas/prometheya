@@ -91,9 +91,9 @@ export default function WorkerCardModal({
     const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
     const [emailDraft, setEmailDraft] = useState<string | null>(null);
     const [startsOn, setStartsOn] = useState(worker.starts_on ?? '');
-    const [employmentKind, setEmploymentKind] = useState<'' | 'official' | 'unofficial'>(
-        worker.employment_kind ?? '',
-    );
+    const [employmentKind, setEmploymentKind] = useState<
+        '' | 'official' | 'unofficial' | 'trainee'
+    >(worker.employment_kind ?? '');
     const [employedSince, setEmployedSince] = useState(worker.employed_since ?? '');
     const [error, setError] = useState<string | null>(null);
     // Held locally, not read from the roster, for the same reason the rest of
@@ -297,6 +297,12 @@ export default function WorkerCardModal({
             void queryClient.invalidateQueries({ queryKey: directorKeys.all });
             void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
             void queryClient.invalidateQueries({ queryKey: staffKeys.workerContacts(worker.id) });
+            // The two HR worklists are computed from exactly what this card
+            // just wrote, and both are opened FROM the list: filling the last
+            // blank, or re-filing a paper trainee, has to take the row away
+            // rather than leave it there until the tab is visited again.
+            void queryClient.invalidateQueries({ queryKey: staffKeys.incompleteWorkers() });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.finishedTrainees() });
             toast.success('Картку збережено');
             // Since D1 a post change resets the personal overlay server-side.
             // The question was asked BEFORE the save (see submit); here we
@@ -463,11 +469,14 @@ export default function WorkerCardModal({
                         highlight={missing('employment_kind')}
                         value={employmentKind}
                         onChange={(e) =>
-                            setEmploymentKind(e.target.value as '' | 'official' | 'unofficial')
+                            setEmploymentKind(
+                                e.target.value as '' | 'official' | 'unofficial' | 'trainee',
+                            )
                         }
                         options={[
                             { value: 'official', label: 'Офіційно' },
                             { value: 'unofficial', label: 'Неофіційно' },
+                            { value: 'trainee', label: 'Стажер' },
                         ]}
                         hint="Показується в HR-календарі відтінком картки"
                     />

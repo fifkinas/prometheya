@@ -187,6 +187,20 @@ describe('how the plant employs somebody', () => {
         expect(container.querySelectorAll('.bg-danger\\/8')).toHaveLength(1);
     });
 
+    it('washes a paper trainee amber — neither settled nor wrong', () => {
+        // D2: a third state, and one that is expected to END. Green would say
+        // the paperwork is done and red would say it is broken; amber is what
+        // this product uses for a state somebody still has to act on.
+        const { container } = renderTab(
+            [],
+            [worker({ id: 5, full_name: 'Стажук Степан', employment_kind: 'trainee' })],
+        );
+
+        expect(container.querySelectorAll('.bg-warning\\/8')).toHaveLength(1);
+        expect(container.querySelector('.bg-success\\/8')).toBeNull();
+        expect(container.querySelector('.bg-danger\\/8')).toBeNull();
+    });
+
     it('leaves the card alone when nobody has said', () => {
         // NULL is «не вказано», not «неофіційно». Tinting it red would accuse
         // the plant of something the database does not know.

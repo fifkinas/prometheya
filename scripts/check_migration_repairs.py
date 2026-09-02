@@ -1715,6 +1715,13 @@ def verify(conn: psycopg.Connection) -> None:
         "NULL still passes: «не вказано» is the state most of the roster is in, not "
         "an error",
     )
+    check(
+        not refused(conn, "UPDATE workers SET employment_kind = 'trainee' WHERE id = 9002"),
+        "and «стажер» passes since d7a3f9c2e815 — the paper status the office types "
+        "in before it decides, widened by dropping and re-creating the CHECK rather "
+        "than by trusting whatever shape the constraint had drifted into",
+    )
+    conn.execute("UPDATE workers SET employment_kind = NULL WHERE id = 9002")
 
     print("\n «Працює з», backfilled from the timesheet and nowhere else")
     check(

@@ -308,13 +308,14 @@ class Worker(Base):
         # Every roster reads `archived_at IS NULL`, which is most of the table.
         # The archive list reads the other side, and that one is small.
         Index("ix_workers_archived_at", "archived_at"),
-        # Two values and NULL, and the schema says so rather than the service
+        # Three values and NULL, and the schema says so rather than the service
         # (invariant 9): this column is written from three places -- the
         # registration form, the dossier and «До заповнення» -- and a typo in
         # any of them would otherwise tint the calendar by a string nobody
-        # recognises. Message in CONSTRAINT_MESSAGES.
+        # recognises. Message in CONSTRAINT_MESSAGES. 'trainee' is the PAPER
+        # status (D2), independent of the trainee posts in `specializations`.
         CheckConstraint(
-            "employment_kind IS NULL OR employment_kind IN ('official', 'unofficial')",
+            "employment_kind IS NULL OR employment_kind IN ('official', 'unofficial', 'trainee')",
             name="ck_workers_employment_kind",
         ),
         # A right cannot be granted and revoked at once — the pair would read

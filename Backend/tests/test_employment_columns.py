@@ -23,13 +23,14 @@ from sqlalchemy import select
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import AdminActionLog, Attendance, Worker
 from services import employment_dates
-from services.admin_incomplete import list_incomplete_workers
+from services.admin_incomplete import finished_paper_trainees, list_incomplete_workers
 from services.admin_leaderboard import get_leaderboard_data
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
 REGISTER = "/api/v1/admin/workers"
 CARD = "/api/v1/admin/worker/{id}/specialization"
+TRAINEE_LIST = "/api/v1/admin/workers/trainee-employment"
 
 
 class _Handle:
@@ -134,6 +135,27 @@ class TestRegisteringSomebody:
 
         assert "ck_workers_employment_kind" in str(raised.value)
         await db.rollback()
+
+    async def test_a_trainee_is_a_third_answer(self, client, db, make_worker, auth_cookie):
+        # D2, the owner 29.08.2026: the office carries a new hire as «стажер»
+        # on paper before deciding between the other two. Both the Literal and
+        # the CHECK have to let it through — the CHECK is what this asserts, by
+        # reaching the database rather than stopping at pydantic.
+        hr = await make_worker(role="hr")
+        await db.commit()
+
+        res = await client.post(
+            REGISTER,
+            json={
+                "full_name": "Петренко Іван",
+                "unique_code": "5004",
+                "employment_kind": "trainee",
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 201, res.text
+        assert (await rows_of(db, "5004")).employment_kind == "trainee"
 
 
 class TestAHireEnteredForNextWeek:
@@ -581,3 +603,179 @@ class TestTheWorklist:
         rows = await list_incomplete_workers(db, foreman, office=False)
 
         assert "5057" not in {r["unique_code"] for r in rows}
+
+
+class TestTheTraineePaperworkReminder:
+    """«Стажування закінчено — змініть оформлення» (D2, the owner 29.08.2026).
+
+    The paper status «стажер» has no end of its own: the office types it in and
+    the office has to type something else in when the trial is over. Until this
+    list existed nobody was told the day had come, which is the same defect the
+    trainee POSTS had before 27.08.2026 — and it costs the same thing, because
+    the post is what prices the day.
+
+    The rule is the owner's five qualifying days, shared with that other pass
+    through `core.trainee_policy.qualifying_mark` so the two counts cannot
+    drift apart.
+    """
+
+    @staticmethod
+    async def worked(db, make_shift, foreman, person, days: int, *, minutes: int = 480) -> None:
+        """`days` different dates with one mark each, `minutes` long."""
+        for offset in range(1, days + 1):
+            shift = await make_shift(
+                foreman, status="closed", date=today_kyiv() - timedelta(days=offset)
+            )
+            db.add(
+                Attendance(
+                    shift_id=shift.id,
+                    worker_id=person.id,
+                    is_present=True,
+                    hours=minutes // 60,
+                    minutes=minutes % 60,
+                )
+            )
+        await db.flush()
+
+    async def test_five_days_of_paper_trainee_is_a_reminder(self, db, make_worker, make_shift):
+        hr = await make_worker(role="hr")
+        foreman = await make_worker(role="sub_admin")
+        person = await make_worker(
+            role="worker",
+            full_name="Петренко Іван",
+            unique_code="5060",
+            employment_kind="trainee",
+        )
+        await self.worked(db, make_shift, foreman, person, 5)
+
+        rows = await finished_paper_trainees(db, hr)
+
+        row = next(r for r in rows if r["unique_code"] == "5060")
+        assert row["days"] == 5
+        assert row["full_name"] == "Петренко Іван"
+
+    async def test_four_days_is_not_yet(self, db, make_worker, make_shift):
+        hr = await make_worker(role="hr")
+        foreman = await make_worker(role="sub_admin")
+        person = await make_worker(role="worker", unique_code="5061", employment_kind="trainee")
+        await self.worked(db, make_shift, foreman, person, 4)
+
+        rows = await finished_paper_trainees(db, hr)
+
+        assert "5061" not in {r["unique_code"] for r in rows}
+
+    async def test_half_hour_days_do_not_count(self, db, make_worker, make_shift):
+        # The same half of the rule the nightly pass applies: present with no
+        # time on the card is what a foreman leaves behind after ticking the
+        # roster, and nobody watched anybody work on such a day.
+        hr = await make_worker(role="hr")
+        foreman = await make_worker(role="sub_admin")
+        person = await make_worker(role="worker", unique_code="5062", employment_kind="trainee")
+        await self.worked(db, make_shift, foreman, person, 6, minutes=30)
+
+        rows = await finished_paper_trainees(db, hr)
+
+        assert "5062" not in {r["unique_code"] for r in rows}
+
+    async def test_two_marks_on_one_date_are_one_day(self, db, make_worker, make_shift):
+        # Two foremen may both mark the same person on the same date, in two
+        # shift rows. The owner counts days, so the count is DISTINCT dates.
+        hr = await make_worker(role="hr")
+        first = await make_worker(role="sub_admin")
+        second = await make_worker(role="sub_admin")
+        person = await make_worker(role="worker", unique_code="5063", employment_kind="trainee")
+        await self.worked(db, make_shift, first, person, 4)
+        for foreman in (first, second):
+            shift = await make_shift(
+                foreman, status="closed", date=today_kyiv() - timedelta(days=9)
+            )
+            db.add(
+                Attendance(
+                    shift_id=shift.id, worker_id=person.id, is_present=True, hours=8, minutes=0
+                )
+            )
+        await db.flush()
+
+        rows = await finished_paper_trainees(db, hr)
+
+        row = next(r for r in rows if r["unique_code"] == "5063")
+        assert row["days"] == 5
+
+    async def test_somebody_already_on_the_books_is_not_reminded_about(
+        self, db, make_worker, make_shift
+    ):
+        # The whole subject is the paperwork. Somebody filed as «офіційно» is
+        # finished business however many days they have worked.
+        hr = await make_worker(role="hr")
+        foreman = await make_worker(role="sub_admin")
+        person = await make_worker(role="worker", unique_code="5064", employment_kind="official")
+        await self.worked(db, make_shift, foreman, person, 7)
+
+        rows = await finished_paper_trainees(db, hr)
+
+        assert "5064" not in {r["unique_code"] for r in rows}
+
+    async def test_the_longest_overdue_is_first(self, db, make_worker, make_shift):
+        hr = await make_worker(role="hr")
+        foreman = await make_worker(role="sub_admin")
+        fresh = await make_worker(
+            role="worker", full_name="Аленко Іван", unique_code="5065", employment_kind="trainee"
+        )
+        overdue = await make_worker(
+            role="worker", full_name="Яременко Іван", unique_code="5066", employment_kind="trainee"
+        )
+        await self.worked(db, make_shift, foreman, fresh, 5)
+        second = await make_worker(role="sub_admin")
+        await self.worked(db, make_shift, second, overdue, 11)
+
+        rows = await finished_paper_trainees(db, hr)
+        codes = [r["unique_code"] for r in rows]
+
+        assert codes.index("5066") < codes.index("5065")
+
+    async def test_a_stealth_card_is_not_on_it(self, db, make_worker, make_shift):
+        hr = await make_worker(role="hr")
+        foreman = await make_worker(role="sub_admin")
+        person = await make_worker(
+            role="worker", unique_code="5067", employment_kind="trainee", is_hidden=True
+        )
+        await self.worked(db, make_shift, foreman, person, 5)
+
+        rows = await finished_paper_trainees(db, hr)
+
+        assert "5067" not in {r["unique_code"] for r in rows}
+
+    async def test_nor_is_a_card_this_viewer_could_not_save(self, db, make_worker, make_shift):
+        viewer = await make_worker(role="hr")
+        foreman = await make_worker(role="sub_admin")
+        boss = await make_worker(role="super_admin", unique_code="5068", employment_kind="trainee")
+        await self.worked(db, make_shift, foreman, boss, 5)
+
+        rows = await finished_paper_trainees(db, viewer)
+
+        assert "5068" not in {r["unique_code"] for r in rows}
+
+    async def test_the_route_answers_the_office(
+        self, client, db, make_worker, make_shift, auth_cookie
+    ):
+        hr = await make_worker(role="hr")
+        foreman = await make_worker(role="sub_admin")
+        person = await make_worker(role="worker", unique_code="5069", employment_kind="trainee")
+        await self.worked(db, make_shift, foreman, person, 5)
+        await db.commit()
+
+        res = await client.get(TRAINEE_LIST, headers=auth_cookie(hr))
+
+        assert res.status_code == 200, res.text
+        assert "5069" in {row["unique_code"] for row in res.json()["data"]}
+
+    async def test_and_refuses_the_shop_floor(self, client, db, make_worker, auth_cookie):
+        # EXPORT_SALARY, the line the plant already drew: a list that exists
+        # only to name paper trainees would tell a foreman how people are
+        # employed, which is exactly what the roster payload refuses to do.
+        foreman = await make_worker(role="sub_admin")
+        await db.commit()
+
+        res = await client.get(TRAINEE_LIST, headers=auth_cookie(foreman))
+
+        assert res.status_code == 403

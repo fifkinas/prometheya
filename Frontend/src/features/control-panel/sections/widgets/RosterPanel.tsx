@@ -311,7 +311,9 @@ export default function RosterPanel({
 }: RosterPanelProps) {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
-    const [employmentFilter, setEmploymentFilter] = useState<'' | 'official' | 'unofficial'>('');
+    const [employmentFilter, setEmploymentFilter] = useState<
+        '' | 'official' | 'unofficial' | 'trainee'
+    >('');
 
     // First-mount gate for the entrance stagger. The flip must be async (the
     // compiler lint rejects a bare setState in an effect body) and must land
@@ -360,7 +362,7 @@ export default function RosterPanel({
             if (selectedSpec)
                 res = res.filter((w) => normalizeRoleKey(w.specialization) === selectedSpec);
             // Undefined and null are the same answer here — «not known» — and
-            // neither passes a filter that asks for one of the two kinds.
+            // neither passes a filter that asks for one of the three kinds.
             if (employmentFilter) res = res.filter((w) => w.employment_kind === employmentFilter);
 
             // «Всі» is not a no-op filter that happens to pass everything: it
@@ -531,7 +533,7 @@ export default function RosterPanel({
                             value={employmentFilter}
                             onChange={(e) =>
                                 setEmploymentFilter(
-                                    e.target.value as '' | 'official' | 'unofficial',
+                                    e.target.value as '' | 'official' | 'unofficial' | 'trainee',
                                 )
                             }
                             className="min-w-0 max-w-full px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors appearance-none cursor-pointer shadow-sm"
@@ -539,6 +541,7 @@ export default function RosterPanel({
                             <option value="">Будь-яке оформлення</option>
                             <option value="official">Офіційно</option>
                             <option value="unofficial">Неофіційно</option>
+                            <option value="trainee">Стажер</option>
                         </select>
                     )}
                     <input

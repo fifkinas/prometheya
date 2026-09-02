@@ -36,6 +36,7 @@ function formatStamp(iso: string): string {
 const EMPLOYMENT_LABELS: Record<string, string> = {
     official: 'Офіційно',
     unofficial: 'Неофіційно',
+    trainee: 'Стажер',
 };
 
 /** One labelled fact. An empty value says so rather than leaving a gap. */

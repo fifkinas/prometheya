@@ -32,7 +32,14 @@ in a management post and may not end in another trainee post, whatever is in
 the dictionary and whatever arrives in a request body.
 """
 
+from typing import TYPE_CHECKING
+
+from sqlalchemy import ColumnElement, and_
+
 from core.role_registry import DEFAULT_ROLE_CODE, management_roles, role_rank
+
+if TYPE_CHECKING:
+    from database.models import Attendance
 
 # Five different days, from the owner's instruction. The sixth day is when the
 # period is over, which is why the job that checks this runs before the shift
@@ -42,6 +49,29 @@ QUALIFYING_DAYS = 5
 # «присутствует ≥1 часа» — sixty minutes, counted as hours*60 + minutes so that
 # a mark of «0 год 90 хв» is the hour and a half it plainly is.
 MIN_MINUTES_PER_DAY = 60
+
+
+def qualifying_mark(attendance: "type[Attendance]") -> ColumnElement[bool]:
+    """Whether one attendance row is a day somebody watched this person work.
+
+    Both halves of the owner's rule about a single mark, as one SQL predicate:
+    present, and for at least the hour — counted as hours*60 + minutes so that
+    «0 год 90 хв» is the hour and a half it plainly is. Present-with-zero-hours
+    is what a foreman leaves behind after ticking the roster and filling the
+    times in later, and it must not count anywhere.
+
+    Two counters use it — the nightly trial-end pass over trainee POSTS
+    (`trainee_promotions`) and the HR reminder about the paper status «стажер»
+    (`admin_incomplete`). They disagree about everything else (which people,
+    which posts, since when), but a day either qualifies or it does not, and
+    that rule may not fork. The model class comes in as a parameter because
+    core/ does not import from database/ — the callers own their models.
+    """
+    return and_(
+        attendance.is_present.is_(True),
+        attendance.hours * 60 + attendance.minutes >= MIN_MINUTES_PER_DAY,
+    )
+
 
 # Posts that are job titles rather than trades, and were never bundles. They
 # are management for this purpose even though no `roles` row says so.

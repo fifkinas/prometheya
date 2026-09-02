@@ -99,6 +99,16 @@ export const staffKeys = {
      */
     incompleteWorkers: () => ['staff', 'incomplete-workers'] as const,
     /**
+     * «Стажування закінчено»: paper trainees who have worked the trial days
+     * (GET /admin/workers/trainee-employment).
+     *
+     * A sibling of `incompleteWorkers` and not a variant of it: the two lists
+     * answer different questions behind different rights, and one of them is
+     * refused outright to a foreman. Invalidated by every card save for the
+     * same reason — the row disappears when the employment is re-filed.
+     */
+    finishedTrainees: () => ['staff', 'finished-trainees'] as const,
+    /**
      * One person's phone and mail (GET /admin/worker/:id/contacts).
      *
      * Per worker, because that is how the server hands them out: the roster is

@@ -9,6 +9,7 @@ import SpecializationsPanel from '@/features/control-panel/sections/widgets/Spec
 import ArchivedWorkersPanel from '@/features/staff/ArchivedWorkersPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import IncompleteWorkersPanel from '@/features/staff/IncompleteWorkersPanel';
+import TraineeEmploymentPanel from '@/features/staff/TraineeEmploymentPanel';
 import WorkerCardModal from '@/features/staff/WorkerCardModal';
 import MyProfileModal from '@/features/profile/MyProfileModal';
 import { Badge, Card, EmptyState, FullScreenLoader } from '@/components/ui';
@@ -104,6 +105,20 @@ export default function HRDashboardDirect() {
     });
 
     /**
+     * The other half of the same badge: paper trainees whose trial days are
+     * worked (D2).
+     *
+     * `enabled` on export_salary because the route is behind it — «оформлення»
+     * is an office column, and asking without the right would spend a 403 on
+     * every foreman's page load to learn something the session already says.
+     */
+    const finishedTrainees = useQuery({
+        queryKey: staffKeys.finishedTrainees(),
+        queryFn: staffApi.getFinishedTrainees,
+        enabled: permissions.includes('export_salary'),
+    });
+
+    /**
      * The staff list as HR is allowed to know it: who works here, under what
      * number, on what post.
      *
@@ -131,10 +146,11 @@ export default function HRDashboardDirect() {
     // would be the screen telling her she has a right she does not have.
     const viewerRank = SYSTEM_ROLE_RANK[role ?? ''] ?? 0;
 
+    // Both worklists in the section, so the badge counts both: a tab saying «3»
+    // that opens on four things to do is a tab nobody trusts twice.
+    const todoCount = (incomplete.data?.length ?? 0) + (finishedTrainees.data?.length ?? 0);
     const withCount = NAV.map((item) =>
-        item.id === 'todo' && incomplete.data?.length
-            ? { ...item, badge: incomplete.data.length }
-            : item,
+        item.id === 'todo' && todoCount ? { ...item, badge: todoCount } : item,
     );
     const nav = permissions.includes('manage_posts') ? [...withCount, POSTS_NAV] : withCount;
 
@@ -278,6 +294,19 @@ export default function HRDashboardDirect() {
 
             {active === 'todo' && (
                 <div className="animate-fade-in flex min-w-0 flex-col gap-5">
+                    {/* Above «До заповнення»: a finished trial is a person
+                        being paid the wrong rate today, while a missing
+                        telephone number waits. The panel draws nothing when
+                        nobody's trial has ended, so on the ordinary day this
+                        section looks exactly as it did. */}
+                    {permissions.includes('export_salary') && (
+                        <TraineeEmploymentPanel
+                            onOpen={(person) => {
+                                setHighlightFields(['employment_kind']);
+                                setEditingId(person.id);
+                            }}
+                        />
+                    )}
                     <IncompleteWorkersPanel
                         onOpen={(person) => {
                             setHighlightFields(person.missing);

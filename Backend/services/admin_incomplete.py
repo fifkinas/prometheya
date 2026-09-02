@@ -41,10 +41,11 @@ Neither are two other groups, and for reasons that are not about tidiness:
 
 from typing import cast
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import Worker
+from core.trainee_policy import QUALIFYING_DAYS, qualifying_mark
+from database.models import Attendance, Shift, Worker
 from services.admin_authority import can_manage
 from services.employment_dates import on_the_books
 from services.photo_service import photo_versions
@@ -147,4 +148,72 @@ async def list_incomplete_workers(
             }
         )
     rows.sort(key=lambda r: (-len(cast("list[str]", r["missing"])), r["full_name"], r["id"]))
+    return rows
+
+
+async def finished_paper_trainees(db: AsyncSession, current_user: Worker) -> list[dict]:
+    """Whose paperwork still says «стажер» after the trial days are worked.
+
+    The second worklist in this module, same philosophy as the first: computed,
+    never stored. `employment_kind = 'trainee'` is the PAPER status the office
+    typed in, and the office is the only thing that ends it — this list is the
+    reminder to do so, not a mechanism that does it. The moment HR re-files the
+    person as «офіційно» or «неофіційно», the row is gone.
+
+    A day counts by the same rule as the trainee-POST pass (`qualifying_mark`:
+    present, at least the hour), because «п'ять відпрацьованих днів» is one
+    owner's rule, not two. Everything else is deliberately different from that
+    pass: ALL of the person's qualifying days count, whatever post each was
+    worked in and with no «since the previous trial» window — the paper status
+    has no history table to window by, and the office's question is «has this
+    person worked five days here», not «five days at this bench».
+
+    Hidden cards and cards this caller cannot edit are left off, for the same
+    two reasons `list_incomplete_workers` gives. The route sits behind
+    EXPORT_SALARY: `employment_kind` is an office column, and a list that
+    exists only to name paper trainees would otherwise tell every foreman how
+    people are employed.
+    """
+    day_counts = (
+        select(
+            Attendance.worker_id.label("worker_id"),
+            # DISTINCT dates, not marks: two foremen may both mark the same
+            # person on the same date, in two shift rows, and that is one day.
+            func.count(func.distinct(Shift.date)).label("days"),
+        )
+        .join(Shift, Shift.id == Attendance.shift_id)
+        .where(qualifying_mark(Attendance))
+        .group_by(Attendance.worker_id)
+        .having(func.count(func.distinct(Shift.date)) >= QUALIFYING_DAYS)
+        .subquery()
+    )
+    found = (
+        await db.execute(
+            select(Worker, day_counts.c.days)
+            .join(day_counts, day_counts.c.worker_id == Worker.id)
+            .where(
+                Worker.employment_kind == "trainee",
+                on_the_books(),
+                Worker.is_hidden.isnot(True),
+            )
+        )
+    ).all()
+    matches = [(w, days) for w, days in found if can_manage(current_user, w)]
+    versions = await photo_versions(db, [w.id for w, _ in matches])
+
+    rows = [
+        {
+            "id": w.id,
+            "full_name": w.full_name,
+            "unique_code": w.unique_code,
+            "specialization": w.specialization or "",
+            "days": days,
+            "photo_version": versions.get(w.id),
+        }
+        for w, days in matches
+    ]
+    # Longest-overdue first: the person on day twelve has been mispriced for a
+    # week, the one on day five since this morning. Ties keep the name order so
+    # the list does not reshuffle itself between visits.
+    rows.sort(key=lambda r: (-cast("int", r["days"]), r["full_name"], r["id"]))
     return rows

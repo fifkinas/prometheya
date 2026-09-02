@@ -152,7 +152,7 @@ CONSTRAINT_MESSAGES = {
     "ck_battery_specs_quantity_non_negative": "Норма витрати не може бути від'ємною",
     "ck_material_transactions_tx_type": "Невідомий тип складської операції",
     "ck_shifts_status": "Невідомий статус зміни",
-    "ck_workers_employment_kind": "Оформлення має бути «офіційно» або «неофіційно»",
+    "ck_workers_employment_kind": ("Оформлення має бути «офіційно», «неофіційно» або «стажер»"),
     "ck_workers_permission_overlap": "Право не може бути водночас наданим і знятим",
     # ck_workers_system_role became fk_workers_system_role in f2a6c9b4d817 —
     # the closed set of roles moved out of the code and into `roles`.

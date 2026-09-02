@@ -36,7 +36,7 @@ from core.logger import logger
 from core.permissions import Permission
 from core.schemas import ROLE_TRANSLATIONS
 from core.timeutils import now_kyiv
-from core.trainee_policy import MIN_MINUTES_PER_DAY, QUALIFYING_DAYS, promotion_refusal
+from core.trainee_policy import QUALIFYING_DAYS, promotion_refusal, qualifying_mark
 from database.config import AsyncSessionLocal
 from database.models import (
     AdminActionLog,
@@ -104,8 +104,7 @@ def _finished_trials_query() -> Select[Any]:
             Attendance,
             and_(
                 Attendance.worker_id == Worker.id,
-                Attendance.is_present.is_(True),
-                Attendance.hours * 60 + Attendance.minutes >= MIN_MINUTES_PER_DAY,
+                qualifying_mark(Attendance),
                 func.coalesce(Attendance.spec_code, Worker.specialization) == Worker.specialization,
             ),
         )

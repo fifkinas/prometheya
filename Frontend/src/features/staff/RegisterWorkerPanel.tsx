@@ -91,7 +91,9 @@ export default function RegisterWorkerPanel({
     const [startsOn, setStartsOn] = useState('');
     // Required when the field is shown at all: the whole point of asking is
     // that «не знаю» is the state HR is trying to get out of.
-    const [employmentKind, setEmploymentKind] = useState<'' | 'official' | 'unofficial'>('');
+    const [employmentKind, setEmploymentKind] = useState<
+        '' | 'official' | 'unofficial' | 'trainee'
+    >('');
 
     // Errors are per-field so the message sits under the input it belongs to.
     // A single shared string put one field's problem under another's input.
@@ -462,12 +464,15 @@ export default function RegisterWorkerPanel({
                             placeholder="Оберіть"
                             value={employmentKind}
                             onChange={(e) => {
-                                setEmploymentKind(e.target.value as '' | 'official' | 'unofficial');
+                                setEmploymentKind(
+                                    e.target.value as '' | 'official' | 'unofficial' | 'trainee',
+                                );
                                 setEmploymentError(null);
                             }}
                             options={[
                                 { value: 'official', label: 'Офіційно' },
                                 { value: 'unofficial', label: 'Неофіційно' },
+                                { value: 'trainee', label: 'Стажер' },
                             ]}
                             error={employmentError || undefined}
                         />

@@ -183,6 +183,23 @@ describe('RosterPanel filters by how somebody is employed', () => {
         expect(screen.getByText('Показано 1 з 3')).toBeInTheDocument();
     });
 
+    it('offers «Стажер» as a third kind and narrows to it', async () => {
+        // D2: the paper status, beside the two the filter was built for. It
+        // has to be a choice here as well — a tint on the card that no filter
+        // can single out is a colour, not a state.
+        const user = userEvent.setup();
+        renderRoster([
+            makeWorker(1, { employment_kind: 'official' }),
+            makeWorker(2, { employment_kind: 'trainee' }),
+            makeWorker(3, { employment_kind: 'unofficial' }),
+        ]);
+
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'trainee');
+
+        expect(cards()).toHaveLength(1);
+        expect(cards()[0]).toHaveTextContent('Працівник 002');
+    });
+
     it('is one of the filters «Показати всіх» undoes', async () => {
         // The reset button is the only way out of a narrowed roster, and a
         // filter it does not clear is a screen that stays empty for reasons

@@ -200,11 +200,28 @@ The one thing worth repeating here: the CHECK forbidding a carriage return or a 
 Both were kept on paper until 27.08.2026, and they are asked and answered
 differently, which is why one is backfilled and the other is not.
 
-- **`employment_kind` is «офіційно» / «неофіційно» / NULL, with the CHECK in the
-  schema** (invariant 9). Three screens write it — registration, the worker
-  card, the dossier — and a typo in any one of them would tint the HR calendar
-  by a string nobody recognises. NULL is a real answer meaning «не вказано»,
-  drawn as no tint at all.
+- **`employment_kind` is «офіційно» / «неофіційно» / «стажер» / NULL, with the
+  CHECK in the schema** (invariant 9). Three screens write it — registration,
+  the worker card, the dossier — and a typo in any one of them would tint the
+  HR calendar by a string nobody recognises. NULL is a real answer meaning
+  «не вказано», drawn as no tint at all.
+- **«Стажер» (D2, `d7a3f9c2e815`) is the PAPER status, and it has nothing to do
+  with the trainee POSTS.** `specializations.is_trainee` decides what somebody
+  does on the floor and what they graduate into; `employment_kind = 'trainee'`
+  records how the office carries them meanwhile. The two axes are independent
+  and routinely disagree — somebody can solder unsupervised and still be a paper
+  trainee for a week, and «Стажер паяльщик» can be filed as «офіційно» from the
+  first day. Nothing joins them, and nothing may: the post's trial ends by
+  itself in a foreman's prompt (`services/trainee_promotions.py`), while the
+  paper status ends only when the office types something else in. What the two
+  DO share is the owner's rule for what counts as a worked day —
+  `core.trainee_policy.qualifying_mark`, one predicate used by both counts, so
+  «п'ять відпрацьованих днів» cannot come to mean two different things.
+- **Nobody's employment changes automatically.** After five qualifying days a
+  paper trainee appears on HR's second worklist — «Стажування закінчено»,
+  `services/admin_incomplete.finished_paper_trainees`, computed on every request
+  and never stored — and that is the whole mechanism. Re-filing somebody is a
+  decision with money in it, so the software names it and a person makes it.
 - **Nothing about it is backfilled.** This database holds no evidence of how
   anybody is employed, and guessing «official» for the roster would be
   inventing a fact about sixty people's paperwork. They land on «До заповнення»

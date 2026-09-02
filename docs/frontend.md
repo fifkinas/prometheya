@@ -244,9 +244,14 @@ a foreman's copy of the roster simply does not carry the keys. The card decides
 by absence — `worker.employed_since !== undefined` — because `null` is a real
 answer meaning «не вказано», so it cannot double as «you were not sent this».
 
-- **The employment tint is a wash, not a badge.** «Офіційно» is `bg-success/8`
-  and «неофіційно» `bg-danger/8` on the HR calendar card; no tint means nobody
-  has said. A badge on sixty cards would bury the one thing the calendar is
+- **The employment tint is a wash, not a badge.** «Офіційно» is `bg-success/8`,
+  «неофіційно» `bg-danger/8` and «стажер» `bg-warning/8` on the HR calendar
+  card; no tint means nobody has said. Amber for the third because the paper
+  trainee status is neither settled nor wrong: it is expected to end, and HR is
+  reminded about it by name in «До заповнення» when it should have
+  (`TraineeEmploymentPanel`). It says nothing about the person's POST — a
+  «Стажер паяльщик» filed as «офіційно» washes green, and that is correct;
+  `docs/database.md` §«The two office columns» has why the axes are separate. A badge on sixty cards would bury the one thing the calendar is
   for, which is who is here today. It is drawn as its **own layer** —
   `pointer-events-none absolute inset-0 -z-10` inside a `relative isolate`
   Card — and not as a second `bg-*` utility on the card itself: `Card` applies

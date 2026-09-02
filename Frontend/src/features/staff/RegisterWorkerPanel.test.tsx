@@ -472,6 +472,22 @@ describe('RegisterWorkerPanel and how the plant employs somebody', () => {
             employment_kind: 'unofficial',
         });
     });
+
+    it('takes «Стажер» too, which is how most hires now start', async () => {
+        // D2: the office carries a new hire as a paper trainee before deciding,
+        // so this is the answer the form will get most often at registration.
+        const user = userEvent.setup();
+        renderPanel(true);
+
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'trainee');
+        await user.click(screen.getByRole('button', { name: SUBMIT }));
+
+        await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalled());
+        expect(vi.mocked(staffApi.createWorker).mock.calls[0]?.[0]).toMatchObject({
+            employment_kind: 'trainee',
+        });
+    });
 });
 
 /**

@@ -68,7 +68,8 @@ export const ABSENCE_REASONS: AbsenceReason[] = [
 ];
 
 /**
- * The employment wash behind a person's card — «офіційно» green, «неофіційно» red.
+ * The employment wash behind a person's card — «офіційно» green,
+ * «неофіційно» red, «стажер» amber.
  *
  * Deliberately weaker than anything else on the card — /8 against the card's
  * surface reads as a shade of the card, not as a status. It is background
@@ -82,9 +83,12 @@ export const ABSENCE_REASONS: AbsenceReason[] = [
  * the card itself: the card already sets a background utility, and two
  * utilities for one property leave the winner to stylesheet order.
  */
-export const EMPLOYMENT_TINT: Record<'official' | 'unofficial', string> = {
+export const EMPLOYMENT_TINT: Record<'official' | 'unofficial' | 'trainee', string> = {
     official: 'bg-success/8',
     unofficial: 'bg-danger/8',
+    // Amber for the same reason it is amber everywhere else in this product:
+    // a state that is neither settled nor wrong, and is expected to end.
+    trainee: 'bg-warning/8',
 };
 
 /** An absent mark with no reason set counts as «Прогул» — the backend's own default. */

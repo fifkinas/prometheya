@@ -43,11 +43,17 @@ ROLE_TRANSLATIONS = {
 
 
 # Whether the plant carries somebody on the books. The column
-# (`workers.employment_kind`) allows these two and NULL, and the CHECK
+# (`workers.employment_kind`) allows these three and NULL, and the CHECK
 # `ck_workers_employment_kind` says the same thing in the schema — this Literal
 # is what stops a bad value ever reaching it, so the constraint is the floor
 # and not the error message people see.
-EmploymentKind = Literal["official", "unofficial"]
+#
+# «Стажер» (D2) is PAPER status, not the trainee posts: «Стажер паяльщик» is a
+# dictionary row (`specializations.is_trainee`) that decides what the person
+# does and what they graduate into, while this value records how the office
+# carries them meanwhile. The two axes are independent and routinely disagree —
+# somebody can solder unsupervised and still be a paper trainee for a week.
+EmploymentKind = Literal["official", "unofficial", "trainee"]
 
 # For the panel and for the journal. Absent is «не вказано», which is a real
 # answer and reads as one — «—» rather than an empty cell, so a card that was
@@ -55,6 +61,7 @@ EmploymentKind = Literal["official", "unofficial"]
 EMPLOYMENT_KIND_LABELS: dict[str, str] = {
     "official": "Офіційно",
     "unofficial": "Неофіційно",
+    "trainee": "Стажер",
 }
 
 
