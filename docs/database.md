@@ -384,6 +384,33 @@ tables, added 27.08.2026:
   `services/payments.py`, whose docstrings name that cost — because forgotten
   money is by definition not in the month on screen.
 
+## One person's own screens (`worker_ui_settings`, `b8c2f47e91d3`)
+
+One row per account, `worker_id` both primary key and `ON DELETE CASCADE`
+foreign key, holding what somebody has asked their own screens to look like —
+today the single column `show_employment_tint BOOL NOT NULL DEFAULT true`.
+
+- **A table, not columns on `workers`.** `select(Worker)` runs every two minutes
+  on every open panel and returns the whole roster; a settings column would ride
+  along on all of it forever. `worker_photos` is the precedent and the reasoning
+  is identical. The read here is one `db.get` by primary key on a route that was
+  already answering.
+- **Missing is the answer, so nothing is backfilled.** No row means the shipped
+  defaults, which is what everybody saw before the tab existed. Seeding sixty-six
+  rows would be a migration inventing a preference for people who have never
+  expressed one, and the service would still need the default branch for the next
+  account registered.
+- **Every future setting is one more `NOT NULL` column with a server default,
+  and there is no JSON.** The schema holds no JSON column anywhere and this is
+  where that would have been easiest to start: a blob is unconstrainable, so a
+  typo in a key name becomes a silent default and a boolean written as `"false"`
+  becomes true. A column takes a CHECK, and `alembic check` sees it.
+- **`downgrade()` drops the table**, and what that costs is everybody's switches
+  going back to the shipped state. That is a preference, not data — the reason
+  this migration needs no repair pass of its own beyond adopting a hand-made
+  table (orphan rows deleted, NULLs repaired to true, then constrained; the
+  scenario is step 9 of `check_migration_repairs.py`).
+
 ## A voice heard before it is chosen (`voice_previews`, `d9c4e7b1a086`)
 
 One row per ElevenLabs voice, holding that voice reading one fixed sentence.

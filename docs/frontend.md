@@ -290,6 +290,11 @@ one feature.
   control. Nothing is backfilled, so on the day this ships the whole roster is
   NULL, and a filter whose every choice empties the screen is worse than no
   filter. It is cleared by «Показати всіх» along with the others.
+- **The wash is drawn only if the person looking asked for it** (batch «Д7»).
+  `RosterPanel` and `HRTab` gate both tint layers on `show_employment_tint`; the
+  «Оформлення» filter is deliberately not gated, because the colours and the
+  question are two different things and somebody who stopped wanting the board
+  painted still has to be able to ask who is unofficial.
 - **`highlight` on `Input` and `Select`** rings a field in `border-warning`
   with a soft ring. It means «this is the field you were sent here to fill in»,
   it is set only by a card opened from «До заповнення», and it **yields to
@@ -299,6 +304,40 @@ one feature.
   `undefined` both draw nothing — a badge reading «0» is a screen asking to be
   visited about nothing — and the accessible name carries the number, since the
   pill itself is `aria-hidden`.
+
+## What belongs to the account and what belongs to the browser
+
+«Налаштування», the third tab of `MyProfileModal` (batch «Д7»,
+`features/profile/SettingsPanel.tsx`). The owner asked for it «и в панели
+бригадира и в панели управления»; the dialog is already mounted in all three
+shells, so a tab here is a settings screen in the control panel, in HR and in
+the foreman's panel at once, with nothing routed and nothing duplicated.
+
+The tab holds two sections and the split between them is the point.
+
+- **«Тема» is per browser.** `ThemeToggle` writes `localStorage` through
+  `theme/useTheme.ts`, and the panel says so on screen: «Зберігається в цьому
+  браузері — на планшеті в цеху може бути інша.» That is the correct behaviour
+  and not a shortcut — the wall tablet in the shop and the office PC are lit
+  differently and are signed in as the same people. The toggle was written for
+  a settings screen months before there was one and had never been mounted.
+- **«Підсвічувати оформлення» is per account.** It rides the session answer, so
+  the same board is painted for one person in the office and plain for another
+  on the next desk, on whatever computer either of them sits at. `useUiSettings()`
+  reads it off the `check-session` query every panel already holds, which is why
+  the roster never paints once in the shipped state and again a moment later.
+- **The switch follows the server, not the click** (invariant 29). It is drawn
+  from the query, the mutation invalidates `foremanKeys.session()`, and a refusal
+  leaves the switch where it was with `error.message` in the toast. The toast
+  names which way it went — «Підсвічування оформлення увімкнено» — because
+  «Збережено» on a screen of switches does not say what was saved.
+
+`RosterPanel` takes `showTint` as a **required prop** rather than calling the
+hook, and the two reasons are worth keeping: it renders fifty memoized cards off
+one boolean, and three test files mount it bare with no `QueryClientProvider`. A
+hook inside it would put a network read behind every one of those. `MainTab` and
+`HRTab` call `useUiSettings()` — both always sit inside a provider — and pass it
+down.
 
 ## A card whose subject is «what changed» draws nothing when nothing did
 

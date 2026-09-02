@@ -52,6 +52,21 @@ interface RosterPanelProps {
      */
     showDrafts: boolean;
     setShowDrafts: (show: boolean) => void;
+    /**
+     * «Підсвічувати оформлення» from the viewer's own settings, read by MainTab
+     * and handed down.
+     *
+     * A prop rather than a hook call here, for the same reason the card below
+     * takes one: this component renders fifty memoized children off it, and it
+     * is the same answer for all of them. It also keeps the panel free of
+     * queries, which is what lets its tests render it bare.
+     *
+     * Only the wash is gated. The «Оформлення» filter stays whatever this says
+     * — reading the board plainly and asking who is unofficial are two
+     * different needs, and the owner asked to stop seeing the colours, not to
+     * stop being able to ask.
+     */
+    showTint: boolean;
 }
 
 /* Entrance stagger runs 200 ms delay (item 8) + 200 ms animation; the guard
@@ -158,6 +173,15 @@ interface WorkerCardProps {
     onSelect: (worker: StaffMember) => void;
     /** null once the entrance has run; see ENTRANCE_MS. */
     staggerDelayMs: number | null;
+    /**
+     * «Підсвічувати оформлення» from this account's own settings.
+     *
+     * A prop and not a hook call, because the card is memoized: a hook here
+     * would subscribe fifty cards to one query, and the value is the same for
+     * all of them. It is stable across an unrelated dashboard push, like every
+     * other prop on this component.
+     */
+    showTint: boolean;
 }
 
 /**
@@ -180,6 +204,7 @@ const WorkerCard = memo(function WorkerCard({
     record,
     onSelect,
     staggerDelayMs,
+    showTint,
 }: WorkerCardProps) {
     const { badge, marker, commentTip } = renderAttendanceStatus(record, worker.is_management);
     const hasConflict = record?.has_conflict || false;
@@ -202,7 +227,7 @@ const WorkerCard = memo(function WorkerCard({
             // `-z-10` layer — see EMPLOYMENT_TINT in director.utils.
             className={`${staggerDelayMs === null ? '' : 'stagger-item '}relative isolate flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-line hover:border-line-strong'}`}
         >
-            {worker.employment_kind && (
+            {showTint && worker.employment_kind && (
                 <span
                     aria-hidden="true"
                     className={`pointer-events-none absolute inset-0 -z-10 ${EMPLOYMENT_TINT[worker.employment_kind]}`}
@@ -308,6 +333,7 @@ export default function RosterPanel({
     viewerCode,
     showDrafts,
     setShowDrafts,
+    showTint,
 }: RosterPanelProps) {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
@@ -623,6 +649,7 @@ export default function RosterPanel({
                             record={attendanceById.get(w.id)}
                             onSelect={onSelectWorker}
                             staggerDelayMs={entrance ? Math.min(index, 8) * 25 : null}
+                            showTint={showTint}
                         />
                     ))}
                 </div>
@@ -651,7 +678,7 @@ export default function RosterPanel({
                                     aria-label={`Відкрити досьє: ${w.full_name}`}
                                     className={`relative isolate flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-accent/40 hover:border-accent'}`}
                                 >
-                                    {w.employment_kind && (
+                                    {showTint && w.employment_kind && (
                                         <span
                                             aria-hidden="true"
                                             className={`pointer-events-none absolute inset-0 -z-10 ${EMPLOYMENT_TINT[w.employment_kind]}`}

@@ -7,6 +7,7 @@ import { Button, Input, Modal, Skeleton, TabPanel, Tabs, useToast } from '@/comp
 import { emailError, firstError, normalizePhone, phoneError } from '@/lib/validators';
 import { getRoleLabel } from '@/lib/roles';
 import DevicesPanel from './DevicesPanel';
+import SettingsPanel from './SettingsPanel';
 
 /**
  * «Мій профіль» — the one screen a person opens about themselves.
@@ -26,13 +27,18 @@ import DevicesPanel from './DevicesPanel';
  * The devices from 2.6 live in the second tab rather than a screen of their
  * own: «звідки я заходив» is a question about yourself, asked in the same
  * breath as «який у мене номер», and a control nobody can find is a control
- * nobody uses.
+ * nobody uses. «Налаштування» joined them on the same argument, and gets one
+ * more of its own: this modal is already mounted in the control panel, in HR
+ * and on the foreman's tablet, so a tab here is a settings screen in all three
+ * at once — which is what the owner asked for on 29.08.2026.
  */
+type Tab = 'me' | 'devices' | 'settings';
+
 export default function MyProfileModal({ onClose }: { onClose: () => void }) {
     const toast = useToast();
     const queryClient = useQueryClient();
 
-    const [tab, setTab] = useState<'me' | 'devices'>('me');
+    const [tab, setTab] = useState<Tab>('me');
     // `null` means «ще не чіпали»: the field shows whatever the server last
     // answered. Seeding these from an effect would be a setState inside an
     // effect, and a half-typed number thrown away by the next refetch.
@@ -117,10 +123,11 @@ export default function MyProfileModal({ onClose }: { onClose: () => void }) {
                 <Tabs
                     label="Мій профіль"
                     active={tab}
-                    onChange={(id) => setTab(id as 'me' | 'devices')}
+                    onChange={(id) => setTab(id as Tab)}
                     tabs={[
                         { id: 'me', label: 'Мої дані' },
                         { id: 'devices', label: 'Пристрої' },
+                        { id: 'settings', label: 'Налаштування' },
                     ]}
                 />
 
@@ -202,6 +209,10 @@ export default function MyProfileModal({ onClose }: { onClose: () => void }) {
 
                 <TabPanel id="devices" active={tab}>
                     <DevicesPanel />
+                </TabPanel>
+
+                <TabPanel id="settings" active={tab}>
+                    <SettingsPanel />
                 </TabPanel>
             </div>
         </Modal>

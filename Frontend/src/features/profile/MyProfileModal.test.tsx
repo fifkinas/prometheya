@@ -6,18 +6,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import MyProfileModal from './MyProfileModal';
 import { authApi, type Device, type MyProfile } from '@/api/authService';
+import { foremanApi } from '@/api/foreman.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
 vi.mock('@/api/authService', () => ({
     authApi: {
         getProfile: vi.fn(),
         updateProfile: vi.fn(),
+        updateUiSettings: vi.fn(),
         getDevices: vi.fn(),
         endDevice: vi.fn(),
         endOtherDevices: vi.fn(),
         logout: vi.fn(),
     },
 }));
+// «Налаштування» reads the session answer for the switches it draws. Mocked
+// here so opening that tab does not reach for the network — SettingsPanel's own
+// file is where the switch behaviour is pinned.
+vi.mock('@/api/foreman.api', () => ({ foremanApi: { checkSession: vi.fn() } }));
 
 const PROFILE: MyProfile = {
     full_name: 'Погорєлов Сергій',
@@ -83,6 +89,13 @@ beforeEach(() => {
     localStorage.clear();
     vi.mocked(authApi.getProfile).mockResolvedValue(PROFILE);
     vi.mocked(authApi.getDevices).mockResolvedValue([]);
+    vi.mocked(foremanApi.checkSession).mockResolvedValue({
+        status: 'success',
+        worker_id: '027',
+        role: 'super_admin',
+        permissions: [],
+        ui_settings: { show_employment_tint: true },
+    });
 });
 
 describe('MyProfileModal', () => {
@@ -228,6 +241,23 @@ describe('MyProfileModal', () => {
         await user.click((await confirmDialog()).getByRole('button', { name: 'Завершити' }));
 
         expect(await screen.findByText('login-page')).toBeInTheDocument();
+    });
+
+    it('carries a settings tab, which is how it reaches all three panels', async () => {
+        // Batch «Д7». The owner asked for the settings screen in the foreman's
+        // panel as well as the control panel; this modal is already mounted in
+        // both, and in HR, so a tab here is all three at once.
+        const user = userEvent.setup();
+        renderModal();
+
+        await user.click(screen.getByRole('tab', { name: 'Налаштування' }));
+
+        expect(
+            await screen.findByRole('switch', { name: /Підсвічувати оформлення/ }),
+        ).toBeVisible();
+        // The save button belongs to «Мої дані» and would be a second, wrong
+        // way to leave this tab — the switch saves itself.
+        expect(screen.queryByRole('button', { name: 'Зберегти' })).not.toBeInTheDocument();
     });
 
     it('offers «вийти з усіх інших» only when there is another live device', async () => {

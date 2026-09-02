@@ -1786,6 +1786,48 @@ class PayrollSettings(Base):
     )
 
 
+class WorkerUiSettings(Base):
+    """How one person wants their own screens to look.
+
+    A table of its own rather than columns on `workers`, for the reason
+    `WorkerPhoto` gives above: `select(Worker)` runs every two minutes on every
+    management screen and every foreman tablet, and a preference nobody is
+    asking about would ride along on all of it. This is read once, by the
+    session check, and written when somebody flips a switch.
+
+    A row is created on the first write, never on registration: no row means
+    the shipped defaults, which is exactly what a person who has never opened
+    «Налаштування» wants. Every column therefore has to be NOT NULL with a
+    server default that reads as «as it always was», and every future setting
+    is a new column of the same shape. Deliberately not a JSON blob — nothing
+    else in this schema is one, and a column can be constrained, defaulted and
+    read by a migration.
+
+    The theme is not here. That one is per BROWSER on purpose (`localStorage`,
+    `theme/useTheme.ts`): a person on the office desktop in daylight and the
+    same person on a tablet in the shop want different answers, and a shared
+    row would make the second machine argue with the first.
+    """
+
+    __tablename__ = "worker_ui_settings"
+
+    worker_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", ondelete="CASCADE", name="fk_worker_ui_settings_worker_id"),
+        primary_key=True,
+    )
+    # «Підсвічувати оформлення» — the green/red/amber wash behind a person's
+    # card on the attendance screens. On by default because that is how the
+    # screens have looked since batch «В»; the owner asked on 29.08.2026 for a
+    # way to turn it off per account, not for it to go.
+    show_employment_tint: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class TraineePromotion(Base):
     """A trial period that has ended, and what was decided about it.
 

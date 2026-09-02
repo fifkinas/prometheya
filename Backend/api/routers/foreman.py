@@ -36,7 +36,13 @@ from database.models import (
     ProductionOrder,
     Worker,
 )
-from services import auth_service, defect_service, foreman_service, trainee_promotions
+from services import (
+    auth_service,
+    defect_service,
+    foreman_service,
+    trainee_promotions,
+    ui_settings,
+)
 from services.photo_service import photo_versions
 from services.role_service import is_management_worker
 from services.spec_order import spec_priority_map, spec_rank
@@ -197,6 +203,11 @@ async def check_session(worker_code: str | None = Cookie(None), db: AsyncSession
         # false; the flag rides the session answer rather than a route of its
         # own because every panel already reads this one on mount.
         "must_change_password": bool(worker.must_change_password),
+        # And so do the person's own screen settings, for that same reason: the
+        # employment wash is drawn on the first paint of the roster, and a
+        # second request racing that paint is a screen that flashes green and
+        # then goes plain. A primary-key lookup on a table nothing else reads.
+        "ui_settings": await ui_settings.read(db, worker.id),
     }
 
 

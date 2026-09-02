@@ -39,6 +39,7 @@ import {
     normalizeRoleKey,
 } from '@/lib/roles';
 import { EMPLOYMENT_TINT, type EmploymentKind } from '@/lib/employment';
+import { useUiSettings } from '@/features/auth/hooks/useUiSettings';
 import { formatFullDate, formatStartDate, hasStarted, todayLocalISO } from '@/lib/date';
 import type { DashboardData } from './useDirectorData';
 import type { LiveAttendanceRow } from '@/api/director.api';
@@ -296,6 +297,11 @@ export default function HRTab({
     // ship it to, and a dropdown that can only ever answer «нікого» is worse
     // than no dropdown.
     const employmentKnown = useMemo(() => roster.some((p) => p.employmentKind !== null), [roster]);
+
+    // «Підсвічувати оформлення» — this account's own answer, and only about the
+    // wash behind the cards. The filter above stays whatever it says: reading
+    // the board plainly and asking who is unofficial are two different needs.
+    const { show_employment_tint: showTint } = useUiSettings();
 
     // Every counter describes the whole day and stays put whatever is filtered:
     // narrowing to «Присутні» does not make today's sick leave stop existing.
@@ -638,7 +644,7 @@ export default function HRTab({
                                         stacking context the layer would sink
                                         behind the card's own background and
                                         disappear. */}
-                                    {person.employmentKind && (
+                                    {showTint && person.employmentKind && (
                                         <span
                                             aria-hidden="true"
                                             className={`pointer-events-none absolute inset-0 -z-10 ${EMPLOYMENT_TINT[person.employmentKind]}`}

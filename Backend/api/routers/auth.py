@@ -41,7 +41,7 @@ from core.sessions import (
 )
 from database.config import get_db
 from database.models import AdminActionLog, Worker
-from services import self_attendance, self_profile
+from services import self_attendance, self_profile, ui_settings
 from services.auth_service import (
     get_today_prints,
     identify_contact,
@@ -731,3 +731,44 @@ async def end_my_other_sessions(
     )
     response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
     return {"status": "success", "ended": ended}
+
+
+# --------------------------------------------------------------------------
+# «Налаштування»: how this account wants its own screens to look
+# --------------------------------------------------------------------------
+class UiSettingsEdit(BaseModel):
+    """Only the switches this request means to move.
+
+    Every field is optional and `None` means «не чіпати», the same contract
+    «Мій профіль» uses for a phone and an email: a screen that saves one switch
+    must not reset the ones it never drew.
+    """
+
+    show_employment_tint: bool | None = None
+
+
+@router.put(
+    "/ui-settings",
+    # Self-scoped like the device list above, so no permission gate: a person's
+    # own screen is nobody else's business, including the director's. The
+    # ceiling is a runaway toggle, not a gate — the whole plant leaves through
+    # one NAT address.
+    dependencies=[Depends(RateLimit("ui_settings", limit=60, window=600))],
+)
+async def save_my_ui_settings(
+    payload: UiSettingsEdit,
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save a setting for the account that is asking, and answer with all of them.
+
+    No journal line. The journal records what somebody did to the plant or to
+    another person's account; whether this director likes the green wash is
+    neither, and a page of «змінив підсвічування» would bury what the journal
+    is read for.
+    """
+    saved = await ui_settings.save(
+        db, current_user.id, show_employment_tint=payload.show_employment_tint
+    )
+    await db.commit()
+    return {"status": "success", "ui_settings": saved}

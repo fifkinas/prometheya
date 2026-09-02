@@ -31,7 +31,7 @@ function makeWorker(n: number, overrides: Partial<StaffMember> = {}): StaffMembe
 }
 
 /** The status filter lives in MainTab, so the harness owns it here too. */
-function renderRoster(workers: StaffMember[]) {
+function renderRoster(workers: StaffMember[], showTint = true) {
     function Harness() {
         const [statusFilter, setStatusFilter] = useState<RosterStatusFilter>('all');
         return (
@@ -45,11 +45,15 @@ function renderRoster(workers: StaffMember[]) {
                 setStatusFilter={setStatusFilter}
                 showDrafts
                 setShowDrafts={() => undefined}
+                showTint={showTint}
             />
         );
     }
     return render(<Harness />);
 }
+
+/** The wash layer inside one card — `aria-hidden`, so no role finds it. */
+const washesIn = (card: HTMLElement) => card.querySelectorAll('span[aria-hidden="true"].absolute');
 
 const cards = () => screen.getAllByRole('button', { name: /^Відкрити досьє:/ });
 
@@ -215,5 +219,48 @@ describe('RosterPanel filters by how somebody is employed', () => {
 
         expect(cards()).toHaveLength(2);
         expect(screen.getByLabelText('Оформлення')).toHaveValue('');
+    });
+});
+
+/**
+ * «Підсвічувати оформлення» — batch «Д7». The owner asked on 29.08.2026 for the
+ * green-and-red wash to be somebody's own choice rather than everybody's, and
+ * the setting reaches this panel as a prop from the account's own settings.
+ */
+describe('RosterPanel washes the cards only if the viewer asked for it', () => {
+    it('paints the wash behind a card when the setting is on', () => {
+        renderRoster([makeWorker(1, { employment_kind: 'official' })]);
+
+        expect(washesIn(cards()[0]!)).toHaveLength(1);
+    });
+
+    it('paints nothing when the viewer has turned it off', () => {
+        renderRoster([makeWorker(1, { employment_kind: 'official' })], false);
+
+        expect(washesIn(cards()[0]!)).toHaveLength(0);
+    });
+
+    it('keeps the «Оформлення» filter offered with the wash turned off', () => {
+        // The colours and the question are two different things: somebody who
+        // stopped wanting the board painted still has to be able to ask who is
+        // unofficial.
+        renderRoster(
+            [
+                makeWorker(1, { employment_kind: 'official' }),
+                makeWorker(2, { employment_kind: 'unofficial' }),
+            ],
+            false,
+        );
+
+        expect(screen.getByLabelText('Оформлення')).toBeInTheDocument();
+    });
+
+    it('leaves the stealth cards unwashed too', () => {
+        // Two card layouts, one setting. The stealth card below the divider is
+        // a separate block of markup and has drifted from the ordinary one
+        // before.
+        renderRoster([makeWorker(1, { is_hidden: true, employment_kind: 'unofficial' })], false);
+
+        expect(washesIn(cards()[0]!)).toHaveLength(0);
     });
 });

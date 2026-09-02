@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { api } from '@/api/client';
+import { UiSettingsSchema } from '@/api/uiSettings.schema';
 import { validate, validateList } from '@/api/validate';
 import type {
     BatteryOption,
@@ -154,6 +155,10 @@ export const SessionCheckSchema = z.object({
     // A password a director issued and spoke aloud. While it is true every
     // panel stays shut behind the change form — see PasswordChangeGate.
     must_change_password: z.boolean().optional(),
+    // Optional for the same reason as the two above: this answer is also the
+    // error answer, and it is read by a tablet that may be running yesterday's
+    // bundle against today's server. `useUiSettings` supplies the defaults.
+    ui_settings: UiSettingsSchema.optional(),
 });
 export type SessionCheck = z.infer<typeof SessionCheckSchema>;
 

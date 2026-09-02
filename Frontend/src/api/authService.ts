@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { api } from '@/api/client';
 import { validate } from '@/api/validate';
+import { UiSettingsSchema, type UiSettings } from '@/api/uiSettings.schema';
 
 // Server truth for every /api/v1/auth answer: `status` is always there; the
 // worker fields appear on success, `detail`/`message` on the other outcomes.
@@ -139,6 +140,9 @@ const SelfAttendanceEnvelope = z.object({
     attendance: SelfAttendanceSchema,
 });
 const DevicesEnvelope = z.object({ status: z.string(), sessions: z.array(DeviceSchema) });
+// The same schema the session check parses — one definition, so the switch a
+// save answers with and the switch the panel started from cannot disagree.
+const UiSettingsEnvelope = z.object({ status: z.string(), ui_settings: UiSettingsSchema });
 
 export const authApi = {
     checkSession: async (sessionId: string | null): Promise<AuthResponse> => {
@@ -270,6 +274,22 @@ export const authApi = {
     /** «Вийти з усіх інших пристроїв». This browser is re-minted in the answer. */
     endOtherDevices: async () => {
         return api.delete<{ status: string; ended: number }>('/api/v1/auth/sessions');
+    },
+
+    /**
+     * Save one of this account's own screen settings.
+     *
+     * A partial patch like `updateProfile` above and for the same reason: the
+     * server treats an absent key as «не чіпати», so a card that draws one
+     * switch must send only that switch.
+     *
+     * There is no matching getter — the settings ride the session check every
+     * panel already reads on mount, so the roster never paints once without
+     * them and then again with them.
+     */
+    updateUiSettings: async (patch: { show_employment_tint?: boolean }): Promise<UiSettings> => {
+        const data = await api.put<unknown>('/api/v1/auth/ui-settings', patch);
+        return validate(UiSettingsEnvelope, data, 'auth/ui-settings PUT').ui_settings;
     },
 
     /**

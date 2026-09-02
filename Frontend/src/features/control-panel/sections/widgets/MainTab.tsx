@@ -21,6 +21,7 @@ import RosterPanel from '@/features/control-panel/sections/widgets/RosterPanel';
 import SpecializationsPanel from '@/features/control-panel/sections/widgets/SpecializationsPanel';
 import ChangeFeed from '@/features/control-panel/sections/widgets/ChangeFeed';
 import MyAttendanceCard from '@/features/control-panel/sections/widgets/MyAttendanceCard';
+import { useUiSettings } from '@/features/auth/hooks/useUiSettings';
 
 interface MainTabProps {
     data: DashboardData;
@@ -143,6 +144,11 @@ export default function MainTab({
     // The roster's attendance filter lives here, not inside RosterPanel: the
     // counters above drive it, and a counter cannot reach state below itself.
     const [statusFilter, setStatusFilter] = useState<RosterStatusFilter>('all');
+
+    // «Підсвічувати оформлення», read from the session this panel has already
+    // fetched and handed to the roster. It is read here rather than down there
+    // so the roster stays a component that renders what it is given.
+    const { show_employment_tint: showTint } = useUiSettings();
     const rosterRef = useRef<HTMLDivElement>(null);
 
     const focusRoster = useCallback((filter: RosterStatusFilter) => {
@@ -256,6 +262,7 @@ export default function MainTab({
                             viewerCode={viewerCode}
                             showDrafts={showDrafts}
                             setShowDrafts={setShowDrafts}
+                            showTint={showTint}
                         />
                     </div>
                 </div>

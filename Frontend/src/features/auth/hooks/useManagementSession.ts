@@ -6,6 +6,7 @@ import { foremanApi } from '@/api/foreman.api';
 import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 import { useConfirm, useToast } from '@/components/ui';
 import { foremanKeys } from '@/api/queryKeys';
+import { UI_SETTINGS_DEFAULTS } from '@/features/auth/hooks/useUiSettings';
 
 /**
  * Cookie-based management gate. The backend decides; this hook only reads
@@ -80,5 +81,9 @@ export function useManagementSession(requiredPermission?: string) {
         workerId: data?.status === 'success' ? data.worker_id : null,
         role: data?.status === 'success' ? data.role : null,
         permissions,
+        // Off the same answer, so the panel's first paint already knows how
+        // this person wants their screens to look. Anything deeper in the tree
+        // reads `useUiSettings`, which shares this query and cannot navigate.
+        uiSettings: data?.ui_settings ?? UI_SETTINGS_DEFAULTS,
     };
 }

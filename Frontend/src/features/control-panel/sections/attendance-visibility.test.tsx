@@ -206,6 +206,7 @@ function RosterHarness() {
             setStatusFilter={setStatusFilter}
             showDrafts
             setShowDrafts={() => undefined}
+            showTint
         />
     );
 }
@@ -300,6 +301,7 @@ describe('RosterPanel renders the whole roster', () => {
                 setStatusFilter={() => undefined}
                 showDrafts
                 setShowDrafts={() => undefined}
+                showTint
             />,
         );
 
@@ -349,6 +351,7 @@ describe('RosterPanel conflicts band', () => {
                 setStatusFilter={() => undefined}
                 showDrafts
                 setShowDrafts={() => undefined}
+                showTint
             />,
         );
 
@@ -397,6 +400,7 @@ describe('RosterPanel stealth cards', () => {
                 setStatusFilter={() => undefined}
                 showDrafts
                 setShowDrafts={() => undefined}
+                showTint
             />,
         );
 
@@ -924,6 +928,7 @@ describe('a hire who has not started yet', () => {
                 setStatusFilter={() => undefined}
                 showDrafts
                 setShowDrafts={() => undefined}
+                showTint
             />,
         );
 
@@ -943,6 +948,7 @@ describe('a hire who has not started yet', () => {
                 setStatusFilter={() => undefined}
                 showDrafts
                 setShowDrafts={() => undefined}
+                showTint
             />,
         );
 
@@ -971,6 +977,7 @@ describe('a hire who has not started yet', () => {
                 setStatusFilter={() => undefined}
                 showDrafts
                 setShowDrafts={() => undefined}
+                showTint
             />,
         );
 
@@ -1033,6 +1040,7 @@ describe('nobody is in their own attendance list', () => {
                 setStatusFilter={() => undefined}
                 showDrafts
                 setShowDrafts={() => undefined}
+                showTint
             />,
         );
 
@@ -1089,6 +1097,7 @@ describe('nobody is in their own attendance list', () => {
                     setStatusFilter={() => undefined}
                     showDrafts
                     setShowDrafts={() => undefined}
+                    showTint
                 />,
             );
 

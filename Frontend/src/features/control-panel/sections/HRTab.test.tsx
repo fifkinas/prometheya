@@ -10,12 +10,13 @@
  * «писать что еще никто не сдал явку».
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '@/components/ui';
+import { foremanApi } from '@/api/foreman.api';
 import HRTab from './HRTab';
 import type { StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow } from '@/api/director.api';
@@ -25,6 +26,9 @@ vi.mock('@/api/director.api', () => ({
     directorApi: { downloadAttendanceMerge: vi.fn() },
 }));
 vi.mock('@/features/staff/WorkerCardModal', () => ({ default: () => null }));
+// The session answer, which this tab reads for one thing only: whether the
+// person looking at it wants the employment wash drawn (batch «Д7»).
+vi.mock('@/api/foreman.api', () => ({ foremanApi: { checkSession: vi.fn() } }));
 
 const ATT_DATE = '2026-08-26';
 
@@ -66,7 +70,18 @@ const marked = (workerId: number, isPresent: boolean, reason?: string): LiveAtte
     ],
 });
 
-function renderTab(liveAttendance: LiveAttendanceRow[], workers: StaffMember[] = WORKERS) {
+function renderTab(
+    liveAttendance: LiveAttendanceRow[],
+    workers: StaffMember[] = WORKERS,
+    showTint = true,
+) {
+    vi.mocked(foremanApi.checkSession).mockResolvedValue({
+        status: 'success',
+        worker_id: '014',
+        role: 'hr',
+        permissions: [],
+        ui_settings: { show_employment_tint: showTint },
+    });
     const data: DashboardData = {
         liveShifts: [],
         analytics: null,
@@ -228,6 +243,19 @@ describe('how the plant employs somebody', () => {
         expect(screen.getByText('Петренко Петро')).toBeInTheDocument();
         expect(screen.queryByText('Іваненко Іван')).not.toBeInTheDocument();
         expect(screen.queryByText('Яременко Юрій')).not.toBeInTheDocument();
+    });
+
+    it('draws no wash at all for somebody who turned it off', async () => {
+        // Batch «Д7»: the setting belongs to the account, so this same board
+        // is painted for one person in the office and plain for another. The
+        // wash arrives with the session answer, hence the wait.
+        const { container } = renderTab([], [OFFICIAL, UNOFFICIAL], false);
+
+        await waitFor(() => expect(container.querySelector('.bg-success\\/8')).toBeNull());
+        expect(container.querySelector('.bg-danger\\/8')).toBeNull();
+        // What they turned off is the colours, not the question: the filter is
+        // still on the screen.
+        expect(screen.getByLabelText('Оформлення')).toBeInTheDocument();
     });
 
     it('writes the first working day out with its year', () => {

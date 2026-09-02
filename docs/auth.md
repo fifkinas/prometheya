@@ -730,6 +730,39 @@ anywhere: it is the caller's own account, and a worker with no rights at all
 must still be able to see that their number was used from a phone they do not
 own.
 
+## «Налаштування» — the account's own screens
+
+`PUT /auth/ui-settings` (`services/ui_settings.py`), the third tab of the same
+dialog, batch «Д7». Self-scoped exactly as the device list is: no `Permission`
+dependency, `current_user.id` is the only worker id in any signature in the
+service, and `RateLimit("ui_settings", 60, 600)` is the whole of the gate. What
+somebody's own roster looks like is not an authorization question.
+
+- **Reading is not a route.** The answers ride `/foreman/check-session`, which
+  every panel already reads on mount — the same carriage `must_change_password`
+  uses, for the same reason. A separate `GET` would mean the roster paints once
+  in the shipped state and again a moment later in the person's own, and the
+  thing being settled here is a colour on sixty cards.
+- **No row means the shipped defaults**, not «everything off». `DEFAULTS` in the
+  service states them a second time beside the `server_default` on the column,
+  because a person who has never opened the tab has no row to read; the two have
+  to agree, and the test that pins it is `test_defaults_without_a_row`.
+- **An omitted key means «не чіпати».** The payload is all-optional and `None`
+  is dropped before the write, so a screen saving one switch cannot reset the
+  others on the way past — the same `model_fields_set` contract as the profile,
+  reached with defaults instead of the sentinel.
+- **The write is an upsert** (`ON CONFLICT DO UPDATE`, invariant 8). Two open
+  tabs saving for the first time at once would otherwise be a duplicate key on
+  a primary key.
+- **Nothing is journalled.** «Журнал дій» is what one person did to another
+  person's account; a switch that changes only what the person themself sees
+  would bury the entries that matter. Tests: `tests/test_ui_settings.py`.
+
+`worker_ui_settings` is a table, not columns on `workers` — `select(Worker)`
+runs every two minutes on every open panel, and `WorkerPhoto` is the precedent.
+Each future setting is one more `NOT NULL` column with a server default and one
+more entry in `DEFAULTS`; there is no JSON blob, and `docs/database.md` has why.
+
 ## «Моя явка» — the one timesheet write whose subject is the writer
 
 `GET`/`PUT /auth/profile/attendance` (`services/self_attendance.py`). A senior,

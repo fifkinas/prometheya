@@ -76,6 +76,11 @@ AUDIO_LANDED = "d7a3f9c2e815"
 # damage is somebody having made it by hand before the migration got there.
 BEFORE_PAYROLL = "c3f8b1d64a29"
 
+# The revision b8c2f47e91d3 sits on. Same shape as BEFORE_PAYROLL: the table is
+# new, so the only thing that can be wrong with it on the morning of the deploy
+# is somebody having built it themselves.
+BEFORE_UI_SETTINGS = "a1e5c93b7d40"
+
 # The revision a4e7c2b9f513 sits on. Dropping a constraint is the one kind of
 # migration whose dangerous direction is DOWN: coming back up the ladder means
 # re-imposing a rule on rows that were legal while it was off. The last step walks
@@ -595,6 +600,34 @@ INSERT INTO payroll_settings (id, rate_high, rate_low) VALUES
 
 
 # --------------------------------------------------------------------------
+# b8c2f47e91d3 makes worker_ui_settings, and the interesting case is again the
+# one where it is already there. Three faults, and the third is the one that
+# stops the deploy dead:
+#
+#   * a nullable flag, and a NULL sitting in it. NULL is not «off»: it is a
+#     column somebody created without a default and never filled, and it has to
+#     become the shipped answer, not the opposite of it;
+#   * a row somebody set on purpose, which the repair must not touch — this is a
+#     preference, and rewriting it would be the migration overruling a person;
+#   * a row for a worker who has since been deleted, in a table with no foreign
+#     key. ADD CONSTRAINT reads the whole table, so that one row is the
+#     difference between a backend that starts and one that does not.
+# --------------------------------------------------------------------------
+UI_SETTINGS_BY_HAND = """
+CREATE TABLE worker_ui_settings (
+    worker_id INTEGER PRIMARY KEY,
+    show_employment_tint BOOLEAN,
+    updated_at TIMESTAMPTZ
+);
+
+INSERT INTO worker_ui_settings (worker_id, show_employment_tint) VALUES
+    (9002, false),
+    (9003, NULL),
+    (9404, false);
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -622,7 +655,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/11] schema at {BEFORE}")
+        print(f"[1/12] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -631,11 +664,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/11] seeding a thoroughly broken database")
+        print("[2/12] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/11] alembic upgrade {MIDPOINT}")
+        print(f"[3/12] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -644,12 +677,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/11] drifting the schema the way production has drifted before")
+        print("[4/12] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/11] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/12] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -667,7 +700,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/11] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/12] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -686,7 +719,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/11] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/12] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -700,7 +733,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/11] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/12] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -713,7 +746,21 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(PAYROLL_BY_HAND)
 
-        print("[9/11] alembic upgrade head")
+        print(
+            f"[9/12] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            "a nullable switch and a row belonging to nobody"
+        )
+        subprocess.run(
+            ["alembic", "upgrade", BEFORE_UI_SETTINGS],
+            cwd=backend,
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(UI_SETTINGS_BY_HAND)
+
+        print("[10/12] alembic upgrade head")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -728,12 +775,12 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[10/11] checking what it did")
+        print("[11/12] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
         print(
-            f"[11/11] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
+            f"[12/12] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
@@ -2307,6 +2354,52 @@ def verify(conn: psycopg.Connection) -> None:
         and refused(conn, "UPDATE payroll_settings SET rate_low = -1 WHERE id = 1"),
         "and an hour cannot cost nothing: a nought here is a full fortnight of work "
         "priced at zero, in a workbook nobody would think to re-check",
+    )
+
+    print("\n a screen setting belongs to the account, not to the browser")
+    check(
+        one("SELECT count(*) FROM worker_ui_settings WHERE worker_id = 9404") == 0,
+        "the row for a worker who no longer exists is gone — nothing is lost with it, "
+        "and ADD CONSTRAINT reads every row in the table before it agrees to exist",
+    )
+    check(
+        one("SELECT show_employment_tint FROM worker_ui_settings WHERE worker_id = 9002")
+        is False,
+        "somebody who turned the wash off still has it off: this is a preference, and "
+        "a migration tidying the table it lives in is no reason to overrule a person",
+    )
+    check(
+        one("SELECT show_employment_tint FROM worker_ui_settings WHERE worker_id = 9003")
+        is True,
+        "while an empty switch reads as the shipped default — NULL is a column nobody "
+        "filled, not somebody having asked for the colours to stop",
+    )
+    check(
+        one(
+            "SELECT is_nullable FROM information_schema.columns WHERE "
+            "table_name = 'worker_ui_settings' AND column_name = 'show_employment_tint'"
+        )
+        == "NO",
+        "and it ends NOT NULL, so the browser is never handed a third answer for a "
+        "control that has two",
+    )
+    check(
+        one(
+            "SELECT confdeltype FROM pg_constraint "
+            "WHERE conname = 'fk_worker_ui_settings_worker_id'"
+        )
+        == "c",
+        "the FK is ON DELETE CASCADE — the row IS the person's preference and means "
+        "nothing once the account is gone",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO worker_ui_settings (worker_id, show_employment_tint) "
+            "VALUES (9404, true)",
+        ),
+        "so settings for a worker who does not exist cannot come back the same way "
+        "they arrived",
     )
 
     print("\n the tablets' password moves in from the environment")
