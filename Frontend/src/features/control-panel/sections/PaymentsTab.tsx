@@ -1,13 +1,23 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Banknote, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 
 import { directorApi } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
-import { Badge, Button, Card, CardHeader, EmptyState, Modal, StatCard } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    Card,
+    CardHeader,
+    EmptyState,
+    Input,
+    Modal,
+    StatCard,
+} from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import SalaryRatesPanel from '@/features/control-panel/sections/widgets/SalaryRatesPanel';
+import SalaryRunsList from '@/features/control-panel/sections/widgets/SalaryRunsList';
 import {
     money,
     monthLabel,
@@ -21,10 +31,6 @@ interface PaymentsTabProps {
     canPay: boolean;
     /** override_attendance: whether a day opens for correction from the calendar. */
     canOverride: boolean;
-    rateHigh: number;
-    setRateHigh: (rate: number) => void;
-    rateLow: number;
-    setRateLow: (rate: number) => void;
 }
 
 /**
@@ -39,27 +45,53 @@ interface PaymentsTabProps {
  * hides them; this one must not, because settling somebody who has left is the
  * case that gets forgotten.
  */
-export default function PaymentsTab({
-    canPay,
-    canOverride,
-    rateHigh,
-    setRateHigh,
-    rateLow,
-    setRateLow,
-}: PaymentsTabProps) {
+export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
     const [month, setMonth] = useState<string>(monthStart(todayLocalISO()));
     const [openWorker, setOpenWorker] = useState<{ id: number; name: string } | null>(null);
+
+    // «Розрахунок ЗП» lived in the panel's header until batch «Д6», where it
+    // was shown on «Огляд» and here and nowhere else — a button whose presence
+    // depended on which tab was open. It belongs to this screen: the rates it
+    // prices with are edited two cards down.
+    const [showSalaryModal, setShowSalaryModal] = useState(false);
+    const [salaryStart, setSalaryStart] = useState<string>('');
+    const [salaryEnd, setSalaryEnd] = useState<string>('');
+    const [salaryError, setSalaryError] = useState<string | null>(null);
 
     const query = useQuery({
         queryKey: directorKeys.payments(month),
         queryFn: () => directorApi.getPaymentsMonth(month),
     });
 
+    const salaryExport = useMutation({
+        mutationFn: () => directorApi.exportSalary(salaryStart, salaryEnd),
+        onSuccess: () => setShowSalaryModal(false),
+        onError: (error: Error) => setSalaryError(error.message || 'Немає закритих змін.'),
+    });
+
+    const downloadSalaryReport = () => {
+        setSalaryError(null);
+        if (!salaryStart || !salaryEnd) {
+            setSalaryError('Оберіть дати!');
+            return;
+        }
+        salaryExport.mutate();
+    };
+
     const data = query.data;
     const dayNumbers = Array.from({ length: data?.days_in_month ?? 0 }, (_, i) => i + 1);
 
     return (
         <div className="flex flex-col gap-5">
+            {canPay && (
+                <div className="flex justify-end">
+                    <Button variant="secondary" size="sm" onClick={() => setShowSalaryModal(true)}>
+                        <Banknote size={16} aria-hidden="true" />
+                        Розрахунок ЗП
+                    </Button>
+                </div>
+            )}
+
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <StatCard
                     label="Борг заводу"
@@ -86,12 +118,7 @@ export default function PaymentsTab({
                 the money in the grid below. Both cards say which rates they
                 mean — the one above is what the last run used, this one is
                 what the next run will. */}
-            <SalaryRatesPanel
-                rateHigh={rateHigh}
-                setRateHigh={setRateHigh}
-                rateLow={rateLow}
-                setRateLow={setRateLow}
-            />
+            <SalaryRatesPanel />
 
             <Card padding="none">
                 <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
@@ -255,6 +282,64 @@ export default function PaymentsTab({
                     />
                 </Modal>
             )}
+
+            <Modal
+                isOpen={showSalaryModal}
+                onClose={() => setShowSalaryModal(false)}
+                title={
+                    <span className="inline-flex items-center gap-2">
+                        <Banknote size={16} aria-hidden="true" />
+                        Розрахунок ЗП
+                    </span>
+                }
+                description="За ставками, які збережені вище"
+                size="sm"
+                footer={
+                    <Button
+                        variant="success"
+                        size="lg"
+                        className="w-full"
+                        onClick={downloadSalaryReport}
+                        isLoading={salaryExport.isPending}
+                    >
+                        Завантажити Excel
+                    </Button>
+                }
+            >
+                {salaryError && (
+                    <div
+                        role="alert"
+                        className="mb-5 rounded-lg border border-danger/30 bg-danger/15 p-3 text-danger"
+                    >
+                        {salaryError}
+                    </div>
+                )}
+
+                <div className="flex flex-col gap-4">
+                    <Input
+                        label="Від:"
+                        type="date"
+                        value={salaryStart}
+                        onChange={(e) => {
+                            setSalaryStart(e.target.value);
+                            setSalaryError(null);
+                        }}
+                    />
+                    <Input
+                        label="До:"
+                        type="date"
+                        value={salaryEnd}
+                        onChange={(e) => {
+                            setSalaryEnd(e.target.value);
+                            setSalaryError(null);
+                        }}
+                    />
+                </div>
+
+                {/* Mounted with the modal, so the list is fetched when it is
+                    opened and not on every panel load (audit H-2). */}
+                <SalaryRunsList />
+            </Modal>
         </div>
     );
 }

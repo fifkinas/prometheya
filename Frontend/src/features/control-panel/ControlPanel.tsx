@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Banknote, Search } from 'lucide-react';
-import { useMutation } from '@tanstack/react-query';
+import { AlertTriangle, Search } from 'lucide-react';
 import { usePersistentState } from '@/hooks/usePersistentState';
-import { directorApi } from '@/api/director.api';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useLogout } from '@/features/auth/hooks/useLogout';
@@ -13,8 +11,6 @@ import {
     ConnectionBadge,
     EmptyState,
     FullScreenLoader,
-    Input,
-    Modal,
     TabPanel,
 } from '@/components/ui';
 import AppShell from '@/components/layout/AppShell';
@@ -33,7 +29,6 @@ import PeopleTab from '@/features/control-panel/sections/people/PeopleTab';
 import PaymentsTab from '@/features/control-panel/sections/PaymentsTab';
 import PrintPanel from '@/features/staff/PrintPanel';
 import AuditTab from '@/features/control-panel/sections/widgets/AuditTab';
-import SalaryRunsList from '@/features/control-panel/sections/widgets/SalaryRunsList';
 
 import { todayLocalISO } from '@/lib/date';
 import { systemRoleLabel } from '@/lib/roles';
@@ -113,28 +108,6 @@ export default function ControlPanel() {
         setFocusWorkerId(target.workerId ?? null);
     };
 
-    const [showSalaryModal, setShowSalaryModal] = useState(false);
-    const [salaryStart, setSalaryStart] = useState<string>('');
-    const [salaryEnd, setSalaryEnd] = useState<string>('');
-    const [salaryError, setSalaryError] = useState<string | null>(null);
-    const [rateHigh, setRateHigh] = usePersistentState<number>('director_rate_high', 180);
-    const [rateLow, setRateLow] = usePersistentState<number>('director_rate_low', 150);
-
-    const salaryExport = useMutation({
-        mutationFn: () => directorApi.exportSalary(salaryStart, salaryEnd, rateHigh, rateLow),
-        onSuccess: () => setShowSalaryModal(false),
-        onError: (error: Error) => setSalaryError(error.message || 'Немає закритих змін.'),
-    });
-
-    const downloadSalaryReport = () => {
-        setSalaryError(null);
-        if (!salaryStart || !salaryEnd) {
-            setSalaryError('Оберіть дати!');
-            return;
-        }
-        salaryExport.mutate();
-    };
-
     if (isAuthChecking || !isReady || (isDataLoading && !dashboardData)) {
         return <FullScreenLoader label="Завантажуємо панель" />;
     }
@@ -197,26 +170,11 @@ export default function ControlPanel() {
                         </span>
                     </Button>
                     <ConnectionBadge isLive={isLive} isError={isError} updatedAt={dataUpdatedAt} />
-                    {/* export_salary, not download_excel: payroll is the one
-                        export with a right of its own since the audit — a
-                        foreman holds download_excel and has no business with
-                        what his colleagues earn (M-4). */}
-                    {/* On «Оплати» too since 28.08.2026: the rate editor moved
-                        there, and changing a rate is the moment somebody wants
-                        the payroll workbook it will apply to. */}
-                    {(activeTab === 'main' || activeTab === 'payments') &&
-                        permissions.includes('export_salary') && (
-                            <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => setShowSalaryModal(true)}
-                                aria-label="Зарплата"
-                                className="px-3 sm:px-4"
-                            >
-                                <Banknote size={16} aria-hidden="true" />
-                                <span className="hidden sm:inline">Зарплата</span>
-                            </Button>
-                        )}
+                    {/* «Зарплата» used to stand here, shown on «Огляд» and
+                        «Оплати» and hidden everywhere else — a control in the
+                        chrome that belonged to one screen. Batch «Д6» moved it
+                        into «Оплати» as «Розрахунок ЗП», beside the rates it
+                        prices with. */}
                 </div>
             }
             userName={userName}
@@ -237,67 +195,6 @@ export default function ControlPanel() {
                 permissions={permissions}
                 onGo={goToHit}
             />
-
-            {/* This used to be its own portal with a backdrop: no Escape, no focus
-                trap and no role="dialog". The primitive gives all of that for free. */}
-            <Modal
-                isOpen={showSalaryModal}
-                onClose={() => setShowSalaryModal(false)}
-                title={
-                    <span className="inline-flex items-center gap-2">
-                        <Banknote size={16} aria-hidden="true" />
-                        Розрахунок ЗП
-                    </span>
-                }
-                description={`Ставки: ${rateHigh}₴ / ${rateLow}₴`}
-                size="sm"
-                footer={
-                    <Button
-                        variant="success"
-                        size="lg"
-                        className="w-full"
-                        onClick={downloadSalaryReport}
-                        isLoading={salaryExport.isPending}
-                    >
-                        Завантажити Excel
-                    </Button>
-                }
-            >
-                {salaryError && (
-                    <div
-                        role="alert"
-                        className="mb-5 rounded-lg border border-danger/30 bg-danger/15 p-3 text-danger"
-                    >
-                        {salaryError}
-                    </div>
-                )}
-
-                <div className="flex flex-col gap-4">
-                    <Input
-                        label="Від:"
-                        type="date"
-                        value={salaryStart}
-                        onChange={(e) => {
-                            setSalaryStart(e.target.value);
-                            setSalaryError(null);
-                        }}
-                    />
-                    <Input
-                        label="До:"
-                        type="date"
-                        value={salaryEnd}
-                        onChange={(e) => {
-                            setSalaryEnd(e.target.value);
-                            setSalaryError(null);
-                        }}
-                    />
-                </div>
-
-                {/* Mounted with the modal, so the list is fetched when it is
-                    opened and not on every panel load. The rates above are
-                    this browser's; these are the plant's (audit H-2). */}
-                <SalaryRunsList />
-            </Modal>
 
             <TabPanel id="main" active={activeTab}>
                 {dashboardData && (
@@ -366,10 +263,6 @@ export default function ControlPanel() {
                 <PaymentsTab
                     canPay={permissions.includes('export_salary')}
                     canOverride={permissions.includes('override_attendance')}
-                    rateHigh={rateHigh}
-                    setRateHigh={setRateHigh}
-                    rateLow={rateLow}
-                    setRateLow={setRateLow}
                 />
             </TabPanel>
             {/* adminCode is the director's own payroll number -- PrintPanel only

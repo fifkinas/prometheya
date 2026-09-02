@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +8,15 @@ import { ToastProvider } from '@/components/ui';
 import { directorApi } from '@/api/director.api';
 import PaymentsTab from './PaymentsTab';
 
-vi.mock('@/api/director.api', () => ({ directorApi: { getPaymentsMonth: vi.fn() } }));
+vi.mock('@/api/director.api', () => ({
+    directorApi: {
+        getPaymentsMonth: vi.fn(),
+        getPayrollRates: vi.fn(),
+        savePayrollRates: vi.fn(),
+        exportSalary: vi.fn(),
+        getSalaryRuns: vi.fn(),
+    },
+}));
 
 const MONTH = {
     month: '2026-08-01',
@@ -18,7 +26,7 @@ const MONTH = {
     people: [],
 };
 
-function renderTab(setRateHigh = vi.fn()) {
+function renderTab(canPay = true) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -27,33 +35,35 @@ function renderTab(setRateHigh = vi.fn()) {
             <ToastProvider>{children}</ToastProvider>
         </QueryClientProvider>
     );
-    render(
-        <PaymentsTab
-            canPay
-            canOverride
-            rateHigh={120}
-            setRateHigh={setRateHigh}
-            rateLow={95}
-            setRateLow={vi.fn()}
-        />,
-        { wrapper },
-    );
-    return { setRateHigh };
+    render(<PaymentsTab canPay={canPay} canOverride />, { wrapper });
 }
 
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue(MONTH);
+    vi.mocked(directorApi.getPayrollRates).mockResolvedValue({
+        rate_high: 120,
+        rate_low: 95,
+        updated_at: '2026-09-01T10:00:00+03:00',
+    });
+    vi.mocked(directorApi.savePayrollRates).mockResolvedValue({
+        status: 'success',
+        rate_high: 130,
+        rate_low: 95,
+        changed: true,
+    });
+    vi.mocked(directorApi.getSalaryRuns).mockResolvedValue([]);
 });
 
 /**
  * The rate editor moved here from «Огляд» on 28.08.2026, onto the screen whose
- * numbers it decides.
+ * numbers it decides. Batch «Д6» moved the numbers themselves off the browser
+ * and onto the server.
  */
 describe('the rate editor on «Оплати»', () => {
-    it('edits the rates that the next payroll run will use', async () => {
+    it('sends a new rate to the server rather than to this browser', async () => {
         const user = userEvent.setup();
-        const { setRateHigh } = renderTab();
+        renderTab();
 
         await user.click(await screen.findByRole('button', { name: 'Змінити' }));
         const high = screen.getByLabelText('Висока ставка, грн/год');
@@ -61,7 +71,37 @@ describe('the rate editor on «Оплати»', () => {
         await user.type(high, '130');
         await user.click(screen.getByRole('button', { name: 'Зберегти' }));
 
-        expect(setRateHigh).toHaveBeenCalledWith(130);
+        await waitFor(() => expect(directorApi.savePayrollRates).toHaveBeenCalledWith(130, 95));
+        // Invariant 29: the editor closes because the write was accepted, and
+        // the figure on screen is the one the server confirmed.
+        await waitFor(() =>
+            expect(screen.queryByLabelText('Висока ставка, грн/год')).not.toBeInTheDocument(),
+        );
+    });
+
+    it('refuses to send a rate of nought and says nothing was saved', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.click(await screen.findByRole('button', { name: 'Змінити' }));
+        await user.clear(screen.getByLabelText('Низька ставка, грн/год'));
+
+        expect(screen.getByRole('button', { name: 'Зберегти' })).toBeDisabled();
+        expect(directorApi.savePayrollRates).not.toHaveBeenCalled();
+    });
+
+    it('keeps the editor open and names the reason when the server refuses', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.savePayrollRates).mockRejectedValue(
+            new Error('Ставка має бути більшою за нуль'),
+        );
+        renderTab();
+
+        await user.click(await screen.findByRole('button', { name: 'Змінити' }));
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('більшою за нуль');
+        expect(screen.getByLabelText('Висока ставка, грн/год')).toBeInTheDocument();
     });
 
     it('does not read as the same figure the month above was priced at', async () => {
@@ -77,8 +117,53 @@ describe('the rate editor on «Оплати»', () => {
 
         expect(screen.getByText('Ставки зарплати')).toBeInTheDocument();
         expect(
-            screen.getByText('Застосуються під час наступного розрахунку ЗП'),
+            screen.getByText(
+                'Спільні для всієї контори; застосуються під час наступного розрахунку ЗП',
+            ),
         ).toBeInTheDocument();
-        expect(screen.getByText('120')).toBeInTheDocument();
+        expect(await screen.findByText('120')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Розрахунок ЗП» was a button in the panel's header that appeared on two tabs
+ * and vanished on the rest. Batch «Д6» put it on the screen it belongs to.
+ */
+describe('the payroll workbook', () => {
+    it('asks for the period and downloads without being told the rates', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.exportSalary).mockResolvedValue(undefined);
+        renderTab();
+
+        await user.click(await screen.findByRole('button', { name: /Розрахунок ЗП/ }));
+        const dialog = await screen.findByRole('dialog');
+        await user.type(screen.getByLabelText('Від:'), '2026-08-01');
+        await user.type(screen.getByLabelText('До:'), '2026-08-31');
+        await user.click(screen.getByRole('button', { name: 'Завантажити Excel' }));
+
+        // Two arguments and no rates: the server prices the workbook from the
+        // one row the office shares.
+        await waitFor(() =>
+            expect(directorApi.exportSalary).toHaveBeenCalledWith('2026-08-01', '2026-08-31'),
+        );
+        await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    });
+
+    it('says which dates are missing instead of downloading an empty period', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.click(await screen.findByRole('button', { name: /Розрахунок ЗП/ }));
+        await user.click(await screen.findByRole('button', { name: 'Завантажити Excel' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Оберіть дати');
+        expect(directorApi.exportSalary).not.toHaveBeenCalled();
+    });
+
+    it('is not offered to somebody who may not see what people earn', async () => {
+        renderTab(false);
+
+        await screen.findByText('Ставки зарплати');
+        expect(screen.queryByRole('button', { name: /Розрахунок ЗП/ })).not.toBeInTheDocument();
     });
 });

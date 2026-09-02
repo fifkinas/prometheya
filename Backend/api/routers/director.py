@@ -223,10 +223,6 @@ async def retire_defect_reason(
 async def export_salary_report(
     start_date: date,
     end_date: date,
-    # Decimal, not float: these rates multiply into wages. Pydantic parses the
-    # query text straight into Decimal, so 150.10 stays exactly 150.10.
-    rate_high: Decimal = Query(Decimal(180), gt=0),
-    rate_low: Decimal = Query(Decimal(150), gt=0),
     db: AsyncSession = Depends(get_db),
     # EXPORT_SALARY, not VIEW_ALL_LOGS: this was the least-gated export in the
     # file — the attendance sheet two routes down asks for more — and every
@@ -241,6 +237,12 @@ async def export_salary_report(
     # identical to the client.
     if start_date > end_date:
         raise HTTPException(status_code=422, detail="Початкова дата пізніша за кінцеву")
+
+    # The rates used to arrive as two query parameters, filled from whatever
+    # `localStorage` in that browser happened to hold — so which computer the
+    # workbook was made on decided what the plant paid. They now come from the
+    # one row every screen edits (batch «Д6»).
+    rate_high, rate_low = await payments.current_rates(db)
 
     try:
         output = await director_service.generate_salary_report(
@@ -266,14 +268,60 @@ async def list_salary_runs(
 ):
     """What the last payroll workbooks were priced with, newest first.
 
-    The rates are typed into a modal and remembered in the director's own
-    browser, and the high-rate set is read live off the posts dictionary — so
-    before this list there was no way to answer the question of
-    «за якими ставками ми платили в липні», short of asking whoever
-    pressed the button (audit H-2).
+    The high-rate set is read live off the posts dictionary and the rates
+    themselves can be edited at any time, so before this list there was no way
+    to answer the question of «за якими ставками ми платили в липні», short of
+    asking whoever pressed the button (audit H-2).
     """
     data = await director_service.list_salary_runs(db, limit)
     return {"status": "success", "data": data}
+
+
+class PayrollRatesPayload(BaseModel):
+    """Whole hryvnia. The column is an integer and every rate the plant has
+    used is a round number; a kopiyka an hour is not a price anybody sets.
+
+    The ceiling is a typo guard, not a business rule: 100 000 an hour is a
+    missing decimal point or a fat finger, and the CHECK behind it only refuses
+    zero and negatives.
+    """
+
+    rate_high: int = Field(gt=0, le=100_000)
+    rate_low: int = Field(gt=0, le=100_000)
+
+
+@router.get("/payroll-rates")
+async def get_payroll_rates(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """What an hour costs, for the whole office rather than for one browser."""
+    settings = await payments.payroll_settings(db)
+    return {
+        "status": "success",
+        "data": {
+            "rate_high": settings.rate_high,
+            "rate_low": settings.rate_low,
+            "updated_at": settings.updated_at.isoformat() if settings.updated_at else None,
+        },
+    }
+
+
+@router.put(
+    "/payroll-rates",
+    dependencies=[Depends(RateLimit("payroll_rates", limit=30, window=600))],
+)
+async def put_payroll_rates(
+    payload: PayrollRatesPayload,
+    db: AsyncSession = Depends(get_db),
+    # The same right as reading them and as the workbook itself: whoever may
+    # see what the plant pays is whoever may say what it pays.
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """Set both rates. Nothing already calculated or paid moves."""
+    data = await payments.set_rates(db, payload.rate_high, payload.rate_low, current_user)
+    await db.commit()
+    return {"status": "success", **data}
 
 
 # ==========================================

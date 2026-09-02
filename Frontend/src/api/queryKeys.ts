@@ -147,6 +147,8 @@ export const directorKeys = {
     actionLogs: () => ['director', 'action-logs'] as const,
     /** What the last payroll workbooks were priced with (H-2). */
     salaryRuns: () => ['director', 'salary-runs'] as const,
+    /** What an hour costs, shared by the whole office rather than per browser. */
+    payrollRates: () => ['director', 'payroll-rates'] as const,
     /** The four preconditions for a spoken announcement, probed on the server. */
     audioStatus: () => ['director', 'audio-status'] as const,
     batteries: () => ['director', 'batteries'] as const,

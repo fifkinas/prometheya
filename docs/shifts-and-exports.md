@@ -120,9 +120,14 @@ until 26.08.2026 none of them was recorded anywhere (audit H-2):
   than dropping out of payroll. Migration `e5c9d7a2b148` backfilled history
   with the current post — precisely what the old report produced for those
   rows, so no already-issued payslip moved.
-- **The two rates live in the browser.** They are `usePersistentState` values
+- **The two rates lived in the browser.** They were `usePersistentState` values
   in the director's own localStorage, so a second director on a second machine
-  has a second pair, and the sheet named neither.
+  had a second pair, and the sheet named neither. Batch «Д6» moved them into
+  `payroll_settings` — one row, `id = 1`, edited on «Оплати» and read
+  server-side while the workbook is being built. `GET /export/salary` declares
+  no rate parameters at all now, so a browser that still sends the old pair is
+  ignored rather than obeyed: the period is priced the same whichever computer
+  asked for it.
 - **The high-rate set is read live.** Flipping «Висока ставка» on a post today
   changed what last month's payroll would print.
 

@@ -33,7 +33,14 @@ from sqlalchemy.orm import selectinload
 
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.timeutils import today_kyiv
-from database.models import AdminActionLog, PaidDay, Payout, SalaryReportRun, Worker
+from database.models import (
+    AdminActionLog,
+    PaidDay,
+    Payout,
+    PayrollSettings,
+    SalaryReportRun,
+    Worker,
+)
 from services.spec_order import spec_priority_map, worker_sort_key
 from services.worked_days import (
     WorkedDay,
@@ -45,10 +52,70 @@ from services.worked_days import (
 
 logger = logging.getLogger(__name__)
 
-# What the rate modal starts on when the plant has never run payroll. The same
-# pair the export route has defaulted to since it was written.
+# What `payroll_settings` is seeded with, and therefore what the plant reads
+# until somebody types the real numbers into «Оплати». The same pair the export
+# route has defaulted to since it was written.
 FALLBACK_HIGH = Decimal(180)
 FALLBACK_LOW = Decimal(150)
+
+
+async def payroll_settings(db: AsyncSession) -> PayrollSettings:
+    """The single rates row, created if this database has never had one.
+
+    Same shape and same reasoning as `announce_service.get_settings`: the
+    migration seeds it, so in the plant it always exists, and the upsert is for
+    a schema built straight from the models — a test database, an empty stack.
+    A service with two code paths for «the settings may be missing» gets one of
+    them wrong.
+    """
+    await db.execute(
+        pg_insert(PayrollSettings)
+        .values(id=1, rate_high=int(FALLBACK_HIGH), rate_low=int(FALLBACK_LOW))
+        .on_conflict_do_nothing(index_elements=["id"])
+    )
+    settings = await db.get(PayrollSettings, 1)
+    assert settings is not None  # noqa: S101 — just inserted if it was missing
+    return settings
+
+
+async def current_rates(db: AsyncSession) -> tuple[Decimal, Decimal]:
+    """What an hour costs right now, high post and ordinary post.
+
+    Decimal at the boundary although the column is an integer: everything
+    downstream multiplies these into money, and `Decimal * Decimal` is the only
+    arithmetic allowed to touch a wage (invariant 5).
+    """
+    settings = await payroll_settings(db)
+    return Decimal(settings.rate_high), Decimal(settings.rate_low)
+
+
+async def set_rates(db: AsyncSession, rate_high: int, rate_low: int, actor: Worker) -> dict:
+    """Change what the plant pays for an hour, for everybody at once.
+
+    The journal line names both pairs. «Змінено ставки ЗП» with only the new
+    numbers would answer «скільки зараз», which the screen already answers; the
+    question a journal is read for is what it was before.
+    """
+    if rate_high < 1 or rate_low < 1:
+        raise ValidationError("Ставка має бути більшою за нуль")
+
+    settings = await payroll_settings(db)
+    was_high, was_low = settings.rate_high, settings.rate_low
+    if (was_high, was_low) == (rate_high, rate_low):
+        return {"rate_high": rate_high, "rate_low": rate_low, "changed": False}
+
+    settings.rate_high = rate_high
+    settings.rate_low = rate_low
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type="Оплати",
+            description=(
+                f"Змінено ставки ЗП: {was_high}/{was_low} → {rate_high}/{rate_low} грн за годину"
+            ),
+        )
+    )
+    return {"rate_high": rate_high, "rate_low": rate_low, "changed": True}
 
 
 def month_bounds(month: date) -> tuple[date, date]:
@@ -80,7 +147,11 @@ async def default_rates(db: AsyncSession) -> dict:
         )
     ).scalar_one_or_none()
     if run is None:
-        return {"rate_high": FALLBACK_HIGH, "rate_low": FALLBACK_LOW, "source": None}
+        # Never calculated here: the plant's own rates, which is a better
+        # suggestion than a constant and is where the next workbook would
+        # start too.
+        high, low = await current_rates(db)
+        return {"rate_high": high, "rate_low": low, "source": "ставки з «Оплати»"}
     return {
         "rate_high": run.rate_high,
         "rate_low": run.rate_low,

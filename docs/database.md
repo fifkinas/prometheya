@@ -368,6 +368,15 @@ tables, added 27.08.2026:
   panel's rate fields can be cleared. The frontend falls back to the last run's
   figures rather than sending a zero, and the constraint is what makes that a
   belt rather than the only strap.
+- **`payroll_settings` (`a1e5c93b7d40`) is what the NEXT calculation starts
+  from**, and the only row in the schema that is: one row pinned by
+  `ck_payroll_settings_singleton` (`id = 1`), the shape `audio_settings` and
+  `kiosk_settings` already use. Until batch «Д6» the pair lived in
+  `localStorage` under `director_rate_high`/`_low`, so the office computer and
+  the laptop priced the same fortnight differently and clearing a browser reset
+  the plant's prices to 180/150 without saying so. Nothing historical reads it —
+  `salary_report_runs` and `payouts` keep the pair each past figure was priced
+  by, and moving this row must never move a payslip already issued.
 - **The debt is not month-bounded, and the tables are not indexed as if it
   were.** `ix_paid_days_worker_date` serves the per-person lookup that scans a
   whole employment; `ix_payouts_worker_paid` serves the history under one name.

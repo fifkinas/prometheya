@@ -71,6 +71,11 @@ PRINTERS_LANDED = "b3e7a1d5c084"
 # audio tables exist and can be damaged the way somebody with psql would.
 AUDIO_LANDED = "d7a3f9c2e815"
 
+# The revision a1e5c93b7d40 sits on. There is nothing to damage in the schema
+# here — the payroll table does not exist yet, and that is the point: the
+# damage is somebody having made it by hand before the migration got there.
+BEFORE_PAYROLL = "c3f8b1d64a29"
+
 # The revision a4e7c2b9f513 sits on. Dropping a constraint is the one kind of
 # migration whose dangerous direction is DOWN: coming back up the ladder means
 # re-imposing a rule on rows that were legal while it was off. The last step walks
@@ -557,6 +562,39 @@ VALUES
 
 
 # --------------------------------------------------------------------------
+# Applied before a1e5c93b7d40: the rates table, made by hand.
+#
+# The migration creates this table itself, so on the plant's server it will be
+# correct by construction and every repair in it is dead code — until somebody
+# reads the plan, sees that the rates are moving into the database, and makes
+# the table with psql before the deploy. Then all four faults arrive at once,
+# and each one on its own turns ADD CONSTRAINT into a backend that will not
+# start at six in the morning:
+#
+#   * nullable rate columns, because CREATE TABLE by hand rarely says NOT NULL;
+#   * an empty high rate in the row that survives — the migration reads it
+#     through COALESCE, so an empty column and a nought take the same repair;
+#   * a low rate of 165 beside it, which is a price somebody set on purpose and
+#     must come out the other side untouched;
+#   * a second row, holding noughts, which makes the singleton and both rate
+#     CHECKs impossible at the same time. It has to go before the columns are
+#     locked NOT NULL, or the deploy fails on a row it was about to delete.
+# --------------------------------------------------------------------------
+PAYROLL_BY_HAND = """
+CREATE TABLE payroll_settings (
+    id INTEGER PRIMARY KEY,
+    rate_high INTEGER,
+    rate_low INTEGER,
+    updated_at TIMESTAMPTZ
+);
+
+INSERT INTO payroll_settings (id, rate_high, rate_low) VALUES
+    (1, NULL, 165),
+    (2, 0, 0);
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -584,7 +622,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/10] schema at {BEFORE}")
+        print(f"[1/11] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -593,11 +631,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/10] seeding a thoroughly broken database")
+        print("[2/11] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/10] alembic upgrade {MIDPOINT}")
+        print(f"[3/11] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -606,12 +644,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/10] drifting the schema the way production has drifted before")
+        print("[4/11] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/10] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/11] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -629,7 +667,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/10] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/11] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -648,7 +686,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/10] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/11] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -661,7 +699,21 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(AUDIO_BY_HAND)
 
-        print("[8/10] alembic upgrade head")
+        print(
+            f"[8/11] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            "made by hand before the deploy"
+        )
+        subprocess.run(
+            ["alembic", "upgrade", BEFORE_PAYROLL],
+            cwd=backend,
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(PAYROLL_BY_HAND)
+
+        print("[9/11] alembic upgrade head")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -676,12 +728,12 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[9/10] checking what it did")
+        print("[10/11] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
         print(
-            f"[10/10] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
+            f"[11/11] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
@@ -2215,6 +2267,48 @@ def verify(conn: psycopg.Connection) -> None:
         "row, so no arrangement of the row can put it out of date",
     )
 
+    print("\n what an hour costs stops being a browser setting")
+    check(
+        one("SELECT count(*) FROM payroll_settings") == 1,
+        "one pair of rates for the whole plant, and the row somebody made by hand is "
+        "the one that survived — the migration adopted the table it found instead of "
+        "insisting on making its own",
+    )
+    check(
+        one("SELECT rate_high FROM payroll_settings WHERE id = 1") == 180,
+        "an empty high rate comes out at the shipped 180: it is not a price anybody "
+        "chose, and a NULL here would fail the NOT NULL a line later",
+    )
+    check(
+        one("SELECT rate_low FROM payroll_settings WHERE id = 1") == 165,
+        "while 165 beside it was left exactly alone — a price the office had already "
+        "settled on, and repairing the row it sits in is no reason to retype it",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns WHERE "
+            "table_name = 'payroll_settings' AND column_name IN ('rate_high', 'rate_low') "
+            "AND is_nullable = 'NO'"
+        )
+        == 2,
+        "both columns end NOT NULL however the table got here, so the workbook can "
+        "never be priced from an empty cell",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO payroll_settings (id, rate_high, rate_low) VALUES (2, 200, 200)",
+        ),
+        "a second row is refused now — two pairs of prices and nothing saying which "
+        "one payroll reads is the defect this table exists to remove",
+    )
+    check(
+        refused(conn, "UPDATE payroll_settings SET rate_high = 0 WHERE id = 1")
+        and refused(conn, "UPDATE payroll_settings SET rate_low = -1 WHERE id = 1"),
+        "and an hour cannot cost nothing: a nought here is a full fortnight of work "
+        "priced at zero, in a workbook nobody would think to re-check",
+    )
+
     print("\n the tablets' password moves in from the environment")
     check(
         one("SELECT count(*) FROM kiosk_settings") == 1,
@@ -2458,6 +2552,9 @@ def verify(conn: psycopg.Connection) -> None:
         "ck_announcement_slots_gain",
         "ck_announcement_slots_audio_source",
         "ck_kiosk_settings_singleton",
+        "ck_payroll_settings_singleton",
+        "ck_payroll_settings_rate_high",
+        "ck_payroll_settings_rate_low",
         "ck_workers_permission_overlap",
         # ck_workers_stealth_reason is deliberately absent: a4e7c2b9f513 drops
         # it. Its going is checked by name above, in «stealth that predates the

@@ -610,9 +610,11 @@ controls writing one setting.
 - «Ставки» → «Оплати», directly under the `StatCard` of nearly the same name.
   The two disagree on purpose and each says which it means: the card is
   «Ставки останнього розрахунку», read out of `SalaryReportRun`, and the editor
-  applies to the next run. `ControlPanel` passes `rateHigh`/`rateLow` and their
-  setters to `PaymentsTab` now, and the header's «Зарплата» button is drawn on
-  `main || payments`.
+  applies to the next run. Batch «Д6» finished the move: `SalaryRatesPanel`
+  takes no props at all and reads `GET /director/payroll-rates`, so the pair is
+  the plant's rather than the browser's, and the header's «Зарплата» button —
+  which was drawn on `main || payments` and nowhere else — is now «Розрахунок
+  ЗП» inside «Оплати», beside the rates it prices with.
 - «Оголошення» → «Звук», where the schedule and the volume already are. See
   the card order in that tab below.
 

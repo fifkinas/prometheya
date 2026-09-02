@@ -106,12 +106,27 @@ export const SalaryRunSchema = z.object({
 export type SalaryRun = z.infer<typeof SalaryRunSchema>;
 
 /**
+ * What an hour costs at this plant, high post and ordinary post.
+ *
+ * One row on the server since batch «Д6». Before that the pair lived in
+ * `localStorage` under `director_rate_high`/`director_rate_low`, which meant
+ * the office computer and the laptop could price the same month differently
+ * and neither of them was wrong about anything except being alone.
+ */
+export const PayrollRatesSchema = z.object({
+    rate_high: z.number(),
+    rate_low: z.number(),
+    updated_at: z.string().nullable(),
+});
+export type PayrollRates = z.infer<typeof PayrollRatesSchema>;
+
+/**
  * The rates a payment is offered at, and where they came from.
  *
  * A suggestion, not a setting: they are read off the last payroll run so the
  * cash and the sheet are the same money, and the person paying confirms them
- * before anything is written. `source` is null when the plant has never run
- * payroll, and the pair is then the route's own fallback.
+ * before anything is written. When the plant has never run payroll, the pair
+ * is the shared setting above and `source` says so.
  */
 export const PayRatesSchema = z.object({
     rate_high: z.number(),
@@ -584,15 +599,29 @@ export const directorApi = {
         return validateList(SalaryRunSchema, res.data ?? [], 'director/salary/runs');
     },
 
-    exportSalary: (startDate: string, endDate: string, rateHigh: number, rateLow: number) =>
+    /**
+     * The workbook. No rates travel with the request since batch «Д6»: they
+     * used to come out of this browser's localStorage, so the same period
+     * priced differently depending on which computer pressed the button.
+     */
+    exportSalary: (startDate: string, endDate: string) =>
         api.download('/api/v1/director/export/salary', `Зарплата_${startDate}_${endDate}.xlsx`, {
-            params: {
-                start_date: startDate,
-                end_date: endDate,
-                rate_high: rateHigh,
-                rate_low: rateLow,
-            },
+            params: { start_date: startDate, end_date: endDate },
         }),
+
+    /** What an hour costs, shared by the whole office. */
+    getPayrollRates: async (): Promise<PayrollRates> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/payroll-rates',
+        );
+        return validate(PayrollRatesSchema, res.data, 'director/payroll-rates');
+    },
+
+    savePayrollRates: (rateHigh: number, rateLow: number) =>
+        api.put<{ status: string; rate_high: number; rate_low: number; changed: boolean }>(
+            '/api/v1/director/payroll-rates',
+            { rate_high: rateHigh, rate_low: rateLow },
+        ),
 
     // --- ON-DEMAND DAY MERGES (no Drive, no status change) ---
     // `final` merges submitted statements only; `preview` folds in drafts and

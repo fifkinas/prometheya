@@ -1743,6 +1743,49 @@ class KioskSettings(Base):
     __table_args__ = (CheckConstraint("id = 1", name="ck_kiosk_settings_singleton"),)
 
 
+class PayrollSettings(Base):
+    """The two hourly rates the whole plant is priced at, in one row.
+
+    They used to live in `localStorage` — `director_rate_high` and
+    `director_rate_low`, one copy per browser. Two computers in the office
+    therefore held two different pairs of numbers, clearing the browser reset
+    them to 180/150 with no warning, and no database anywhere knew what the
+    plant currently pays. The owner asked on 29.08.2026 for the rates to be
+    somewhere the whole office shares.
+
+    Which post is on which rate is not here: that is `specializations.
+    is_high_rate`, a per-post flag the panel already edits. This row answers
+    only «скільки коштує година» for each of the two.
+
+    What was actually paid is not here either. `salary_report_runs` records
+    the pair each workbook was priced with, and `payouts` freezes the pair on
+    every receipt — because the rate can change tomorrow and a receipt handed
+    over yesterday must keep saying what was handed over.
+    """
+
+    __tablename__ = "payroll_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # Integer hryvnia. Every rate the plant has ever used is a round number,
+    # and the two Decimal columns that hold what was actually paid
+    # (`salary_report_runs`, `payouts`) are where fractions would matter.
+    rate_high: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("180"))
+    rate_low: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("150"))
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_payroll_settings_singleton"),
+        # No upper bound: the plant sets its own prices and inflation is not a
+        # thing a CHECK should have an opinion about. Zero and negative are
+        # refused because they are not prices, they are mistakes — and a zero
+        # rate silently pays a month of work nothing.
+        CheckConstraint("rate_high > 0", name="ck_payroll_settings_rate_high"),
+        CheckConstraint("rate_low > 0", name="ck_payroll_settings_rate_low"),
+    )
+
+
 class TraineePromotion(Base):
     """A trial period that has ended, and what was decided about it.
 
