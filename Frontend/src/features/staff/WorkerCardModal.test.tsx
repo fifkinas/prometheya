@@ -37,6 +37,22 @@ const worker = {
 
 const onClose = vi.fn();
 
+/**
+ * A date the calendar cannot overtake.
+ *
+ * «Дата виходу» is drawn only for somebody who has not started yet, so a
+ * literal future date in a test stops being one and takes the field away with
+ * it — this pair was written as 01.09 and 15.09, and two tests broke on
+ * 02.09.2026 for the date rather than for the code.
+ */
+const inDays = (n: number) => {
+    const day = new Date();
+    day.setDate(day.getDate() + n);
+    return day.toISOString().slice(0, 10);
+};
+const STARTS_SOON = inDays(30);
+const STARTS_LATER = inDays(44);
+
 function renderCard(
     subject: StaffMember = worker,
     highlightFields?: string[],
@@ -152,25 +168,25 @@ describe('WorkerCardModal', () => {
     });
 
     it('moves a start date that has not arrived yet', async () => {
-        renderCard({ ...worker, starts_on: '2026-09-01' });
+        renderCard({ ...worker, starts_on: STARTS_SOON });
         await contactsLoaded();
 
         await userEvent.clear(screen.getByLabelText('Дата виходу'));
-        await userEvent.type(screen.getByLabelText('Дата виходу'), '2026-09-15');
+        await userEvent.type(screen.getByLabelText('Дата виходу'), STARTS_LATER);
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
         expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).toMatchObject({
-            starts_on: '2026-09-15',
+            starts_on: STARTS_LATER,
         });
     });
 
     it('offers the stored start date back for cancelling', async () => {
         vi.mocked(adminApi.updateWorkerProfile).mockClear();
-        renderCard({ ...worker, starts_on: '2026-09-01' });
+        renderCard({ ...worker, starts_on: STARTS_SOON });
         await contactsLoaded();
 
-        expect(screen.getByLabelText('Дата виходу')).toHaveValue('2026-09-01');
+        expect(screen.getByLabelText('Дата виходу')).toHaveValue(STARTS_SOON);
         await userEvent.clear(screen.getByLabelText('Дата виходу'));
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 

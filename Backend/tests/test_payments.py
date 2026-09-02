@@ -98,6 +98,29 @@ def days_ago(n: int):
     return today_kyiv() - timedelta(days=n)
 
 
+def in_this_month(n: int):
+    """Day `n` of the month the panel is showing — a day already past.
+
+    `days_ago` is the wrong unit for whatever the panel bounds BY MONTH: the
+    settled days and the absences. «Два дні тому» is in the PREVIOUS month on
+    the 1st and the 2nd, and the panel is right not to carry it, so three of
+    these tests failed on 02.09.2026 for the calendar rather than for the code.
+    The debt is unbounded on purpose (forgotten money is old money), which is
+    why most of the file can keep counting backwards from today.
+
+    Pair it with `month_holds(n)` — early in a month there may be no `n`-th
+    past day at all, and the same «місяць ще молодий» skip already guards the
+    grid test below.
+    """
+    return today_kyiv().replace(day=n)
+
+
+def month_holds(n: int) -> None:
+    """Skip when day `n` of the current month has not happened yet."""
+    if today_kyiv().day < n:
+        pytest.skip(f"the month is {today_kyiv().day} days old; day {n} is still ahead")
+
+
 class TestWhatADayIsWorth:
     async def test_the_post_held_that_day_prices_it_not_the_one_held_now(
         self, db, make_worker, make_post, worked
@@ -303,11 +326,14 @@ class TestPayingThem:
         rewrite September's receipt — the difference is the whole point, and it
         is what somebody argues about.
         """
+        # A day inside the month the card is then asked for: `data["days"]` is
+        # the one collection bounded by it.
+        month_holds(2)
         await make_post("pay_p7", is_high_rate=False)
         foreman = await make_worker("sub_admin")
         boss = await make_worker("super_admin")
         person = await make_worker("worker", specialization="pay_p7")
-        day = days_ago(2)
+        day = in_this_month(2)
         await worked(foreman, person, day)
         await payments.pay_days(db, person.id, [day], Decimal(200), Decimal(160), boss)
 
@@ -409,18 +435,21 @@ class TestFlexiblePayments:
         """An empty cell could mean «no shift handed in»; a dot with a reason
         means the merge settled the day as «not here». The panel needs the
         code, not a label — the dictionary lives on the frontend."""
+        # Both days inside the month asked for — the absences are bounded by
+        # it, as the test below this one pins.
+        month_holds(3)
         await make_post("pay_f1", is_high_rate=False)
         foreman = await make_worker("sub_admin")
         person = await make_worker("worker", specialization="pay_f1")
-        await worked(foreman, person, days_ago(2), minutes=0, absence_reason="sick")
-        await worked(foreman, person, days_ago(3), minutes=0)
+        await worked(foreman, person, in_this_month(2), minutes=0, absence_reason="sick")
+        await worked(foreman, person, in_this_month(3), minutes=0)
 
         data = await payments.worker_payments(db, person.id, today_kyiv())
 
         by_date = {a["date"]: a["reason"] for a in data["absences"]}
-        assert by_date.get(days_ago(2).isoformat()) == "sick"
+        assert by_date.get(in_this_month(2).isoformat()) == "sick"
         # No reason recorded is the tablet's own default, and the same one.
-        assert by_date.get(days_ago(3).isoformat()) == "truancy"
+        assert by_date.get(in_this_month(3).isoformat()) == "truancy"
         # An absence is never money: not in the debt, not among the cells.
         assert data["unpaid"] == []
         assert data["days"] == []
@@ -445,11 +474,12 @@ class TestFlexiblePayments:
     ):
         """After a correction the cell must show BOTH figures: the hours the
         timesheet says now, and the pair frozen when the cash changed hands."""
+        month_holds(2)
         await make_post("pay_f3", is_high_rate=False)
         foreman = await make_worker("sub_admin")
         boss = await make_worker("super_admin")
         person = await make_worker("worker", specialization="pay_f3")
-        day = days_ago(2)
+        day = in_this_month(2)
         await worked(foreman, person, day)
         await payments.pay_days(db, person.id, [day], Decimal(200), Decimal(160), boss)
 
