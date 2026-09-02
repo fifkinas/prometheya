@@ -1,6 +1,8 @@
 // Role dictionaries (ROLE_PRIORITY, SPECIALIZATIONS, normalizeRoleKey,
-// getRoleLabel) live in @/lib/roles — this file keeps only the director
-// screens' presentation helpers.
+// getRoleLabel) live in @/lib/roles, and the employment axis — labels, the
+// card wash, the Badge tones, the Select options — in @/lib/employment, since
+// «Штат» and «Архів» read it too. This file keeps only the director screens'
+// presentation helpers.
 
 import type { LiveAttendanceMark, LiveAttendanceRow } from '@/api/director.api';
 import type { BadgeTone } from '@/components/ui';
@@ -66,30 +68,6 @@ export const ABSENCE_REASONS: AbsenceReason[] = [
         tone: 'danger',
     },
 ];
-
-/**
- * The employment wash behind a person's card — «офіційно» green,
- * «неофіційно» red, «стажер» amber.
- *
- * Deliberately weaker than anything else on the card — /8 against the card's
- * surface reads as a shade of the card, not as a status. It is background
- * information about the person, and it must never compete with the badge that
- * says whether they are here today. Shared by the HR calendar and the «Огляд»
- * roster so the same person is washed the same colour on both screens
- * (owner, 28.08.2026: «в огляді таке саме, як в ейчар-панелі»).
- *
- * Render it as its own absolutely-positioned `-z-10` layer inside a
- * `relative isolate overflow-hidden` card, never as a second `bg-*` class on
- * the card itself: the card already sets a background utility, and two
- * utilities for one property leave the winner to stylesheet order.
- */
-export const EMPLOYMENT_TINT: Record<'official' | 'unofficial' | 'trainee', string> = {
-    official: 'bg-success/8',
-    unofficial: 'bg-danger/8',
-    // Amber for the same reason it is amber everywhere else in this product:
-    // a state that is neither settled nor wrong, and is expected to end.
-    trainee: 'bg-warning/8',
-};
 
 /** An absent mark with no reason set counts as «Прогул» — the backend's own default. */
 export const DEFAULT_ABSENCE_REASON = 'truancy';

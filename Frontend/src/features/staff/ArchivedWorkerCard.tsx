@@ -4,6 +4,7 @@ import { adminApi } from '@/api/admin.api';
 import { directorKeys } from '@/api/queryKeys';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { Avatar, Badge, EmptyState, Modal, Skeleton } from '@/components/ui';
+import { employmentLabel } from '@/lib/employment';
 import { getRoleLabel, systemRoleLabel } from '@/lib/roles';
 
 interface ArchivedWorkerCardProps {
@@ -32,12 +33,6 @@ function formatStamp(iso: string): string {
         minute: '2-digit',
     });
 }
-
-const EMPLOYMENT_LABELS: Record<string, string> = {
-    official: 'Офіційно',
-    unofficial: 'Неофіційно',
-    trainee: 'Стажер',
-};
 
 /** One labelled fact. An empty value says so rather than leaving a gap. */
 function Field({ label, value }: { label: string; value: string }) {
@@ -108,10 +103,7 @@ export default function ArchivedWorkerCard({ workerId, name, onClose }: Archived
                         <Field
                             label="Працевлаштування"
                             value={
-                                data.employment_kind
-                                    ? (EMPLOYMENT_LABELS[data.employment_kind] ??
-                                      data.employment_kind)
-                                    : ''
+                                data.employment_kind ? employmentLabel(data.employment_kind) : ''
                             }
                         />
                         <Field label="Перший робочий день" value={formatDay(data.employed_since)} />

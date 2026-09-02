@@ -5,7 +5,6 @@ import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import ConflictBand from '@/features/control-panel/sections/widgets/ConflictBand';
 import {
     ABSENCE_REASONS,
-    EMPLOYMENT_TINT,
     ROSTER_STATE_FILTERS,
     formatTime,
     matchesStatusFilter,
@@ -13,6 +12,7 @@ import {
     shortenName,
     type RosterStatusFilter,
 } from '@/features/control-panel/sections/director.utils';
+import { EMPLOYMENT_TINT, type EmploymentKind } from '@/lib/employment';
 import { compareWorkers, getRoleLabel, normalizeRoleKey } from '@/lib/roles';
 import { hasStarted } from '@/lib/date';
 import type { LiveAttendanceRow } from '@/api/director.api';
@@ -311,9 +311,7 @@ export default function RosterPanel({
 }: RosterPanelProps) {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
-    const [employmentFilter, setEmploymentFilter] = useState<
-        '' | 'official' | 'unofficial' | 'trainee'
-    >('');
+    const [employmentFilter, setEmploymentFilter] = useState<'' | EmploymentKind>('');
 
     // First-mount gate for the entrance stagger. The flip must be async (the
     // compiler lint rejects a bare setState in an effect body) and must land
@@ -532,9 +530,7 @@ export default function RosterPanel({
                             aria-label="Оформлення"
                             value={employmentFilter}
                             onChange={(e) =>
-                                setEmploymentFilter(
-                                    e.target.value as '' | 'official' | 'unofficial' | 'trainee',
-                                )
+                                setEmploymentFilter(e.target.value as '' | EmploymentKind)
                             }
                             className="min-w-0 max-w-full px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors appearance-none cursor-pointer shadow-sm"
                         >

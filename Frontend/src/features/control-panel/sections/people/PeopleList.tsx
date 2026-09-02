@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 
 import type { StaffMember } from '@/api/admin.api';
-import { Avatar, Input } from '@/components/ui';
+import { Avatar, Badge, Input } from '@/components/ui';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
+import { EMPLOYMENT_LABELS, EMPLOYMENT_TONE } from '@/lib/employment';
 import { compareWorkers, getRoleLabel } from '@/lib/roles';
 
 interface PeopleListProps {
@@ -95,8 +96,31 @@ export default function PeopleList({
                                     {getRoleLabel(w.specialization) || 'Без посади'}
                                 </span>
                             </span>
-                            <span className="shrink-0 font-mono text-xs text-ink-muted">
-                                {w.unique_code}
+                            {/* The number and how the office files the person,
+                                one under the other on the right. Both are
+                                paperwork about the same person, and neither
+                                may push the surname — the thing being searched
+                                for — out of a 320px column.
+
+                                A badge here and only a wash on the attendance
+                                screens: those answer «хто сьогодні є», and
+                                sixty pills would bury the badge that answers
+                                it. This list answers «хто ця людина», where
+                                the filing is one of the three facts a row has.
+                                Nothing at all when the key is absent — the
+                                column rides on export_salary, and «не вказано»
+                                is HR's business, listed by name in
+                                «До заповнення» rather than repeated sixty
+                                times here. */}
+                            <span className="flex shrink-0 flex-col items-end gap-1">
+                                <span className="font-mono text-xs text-ink-muted">
+                                    {w.unique_code}
+                                </span>
+                                {w.employment_kind && (
+                                    <Badge tone={EMPLOYMENT_TONE[w.employment_kind]} size="sm">
+                                        {EMPLOYMENT_LABELS[w.employment_kind]}
+                                    </Badge>
+                                )}
                             </span>
                         </button>
                     );

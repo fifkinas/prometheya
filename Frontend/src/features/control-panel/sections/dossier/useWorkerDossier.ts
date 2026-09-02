@@ -193,6 +193,19 @@ export function useWorkerDossier({
     const contactProblem = firstError(phoneError(phone), emailError(email));
     const identityProblem = uniqueCodeError(editData.unique_code ?? '');
 
+    /**
+     * Whether the server shipped «Оформлення» for this person at all.
+     *
+     * The column rides on EXPORT_SALARY — a foreman's copy of the roster
+     * carries no such key — so `undefined` means «not yours to see» and `null`
+     * means «nobody has said yet». Only the second is a field worth drawing,
+     * which is why this is an absence test and not a truthiness one. The same
+     * decision WorkerCardModal makes from `employed_since`: the two office
+     * columns leave the server together or not at all.
+     */
+    const employmentKnown = worker.employment_kind !== undefined;
+    const nextEmployment = editData.employment_kind ?? null;
+
     // Whether the post this person holds is a management code rather than a
     // trade — the case the owner asked about, «що означає тут директор».
     const currentIsManagement = MANAGEMENT_SPECIALIZATIONS.includes(editData.specialization);
@@ -402,6 +415,16 @@ export function useWorkerDossier({
                     stealth_reason: editData.stealth_reason ?? '',
                     stealth_until: editData.stealth_until ?? null,
                 }),
+                // «Оформлення», on the same contract as the contacts below: an
+                // absent key is «не чіпати», and only a real change is sent.
+                // Guarded by `employmentKnown` as well as by the comparison,
+                // because the two say different things — a viewer the column
+                // never reached has nothing to compare, and a save of theirs
+                // must not carry an opinion about what HR filed.
+                ...(employmentKnown &&
+                    nextEmployment !== (worker.employment_kind ?? null) && {
+                        employment_kind: nextEmployment,
+                    }),
                 // The one pair here that must NOT be sent the way the rates
                 // are. An absent key means «не чіпати» and null means «стерти»
                 // — the server tells them apart by pydantic's model_fields_set
@@ -415,6 +438,12 @@ export function useWorkerDossier({
             }),
         onSuccess: (res) => {
             void queryClient.invalidateQueries({ queryKey: staffKeys.workerContacts(worker.id) });
+            // The two HR worklists are computed from exactly what this save
+            // writes — a filled-in phone leaves «До заповнення», a re-filed
+            // trainee leaves «Стажування закінчено» — and they are read on a
+            // different screen, so nothing else would tell them.
+            void queryClient.invalidateQueries({ queryKey: staffKeys.incompleteWorkers() });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.finishedTrainees() });
             // Since D1 a post change resets the personal overlay on the
             // server; the question was already asked BEFORE the save (see
             // handleSaveWorker). Here we only report what happened and drop
@@ -635,6 +664,8 @@ export function useWorkerDossier({
         setModalError,
         specOptions,
         currentIsManagement,
+        /** Whether to draw «Оформлення» at all — see the flag's own docstring. */
+        employmentKnown,
         /** «Фото», ready to spread into DossierPhoto. */
         photo: {
             name: worker.full_name,

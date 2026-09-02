@@ -22,7 +22,6 @@ import {
     ABSENCE_REASONS,
     ROSTER_STATE_FILTERS,
     formatMarkClock,
-    EMPLOYMENT_TINT,
     formatTime,
     matchesStatusFilter,
     resolveAttendanceStatus,
@@ -39,6 +38,7 @@ import {
     getRoleLabel,
     normalizeRoleKey,
 } from '@/lib/roles';
+import { EMPLOYMENT_TINT, type EmploymentKind } from '@/lib/employment';
 import { formatFullDate, formatStartDate, hasStarted, todayLocalISO } from '@/lib/date';
 import type { DashboardData } from './useDirectorData';
 import type { LiveAttendanceRow } from '@/api/director.api';
@@ -104,7 +104,7 @@ interface Person {
      * column only to holders of export_salary. Both are drawn as no tint,
      * which is right for each: a foreman sees the calendar he always saw.
      */
-    employmentKind: 'official' | 'unofficial' | 'trainee' | null;
+    employmentKind: EmploymentKind | null;
     /**
      * The first working day, ISO, or null. Null on two different grounds, the
      * same two as `employmentKind`: nobody has filled it in (the backfill
@@ -146,9 +146,7 @@ export default function HRTab({
     // somebody is employed and whether they came in today are different
     // questions, and folding the second into the first row of pills would make
     // «Офіційно» look like an attendance state.
-    const [employmentFilter, setEmploymentFilter] = useState<
-        '' | 'official' | 'unofficial' | 'trainee'
-    >('');
+    const [employmentFilter, setEmploymentFilter] = useState<'' | EmploymentKind>('');
 
     // The owner, 20.08.2026: «поменять ему спецификацию прям на заводе».
     // Trainees become solderers on the day it happens, and the person who has
@@ -509,10 +507,7 @@ export default function HRTab({
                                 aria-label="Оформлення"
                                 value={employmentFilter}
                                 onChange={(e) =>
-                                    setEmploymentFilter(
-                                        e.target.value as
-                                            '' | 'official' | 'unofficial' | 'trainee',
-                                    )
+                                    setEmploymentFilter(e.target.value as '' | EmploymentKind)
                                 }
                                 className="min-h-11 min-w-0 flex-1 cursor-pointer appearance-none rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent sm:flex-none md:min-h-0"
                             >

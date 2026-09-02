@@ -13,6 +13,7 @@ import DossierVisibility from '@/features/control-panel/sections/dossier/Dossier
 import { useWorkerDossier } from '@/features/control-panel/sections/dossier/useWorkerDossier';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import { usePersistentState } from '@/hooks/usePersistentState';
+import { EMPLOYMENT_OPTIONS, type EmploymentKind } from '@/lib/employment';
 import { digitsOnly } from '@/lib/validators';
 
 interface WorkerDossierModalProps {
@@ -251,6 +252,27 @@ export default function WorkerDossierModal({
                             onChange={(e) => d.patchEdit({ specialization: e.target.value })}
                         />
                     </div>
+
+                    {/* Full width rather than a third cell in the grid above:
+                        the two fields there are what a person IS on the floor,
+                        this is what the office does about it, and «Неофіційно»
+                        in a 150px column wraps its own label. */}
+                    {d.employmentKnown && (
+                        <Select
+                            label="Оформлення"
+                            selectSize="sm"
+                            className="font-semibold"
+                            placeholder="Не вказано"
+                            options={EMPLOYMENT_OPTIONS}
+                            value={d.editData.employment_kind ?? ''}
+                            onChange={(e) =>
+                                d.patchEdit({
+                                    employment_kind: (e.target.value ||
+                                        null) as EmploymentKind | null,
+                                })
+                            }
+                        />
+                    )}
 
                     {canEditContacts && <DossierContacts {...d.contacts} />}
 

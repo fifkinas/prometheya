@@ -72,10 +72,11 @@ interface Overrides {
     canArchive?: boolean;
     canDelete?: boolean;
     focusWorkerId?: number;
+    workers?: StaffMember[];
 }
 
 const baseProps = (over: Overrides = {}) => ({
-    workers: WORKERS,
+    workers: over.workers ?? WORKERS,
     liveAttendance: [],
     canManageSystem: over.canManageSystem ?? false,
     canAssignRoles: over.canAssignRoles ?? over.canManageSystem ?? false,
@@ -115,7 +116,10 @@ function renderTab(over: Overrides = {}) {
 const listedNames = () =>
     screen
         .getAllByRole('button')
-        .filter((b) => /\d{3}$/.test(b.textContent ?? ''))
+        // A row is a button carrying a payroll number, which is the only
+        // monospaced thing in this section. Matching on trailing digits
+        // instead broke the moment a row grew a badge after the number.
+        .filter((b) => b.querySelector('.font-mono'))
         .map((b) => b.querySelector('.truncate.font-semibold')?.textContent ?? '');
 
 /** The person's own tabs, told apart from the section strip above them. */
@@ -347,5 +351,115 @@ describe('the three sections of «Люди»', () => {
         rerender(<PeopleTab {...baseProps()} focusWorkerId={3} />);
 
         expect(screen.getByRole('heading', { name: 'Петренко Петро' })).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Оформлення» in the control panel. Asked for by the owner on 29.08.2026:
+ * «почему в панели управления нет офіційно/неофіційно».
+ *
+ * The column rides on EXPORT_SALARY, so half of what these tests pin is what
+ * happens when it never arrived: no badge, no field, and above all no save
+ * carrying an opinion about a value this viewer was never shown.
+ */
+describe('how the office files a person, in «Люди»', () => {
+    const FILED = [
+        person({ id: 1, full_name: 'Яременко Юрій', unique_code: '003', employment_kind: null }),
+        person({
+            id: 2,
+            full_name: 'Іваненко Іван',
+            unique_code: '014',
+            employment_kind: 'official',
+        }),
+        person({
+            id: 3,
+            full_name: 'Петренко Петро',
+            unique_code: '027',
+            employment_kind: 'trainee',
+        }),
+    ];
+
+    it('names the filing on each row that has one', () => {
+        renderTab({ workers: FILED });
+
+        expect(screen.getByText('Офіційно')).toBeInTheDocument();
+        expect(screen.getByText('Стажер')).toBeInTheDocument();
+        // Nobody is «Неофіційно» here, and an unanswered card says nothing
+        // rather than guessing — «не вказано» is HR's worklist, not a badge.
+        expect(screen.queryByText('Неофіційно')).not.toBeInTheDocument();
+    });
+
+    it('says nothing about anybody when the column never reached this viewer', () => {
+        // A foreman's copy of the roster has no such key at all. `undefined`
+        // must not read as «не оформлений».
+        renderTab();
+
+        expect(screen.queryByText('Офіційно')).not.toBeInTheDocument();
+        expect(screen.queryByText('Стажер')).not.toBeInTheDocument();
+    });
+
+    it('repeats the filing in the header of the open card, where every tab sees it', async () => {
+        // «Явка», «Оплати» and «Журнал» are read with «Дані» closed, and
+        // «скільки ми йому винні» is a different question for somebody the
+        // plant does not employ on paper.
+        const user = userEvent.setup();
+        renderTab({ workers: FILED });
+
+        await user.click(screen.getByRole('button', { name: /Петренко Петро/ }));
+
+        const header = screen.getByRole('heading', { name: 'Петренко Петро' }).closest('header');
+        expect(header).not.toBeNull();
+        expect(within(header!).getByText('Стажер')).toBeInTheDocument();
+    });
+
+    it('opens the card with the filing shown and saves a change to it', async () => {
+        const user = userEvent.setup();
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({
+            status: 'success',
+            data: { rights_reset: null },
+        });
+        renderTab({ workers: FILED });
+
+        await user.click(screen.getByRole('button', { name: /Петренко Петро/ }));
+        const field = screen.getByLabelText('Оформлення');
+        expect(field).toHaveValue('trainee');
+
+        await user.selectOptions(field, 'official');
+        await user.click(screen.getByRole('button', { name: /Зберегти/ }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).toMatchObject({
+            employment_kind: 'official',
+        });
+    });
+
+    it('leaves the filing out of a save that did not touch it', async () => {
+        // An absent key means «не чіпати» on this endpoint. A second director
+        // saving a phone number must not re-send the employment HR had just
+        // corrected — nor null it out.
+        const user = userEvent.setup();
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({
+            status: 'success',
+            data: { rights_reset: null },
+        });
+        renderTab({ workers: FILED });
+
+        await user.click(screen.getByRole('button', { name: /Петренко Петро/ }));
+        await user.click(screen.getByRole('button', { name: /Зберегти/ }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).not.toHaveProperty(
+            'employment_kind',
+        );
+    });
+
+    it('offers no «Оформлення» field on a card the column never reached', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.click(screen.getByRole('button', { name: /Петренко Петро/ }));
+
+        expect(screen.queryByLabelText('Оформлення')).not.toBeInTheDocument();
+        expect(screen.getByLabelText('Посада')).toBeInTheDocument();
     });
 });

@@ -2,7 +2,7 @@ import { Archive, Save, Trash2 } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow } from '@/api/director.api';
-import { Button, Card, Input, Select, TabPanel, Tabs, type TabItem } from '@/components/ui';
+import { Badge, Button, Card, Input, Select, TabPanel, Tabs, type TabItem } from '@/components/ui';
 import DossierAttendance from '@/features/control-panel/sections/dossier/DossierAttendance';
 import DossierContacts from '@/features/control-panel/sections/dossier/DossierContacts';
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
@@ -15,6 +15,12 @@ import PersonOutput from '@/features/control-panel/sections/people/PersonOutput'
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { todayLocalISO } from '@/lib/date';
+import {
+    EMPLOYMENT_LABELS,
+    EMPLOYMENT_OPTIONS,
+    EMPLOYMENT_TONE,
+    type EmploymentKind,
+} from '@/lib/employment';
 import { getRoleLabel } from '@/lib/roles';
 
 interface PersonCardProps {
@@ -142,12 +148,26 @@ export default function PersonCard({
                 <span className="shrink-0 font-mono text-sm text-ink-muted">
                     № {d.worker.unique_code}
                 </span>
-                <p className="w-full text-sm text-ink-muted">
-                    {/* The badge names a bundle worn ON TOP of the post —
-                        «Директор», «Бригадир». Wearing the post's own bundle
-                        is the ordinary case and adds nothing to the title. */}
-                    {getRoleLabel(d.worker.specialization) || 'Без посади'}
-                    {d.roleBadge && ` · ${d.roleBadge}`}
+                <p className="flex w-full flex-wrap items-center gap-2 text-sm text-ink-muted">
+                    <span className="min-w-0 truncate">
+                        {/* The badge names a bundle worn ON TOP of the post —
+                            «Директор», «Бригадир». Wearing the post's own
+                            bundle is the ordinary case and adds nothing. */}
+                        {getRoleLabel(d.worker.specialization) || 'Без посади'}
+                        {d.roleBadge && ` · ${d.roleBadge}`}
+                    </span>
+                    {/* What the office filed, as SAVED — the Select on «Дані»
+                        holds the pending answer, exactly as the post above
+                        does. In the header because the other three tabs are
+                        read with «Дані» closed, and the question «Оплати»
+                        answers — «скільки ми йому винні» — is a different
+                        question for somebody the plant does not employ on
+                        paper. */}
+                    {d.worker.employment_kind && (
+                        <Badge tone={EMPLOYMENT_TONE[d.worker.employment_kind]} size="sm">
+                            {EMPLOYMENT_LABELS[d.worker.employment_kind]}
+                        </Badge>
+                    )}
                 </p>
             </header>
 
@@ -193,6 +213,27 @@ export default function PersonCard({
                             onChange={(e) => d.patchEdit({ specialization: e.target.value })}
                         />
                     </div>
+
+                    {/* Its own row under the pair, not a third cell in it: the
+                        two above are what a person is on the floor, this is
+                        what the office does about it. Drawn only when the
+                        server sent the column — see `employmentKnown`. */}
+                    {d.employmentKnown && (
+                        <Select
+                            label="Оформлення"
+                            selectSize="sm"
+                            className="font-semibold"
+                            placeholder="Не вказано"
+                            options={EMPLOYMENT_OPTIONS}
+                            value={d.editData.employment_kind ?? ''}
+                            onChange={(e) =>
+                                d.patchEdit({
+                                    employment_kind: (e.target.value ||
+                                        null) as EmploymentKind | null,
+                                })
+                            }
+                        />
+                    )}
 
                     {canEditContacts && <DossierContacts {...d.contacts} />}
                     {canManageSystem && (

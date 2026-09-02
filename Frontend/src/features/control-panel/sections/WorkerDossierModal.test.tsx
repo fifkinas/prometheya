@@ -1189,3 +1189,66 @@ describe('WorkerDossierModal photograph', () => {
         expect(face()).toBeNull();
     });
 });
+
+/**
+ * «Оформлення» over the blur — the same field «Люди» draws as a page, from the
+ * same hook, so a save from either frame carries the same payload.
+ */
+describe('WorkerDossierModal employment', () => {
+    /** The subject as EXPORT_SALARY sees them: the office column arrived. */
+    const filed = (kind: 'official' | 'unofficial' | 'trainee' | null): StaffMember => ({
+        ...worker,
+        employment_kind: kind,
+    });
+
+    it('shows what the office filed and sends a change to it', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ worker: filed('trainee') });
+
+        const field = await screen.findByLabelText('Оформлення');
+        expect(field).toHaveValue('trainee');
+
+        await userEvent.selectOptions(field, 'unofficial');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).toMatchObject({
+            employment_kind: 'unofficial',
+        });
+    });
+
+    it('offers all three answers, «Стажер» included', async () => {
+        renderDossier({ worker: filed(null) });
+
+        const field = await screen.findByLabelText('Оформлення');
+        expect([...field.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
+            'Не вказано',
+            'Офіційно',
+            'Неофіційно',
+            'Стажер',
+        ]);
+    });
+
+    it('is not drawn at all when the column never reached the viewer', async () => {
+        // `worker` itself carries no `employment_kind` key — a foreman's copy
+        // of the roster. Absent is «not yours to see», and a field nobody was
+        // sent a value for must not be a field that can send one.
+        renderDossier();
+
+        expect(await screen.findByLabelText('ID-код')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Оформлення')).not.toBeInTheDocument();
+    });
+
+    it('leaves an untouched filing out of the save', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ worker: filed('official') });
+
+        await screen.findByLabelText('Оформлення');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).not.toHaveProperty(
+            'employment_kind',
+        );
+    });
+});

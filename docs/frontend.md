@@ -241,8 +241,17 @@ Pinned by `roles.test.ts`, `useForemanLinger.test.tsx`,
 Three surfaces landed together on 27.08.2026 and they share one decision: how
 the plant employs somebody is office information, gated on `EXPORT_SALARY`, and
 a foreman's copy of the roster simply does not carry the keys. The card decides
-by absence — `worker.employed_since !== undefined` — because `null` is a real
-answer meaning «не вказано», so it cannot double as «you were not sent this».
+by absence — `worker.employed_since !== undefined`, or the dossier's own
+`employmentKnown` on the sibling column — because `null` is a real answer
+meaning «не вказано», so it cannot double as «you were not sent this».
+
+The axis itself — the three labels, the wash, the Badge tones, the Select
+options — lives in `src/lib/employment.ts` and nowhere else. It started as one
+`EMPLOYMENT_TINT` in `director.utils.ts` plus a private label map in
+`ArchivedWorkerCard`, and adding «Стажер» in batch «Д2» meant editing both plus
+four literal option lists. «Штат» and «Архів» read the axis as much as the
+director's screens do, so it belongs beside `lib/roles.ts` rather than inside
+one feature.
 
 - **The employment tint is a wash, not a badge.** «Офіційно» is `bg-success/8`,
   «неофіційно» `bg-danger/8` and «стажер» `bg-warning/8` on the HR calendar
@@ -258,6 +267,24 @@ answer meaning «не вказано», so it cannot double as «you were not se
   `bg-surface-raised` *before* the caller's `className`, so two backgrounds on
   one element race on stylesheet order. `isolate` is what makes `-z-10` mean
   «behind the content» rather than behind the card's own background.
+- **A wash on the attendance screens, a badge in «Люди»** (batch «Д8», the
+  owner: «почему в панели управления нет офіційно/неофіційно»). The two screens
+  answer different questions, so the same fact is drawn at two strengths: the
+  calendar and the «Огляд» roster are about TODAY and get the /8 wash, while
+  «Люди» is about the person — a row there has three facts on it and this is
+  one, and the open card repeats it in the header because «Явка», «Оплати» and
+  «Журнал» are read with «Дані» closed. `EMPLOYMENT_TONE` is the same three
+  colours as the wash: success, danger, warning. No badge where the key is
+  absent and none where it is `null` — «не вказано» is a worklist entry in
+  «До заповнення», not a label to repeat sixty times.
+- **The dossier's «Оформлення» Select is `employmentKnown`, and the save is
+  guarded twice.** `useWorkerDossier` sends `employment_kind` only when the
+  column arrived AND the value differs from what the server sent, so a save by
+  somebody who never saw the field cannot carry an opinion about it — the
+  endpoint reads `model_fields_set`, where an absent key means «не чіпати» and
+  `null` means «стерти». There is no way back to «не вказано» from any screen:
+  the placeholder option is disabled, because mis-picking a dropdown must not
+  erase what the office filed.
 - **The «Оформлення» filter appears only once the column has been filled in for
   somebody** — `RosterPanel` and `HRTab` both check that before rendering the
   control. Nothing is backfilled, so on the day this ships the whole roster is
