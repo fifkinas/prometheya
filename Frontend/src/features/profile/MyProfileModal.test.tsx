@@ -77,6 +77,10 @@ async function openDevicesTab(user: ReturnType<typeof userEvent.setup>) {
 
 beforeEach(() => {
     vi.clearAllMocks();
+    // «Завершені сеанси» remembers whether it was open, per browser — and one
+    // localStorage outlives every test in this file, so a test that opens the
+    // fold would leave the next one already expanded.
+    localStorage.clear();
     vi.mocked(authApi.getProfile).mockResolvedValue(PROFILE);
     vi.mocked(authApi.getDevices).mockResolvedValue([]);
 });
@@ -145,10 +149,52 @@ describe('MyProfileModal', () => {
         await openDevicesTab(user);
 
         expect(await screen.findByText('Цей пристрій')).toBeInTheDocument();
-        expect(screen.getByText('Сеанс завершено')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: /Завершені сеанси/ }));
+
+        expect(await screen.findByText('Сеанс завершено')).toBeInTheDocument();
         expect(screen.getByText(/Ви вийшли з цього пристрою/)).toBeInTheDocument();
         // A dead row has nothing to end.
         expect(screen.getAllByRole('button', { name: /Завершити|Вийти тут/ })).toHaveLength(1);
+    });
+
+    it('keeps the finished sessions folded until somebody asks for them', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getDevices).mockResolvedValue([
+            device({ id: 1, is_current: true, device: 'Chrome на Windows' }),
+            device({ id: 2, device: 'Safari на iPhone', is_live: false }),
+            device({ id: 3, device: 'Edge на Windows', is_live: false }),
+        ]);
+        renderModal();
+        await openDevicesTab(user);
+
+        // The device being read on is never behind the fold — it is the answer
+        // to the question that brings anybody to this screen.
+        expect(await screen.findByText('Цей пристрій')).toBeInTheDocument();
+        expect(screen.getByText('Chrome на Windows')).toBeInTheDocument();
+        expect(screen.queryByText('Safari на iPhone')).not.toBeInTheDocument();
+
+        const fold = screen.getByRole('button', { name: /Завершені сеанси/ });
+        // The count is on the fold itself: how much history there is, without
+        // having to open it to find out.
+        expect(fold).toHaveTextContent('2');
+
+        await user.click(fold);
+
+        expect(await screen.findByText('Safari на iPhone')).toBeInTheDocument();
+        expect(screen.getByText('Edge на Windows')).toBeInTheDocument();
+    });
+
+    it('shows no fold at all when every session is still live', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getDevices).mockResolvedValue([
+            device({ id: 1, is_current: true }),
+            device({ id: 2, device: 'Safari на iPhone' }),
+        ]);
+        renderModal();
+        await openDevicesTab(user);
+
+        await screen.findByText('Цей пристрій');
+        expect(screen.queryByRole('button', { name: /Завершені сеанси/ })).not.toBeInTheDocument();
     });
 
     it('asks before ending another device, then refetches the list', async () => {

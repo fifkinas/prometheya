@@ -600,7 +600,7 @@ the tablet in his hand. So since `a9f4d21e6b70` the cookie also carries a
 | `DELETE /auth/sessions/{id}` | ends one; if it is the one asking, the cookie is cleared in the same response and `ended_self` says so |
 | `DELETE /auth/sessions` | ends the others **and** bumps `token_version`, then re-mints this device at the new version |
 | `POST /auth/logout` | ends the row behind the cookie. Reads the cookie softly, with no `get_current_user`: signing out has to work from a broken session, which is often why somebody is pressing it |
-| 03:10 nightly | `cleanup_old_sessions` deletes rows whose cookie died more than 90 days ago |
+| 03:10 nightly | `cleanup_old_sessions` deletes finished sessions last used more than 30 days ago — a live row is never in range, whatever its dates say |
 
 Three rules the rest of the code depends on.
 

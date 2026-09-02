@@ -6,25 +6,31 @@ never deleted to end a session -- `revoked_at` is stamped instead, and the row
 stays readable.
 
 That only works if something eventually clears the ones nobody will ever read
-again. Ninety days after the cookie behind a row could not have worked anyway
-is long past any question a person is still asking, and an order of magnitude
-beyond the longest cookie this system mints, so nothing live is ever in range.
+again. The owner, 29.08.2026: «оставь историю последних 30 дней». A month is
+about as far back as anybody asks, and it is measured from the last time the
+device was actually used, not from the day its cookie happened to expire.
 """
+
+from datetime import timedelta
 
 from core.logger import logger
 from core.sessions import prune_expired
 from database.config import AsyncSessionLocal
 
+# Named here rather than left to the default, because this job is where the
+# plant's retention is decided and the number should be readable next to it.
+HISTORY = timedelta(days=30)
+
 
 async def cleanup_old_sessions() -> None:
-    """Delete session rows whose cookie died more than ninety days ago."""
+    """Delete finished sessions last used more than thirty days ago."""
     async with AsyncSessionLocal() as db:
-        removed = await prune_expired(db)
+        removed = await prune_expired(db, older_than=HISTORY)
         await db.commit()
 
     # Logged only when it did something. This runs every night and will find
-    # nothing for the first three months; a nightly «видалено 0» line teaches
-    # whoever reads app.log to skip the job's name, which is the opposite of
-    # what a log line is for.
+    # nothing for the first month; a nightly «видалено 0» line teaches whoever
+    # reads app.log to skip the job's name, which is the opposite of what a log
+    # line is for.
     if removed:
         logger.info("[СЕСІЇ] Видалено застарілих записів про пристрої: %s", removed)

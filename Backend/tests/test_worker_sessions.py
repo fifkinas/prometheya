@@ -573,16 +573,33 @@ async def test_changing_your_own_role_does_not_end_the_browser_doing_it(
 
 
 async def test_the_prune_keeps_what_somebody_might_still_ask_about(db, make_worker, sign_in):
-    """Not «delete when expired»: the list is also a record. Ninety days is
-    longer than any cookie this system mints by an order of magnitude, so
-    nothing live is ever in range."""
-    worker = await make_worker("worker")
-    fresh, _ = await sign_in(worker)
-    yesterday, _ = await sign_in(worker)
-    ancient, _ = await sign_in(worker)
+    """Thirty days of history, counted from the last time the device was used.
 
-    (await row_for(db, yesterday)).expires_at = _now() - timedelta(days=1)
-    (await row_for(db, ancient)).expires_at = _now() - timedelta(days=200)
+    Four rows, one of which goes. The one that stays and matters most is the
+    live session that has not been touched in two months: a long management
+    cookie renews on activity, and deleting the row under it would sign
+    somebody out of a device they are holding."""
+    worker = await make_worker("worker")
+    quiet_but_live, _ = await sign_in(worker)
+    ended_last_week, _ = await sign_in(worker)
+    expired_last_month, _ = await sign_in(worker)
+    ended_long_ago, _ = await sign_in(worker)
+
+    (await row_for(db, quiet_but_live)).last_seen_at = _now() - timedelta(days=60)
+
+    recent = await row_for(db, ended_last_week)
+    recent.revoked_at = _now() - timedelta(days=7)
+    recent.last_seen_at = _now() - timedelta(days=7)
+
+    # Dead for a month and a day, but by its own expiry rather than by anybody
+    # pressing «Завершити» — that is the same silence to whoever reads the list.
+    borderline = await row_for(db, expired_last_month)
+    borderline.expires_at = _now() - timedelta(days=31)
+    borderline.last_seen_at = _now() - timedelta(days=29)
+
+    stale = await row_for(db, ended_long_ago)
+    stale.revoked_at = _now() - timedelta(days=40)
+    stale.last_seen_at = _now() - timedelta(days=31)
     await db.flush()
 
     removed = await prune_expired(db)
@@ -593,7 +610,7 @@ async def test_the_prune_keeps_what_somebody_might_still_ask_about(db, make_work
         .scalars()
         .all()
     )
-    assert set(left) == {fresh, yesterday}
+    assert set(left) == {quiet_but_live, ended_last_week, expired_last_month}
 
 
 async def test_deleting_a_person_takes_their_sessions_with_them(db, make_worker, sign_in):

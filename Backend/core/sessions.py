@@ -17,8 +17,8 @@ Three rules the rest of the code depends on:
   `token_version` as before and are invisible here — see `a9f4d21e6b70`.
 * **A row is never deleted to end a session.** `revoked_at` is stamped instead,
   because «цей телефон вийшов о 14:20» is the answer somebody asking about a
-  strange device actually needs. `prune_expired` deletes rows only once the
-  cookie behind them could not have worked anyway.
+  strange device actually needs. `prune_expired` deletes a row only once the
+  session is over and a month has passed since it was last used.
 * **The label is computed once, at login.** It is what a person recognises
   their own device by, and it must not change under them because the parser
   improved.
@@ -470,19 +470,26 @@ async def revoke_all(db: AsyncSession, worker_id: int, reason: str) -> int:
     return await revoke_others(db, worker_id, keep_jti=None, reason=reason)
 
 
-async def prune_expired(db: AsyncSession, older_than: timedelta = timedelta(days=90)) -> int:
-    """Delete rows whose cookie died more than `older_than` ago.
+async def prune_expired(db: AsyncSession, older_than: timedelta = timedelta(days=30)) -> int:
+    """Delete rows that are over AND have not been used for `older_than`.
 
-    Not «delete when expired»: the list is also a record, and somebody asking
-    «хто заходив з мого номера минулого тижня» must still be able to read it.
-    Ninety days is longer than any cookie this system mints by an order of
-    magnitude, so nothing live is ever in range.
+    Both halves are load-bearing. **Over** — revoked, or past its own expiry —
+    is written out as a predicate rather than left to follow from the dates: a
+    live device must never be deleted from under the person reading the list on
+    it, and «the cutoff is longer than any cookie we mint» was an argument, not
+    a guarantee. **Not used since** counts from `last_seen_at`, because that is
+    the date somebody asking «хто заходив з мого номера» has in mind. The old
+    threshold counted from the cookie's death, which on a thirty-day management
+    session lands in a different month than the last time anybody touched it.
+
+    Not «delete as soon as it expires»: the list is a record too, and the
+    answer «цей телефон вийшов о 14:20» has to survive being asked about later.
     """
-    cutoff = _now() - older_than
+    now = _now()
     result = await db.execute(
         delete(WorkerSession).where(
-            WorkerSession.expires_at < cutoff,
-            (WorkerSession.revoked_at.is_(None)) | (WorkerSession.revoked_at < cutoff),
+            (WorkerSession.revoked_at.isnot(None)) | (WorkerSession.expires_at < now),
+            WorkerSession.last_seen_at < now - older_than,
         )
     )
     return int(cast("CursorResult[Any]", result).rowcount or 0)
