@@ -65,6 +65,13 @@ export const AnnouncementSlotSchema = z.object({
     /** Recorded from wording, or in a voice, that no longer applies. */
     stale: z.boolean(),
     voice_id: z.string().nullable(),
+    /**
+     * Where the recording came from. An 'upload' is a file somebody made and
+     * sent up, and its text is a caption rather than a script — which is why
+     * the server never calls one stale and the panel never offers to redo it
+     * behind their back.
+     */
+    audio_source: z.enum(['tts', 'upload']),
 });
 export type AnnouncementSlot = z.infer<typeof AnnouncementSlotSchema>;
 
@@ -89,6 +96,14 @@ export const AudioSettingsSchema = z.object({
      * in percent. 100 is the file as it was made; the plant runs at 250.
      */
     announce_gain: z.number(),
+    /**
+     * How fast the synthesiser reads, in percent of its natural pace. Baked
+     * into the mp3 when a slot is recorded, unlike the two loudness knobs —
+     * so changing it makes every existing recording stale, on purpose.
+     */
+    speech_tempo: z.number(),
+    /** Whether somebody has uploaded a gong, as opposed to the packaged one. */
+    custom_gong: z.boolean(),
     /** Whether the server has an ElevenLabs key at all. */
     elevenlabs_configured: z.boolean(),
 });
@@ -105,6 +120,16 @@ export interface SlotPayload {
      * must send this back or the server rightly reads its absence as a clear.
      */
     gain: number | null;
+    /**
+     * Whether to record the words as part of saving them.
+     *
+     * `null` is the rule that was here before the switch existed — record when
+     * the text changed, leave the mp3 alone when it did not — and it is what
+     * every caller that has no opinion sends: the enable toggle, the loudness
+     * editor. `true` re-records unchanged words; `false` saves them silently,
+     * which is how a typo gets fixed without paying for a new recording.
+     */
+    synthesize?: boolean | null;
 }
 
 export interface StationPayload {
@@ -126,12 +151,12 @@ export interface SlotSaved {
 /**
  * The `<audio src>` for one slot's recording.
  *
- * A relative path, and not a Blob, for two reasons that both matter here. It
- * is the same trick `workerPhotoUrl` uses — a cross-origin request sends no
- * cookie, and in development the API is a different origin — and the CSP in
- * `nginx-ssl.conf` has no `media-src`, so media falls back to
- * `default-src 'self'`: an object URL from `createObjectURL` would be refused
- * by the browser the moment the plant moves to HTTPS.
+ * A relative path rather than a Blob: it is the same trick `workerPhotoUrl`
+ * uses — the cookie rides along because the path is same-origin, and in
+ * development Vite proxies it — and a GET the browser fetches itself needs no
+ * object URL to revoke. `preview-text` below is the one that cannot do this,
+ * because its request is a POST, and that is the whole reason `media-src`
+ * carries `blob:` in `nginx-ssl.conf`.
  *
  * No cache-buster, unlike the photographs: that route is cached hard on
  * purpose and this one answers `no-store`, because the whole point of the
@@ -142,14 +167,18 @@ export function slotAudioUrl(slotId: number): string {
     return `/api/v1/audio/slots/${slotId}/audio`;
 }
 
+/** The chime that plays before an announcement — whichever one is in force. */
+export function gongUrl(): string {
+    return '/api/v1/audio/gong';
+}
+
 /**
  * One fixed sentence in one voice, for auditioning it at this desk.
  *
- * A path and not a blob, for the same reason as `slotAudioUrl`: the CSP has no
- * `media-src`, so media falls back to `default-src 'self'` and an object URL
- * from `createObjectURL` is refused outright. The consequence is that a refusal
- * arrives as a media error with no words in it — `VoicePicker` re-asks for the
- * same URL through the API client to learn what the server actually said.
+ * A path and not a blob, for the same reason as `slotAudioUrl`. The
+ * consequence either way is that a refusal arrives as a media error with no
+ * words in it — `VoicePicker` re-asks for the same URL through the API client
+ * to learn what the server actually said.
  *
  * Cached hard by the server once the clip exists, unlike a slot recording:
  * these bytes never change, because the sentence never does.
@@ -220,6 +249,34 @@ export const audioApi = {
     playSlot: (slotId: number) =>
         api.post<{ status: string; message: string }>(`/api/v1/audio/slots/${slotId}/play`),
 
+    /**
+     * Attach a recording somebody made themselves, instead of synthesising one.
+     *
+     * The slot's text stays where it is and becomes a caption: the server marks
+     * the row `audio_source: 'upload'` and stops calling it stale, because
+     * nothing about the words can date a recording they did not produce.
+     */
+    uploadSlotAudio: (slotId: number, file: File) =>
+        api.upload<{ status: string; message: string }>(
+            `/api/v1/audio/slots/${slotId}/audio`,
+            file,
+            {
+                field: 'recording',
+                tooLarge: 'Файл завеликий — оберіть запис до 10 МБ',
+                timeoutMs: 60_000,
+            },
+        ),
+
+    /**
+     * Hear a sentence in the house voice before it becomes a slot.
+     *
+     * A Blob and not a URL — the request is a POST, so the browser cannot
+     * fetch it from an `<audio src>` on its own. Whoever plays it owns the
+     * object URL and has to revoke it.
+     */
+    previewText: (text: string): Promise<Blob> =>
+        api.postBlob('/api/v1/audio/preview-text', { text }, { timeoutMs: 60_000 }),
+
     getVoices: async (): Promise<Voice[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/audio/voices');
         return validateList(VoiceSchema, res.data ?? [], 'audio/voices');
@@ -249,16 +306,39 @@ export const audioApi = {
     },
 
     /**
-     * All three settings go over in one PUT, so every caller states all three.
+     * All four settings go over in one PUT, so every caller states all four.
      *
      * The server writes what it is given and journals only what moved, which
      * is what lets the voice save itself the moment it is picked without a
      * journal line claiming the sliders changed too.
      */
-    updateSettings: (voiceId: string | null, duckPercent: number, announceGain: number) =>
+    updateSettings: (
+        voiceId: string | null,
+        duckPercent: number,
+        announceGain: number,
+        speechTempo: number,
+    ) =>
         api.put<{ status: string }>('/api/v1/audio/settings', {
             voice_id: voiceId,
             duck_percent: duckPercent,
             announce_gain: announceGain,
+            speech_tempo: speechTempo,
         }),
+
+    /**
+     * Replace the two-tone chime with one of one's own.
+     *
+     * PUT and not POST: there is exactly one gong, and uploading a second
+     * replaces the first rather than adding to a collection.
+     */
+    uploadGong: (file: File) =>
+        api.upload<{ status: string; message: string }>('/api/v1/audio/gong', file, {
+            method: 'PUT',
+            field: 'gong',
+            tooLarge: 'Файл завеликий — оберіть запис до 10 МБ',
+            timeoutMs: 60_000,
+        }),
+
+    /** Go back to the ding-dong that ships inside the image. */
+    deleteGong: () => api.delete<{ status: string; message: string }>('/api/v1/audio/gong'),
 };

@@ -185,7 +185,11 @@ CONSTRAINT_MESSAGES = {
     "ck_audio_settings_singleton": "Налаштування звуку зберігаються одним записом",
     "ck_audio_settings_duck_percent": "Приглушення радіо має бути від 0 до 100 відсотків",
     "ck_audio_settings_announce_gain": "Гучність оголошень має бути від 100 до 300 відсотків",
+    "ck_audio_settings_speech_tempo": "Темп мовлення має бути від 60 до 110 відсотків",
     "ck_announcement_slots_gain": "Гучність оголошення має бути від 100 до 300 відсотків",
+    "ck_announcement_slots_audio_source": (
+        "Запис оголошення буває або синтезований, або завантажений"
+    ),
     # Same shape as the audio singleton: one row, upserted by the service.
     "ck_kiosk_settings_singleton": "Пароль планшетів зберігається одним записом",
     # Both are floors under `services/trainee_promotions.py` rather than

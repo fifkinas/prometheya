@@ -247,6 +247,33 @@ describe('uploading a file', () => {
         expect((init.body as FormData).get('photo')).toBeInstanceOf(File);
     });
 
+    it('sends a PUT when what is being uploaded replaces something', async () => {
+        // The gong: there is exactly one, and a second upload takes its place
+        // rather than joining a collection. The verb is read out of the
+        // options rather than left to whichever object literal spreads last.
+        const fetchMock = answer(200, { status: 'success', message: 'Гонг замінено' });
+        vi.stubGlobal('fetch', fetchMock);
+
+        await api.upload('/api/v1/audio/gong', aFile(), { method: 'PUT', field: 'gong' });
+
+        const init = fetchMock.mock.calls[0]![1] as RequestInit;
+        expect(init.method).toBe('PUT');
+        expect((init.body as FormData).get('gong')).toBeInstanceOf(File);
+    });
+
+    it('says what was too large, not always «фото»', async () => {
+        // The same helper carries recordings now. A sentence naming the wrong
+        // medium sends somebody looking for a photograph they never chose.
+        const fetchMock = answer(200, {});
+        vi.stubGlobal('fetch', fetchMock);
+
+        await expect(
+            api.upload('/api/v1/audio/gong', aFile(MAX_UPLOAD_BYTES + 1), {
+                tooLarge: 'Файл завеликий — оберіть запис до 10 МБ',
+            }),
+        ).rejects.toThrow('оберіть запис до 10 МБ');
+    });
+
     it('refuses an oversized file before it goes anywhere near the network', async () => {
         const fetchMock = answer(200, {});
         vi.stubGlobal('fetch', fetchMock);

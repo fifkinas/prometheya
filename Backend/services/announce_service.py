@@ -42,15 +42,28 @@ from services import audio_pipeline, broadcast_service
 # announcements that can collide are all in this event loop.
 _speaking = asyncio.Lock()
 
+# The two values of `announcement_slots.audio_source`, matching
+# ck_announcement_slots_audio_source. 'tts' is a machine reading the row's
+# text; 'upload' is a file somebody recorded and sent up, and the difference
+# decides whether editing the text can make the audio stale.
+SOURCE_TTS = "tts"
+SOURCE_UPLOAD = "upload"
 
-def audio_hash(text: str, voice_id: str | None) -> str:
+
+def audio_hash(text: str, voice_id: str | None, tempo: int) -> str:
     """What the stored mp3 was made from.
 
-    Text and voice together: changing either means the audio no longer says
-    what the row says it does. Stored beside the audio so the panel can show
+    Text, voice and tempo together: changing any of them means the audio no
+    longer says what the row says it does, or no longer says it the way the
+    settings now call for. Stored beside the audio so the panel can show
     «текст змінено» instead of silently playing yesterday's wording.
+
+    The tempo joined this in batch «Д3». Migration c3f8b1d64a29 rewrites every
+    existing recording's hash at tempo 100 for that reason — without it the
+    plant's sixteen perfectly good slots would all have read «Запис застарів»
+    on the morning of the deploy.
     """
-    return hashlib.sha256(f"{voice_id or ''}\n{text}".encode()).hexdigest()
+    return hashlib.sha256(f"{voice_id or ''}\n{text}\n{tempo}".encode()).hexdigest()
 
 
 async def get_settings(db: AsyncSession) -> AudioSettings:
@@ -63,7 +76,7 @@ async def get_settings(db: AsyncSession) -> AudioSettings:
     """
     await db.execute(
         pg_insert(AudioSettings)
-        .values(id=1, duck_percent=10, announce_gain=250)
+        .values(id=1, duck_percent=10, announce_gain=250, speech_tempo=100)
         .on_conflict_do_nothing(index_elements=["id"])
     )
     settings = await db.get(AudioSettings, 1)
@@ -84,28 +97,41 @@ async def regenerate_slot(db: AsyncSession, slot: AnnouncementSlot) -> None:
     if not voice_id:
         raise audio_pipeline.SynthesisError("Не обрано голос — оберіть його у налаштуваннях звуку.")
 
-    slot.audio = await audio_pipeline.synthesize(slot.text, voice_id)
-    slot.audio_hash = audio_hash(slot.text, voice_id)
+    tempo = settings.speech_tempo
+    slot.audio = await audio_pipeline.synthesize(slot.text, voice_id, tempo)
+    slot.audio_hash = audio_hash(slot.text, voice_id, tempo)
     # Which voice this recording is in, not which voice it wants: there is one
     # house voice and it lives in the settings. Storing it here is what lets
     # the panel say «записано іншим голосом» after somebody changes it.
     slot.voice_id = voice_id
+    # Recording over an uploaded file is how «Озвучити» un-does an upload —
+    # the row goes back to being a machine reading its own text, and starts
+    # tracking the wording again.
+    slot.audio_source = SOURCE_TTS
     logger.info(f"[ОГОЛОШЕННЯ] Озвучено слот {slot.time:%H:%M} ({len(slot.audio)} байт)")
 
 
-def is_stale(slot: AnnouncementSlot, house_voice: str | None) -> bool:
-    """Whether the stored audio still matches the text and the chosen voice.
+def is_stale(slot: AnnouncementSlot, house_voice: str | None, tempo: int) -> bool:
+    """Whether the stored audio still matches the text, the voice and the tempo.
 
-    Three ways to be out of date, and the panel draws the same badge for all
+    Four ways to be out of date, and the panel draws the same badge for all
     of them because the repair is the same button: never recorded, recorded
-    from wording that has since been edited, or recorded in the voice that was
-    the house voice before somebody changed it.
+    from wording that has since been edited, recorded in the voice that was
+    the house voice before somebody changed it, or recorded at a reading speed
+    the settings have since moved off.
+
+    An uploaded recording is never stale. Nothing about it was derived from the
+    row — the text beside it is a caption somebody wrote so the schedule reads
+    sensibly, and re-typing that caption must not offer to overwrite a file the
+    owner recorded. «Озвучити» still does, deliberately and on a press.
     """
     if slot.audio is None:
         return True
+    if slot.audio_source == SOURCE_UPLOAD:
+        return False
     if slot.voice_id != house_voice:
         return True
-    return slot.audio_hash != audio_hash(slot.text, slot.voice_id)
+    return slot.audio_hash != audio_hash(slot.text, slot.voice_id, tempo)
 
 
 async def play_audio(db: AsyncSession, mp3: bytes, chime: bool, gain: int | None = None) -> None:
@@ -121,13 +147,18 @@ async def play_audio(db: AsyncSession, mp3: bytes, chime: bool, gain: int | None
     the caller passes `slot.gain`), and None keeps the plant-wide setting —
     both for slots that never chose one and for callers, like the director's
     broadcast, that have no slot at all.
+
+    The chime is read from the settings here rather than looked up down in
+    `broadcast_service`: that module plays sound and knows nothing about the
+    database, and this one has the session open already.
     """
     settings = await get_settings(db)
     duck = settings.duck_percent
     effective_gain = gain if gain is not None else settings.announce_gain
+    gong = settings.gong_audio if chime else None
     async with _speaking:
         await asyncio.to_thread(
-            broadcast_service.play_announcement_audio, mp3, chime, duck, effective_gain
+            broadcast_service.play_announcement_audio, mp3, chime, duck, effective_gain, gong
         )
 
 
@@ -144,15 +175,19 @@ async def speak_text(db: AsyncSession, text: str, chime: bool = True) -> None:
     settings = await get_settings(db)
     mp3: bytes | None = None
 
+    tempo = settings.speech_tempo
     if audio_pipeline.is_configured() and settings.voice_id:
         try:
-            mp3 = await audio_pipeline.synthesize(text, settings.voice_id)
+            mp3 = await audio_pipeline.synthesize(text, settings.voice_id, tempo)
         except audio_pipeline.SynthesisError as exc:
             logger.warning(f"[ОГОЛОШЕННЯ] ElevenLabs недоступний, беремо gTTS: {exc}")
 
     if mp3 is None:
         raw = await asyncio.to_thread(broadcast_service.gtts_mp3, text)
-        mp3 = await asyncio.to_thread(audio_pipeline.normalize_loudness, raw)
+        # The reading speed follows the same setting down the fallback path:
+        # a director's one-off announcement that gabbles because ElevenLabs
+        # was down is the same complaint in a different voice.
+        mp3 = await asyncio.to_thread(audio_pipeline.normalize_loudness, raw, tempo)
 
     await play_audio(db, mp3, chime)
 

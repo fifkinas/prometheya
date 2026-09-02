@@ -41,7 +41,9 @@ order.
    when ElevenLabs is unavailable, because the director pressing the button
    wants the shop floor told.
 3. **Loudness** — two-pass `ffmpeg loudnorm` to **−14 LUFS / −1.5 dBTP**
-   (EBU R128, `linear=true`). This is the audibility fix; see below.
+   (EBU R128, `linear=true`). This is the audibility fix; see below. The second
+   pass is also where `audio_settings.speech_tempo` is applied, as an `atempo`
+   stage in front of the loudness filter.
 4. **Ducking** — every PulseAudio sink-input that was already playing drops to
    `audio_settings.duck_percent` (default 10%), and is restored to its exact
    previous volume afterwards, including when playback failed half way.
@@ -96,6 +98,85 @@ So there is a second gain, `audio_settings.announce_gain` (100–300%, default
   slider's hint says exactly that.
 - **The chime is boosted with the words.** A ding-dong quieter than the
   announcement it introduces is one nobody looks up at.
+
+## «Темп мовлення» — the knob that is NOT applied at playback
+
+The owner, 29.08.2026: «очень бистро читает». `audio_settings.speech_tempo`
+(60–110%, default **100**) is the answer, and it is the one setting on the card
+that works the opposite way to the two above.
+
+- **ElevenLabs has no tempo control.** The request carries `stability` and
+  `similarity_boost` and nothing else that touches pace. So the tempo is an
+  ffmpeg `atempo={tempo/100}` stage prepended to the loudnorm filter in
+  `normalize_loudness`'s second pass — which means it applies to the gTTS
+  fallback as well, for free, and costs nothing to buy.
+- **It is baked into the mp3 at synthesis**, unlike `announce_gain` and
+  `duck_percent`. Stretching a recording at playback would mean a decode per
+  announcement, and the tempo is a decision made once. The consequence is the
+  important part: **moving this slider does not change how tonight sounds.** It
+  changes what «Озвучити» produces from now on, and the card says so.
+- **`audio_hash` covers it**: `sha256(f"{voice}\n{text}\n{tempo}")`. That is
+  what makes an existing recording read «Запис застарів» after the tempo moves,
+  which is honest — the row no longer matches the settings it was made under.
+  Migration `c3f8b1d64a29` rewrites every existing hash to the new formula at
+  tempo 100, or all sixteen of the plant's slots would have gone stale on
+  deploy day over a number nobody changed.
+- **At exactly 100 the filter string is byte-for-byte what it was.** No
+  `atempo` stage is emitted, so the default path is unchanged and a tempo
+  nobody touched cannot introduce an artefact.
+- **Uploaded recordings are never stretched.** The setting is about how a
+  machine reads; applying it to a file a person recorded would be the panel
+  editing their voice.
+- **`voice_previews` are not keyed by tempo.** An audition answers «is this
+  voice intelligible over a machine», not «how fast is it», and re-keying the
+  cache would re-buy every clip the first time the slider moved.
+
+## A recording of one's own, and the gong
+
+Two ways the owner asked (29.08.2026) to put audio in that the synthesiser did
+not make. Both go through `_accept_audio_upload`: read capped at 10 MB
+(`UploadFile` spools to disk, so an unbounded read is a way to fill it),
+validated by **decoding** with `ffprobe` rather than by trusting a filename,
+then through the same loudnorm as everything else so one loudness slider means
+one thing. A file that is not audio is a 422 in words; an image without
+`ffprobe` in it is a **503**, because that is the server's fault and not the
+file's, and the repairs are different.
+
+- **`announcement_slots.audio_source`** — `'tts'` or `'upload'`, CHECK
+  `ck_announcement_slots_audio_source`. `POST /audio/slots/{id}/audio` (field
+  `recording`) sets the bytes and the flag, and clears `audio_hash` and
+  `voice_id`: neither means anything for a file nobody synthesised, and leaving
+  them would have the panel claim a recording is in a voice it has never been
+  in. `is_stale` answers False for an upload unconditionally — **the row's text
+  is a caption, not a script** — and for the same reason `edit_slot` does not
+  apply its «record when the words changed» rule to one. «Озвучити» is the
+  deliberate, pressed way back to the machine voice, and the panel asks first,
+  because the uploaded bytes are the only copy there is.
+- **`audio_settings.gong_audio`** — NULL means the `ding_dong.mp3` baked into
+  the image, which is what the plant has always heard. `GET /audio/gong`
+  answers whichever one is in force (so the preview button is «what the shop
+  floor hears», not «what is in the database»), `PUT` replaces it, `DELETE`
+  goes back to the packaged one. `announce_service` reads the bytes and hands
+  them to `broadcast_service` as a parameter — the service that plays sound has
+  no database session, and that is deliberate.
+
+## Hearing a sentence before it becomes a slot
+
+`POST /audio/preview-text` reads one wording in the house voice at the house
+tempo and stores **nothing** — not the slot, not the mp3, not a preview cache
+row. Writing an announcement is a matter of hearing how the synthesiser reads a
+particular sentence, and until 29.08.2026 the only way to find out was to save
+the slot, which recorded it and made it a thing to undo.
+
+It shares the `audio_synthesis` bucket with «Озвучити»: it is the same paid
+call to the same account, and unlike a voice audition it cannot be cached,
+because the text is different every time.
+
+It is also **the reason `media-src 'self' blob:` is in the CSP**. Every other
+audio on this screen is a GET the browser can fetch from an `<audio src>`; this
+one is a POST, so its answer arrives as a response body and can only be played
+through `createObjectURL`. Under `default-src 'self'` alone the browser refuses
+that outright, and the failure looks like a button that does nothing.
 
 ## Owner's setup, in order
 
@@ -211,8 +292,9 @@ has a ▶ beside it.
 - **It plays in the browser of whoever pressed it, never in the workshop.** The
   slot test button is the one that goes out loud, and says so. The response is
   `audio/mpeg` off `GET /audio/voices/{id}/preview` and the panel plays it with
-  `new Audio(url)` — not an object URL, because the CSP in `nginx-ssl.conf` has
-  no `media-src` and `blob:` would be refused under `default-src 'self'`.
+  `new Audio(url)` — a path, not an object URL: it is a GET the browser can
+  fetch itself, and there is then nothing to revoke. (`blob:` is allowed in the
+  CSP since 29.08.2026, but only `preview-text` needs it.)
 - **A refusal is words next to the row.** An `<audio>` element cannot read a 503
   body, so `VoicePicker` re-asks for the same URL through the API client to find
   out what the server said. «Не налаштовано ключ ElevenLabs» is a setting

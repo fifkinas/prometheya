@@ -13,9 +13,10 @@ straight into the panel, so it says what a director can act on rather than what
 a developer would grep for. The details a developer needs go to the log.
 """
 
+import asyncio
 from datetime import time
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -33,7 +34,7 @@ from database.models import (
     VoicePreview,
     Worker,
 )
-from services import announce_service, audio_pipeline, radio_service
+from services import announce_service, audio_pipeline, broadcast_service, radio_service
 
 router = APIRouter(prefix="/api/v1/audio", tags=["audio"])
 
@@ -67,6 +68,14 @@ class SlotIn(BaseModel):
     # constraint name. PUT replaces the whole row, so every editor — the
     # enable toggle included — must send this field back or it resets.
     gain: int | None = Field(default=None, ge=100, le=300)
+    # Whether to record the slot after saving it. None keeps the rule that has
+    # always applied — record when the words changed, and not when a toggle
+    # moved — and the two explicit answers are the owner's, 29.08.2026:
+    # «озвучивать или переозвучивать или не озвучивать». True re-records
+    # wording that did not change (a voice that read a word oddly); False
+    # saves the words and leaves the recording alone, which is what somebody
+    # editing the caption of an uploaded file wants.
+    synthesize: bool | None = None
 
 
 class SettingsIn(BaseModel):
@@ -78,10 +87,69 @@ class SettingsIn(BaseModel):
     # ck_audio_settings_announce_gain, so the panel is refused here with a
     # field error rather than by the database with a constraint name.
     announce_gain: int = Field(ge=100, le=300)
+    # How fast the synthesiser reads, percent of its natural pace. Bounds from
+    # ck_audio_settings_speech_tempo. Unlike the two above this is baked into
+    # the recording, so moving it marks every synthesised slot stale rather
+    # than changing how they sound tonight — the panel says so.
+    speech_tempo: int = Field(
+        default=audio_pipeline.DEFAULT_TEMPO,
+        ge=audio_pipeline.MIN_TEMPO,
+        le=audio_pipeline.MAX_TEMPO,
+    )
+
+
+class PreviewTextIn(BaseModel):
+    """A sentence to hear before it becomes a slot. Same bounds as `SlotIn.text`."""
+
+    text: str = Field(min_length=1, max_length=500)
 
 
 class VolumeIn(BaseModel):
     percent: int = Field(ge=0, le=100)
+
+
+# nginx allows 15 MB of request body, and the same ceiling as a worker
+# photograph for the same reason: it is comfortably above anything real (a
+# ten-second chime is tens of kilobytes) and low enough that one long request
+# cannot fill the server's disk.
+MAX_AUDIO_BYTES = 10 * 1024 * 1024
+
+
+async def _accept_audio_upload(upload: UploadFile) -> bytes:
+    """A file somebody chose, checked and levelled, or a Ukrainian refusal.
+
+    Read with a cap rather than in full: `UploadFile` spools to disk past a
+    megabyte, so an unbounded read is not a memory problem but a way to fill
+    the disk. Validated by decoding, because the name and the content type are
+    both whatever the browser felt like sending, and a photograph stored as an
+    announcement is silence at 10:20.
+
+    Levelled through the same loudnorm the synthesised announcements go
+    through, so an uploaded recording sits at the same -14 LUFS as the rest of
+    the day and the loudness slider means one thing everywhere. The reading
+    speed is deliberately NOT applied: it is a setting about how a machine
+    reads, and stretching a recording a person made themselves would be the
+    panel editing their voice.
+    """
+    raw = await upload.read(MAX_AUDIO_BYTES + 1)
+    if len(raw) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="Файл завеликий — оберіть запис до 10 МБ")
+    if not raw:
+        raise HTTPException(status_code=422, detail="Файл порожній")
+
+    try:
+        playable = await asyncio.to_thread(audio_pipeline.has_audio_stream, raw)
+    except audio_pipeline.SynthesisError as exc:
+        # The tooling, not the file: a 422 here would tell somebody their
+        # perfectly good recording is broken.
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if not playable:
+        raise HTTPException(
+            status_code=422,
+            detail="У файлі немає звуку — оберіть аудіозапис (mp3, wav, ogg тощо)",
+        )
+
+    return await asyncio.to_thread(audio_pipeline.normalize_loudness, raw)
 
 
 # ==========================================
@@ -89,12 +157,14 @@ class VolumeIn(BaseModel):
 # ==========================================
 
 
-def _slot_out(slot: AnnouncementSlot, house_voice: str | None) -> dict:
+def _slot_out(slot: AnnouncementSlot, house_voice: str | None, tempo: int) -> dict:
     """A slot as the panel needs it — the audio itself is a separate request.
 
-    `has_audio` and `stale` are the two things the row's badge is drawn from:
-    nothing recorded yet, or a recording that no longer matches what the row
-    now says — different wording, or a different house voice.
+    `has_audio`, `stale` and `audio_source` are what the row's badge is drawn
+    from: nothing recorded yet, a recording that no longer matches what the row
+    now says (different wording, a different house voice, a different reading
+    speed), or a file somebody uploaded, which is none of the above and never
+    goes out of date.
     """
     return {
         "id": slot.id,
@@ -104,8 +174,9 @@ def _slot_out(slot: AnnouncementSlot, house_voice: str | None) -> dict:
         "chime": slot.chime,
         "gain": slot.gain,
         "has_audio": slot.audio is not None,
-        "stale": announce_service.is_stale(slot, house_voice),
+        "stale": announce_service.is_stale(slot, house_voice, tempo),
         "voice_id": slot.voice_id,
+        "audio_source": slot.audio_source,
     }
 
 
@@ -310,11 +381,13 @@ async def list_slots(
     )
     return {
         "status": "success",
-        "data": [_slot_out(s, settings.voice_id) for s in result.scalars().all()],
+        "data": [
+            _slot_out(s, settings.voice_id, settings.speech_tempo) for s in result.scalars().all()
+        ],
     }
 
 
-async def _save_and_voice(db: AsyncSession, slot: AnnouncementSlot) -> dict:
+async def _save_and_voice(db: AsyncSession, slot: AnnouncementSlot, record: bool) -> dict:
     """Commit the words, then try to record them. In that order, always.
 
     A synthesis that fails must never cost somebody the sentence they typed —
@@ -322,24 +395,31 @@ async def _save_and_voice(db: AsyncSession, slot: AnnouncementSlot) -> dict:
     So the row is committed first and the mp3 is a second, best-effort step
     whose failure comes back as a message beside a saved slot (invariant 29
     the other way round: this write DID happen, and says so).
+
+    `record` false saves the words and stops there. The caller decides — the
+    editor's «Озвучити після збереження» switch, or the old rule about the
+    text having changed — and the same two commits happen either way, so a
+    slot saved silently is still a slot saved.
     """
     await db.commit()
     await db.refresh(slot)
 
     settings = await announce_service.get_settings(db)
     house_voice = settings.voice_id
+    tempo = settings.speech_tempo
     warning: str | None = None
-    try:
-        await announce_service.regenerate_slot(db, slot)
-        await db.commit()
-        await db.refresh(slot)
-    except audio_pipeline.SynthesisError as exc:
-        logger.warning(f"[ОГОЛОШЕННЯ] Слот {slot.time:%H:%M} збережено без озвучення: {exc}")
-        await db.rollback()
-        await db.refresh(slot)
-        warning = f"Слот збережено, але не озвучено: {exc}"
+    if record:
+        try:
+            await announce_service.regenerate_slot(db, slot)
+            await db.commit()
+            await db.refresh(slot)
+        except audio_pipeline.SynthesisError as exc:
+            logger.warning(f"[ОГОЛОШЕННЯ] Слот {slot.time:%H:%M} збережено без озвучення: {exc}")
+            await db.rollback()
+            await db.refresh(slot)
+            warning = f"Слот збережено, але не озвучено: {exc}"
 
-    return {"status": "success", "data": _slot_out(slot, house_voice), "warning": warning}
+    return {"status": "success", "data": _slot_out(slot, house_voice, tempo), "warning": warning}
 
 
 @router.post("/slots")
@@ -363,7 +443,10 @@ async def add_slot(
             description=f"Додав оголошення о {payload.time:%H:%M}",
         )
     )
-    return await _save_and_voice(db, slot)
+    # A new slot has nothing but new words in it, so the automatic answer is
+    # yes; only an explicit `synthesize: false` — «save it, I will upload my
+    # own recording» — holds the synthesiser back.
+    return await _save_and_voice(db, slot, payload.synthesize is not False)
 
 
 @router.put("/slots/{slot_id}")
@@ -373,16 +456,28 @@ async def edit_slot(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ) -> dict:
-    """Change a slot, and re-record it only if the words changed.
+    """Change a slot, and re-record it when the change calls for that.
 
-    Switching one on and off is the common edit by far, and it must not spend
-    an ElevenLabs character or three seconds of a director's afternoon.
+    The default rule is still «only if the words changed»: switching one on and
+    off is the common edit by far, and it must not spend an ElevenLabs
+    character or three seconds of a director's afternoon. Since 29.08.2026 the
+    editor can also say so outright, either way — `synthesize` true re-records
+    wording that did not change, false keeps the recording that is there.
+
+    The one place the default rule does not apply is a slot holding an uploaded
+    recording; see below.
     """
     slot = await db.get(AnnouncementSlot, slot_id)
     if slot is None:
         raise HTTPException(status_code=404, detail="Оголошення не знайдено")
 
     text_changed = slot.text != payload.text.strip()
+    # An uploaded recording's text is a caption, not a script, so editing it
+    # says nothing about the audio. Under the default rule a corrected typo
+    # would throw away a file somebody recorded and put a synthesised voice in
+    # its place — the one thing the upload exists to avoid. Only an explicit
+    # «Озвучити» converts such a slot back.
+    was_uploaded = slot.audio_source == announce_service.SOURCE_UPLOAD
     slot.time = payload.time.replace(second=0, microsecond=0)
     slot.text = payload.text.strip()
     slot.enabled = payload.enabled
@@ -397,13 +492,22 @@ async def edit_slot(
         )
     )
 
-    if not text_changed:
+    record = (
+        payload.synthesize
+        if payload.synthesize is not None
+        else (text_changed and not was_uploaded)
+    )
+    if not record:
         settings = await announce_service.get_settings(db)
         await db.commit()
         await db.refresh(slot)
-        return {"status": "success", "data": _slot_out(slot, settings.voice_id), "warning": None}
+        return {
+            "status": "success",
+            "data": _slot_out(slot, settings.voice_id, settings.speech_tempo),
+            "warning": None,
+        }
 
-    return await _save_and_voice(db, slot)
+    return await _save_and_voice(db, slot, True)
 
 
 @router.delete("/slots/{slot_id}")
@@ -454,7 +558,64 @@ async def voice_slot(
     settings = await announce_service.get_settings(db)
     await db.commit()
     await db.refresh(slot)
-    return {"status": "success", "data": _slot_out(slot, settings.voice_id)}
+    return {
+        "status": "success",
+        "data": _slot_out(slot, settings.voice_id, settings.speech_tempo),
+    }
+
+
+@router.post(
+    "/slots/{slot_id}/audio",
+    dependencies=[Depends(RateLimit("audio_upload", limit=20, window=600))],
+)
+async def upload_slot_audio(
+    slot_id: int,
+    recording: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> dict:
+    """Somebody's own recording, in place of the synthesised one.
+
+    The owner asked for it on 29.08.2026: «поле куда можно прикрепить свой файл».
+    What it buys is the announcements a synthesiser reads badly: a jingle, a name
+    it mispronounces, or simply a person's own voice.
+
+    The row's text stays, and becomes a caption: it is what the schedule shows
+    and what the journal records, and editing it no longer makes the audio
+    stale, because nothing about the audio came from it. Pressing «Озвучити»
+    is how a slot goes back to being read by the machine.
+
+    Its own rate-limit bucket rather than `audio_synthesis`: nothing here is
+    billed by ElevenLabs, but every upload is two ffmpeg runs and ten
+    megabytes over the plant's link.
+    """
+    slot = await db.get(AnnouncementSlot, slot_id)
+    if slot is None:
+        raise HTTPException(status_code=404, detail="Оголошення не знайдено")
+
+    slot.audio = await _accept_audio_upload(recording)
+    slot.audio_source = announce_service.SOURCE_UPLOAD
+    # Neither means anything for a file nobody synthesised, and leaving the old
+    # values behind would have the panel claim this recording is in a voice it
+    # has never been in.
+    slot.audio_hash = None
+    slot.voice_id = None
+
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Оголошення",
+            description=f"Завантажив свій запис для оголошення о {slot.time:%H:%M}",
+        )
+    )
+    settings = await announce_service.get_settings(db)
+    await db.commit()
+    await db.refresh(slot)
+    logger.info(f"[ОГОЛОШЕННЯ] Слот {slot.time:%H:%M} — свій запис ({len(slot.audio or b'')} байт)")
+    return {
+        "status": "success",
+        "data": _slot_out(slot, settings.voice_id, settings.speech_tempo),
+    }
 
 
 @router.get("/slots/{slot_id}/audio")
@@ -510,6 +671,159 @@ async def play_slot_now(
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     return {"status": "success", "message": "Відтворено в цеху"}
+
+
+@router.post(
+    "/preview-text",
+    dependencies=[Depends(RateLimit("audio_synthesis", limit=60, window=600))],
+)
+async def preview_text(
+    payload: PreviewTextIn,
+    db: AsyncSession = Depends(get_db),
+    _user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> Response:
+    """This wording, in the house voice and at the house tempo, before it is saved.
+
+    The owner, 29.08.2026: «кнопку прослушивания тестового возле поля текст».
+    Writing an announcement is a matter of hearing how the synthesiser reads a
+    particular sentence — where it puts the stress in «перекур», whether the
+    tempo is right for it — and until now the only way to find out was to save
+    the slot, which recorded it, listed it, and made it a thing to undo.
+
+    Nothing is stored: not the slot, not the mp3, not a preview cache row. It
+    shares the `audio_synthesis` bucket with «Озвучити» because it is the same
+    paid call to the same account, and unlike the voice auditions it cannot be
+    cached — the whole point is that the text is different every time.
+
+    Plays in the browser of whoever pressed the button. Like a voice audition
+    and unlike «У цех», it must not reach the workshop speakers.
+    """
+    settings = await announce_service.get_settings(db)
+    await db.commit()
+
+    if not audio_pipeline.is_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Не налаштовано ключ ElevenLabs — прослухати текст неможливо",
+        )
+    if not settings.voice_id:
+        raise HTTPException(
+            status_code=503,
+            detail="Не обрано голос — оберіть його у налаштуваннях звуку нижче",
+        )
+
+    try:
+        audio = await audio_pipeline.synthesize(
+            payload.text.strip(), settings.voice_id, settings.speech_tempo
+        )
+    except audio_pipeline.SynthesisError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    return Response(
+        content=audio,
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+# ==========================================
+# THE GONG
+# ==========================================
+
+
+@router.get("/gong")
+async def get_gong(
+    db: AsyncSession = Depends(get_db),
+    _user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> Response:
+    """The chime an announcement with «З гонгом» plays before the words.
+
+    Answers the uploaded one when there is one and the file from the image when
+    there is not, so the button says «this is what the shop floor hears» rather
+    than «this is what is in the database». `no-store` for the same reason a
+    slot's recording is: the point of pressing it is to hear what is stored
+    now, not the gong somebody replaced a moment ago.
+    """
+    settings = await announce_service.get_settings(db)
+    await db.commit()
+
+    if settings.gong_audio:
+        return Response(
+            content=settings.gong_audio,
+            media_type="audio/mpeg",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    packaged = broadcast_service.default_gong_path()
+    if not packaged.exists():
+        # Only reachable on an image built wrong, and then it is worth saying
+        # which file is missing rather than answering an empty body.
+        logger.error(f"[ЗВУК] Штатний гонг відсутній в образі: {packaged}")
+        raise HTTPException(
+            status_code=503,
+            detail="Штатного гонга немає в образі бекенда — потрібен деплой з оновленим образом.",
+        )
+    return Response(
+        content=packaged.read_bytes(),
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.put(
+    "/gong",
+    dependencies=[Depends(RateLimit("audio_upload", limit=20, window=600))],
+)
+async def upload_gong(
+    gong: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> dict:
+    """Replace the two-tone ding-dong with something the plant chose.
+
+    Asked for on 29.08.2026. Until now the chime was a file inside the image,
+    so changing it meant a commit and a deploy — for a sound whose whole job is
+    to be the one the shop floor looks up at.
+
+    Levelled on the way in, like every other announcement: a chime recorded
+    quietly would be inaudible under the gain the words play at, and a loud one
+    would arrive as the distortion loudnorm exists to prevent.
+    """
+    settings = await announce_service.get_settings(db)
+    settings.gong_audio = await _accept_audio_upload(gong)
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Звук",
+            description="Завантажив свій гонг для оголошень",
+        )
+    )
+    await db.commit()
+    return {"status": "success", "message": "Гонг збережено"}
+
+
+@router.delete("/gong")
+async def reset_gong(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> dict:
+    """Back to the ding-dong that ships with the system."""
+    settings = await announce_service.get_settings(db)
+    if settings.gong_audio is None:
+        # Not an error — the standard gong is already what plays — but saying
+        # so beats a green toast for a deletion that deleted nothing.
+        return {"status": "success", "message": "Уже звучить штатний гонг"}
+
+    settings.gong_audio = None
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Звук",
+            description="Повернув штатний гонг для оголошень",
+        )
+    )
+    await db.commit()
+    return {"status": "success", "message": "Повернуто штатний гонг"}
 
 
 # ==========================================
@@ -616,7 +930,13 @@ async def get_settings(
             "voice_id": settings.voice_id,
             "duck_percent": settings.duck_percent,
             "announce_gain": settings.announce_gain,
+            "speech_tempo": settings.speech_tempo,
             "elevenlabs_configured": audio_pipeline.is_configured(),
+            # Whether the chime is one the plant uploaded. The bytes are not
+            # sent — they are a separate request the browser plays — but the
+            # panel needs the fact, to offer «Повернути стандартний» only when
+            # there is something to return from.
+            "custom_gong": settings.gong_audio is not None,
         },
     }
 
@@ -627,12 +947,18 @@ async def update_settings(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ) -> dict:
-    """Change the house voice, how far the radio ducks, or how loud the words are.
+    """Change the house voice, the reading speed, the ducking, or the loudness.
 
     Changing the voice does not re-record anything. Seventeen slots is
     seventeen paid calls and a minute of waiting, and it should be a decision
     rather than a side effect of a dropdown — the panel marks every slot whose
     recording no longer matches and offers the button.
+
+    The same goes for the tempo, and for the same money: it is baked into each
+    mp3 at synthesis, so moving it changes what a new recording sounds like and
+    marks the existing ones stale. The two loudness knobs are the opposite —
+    they apply at playback, so they take effect on tonight's announcements
+    without anything being re-recorded.
     """
     settings = await announce_service.get_settings(db)
 
@@ -647,10 +973,13 @@ async def update_settings(
         changed.append(f"приглушення радіо — {payload.duck_percent}%")
     if settings.announce_gain != payload.announce_gain:
         changed.append(f"гучність оголошень — {payload.announce_gain}%")
+    if settings.speech_tempo != payload.speech_tempo:
+        changed.append(f"темп мовлення — {payload.speech_tempo}%")
 
     settings.voice_id = payload.voice_id
     settings.duck_percent = payload.duck_percent
     settings.announce_gain = payload.announce_gain
+    settings.speech_tempo = payload.speech_tempo
     if changed:
         db.add(
             AdminActionLog(

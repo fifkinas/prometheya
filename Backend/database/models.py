@@ -1563,10 +1563,12 @@ class AnnouncementSlot(Base):
     made once, when the text is saved, and after that a break announcement is a
     local file read from the database.
 
-    `audio_hash` is what makes «once» honest. It covers the text and the voice,
-    so a row whose hash no longer matches its content is a row whose audio is
-    stale — the panel shows that, and the scheduler still plays what it has
-    rather than going silent over a wording change nobody regenerated.
+    `audio_hash` is what makes «once» honest. It covers the text, the voice and
+    the reading speed, so a row whose hash no longer matches its content is a
+    row whose audio is stale — the panel shows that, and the scheduler still
+    plays what it has rather than going silent over a wording change nobody
+    regenerated. An uploaded recording has no hash: it was not derived from the
+    row, so nothing about the row can put it out of date.
 
     `audio` is nullable because a failed synthesis must not lose the words.
     Saving the text always succeeds; the mp3 can be retried from the panel.
@@ -1598,6 +1600,19 @@ class AnnouncementSlot(Base):
     # changing the house voice must not silently make every existing mp3 a lie
     # about itself.
     voice_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Where the bytes in `audio` came from. 'tts' is a machine reading `text`;
+    # 'upload' is a file somebody recorded and sent up, asked for by the owner
+    # on 29.08.2026 («поле куда можно прикрепить свой файл»). The distinction
+    # is not cosmetic: for an uploaded recording the text is a caption, so
+    # editing it cannot make the audio stale, and nothing re-synthesises the
+    # row behind the owner's back. Pressing «Озвучити» puts it back to 'tts'.
+    # `default` as well as `server_default`: without the Python-side one a
+    # freshly inserted row leaves this column expired, and reading it back —
+    # which `is_stale` does on every listing — is a lazy load, which under
+    # async SQLAlchemy is a MissingGreenlet rather than a value.
+    audio_source: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="tts", server_default=sa_text("'tts'")
+    )
 
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -1612,6 +1627,10 @@ class AnnouncementSlot(Base):
         CheckConstraint(
             "gain IS NULL OR (gain >= 100 AND gain <= 300)",
             name="ck_announcement_slots_gain",
+        ),
+        CheckConstraint(
+            "audio_source IN ('tts', 'upload')",
+            name="ck_announcement_slots_audio_source",
         ),
     )
 
@@ -1644,6 +1663,22 @@ class AudioSettings(Base):
     announce_gain: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=sa_text("250")
     )
+    # How fast the synthesiser reads, in percent of its natural pace. The owner,
+    # 29.08.2026: «очень бистро читает». ElevenLabs has no tempo control of its
+    # own, so this is an ffmpeg `atempo` stage in the loudness pipeline — which
+    # means it applies to the gTTS fallback too, and to nothing that was
+    # uploaded as a finished recording. Baked into the mp3 at synthesis, unlike
+    # the two loudness knobs: stretching a file at playback would cost a
+    # decode on every announcement, and the tempo is a decision made once.
+    speech_tempo: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa_text("100")
+    )
+    # The chime before an announcement, when somebody has uploaded one. NULL is
+    # the ding-dong baked into the image (`public/sounds/ding_dong.mp3`), which
+    # is what the plant has always used. Here rather than on disk because
+    # replacing a file inside the image is a deploy, and the owner asked
+    # (29.08.2026) to be able to «загрузить свой» gong from the panel.
+    gong_audio: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -1661,6 +1696,16 @@ class AudioSettings(Base):
         CheckConstraint(
             "announce_gain >= 100 AND announce_gain <= 300",
             name="ck_audio_settings_announce_gain",
+        ),
+        # 100 is the voice as the synthesiser reads it, and the complaint was
+        # that this is too fast — so the useful range is downwards. The floor
+        # is 60 because below it `atempo` starts smearing consonants and the
+        # announcement is less intelligible, not more; the ceiling is 110
+        # rather than 100 only so somebody who overshot can step back up past
+        # the default without hunting for the exact number.
+        CheckConstraint(
+            "speech_tempo >= 60 AND speech_tempo <= 110",
+            name="ck_audio_settings_speech_tempo",
         ),
     )
 

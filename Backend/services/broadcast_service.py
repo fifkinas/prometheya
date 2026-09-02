@@ -84,6 +84,18 @@ DEFAULT_ANNOUNCE_GAIN = 250
 LIMITER_CEILING = 0.97
 
 
+def default_gong_path() -> Path:
+    """The two-tone chime that ships inside the image.
+
+    The gong the plant has always used, and the fallback for
+    `audio_settings.gong_audio` being NULL. Exported rather than inlined at its
+    one call site because the route that plays «Прослухати» for the current
+    gong has to read the same file, and two copies of a path into the image is
+    how one of them ends up pointing at nothing after a directory moves.
+    """
+    return Path(__file__).resolve().parent.parent / "public" / "sounds" / "ding_dong.mp3"
+
+
 def _gain_filter(gain_percent: int) -> str:
     """The ffmpeg filter chain for «play this N percent louder».
 
@@ -254,6 +266,7 @@ def play_announcement_audio(
     chime: bool = True,
     duck_percent: int = 10,
     announce_gain: int = DEFAULT_ANNOUNCE_GAIN,
+    gong: bytes | None = None,
 ) -> None:
     """Turn the radio down, say the thing at full volume, put the radio back.
 
@@ -286,6 +299,13 @@ def play_announcement_audio(
     bytes on the way out, so turning it down tomorrow costs nothing, and it
     covers the chime too: an announcement whose ding-dong is quieter than the
     words it introduces is a ding-dong that stops making anybody look up.
+
+    `gong` is the chime as bytes, when the plant has uploaded one of its own
+    (29.08.2026). None falls back to the ding-dong in the image, which is what
+    every announcement used until then. The bytes are passed in rather than
+    read here for the reason nothing in this module touches the database: it
+    plays sound, and `announce_service` — which has the session open anyway —
+    decides what sound.
     """
     snapshot: dict[str, str] = {}
     try:
@@ -304,15 +324,25 @@ def play_announcement_audio(
         for stream in snapshot:
             _run_audio("pactl", "set-sink-input-volume", stream, f"{duck_percent}%")
 
-        sounds_dir = Path(__file__).resolve().parent.parent / "public" / "sounds"
-
         # 2. The attention chime, when this announcement asked for one.
         if chime:
-            ding_dong_path = sounds_dir / "ding_dong.mp3"
-            if ding_dong_path.exists():
-                _play_mp3(ding_dong_path, announce_gain)
+            if gong:
+                # An uploaded gong, written out for the same reason the speech
+                # below is: ffmpeg reads a path, and a temporary file per
+                # playback is what keeps two announcements from sharing one.
+                with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as handle:
+                    handle.write(gong)
+                    gong_path = Path(handle.name)
+                try:
+                    _play_mp3(gong_path, announce_gain)
+                finally:
+                    gong_path.unlink(missing_ok=True)
             else:
-                logger.warning(f"[AUDIO] Файл не знайдено: {ding_dong_path}")
+                ding_dong_path = default_gong_path()
+                if ding_dong_path.exists():
+                    _play_mp3(ding_dong_path, announce_gain)
+                else:
+                    logger.warning(f"[AUDIO] Файл не знайдено: {ding_dong_path}")
 
         # 3. The words themselves, from a temporary file: ffmpeg reads a path,
         # and this way two announcements can never share one on disk.

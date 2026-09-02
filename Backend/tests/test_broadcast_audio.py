@@ -201,6 +201,47 @@ def test_the_chime_can_be_left_out(audio):
     assert len([c for c in audio.calls if c[0] == "paplay"]) == 1
 
 
+@pytest.fixture
+def played(monkeypatch, audio):
+    """Every `_play_mp3`, as (path, bytes) read before the file can be removed."""
+    seen: list[tuple[Path, bytes]] = []
+
+    def capture(mp3_path: Path, gain_percent: int = 100) -> None:
+        seen.append((mp3_path, mp3_path.read_bytes()))
+
+    monkeypatch.setattr(bs, "_play_mp3", capture)
+    return seen
+
+
+def test_an_uploaded_gong_is_played_instead_of_the_one_in_the_image(played):
+    """The owner's own chime, passed in as bytes rather than looked up here.
+
+    This module plays sound and knows nothing about the database, so the gong
+    arrives the same way the words do: as bytes, written to a temporary file
+    that is removed whatever happens.
+    """
+    bs.play_announcement_audio(SPEECH, chime=True, gong=b"my-own-bell")
+
+    assert [data for _path, data in played] == [b"my-own-bell", SPEECH]
+    # Both were temporary. An announcement a minute, all day, must not leave a
+    # file behind each time.
+    assert not any(path.exists() for path, _data in played)
+
+
+def test_without_an_uploaded_gong_the_one_in_the_image_still_plays(played):
+    bs.play_announcement_audio(SPEECH, chime=True)
+
+    gong_path, gong_bytes = played[0]
+    assert gong_path == bs.default_gong_path(), "the file in the image, not a copy of it"
+    assert gong_bytes == bs.default_gong_path().read_bytes()
+
+
+def test_the_gong_file_in_the_image_is_where_the_service_says_it_is():
+    """One path, exported, because the route that auditions it reads it too."""
+    assert bs.default_gong_path() == SOUNDS_DIR / "ding_dong.mp3"
+    assert bs.default_gong_path().exists(), "the chime ships with the repo"
+
+
 def test_a_silent_host_needs_nothing_ducked(audio, sinks):
     sinks.volumes = {}
 

@@ -129,6 +129,123 @@ def test_the_target_is_the_r128_one():
     assert ap.TARGET_TRUE_PEAK == -1.5
 
 
+# --- the reading speed ------------------------------------------------------
+
+
+def test_a_slower_tempo_becomes_an_atempo_stage(monkeypatch):
+    """The owner, 29.08.2026: «очень бистро читает».
+
+    ElevenLabs has no tempo control, so the answer is a filter stage in the
+    pass that was already running. 85% is a reading 15% slower, and the whole
+    of that is the `atempo=0.85` in front of the loudness filter.
+    """
+    fake = FakeFfmpeg(NORMAL)
+    monkeypatch.setattr(ap.subprocess, "run", fake)
+
+    assert ap.normalize_loudness(b"original", 85) == b"normalised"
+
+    assert fake.applied_filter.startswith("atempo=0.85,")
+    # Ahead of loudnorm, not instead of it: a stretched announcement still has
+    # to come out at -14 LUFS like everything else in the day.
+    assert "loudnorm" in fake.applied_filter
+
+
+def test_the_default_tempo_changes_the_filter_not_at_all(monkeypatch):
+    """100% must produce byte-for-byte the chain that existed before tempo did.
+
+    Otherwise the plant's setting reads as «unchanged» while every new
+    recording goes through a resampler nobody asked for.
+    """
+    fake = FakeFfmpeg(NORMAL)
+    monkeypatch.setattr(ap.subprocess, "run", fake)
+
+    ap.normalize_loudness(b"original", ap.DEFAULT_TEMPO)
+    with_tempo = fake.applied_filter
+
+    fake.calls.clear()
+    ap.normalize_loudness(b"original")
+
+    assert with_tempo == fake.applied_filter
+    assert "atempo" not in with_tempo
+
+
+def test_a_tempo_out_of_range_is_clamped_not_obeyed(monkeypatch):
+    """The last stage before the speakers refuses to fail over a bad number.
+
+    The CHECK and the route both stop 40 from being stored, so reaching here
+    means something already went wrong — and the useful answer then is the
+    slowest sensible reading, not a silent workshop.
+    """
+    fake = FakeFfmpeg(NORMAL)
+    monkeypatch.setattr(ap.subprocess, "run", fake)
+
+    ap.normalize_loudness(b"original", 40)
+
+    assert fake.applied_filter.startswith(f"atempo={ap.MIN_TEMPO / 100:.2f},")
+
+
+@pytest.mark.asyncio
+async def test_the_speech_tempo_reaches_the_pipeline_from_synthesis(monkeypatch):
+    """`synthesize` must not be the place the tempo is quietly dropped."""
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-key")
+    monkeypatch.setattr(ap.http, "get_client", lambda: FakeClient(FakeResponse(content=b"speech")))
+    seen: list[int] = []
+
+    def remember(raw: bytes, tempo: int = ap.DEFAULT_TEMPO) -> bytes:
+        seen.append(tempo)
+        return raw
+
+    monkeypatch.setattr(ap, "normalize_loudness", remember)
+
+    await ap.synthesize("Перерва", "voice-7", 80)
+
+    assert seen == [80]
+
+
+# --- is this even audio -----------------------------------------------------
+
+
+def test_a_file_with_an_audio_stream_is_accepted(monkeypatch):
+    def probes(argv, **kwargs):
+        assert argv[0] == "ffprobe"
+        return subprocess.CompletedProcess(argv, 0, "audio\n", "")
+
+    monkeypatch.setattr(ap.subprocess, "run", probes)
+
+    assert ap.has_audio_stream(b"anything") is True
+
+
+def test_a_photograph_named_mp3_is_not_audio(monkeypatch):
+    """The name and the content type are whatever the browser felt like sending.
+
+    Storing a picture as an announcement is silence at 10:20, which is the one
+    failure the panel cannot show anybody.
+    """
+
+    def finds_nothing(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, 1, "", "Invalid data found")
+
+    monkeypatch.setattr(ap.subprocess, "run", finds_nothing)
+
+    assert ap.has_audio_stream(b"\x89PNG\r\n") is False
+
+
+def test_a_missing_ffprobe_is_the_servers_fault_not_the_files(monkeypatch):
+    """Two different answers, because they need two different repairs.
+
+    «Your recording is no good» for a broken image would send somebody looking
+    for another microphone.
+    """
+
+    def missing(*a, **k):
+        raise FileNotFoundError("ffprobe")
+
+    monkeypatch.setattr(ap.subprocess, "run", missing)
+
+    with pytest.raises(ap.SynthesisError, match="ffprobe"):
+        ap.has_audio_stream(b"anything")
+
+
 def test_an_image_without_ffmpeg_keeps_the_audio(monkeypatch):
     """A quiet announcement is a complaint; no announcement is a missed break."""
 
@@ -188,7 +305,7 @@ class FakeClient:
 @pytest.fixture
 def no_normalisation(monkeypatch):
     """The loudness stage is tested above; here it would only be noise."""
-    monkeypatch.setattr(ap, "normalize_loudness", lambda raw: raw)
+    monkeypatch.setattr(ap, "normalize_loudness", lambda raw, tempo=ap.DEFAULT_TEMPO: raw)
 
 
 @pytest.mark.asyncio

@@ -364,12 +364,25 @@ async function postBlob(
  */
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
-/** Said by the browser and by nginx alike, so it is written once. */
+/**
+ * Said by the browser and by nginx alike, so it is written once.
+ *
+ * Photographs were the only thing this carried when it was written, and a
+ * sentence naming the wrong medium is worse than a vague one — hence
+ * `tooLarge` below, which every other kind of upload passes.
+ */
 const TOO_LARGE = 'Файл завеликий — оберіть фото до 10 МБ';
 
 export type UploadOptions = FetchOptions & {
     /** The multipart field name the route reads. */
     field?: string;
+    /**
+     * What to say about a file over the limit, when «фото» is not what was
+     * being uploaded. Match the route's own 413 wording: the same file can be
+     * refused here or by nginx or by the backend, and one file should not get
+     * three different sentences about it.
+     */
+    tooLarge?: string;
 };
 
 /**
@@ -388,11 +401,23 @@ export type UploadOptions = FetchOptions & {
  * back in it.
  */
 async function upload<T>(endpoint: string, file: File, options: UploadOptions = {}): Promise<T> {
-    const { field = 'file', headers, timeoutMs, signal, ...customOptions } = options;
+    // `method` is read out of the options rather than left to the spread
+    // below: a PUT that replaces something (the gong) and a POST that adds one
+    // (a photograph, a slot's recording) both come through here, and which
+    // verb wins should not depend on the order two object literals merge in.
+    const {
+        field = 'file',
+        tooLarge = TOO_LARGE,
+        method = 'POST',
+        headers,
+        timeoutMs,
+        signal,
+        ...customOptions
+    } = options;
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
 
     if (file.size > MAX_UPLOAD_BYTES) {
-        throw new ApiError(413, { detail: TOO_LARGE });
+        throw new ApiError(413, { detail: tooLarge });
     }
 
     const form = new FormData();
@@ -404,7 +429,7 @@ async function upload<T>(endpoint: string, file: File, options: UploadOptions = 
 
     try {
         const response = await fetch(`${API_BASE_URL}${cleanEndpoint}`, {
-            method: 'POST',
+            method,
             credentials: 'include',
             ...(headers ? { headers } : {}),
             body: form,
@@ -418,9 +443,7 @@ async function upload<T>(endpoint: string, file: File, options: UploadOptions = 
             if (isSessionDeath(endpoint, response.status)) sessionExpiredHandler?.();
             const detail = (data as { detail?: unknown }).detail;
             const explained =
-                response.status === 413 && typeof detail !== 'string'
-                    ? { detail: TOO_LARGE }
-                    : data;
+                response.status === 413 && typeof detail !== 'string' ? { detail: tooLarge } : data;
             throw new ApiError(response.status, explained);
         }
 

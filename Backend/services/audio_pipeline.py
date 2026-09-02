@@ -56,6 +56,20 @@ TARGET_LRA = 11.0
 
 FFMPEG_TIMEOUT_S = 120
 
+# How fast the voice reads, in percent of the synthesiser's natural pace.
+# ElevenLabs has no tempo control at all — the only knobs on the API call are
+# stability and similarity — so the owner's «очень бистро читает»
+# (29.08.2026) is answered here, with ffmpeg's `atempo`. Doing it in the
+# pipeline rather than at the synthesiser is what makes it apply to the gTTS
+# fallback too, and it costs nothing extra: pass two is already running.
+#
+# The bounds are ck_audio_settings_speech_tempo's. They also keep the filter
+# to a single `atempo` stage — ffmpeg accepts 0.5..2.0 in one, and chaining
+# two of them to reach further would be a slower voice nobody asked for.
+DEFAULT_TEMPO = 100
+MIN_TEMPO = 60
+MAX_TEMPO = 110
+
 # What every voice says when auditioned. Fixed, and short on purpose: it is
 # read to decide «is this voice understandable over the machines», and a
 # paragraph would only make the list slower to work through. Changing it
@@ -131,12 +145,14 @@ async def list_voices() -> list[dict[str, str]]:
     return listed
 
 
-async def synthesize(text: str, voice_id: str) -> bytes:
+async def synthesize(text: str, voice_id: str, tempo: int = DEFAULT_TEMPO) -> bytes:
     """Ukrainian speech as mp3 bytes, normalised and ready to play.
 
     The normalisation is not a separate step a caller might forget: an
     un-normalised announcement is the defect this module was written for, and
-    nothing in the plant wants one.
+    nothing in the plant wants one. `tempo` rides along with it for the same
+    reason — a caller that forgot it would quietly ship the fast voice the
+    owner complained about.
     """
     key = api_key()
     if not key:
@@ -178,7 +194,7 @@ async def synthesize(text: str, voice_id: str) -> bytes:
         # bytes is a failure here exactly as it is in broadcast_service.
         raise SynthesisError("Сервіс синтезу повернув порожній файл.")
 
-    return normalize_loudness(raw)
+    return normalize_loudness(raw, tempo)
 
 
 def _measure(path: Path) -> dict[str, str] | None:
@@ -268,12 +284,36 @@ def _filter_from(measured: dict[str, str] | None) -> str:
     )
 
 
-def normalize_loudness(mp3: bytes) -> bytes:
+def _tempo_stage(tempo: int) -> str:
+    """The `atempo` prefix for the filter chain, or nothing at all.
+
+    Nothing at all at 100, which is not only an optimisation: it keeps the
+    filter string for the plant's default byte-for-byte what it was before the
+    tempo existed, so an unchanged setting cannot produce a different-sounding
+    recording. `atempo` is a time-stretch — it changes how long the speech
+    takes, not how loud it is — so measuring the source and stretching in pass
+    two leaves the loudness numbers honest.
+
+    Clamped rather than refused: this is the last stage before the speakers,
+    and a settings row that somehow holds 500 should slow the voice to the
+    slowest sensible reading, not fail the announcement.
+    """
+    if tempo == DEFAULT_TEMPO:
+        return ""
+    bounded = min(max(tempo, MIN_TEMPO), MAX_TEMPO)
+    return f"atempo={bounded / 100:.2f},"
+
+
+def normalize_loudness(mp3: bytes, tempo: int = DEFAULT_TEMPO) -> bytes:
     """The same speech at a level that carries over a workshop, without clipping.
 
     Synchronous: two ffmpeg runs, a second or so. Returns the input unchanged
     if anything at all goes wrong — a quiet announcement is a complaint, no
     announcement is a break nobody hears about.
+
+    `tempo` below 100 also reads it more slowly. It is applied here and not at
+    playback because the alternative is decoding and re-stretching the file
+    every time 10:20 comes round, for a number that changes about once.
     """
     with tempfile.TemporaryDirectory(prefix="loudnorm-") as tmp:
         source = Path(tmp) / "in.mp3"
@@ -282,7 +322,7 @@ def normalize_loudness(mp3: bytes) -> bytes:
 
         try:
             measured = _measure(source)
-            loudnorm = _filter_from(measured)
+            loudnorm = _tempo_stage(tempo) + _filter_from(measured)
             applied = subprocess.run(  # noqa: S603 — fixed argv, the paths are ours
                 (
                     "ffmpeg",
@@ -326,3 +366,54 @@ def normalize_loudness(mp3: bytes) -> bytes:
             # — keep the audio, say so in the log.
             logger.warning(f"[ЗВУК] Нормалізація недоступна ({type(exc).__name__}: {exc})")
             return mp3
+
+
+def has_audio_stream(raw: bytes) -> bool:
+    """Whether these bytes are something the workshop can actually be played.
+
+    Asked by decoding rather than by looking at the name or the declared
+    content type, because both are whatever the browser felt like sending: a
+    `.mp3` that is really a photograph would be stored happily, and the failure
+    would surface at 10:20 as silence. ffprobe answering with an audio stream
+    is the whole test.
+
+    Synchronous, like everything else here; callers hand it to
+    `asyncio.to_thread` (invariant 21).
+
+    Raises `SynthesisError` when ffprobe itself cannot be run. That is not a
+    verdict on the file — it is the server missing a tool — and the two must
+    not come back as the same answer, or a broken image would read to whoever
+    is uploading as «your recording is no good».
+    """
+    with tempfile.TemporaryDirectory(prefix="probe-") as tmp:
+        path = Path(tmp) / "upload"
+        path.write_bytes(raw)
+        try:
+            result = subprocess.run(  # noqa: S603 — fixed argv, the path is ours
+                (
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "a:0",
+                    "-show_entries",
+                    "stream=codec_type",
+                    "-of",
+                    "csv=p=0",
+                    str(path),
+                ),
+                check=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=FFMPEG_TIMEOUT_S,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.error(f"[ЗВУК] ffprobe недоступний ({type(exc).__name__}: {exc})")
+            raise SynthesisError(
+                "Не вдалося перевірити файл: на сервері немає ffprobe — потрібен деплой "
+                "з оновленим образом."
+            ) from exc
+
+    return result.returncode == 0 and "audio" in (result.stdout or "")

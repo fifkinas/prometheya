@@ -62,7 +62,7 @@ async def slot(db):
 def synthesiser(monkeypatch):
     """ElevenLabs, faked at the module boundary. CI never calls the real one."""
 
-    async def fake(text: str, voice_id: str) -> bytes:
+    async def fake(text: str, voice_id: str, tempo: int = 100) -> bytes:
         return MP3
 
     monkeypatch.setattr(ann.audio_pipeline, "synthesize", fake)
@@ -72,7 +72,7 @@ def synthesiser(monkeypatch):
 
 @pytest.fixture
 def broken_synthesiser(monkeypatch):
-    async def fake(text: str, voice_id: str) -> bytes:
+    async def fake(text: str, voice_id: str, tempo: int = 100) -> bytes:
         raise ann.audio_pipeline.SynthesisError("Сервіс синтезу мовлення недоступний.")
 
     monkeypatch.setattr(ann.audio_pipeline, "synthesize", fake)
@@ -83,12 +83,16 @@ def broken_synthesiser(monkeypatch):
 @pytest.fixture
 def speaker(monkeypatch):
     """Records what would have gone to the workshop."""
-    played: list[tuple[bytes, bool, int, int]] = []
+    played: list[tuple[bytes, bool, int, int, bytes | None]] = []
 
     def fake(
-        mp3: bytes, chime: bool = True, duck_percent: int = 10, announce_gain: int = 250
+        mp3: bytes,
+        chime: bool = True,
+        duck_percent: int = 10,
+        announce_gain: int = 250,
+        gong: bytes | None = None,
     ) -> None:
-        played.append((mp3, chime, duck_percent, announce_gain))
+        played.append((mp3, chime, duck_percent, announce_gain, gong))
 
     monkeypatch.setattr(ann.broadcast_service, "play_announcement_audio", fake)
     return played
@@ -160,7 +164,7 @@ async def test_switching_a_slot_off_does_not_spend_a_synthesis(
     _worker, headers = director
     calls = []
 
-    async def counted(text: str, voice_id: str) -> bytes:
+    async def counted(text: str, voice_id: str, tempo: int = 100) -> bytes:
         calls.append(text)
         return MP3
 
@@ -196,11 +200,11 @@ async def test_changed_words_are_recorded_again(client, director, slot, with_a_v
 async def test_a_recording_that_no_longer_matches_its_text_is_marked_stale(db, slot):
     slot.audio = MP3
     slot.voice_id = "voice-7"
-    slot.audio_hash = ann.audio_hash(slot.text, "voice-7")
-    assert ann.is_stale(slot, "voice-7") is False
+    slot.audio_hash = ann.audio_hash(slot.text, "voice-7", 100)
+    assert ann.is_stale(slot, "voice-7", 100) is False
 
     slot.text = "Щось інше"
-    assert ann.is_stale(slot, "voice-7") is True
+    assert ann.is_stale(slot, "voice-7", 100) is True
 
 
 @pytest.mark.asyncio
@@ -213,9 +217,9 @@ async def test_changing_the_house_voice_marks_the_old_recordings(db, slot):
     """
     slot.audio = MP3
     slot.voice_id = "voice-7"
-    slot.audio_hash = ann.audio_hash(slot.text, "voice-7")
+    slot.audio_hash = ann.audio_hash(slot.text, "voice-7", 100)
 
-    assert ann.is_stale(slot, "voice-9") is True
+    assert ann.is_stale(slot, "voice-9", 100) is True
 
 
 @pytest.mark.asyncio
@@ -279,7 +283,7 @@ async def test_playing_a_slot_uses_the_configured_ducking(client, director, slot
     response = await client.post(f"/api/v1/audio/slots/{slot.id}/play", headers=headers)
 
     assert response.status_code == 200
-    assert speaker == [(MP3, True, 25, 250)]
+    assert speaker == [(MP3, True, 25, 250, None)]
 
 
 @pytest.mark.asyncio
@@ -302,7 +306,7 @@ async def test_a_slot_without_its_own_loudness_follows_the_global(
     response = await client.post(f"/api/v1/audio/slots/{slot.id}/play", headers=headers)
 
     assert response.status_code == 200
-    assert speaker == [(MP3, slot.chime, 10, 180)]
+    assert speaker == [(MP3, slot.chime, 10, 180, None)]
 
 
 @pytest.mark.asyncio
@@ -322,7 +326,7 @@ async def test_a_slot_with_its_own_loudness_plays_at_it(client, director, slot, 
     response = await client.post(f"/api/v1/audio/slots/{slot.id}/play", headers=headers)
 
     assert response.status_code == 200
-    assert speaker == [(MP3, slot.chime, 10, 140)]
+    assert speaker == [(MP3, slot.chime, 10, 140, None)]
 
 
 @pytest.mark.asyncio
@@ -575,7 +579,7 @@ def counting_synthesiser(monkeypatch):
     """Faked ElevenLabs that says how many times it was paid."""
     calls: list[tuple[str, str]] = []
 
-    async def fake(text: str, voice_id: str) -> bytes:
+    async def fake(text: str, voice_id: str, tempo: int = 100) -> bytes:
         calls.append((text, voice_id))
         return MP3
 
@@ -632,7 +636,7 @@ async def test_a_failed_synthesis_says_so_and_caches_nothing(client, director, d
 
     import api.routers.audio as audio_router
 
-    async def broken(text: str, voice_id: str) -> bytes:
+    async def broken(text: str, voice_id: str, tempo: int = 100) -> bytes:
         raise audio_router.audio_pipeline.SynthesisError("Сервіс синтезу мовлення недоступний.")
 
     monkeypatch.setattr(audio_router.audio_pipeline, "synthesize", broken)
@@ -795,5 +799,576 @@ async def test_the_panel_is_told_every_setting_it_has_to_send_back(client, direc
 
     assert response.status_code == 200
     data = response.json()["data"]
-    assert set(data) == {"voice_id", "duck_percent", "announce_gain", "elevenlabs_configured"}
+    assert set(data) == {
+        "voice_id",
+        "duck_percent",
+        "announce_gain",
+        "speech_tempo",
+        "elevenlabs_configured",
+        "custom_gong",
+    }
     assert data["announce_gain"] == 250
+    assert data["speech_tempo"] == 100
+
+
+# --- how fast the voice reads -----------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_reading_speed_is_part_of_what_a_recording_was_made_from(db, slot):
+    """The owner, 29.08.2026: «очень бистро читает».
+
+    The tempo is baked into the mp3 at synthesis, unlike the two loudness
+    knobs, so a recording made at 100% is not the recording the settings now
+    call for — and the panel has to say so rather than keep playing the fast
+    one for ever.
+    """
+    slot.audio = MP3
+    slot.voice_id = "voice-7"
+    slot.audio_hash = ann.audio_hash(slot.text, "voice-7", 100)
+
+    assert ann.is_stale(slot, "voice-7", 100) is False
+    assert ann.is_stale(slot, "voice-7", 85) is True
+
+
+@pytest.mark.asyncio
+async def test_a_slot_is_recorded_at_the_speed_the_settings_ask_for(
+    client, director, slot, with_a_voice, db, monkeypatch
+):
+    _worker, headers = director
+    with_a_voice.speech_tempo = 85
+    await db.flush()
+    asked: list[int] = []
+
+    async def fake(text: str, voice_id: str, tempo: int = 100) -> bytes:
+        asked.append(tempo)
+        return MP3
+
+    monkeypatch.setattr(ann.audio_pipeline, "synthesize", fake)
+
+    response = await client.post(f"/api/v1/audio/slots/{slot.id}/voice", headers=headers)
+
+    assert response.status_code == 200
+    assert asked == [85]
+    # And the row records that speed, so it does not immediately read as stale.
+    assert response.json()["data"]["stale"] is False
+
+
+@pytest.mark.asyncio
+async def test_the_journal_names_the_tempo_that_moved(client, director, with_a_voice, db):
+    _worker, headers = director
+
+    response = await client.put(
+        "/api/v1/audio/settings",
+        json={
+            "voice_id": "voice-7",
+            "duck_percent": 10,
+            "announce_gain": 250,
+            "speech_tempo": 85,
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200
+
+    res = await db.execute(
+        select(AdminActionLog.description)
+        .where(AdminActionLog.action_type == "Звук")
+        .order_by(AdminActionLog.id.desc())
+    )
+    line = res.scalars().first()
+    assert line is not None
+    assert "темп мовлення — 85%" in line
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tempo", [59, 111, 0])
+async def test_a_reading_speed_outside_the_range_is_refused(client, director, db, tempo):
+    """The bounds the CHECK holds, refused at the edge with a field error."""
+    _worker, headers = director
+    before = (await ann.get_settings(db)).speech_tempo
+
+    response = await client.put(
+        "/api/v1/audio/settings",
+        json={
+            "voice_id": None,
+            "duck_percent": 10,
+            "announce_gain": 250,
+            "speech_tempo": tempo,
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+    assert (await ann.get_settings(db)).speech_tempo == before
+
+
+# --- a recording somebody made themselves -----------------------------------
+
+
+@pytest.fixture
+def accepts_any_audio(monkeypatch):
+    """ffprobe and loudnorm, faked: neither is the subject of these tests."""
+    import api.routers.audio as audio_router
+
+    monkeypatch.setattr(audio_router.audio_pipeline, "has_audio_stream", lambda raw: True)
+    monkeypatch.setattr(
+        audio_router.audio_pipeline,
+        "normalize_loudness",
+        lambda raw, tempo=100: b"levelled:" + raw,
+    )
+
+
+@pytest.fixture
+def refuses_any_audio(monkeypatch):
+    import api.routers.audio as audio_router
+
+    monkeypatch.setattr(audio_router.audio_pipeline, "has_audio_stream", lambda raw: False)
+
+
+@pytest.mark.asyncio
+async def test_an_uploaded_recording_replaces_the_synthesised_one(
+    client, director, slot, accepts_any_audio, db
+):
+    """The owner, 29.08.2026: «поле куда можно прикрепить свой файл»."""
+    _worker, headers = director
+
+    response = await client.post(
+        f"/api/v1/audio/slots/{slot.id}/audio",
+        files={"recording": ("jingle.mp3", b"my-own-voice", "audio/mpeg")},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["audio_source"] == "upload"
+    await db.refresh(slot)
+    # Levelled on the way in, like everything else that plays in the workshop.
+    assert slot.audio == b"levelled:my-own-voice"
+    # Neither means anything for a file nobody synthesised, and stale values
+    # would have the panel claim a voice this recording has never been in.
+    assert slot.voice_id is None
+    assert slot.audio_hash is None
+
+
+@pytest.mark.asyncio
+async def test_an_uploaded_recording_never_goes_out_of_date(
+    client, director, slot, accepts_any_audio, db
+):
+    """Its text is a caption, not a script — nothing about the row made it.
+
+    Re-typing the caption so the schedule reads sensibly must not offer to
+    overwrite a file somebody recorded, and neither must changing the house
+    voice.
+    """
+    _worker, headers = director
+    await client.post(
+        f"/api/v1/audio/slots/{slot.id}/audio",
+        files={"recording": ("jingle.mp3", b"my-own-voice", "audio/mpeg")},
+        headers=headers,
+    )
+    await db.refresh(slot)
+
+    slot.text = "Зовсім інший підпис"
+    assert ann.is_stale(slot, "voice-9", 60) is False
+
+
+@pytest.mark.asyncio
+async def test_editing_the_caption_of_an_upload_does_not_re_record_it(
+    client, director, slot, accepts_any_audio, with_a_voice, db, monkeypatch
+):
+    _worker, headers = director
+    await client.post(
+        f"/api/v1/audio/slots/{slot.id}/audio",
+        files={"recording": ("jingle.mp3", b"my-own-voice", "audio/mpeg")},
+        headers=headers,
+    )
+    calls: list[str] = []
+
+    async def counted(text: str, voice_id: str, tempo: int = 100) -> bytes:
+        calls.append(text)
+        return MP3
+
+    monkeypatch.setattr(ann.audio_pipeline, "synthesize", counted)
+
+    # No `synthesize` key at all: the panel sends none when nobody touched the
+    # switch, and the standing rule — «record when the words changed» — would
+    # throw away a file somebody made over a corrected typo.
+    response = await client.put(
+        f"/api/v1/audio/slots/{slot.id}",
+        json={
+            "time": "10:20",
+            "text": "Інший підпис",
+            "enabled": True,
+            "chime": False,
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert calls == [], "the caption changed, the recording is still theirs"
+    await db.refresh(slot)
+    assert slot.audio == b"levelled:my-own-voice"
+    assert slot.audio_source == "upload"
+
+
+@pytest.mark.asyncio
+async def test_recording_an_uploaded_slot_again_hands_it_back_to_the_machine(
+    client, director, slot, accepts_any_audio, with_a_voice, synthesiser, db
+):
+    """«Озвучити» is the deliberate, pressed undo for an upload."""
+    _worker, headers = director
+    await client.post(
+        f"/api/v1/audio/slots/{slot.id}/audio",
+        files={"recording": ("jingle.mp3", b"my-own-voice", "audio/mpeg")},
+        headers=headers,
+    )
+
+    response = await client.post(f"/api/v1/audio/slots/{slot.id}/voice", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["data"]["audio_source"] == "tts"
+    await db.refresh(slot)
+    assert slot.audio == MP3
+
+
+@pytest.mark.asyncio
+async def test_a_file_with_no_sound_in_it_is_refused_in_words(
+    client, director, slot, refuses_any_audio, db
+):
+    """Checked by decoding, because the name and the content type are free text."""
+    _worker, headers = director
+
+    response = await client.post(
+        f"/api/v1/audio/slots/{slot.id}/audio",
+        files={"recording": ("photo.mp3", b"\x89PNG\r\n", "audio/mpeg")},
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+    assert "немає звуку" in response.json()["detail"]
+    await db.refresh(slot)
+    assert slot.audio is None
+
+
+@pytest.mark.asyncio
+async def test_an_empty_upload_is_refused(client, director, slot, accepts_any_audio):
+    _worker, headers = director
+
+    response = await client.post(
+        f"/api/v1/audio/slots/{slot.id}/audio",
+        files={"recording": ("silence.mp3", b"", "audio/mpeg")},
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+    assert "порожній" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_a_foreman_cannot_upload_a_recording(client, make_worker, auth_cookie, slot):
+    foreman = await make_worker(role="sub_admin")
+
+    response = await client.post(
+        f"/api/v1/audio/slots/{slot.id}/audio",
+        files={"recording": ("jingle.mp3", b"x", "audio/mpeg")},
+        headers=auth_cookie(foreman),
+    )
+
+    assert response.status_code == 403
+
+
+# --- record it, re-record it, or leave it alone -----------------------------
+
+
+@pytest.mark.asyncio
+async def test_saving_with_the_recording_switched_off_spends_nothing(
+    client, director, slot, with_a_voice, monkeypatch
+):
+    """The owner, 29.08.2026: «озвучивать или переозвучивать или не озвучивать».
+
+    Changed wording used to mean a recording, always. That is wrong for
+    somebody fixing a typo in the caption of an uploaded file, and for anybody
+    editing a batch of slots before recording them in one go.
+    """
+    _worker, headers = director
+    calls: list[str] = []
+
+    async def counted(text: str, voice_id: str, tempo: int = 100) -> bytes:
+        calls.append(text)
+        return MP3
+
+    monkeypatch.setattr(ann.audio_pipeline, "synthesize", counted)
+
+    response = await client.put(
+        f"/api/v1/audio/slots/{slot.id}",
+        json={
+            "time": "10:20",
+            "text": "Геть інші слова",
+            "enabled": True,
+            "chime": False,
+            "synthesize": False,
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["text"] == "Геть інші слова"
+    assert calls == [], "asked not to record"
+
+
+@pytest.mark.asyncio
+async def test_asking_for_a_recording_of_unchanged_words_gets_one(
+    client, director, slot, with_a_voice, monkeypatch
+):
+    """The other half of the switch: a voice that read one word oddly."""
+    _worker, headers = director
+    calls: list[str] = []
+
+    async def counted(text: str, voice_id: str, tempo: int = 100) -> bytes:
+        calls.append(text)
+        return MP3
+
+    monkeypatch.setattr(ann.audio_pipeline, "synthesize", counted)
+
+    response = await client.put(
+        f"/api/v1/audio/slots/{slot.id}",
+        json={
+            "time": "10:20",
+            "text": slot.text,
+            "enabled": True,
+            "chime": False,
+            "synthesize": True,
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert calls == [slot.text]
+
+
+@pytest.mark.asyncio
+async def test_a_new_slot_can_be_saved_silently_for_its_own_recording(
+    client, director, with_a_voice, monkeypatch, db
+):
+    _worker, headers = director
+    calls: list[str] = []
+
+    async def counted(text: str, voice_id: str, tempo: int = 100) -> bytes:
+        calls.append(text)
+        return MP3
+
+    monkeypatch.setattr(ann.audio_pipeline, "synthesize", counted)
+
+    response = await client.post(
+        "/api/v1/audio/slots",
+        json={
+            "time": "12:30",
+            "text": "Тут буде свій запис",
+            "enabled": False,
+            "synthesize": False,
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["has_audio"] is False
+    assert response.json()["warning"] is None, "nothing failed — nothing was attempted"
+    assert calls == []
+
+
+# --- hearing a sentence before it becomes a slot ----------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_editor_can_hear_a_sentence_without_saving_it(
+    client, director, with_a_voice, db, counting_synthesiser
+):
+    """The owner, 29.08.2026: «кнопку прослушивания тестового возле поля текст».
+
+    Nothing is stored — not a slot, not a cached clip — because the whole point
+    is that the wording is different every time it is pressed.
+    """
+    _worker, headers = director
+    before = len((await db.execute(select(AnnouncementSlot.id))).scalars().all())
+
+    response = await client.post(
+        "/api/v1/audio/preview-text",
+        json={"text": "Перекур п'ять хвилин"},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/mpeg"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.content == MP3
+    assert counting_synthesiser == [("Перекур п'ять хвилин", "voice-7")]
+    after = len((await db.execute(select(AnnouncementSlot.id))).scalars().all())
+    assert after == before
+    assert (await db.execute(select(VoicePreview))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_the_test_listen_uses_the_house_voice_and_speed(
+    client, director, with_a_voice, db, monkeypatch
+):
+    _worker, headers = director
+    with_a_voice.speech_tempo = 70
+    await db.flush()
+    asked: list[tuple[str, int]] = []
+
+    import api.routers.audio as audio_router
+
+    async def fake(text: str, voice_id: str, tempo: int = 100) -> bytes:
+        asked.append((voice_id, tempo))
+        return MP3
+
+    monkeypatch.setattr(audio_router.audio_pipeline, "synthesize", fake)
+    monkeypatch.setattr(audio_router.audio_pipeline, "is_configured", lambda: True)
+
+    response = await client.post(
+        "/api/v1/audio/preview-text", json={"text": "Перевірка"}, headers=headers
+    )
+
+    assert response.status_code == 200
+    assert asked == [("voice-7", 70)]
+
+
+@pytest.mark.asyncio
+async def test_a_test_listen_never_reaches_the_workshop(
+    client, director, with_a_voice, counting_synthesiser, speaker
+):
+    # Somebody at a desk writing an announcement must not broadcast every draft
+    # of it to a hundred people. «У цех» is the button that does that.
+    _worker, headers = director
+
+    await client.post("/api/v1/audio/preview-text", json={"text": "Чернетка"}, headers=headers)
+
+    assert speaker == []
+
+
+@pytest.mark.asyncio
+async def test_the_test_listen_says_which_setting_is_missing(client, director, db, monkeypatch):
+    """No voice chosen is a setting to fix, not a broken button."""
+    _worker, headers = director
+    import api.routers.audio as audio_router
+
+    monkeypatch.setattr(audio_router.audio_pipeline, "is_configured", lambda: True)
+
+    response = await client.post(
+        "/api/v1/audio/preview-text", json={"text": "Перевірка"}, headers=headers
+    )
+
+    assert response.status_code == 503
+    assert "Не обрано голос" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_a_foreman_cannot_spend_a_synthesis_on_a_test_listen(
+    client, make_worker, auth_cookie
+):
+    foreman = await make_worker(role="sub_admin")
+
+    response = await client.post(
+        "/api/v1/audio/preview-text", json={"text": "Перевірка"}, headers=auth_cookie(foreman)
+    )
+
+    assert response.status_code == 403
+
+
+# --- the gong ---------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_standard_gong_is_what_plays_until_one_is_uploaded(client, director, db):
+    """The ding-dong in the image, which is what the plant has always heard."""
+    _worker, headers = director
+
+    response = await client.get("/api/v1/audio/gong", headers=headers)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/mpeg"
+    assert response.content == ann.broadcast_service.default_gong_path().read_bytes()
+    settings = await ann.get_settings(db)
+    assert settings.gong_audio is None
+
+
+@pytest.mark.asyncio
+async def test_an_uploaded_gong_replaces_it_and_can_be_put_back(
+    client, director, accepts_any_audio, db
+):
+    """Asked for on 29.08.2026: replacing the chime used to be a deploy."""
+    _worker, headers = director
+
+    uploaded = await client.put(
+        "/api/v1/audio/gong",
+        files={"gong": ("bell.mp3", b"my-bell", "audio/mpeg")},
+        headers=headers,
+    )
+    assert uploaded.status_code == 200
+
+    heard = await client.get("/api/v1/audio/gong", headers=headers)
+    assert heard.content == b"levelled:my-bell"
+    settings = await client.get("/api/v1/audio/settings", headers=headers)
+    assert settings.json()["data"]["custom_gong"] is True
+
+    restored = await client.delete("/api/v1/audio/gong", headers=headers)
+    assert restored.status_code == 200
+    back = await client.get("/api/v1/audio/gong", headers=headers)
+    assert back.content == ann.broadcast_service.default_gong_path().read_bytes()
+
+
+@pytest.mark.asyncio
+async def test_a_gong_that_is_not_audio_is_refused_in_words(
+    client, director, refuses_any_audio, db
+):
+    _worker, headers = director
+
+    response = await client.put(
+        "/api/v1/audio/gong",
+        files={"gong": ("bell.mp3", b"\x89PNG\r\n", "audio/mpeg")},
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+    assert "немає звуку" in response.json()["detail"]
+    assert (await ann.get_settings(db)).gong_audio is None
+
+
+@pytest.mark.asyncio
+async def test_the_uploaded_gong_is_what_the_workshop_gets(client, director, slot, db, speaker):
+    """The bytes have to reach the player, not merely the database."""
+    _worker, headers = director
+    slot.audio = MP3
+    slot.chime = True
+    settings = await ann.get_settings(db)
+    settings.gong_audio = b"my-bell"
+    await db.flush()
+
+    response = await client.post(f"/api/v1/audio/slots/{slot.id}/play", headers=headers)
+
+    assert response.status_code == 200
+    assert speaker == [(MP3, True, 10, 250, b"my-bell")]
+
+
+@pytest.mark.asyncio
+async def test_a_slot_without_a_chime_is_sent_no_gong(client, director, slot, db, speaker):
+    """Most slots have none: seventeen ding-dongs a day is how people stop hearing it."""
+    _worker, headers = director
+    slot.audio = MP3
+    slot.chime = False
+    settings = await ann.get_settings(db)
+    settings.gong_audio = b"my-bell"
+    await db.flush()
+
+    response = await client.post(f"/api/v1/audio/slots/{slot.id}/play", headers=headers)
+
+    assert response.status_code == 200
+    assert speaker == [(MP3, False, 10, 250, None)]
+
+
+@pytest.mark.asyncio
+async def test_a_foreman_cannot_change_the_gong(client, make_worker, auth_cookie):
+    foreman = await make_worker(role="sub_admin")
+
+    response = await client.delete("/api/v1/audio/gong", headers=auth_cookie(foreman))
+
+    assert response.status_code == 403

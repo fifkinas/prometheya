@@ -67,9 +67,13 @@ ROLES_ARE_DATA = "f2a6c9b4d817"
 # is asked to move.
 PRINTERS_LANDED = "b3e7a1d5c084"
 
+# The last revision before c3f8b1d64a29 — the first point at which the two
+# audio tables exist and can be damaged the way somebody with psql would.
+AUDIO_LANDED = "d7a3f9c2e815"
+
 # The revision a4e7c2b9f513 sits on. Dropping a constraint is the one kind of
 # migration whose dangerous direction is DOWN: coming back up the ladder means
-# re-imposing a rule on rows that were legal while it was off. Step [8] walks
+# re-imposing a rule on rows that were legal while it was off. The last step walks
 # it, because "the downgrade repairs first" is a claim, not a fact, until
 # something has actually run it against rows that violate the constraint.
 BEFORE_OPTIONAL_STEALTH = "d2f9a4c1e7b6"
@@ -498,6 +502,61 @@ INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, special
 
 
 # --------------------------------------------------------------------------
+# Applied once the two audio tables exist: the state c3f8b1d64a29 walks into.
+#
+# The tempo column added by hand — nullable, no default, and holding 150,
+# which is faster than the rule the migration is about to impose allows. The
+# ADD CONSTRAINT fails on that row unless the value is repaired first.
+#
+# `audio_source` the same way, across five slots that between them cover every
+# answer the migration has to give:
+#
+#   * 9701 — a recorded slot whose hash matches the OLD formula exactly. Its
+#     hash must be rewritten to the new one at tempo 100, or the panel greets
+#     deploy day with «Запис застарів» on audio that is perfectly correct, and
+#     the repair it offers is a paid re-synthesis of all sixteen.
+#   * 9702 — the same, with no voice recorded, so the `voice_id or ''` half of
+#     the formula is exercised too. Its source says «файл», which is not a
+#     word the vocabulary knows.
+#   * 9703 — text edited after the recording was made, so its hash already
+#     disagreed. It must be left alone: that row IS stale, and rewriting it
+#     would tell the owner an old mp3 matches the new words.
+#   * 9704 — a hash with no recording behind it. Nothing to protect, nothing
+#     to rewrite.
+#   * 9705 — a source the vocabulary does know, typed in by hand. Left alone,
+#     like the «неофіційно» in OFFICE_COLUMNS_BY_HAND above.
+# --------------------------------------------------------------------------
+AUDIO_BY_HAND = """
+ALTER TABLE audio_settings ADD COLUMN speech_tempo INTEGER;
+UPDATE audio_settings SET speech_tempo = 150 WHERE id = 1;
+
+ALTER TABLE announcement_slots ADD COLUMN audio_source VARCHAR(10);
+
+INSERT INTO announcement_slots
+    (id, time, text, enabled, chime, voice_id, audio, audio_hash, audio_source)
+VALUES
+    (9701, TIME '03:01', 'Обід о дванадцятій', true, false, 'voice-house',
+     decode('4944330300', 'hex'),
+     encode(sha256(convert_to('voice-house' || chr(10) || 'Обід о дванадцятій', 'UTF8')), 'hex'),
+     NULL),
+    (9702, TIME '03:02', 'Кінець зміни', true, false, NULL,
+     decode('4944330300', 'hex'),
+     encode(sha256(convert_to(chr(10) || 'Кінець зміни', 'UTF8')), 'hex'),
+     'файл'),
+    (9703, TIME '03:03', 'Текст, виправлений після запису', true, false, 'voice-house',
+     decode('4944330300', 'hex'),
+     encode(sha256(convert_to('voice-house' || chr(10) || 'Текст до правки', 'UTF8')), 'hex'),
+     'tts'),
+    (9704, TIME '03:04', 'Слова без запису', true, false, 'voice-house',
+     NULL,
+     encode(sha256(convert_to('voice-house' || chr(10) || 'Слова без запису', 'UTF8')), 'hex'),
+     NULL),
+    (9705, TIME '03:05', 'Підпис до власного запису', true, false, NULL,
+     decode('4944330300', 'hex'), NULL, 'upload');
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -525,7 +584,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/9] schema at {BEFORE}")
+        print(f"[1/10] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -534,11 +593,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/9] seeding a thoroughly broken database")
+        print("[2/10] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/9] alembic upgrade {MIDPOINT}")
+        print(f"[3/10] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -547,12 +606,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/9] drifting the schema the way production has drifted before")
+        print("[4/10] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/9] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/10] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -570,7 +629,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/9] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/10] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -588,7 +647,21 @@ def main() -> int:
             conn.execute(TRAINEE_POSTS_BY_HAND)
             conn.execute(RIGHTS_BY_HAND)
 
-        print("[7/9] alembic upgrade head")
+        print(
+            f"[7/10] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            "added by hand and five slots that answer differently"
+        )
+        subprocess.run(
+            ["alembic", "upgrade", AUDIO_LANDED],
+            cwd=backend,
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(AUDIO_BY_HAND)
+
+        print("[8/10] alembic upgrade head")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -603,12 +676,12 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[8/9] checking what it did")
+        print("[9/10] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
         print(
-            f"[9/9] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
+            f"[10/10] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
@@ -2037,6 +2110,111 @@ def verify(conn: psycopg.Connection) -> None:
     )
     conn.execute("DELETE FROM announcement_slots WHERE text = 'Перевірка гучності'")
 
+    print("\n how fast it is read, and who recorded it")
+    check(
+        one("SELECT speech_tempo FROM audio_settings WHERE id = 1") == 110,
+        "150% typed into a hand-added column comes out at the ceiling, not back at "
+        "100 — somebody wanted the reading changed in that direction, and the rule "
+        "decides only how far it may go",
+    )
+    check(
+        one(
+            "SELECT is_nullable FROM information_schema.columns WHERE "
+            "table_name = 'audio_settings' AND column_name = 'speech_tempo'"
+        )
+        == "NO",
+        "and the column ends NOT NULL however it got here: an empty tempo is neither "
+        "a speed nor «як зараз», and it reaches ffmpeg as a filter string with a hole "
+        "in it",
+    )
+    check(
+        refused(conn, "UPDATE audio_settings SET speech_tempo = 59 WHERE id = 1")
+        and refused(conn, "UPDATE audio_settings SET speech_tempo = 111 WHERE id = 1"),
+        "slower than 60% or faster than 110% is refused — past either end `atempo` "
+        "stops sounding like a person reading and starts sounding like a fault",
+    )
+    check(
+        one("SELECT count(*) FROM audio_settings WHERE gong_audio IS NOT NULL") == 0,
+        "and no gong was invented: NULL is the ding-dong baked into the image, which "
+        "is the one the plant has always heard",
+    )
+    check(
+        one("SELECT audio_source FROM announcement_slots WHERE id = 9702") == "tts",
+        "«файл» in the source column becomes «синтезовано» — the safe direction, "
+        "because a row wrongly called «upload» is never offered re-recording again, "
+        "while a row wrongly called «tts» at worst grows an «Озвучити» button",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM announcement_slots WHERE id IN (9701, 9704) "
+            "AND audio_source = 'tts'"
+        )
+        == 2,
+        "so does an empty one, and the seeded slots with it — everything recorded "
+        "before today was recorded by the synthesiser, by definition",
+    )
+    check(
+        one("SELECT audio_source FROM announcement_slots WHERE id = 9705") == "upload",
+        "while a value the vocabulary does know is left alone",
+    )
+    check(
+        one(
+            "SELECT is_nullable FROM information_schema.columns WHERE "
+            "table_name = 'announcement_slots' AND column_name = 'audio_source'"
+        )
+        == "NO",
+        "and this column too ends NOT NULL with its default, so the next slot anybody "
+        "adds says where its bytes came from",
+    )
+    check(
+        refused(
+            conn,
+            "UPDATE announcement_slots SET audio_source = 'файл' WHERE id = 9701",
+        ),
+        "the rule bites now: a recording is either synthesised or uploaded, and a "
+        "third word here means `is_stale` stops being able to answer",
+    )
+    new_hash = (
+        "encode(sha256(convert_to(coalesce(voice_id, '') || chr(10) || text || "
+        "chr(10) || '100', 'UTF8')), 'hex')"
+    )
+    check(
+        one(f"SELECT audio_hash = {new_hash} FROM announcement_slots WHERE id = 9701"),
+        "a slot whose signature matched the old formula exactly was rewritten to the "
+        "new one at tempo 100 — which is the speed it was recorded at, there being no "
+        "other. Without this the plant's sixteen slots all read «Запис застарів» on "
+        "deploy day and the repair on offer is sixteen paid re-syntheses",
+    )
+    check(
+        one(f"SELECT audio_hash = {new_hash} FROM announcement_slots WHERE id = 9702"),
+        "including one recorded before the house voice was chosen: the formula joins "
+        "an absent voice as an empty string, and reading NULL there would rewrite the "
+        "row to a signature nothing can ever match",
+    )
+    check(
+        one(
+            "SELECT audio_hash = encode(sha256(convert_to('voice-house' || chr(10) || "
+            "'Текст до правки', 'UTF8')), 'hex') FROM announcement_slots WHERE id = 9703"
+        ),
+        "a slot whose text was edited after it was recorded keeps the signature it "
+        "had. It disagreed with its own row before this migration and it disagrees "
+        "after: that row IS stale, and rewriting it would tell the owner an old mp3 "
+        "matches the new words",
+    )
+    check(
+        one(
+            "SELECT audio_hash = encode(sha256(convert_to('voice-house' || chr(10) || "
+            "'Слова без запису', 'UTF8')), 'hex') FROM announcement_slots WHERE id = 9704"
+        ),
+        "and a signature with no recording behind it is left where it is — there is "
+        "nothing to protect from going stale",
+    )
+    check(
+        one("SELECT audio_hash IS NULL FROM announcement_slots WHERE id = 9705"),
+        "nor was one invented for the uploaded recording: it was not derived from the "
+        "row, so no arrangement of the row can put it out of date",
+    )
+
     print("\n the tablets' password moves in from the environment")
     check(
         one("SELECT count(*) FROM kiosk_settings") == 1,
@@ -2276,7 +2454,9 @@ def verify(conn: psycopg.Connection) -> None:
         "ck_payouts_total",
         "ck_payouts_rates",
         "ck_audio_settings_announce_gain",
+        "ck_audio_settings_speech_tempo",
         "ck_announcement_slots_gain",
+        "ck_announcement_slots_audio_source",
         "ck_kiosk_settings_singleton",
         "ck_workers_permission_overlap",
         # ck_workers_stealth_reason is deliberately absent: a4e7c2b9f513 drops

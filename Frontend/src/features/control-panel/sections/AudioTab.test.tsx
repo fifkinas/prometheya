@@ -36,6 +36,10 @@ vi.mock('@/api/audio.api', async (importOriginal) => {
             getVoices: vi.fn(),
             getSettings: vi.fn(),
             updateSettings: vi.fn(),
+            uploadSlotAudio: vi.fn(),
+            previewText: vi.fn(),
+            uploadGong: vi.fn(),
+            deleteGong: vi.fn(),
         },
     };
 });
@@ -77,6 +81,7 @@ const SLOTS: AnnouncementSlot[] = [
         has_audio: true,
         stale: false,
         voice_id: 'voice-7',
+        audio_source: 'tts',
     },
     {
         id: 11,
@@ -88,13 +93,30 @@ const SLOTS: AnnouncementSlot[] = [
         has_audio: false,
         stale: true,
         voice_id: null,
+        audio_source: 'tts',
     },
 ];
+
+/** A slot holding a recording somebody made themselves, for the tests about those. */
+const UPLOADED: AnnouncementSlot = {
+    id: 12,
+    time: '16:00',
+    text: 'Кінець зміни.',
+    enabled: true,
+    chime: false,
+    gain: null,
+    has_audio: true,
+    stale: false,
+    voice_id: null,
+    audio_source: 'upload',
+};
 
 const SETTINGS: AudioSettings = {
     voice_id: 'voice-7',
     duck_percent: 10,
     announce_gain: 250,
+    speech_tempo: 100,
+    custom_gong: false,
     elevenlabs_configured: true,
 };
 
@@ -138,6 +160,19 @@ beforeEach(() => {
     vi.mocked(audioApi.editSlot).mockResolvedValue({ data: SLOTS[0]!, warning: null });
     vi.mocked(audioApi.addSlot).mockResolvedValue({ data: SLOTS[0]!, warning: null });
     vi.mocked(audioApi.updateSettings).mockResolvedValue({ status: 'success' });
+    vi.mocked(audioApi.uploadSlotAudio).mockResolvedValue({
+        status: 'success',
+        message: 'Свій запис завантажено',
+    });
+    vi.mocked(audioApi.previewText).mockResolvedValue(new Blob(['mp3'], { type: 'audio/mpeg' }));
+    vi.mocked(audioApi.uploadGong).mockResolvedValue({
+        status: 'success',
+        message: 'Свій гонг завантажено',
+    });
+    vi.mocked(audioApi.deleteGong).mockResolvedValue({
+        status: 'success',
+        message: 'Повернуто штатний гонг',
+    });
     vi.mocked(directorApi.getAudioStatus).mockResolvedValue([]);
     vi.mocked(directorApi.broadcast).mockResolvedValue({
         status: 'success',
@@ -225,21 +260,65 @@ describe('the schedule card', () => {
         expect(screen.getByText('З гонгом')).toBeInTheDocument();
     });
 
-    it('offers «Озвучити» only where the recording is missing or out of date', async () => {
+    it('keeps «Озвучити» in every row and greys out the ones with nothing to do', async () => {
+        // It used to be rendered only where it applied, which is what made the
+        // switch and the buttons sit at a different distance from the left edge
+        // in every row («кнопки и поля гуляют», 29.08.2026). The button stays;
+        // what changes is whether it can be pressed.
         renderTab();
 
         await screen.findByText('10:20');
-        // One button, not two: the 10:20 slot is recorded and current.
-        expect(screen.getAllByRole('button', { name: 'Озвучити' })).toHaveLength(1);
+        expect(screen.getAllByRole('button', { name: 'Озвучити' })).toHaveLength(2);
+        expect(
+            within(await row("Увага! Перерва п'ять хвилин.")).getByRole('button', {
+                name: 'Озвучити',
+            }),
+        ).toBeDisabled();
+        expect(
+            within(await row('Обідня перерва.')).getByRole('button', { name: 'Озвучити' }),
+        ).toBeEnabled();
     });
 
     it('records a slot again on request', async () => {
         renderTab();
         const user = userEvent.setup();
 
-        await user.click(await screen.findByRole('button', { name: 'Озвучити' }));
+        await user.click(
+            within(await row('Обідня перерва.')).getByRole('button', { name: 'Озвучити' }),
+        );
 
         await waitFor(() => expect(audioApi.voiceSlot).toHaveBeenCalledWith(11));
+    });
+
+    it('badges a slot holding somebody’s own recording, and leaves «Озвучити» open to it', async () => {
+        // The way back to the machine voice — the only one, since the uploaded
+        // bytes are not derived from anything the panel can regenerate.
+        vi.mocked(audioApi.getSlots).mockResolvedValue([UPLOADED]);
+        renderTab();
+
+        const uploaded = await row('Кінець зміни.');
+        expect(within(uploaded).getByText('Свій запис')).toBeInTheDocument();
+        expect(within(uploaded).queryByText('Озвучено')).not.toBeInTheDocument();
+        expect(within(uploaded).getByRole('button', { name: 'Озвучити' })).toBeEnabled();
+    });
+
+    it('asks before replacing somebody’s own recording with a synthesised one', async () => {
+        vi.mocked(audioApi.getSlots).mockResolvedValue([UPLOADED]);
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(
+            within(await row('Кінець зміни.')).getByRole('button', { name: 'Озвучити' }),
+        );
+
+        expect(await screen.findByText(/Ваш запис зникне/)).toBeInTheDocument();
+        expect(audioApi.voiceSlot).not.toHaveBeenCalled();
+
+        await user.click(
+            within(screen.getByRole('dialog')).getByRole('button', { name: 'Замінити синтезом' }),
+        );
+
+        await waitFor(() => expect(audioApi.voiceSlot).toHaveBeenCalledWith(12));
     });
 
     it('previews a recording from a same-origin path, so the cookie goes with it', async () => {
@@ -292,6 +371,7 @@ describe('the schedule card', () => {
                 enabled: true,
                 chime: false,
                 gain: null,
+                synthesize: null,
             }),
         );
     });
@@ -309,6 +389,7 @@ describe('the schedule card', () => {
                 enabled: false,
                 chime: true,
                 gain: 140,
+                synthesize: null,
             }),
         );
     });
@@ -345,6 +426,7 @@ describe('the schedule card', () => {
                 enabled: false,
                 chime: false,
                 gain: 140,
+                synthesize: null,
             }),
         );
     });
@@ -383,8 +465,121 @@ describe('the schedule card', () => {
                 enabled: true,
                 chime: true,
                 gain: null,
+                synthesize: null,
             }),
         );
+    });
+
+    it('lays each row out on the same grid, so nothing moves from line to line', async () => {
+        // The owner, 29.08.2026: «кнопки и поля гуляют». A wrapping flex row
+        // sizes every cell to its own contents; shared grid columns are the
+        // fix, and the class is the only part of it jsdom can see.
+        renderTab();
+
+        expect(await row('10:20')).toHaveClass('grid');
+    });
+
+    it('reads a sentence out at this desk before it is ever a slot', async () => {
+        // The owner, 29.08.2026: «кнопку прослушивания тестового возле поля текст».
+        // Nothing is saved and nothing reaches the workshop.
+        const play = vi.fn().mockResolvedValue(undefined);
+        class FakeAudio {
+            play = play;
+            addEventListener = vi.fn();
+        }
+        vi.stubGlobal('Audio', FakeAudio);
+        vi.stubGlobal('URL', {
+            ...URL,
+            createObjectURL: () => 'blob:preview',
+            revokeObjectURL: vi.fn(),
+        });
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Оголошення$/ }));
+        const dialog = screen.getByRole('dialog');
+        await user.type(within(dialog).getByLabelText('Текст'), 'Перекур');
+        await user.click(within(dialog).getByRole('button', { name: 'Прослухати' }));
+
+        await waitFor(() => expect(audioApi.previewText).toHaveBeenCalledWith('Перекур'));
+        expect(audioApi.addSlot).not.toHaveBeenCalled();
+        await waitFor(() => expect(play).toHaveBeenCalled());
+        vi.unstubAllGlobals();
+    });
+
+    it('saves the words without recording them when the switch is turned off', async () => {
+        // «Озвучивать или переозвучивать или не озвучивать» (owner,
+        // 29.08.2026): a typo in wording nobody will hear differently should
+        // not cost a synthesis.
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Змінити оголошення о 10:20/ }));
+        const dialog = screen.getByRole('dialog');
+        const record = within(dialog).getByRole('switch', { name: /Озвучити після збереження/ });
+        // Off to begin with: the text has not been touched, so the standing
+        // rule would not record either.
+        expect(record).not.toBeChecked();
+
+        await user.clear(within(dialog).getByLabelText('Текст'));
+        await user.type(within(dialog).getByLabelText('Текст'), 'Перерва десять хвилин');
+        // The rule turned it on by itself the moment the wording changed.
+        expect(record).toBeChecked();
+
+        await user.click(record);
+        await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() =>
+            expect(audioApi.editSlot).toHaveBeenCalledWith(
+                10,
+                expect.objectContaining({ text: 'Перерва десять хвилин', synthesize: false }),
+            ),
+        );
+    });
+
+    it('attaches a recording of one’s own to a slot that exists', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Змінити оголошення о 10:20/ }));
+        const file = new File(['bytes'], 'perekur.mp3', { type: 'audio/mpeg' });
+        fireEvent.change(screen.getByLabelText('Завантажити свій запис'), {
+            target: { files: [file] },
+        });
+
+        await waitFor(() =>
+            expect(audioApi.uploadSlotAudio).toHaveBeenCalledWith(10, expect.any(File)),
+        );
+    });
+
+    it('a slot that does not exist yet says why it cannot take a file', async () => {
+        // The route addresses a row, and there is no row until it is saved —
+        // a greyed-out button with no explanation is the version of this that
+        // sends somebody looking for a bug.
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Оголошення$/ }));
+
+        const dialog = screen.getByRole('dialog');
+        expect(within(dialog).getByText(/Спочатку збережіть оголошення/)).toBeInTheDocument();
+        expect(within(dialog).queryByLabelText('Завантажити свій запис')).not.toBeInTheDocument();
+    });
+
+    it('editing the caption of an uploaded recording does not offer to overwrite it', async () => {
+        vi.mocked(audioApi.getSlots).mockResolvedValue([UPLOADED]);
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Змінити оголошення о 16:00/ }));
+        const dialog = screen.getByRole('dialog');
+        await user.type(within(dialog).getByLabelText('Текст'), ' Дякую.');
+
+        // The words changed, and still nothing will be recorded: the text of
+        // an uploaded slot is a caption, and the standing rule does not apply.
+        expect(
+            within(dialog).getByRole('switch', { name: /Озвучити після збереження/ }),
+        ).not.toBeChecked();
     });
 
     it('says so when the words saved and the recording did not', async () => {
@@ -416,10 +611,10 @@ describe('the settings card', () => {
         // The card's header is drawn while the settings are still loading;
         // a voice in the list is what says they have arrived.
         await screen.findByRole('button', { name: 'Прослухати Оксана' });
-        await user.click(screen.getByRole('button', { name: 'Зберегти гучність' }));
+        await user.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
 
         await waitFor(() =>
-            expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-7', 10, 250),
+            expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-7', 10, 250, 100),
         );
     });
 
@@ -438,10 +633,10 @@ describe('the settings card', () => {
 
         const slider = await screen.findByLabelText('Гучність оголошень');
         fireEvent.change(slider, { target: { value: '180' } });
-        await user.click(screen.getByRole('button', { name: 'Зберегти гучність' }));
+        await user.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
 
         await waitFor(() =>
-            expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-7', 10, 180),
+            expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-7', 10, 180, 100),
         );
     });
 
@@ -468,7 +663,7 @@ describe('the settings card', () => {
         // Both sliders ride along because all three share one PUT — picking a
         // voice must not quietly reset either of them to a default.
         await waitFor(() =>
-            expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-9', 10, 250),
+            expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-9', 10, 250, 100),
         );
     });
 
@@ -481,11 +676,108 @@ describe('the settings card', () => {
         fireEvent.change(screen.getByLabelText('Гучність оголошень у відсотках'), {
             target: { value: '137' },
         });
-        await user.click(screen.getByRole('button', { name: 'Зберегти гучність' }));
+        await user.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
 
         await waitFor(() =>
-            expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-7', 10, 137),
+            expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-7', 10, 137, 100),
         );
+    });
+
+    /**
+     * The owner, 29.08.2026: «очень бистро читает».
+     *
+     * Unlike the two sliders above it, the tempo is baked into the mp3 at
+     * synthesis — ElevenLabs has no tempo control, so it is an ffmpeg stage in
+     * the recording pipeline. Saving it therefore changes what «Озвучити»
+     * produces rather than how tonight's announcements sound.
+     */
+    it('sends the reading speed typed as digits beside its slider', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await screen.findByRole('button', { name: 'Прослухати Оксана' });
+        fireEvent.change(screen.getByLabelText('Темп мовлення у відсотках'), {
+            target: { value: '85' },
+        });
+        await user.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
+
+        await waitFor(() =>
+            expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-7', 10, 250, 85),
+        );
+    });
+
+    it('warns that a new reading speed leaves the existing recordings behind', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        const slider = await screen.findByLabelText('Темп мовлення');
+        fireEvent.change(slider, { target: { value: '85' } });
+        await user.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
+
+        // Named by the number saved, not «збережено»: the tempo is the one
+        // setting on this card that does not change how tonight sounds.
+        expect(await screen.findByText(/Темп мовлення — 85%/)).toBeInTheDocument();
+    });
+
+    it('refuses a reading speed outside 60–110 before it reaches the wire', async () => {
+        renderTab();
+
+        await screen.findByRole('button', { name: 'Прослухати Оксана' });
+        fireEvent.change(screen.getByLabelText('Темп мовлення у відсотках'), {
+            target: { value: '40' },
+        });
+
+        expect(screen.getByText('Від 60 до 110')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Зберегти налаштування' })).toBeDisabled();
+        expect(audioApi.updateSettings).not.toHaveBeenCalled();
+    });
+
+    it('plays the gong that is actually in force, whichever one that is', async () => {
+        const play = vi.fn().mockResolvedValue(undefined);
+        const created: string[] = [];
+        class FakeAudio {
+            play = play;
+            constructor(src: string) {
+                created.push(src);
+            }
+        }
+        vi.stubGlobal('Audio', FakeAudio);
+        renderTab();
+        const user = userEvent.setup();
+
+        await screen.findByRole('button', { name: 'Прослухати Оксана' });
+        await user.click(screen.getByRole('button', { name: 'Прослухати' }));
+
+        // One address for both answers: the route decides between the uploaded
+        // gong and the one in the image, so the button is «what the shop floor
+        // hears» rather than «what is in the database».
+        expect(created).toEqual(['/api/v1/audio/gong']);
+        vi.unstubAllGlobals();
+    });
+
+    it('takes a gong of one’s own, and offers the way back only once there is one', async () => {
+        renderTab();
+
+        await screen.findByRole('button', { name: 'Прослухати Оксана' });
+        expect(
+            screen.queryByRole('button', { name: 'Повернути стандартний' }),
+        ).not.toBeInTheDocument();
+
+        const file = new File(['bytes'], 'gong.mp3', { type: 'audio/mpeg' });
+        fireEvent.change(screen.getByLabelText('Завантажити свій'), { target: { files: [file] } });
+
+        await waitFor(() => expect(audioApi.uploadGong).toHaveBeenCalledWith(expect.any(File)));
+    });
+
+    it('puts the packaged gong back when somebody has replaced it', async () => {
+        vi.mocked(audioApi.getSettings).mockResolvedValue({ ...SETTINGS, custom_gong: true });
+        renderTab();
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('зараз ваш запис')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Повернути стандартний' }));
+
+        await waitFor(() => expect(audioApi.deleteGong).toHaveBeenCalled());
     });
 
     it('says plainly when the server has no ElevenLabs key', async () => {

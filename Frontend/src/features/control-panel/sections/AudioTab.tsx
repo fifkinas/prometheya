@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
+    Bell,
     Megaphone,
     Pencil,
     Play,
@@ -7,12 +8,14 @@ import {
     Radio as RadioIcon,
     Sliders,
     Trash2,
+    Upload,
     Volume2,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import {
     audioApi,
+    gongUrl,
     slotAudioUrl,
     type AnnouncementSlot,
     type RadioStation,
@@ -52,9 +55,9 @@ import BroadcastPanel from '@/features/control-panel/sections/widgets/BroadcastP
  *    it would have looked: it is an announcement, and this is the screen about
  *    announcements.
  * 2. «Розклад оголошень» — the day, in the order it happens.
- * 3. «Налаштування звуку» — the voice, how loud an announcement is, and how far
- *    the radio ducks under it. Directly under the two cards whose output it
- *    governs.
+ * 3. «Налаштування звуку» — the voice and how fast it reads, how loud an
+ *    announcement is, how far the radio ducks under it, and which gong goes in
+ *    front. Directly under the two cards whose output it governs.
  * 4. «Радіо» — what is playing and how loudly. Last of the four because it is
  *    set once and left alone. MPD stays on the server on purpose, so the music
  *    survives a deploy; the price is that the container reaches it over a port
@@ -65,6 +68,84 @@ import BroadcastPanel from '@/features/control-panel/sections/widgets/BroadcastP
  * «Принтери», where it was the only non-printer on a screen about printers;
  * this is the screen it was always about.
  */
+
+// ==========================================
+// SHARED BITS
+// ==========================================
+
+/** What the file pickers on this screen will take. */
+const AUDIO_ACCEPT = 'audio/*';
+
+/**
+ * Play bytes the browser was handed rather than a URL it can fetch.
+ *
+ * Only `preview-text` needs this: its request is a POST, so there is no
+ * address to put in an `<audio src>` (which is also why `nginx-ssl.conf`
+ * carries `media-src 'self' blob:`). The object URL is revoked when playback
+ * ends or fails — a screen somebody spends an afternoon on would otherwise
+ * hold on to every preview it ever made.
+ */
+async function playBlob(blob: Blob): Promise<void> {
+    const url = URL.createObjectURL(blob);
+    const player = new Audio(url);
+    const release = () => URL.revokeObjectURL(url);
+    player.addEventListener('ended', release, { once: true });
+    player.addEventListener('error', release, { once: true });
+    try {
+        await player.play();
+    } catch (error) {
+        release();
+        throw error;
+    }
+}
+
+/**
+ * A «choose a file» button, following `AvatarPicker`.
+ *
+ * The `<input type="file">` is hidden and driven by a `Button`: a bare one
+ * renders as an unstyled OS control with an English «No file chosen» beside
+ * it. Its value is cleared after every pick, or choosing the same file twice
+ * in a row fires no `change` event and the button looks broken.
+ */
+function FilePickButton({
+    label,
+    disabled = false,
+    isLoading = false,
+    onPick,
+}: {
+    label: string;
+    disabled?: boolean;
+    isLoading?: boolean;
+    onPick: (file: File) => void;
+}) {
+    const inputRef = useRef<HTMLInputElement>(null);
+    return (
+        <>
+            <Button
+                variant="secondary"
+                size="sm"
+                disabled={disabled}
+                isLoading={isLoading}
+                onClick={() => inputRef.current?.click()}
+            >
+                <Upload size={16} aria-hidden="true" />
+                {label}
+            </Button>
+            <input
+                ref={inputRef}
+                type="file"
+                accept={AUDIO_ACCEPT}
+                aria-label={label}
+                className="hidden"
+                onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) onPick(file);
+                }}
+            />
+        </>
+    );
+}
 
 // ==========================================
 // THE RADIO
@@ -333,9 +414,16 @@ const emptySlot = (): SlotPayload => ({
 /** The bounds of ck_announcement_slots_gain, refused here before the wire. */
 const gainOutOfRange = (gain: number | null) => gain !== null && (gain < 100 || gain > 300);
 
+/** The bounds of ck_audio_settings_speech_tempo, same idea. */
+const tempoOutOfRange = (tempo: number) => tempo < 60 || tempo > 110;
+
 /** What the badge beside a slot says, and why. */
 function slotBadge(slot: AnnouncementSlot) {
     if (!slot.has_audio) return <Badge tone="warning">Немає запису</Badge>;
+    // Before «застарів», because an uploaded recording is never stale and the
+    // server says so — this is the badge that explains why the row has no
+    // «Запис застарів» to worry about.
+    if (slot.audio_source === 'upload') return <Badge tone="success">Свій запис</Badge>;
     if (slot.stale) return <Badge tone="warning">Запис застарів</Badge>;
     return <Badge tone="success">Озвучено</Badge>;
 }
@@ -348,6 +436,18 @@ function ScheduleCard() {
     const [modalOpen, setModalOpen] = useState(false);
     const [editingId, setEditingId] = useState<number | null>(null);
     const [draft, setDraft] = useState<SlotPayload>(emptySlot());
+    /** The wording the editor opened on, to tell an edited text from an untouched one. */
+    const [savedText, setSavedText] = useState('');
+    /** The slot being edited, for the «Свій запис» block. Null while adding one. */
+    const [editingSlot, setEditingSlot] = useState<AnnouncementSlot | null>(null);
+    /**
+     * The recording switch, once somebody has moved it — null until then.
+     *
+     * Null is not «off»: it means «whatever the rule says», and it is what
+     * goes on the wire, so the server applies the same rule rather than
+     * trusting a checkbox the panel guessed at.
+     */
+    const [synthesizeOverride, setSynthesizeOverride] = useState<boolean | null>(null);
     /** Which row has a button spinning, so one slot's wait does not disable the rest. */
     const [busyId, setBusyId] = useState<number | null>(null);
 
@@ -367,6 +467,28 @@ function ScheduleCard() {
 
     const refresh = () => queryClient.invalidateQueries({ queryKey: audioKeys.slots() });
 
+    /**
+     * Whether saving will record, when nobody has said otherwise.
+     *
+     * The same rule the server applies, shown as a switch so the decision is
+     * visible before the money is spent. An uploaded recording is exempt: its
+     * text is a caption, and re-reading it would replace a file somebody made.
+     */
+    const autoSynthesize =
+        editingSlot === null
+            ? draft.text.trim() !== ''
+            : draft.text.trim() !== savedText && editingSlot.audio_source !== 'upload';
+    const willSynthesize = synthesizeOverride ?? autoSynthesize;
+
+    const closeEditor = () => {
+        setModalOpen(false);
+        setEditingId(null);
+        setEditingSlot(null);
+        setDraft(emptySlot());
+        setSavedText('');
+        setSynthesizeOverride(null);
+    };
+
     const saveMutation = useMutation({
         mutationFn: (payload: SlotPayload) =>
             editingId === null ? audioApi.addSlot(payload) : audioApi.editSlot(editingId, payload),
@@ -376,9 +498,7 @@ function ScheduleCard() {
             // «збережено» and a slot that will be silent at 10:20.
             if (saved.warning) toast.warning(saved.warning, 10000);
             else toast.success('Оголошення збережено');
-            setModalOpen(false);
-            setEditingId(null);
-            setDraft(emptySlot());
+            closeEditor();
             void refresh();
         },
         onError: (error: Error) => toast.error(error.message || 'Не вдалося зберегти оголошення'),
@@ -395,6 +515,10 @@ function ScheduleCard() {
                 enabled,
                 chime: slot.chime,
                 gain: slot.gain,
+                // No opinion about the recording: the words did not change, so
+                // the server's own rule leaves the mp3 alone. Stated rather
+                // than omitted, like `gain` above.
+                synthesize: null,
             }),
         onSettled: () => setBusyId(null),
         onSuccess: () => void refresh(),
@@ -430,14 +554,36 @@ function ScheduleCard() {
         onError: (error: Error) => toast.error(error.message || 'Не вдалося видалити'),
     });
 
+    const uploadMutation = useMutation({
+        mutationFn: ({ slotId, file }: { slotId: number; file: File }) =>
+            audioApi.uploadSlotAudio(slotId, file),
+        onSuccess: (res) => {
+            toast.success(res.message);
+            // The editor stays open — somebody who has just attached a
+            // recording usually wants to hear it — but it must now describe
+            // an uploaded slot rather than the synthesised one it opened on.
+            setEditingSlot((slot) => (slot ? { ...slot, audio_source: 'upload' } : slot));
+            void refresh();
+        },
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося завантажити запис'),
+    });
+
+    const previewTextMutation = useMutation({
+        mutationFn: (text: string) => audioApi.previewText(text),
+        onSuccess: (blob) => {
+            void playBlob(blob).catch(() => toast.error('Браузер не зміг відтворити запис'));
+        },
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося озвучити текст', 10000),
+    });
+
     const openNew = () => {
-        setEditingId(null);
-        setDraft(emptySlot());
+        closeEditor();
         setModalOpen(true);
     };
 
     const openEdit = (slot: AnnouncementSlot) => {
         setEditingId(slot.id);
+        setEditingSlot(slot);
         setDraft({
             time: slot.time,
             text: slot.text,
@@ -445,6 +591,8 @@ function ScheduleCard() {
             chime: slot.chime,
             gain: slot.gain,
         });
+        setSavedText(slot.text);
+        setSynthesizeOverride(null);
         setModalOpen(true);
     };
 
@@ -452,6 +600,28 @@ function ScheduleCard() {
     const preview = (slot: AnnouncementSlot) => {
         const player = new Audio(slotAudioUrl(slot.id));
         player.play().catch(() => toast.error('Браузер не зміг відтворити запис'));
+    };
+
+    /**
+     * Record this slot, and warn first when that throws something away.
+     *
+     * For a synthesised slot this is the ordinary retry. For one holding an
+     * uploaded recording it is the way back to the machine voice — and the
+     * uploaded bytes are the only copy the server has, so it asks.
+     */
+    const voiceSlot = async (slot: AnnouncementSlot) => {
+        if (slot.audio_source === 'upload') {
+            const ok = await confirm({
+                title: `Замінити ваш запис о ${slot.time}?`,
+                message:
+                    'Оголошення прочитає синтезатор. Ваш запис зникне — повернути його можна лише завантаживши файл ще раз.',
+                confirmLabel: 'Замінити синтезом',
+                danger: true,
+            });
+            if (!ok) return;
+        }
+        setBusyId(slot.id);
+        voiceMutation.mutate(slot.id);
     };
 
     const removeSlot = async (slot: AnnouncementSlot) => {
@@ -490,17 +660,24 @@ function ScheduleCard() {
                 </p>
             )}
 
+            {/* A grid and not `flex-wrap`, since 29.08.2026 («кнопки и поля гуляют»):
+                a wrapping row sizes every cell to its own contents, so the switch
+                and the buttons sat at a different distance from the left edge in
+                each of seventeen rows, and the eye had to find them again on every
+                line. Four columns share their widths down the whole list. Below
+                `sm` the last two wrap underneath, where a phone has no room for
+                them beside the text. */}
             <ul className="flex list-none flex-col gap-2 p-0">
                 {slots.map((slot) => (
                     <li
                         key={slot.id}
-                        className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-line bg-surface-raised px-4 py-3"
+                        className="grid grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-3 rounded-lg border border-line bg-surface-raised px-4 py-3 sm:grid-cols-[3.5rem_minmax(0,1fr)_auto_auto]"
                     >
-                        <span className="w-14 shrink-0 font-mono text-lg font-semibold text-ink tabular-nums">
+                        <span className="font-mono text-lg font-semibold text-ink tabular-nums">
                             {slot.time}
                         </span>
 
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-0">
                             <div className="truncate text-sm text-ink">{slot.text}</div>
                             <div className="mt-1 flex flex-wrap items-center gap-2">
                                 {slotBadge(slot)}
@@ -514,30 +691,35 @@ function ScheduleCard() {
                             </div>
                         </div>
 
-                        <Switch
-                            checked={slot.enabled}
-                            disabled={busyId === slot.id}
-                            label="Увімкнено"
-                            onChange={(enabled) => {
-                                setBusyId(slot.id);
-                                toggleMutation.mutate({ slot, enabled });
-                            }}
-                        />
+                        <div className="col-span-2 sm:col-span-1">
+                            <Switch
+                                checked={slot.enabled}
+                                disabled={busyId === slot.id}
+                                label="Увімкнено"
+                                onChange={(enabled) => {
+                                    setBusyId(slot.id);
+                                    toggleMutation.mutate({ slot, enabled });
+                                }}
+                            />
+                        </div>
 
-                        <div className="flex shrink-0 flex-wrap gap-2">
-                            {(!slot.has_audio || slot.stale) && (
-                                <Button
-                                    variant="secondary"
-                                    size="sm"
-                                    isLoading={busyId === slot.id && voiceMutation.isPending}
-                                    onClick={() => {
-                                        setBusyId(slot.id);
-                                        voiceMutation.mutate(slot.id);
-                                    }}
-                                >
-                                    Озвучити
-                                </Button>
-                            )}
+                        <div className="col-span-2 flex flex-wrap gap-2 sm:col-span-1">
+                            {/* Always here, greyed out when there is nothing to
+                                do — the button used to appear and disappear,
+                                which is what moved everything beside it. An
+                                uploaded recording keeps it enabled: that is the
+                                way back to the machine voice. */}
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={
+                                    slot.has_audio && !slot.stale && slot.audio_source !== 'upload'
+                                }
+                                isLoading={busyId === slot.id && voiceMutation.isPending}
+                                onClick={() => void voiceSlot(slot)}
+                            >
+                                Озвучити
+                            </Button>
                             <Button
                                 variant="ghost"
                                 size="icon"
@@ -582,7 +764,7 @@ function ScheduleCard() {
 
             <Modal
                 isOpen={modalOpen}
-                onClose={() => setModalOpen(false)}
+                onClose={closeEditor}
                 title={editingId === null ? 'Нове оголошення' : 'Оголошення'}
                 size="md"
             >
@@ -607,10 +789,86 @@ function ScheduleCard() {
                             value={draft.text}
                             onChange={(e) => setDraft({ ...draft, text: e.target.value })}
                         />
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                            {/* Asked for on 29.08.2026 in these words:
+                                «кнопку прослушивания тестового возле поля текст».
+                                Nothing is saved and nothing reaches the workshop —
+                                this is the sentence read aloud in this browser, at
+                                the house voice and tempo, so the wording can be
+                                judged before it becomes a row. */}
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={!draft.text.trim()}
+                                isLoading={previewTextMutation.isPending}
+                                onClick={() => previewTextMutation.mutate(draft.text.trim())}
+                            >
+                                <Play size={16} aria-hidden="true" />
+                                Прослухати
+                            </Button>
+                            <span className="text-sm text-ink-subtle">
+                                Звучить лише тут, у цех не піде.
+                            </span>
+                        </div>
                         <p className="mt-2 text-sm text-ink-subtle">
-                            Саме ці слова синтезатор і промовить. Зміна тексту — це новий запис, він
-                            робиться одразу після збереження.
+                            Саме ці слова синтезатор і промовить.
                         </p>
+                    </div>
+
+                    <Switch
+                        checked={willSynthesize}
+                        onChange={setSynthesizeOverride}
+                        label="Озвучити після збереження"
+                        description={
+                            willSynthesize
+                                ? 'Синтезатор перечитає текст — це кілька секунд і платний виклик.'
+                                : 'Слова збережуться, запис лишиться той, що є.'
+                        }
+                    />
+
+                    {/* «Поле куда можно прикрепить свой файл» (owner,
+                        29.08.2026). Only for a slot that exists: the route
+                        addresses a row, and there is no row until it is
+                        saved. */}
+                    <div className="rounded-lg border border-line px-4 py-3">
+                        <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span className="text-sm font-medium text-ink">Свій запис</span>
+                            {editingSlot?.audio_source === 'upload' && (
+                                <Badge tone="success">Зараз звучить ваш запис</Badge>
+                            )}
+                        </div>
+                        {editingSlot === null ? (
+                            <p className="text-sm text-ink-subtle">
+                                Спочатку збережіть оголошення — тоді сюди можна прикріпити готовий
+                                запис замість синтезованого.
+                            </p>
+                        ) : (
+                            <>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <FilePickButton
+                                        label="Завантажити свій запис"
+                                        isLoading={uploadMutation.isPending}
+                                        onPick={(file) =>
+                                            uploadMutation.mutate({ slotId: editingSlot.id, file })
+                                        }
+                                    />
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        disabled={!editingSlot.has_audio}
+                                        onClick={() => preview(editingSlot)}
+                                    >
+                                        <Play size={16} aria-hidden="true" />
+                                        Прослухати запис
+                                    </Button>
+                                </div>
+                                <p className="mt-2 text-sm text-ink-subtle">
+                                    Файл вирівнюється за гучністю, як і синтезовані оголошення.
+                                    Текст вище лишається підписом: правка не змінить запис. Кнопка
+                                    «Озвучити» в розкладі повертає машинний голос.
+                                </p>
+                            </>
+                        )}
                     </div>
                     <div>
                         <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
@@ -687,11 +945,13 @@ function ScheduleCard() {
                         description="Вимкнене оголошення зберігається, але не звучить."
                     />
                     <div className="flex justify-end gap-2">
-                        <Button variant="ghost" onClick={() => setModalOpen(false)}>
+                        <Button variant="ghost" onClick={closeEditor}>
                             Скасувати
                         </Button>
                         <Button
-                            onClick={() => saveMutation.mutate(draft)}
+                            onClick={() =>
+                                saveMutation.mutate({ ...draft, synthesize: synthesizeOverride })
+                            }
                             isLoading={saveMutation.isPending}
                             disabled={
                                 !draft.text.trim() || !draft.time || gainOutOfRange(draft.gain)
@@ -719,6 +979,7 @@ function SettingsCard() {
     const [voiceDraft, setVoiceDraft] = useState<string | null | undefined>(undefined);
     const [duckDraft, setDuckDraft] = useState<number | null>(null);
     const [gainDraft, setGainDraft] = useState<number | null>(null);
+    const [tempoDraft, setTempoDraft] = useState<number | null>(null);
 
     const { data: settings, isLoading } = useQuery({
         queryKey: audioKeys.settings(),
@@ -739,9 +1000,12 @@ function SettingsCard() {
     const voiceId = voiceDraft === undefined ? (settings?.voice_id ?? null) : voiceDraft;
     const duckPercent = duckDraft ?? settings?.duck_percent ?? 10;
     const announceGain = gainDraft ?? settings?.announce_gain ?? 250;
+    const speechTempo = tempoDraft ?? settings?.speech_tempo ?? 100;
+    const savedTempo = settings?.speech_tempo ?? 100;
+    const customGong = settings?.custom_gong ?? false;
 
     /**
-     * All three settings go over one PUT, so every save states all three.
+     * All four settings go over one PUT, so every save states all four.
      *
      * `done` is what the toast says. Picking a voice saves it on the spot —
      * the row paints a tick the moment it is tapped, and for as long as the
@@ -753,18 +1017,39 @@ function SettingsCard() {
      * line.
      */
     const saveMutation = useMutation({
-        mutationFn: (vars: { voice: string | null; duck: number; gain: number; done: string }) =>
-            audioApi.updateSettings(vars.voice, vars.duck, vars.gain),
+        mutationFn: (vars: {
+            voice: string | null;
+            duck: number;
+            gain: number;
+            tempo: number;
+            done: string;
+        }) => audioApi.updateSettings(vars.voice, vars.duck, vars.gain, vars.tempo),
         onSuccess: (_data, vars) => {
             toast.success(vars.done);
             void queryClient.invalidateQueries({ queryKey: audioKeys.settings() });
-            // A new house voice does not re-record anything — seventeen slots
-            // is seventeen paid calls — but it does change which recordings
-            // are out of date, and that badge is on the card above.
+            // Neither a new house voice nor a new reading speed re-records
+            // anything — seventeen slots is seventeen paid calls — but both
+            // change which recordings are out of date, and that badge is on
+            // the card above.
             void queryClient.invalidateQueries({ queryKey: audioKeys.slots() });
         },
         onError: (error: Error) => toast.error(error.message || 'Не вдалося зберегти'),
     });
+
+    const gongMutation = useMutation({
+        mutationFn: (file: File | null) =>
+            file ? audioApi.uploadGong(file) : audioApi.deleteGong(),
+        onSuccess: (res) => {
+            toast.success(res.message);
+            void queryClient.invalidateQueries({ queryKey: audioKeys.settings() });
+        },
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося змінити гонг'),
+    });
+
+    const playGong = () => {
+        const player = new Audio(gongUrl());
+        player.play().catch(() => toast.error('Браузер не зміг відтворити гонг'));
+    };
 
     return (
         <Card padding="lg">
@@ -775,7 +1060,7 @@ function SettingsCard() {
                         Налаштування звуку
                     </span>
                 }
-                subtitle="Голос оголошень, наскільки вони гучні й наскільки тихішає радіо під ними"
+                subtitle="Голос і темп оголошень, їхня гучність, приглушення радіо та гонг"
             />
 
             {isLoading && <Skeleton lines={3} />}
@@ -799,6 +1084,7 @@ function SettingsCard() {
                                 voice: id,
                                 duck: duckPercent,
                                 gain: announceGain,
+                                tempo: speechTempo,
                                 done: 'Голос оголошень збережено',
                             });
                         }}
@@ -872,6 +1158,86 @@ function SettingsCard() {
                         </p>
                     </div>
 
+                    <div>
+                        <div className="mb-2 flex flex-wrap items-center gap-3 text-sm">
+                            <span className="font-medium text-ink">Темп мовлення</span>
+                            <div className="w-24">
+                                <Input
+                                    type="number"
+                                    inputSize="sm"
+                                    min={60}
+                                    max={110}
+                                    aria-label="Темп мовлення у відсотках"
+                                    value={speechTempo}
+                                    error={
+                                        tempoOutOfRange(speechTempo) ? 'Від 60 до 110' : undefined
+                                    }
+                                    onChange={(e) => setTempoDraft(Number(e.target.value))}
+                                />
+                            </div>
+                            <span className="text-ink-muted">%</span>
+                        </div>
+                        <input
+                            type="range"
+                            min={60}
+                            max={110}
+                            step={5}
+                            value={speechTempo}
+                            aria-label="Темп мовлення"
+                            className="w-full accent-accent"
+                            onChange={(e) => setTempoDraft(Number(e.target.value))}
+                        />
+                        {/* The owner, 29.08.2026: «очень бистро читает».
+                            Unlike the two sliders above, this one is baked into
+                            the mp3 when a slot is recorded — so it says outright
+                            that saving it does not change tonight's
+                            announcements, it changes what «Озвучити» produces. */}
+                        <p className="mt-2 text-sm text-ink-subtle">
+                            Наскільки повільніше за свій звичайний темп читає синтезатор. 100% — як
+                            він читає сам; 85% чутно повільніше. Темп записується разом із голосом:
+                            наявні оголошення позначаться як застарілі, доки їх не озвучити наново.
+                        </p>
+                    </div>
+
+                    <div>
+                        <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                            <span className="flex items-center gap-2 font-medium text-ink">
+                                <Bell size={16} aria-hidden="true" />
+                                Гонг
+                            </span>
+                            <span className="text-ink-muted">
+                                {customGong ? 'зараз ваш запис' : 'зараз штатний'}
+                            </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <Button variant="ghost" size="sm" onClick={playGong}>
+                                <Play size={16} aria-hidden="true" />
+                                Прослухати
+                            </Button>
+                            <FilePickButton
+                                label="Завантажити свій"
+                                isLoading={gongMutation.isPending}
+                                onPick={(file) => gongMutation.mutate(file)}
+                            />
+                            {/* Only when there is one to undo — the button
+                                would otherwise offer to restore what is
+                                already playing. */}
+                            {customGong && (
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => gongMutation.mutate(null)}
+                                >
+                                    Повернути стандартний
+                                </Button>
+                            )}
+                        </div>
+                        <p className="mt-2 text-sm text-ink-subtle">
+                            Коротка мелодія перед оголошеннями, у яких увімкнено «Гонг перед
+                            оголошенням». Грає окремо від слів, тож заміна не вимагає переозвучення.
+                        </p>
+                    </div>
+
                     <div className="flex justify-end">
                         <Button
                             onClick={() =>
@@ -879,13 +1245,17 @@ function SettingsCard() {
                                     voice: voiceId,
                                     duck: duckPercent,
                                     gain: announceGain,
-                                    done: 'Гучність оголошень і приглушення радіо збережено',
+                                    tempo: speechTempo,
+                                    done:
+                                        speechTempo === savedTempo
+                                            ? 'Гучність оголошень і приглушення радіо збережено'
+                                            : `Темп мовлення — ${speechTempo}%. Наявні записи доведеться озвучити наново`,
                                 })
                             }
                             isLoading={saveMutation.isPending}
-                            disabled={gainOutOfRange(announceGain)}
+                            disabled={gainOutOfRange(announceGain) || tempoOutOfRange(speechTempo)}
                         >
-                            Зберегти гучність
+                            Зберегти налаштування
                         </Button>
                     </div>
                 </div>
