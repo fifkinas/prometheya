@@ -264,9 +264,16 @@ export default function PrintersTab({ viewerRole }: { viewerRole: string }) {
     const { data, isLoading } = useQuery({
         queryKey: staffKeys.printers(),
         queryFn: staffApi.getPrinters,
+        // Plugging a printer in produces no event this application can hear:
+        // the kernel tells the server, and nothing tells the browser. Fifteen
+        // seconds is how long a ghost card takes to appear after somebody in
+        // the office connects a machine, and the request is three rows and a
+        // /sys scan. Precedent: the «Звук» tab polls the radio every ten.
+        refetchInterval: 15_000,
     });
     const printers = data?.printers ?? [];
     const labelKinds = data?.label_kinds ?? [];
+    const unbound = data?.attached_unbound ?? [];
 
     const refresh = () => queryClient.invalidateQueries({ queryKey: staffKeys.printers() });
 
@@ -348,9 +355,9 @@ export default function PrintersTab({ viewerRole }: { viewerRole: string }) {
             toast.error(error.message || 'Не вдалося опитати USB на сервері', 6000),
     });
 
-    const openNew = () => {
+    const openNew = (usbSerial?: string) => {
         setEditingCode(null);
-        setDraft(emptyDraft());
+        setDraft(usbSerial ? { ...emptyDraft(), usb_serial: usbSerial } : emptyDraft());
         setDiscovered(null);
         setModalOpen(true);
     };
@@ -395,7 +402,7 @@ export default function PrintersTab({ viewerRole }: { viewerRole: string }) {
                         {printers.length}
                     </span>
                 </h2>
-                <Button variant="success" size="sm" onClick={openNew}>
+                <Button variant="success" size="sm" onClick={() => openNew()}>
                     <Plus size={16} aria-hidden="true" />
                     Новий принтер
                 </Button>
@@ -452,6 +459,59 @@ export default function PrintersTab({ viewerRole }: { viewerRole: string }) {
                             </span>
                         </Card>
                     </button>
+                ))}
+
+                {/* Plugged in and on no card. The owner, 29.08.2026, after the
+                    office connected a new GODEX and waited for it to appear on
+                    this screen: «подключены, но не привязаны»,
+                    and «на них мы не можем ничего автоматически печатать».
+
+                    A `div` and not a `button`: the card itself does nothing,
+                    because there is no row to open — the one action it offers
+                    is the one inside it. Dashed and dimmed so it reads as an
+                    absence beside the real machines rather than a fourth one.
+
+                    Named «Принтер без картки» and not by model: the scan reads
+                    a serial out of /sys and nothing else, so any make on this
+                    card would be the office's assumption, printed by us. */}
+                {unbound.map((ghost) => (
+                    <Card
+                        key={ghost.serial}
+                        surface="raised"
+                        padding="sm"
+                        className="flex h-full min-w-0 flex-col gap-2 overflow-hidden border-dashed"
+                    >
+                        <span className="flex items-center gap-2">
+                            <PrinterIcon
+                                size={16}
+                                aria-hidden="true"
+                                className="shrink-0 text-ink-subtle"
+                            />
+                            <span className="truncate text-base font-semibold text-ink-muted">
+                                Принтер без картки
+                            </span>
+                        </span>
+                        <span className="truncate text-xs text-ink-subtle">
+                            Серійний {ghost.serial} · {ghost.dev_path}
+                        </span>
+                        <span className="text-sm text-ink-muted">
+                            Сервер його бачить, але друкувати на нього нічого не піде, доки немає
+                            картки з рулоном.
+                        </span>
+                        <span className="flex flex-wrap gap-1 pt-1">
+                            <Badge tone="neutral" size="sm">
+                                Підключений, без картки
+                            </Badge>
+                        </span>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            className="mt-auto self-start"
+                            onClick={() => openNew(ghost.serial)}
+                        >
+                            Створити картку
+                        </Button>
+                    </Card>
                 ))}
             </div>
 

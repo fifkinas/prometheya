@@ -279,6 +279,37 @@ async def test_discover_answers_empty_when_nothing_new_is_attached(db, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_the_listing_names_what_is_plugged_in_without_being_asked(db, monkeypatch, tmp_path):
+    """Batch «Д5». Discovery answered only when somebody pressed the button,
+    and nobody presses a button to learn about a machine they do not know is
+    invisible. The listing carries it now, so the ghost card appears beside the
+    real ones on its own."""
+    from tests.test_printer_service import _fake_usb_bus
+
+    dev_root = _fake_usb_bus(monkeypatch, tmp_path, {0: "254607F6", 3: "NEWCOMER01"})
+
+    listed = await printer_admin_service.list_printers(db)
+
+    assert listed["attached_unbound"] == [
+        {"serial": "NEWCOMER01", "dev_path": str(dev_root / "lp3")}
+    ]
+    # And the machines with cards are still exactly the machines with cards:
+    # a ghost is not a printer, and the count in the heading reads `printers`.
+    assert "NEWCOMER01" not in {p["usb_serial"] for p in listed["printers"]}
+
+
+@pytest.mark.asyncio
+async def test_the_listing_reports_no_ghosts_when_every_machine_has_a_card(
+    db, monkeypatch, tmp_path
+):
+    from tests.test_printer_service import _fake_usb_bus
+
+    _fake_usb_bus(monkeypatch, tmp_path, {0: "250207F4"})
+
+    assert (await printer_admin_service.list_printers(db))["attached_unbound"] == []
+
+
+@pytest.mark.asyncio
 async def test_discover_is_behind_manage_system(
     db, client, make_worker, auth_cookie, monkeypatch, tmp_path
 ):

@@ -114,6 +114,7 @@ beforeEach(() => {
             },
         ],
         label_kinds: [],
+        attached_unbound: [],
     });
 });
 

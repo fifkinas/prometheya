@@ -50,7 +50,11 @@ Every caller still puts onto `print_queue`; `print_worker` is now a dispatcher t
 
 Do not "tidy" this into explicit `devices:` entries. A printer switched off at the wall takes its udev symlink with it, and compose refuses to *start* a container whose `devices:` names a path that is not there: one printer off in the morning would mean no login and no shift entry, for everybody. A device handed over at create time is also frozen at that minor number, so replugging a printer would point the container at the wrong machine in silence.
 
-To read the serials off a machine nobody has configured yet, the panel is the primary way (batch «Г6»): «Знайти новий принтер» in the new-card form calls `GET /api/v1/admin/printers/discover` (`MANAGE_SYSTEM`), which scans `lp0..lp9` and answers only with serials no `printers` row claims — one hit is written into the field, several become a choice, an empty list is said out loud. The shell alternative still works:
+**A machine on the bus with no card shows itself** (batch «Д5»). `list_printers` carries `attached_unbound` — the same scan, in the same answer as the cards — and «Принтери та формати» draws each one as a dashed, dimmed card: «Принтер без картки», the serial, the device node, the badge «Підключений, без картки», and a «Створити картку» button that opens the new-card form with the serial already in it. It is not counted in the heading, because the heading counts machines something can be printed on. The listing polls every 15 s: plugging a printer in produces no event the browser can hear, and the owner's complaint (29.08.2026) was precisely that a new GODEX was connected and the screen said nothing.
+
+The card is deliberately not labelled with a make. The scan reads a serial out of `/sys` and nothing else, so «Godex» on that card would be the office's assumption printed back at it as fact.
+
+To read the serials off a machine nobody has configured yet, the panel is also the primary way (batch «Г6»): «Знайти новий принтер» in the new-card form calls `GET /api/v1/admin/printers/discover` (`MANAGE_SYSTEM`), which scans `lp0..lp9` and answers only with serials no `printers` row claims — one hit is written into the field, several become a choice, an empty list is said out loud. The shell alternative still works:
 
 ```bash
 docker compose exec backend python /app/list_printers.py

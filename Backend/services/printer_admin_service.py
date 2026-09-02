@@ -146,6 +146,14 @@ async def list_printers(db: AsyncSession) -> dict:
     Read from the tables rather than from the registry cache, for the reason
     `list_roles` gives: this is the screen somebody just saved on, and it has to
     show what was saved.
+
+    `attached_unbound` rides along in the same answer. The owner, 29.08.2026,
+    about a GODEX the office had just plugged in — «подключены, но не привязаны»,
+    and «на них мы не можем ничего автоматически печатать». `/printers/discover`
+    already knew both, but only when somebody pressed «Знайти новий принтер» —
+    and nobody presses a button to find out about a machine they do not yet know
+    is invisible. One answer and one cache entry, so a card and the ghost beside
+    it can never disagree about what is plugged in.
     """
     printers = list((await db.execute(select(Printer).order_by(Printer.code))).scalars().all())
     kinds = list(
@@ -167,6 +175,7 @@ async def list_printers(db: AsyncSession) -> dict:
         "label_kinds": [
             {"code": k.code, "label_uk": k.label_uk, "printer_code": k.printer_code} for k in kinds
         ],
+        "attached_unbound": await discover_new_printers(db),
     }
 
 

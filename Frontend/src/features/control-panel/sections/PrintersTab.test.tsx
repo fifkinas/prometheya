@@ -80,6 +80,7 @@ const PAYLOAD: PrintersPayload = {
         { code: 'people', label_uk: 'Наклейка працівника', printer_code: 'people' },
         { code: 'box', label_uk: 'Коробка', printer_code: 'spec' },
     ],
+    attached_unbound: [],
 };
 
 function renderTab(viewerRole = 'super_admin') {
@@ -332,6 +333,54 @@ describe('discovering a new printer', () => {
         expect(
             screen.queryByRole('button', { name: 'Знайти новий принтер' }),
         ).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * Batch «Д5». The office plugged in a GODEX and waited for it to appear on
+ * this screen; nothing did, because the only thing that knew about it was a
+ * button on a form nobody had a reason to open. It now arrives on its own,
+ * saying what it is and what it cannot do.
+ */
+describe('a machine that is plugged in and on no card', () => {
+    const GHOST = { serial: 'NEWCOMER01', dev_path: '/dev/usb/lp3' };
+
+    beforeEach(() => {
+        vi.mocked(staffApi.getPrinters).mockResolvedValue({
+            ...PAYLOAD,
+            attached_unbound: [GHOST],
+        });
+    });
+
+    it('appears by itself and says nothing will print on it', async () => {
+        renderTab();
+
+        expect(await screen.findByText('Принтер без картки')).toBeInTheDocument();
+        expect(screen.getByText(/NEWCOMER01/)).toBeInTheDocument();
+        expect(screen.getByText('Підключений, без картки')).toBeInTheDocument();
+        expect(screen.getByText(/друкувати на нього нічого не піде/)).toBeInTheDocument();
+    });
+
+    it('is not counted among the machines that can print', async () => {
+        renderTab();
+
+        await screen.findByText('Принтер без картки');
+        const heading = screen.getByRole('heading', { name: /Принтери та формати/ });
+        // Four devices on the bus, three of them able to print anything.
+        expect(within(heading).getByText('3')).toBeInTheDocument();
+    });
+
+    it('opens a new card with the serial already in the field', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Створити картку' }));
+
+        expect(await screen.findByRole('dialog')).toBeInTheDocument();
+        expect(screen.getByLabelText('Серійний номер USB')).toHaveValue('NEWCOMER01');
+        // The rest of the form is still empty: the serial is the one thing the
+        // kernel knows, and a guessed roll size prints on the wrong paper.
+        expect(screen.getByLabelText('Код')).toHaveValue('');
     });
 });
 

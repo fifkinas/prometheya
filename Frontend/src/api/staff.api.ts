@@ -333,13 +333,6 @@ export const LabelKindSchema = z.object({
 });
 export type LabelKindRow = z.infer<typeof LabelKindSchema>;
 
-const PrintersResponseSchema = z.object({
-    status: z.string(),
-    printers: z.array(PrinterCardSchema),
-    label_kinds: z.array(LabelKindSchema),
-});
-export type PrintersPayload = z.infer<typeof PrintersResponseSchema>;
-
 /**
  * A machine the server can see on USB that no card describes yet — the one
  * serial worth copying into a new card. Batch «Г6».
@@ -349,6 +342,20 @@ export const DiscoveredPrinterSchema = z.object({
     dev_path: z.string(),
 });
 export type DiscoveredPrinter = z.infer<typeof DiscoveredPrinterSchema>;
+
+const PrintersResponseSchema = z.object({
+    status: z.string(),
+    printers: z.array(PrinterCardSchema),
+    label_kinds: z.array(LabelKindSchema),
+    /**
+     * Plugged in, and on no card — so nothing can be printed on it. Defaulted
+     * rather than required: on a machine with no `/dev` mount the scan finds
+     * nothing to report, and «no ghosts» is the correct reading of a key that
+     * is not there. Batch «Д5».
+     */
+    attached_unbound: z.array(DiscoveredPrinterSchema).default([]),
+});
+export type PrintersPayload = z.infer<typeof PrintersResponseSchema>;
 
 const DiscoverPrintersResponseSchema = z.object({
     status: z.string(),
