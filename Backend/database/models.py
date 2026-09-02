@@ -1828,6 +1828,62 @@ class WorkerUiSettings(Base):
     )
 
 
+class ExportSettings(Base):
+    """When the day's reports are allowed onto Google Drive, in one row.
+
+    Only the UPLOAD is switchable. The claim `closed → exported`, the merge,
+    both workbooks, the office print copy and the `day_exports` row all still
+    happen on a skipped day, because the hourly catch-up looks for shifts left
+    at `closed` and would ship the day at 18:20 from whatever state it was in,
+    and because the next correction of that date has to know which revision it
+    is. What the plant asked for is a quiet folder, not a day off.
+
+    Seven boolean columns and not a bitmask or an array: a weekday reads as its
+    own name in every query, in `alembic check`, and on the screen. The plant is
+    six days a week and Sunday is the one nobody wants a file for, which is one
+    default away from what ships.
+
+    `skip_upload_date` is a DATE and not a flag on purpose. The button reads
+    «Пропустити сьогодні», and pressed on a Friday it must mean that Friday and
+    nothing else — a boolean would need a job to clear it at midnight, and a
+    job that fails leaves the plant silently not uploading for a week.
+    """
+
+    __tablename__ = "export_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    upload_mon: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    upload_tue: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    upload_wed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    upload_thu: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    upload_fri: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    upload_sat: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    upload_sun: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    # NULL is the ordinary state: nothing is being skipped. A date in the past
+    # is equally harmless — it simply stops matching — so nothing has to clean
+    # this column up.
+    skip_upload_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_export_settings_singleton"),)
+
+
 class TraineePromotion(Base):
     """A trial period that has ended, and what was decided about it.
 

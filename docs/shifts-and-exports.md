@@ -4,7 +4,7 @@
 
 Status flows `draft` → `closed` → `exported`.
 
-Several foremen each get their **own** `Shift` row for the same date and independently mark attendance for overlapping sets of workers. Reconciliation happens in `services/scheduler_service.py`:
+Several foremen each get their **own** `Shift` row for the same date and independently mark attendance for overlapping sets of workers. Reconciliation happens in `services/export_job.py` (it lived in `scheduler_service.py` until the export was split out of the scheduler; `scheduler_service.py` now only registers the jobs):
 
 - `execute_export_for_date` merges the day's closed shifts, builds Excel, uploads to Google Drive, Telegrams the admins, and flips the shifts to `exported`.
 - `check_and_spam_conflicts` runs every 10 minutes but returns immediately unless the hour is 17 — it pressures foremen to agree before the 17:40 export.
@@ -37,6 +37,26 @@ What the re-export does differently (`execute_export_for_date`):
 - The previous revision's files are renamed «… (застаріло)», never deleted (owner decision). A backfilled revision 1 has no file id — its links only ever existed in a Telegram message — so the rename is skipped, and that is expected, not a failure.
 
 `tests/test_export_revisions.py`, `tests/test_exported_day_frozen.py`, `tests/test_shift_reopen.py`.
+
+## Days the plant does not want a file on Drive
+
+The owner, 29.08.2026: «добавить функцию что сегодня явку не сливать и не заливать на гугл диск и добавить функцию выбирать дни недели когда заливать на гугл диск и когда нет.» Batch «Д9». One row, `export_settings` (singleton, `ck_export_settings_singleton`), seven `upload_mon`…`upload_sun` booleans and a nullable `skip_upload_date`.
+
+**Only the upload is optional, and that is the whole design.** The check sits at the top of `_upload_reports_to_drive` and nowhere else, so everything before it happens on a skipped day exactly as it always has:
+
+- the claim `closed → exported` runs, or `catch_up_missed_exports` finds the shifts still `closed` and ships the day at 18:20 anyway, from whatever state the timesheet reached by then;
+- the `day_exports` row is written with NULL links, or the next correction of that date collides on its revision number;
+- the office print copy goes out, because that is somebody standing at a printer and nothing about Google Drive concerns them.
+
+A skipped day is a day whose paperwork is complete and whose folder is quiet. Everything around the upload already tolerated `NO_UPLOAD` — a `DayExport` with NULL links, a supersede that is a no-op — which is why this needed no new state anywhere else.
+
+**The check is inside the upload, not at its callers**, and that is what makes the hourly catch-up obey it for free. Only `POST /director/export/run-daily` passes `force_upload=True`: somebody who named a date and pressed a button has said what they want more precisely than any standing rule, and refusing them silently is how a setting becomes a bug report.
+
+**`skip_upload_date` is a DATE, not a flag.** «Пропустити сьогодні» pressed on Friday means Friday and expires by itself; a boolean would need a nightly job to clear it, and a job that fails leaves the plant quietly not uploading for a week. Seven columns rather than a bitmask for the neighbouring reason: a weekday reads as its own name in a query, in `alembic check`, and in the journal line.
+
+**The notification grew a third branch.** Before this, any missing link fell into «⚠️ Помилка Google Drive!», so a plant that had asked for Sunday off would have been told its uploads were failing every Sunday evening — and the message that means a real failure would have stopped meaning anything. A skipped day says «Вивантаження на Google Диск пропущено: за розкладом (нд)» or «…: вимкнено на сьогодні», and carries the workbook as an attachment, because the figures exist and nobody is going to find them in a folder.
+
+`GET`/`PUT /director/export-settings` (MANAGE_SYSTEM, the same right as closing a day), drawn as seven switches and a «Пропустити сьогодні» button inside the «Закриття дня» fold — the question is asked while looking at the day. Tests: `tests/test_export_upload_schedule.py`, `DriveUploadSchedule.test.tsx`.
 
 ## A draft belongs to the foreman
 
@@ -309,4 +329,4 @@ whose dictionary entry hands out rank. Re-raises after logging (invariant 22).
 
 ## Known rough spot
 
-The Windows print-agent URL `192.168.0.208:8001` is hardcoded in `scheduler_service.py`, and `192.168.0.109` remains the fallback `FRONTEND_URL` default in `auth_bot.py` / `telegram_service.py`. (CORS origins now come from `CORS_ORIGINS`; the frontend is same-origin since the HTTPS switch — `docs/https-runbook.md`.)
+The Windows print-agent URL `192.168.0.208:8001` is hardcoded in `export_job.py` (`_send_print_copy`), and `192.168.0.109` remains the fallback `FRONTEND_URL` default in `auth_bot.py` / `telegram_service.py`. (CORS origins now come from `CORS_ORIGINS`; the frontend is same-origin since the HTTPS switch — `docs/https-runbook.md`.)

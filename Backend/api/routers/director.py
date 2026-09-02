@@ -21,6 +21,7 @@ from services import (
     defect_service,
     director_service,
     export_job,
+    export_settings,
     journal_retention,
     payments,
 )
@@ -388,6 +389,51 @@ async def export_output_only(
     )
 
 
+class ExportSettingsPayload(BaseModel):
+    """Both halves of «Вивантаження на Google Диск», each optional.
+
+    Omitted means «не чіпати». The panel saves one switch at a time, and a
+    payload that carried the whole week would let a stale browser undo a change
+    somebody made on the next desk a minute ago.
+    """
+
+    days: dict[str, bool] | None = None
+    skip_today: bool | None = None
+
+
+@router.get("/export-settings")
+async def get_export_settings(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Which days the reports go to Drive on, and whether today is skipped."""
+    settings = await export_settings.get_settings(db)
+    return {"status": "success", "data": export_settings.as_dict(settings)}
+
+
+@router.put(
+    "/export-settings",
+    dependencies=[Depends(RateLimit("export_settings", limit=60, window=600))],
+)
+async def put_export_settings(
+    payload: ExportSettingsPayload,
+    db: AsyncSession = Depends(get_db),
+    # The same right as «Закриття дня», the fold this block lives inside: who
+    # may close a day is who may say where its file goes.
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Change the weekday schedule, the one-off skip, or both."""
+    data = None
+    if payload.days is not None:
+        data = await export_settings.set_schedule(db, payload.days, current_user)
+    if payload.skip_today is not None:
+        data = await export_settings.set_skip_today(db, payload.skip_today, current_user)
+    if data is None:
+        data = export_settings.as_dict(await export_settings.get_settings(db))
+    await db.commit()
+    return {"status": "success", "data": data}
+
+
 @router.post("/export/run-daily")
 async def run_daily_export_now(
     payload: RunDailyExportRequest,
@@ -413,7 +459,10 @@ async def run_daily_export_now(
     state_before = await director_service.get_day_export_state(db, payload.target_date)
     revision = state_before["next_revision"]
 
-    await export_job.execute_export_for_date(payload.target_date)
+    # force_upload: this button is somebody naming a date and asking for it on
+    # Drive. The weekday schedule and «пропустити сьогодні» exist to stop the
+    # automatic runs, not to argue with the person pressing this.
+    await export_job.execute_export_for_date(payload.target_date, force_upload=True)
     await manager.notify_dashboard("daily_export")
 
     if revision > 1:

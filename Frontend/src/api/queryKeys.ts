@@ -157,6 +157,8 @@ export const directorKeys = {
     attendanceHistory: (workerId: number) => ['director', 'attendance-history', workerId] as const,
     /** Which files a day has already produced, and whether it is frozen. */
     dayExports: (workDate: string) => ['director', 'day-exports', workDate] as const,
+    /** Which weekdays the reports go to Google Drive on, and today's skip. */
+    exportSettings: () => ['director', 'export-settings'] as const,
     /** «Хто скільки зробив» for one day — the same figures the export will carry. */
     workerOutput: (workDate: string) => ['director', 'worker-output', workDate] as const,
     /** Scrap over a period: the «Якість» tab. */

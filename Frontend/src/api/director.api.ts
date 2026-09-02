@@ -121,6 +121,30 @@ export const PayrollRatesSchema = z.object({
 export type PayrollRates = z.infer<typeof PayrollRatesSchema>;
 
 /**
+ * Which days the merged reports are allowed onto Google Drive, and whether
+ * today has been skipped.
+ *
+ * `skip_upload_date` is the date itself rather than a flag, and `today` travels
+ * beside it so the panel can say «сьогодні пропущено» without asking the
+ * browser's clock — the plant runs on Kyiv time and a laptop may not.
+ */
+export const ExportUploadSettingsSchema = z.object({
+    days: z.object({
+        upload_mon: z.boolean(),
+        upload_tue: z.boolean(),
+        upload_wed: z.boolean(),
+        upload_thu: z.boolean(),
+        upload_fri: z.boolean(),
+        upload_sat: z.boolean(),
+        upload_sun: z.boolean(),
+    }),
+    skip_upload_date: z.string().nullable(),
+    today: z.string(),
+});
+export type ExportUploadSettings = z.infer<typeof ExportUploadSettingsSchema>;
+export type UploadDay = keyof ExportUploadSettings['days'];
+
+/**
  * The rates a payment is offered at, and where they came from.
  *
  * A suggestion, not a setting: they are read off the last payroll run so the
@@ -622,6 +646,30 @@ export const directorApi = {
             '/api/v1/director/payroll-rates',
             { rate_high: rateHigh, rate_low: rateLow },
         ),
+
+    /** Which weekdays upload to Drive, and whether today is being skipped. */
+    getExportSettings: async (): Promise<ExportUploadSettings> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/export-settings',
+        );
+        return validate(ExportUploadSettingsSchema, res.data, 'director/export-settings');
+    },
+
+    /**
+     * Change one switch, or the skip, or both. Whatever is omitted is left
+     * alone — the panel saves one control at a time, so a browser that has been
+     * open all afternoon cannot undo somebody else's change on its way past.
+     */
+    saveExportSettings: async (patch: {
+        days?: Partial<Record<UploadDay, boolean>>;
+        skip_today?: boolean;
+    }): Promise<ExportUploadSettings> => {
+        const res = await api.put<{ status: string; data: unknown }>(
+            '/api/v1/director/export-settings',
+            patch,
+        );
+        return validate(ExportUploadSettingsSchema, res.data, 'director/export-settings PUT');
+    },
 
     // --- ON-DEMAND DAY MERGES (no Drive, no status change) ---
     // `final` merges submitted statements only; `preview` folds in drafts and

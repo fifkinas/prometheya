@@ -29,8 +29,25 @@ vi.mock('@/api/director.api', () => ({
         resetDayAttendance: vi.fn(),
         downloadAttendanceMerge: vi.fn(),
         downloadOutputMerge: vi.fn(),
+        getExportSettings: vi.fn(),
+        saveExportSettings: vi.fn(),
     },
 }));
+
+/** Every day on, nothing skipped — what the plant ships with (batch «Д9»). */
+const EVERY_DAY = {
+    days: {
+        upload_mon: true,
+        upload_tue: true,
+        upload_wed: true,
+        upload_thu: true,
+        upload_fri: true,
+        upload_sat: true,
+        upload_sun: true,
+    },
+    skip_upload_date: null,
+    today: '2026-08-17',
+};
 
 const FROZEN: DayExportState = {
     work_date: '2026-08-17',
@@ -108,6 +125,8 @@ beforeEach(() => {
         status: 'success',
         message: 'Явку скинуто всім за день',
     });
+    vi.mocked(directorApi.getExportSettings).mockResolvedValue(EVERY_DAY);
+    vi.mocked(directorApi.saveExportSettings).mockResolvedValue(EVERY_DAY);
 });
 
 describe('ExportPanel download line', () => {
@@ -220,6 +239,21 @@ describe('ExportPanel closing block', () => {
         expect(screen.queryByRole('button', { name: /Закриття дня/ })).not.toBeInTheDocument();
         // The state is never even fetched: the query is gated with the button.
         expect(directorApi.getDayExportState).not.toHaveBeenCalled();
+    });
+
+    it('carries the Drive schedule inside the fold, and asks for it only there', async () => {
+        // Batch «Д9». The question «чи вивантажуємо сьогодні» is asked while
+        // looking at the day, so it lives beside the buttons that close one —
+        // and it costs nothing until somebody opens the fold.
+        const user = userEvent.setup();
+        renderPanel();
+
+        expect(directorApi.getExportSettings).not.toHaveBeenCalled();
+
+        await openClosing(user);
+
+        expect(await screen.findByRole('switch', { name: 'Нд' })).toBeChecked();
+        expect(screen.getByRole('button', { name: 'Пропустити сьогодні' })).toBeInTheDocument();
     });
 
     it('demands the typed date and a reason before it will unlock', async () => {

@@ -23,6 +23,7 @@ import {
 import { directorApi } from '@/api/director.api';
 import type { ShiftLiveStatus } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
+import DriveUploadSchedule from '@/features/control-panel/sections/widgets/DriveUploadSchedule';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import { todayLocalISO } from '@/lib/date';
 
@@ -388,6 +389,8 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
                                         </ul>
                                     </div>
                                 )}
+
+                                <DriveUploadSchedule />
 
                                 <div>
                                     <Button

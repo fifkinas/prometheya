@@ -27,6 +27,7 @@ from core.timesheet import consolidate_attendance, records_disagree
 from core.timeutils import EPOCH, as_aware, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Attendance, DayExport, ProductionOrder, Shift, Worker, WorkLog
+from services import export_settings
 from services.employment_dates import had_left_before
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
 from services.gdrive_service import NO_UPLOAD, mark_file_superseded, upload_excel_to_drive
@@ -337,13 +338,25 @@ def report_file_names(target_date: date, revision: int) -> tuple[str, str]:
 
 
 async def _upload_reports_to_drive(
-    output_buffer, file_name, log_data, target_date, worklog_file_name, revision
+    db, output_buffer, file_name, log_data, target_date, worklog_file_name, revision, force
 ):
     """Upload the global report and, if there is output, the worklog report.
 
-    Returns (report_upload, worklog_upload); either may be empty when the
-    matching folder id is unset, there is nothing to upload, or Drive refused.
+    Returns (report_upload, worklog_upload, skipped_reason). Either upload may
+    be empty when the matching folder id is unset, there is nothing to upload,
+    or Drive refused — and `skipped_reason` is what tells those apart from the
+    plant having asked for a quiet folder today (batch «Д9»).
+
+    `force` is the manual «Зробити зведення зараз»: somebody pressing a button
+    for one date has said what they want more precisely than any standing rule,
+    so the schedule does not overrule them.
     """
+    if not force:
+        reason = await export_settings.upload_blocked_reason(db, target_date)
+        if reason:
+            logger.info(f"[ЕКСПОРТ] Вивантаження за {target_date} пропущено: {reason}")
+            return NO_UPLOAD, NO_UPLOAD, reason
+
     report_upload = NO_UPLOAD
     if GDRIVE_FOLDER_ID:
         report_upload = await asyncio.to_thread(
@@ -368,7 +381,7 @@ async def _upload_reports_to_drive(
             GDRIVE_WORKLOG_FOLDER_ID,
         )
 
-    return report_upload, worklog_upload
+    return report_upload, worklog_upload, None
 
 
 async def _supersede_previous(previous: tuple[str | None, str | None, str | None, str | None]):
@@ -419,6 +432,7 @@ async def _notify_export_result(
     is_catchup,
     revision=1,
     superseded=False,
+    skipped_reason=None,
 ):
     """Tell management how the export went; attach the file if Drive failed."""
     conflict_warn = (
@@ -462,6 +476,25 @@ async def _notify_export_result(
             msg += f"\n⚙️ <a href='{worklog_drive_link}'>Звіт Виробництва (Строгий)</a>"
 
         await notify_chats(chat_ids, msg + supersede_note)
+    elif skipped_reason:
+        # Not a failure, and it must not read like one. Before batch «Д9» any
+        # missing link fell into the branch below, so a folder the plant asked
+        # to leave alone would have announced «Помилка Google Drive!» to every
+        # foreman every evening — and taught them to ignore the message that
+        # means the upload really did break. The file rides along, because the
+        # day's paperwork exists and nobody is going to find it on Drive.
+        output_buffer.seek(0)
+        await notify_chats(
+            chat_ids,
+            f"{catchup_warn}📁 <b>ЗЛИТТЯ УСПІШНЕ, БЕЗ ВИВАНТАЖЕННЯ</b>\n\n"
+            f"Звіт за {target_date} сформовано. Вивантаження на Google Диск пропущено: "
+            f"{skipped_reason}. Файл ⬇️{conflict_warn}",
+            document=(
+                file_name,
+                output_buffer.getvalue(),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ),
+        )
     else:
         output_buffer.seek(0)
         await notify_chats(
@@ -505,7 +538,17 @@ async def _next_revision(db, target_date):
     )
 
 
-async def execute_export_for_date(target_date: date, is_catchup: bool = False):
+async def execute_export_for_date(
+    target_date: date, is_catchup: bool = False, force_upload: bool = False
+):
+    """Merge the day, write the workbooks, and — unless the plant said not to —
+    put them on Google Drive.
+
+    `force_upload` is the manual run from «Закриття дня». Everything automatic
+    (the 17:40 job, the hourly catch-up) leaves it False and obeys the schedule
+    in `export_settings`; a person pressing a button for one named date has
+    already said what they want.
+    """
     async with AsyncSessionLocal() as db:
         try:
             # Claim first, export second. The 17:40 job and the hourly catch-up
@@ -568,8 +611,15 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             if revision > 1 or not is_catchup:
                 await _send_print_copy(output_buffer, file_name)
 
-            report_upload, worklog_upload = await _upload_reports_to_drive(
-                output_buffer, file_name, log_data, target_date, worklog_file_name, revision
+            report_upload, worklog_upload, skipped_reason = await _upload_reports_to_drive(
+                db,
+                output_buffer,
+                file_name,
+                log_data,
+                target_date,
+                worklog_file_name,
+                revision,
+                force_upload,
             )
 
             db.add(
@@ -609,6 +659,7 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                 is_catchup,
                 revision,
                 superseded,
+                skipped_reason,
             )
 
         except Exception as e:

@@ -153,8 +153,8 @@ async def test_run_daily_invokes_the_export_once(
     director = await make_worker("super_admin")
     calls = []
 
-    async def fake_export(target_date, is_catchup=False):
-        calls.append(target_date)
+    async def fake_export(target_date, is_catchup=False, force_upload=False):
+        calls.append((target_date, force_upload))
 
     monkeypatch.setattr(export_job, "execute_export_for_date", fake_export)
 
@@ -165,7 +165,10 @@ async def test_run_daily_invokes_the_export_once(
     )
 
     assert response.status_code == 200, response.text
-    assert calls == [today_kyiv()], "the export must run exactly once, for the chosen date"
+    assert calls == [(today_kyiv(), True)], (
+        "the export must run exactly once, for the chosen date — and with force_upload, "
+        "because a person naming a date has overruled the weekday schedule (batch «Д9»)"
+    )
     assert "Google Drive" in response.json()["message"]
 
 
@@ -176,7 +179,7 @@ async def test_run_daily_leaves_draft_shifts_alone(
     _closed_shift, draft_shift = mixed_day
     director = await make_worker("super_admin")
 
-    async def fake_export(target_date, is_catchup=False):
+    async def fake_export(target_date, is_catchup=False, force_upload=False):
         return None
 
     monkeypatch.setattr(export_job, "execute_export_for_date", fake_export)

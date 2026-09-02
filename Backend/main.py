@@ -195,6 +195,7 @@ CONSTRAINT_MESSAGES = {
     "ck_payroll_settings_singleton": "Ставки ЗП зберігаються одним записом",
     "ck_payroll_settings_rate_high": "Висока ставка має бути більшою за нуль",
     "ck_payroll_settings_rate_low": "Звичайна ставка має бути більшою за нуль",
+    "ck_export_settings_singleton": "Розклад вивантаження зберігається одним записом",
     # Both are floors under `services/trainee_promotions.py` rather than
     # anything a foreman can type: the tablet sends a post code and the row is
     # filled in by the nightly pass. They are here because a half-closed

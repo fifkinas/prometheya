@@ -81,6 +81,11 @@ BEFORE_PAYROLL = "c3f8b1d64a29"
 # is somebody having built it themselves.
 BEFORE_UI_SETTINGS = "a1e5c93b7d40"
 
+# The revision c7a4e18b6f92 sits on. Same again, with one addition worth having:
+# this is the first singleton whose hand-made version can carry a SECOND row, so
+# the delete has to happen before the CHECK is created rather than after.
+BEFORE_EXPORT_SETTINGS = "b8c2f47e91d3"
+
 # The revision a4e7c2b9f513 sits on. Dropping a constraint is the one kind of
 # migration whose dangerous direction is DOWN: coming back up the ladder means
 # re-imposing a rule on rows that were legal while it was off. The last step walks
@@ -628,6 +633,43 @@ INSERT INTO worker_ui_settings (worker_id, show_employment_tint) VALUES
 
 
 # --------------------------------------------------------------------------
+# c7a4e18b6f92 makes export_settings, the schedule that decides whether the
+# day's workbooks reach Google Drive. Four faults in the hand-made version, and
+# the first two are the ones that would stop the plant's paperwork rather than
+# the deploy:
+#
+#   * nullable weekday columns with an empty one among them. An empty day has
+#     to become TRUE — «nobody filled this in» is not «do not upload», and the
+#     wrong repair here is a folder that silently stays empty every Tuesday;
+#   * a day somebody deliberately switched off, which must survive untouched:
+#     that is the whole feature, expressed before the feature arrived;
+#   * a second row, which makes the singleton impossible and has to go before
+#     the CHECK is created;
+#   * no CHECK at all, so nothing yet stops a third one.
+# --------------------------------------------------------------------------
+EXPORT_SCHEDULE_BY_HAND = """
+CREATE TABLE export_settings (
+    id INTEGER PRIMARY KEY,
+    upload_mon BOOLEAN,
+    upload_tue BOOLEAN,
+    upload_wed BOOLEAN,
+    upload_thu BOOLEAN,
+    upload_fri BOOLEAN,
+    upload_sat BOOLEAN,
+    upload_sun BOOLEAN,
+    skip_upload_date DATE,
+    updated_at TIMESTAMPTZ
+);
+
+INSERT INTO export_settings
+    (id, upload_mon, upload_tue, upload_wed, upload_thu, upload_fri, upload_sat, upload_sun)
+VALUES
+    (1, true, true, NULL, true, true, true, false),
+    (2, false, false, false, false, false, false, false);
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -655,7 +697,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/12] schema at {BEFORE}")
+        print(f"[1/13] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -664,11 +706,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/12] seeding a thoroughly broken database")
+        print("[2/13] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/12] alembic upgrade {MIDPOINT}")
+        print(f"[3/13] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -677,12 +719,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/12] drifting the schema the way production has drifted before")
+        print("[4/13] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/12] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/13] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -700,7 +742,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/12] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/13] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -719,7 +761,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/12] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/13] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -733,7 +775,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/12] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/13] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -747,7 +789,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/12] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/13] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -760,7 +802,21 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(UI_SETTINGS_BY_HAND)
 
-        print("[10/12] alembic upgrade head")
+        print(
+            f"[10/13] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            "with an empty day in it and a second row"
+        )
+        subprocess.run(
+            ["alembic", "upgrade", BEFORE_EXPORT_SETTINGS],
+            cwd=backend,
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(EXPORT_SCHEDULE_BY_HAND)
+
+        print("[11/13] alembic upgrade head")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -775,12 +831,12 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[11/12] checking what it did")
+        print("[12/13] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
         print(
-            f"[12/12] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
+            f"[13/13] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
@@ -2402,6 +2458,43 @@ def verify(conn: psycopg.Connection) -> None:
         "they arrived",
     )
 
+    print("\n which days the paperwork reaches Google Drive")
+    check(
+        one("SELECT count(*) FROM export_settings") == 1,
+        "one schedule for the plant — the second row went before the singleton CHECK "
+        "was created, which is the only order in which either can succeed",
+    )
+    check(
+        one("SELECT upload_wed FROM export_settings WHERE id = 1") is True,
+        "an empty day comes out ON. «Nobody filled this in» is not «do not upload», "
+        "and the wrong repair here is a folder that stays quietly empty every Wednesday",
+    )
+    check(
+        one("SELECT upload_sun FROM export_settings WHERE id = 1") is False,
+        "while a day somebody switched off stays off — that is the whole feature, "
+        "expressed by hand before the feature arrived",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns WHERE "
+            "table_name = 'export_settings' AND column_name LIKE 'upload_%' "
+            "AND is_nullable = 'NO'"
+        )
+        == 7,
+        "all seven days end NOT NULL, so the evening job never has to decide what an "
+        "empty Thursday meant",
+    )
+    check(
+        one("SELECT skip_upload_date IS NULL FROM export_settings WHERE id = 1") is True,
+        "and no skip was invented: a migration deciding the plant takes today off is a "
+        "migration deciding nobody sees today's figures",
+    )
+    check(
+        refused(conn, "INSERT INTO export_settings (id) VALUES (2)"),
+        "a second schedule is refused now — two answers to «чи вивантажуємо сьогодні» "
+        "and nothing saying which the export job reads",
+    )
+
     print("\n the tablets' password moves in from the environment")
     check(
         one("SELECT count(*) FROM kiosk_settings") == 1,
@@ -2649,6 +2742,7 @@ def verify(conn: psycopg.Connection) -> None:
         "ck_payroll_settings_rate_high",
         "ck_payroll_settings_rate_low",
         "ck_workers_permission_overlap",
+        "ck_export_settings_singleton",
         # ck_workers_stealth_reason is deliberately absent: a4e7c2b9f513 drops
         # it. Its going is checked by name above, in «stealth that predates the
         # paperwork» — leaving it listed here would fail this check instead.

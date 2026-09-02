@@ -411,6 +411,15 @@ today the single column `show_employment_tint BOOL NOT NULL DEFAULT true`.
   table (orphan rows deleted, NULLs repaired to true, then constrained; the
   scenario is step 9 of `check_migration_repairs.py`).
 
+## When the reports reach the Drive (`export_settings`, `c7a4e18b6f92`)
+
+One row, `ck_export_settings_singleton` (`id = 1`), the shape `audio_settings`, `kiosk_settings` and `payroll_settings` already use. Seeded with every day on, because a migration that guessed which days a plant wants quiet would be a migration that stopped its paperwork.
+
+- **Seven boolean columns, not a bitmask and not an array.** A weekday reads as its own name in every query, in `alembic check` and on the screen; `upload_sun = false` needs no decoder. The seventh bit of an integer needs one, and gets it wrong in a fortnight.
+- **`skip_upload_date DATE NULL`, not `skip_today BOOL`.** A date expires by itself: «пропустити сьогодні» pressed on Friday matches Friday and stops matching at midnight, with no cleanup job to fail. A flag would need one, and a nightly job that dies leaves the plant silently not uploading for a week.
+- **The repair direction on an empty weekday is TRUE.** A column that arrived nullable and was never filled means «nobody said», and the wrong reading of it is a folder that stays quietly empty every Wednesday. Step 10 of `check_migration_repairs.py` builds exactly that table by hand — nullable days, one NULL, one day deliberately off, a second row and no CHECK — and asserts the NULL comes back on, the deliberate `false` survives, the extra row goes before the CHECK is created, and no skip is invented.
+- What the row does **not** control is in `docs/shifts-and-exports.md` §«Days the plant does not want a file on Drive»: the claim, the merge, both workbooks, the `day_exports` row and the office print copy all still happen.
+
 ## A voice heard before it is chosen (`voice_previews`, `d9c4e7b1a086`)
 
 One row per ElevenLabs voice, holding that voice reading one fixed sentence.
