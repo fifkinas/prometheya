@@ -67,5 +67,7 @@ docs/language-policy.md).
 
 | Item | What | Status | Date |
 |---|---|---|---|
-| M2 | Full site audit (security scan, code review, Lighthouse mobile/SEO) — after Е, re-run before И ships | planned | |
+| M2 | Full site audit (security scan, code review, Lighthouse mobile/SEO) — after Е, re-run before И ships | in progress | 03.09.2026 |
+| M2-1 | Audit fix: real robots.txt (Disallow all — internal ERP must not be indexed) | on dev | 03.09.2026 |
+| M2-2 | Audit fix: print-agent URL moved to env (`PRINT_AGENT_URL`, default unchanged) | on dev | 03.09.2026 |
 | M3 | This document | on dev | 03.09.2026 |

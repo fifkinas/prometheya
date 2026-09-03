@@ -37,6 +37,9 @@ from services.telegram_service import notify_chats
 
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
 GDRIVE_WORKLOG_FOLDER_ID = os.getenv("GDRIVE_WORKLOG_FOLDER_ID")
+# Base URL of the office Windows box that prints the paper copy of the report.
+# The default is the machine in use today, so production needs no new variable.
+PRINT_AGENT_URL = os.getenv("PRINT_AGENT_URL", "http://192.168.0.208:8001")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 
@@ -305,7 +308,7 @@ async def _send_print_copy(output_buffer, file_name):
     the Drive upload or the Telegram notification.
     """
     try:
-        windows_agent_url = "http://192.168.0.208:8001/print_excel"
+        windows_agent_url = f"{PRINT_AGENT_URL}/print_excel"
         output_buffer.seek(0)
         files = {
             "file": (
@@ -315,7 +318,9 @@ async def _send_print_copy(output_buffer, file_name):
             )
         }
         await http.get_client().post(windows_agent_url, files=files, timeout=20.0)
-        logger.info("[АВТО-ДРУК] Звіт успішно відправлено на Windows комп'ютер (192.168.0.208)!")
+        logger.info(
+            f"[АВТО-ДРУК] Звіт успішно відправлено на Windows комп'ютер ({PRINT_AGENT_URL})!"
+        )
     except Exception as e:
         logger.error(f"[АВТО-ДРУК ERROR] Не вдалося відправити звіт на Windows: {e}")
 

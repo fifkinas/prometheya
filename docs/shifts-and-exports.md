@@ -353,4 +353,4 @@ whose dictionary entry hands out rank. Re-raises after logging (invariant 22).
 
 ## Known rough spot
 
-The Windows print-agent URL `192.168.0.208:8001` is hardcoded in `export_job.py` (`_send_print_copy`), and `192.168.0.109` remains the fallback `FRONTEND_URL` default in `auth_bot.py` / `telegram_service.py`. (CORS origins now come from `CORS_ORIGINS`; the frontend is same-origin since the HTTPS switch — `docs/https-runbook.md`.)
+The Windows print-agent URL comes from `PRINT_AGENT_URL` (`export_job.py`, used by `_send_print_copy`), which defaults to `http://192.168.0.208:8001` — the office box in use today, so nothing has to be set in production. `192.168.0.109` remains the fallback `FRONTEND_URL` default in `auth_bot.py` / `telegram_service.py`. (CORS origins now come from `CORS_ORIGINS`; the frontend is same-origin since the HTTPS switch — `docs/https-runbook.md`.)
