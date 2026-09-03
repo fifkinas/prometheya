@@ -346,6 +346,18 @@ export const SYSTEM_ROLE_LABELS: Record<string, string> = {
 };
 
 /**
+ * A bundle «Д1» created for a post rather than a person naming it.
+ *
+ * These are an implementation detail of «права за посадою»: the code is
+ * `post_` and the dictionary row's id, they are filtered out of GET
+ * /admin/roles, and nobody ever types one. A screen that has such a code in
+ * hand knows the person's post already — it is the line above — so the honest
+ * caption is none at all.
+ */
+export const isPostBundle = (role: string | null | undefined): boolean =>
+    /^post_\d+$/.test(role ?? '');
+
+/**
  * The caption under a name in the sidebar: whatever bundle the session says,
  * named in Ukrainian.
  *
@@ -355,9 +367,13 @@ export const SYSTEM_ROLE_LABELS: Record<string, string> = {
  * two screens this replaced answered every unknown code with «Бригадир», so an
  * HR manager read as a foreman on their own screen. A latin code on screen is
  * ugly; a wrong job title is a lie.
+ *
+ * A post bundle is the one code that falls back to nothing instead: `post_11`
+ * is not even ugly-but-true, it is meaningless, and the post it stands for is
+ * already on screen wherever this caption is drawn.
  */
 export const systemRoleLabel = (role: string | null | undefined): string =>
-    (role && SYSTEM_ROLE_LABELS[role]) || role || '';
+    isPostBundle(role) ? '' : (role && SYSTEM_ROLE_LABELS[role]) || role || '';
 
 /**
  * Ukrainian → the latin code a «набір прав» is stored under.

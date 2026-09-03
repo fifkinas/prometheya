@@ -24,7 +24,7 @@ from core.role_registry import (
     password_2fa_roles,
     role_rank,
 )
-from core.schemas import ROLE_TRANSLATIONS, EmploymentKind
+from core.schemas import EmploymentKind, post_label
 from core.security import (
     COOKIE_PARAMS,
     RequirePermission,
@@ -185,7 +185,7 @@ class RoleUpdate(BaseModel):
 
 def _spec_label(code: str) -> str:
     """Seeded English codes translate; director-created Ukrainian ones ARE the label."""
-    return ROLE_TRANSLATIONS.get(code, code)
+    return post_label(code)
 
 
 @router.get("/specializations")

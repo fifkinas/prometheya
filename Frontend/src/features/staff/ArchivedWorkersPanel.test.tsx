@@ -136,6 +136,38 @@ describe('opening an archived person', () => {
         expect(screen.getByText('Офіційно')).toBeInTheDocument();
     });
 
+    /**
+     * Everybody the D1 migration re-pointed wears `post_N` now, five of them
+     * archived. The card printed the bundle code under the post, so the one
+     * screen where a leaver's details are read said «Паяльник» and then
+     * «post_1» directly beneath it.
+     */
+    it('prints no bundle line for somebody wearing their post', async () => {
+        vi.mocked(adminApi.getArchivedCard).mockResolvedValue({
+            ...CARD,
+            system_role: 'post_1',
+        });
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: /Пішов Петро/ }));
+        const card = await screen.findByRole('dialog');
+
+        expect(within(card).getByText('№ 101 · Паяльник')).toBeInTheDocument();
+        expect(within(card).queryByText('post_1')).not.toBeInTheDocument();
+    });
+
+    it('still prints the bundle when it is one a person was given by name', async () => {
+        vi.mocked(adminApi.getArchivedCard).mockResolvedValue({
+            ...CARD,
+            system_role: 'sub_admin',
+        });
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: /Пішов Петро/ }));
+
+        expect(within(await screen.findByRole('dialog')).getByText('Бригадир')).toBeInTheDocument();
+    });
+
     it('offers nothing to edit, because every edit route refuses an archived row', async () => {
         renderPanel();
 

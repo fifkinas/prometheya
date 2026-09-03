@@ -40,6 +40,7 @@ from core.role_registry import (
     post_role_code,
     role_label,
 )
+from core.schemas import post_label
 from core.security import permissions_for
 from core.sessions import revoke_others
 from core.timeutils import now_kyiv
@@ -383,9 +384,11 @@ async def seed_post_bundle(
         Role(
             code=code,
             # The post's own name — what every screen shows for the bundle.
-            # Specialization codes are immutable (the code IS the display
-            # string), so the label cannot drift.
-            label_uk=spec.code[:60],
+            # Through `post_label`, never the bare code: a seeded post carries
+            # an English identifier ('solderer'), and this column is read out
+            # loud on the login answer, in «Права доступу» and in the Telegram
+            # notice about a changed post.
+            label_uk=post_label(spec.code)[:60],
             rank=source.rank,
             # Parked far below the builtins: the list in «Системні ролі»
             # filters these rows out anyway, and 900+ keeps any raw read of

@@ -201,3 +201,67 @@ async def test_a_fresh_post_clones_the_worker_permission_set(db, make_worker):
         .all()
     )
     assert granted == {p.value for p in BUILTIN_ROLES["worker"].permissions}
+
+
+async def test_a_seeded_post_gets_a_bundle_named_in_ukrainian(db, make_worker):
+    """`roles.label_uk` is read out loud — it may not hold an English code.
+
+    D1 filled it with `specializations.code` on the reasoning that a post's
+    code IS its display string. That holds for the rows a director types in
+    and not for the seeded ones, so seventeen bundles reached production
+    labelled `solderer`, `handyman`, `trainee`, and the dossier's rights tab
+    told the plant «База — за посадою: trainee» about one of its trainees.
+    """
+    from database.models import Role
+
+    for code, expected in (
+        ("welder", "Зварник"),
+        ("solderer", "Паяльник"),
+        ("packer", "Пакувальник"),
+    ):
+        spec = await _spec(db, code)
+        role = (
+            await db.execute(select(Role).where(Role.code == spec.default_role_code))
+        ).scalar_one()
+        assert role.label_uk == expected, f"{code}: {role.label_uk}"
+
+
+async def test_a_post_the_director_typed_in_is_its_own_label(db, make_worker):
+    """The other half of the dictionary, and the reason the fix is a lookup
+    with a fallback rather than a translation table that has to be complete:
+    a post named from the panel has no entry and needs none."""
+    from database.models import Role
+    from services.admin_posts import create_specialization
+
+    boss = await make_worker("super_admin")
+    spec = await create_specialization(db, "Стажер пакувальник", boss)
+
+    role = (await db.execute(select(Role).where(Role.code == spec.default_role_code))).scalar_one()
+    assert role.label_uk == "Стажер пакувальник"
+
+
+async def test_seeding_a_bundle_translates_the_code_it_is_named_for(db):
+    """The line the migration above repairs after the fact.
+
+    Every post a director creates today is typed in Ukrainian, so the two
+    tests above cannot tell `post_label(spec.code)` from `spec.code` on the
+    creation path — which is exactly how the bug got past its own batch. This
+    drives `seed_post_bundle` with a seeded English code directly.
+    """
+    from core.role_registry import post_role_code
+    from core.schemas import ROLE_TRANSLATIONS
+    from database.models import Role
+    from services.admin_rights import seed_post_bundle
+
+    taken = set((await db.execute(select(Specialization.code))).scalars().all())
+    code = next(c for c in ROLE_TRANSLATIONS if c not in taken)
+
+    spec = Specialization(code=code, display_order=71)
+    db.add(spec)
+    await db.flush()
+    await seed_post_bundle(db, spec)
+    await db.flush()
+
+    role = (await db.execute(select(Role).where(Role.code == post_role_code(spec.id)))).scalar_one()
+    assert role.label_uk == ROLE_TRANSLATIONS[code]
+    assert role.label_uk != code

@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.permissions import Permission
-from core.schemas import ROLE_TRANSLATIONS
+from core.schemas import post_label
 from core.timeutils import now_kyiv
 from core.trainee_policy import QUALIFYING_DAYS, promotion_refusal, qualifying_mark
 from database.config import AsyncSessionLocal
@@ -144,16 +144,6 @@ async def finished_trials(db: AsyncSession) -> list[Row[Any]]:
     return list((await db.execute(_finished_trials_query())).all())
 
 
-def spec_label(code: str) -> str:
-    """The post as a person reads it, falling back to whatever was typed in.
-
-    Half this dictionary is seeded English codes and half is Ukrainian typed
-    straight into «Довідник посад» — «Стажер паяльщик» is its own label. The
-    fallback is not a placeholder; for those rows it is the answer.
-    """
-    return ROLE_TRANSLATIONS.get(code, code)
-
-
 async def _choices_for(db: AsyncSession, trial_code: str) -> list[dict[str, str]]:
     """What this trial period may end in, as the tablet will offer it.
 
@@ -186,7 +176,7 @@ async def _choices_for(db: AsyncSession, trial_code: str) -> list[dict[str, str]
     candidates = [p for p in posts if p.code in named] if named else posts
 
     return [
-        {"code": p.code, "label": spec_label(p.code)}
+        {"code": p.code, "label": post_label(p.code)}
         for p in candidates
         if promotion_refusal(
             p.code,
@@ -237,8 +227,8 @@ async def _apply_promotion(
         db,
         worker,
         new_spec=chosen,
-        old_spec_label=spec_label(old),
-        new_spec_label=spec_label(chosen),
+        old_spec_label=post_label(old),
+        new_spec_label=post_label(chosen),
         actor=actor,
     )
     worker.specialization = chosen
@@ -254,7 +244,7 @@ async def _apply_promotion(
             action_type="Посади",
             description=(
                 f"Стажування закінчено: '{worker.full_name}' — посада з "
-                f"'{spec_label(old)}' на '{spec_label(chosen)}' "
+                f"'{post_label(old)}' на '{post_label(chosen)}' "
                 f"({promotion.qualifying_days} робочих днів, "
                 f"з {promotion.ended_on.strftime('%d.%m.%Y')})"
             ),
@@ -374,11 +364,11 @@ async def _tell_the_foremen(
     parts = ["🎓 <b>ЗАКІНЧИЛОСЬ СТАЖУВАННЯ</b>"]
     if automatic:
         listed = "\n".join(
-            f"• {p.worker_name} — тепер «{spec_label(chosen)}»" for p, chosen in automatic
+            f"• {p.worker_name} — тепер «{post_label(chosen)}»" for p, chosen in automatic
         )
         parts.append(f"Посаду змінено автоматично:\n{listed}")
     if to_ask:
-        listed = "\n".join(f"• {p.worker_name} («{spec_label(p.spec_code)}»)" for p in to_ask)
+        listed = "\n".join(f"• {p.worker_name} («{post_label(p.spec_code)}»)" for p in to_ask)
         parts.append(
             f"Треба обрати посаду — питання чекає на планшеті:\n{listed}\n\n"
             "Хто відповість першим, той відповість за всіх."
@@ -412,7 +402,7 @@ async def list_open_promotions(db: AsyncSession) -> list[dict[str, Any]]:
             "worker_id": promotion.worker_id,
             "worker_name": promotion.worker_name,
             "spec_code": promotion.spec_code,
-            "spec_label": spec_label(promotion.spec_code),
+            "spec_label": post_label(promotion.spec_code),
             "qualifying_days": promotion.qualifying_days,
             "ended_on": promotion.ended_on.isoformat(),
             "choices": await _choices_for(db, promotion.spec_code),
@@ -437,7 +427,7 @@ async def resolve_promotion(
     if promotion.resolved_at is not None:
         raise ConflictError(
             f"Це вже вирішив(ла) {promotion.resolved_by_name}: "
-            f"«{spec_label(promotion.chosen_spec or '')}»"
+            f"«{post_label(promotion.chosen_spec or '')}»"
         )
 
     allowed = {c["code"] for c in await _choices_for(db, promotion.spec_code)}
@@ -478,5 +468,5 @@ async def resolve_promotion(
         "status": "success",
         "worker_name": promotion.worker_name,
         "chosen_spec": chosen_spec,
-        "chosen_label": spec_label(chosen_spec),
+        "chosen_label": post_label(chosen_spec),
     }

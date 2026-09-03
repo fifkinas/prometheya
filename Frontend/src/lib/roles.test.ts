@@ -21,7 +21,9 @@ import {
     canManageRank,
     getRoleLabel,
     getWorkerSpec,
+    isPostBundle,
     normalizeRoleKey,
+    systemRoleLabel,
     tradeGroupOf,
     TRADE_GROUPS,
 } from './roles';
@@ -295,5 +297,36 @@ describe('tradeGroupOf', () => {
      */
     it('covers every process the output form can record', () => {
         expect([...TRADE_GROUPS.map((g) => g.processLabel)].sort()).toEqual([...TASK_TYPES].sort());
+    });
+});
+
+describe('systemRoleLabel keeps the post-bundle machinery off the screen', () => {
+    /**
+     * `post_11` is a code «Д1» generates from a dictionary row's id. It names
+     * nothing a person could recognise, and the fallback that prints an
+     * unknown code verbatim — right for «kontroler_yakosti», which somebody
+     * chose — turns it into visible plumbing.
+     */
+    it('answers nothing for a bundle named after a post', () => {
+        expect(systemRoleLabel('post_11')).toBe('');
+        expect(systemRoleLabel('post_1')).toBe('');
+        expect(isPostBundle('post_1')).toBe(true);
+    });
+
+    it('still names the bundles that ship', () => {
+        expect(systemRoleLabel('super_admin')).toBe('Керівник');
+        expect(systemRoleLabel('hr')).toBe('HR-Менеджер');
+    });
+
+    /**
+     * The fallback the post-bundle branch must not swallow: a bundle the
+     * director invented from the panel carries a code nobody shipped, and
+     * printing it is better than guessing at a job title.
+     */
+    it('leaves an invented bundle its own code', () => {
+        expect(systemRoleLabel('kontroler_yakosti')).toBe('kontroler_yakosti');
+        expect(isPostBundle('kontroler_yakosti')).toBe(false);
+        expect(isPostBundle('postman')).toBe(false);
+        expect(isPostBundle(null)).toBe(false);
     });
 });

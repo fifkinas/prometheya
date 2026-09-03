@@ -288,6 +288,10 @@ Since batch Д1 (29.08.2026) access is **four layers**, and the middle two are d
 
 `workers.system_role` is still the bundle's **code as a string** — fourteen places compare it to a literal, so an id would have meant fourteen rewrites. What replaced `ck_workers_system_role` is an FK to `roles.code` (ON DELETE RESTRICT). A NULL post still lands on «Працівник».
 
+**Naming a post bundle.** `roles.label_uk` is spoken: the dossier's rights tab prints it as the base a person's rights come from, a password login answers with it, the Telegram notice about a changed post carries it, and the registration refusal for a password-entry post names it. The post dictionary is half seeded English codes (`solderer`) and half Ukrainian a director typed in («Стажер паяльщик»), so the label goes through **`core.schemas.post_label`** — the dictionary lookup with the code as its fallback — and never through `spec.code` directly. Д1 shipped without it and put seventeen English identifiers on screen; `e1a9d7c3b204` translated them, skipping any row whose label somebody had since edited. `post_label` is the one place that decides this: `_spec_label` in the admin router and the promotion service both call it.
+
+The codes themselves (`post_11`) are machinery and must never be printed. The backend hides them by filtering `is_post_base` out of `GET /admin/roles`; the frontend hides them with `isPostBundle` in `src/lib/roles.ts`, which makes `systemRoleLabel` answer with nothing rather than fall back to the raw code as it does for a bundle the director invented.
+
 Adding a right is the one thing that still takes a deploy — it is code — but *handing it out* does not. `print_trainee_labels` (batch 11) is the worked example: the enum entry, its Ukrainian label and the five builtin bundles that get it ship together in `b7d1c93a0f45`, and from then on the director grants or revokes it in «Системні ролі» without one. The migration seeds only bundles marked `is_builtin`; a bundle the director invented is theirs, and a later migration must not reach into it.
 
 ### The six bundles that ship

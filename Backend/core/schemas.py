@@ -42,6 +42,22 @@ ROLE_TRANSLATIONS = {
 }
 
 
+def post_label(code: str) -> str:
+    """The post as a person reads it. The only place that decides this.
+
+    Half the dictionary is seeded English codes and half is Ukrainian typed
+    straight into «Довідник посад» — «Стажер паяльщик» is its own label. The
+    fallback is not a placeholder; for those rows it is the answer.
+
+    It exists because the two halves were once assumed to be one: «Д1» filled
+    `roles.label_uk` — a column whose whole contract is «what a person reads» —
+    with the raw code, and seventeen post bundles went to production labelled
+    `solderer`, `handyman`, `trainee`. Anything naming a post now goes through
+    here rather than reasoning about the dictionary again.
+    """
+    return ROLE_TRANSLATIONS.get(code, code)
+
+
 # Whether the plant carries somebody on the books. The column
 # (`workers.employment_kind`) allows these three and NULL, and the CHECK
 # `ck_workers_employment_kind` says the same thing in the schema — this Literal

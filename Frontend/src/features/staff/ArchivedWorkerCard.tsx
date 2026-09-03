@@ -88,9 +88,16 @@ export default function ArchivedWorkerCard({ workerId, name, onClose }: Archived
                             <p className="m-0 truncate text-sm text-ink-muted">
                                 № {data.unique_code} · {getRoleLabel(data.specialization)}
                             </p>
-                            <p className="m-0 mt-1 truncate text-sm text-ink-muted">
-                                {systemRoleLabel(data.system_role)}
-                            </p>
+                            {/* The named bundle, when there is one to name.
+                                A post-bundle wearer gets nothing here: the
+                                line above already says «Паяльник», and this
+                                one would have repeated it — or, before the
+                                label repair, printed `post_1`. */}
+                            {systemRoleLabel(data.system_role) && (
+                                <p className="m-0 mt-1 truncate text-sm text-ink-muted">
+                                    {systemRoleLabel(data.system_role)}
+                                </p>
+                            )}
                             <Badge tone="neutral" size="sm" className="mt-2">
                                 В архіві
                             </Badge>

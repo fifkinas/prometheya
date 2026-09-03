@@ -670,6 +670,24 @@ VALUES
 
 
 # --------------------------------------------------------------------------
+# Also applied before e1a9d7c3b204, which translates the labels b8e2d4a7c951
+# filled with specialization codes.
+#
+# The repair has to tell three kinds of row apart, and this database holds all
+# three by the time it runs: a seeded English code that must be translated
+# ('programmer', 'connector_solderer'), a code the director typed in Ukrainian
+# that IS its own label ('Студент', 'начальник цеху'), and — added here — a
+# label a person has since edited, which must survive whatever the dictionary
+# says. Joined through the specialization rather than a literal `post_N`: the
+# ids depend on the order this harness inserted the dictionary in.
+# --------------------------------------------------------------------------
+POST_LABEL_EDITED_BY_HAND = """
+UPDATE roles SET label_uk = 'Паяльник конекторів (нічна зміна)'
+ WHERE code = (SELECT 'post_' || id FROM specializations WHERE code = 'connector_solderer');
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -804,7 +822,7 @@ def main() -> int:
 
         print(
             f"[10/13] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
-            "with an empty day in it and a second row"
+            "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
             ["alembic", "upgrade", BEFORE_EXPORT_SETTINGS],
@@ -815,6 +833,7 @@ def main() -> int:
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(EXPORT_SCHEDULE_BY_HAND)
+            conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print("[11/13] alembic upgrade head")
         result = subprocess.run(
@@ -1265,6 +1284,36 @@ def verify(conn: psycopg.Connection) -> None:
         )
         == "r",
         "and the FK replacing it is ON DELETE RESTRICT — a worn bundle cannot vanish",
+    )
+
+    print("\n and their names are Ukrainian, which b8e2d4a7c951 shipped them without")
+    label_of = lambda spec: one(  # noqa: E731
+        "SELECT r.label_uk FROM roles r JOIN specializations s ON r.code = 'post_' || s.id "
+        f"WHERE s.code = '{spec}'"
+    )
+    check(
+        label_of("programmer") == "Програміст",
+        "a seeded English code is translated — «Права доступу» said «programmer» in production",
+    )
+    check(
+        label_of("Студент") == "Студент",
+        "a code the director typed in Ukrainian IS the label and is not touched",
+    )
+    check(
+        label_of("начальник цеху") == "начальник цеху",
+        "including one nobody would find in the dictionary of translations",
+    )
+    check(
+        label_of("connector_solderer") == "Паяльник конекторів (нічна зміна)",
+        "and a label a person edited outlives the repair — the dictionary is a "
+        "default, not an authority over what somebody wrote",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM roles WHERE is_post_base AND label_uk ~ '^[a-zA-Z_]+$'"
+        )
+        == 0,
+        "no post bundle is left holding a latin identifier where a name belongs",
     )
 
     print("\n two bundles leave the access map")
