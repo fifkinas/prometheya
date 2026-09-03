@@ -2163,6 +2163,101 @@ class PaidDay(Base):
     )
 
 
+class WorkerRequest(Base):
+    """A worker's own ask, from the phone: pay me, raise me, or this day is wrong.
+
+    The cabinet's «Оплата» tab (owner, 03.09.2026) has three buttons and each
+    one lands here. A row is a worklist entry for the office, not a
+    transaction: resolving it changes nothing by itself — the money moves in
+    «Оплати», a wrong day is corrected in the dossier — the row records what
+    was asked and what the office answered, so «я ж просив» has a date on it.
+
+    `kind` and `status` are English codes (the program's global rule); every
+    Ukrainian word a person reads is the frontend's. `message` is the worker's
+    own words and rides along verbatim.
+
+    One open request of a kind per person, one open dispute per day — partial
+    uniques, because the second tap of an impatient thumb must land on
+    «у вас вже є відкритий запит», not on a second row for the office to
+    answer twice.
+    """
+
+    __tablename__ = "worker_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+
+    # SET NULL with the name beside it, like the payouts above: the ask
+    # happened, and the office's answer to it stays readable after the card
+    # is gone.
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
+    worker_name: Mapped[str] = mapped_column(String(120), nullable=False)
+
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    # The disputed day. Only a dispute has one — the CHECK below makes the
+    # pairing structural rather than a service-layer habit.
+    work_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    status: Mapped[str] = mapped_column(String(10), nullable=False, server_default="open")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    resolution_comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('payout', 'raise', 'dispute')",
+            name="ck_worker_requests_kind",
+        ),
+        CheckConstraint(
+            "status IN ('open', 'resolved', 'declined')",
+            name="ck_worker_requests_status",
+        ),
+        # A dispute names its day; a payout or raise request must not — there
+        # is nothing a date would mean on those.
+        CheckConstraint(
+            "(kind = 'dispute') = (work_date IS NOT NULL)",
+            name="ck_worker_requests_dispute_date",
+        ),
+        # Open means unsigned; closed means signed and stamped. Two writers
+        # close these rows (resolve and decline), and a half-closed row is an
+        # ask nobody can tell was answered (invariant 9).
+        CheckConstraint(
+            "(status = 'open' AND resolved_at IS NULL AND resolved_by_name IS NULL) "
+            "OR (status <> 'open' AND resolved_at IS NOT NULL "
+            "    AND resolved_by_name IS NOT NULL)",
+            name="ck_worker_requests_resolved",
+        ),
+        Index(
+            "uq_worker_requests_open_kind",
+            "worker_id",
+            "kind",
+            unique=True,
+            postgresql_where=sa_text("status = 'open' AND kind <> 'dispute'"),
+        ),
+        Index(
+            "uq_worker_requests_open_dispute",
+            "worker_id",
+            "work_date",
+            unique=True,
+            postgresql_where=sa_text("status = 'open' AND kind = 'dispute'"),
+        ),
+        # The cabinet reads one person's asks newest-first.
+        Index("ix_worker_requests_worker_created", "worker_id", "created_at"),
+        # The office reads the open worklist, oldest ask first. Partial: the
+        # closed majority has no business in it.
+        Index(
+            "ix_worker_requests_open",
+            "created_at",
+            postgresql_where=sa_text("status = 'open'"),
+        ),
+    )
+
+
 class VoicePreview(Base):
     """One voice saying one fixed sentence, kept so it is only ever bought once.
 

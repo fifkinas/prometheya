@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from fastapi import HTTPException
@@ -8,11 +8,11 @@ from sqlalchemy.future import select
 from core.output import consolidate_output
 from core.security import Permission, permissions_for
 from core.timesheet import consolidate_attendance
-from core.timeutils import as_aware, days_ago_start, to_kyiv, today_kyiv
+from core.timeutils import as_aware, start_of_day_kyiv, to_kyiv, today_kyiv
 from database.models import Attendance, PrintLog, Shift, Worker, WorkLog
 
 
-async def get_work_summary(worker: Worker, db: AsyncSession) -> dict:
+async def get_work_summary(worker: Worker, db: AsyncSession, day: date | None = None) -> dict:
     """
     Hours credited and pieces made — the two things a worker actually asks.
 
@@ -22,10 +22,16 @@ async def get_work_summary(worker: Worker, db: AsyncSession) -> dict:
     entirely in a foreman's tablet. The dispute that follows is conducted by
     voice, from memory, days later.
 
-    Money is deliberately absent. Rates and payroll stay with the accounting
-    office (owner decision, 25.08.2026): hours and pieces are facts the worker
-    can check the same day, while a sum on a phone is an argument about a
-    calculation nobody here is running.
+    Money is still absent HERE, but no longer absent from the cabinet: the
+    owner reversed the 25.08.2026 decision on 03.09.2026, and the worker's own
+    pay lives on `GET /auth/profile/pay` (the «Оплата» tab), priced by
+    `services/payments.py` — the same module the office reads, so the phone
+    and the cash drawer cannot disagree. This summary stays hours and pieces:
+    it is the «Огляд» tab's card, and the two tabs answer two questions.
+
+    `day` is the card's «Дані за день» picker (A4): the summary is computed
+    as of that day — its mark, its pieces, and its month up to it — with
+    today as the default and the same code path either way.
 
     **Both merge rules are imported, never re-derived.** Several foremen keep
     separate shift rows for one date and one person can appear in more than
@@ -38,7 +44,9 @@ async def get_work_summary(worker: Worker, db: AsyncSession) -> dict:
     Draft shifts count. The export only reads closed ones, and rightly, but the
     question here is about today, and today's shift is open until the evening.
     """
-    today = today_kyiv()
+    # «Today» below means the day on screen. The names stay because the
+    # default is the actual today and the shape is one either way.
+    today = day or today_kyiv()
     month_start = today.replace(day=1)
 
     attendances = (
@@ -169,27 +177,46 @@ async def get_work_summary(worker: Worker, db: AsyncSession) -> dict:
 
 
 async def get_worker_stats_data(
-    target_worker_code: str, db: AsyncSession, current_user: Worker
+    target_worker_code: str,
+    db: AsyncSession,
+    current_user: Worker,
+    target_date: date | None = None,
 ) -> dict:
+    """The cabinet's counters, as of `target_date` (today when omitted).
+
+    The date is part of the query key on the phone (A4): picking another day
+    refetches this in place, it never reloads the page. Every window below —
+    the seven print days, the month, the trends — slides with the chosen day,
+    so «показники за вівторок» are Tuesday's truth and not today's counters
+    with a different label.
+    """
     if current_user.unique_code != target_worker_code:
         user_permissions = permissions_for(current_user)
         if Permission.VIEW_ALL_LOGS not in user_permissions:
             raise HTTPException(status_code=403, detail="Відмова в доступі.")
+
+    today_date = target_date or today_kyiv()
+    if today_date > today_kyiv():
+        raise HTTPException(status_code=422, detail="Цей день ще не настав")
 
     res = await db.execute(select(Worker).where(Worker.unique_code == target_worker_code))
     target_worker = res.scalar_one_or_none()
     if not target_worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
-    # An aware bound in Kyiv time: a naive value used to be compared against
+    # Aware bounds in Kyiv time: a naive value used to be compared against
     # timestamptz as if it were UTC, while the log's date was taken in UTC and
-    # matched against local "today" -- the statistics drifted at the day boundary.
-    seven_days_ago = days_ago_start(7)
-    today_date = today_kyiv()
+    # matched against local "today" -- the statistics drifted at the day
+    # boundary. The window is the seven days ENDING on the chosen day, closed
+    # on the right so yesterday's screen does not count today's printing.
+    window_start = start_of_day_kyiv(today_date - timedelta(days=6))
+    window_end = start_of_day_kyiv(today_date + timedelta(days=1))
 
     logs_res = await db.execute(
         select(PrintLog.timestamp, PrintLog.amount).where(
-            PrintLog.worker_id == target_worker.id, PrintLog.timestamp >= seven_days_ago
+            PrintLog.worker_id == target_worker.id,
+            PrintLog.timestamp >= window_start,
+            PrintLog.timestamp < window_end,
         )
     )
     logs = logs_res.all()
@@ -232,5 +259,5 @@ async def get_worker_stats_data(
         "trends": {"vs_last_active": trend_yesterday, "vs_week_avg": trend_week},
         # The label counters above answer «скільки я надрукував». This answers
         # «що мені зарахували», which is the question the screen was missing.
-        "work": await get_work_summary(target_worker, db),
+        "work": await get_work_summary(target_worker, db, today_date),
     }

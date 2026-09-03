@@ -1,16 +1,31 @@
 import { useState } from 'react';
-import { Printer, SlidersHorizontal, TrendingDown, TrendingUp } from 'lucide-react';
+import { CalendarDays, Printer, SlidersHorizontal, TrendingDown, TrendingUp } from 'lucide-react';
 
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import MyProfileModal from '@/features/profile/MyProfileModal';
 import type { WorkerStats } from '@/api/stats.api';
-import { Badge, Button, StatCard, ThemeToggleButton } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    Card,
+    StatCard,
+    TabPanel,
+    Tabs,
+    ThemeToggleButton,
+    type TabItem,
+} from '@/components/ui';
+import { monthStart } from '@/features/control-panel/sections/payments/payments.utils';
+import { formatFullDate, todayLocalISO } from '@/lib/date';
 import { ShiftToday } from './ShiftToday';
+import { WorkerPayTab } from './WorkerPayTab';
 
 interface DashboardProps {
     workerName: string;
     workerNumber: string;
     stats: WorkerStats | null;
+    /** «Дані за день»: which day the «Огляд» tab is showing, as an ISO date. */
+    day: string;
+    onDayChange: (day: string) => void;
     onPrintClick: () => void;
     /**
      * The best panel this session may open — «Панель керування» for the
@@ -18,6 +33,15 @@ interface DashboardProps {
      * worker, and then no such control exists on the screen.
      */
     panelAction?: { label: string; onClick: () => void };
+    /**
+     * «Етикетки для стажерів», for whoever holds `print_trainee_labels`.
+     *
+     * Passed in rather than decided here, for the same reason the panel above
+     * is: the right is data the director edits from «Системні ролі», and a
+     * copy of that rule in a component is a copy that goes stale without a
+     * deploy.
+     */
+    traineePrintAction?: { label: string; onClick: () => void };
 }
 
 /**
@@ -30,10 +54,16 @@ interface DashboardProps {
  *
  * The hero used to be «Етикеток за сьогодні», and every counter on the screen
  * measured the same thing: labels that came off a printer. Nobody at a machine
- * is asking that. The shift now leads — hours credited, pieces made, and
+ * is asking that. The shift leads instead — hours credited, pieces made, and
  * whether anyone has marked the person at all (`ShiftToday`) — and the label
- * counters stay below it, at ordinary size, under a heading that says what
- * they count.
+ * counters sit below it, at ordinary size, under a heading that says what they
+ * count.
+ *
+ * It became three tabs on 03.09.2026, when the owner put money back on the
+ * phone. One scrolling column had reached the point where «Друк етикетки» — the
+ * single thing this screen exists to do — was four screenfuls below the fold on
+ * the day the month was long. Three questions, three tabs: what did the day
+ * credit me, what am I owed, and print. Nothing is nested deeper than that.
  */
 
 function Trend({ value }: { value: number }) {
@@ -57,15 +87,35 @@ const trendBadge = (value: number | null | undefined) =>
 const displayCount = (value: number | string | undefined): number | string =>
     value === undefined || value === '-' ? '—' : value;
 
+const TABS: TabItem[] = [
+    { id: 'overview', label: 'Огляд' },
+    { id: 'pay', label: 'Оплата' },
+    { id: 'print', label: 'Друк' },
+];
+
 export function Dashboard({
     workerName,
     workerNumber,
     stats,
+    day,
+    onDayChange,
     onPrintClick,
     panelAction,
+    traineePrintAction,
 }: DashboardProps) {
     const logout = useLogout();
     const [profileOpen, setProfileOpen] = useState(false);
+    const [tab, setTab] = useState<string>('overview');
+    /**
+     * The month «Оплата» is drawing, held here rather than inside the tab.
+     *
+     * `TabPanel` unmounts what is not active, so a month paged back to July
+     * would come back as September after a glance at «Огляд». It also follows
+     * the day picker: choosing a day in July and finding «Оплата» still on
+     * September would be two controls disagreeing about which period the
+     * screen is showing.
+     */
+    const [payMonth, setPayMonth] = useState<string>(monthStart(todayLocalISO()));
 
     // Was a two-tap button that silently re-armed itself after 3 seconds:
     // tapping once and looking away left no trace of what had happened.
@@ -77,8 +127,18 @@ export function Dashboard({
             danger: true,
         });
 
+    const pickDay = (picked: string) => {
+        if (!picked) return;
+        onDayChange(picked);
+        setPayMonth(monthStart(picked));
+    };
+
     return (
-        <div className="flex min-h-screen w-full flex-col gap-5 bg-canvas p-5 pb-8">
+        // Phone first, and the desktop gets the same screen rather than a
+        // second one: a director opening «Кабінет працівника» on a laptop reads
+        // the very thing the shop floor reads, capped so the column does not
+        // stretch to 1900px of white space.
+        <div className="mx-auto flex min-h-screen w-full max-w-3xl flex-col gap-5 bg-canvas p-5 pb-8">
             <header className="flex items-start justify-between gap-3 pt-2">
                 <div className="min-w-0">
                     <p className="overline">З поверненням,</p>
@@ -92,44 +152,105 @@ export function Dashboard({
                 <ThemeToggleButton />
             </header>
 
-            {stats?.work && <ShiftToday work={stats.work} />}
-
-            <section className="flex flex-col gap-4" aria-label="Друк етикеток">
-                <h2 className="overline text-ink-muted">Друк етикеток</h2>
-
-                <StatCard
-                    label="Етикеток за сьогодні"
-                    value={displayCount(stats?.today)}
-                    hint={trendBadge(stats?.trends?.vs_last_active)}
-                />
-
-                <div className="grid grid-cols-2 gap-4">
-                    <StatCard label="Минула зміна" value={displayCount(stats?.last_active)} />
-                    <StatCard
-                        label="Середнє (7 днів)"
-                        value={displayCount(stats?.week_avg)}
-                        hint={trendBadge(stats?.trends?.vs_week_avg)}
+            {/* Above the tab strip and outside it, exactly as the day sits
+                above the control panel's sections: it governs what «Огляд» and
+                «Оплата» are showing, so switching tabs must not change or hide
+                it. `max` is today — a day that has not happened is refused by
+                the server anyway, and a picker that offers one is a picker
+                that invites the refusal. */}
+            <Card padding="md">
+                <label className="flex min-w-0 max-w-full flex-col gap-2 sm:max-w-[280px]">
+                    <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+                        <CalendarDays size={16} aria-hidden="true" />
+                        Дані за день
+                    </span>
+                    <input
+                        type="date"
+                        value={day}
+                        max={todayLocalISO()}
+                        onChange={(e) => pickDay(e.target.value)}
+                        className="min-w-0 max-w-full rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent"
                     />
-                </div>
-            </section>
+                </label>
+            </Card>
 
-            {/* The one thing this screen exists for — thumb-sized and pinned
-                to the bottom, where a hand holding a phone actually reaches. */}
-            <div className="mt-auto flex flex-col items-center gap-3 pt-6">
-                {/* Above the print button, not among the ghost links below it:
-                    for the person who holds a panel this is the way back to
-                    their actual work, and it must not hide between
-                    «Мій профіль» and «Вийти». */}
+            <Tabs
+                tabs={TABS}
+                active={tab}
+                onChange={setTab}
+                size="lg"
+                fill
+                label="Розділи кабінету"
+            />
+
+            <TabPanel id="overview" active={tab}>
+                <div className="flex flex-col gap-5 pt-5">
+                    {stats?.work && <ShiftToday work={stats.work} date={day} />}
+
+                    <section className="flex flex-col gap-4" aria-label="Друк етикеток">
+                        <h2 className="overline text-ink-muted">Друк етикеток</h2>
+
+                        <StatCard
+                            label={
+                                day === todayLocalISO()
+                                    ? 'Етикеток за сьогодні'
+                                    : `Етикеток за ${formatFullDate(day)}`
+                            }
+                            value={displayCount(stats?.today)}
+                            hint={trendBadge(stats?.trends?.vs_last_active)}
+                        />
+
+                        <div className="grid grid-cols-2 gap-4">
+                            <StatCard
+                                label="Минула зміна"
+                                value={displayCount(stats?.last_active)}
+                            />
+                            <StatCard
+                                label="Середнє (7 днів)"
+                                value={displayCount(stats?.week_avg)}
+                                hint={trendBadge(stats?.trends?.vs_week_avg)}
+                            />
+                        </div>
+                    </section>
+                </div>
+            </TabPanel>
+
+            <TabPanel id="pay" active={tab}>
+                <WorkerPayTab month={payMonth} onMonthChange={setPayMonth} />
+            </TabPanel>
+
+            <TabPanel id="print" active={tab}>
+                {/* The one thing this screen exists for, thumb-sized and alone
+                    on its own tab — where a hand holding a phone reaches it in
+                    one tap instead of scrolling past a month of days. */}
+                <div className="flex flex-col items-center gap-4 pt-8">
+                    <Button size="xl" onClick={onPrintClick}>
+                        <Printer size={20} aria-hidden="true" />
+                        Друк етикетки
+                    </Button>
+                    {traineePrintAction && (
+                        <Button size="lg" variant="secondary" onClick={traineePrintAction.onClick}>
+                            <Printer size={16} aria-hidden="true" />
+                            {traineePrintAction.label}
+                        </Button>
+                    )}
+                </div>
+            </TabPanel>
+
+            {/* Outside the tabs, because none of these belong to one of them:
+                the way into a panel, the account and the way out are about
+                whoever is holding the phone, not about the day on screen. The
+                panel button keeps its size and its place above the ghost links
+                — for somebody who holds one, this is the way back to their
+                actual work, and it must not hide between «Мій профіль» and
+                «Вийти». */}
+            <div className="mt-auto flex flex-col items-center gap-3 pt-8">
                 {panelAction && (
                     <Button size="lg" variant="secondary" onClick={panelAction.onClick}>
                         <SlidersHorizontal size={16} aria-hidden="true" />
                         {panelAction.label}
                     </Button>
                 )}
-                <Button size="xl" onClick={onPrintClick}>
-                    <Printer size={20} aria-hidden="true" />
-                    Друк етикетки
-                </Button>
                 {/* Beside «Вийти», because the two are asked in one breath:
                     somebody who suspects their number was used from a phone
                     they do not own reaches for the way out first. This is the

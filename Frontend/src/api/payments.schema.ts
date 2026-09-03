@@ -1,0 +1,66 @@
+import { z } from 'zod';
+
+/**
+ * The two payloads the office panel and the worker's phone both read.
+ *
+ * They live here rather than in `director.api.ts` because the phone must not
+ * import that module at all: `MobileAuth` and `ControlPanel` are separate lazy
+ * chunks (App.tsx), and one shared `import` would drag the director's whole API
+ * surface onto a worker's phone to render eight fields.
+ *
+ * One definition and not two copies, because the server builds both answers
+ * from one place — `services/payments.py` for the days, `worker_requests.py`
+ * for the asks — and two schemas that drifted apart would let the cabinet and
+ * the office describe the same row differently.
+ *
+ * Money is a plain number on the wire (invariant 5): no route may declare a
+ * Decimal in a `response_model`, so these arrive as JSON numbers.
+ */
+
+/** One worked day, as both «Оплати» and the cabinet's «Оплата» tab draw it. */
+export const PayDaySchema = z.object({
+    date: z.string(),
+    hours: z.number(),
+    spec_code: z.string(),
+    spec_label: z.string(),
+    /**
+     * What the day is worth. For a settled day this is the figure from the
+     * receipt rather than a fresh calculation — if the day was corrected after
+     * it was paid, the amount handed over is the true one.
+     */
+    amount: z.number(),
+    paid: z.boolean(),
+    payout_id: z.number().nullable(),
+    /**
+     * The pair frozen when the cash changed hands, for a settled day. Shown
+     * beside the timesheet's figures when they disagree — a day corrected
+     * after payment — because the difference is the fact worth arguing about.
+     */
+    receipt: z.object({ hours: z.number(), amount: z.number() }).nullable(),
+});
+export type PayDay = z.infer<typeof PayDaySchema>;
+
+/**
+ * One ask from a phone and whatever the office answered.
+ *
+ * `kind` and `status` stay the server's English codes; every Ukrainian word a
+ * person reads is composed on this side. `resolution_comment` is the office's
+ * own sentence and is rendered verbatim — a decline without one is refused by
+ * the server, so a closed row always says why.
+ */
+export const WorkerRequestSchema = z.object({
+    id: z.number(),
+    worker_id: z.number().nullable(),
+    worker_name: z.string(),
+    kind: z.enum(['payout', 'raise', 'dispute']),
+    /** Only a dispute names a day; the CHECK behind it makes that structural. */
+    work_date: z.string().nullable(),
+    message: z.string().nullable(),
+    status: z.enum(['open', 'resolved', 'declined']),
+    created_at: z.string().nullable(),
+    resolved_at: z.string().nullable(),
+    resolved_by_name: z.string().nullable(),
+    resolution_comment: z.string().nullable(),
+});
+export type WorkerRequest = z.infer<typeof WorkerRequestSchema>;
+export type WorkerRequestKind = WorkerRequest['kind'];

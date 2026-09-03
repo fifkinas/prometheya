@@ -246,10 +246,13 @@ async def test_last_month_is_not_counted(db, make_worker, make_shift):
 
 
 @pytest.mark.asyncio
-async def test_the_phone_never_reports_money(db, make_worker, make_shift):
-    # Owner decision, 25.08.2026: rates and payroll stay with the accounting
-    # office. Hours and pieces are facts a worker can check the same afternoon;
-    # a sum is an argument about a calculation nobody in this system is running.
+async def test_this_summary_never_reports_money(db, make_worker, make_shift):
+    # Money is no longer absent from the cabinet — the owner reversed the
+    # 25.08.2026 decision on 03.09.2026, and a person's own pay is one tab away
+    # on «Оплата», priced by services/payments.py. It stays absent from THIS
+    # summary, which answers «мені явку поставили?»: the two tabs answer two
+    # questions, and a sum beside the hours would answer neither well.
+    # tests/test_worker_requests.py is where the sums are pinned.
     worker = await make_worker()
     shift = await make_shift(await make_worker("sub_admin"))
     await mark(db, shift, worker, hours=9)

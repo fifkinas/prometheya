@@ -1,7 +1,14 @@
 import { z } from 'zod';
 
 import { api } from '@/api/client';
+import { PayDaySchema, WorkerRequestSchema } from '@/api/payments.schema';
 import { validate, validateList } from '@/api/validate';
+
+// The two rows the worker's phone reads as well. Defined in their own module
+// and re-exported here so the existing imports keep working — see that file
+// for why the cabinet may not import this one.
+export { PayDaySchema, WorkerRequestSchema };
+export type { PayDay, WorkerRequest } from '@/api/payments.schema';
 
 // ==========================================
 // ZOD SCHEMAS
@@ -159,29 +166,6 @@ export const PayRatesSchema = z.object({
 });
 export type PayRates = z.infer<typeof PayRatesSchema>;
 
-/** One day on the «Оплати» calendar. */
-export const PayDaySchema = z.object({
-    date: z.string(),
-    hours: z.number(),
-    spec_code: z.string(),
-    spec_label: z.string(),
-    /**
-     * What the day is worth. For a settled day this is the figure from the
-     * receipt rather than a fresh calculation — if the day was corrected after
-     * it was paid, the amount handed over is the true one.
-     */
-    amount: z.number(),
-    paid: z.boolean(),
-    payout_id: z.number().nullable(),
-    /**
-     * The pair frozen when the cash changed hands, for a settled day. Shown
-     * beside the timesheet's figures when they disagree — a day corrected
-     * after payment — because the difference is the fact worth arguing about.
-     */
-    receipt: z.object({ hours: z.number(), amount: z.number() }).nullable(),
-});
-export type PayDay = z.infer<typeof PayDaySchema>;
-
 export const WorkerPaymentsSchema = z.object({
     worker: z.object({
         id: z.number(),
@@ -240,6 +224,20 @@ export const PaymentsMonthSchema = z.object({
     }),
 });
 export type PaymentsMonth = z.infer<typeof PaymentsMonthSchema>;
+
+/**
+ * The office worklist: everything the shop floor has asked for.
+ *
+ * Two lists rather than one flagged one, because they are read in opposite
+ * orders — the open ones oldest first (whoever has waited longest is on top),
+ * the answered ones newest first: the tail somebody scrolls to check
+ * «а що з учорашнім?».
+ */
+export const WorkerRequestsBoardSchema = z.object({
+    open: z.array(WorkerRequestSchema),
+    closed: z.array(WorkerRequestSchema),
+});
+export type WorkerRequestsBoard = z.infer<typeof WorkerRequestsBoardSchema>;
 
 export const ShiftLiveStatusSchema = z.object({
     foreman_id: z.number(),
@@ -860,5 +858,28 @@ export const directorApi = {
     voidPayout: (payoutId: number) =>
         api.delete<{ status: string; days: number; total_amount: number }>(
             `/api/v1/director/payments/payout/${payoutId}`,
+        ),
+
+    // --- WHAT THE SHOP FLOOR ASKED FOR ---
+
+    getWorkerRequests: async (): Promise<WorkerRequestsBoard> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/worker-requests',
+        );
+        return validate(WorkerRequestsBoardSchema, res.data, 'director/worker-requests');
+    },
+
+    /**
+     * Answer one ask: «Виконано», or «Відхилити» with the reason in words.
+     *
+     * The comment is optional on the wire and mandatory for a decline — the
+     * server refuses one without it, because «відхилено» alone on a phone
+     * screen is exactly the notebook this table replaced. Answering moves no
+     * money: the payout still happens on this same tab.
+     */
+    answerWorkerRequest: (requestId: number, action: 'resolve' | 'decline', comment?: string) =>
+        api.put<{ status: string; request: unknown }>(
+            `/api/v1/director/worker-requests/${requestId}`,
+            { action, ...(comment ? { comment } : {}) },
         ),
 };

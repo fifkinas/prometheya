@@ -69,8 +69,26 @@ vi.mock('@/MobileAuth/components/AdminDashboard', () => ({
     AdminDashboard: () => <div>admin-dashboard-stub</div>,
 }));
 
+// The cabinet itself is covered by Dashboard.test.tsx. What matters here is
+// what MobileAuth hands it, so the stub renders the two actions it is passed:
+// «Етикетки для стажерів» travelled INTO the cabinet's «Друк» tab on
+// 03.09.2026, and this file is what still proves the permission gate decides
+// whether anybody ever sees it.
 vi.mock('@/MobileAuth/components/Dashboard', () => ({
-    Dashboard: () => <div>worker-dashboard-stub</div>,
+    Dashboard: ({
+        traineePrintAction,
+    }: {
+        traineePrintAction?: { label: string; onClick: () => void };
+    }) => (
+        <div>
+            worker-dashboard-stub
+            {traineePrintAction && (
+                <button type="button" onClick={traineePrintAction.onClick}>
+                    {traineePrintAction.label}
+                </button>
+            )}
+        </div>
+    ),
 }));
 
 /** What GET /foreman/check-session answers for whoever is on the phone. */

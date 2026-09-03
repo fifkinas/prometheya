@@ -1,5 +1,5 @@
 import logging
-from datetime import timedelta
+from datetime import date, timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -39,9 +39,10 @@ from core.sessions import (
     revoke_others,
     session_still_open,
 )
+from core.timeutils import today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Worker
-from services import self_attendance, self_profile, ui_settings
+from services import payments, self_attendance, self_profile, ui_settings, worker_requests
 from services.auth_service import (
     get_today_prints,
     identify_contact,
@@ -643,6 +644,83 @@ async def mark_my_attendance(
     # announced, instead of waiting out the 15-second refetch.
     await manager.notify_dashboard("attendance")
     return {"status": "success", "attendance": state}
+
+
+# --------------------------------------------------------------------------
+# «Оплата»: the worker's own money, and the three asks
+# --------------------------------------------------------------------------
+# Self-scoped like everything under /profile: no worker id in any path, the
+# cookie is the identity. The 25.08.2026 decision that kept money off the
+# phone was reversed by the owner on 03.09.2026 — the cabinet now reads its
+# own pay from the same module the office panel reads, so the two screens
+# cannot disagree about a day.
+
+
+class WorkerRequestCreate(BaseModel):
+    kind: str = Field(pattern="^(payout|raise|dispute)$")
+    work_date: date | None = None
+    message: str | None = Field(default=None, max_length=500)
+
+
+@router.get("/profile/pay", dependencies=[Depends(RateLimit("my_pay", limit=240, window=600))])
+async def my_pay(
+    month: date | None = None,
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Your own «Оплата» tab: the month's days, the totals, the whole debt.
+
+    The same `worker_payments` the office reads, minus the plant-wide rate
+    pair: the phone draws days and sums, and a number the screen never draws
+    has no business in its payload (the M-6 lesson). Your own day amounts are
+    yours to see — that is the tab.
+    """
+    data = await payments.worker_payments(db, current_user.id, month or today_kyiv())
+    data.pop("rates", None)
+    return {"status": "success", "data": data}
+
+
+@router.get(
+    "/profile/requests",
+    dependencies=[Depends(RateLimit("my_requests", limit=240, window=600))],
+)
+async def my_requests(
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Your own asks, newest first, each with the office's answer on it."""
+    return {
+        "status": "success",
+        "requests": await worker_requests.own_requests(db, current_user),
+    }
+
+
+@router.post(
+    "/profile/requests",
+    dependencies=[Depends(RateLimit("new_request", limit=30, window=600))],
+)
+async def make_request(
+    data: WorkerRequestCreate,
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Ask the office: a payout, a raise, or that a day is wrong.
+
+    The tight limit is deliberate — thirty asks in ten minutes is not a
+    person, and the duplicate guards below it are the schema's (one open ask
+    per kind, one open dispute per day, refused by name).
+    """
+    created = await worker_requests.create_request(
+        db,
+        current_user,
+        kind=data.kind,
+        work_date=data.work_date,
+        message=data.message,
+    )
+    # An office panel already open learns about the new ask now, not at its
+    # next refetch.
+    await manager.notify_dashboard("worker_requests")
+    return {"status": "success", "request": created}
 
 
 # --------------------------------------------------------------------------

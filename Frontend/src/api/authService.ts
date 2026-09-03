@@ -2,6 +2,12 @@
 import { z } from 'zod';
 
 import { api } from '@/api/client';
+import {
+    PayDaySchema,
+    WorkerRequestSchema,
+    type WorkerRequest,
+    type WorkerRequestKind,
+} from '@/api/payments.schema';
 import { validate } from '@/api/validate';
 import { UiSettingsSchema, type UiSettings } from '@/api/uiSettings.schema';
 
@@ -143,7 +149,54 @@ export const SelfAttendanceSchema = z.object({
 });
 export type SelfAttendance = z.infer<typeof SelfAttendanceSchema>;
 
+/**
+ * «Оплата» in the cabinet: the caller's own month, and everything still owed.
+ *
+ * The same rows the office reads on «Оплати» — one function serves both, so
+ * the phone and the cash drawer cannot name two different sums for one day —
+ * minus the plant-wide `rates` pair, which the server strips: a number this
+ * screen never draws has no business in its payload.
+ *
+ * `totals` is what the header sums. Its windows slide from the real today, not
+ * from the month on screen: «скільки я заробив сьогодні» does not change when
+ * the calendar is paged back.
+ */
+export const MyPaySchema = z.object({
+    worker: z.object({
+        id: z.number(),
+        full_name: z.string(),
+        specialization: z.string().nullable(),
+        is_archived: z.boolean(),
+    }),
+    month: z.string(),
+    /** The worked days of the month on screen. An absence is not a day here. */
+    days: z.array(PayDaySchema),
+    /** Days the month settled as «не був», with the reason CODE. Month-bounded. */
+    absences: z.array(z.object({ date: z.string(), reason: z.string() })),
+    /** Every unpaid day ever, oldest first — the debt is not month-bounded. */
+    unpaid: z.array(PayDaySchema),
+    totals: z.object({
+        today: z.number(),
+        last3: z.number(),
+        week: z.number(),
+        month: z.number(),
+    }),
+    debt: z.object({
+        days: z.number(),
+        hours: z.number(),
+        amount: z.number(),
+        oldest: z.string().nullable(),
+    }),
+});
+export type MyPay = z.infer<typeof MyPaySchema>;
+
 const ProfileEnvelope = z.object({ status: z.string(), profile: ProfileSchema });
+const MyPayEnvelope = z.object({ status: z.string(), data: MyPaySchema });
+const MyRequestsEnvelope = z.object({
+    status: z.string(),
+    requests: z.array(WorkerRequestSchema),
+});
+const OneRequestEnvelope = z.object({ status: z.string(), request: WorkerRequestSchema });
 const SelfAttendanceEnvelope = z.object({
     status: z.string(),
     attendance: SelfAttendanceSchema,
@@ -263,6 +316,45 @@ export const authApi = {
     }): Promise<SelfAttendance> => {
         const data = await api.put<unknown>('/api/v1/auth/profile/attendance', payload);
         return validate(SelfAttendanceEnvelope, data, 'auth/profile/attendance PUT').attendance;
+    },
+
+    /**
+     * The caller's own money for one month, plus the whole debt.
+     *
+     * Any day of the month works — the server takes the month it falls in —
+     * and the month is sent as a full ISO date because that is what the route
+     * parses. No worker id, like everything else under `/profile`: the cookie
+     * is the identity, and nothing on the wire could ask for somebody else's.
+     */
+    getMyPay: async (month: string): Promise<MyPay> => {
+        const data = await api.get<unknown>(
+            `/api/v1/auth/profile/pay?month=${encodeURIComponent(month)}`,
+        );
+        return validate(MyPayEnvelope, data, 'auth/profile/pay').data;
+    },
+
+    /** The caller's own asks, newest first, each with the office's answer on it. */
+    getMyRequests: async (): Promise<WorkerRequest[]> => {
+        const data = await api.get<unknown>('/api/v1/auth/profile/requests');
+        return validate(MyRequestsEnvelope, data, 'auth/profile/requests').requests;
+    },
+
+    /**
+     * Ask the office for a payout, a raise, or that a day be looked at again.
+     *
+     * `work_date` and `message` belong to a dispute and are refused on the
+     * other two — the CHECK behind the column says so, not just this client.
+     * A second open ask of the same kind is refused by name as well, which is
+     * why nothing here checks first: the answer to an impatient second tap has
+     * to be a sentence, not a silent no-op.
+     */
+    createRequest: async (payload: {
+        kind: WorkerRequestKind;
+        work_date?: string;
+        message?: string;
+    }): Promise<WorkerRequest> => {
+        const data = await api.post<unknown>('/api/v1/auth/profile/requests', payload);
+        return validate(OneRequestEnvelope, data, 'auth/profile/requests POST').request;
     },
 
     /** Every device this account has signed in on, the current one first. */

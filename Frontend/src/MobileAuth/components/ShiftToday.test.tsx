@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ShiftToday } from './ShiftToday';
 import type { WorkSummary } from '@/api/stats.api';
+import { todayLocalISO } from '@/lib/date';
 
 /**
  * The worker cabinet's answer to «мені явку поставили?».
@@ -117,10 +118,48 @@ describe('ShiftToday', () => {
         expect(screen.getByText('98 год 30 хв')).toBeInTheDocument();
         expect(screen.getByText('за 12 днів')).toBeInTheDocument();
         expect(screen.getByText('412')).toBeInTheDocument();
-        // Owner decision, 25.08.2026: rates and payroll stay with accounting.
-        // A sum here is an argument about a calculation nobody is running.
+        // Money is no longer absent from the cabinet — the owner reversed the
+        // 25.08.2026 decision on 03.09.2026 and it lives one tab away, on
+        // «Оплата». It stays absent from THIS card, whose question is
+        // «мені явку поставили?»: a sum under the hours would answer a
+        // different one badly, and WorkerPayTab.test.tsx is where the sums are
+        // asserted.
         expect(screen.queryByText(/грн/)).not.toBeInTheDocument();
         expect(screen.queryByText(/₴/)).not.toBeInTheDocument();
+    });
+
+    it('names the chosen day instead of saying «сьогодні» about it', () => {
+        // The picker («Дані за день») can point at any past day, and leaving
+        // «Сьогоднішня зміна» over Tuesday's hours is a screen that lies at a
+        // glance to somebody about to repeat the figure to a foreman.
+        render(<ShiftToday work={summary()} date="2026-08-12" />);
+
+        expect(screen.getByText('Зміна 12.08.2026')).toBeInTheDocument();
+        expect(screen.getByText('Зроблено 12.08.2026')).toBeInTheDocument();
+        expect(screen.queryByText('Сьогоднішня зміна')).not.toBeInTheDocument();
+    });
+
+    it('keeps the familiar wording when the day on screen is today', () => {
+        render(<ShiftToday work={summary()} date={todayLocalISO()} />);
+
+        expect(screen.getByText('Сьогоднішня зміна')).toBeInTheDocument();
+        expect(screen.getByText('Зроблено сьогодні')).toBeInTheDocument();
+    });
+
+    it('tells a past day nobody marked from a today nobody has marked yet', () => {
+        // «Бригадир заповнює зміну протягом дня» is true of this morning and
+        // false of last Tuesday — on a day already gone, nobody is going to
+        // fill it in on the way past.
+        const unmarked = summary({
+            today: { state: 'unmarked', hours: 0, minutes: 0, absence_reason: null, pieces: 0 },
+        });
+
+        const { unmount } = render(<ShiftToday work={unmarked} date="2026-08-12" />);
+        expect(screen.getByText(/Покажіть цей екран бригадиру/)).toBeInTheDocument();
+        unmount();
+
+        render(<ShiftToday work={unmarked} date={todayLocalISO()} />);
+        expect(screen.getByText(/Бригадир заповнює зміну протягом дня/)).toBeInTheDocument();
     });
 
     it('gets the Ukrainian plural right for a day count in the teens', () => {

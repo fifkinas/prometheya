@@ -199,6 +199,14 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
     The month is what the calendar draws. The debt is not bounded by it — the
     owner's «всі борги покажуться» means all of them, and an unpaid day from
     March is the whole reason this screen exists.
+
+    Two readers since 03.09.2026: the office panel and the worker's own
+    cabinet (`GET /auth/profile/pay`). One function on purpose — the phone
+    and the office must never name two different sums for the same day. The
+    `totals` block (earned today / three days / seven days / the viewed
+    month) exists for the cabinet's header; the windows slide from the real
+    today, not from the viewed month, because «скільки я заробив сьогодні»
+    does not change when the calendar is paged back.
     """
     worker = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
     if worker is None:
@@ -223,6 +231,14 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
     debt_hours = Decimal(0)
     debt_amount = Decimal(0)
 
+    today = today_kyiv()
+    totals = {
+        "today": Decimal(0),
+        "last3": Decimal(0),
+        "week": Decimal(0),
+        "month": Decimal(0),
+    }
+
     for day in days:
         amount = day_amount(day, rates["rate_high"], rates["rate_low"], high_codes)
         receipt = paid.get(day.work_date)
@@ -232,6 +248,18 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
             unpaid.append(_day_view(day, amount, None))
             debt_hours += day.hours
             debt_amount += amount
+        # A settled day counts at the receipt's figure, an open one at the
+        # recomputed price — the same rule _day_view draws by, so the header
+        # is always the sum of the cells under it.
+        counted = receipt.amount if receipt is not None else amount
+        if day.work_date == today:
+            totals["today"] += counted
+        if today - timedelta(days=2) <= day.work_date <= today:
+            totals["last3"] += counted
+        if today - timedelta(days=6) <= day.work_date <= today:
+            totals["week"] += counted
+        if first <= day.work_date <= last:
+            totals["month"] += counted
 
     return {
         "worker": {
@@ -245,6 +273,7 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
         "days": month_days,
         "absences": [{"date": a.work_date.isoformat(), "reason": a.reason} for a in absent],
         "unpaid": unpaid,
+        "totals": totals,
         "debt": {
             "days": len(unpaid),
             "hours": debt_hours.quantize(Decimal("0.01")),

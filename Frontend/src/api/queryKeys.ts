@@ -50,6 +50,21 @@ export const authKeys = {
      * under their name.
      */
     myDevices: () => ['auth', 'my-devices'] as const,
+    /**
+     * «Оплата» in the worker cabinet: the caller's own month (GET
+     * /auth/profile/pay).
+     *
+     * Keyed by the month drawn and by nothing else — no worker id, for the
+     * same reason as `myAttendance` and `myDevices`: the route answers from
+     * the cookie, and a key naming a person would invite a screen to ask for
+     * somebody else's money. Deliberately NOT a sibling of
+     * `directorKeys.workerPayments` even though the server builds both from
+     * one function: the two doors carry different rights, and the office's
+     * cached answer — rates included — must never be served to a phone.
+     */
+    myPay: (month: string) => ['auth', 'my-pay', month] as const,
+    /** The caller's own asks and the office's answers (GET /auth/profile/requests). */
+    myRequests: () => ['auth', 'my-requests'] as const,
 };
 
 export const foremanKeys = {
@@ -217,6 +232,15 @@ export const directorKeys = {
      */
     workerPayments: (workerId: number, month: string) =>
         ['director', 'payments', 'worker', workerId, month] as const,
+    /**
+     * The office worklist of what the shop floor has asked for (GET
+     * /director/worker-requests).
+     *
+     * Under the payments prefix because it is answered on that screen and by
+     * the same right, so settling somebody refreshes their asks in the same
+     * sweep as the grid.
+     */
+    workerRequests: () => ['director', 'payments', 'worker-requests'] as const,
 };
 
 export const audioKeys = {
@@ -245,5 +269,15 @@ export const publicKeys = {
 };
 
 export const statsKeys = {
-    worker: (workerCode: string) => ['stats', 'worker', workerCode] as const,
+    /**
+     * One person's counters as of one day.
+     *
+     * The date is part of the key and not merely of the request. The picker
+     * («Дані за день») has to produce a refetch, and a cache keyed only by the
+     * person would re-serve Tuesday's answer under Monday's label. Same
+     * reasoning as `directorKeys.dashboard`, where the day is in the key for
+     * exactly this — the server computes the whole window, so two days are two
+     * answers rather than one filtered twice.
+     */
+    worker: (workerCode: string, date: string) => ['stats', 'worker', workerCode, date] as const,
 };

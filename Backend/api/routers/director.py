@@ -24,6 +24,7 @@ from services import (
     export_settings,
     journal_retention,
     payments,
+    worker_requests,
 )
 from services.announce_service import speak_text
 from services.broadcast_service import audio_selfcheck, send_telegram_broadcast
@@ -891,3 +892,44 @@ async def void_payout(
     """
     data = await payments.void_payout(db, payout_id, current_user)
     return {"status": "success", **data}
+
+
+class WorkerRequestVerdict(BaseModel):
+    action: Literal["resolve", "decline"]
+    comment: str | None = Field(default=None, max_length=500)
+
+
+@router.get("/worker-requests")
+async def list_worker_requests(
+    db: AsyncSession = Depends(get_db),
+    # EXPORT_SALARY like the whole payments block: the asks are about money
+    # and days, and this is the right that already opens both.
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """The workers' asks: everything open, oldest first, and a short answered tail."""
+    return {"status": "success", "data": await worker_requests.list_requests(db)}
+
+
+@router.put("/worker-requests/{request_id}")
+async def answer_worker_request(
+    request_id: int,
+    payload: WorkerRequestVerdict,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """Answer one ask: done, or no with the reason in words.
+
+    Answering moves no money — a payout still happens in this same tab, a
+    disputed day is corrected in the dossier. The verdict lands in both
+    journals and, when the bot knows the person, on their Telegram.
+    """
+    data = await worker_requests.resolve_request(
+        db,
+        request_id,
+        action=payload.action,
+        comment=payload.comment,
+        actor=current_user,
+    )
+    # The cabinet on the worker's phone learns now; so do other open panels.
+    await manager.notify_dashboard("worker_requests")
+    return {"status": "success", "request": data}

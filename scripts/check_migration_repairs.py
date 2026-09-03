@@ -1093,6 +1093,17 @@ def verify_downgrade(conn: psycopg.Connection) -> None:
         == "Причину не вказано (до впровадження журналу стелсу)",
         "and carries the same placeholder c4e8b7d3f2a6 used, not a second wording",
     )
+    # c2d7f4b8e163's downgrade is likewise the whole table: an unanswered ask
+    # is lost with it, which the office worklist makes visible before anybody
+    # downgrades on purpose.
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_name = 'worker_requests'"
+        )
+        == 0,
+        "the worker-requests table is gone below c2d7f4b8e163",
+    )
     # b5d8e2c1a794's downgrade is the whole table: the per-worker journal has
     # no rows anybody typed by hand — every line is a copy beside an
     # AdminActionLog line that survives — so dropping it loses no original.
@@ -2612,6 +2623,46 @@ def verify(conn: psycopg.Connection) -> None:
         )
         == 1,
         "deleting the card keeps the line and forgets only which card it pointed at",
+    )
+
+    print("\n a worker's ask is one row, and the schema keeps it that way")
+    # c2d7f4b8e163 is another brand-new table — nothing to repair, everything
+    # to enforce from the first insert.
+    conn.execute(
+        "INSERT INTO worker_requests (worker_id, worker_name, kind) "
+        "VALUES (9002, 'Робітник Один', 'payout')"
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO worker_requests (worker_id, worker_name, kind) "
+            "VALUES (9002, 'Робітник Один', 'payout')",
+        ),
+        "a second open payout ask is refused by name — the impatient thumb gets an "
+        "answer, not a second row for the office",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO worker_requests (worker_id, worker_name, kind) "
+            "VALUES (9002, 'Робітник Один', 'dispute')",
+        ),
+        "a dispute without its day is refused — there is nothing it would dispute",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO worker_requests (worker_id, worker_name, kind, work_date) "
+            "VALUES (9002, 'Робітник Один', 'raise', DATE '2026-03-02')",
+        ),
+        "and a date on a raise ask is refused — only a dispute names a day",
+    )
+    check(
+        refused(
+            conn,
+            "UPDATE worker_requests SET status = 'resolved' WHERE worker_id = 9002",
+        ),
+        "closing without a signature is refused: resolved means signed and stamped",
     )
 
     print("\n a day is paid once")

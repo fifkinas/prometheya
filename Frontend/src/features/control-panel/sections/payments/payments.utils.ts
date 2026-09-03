@@ -70,6 +70,30 @@ export function hours(value: number): string {
     return `${value.toLocaleString('uk-UA', { maximumFractionDigits: 2 })}\u00A0год`;
 }
 
+/**
+ * «03.09.2026, 14:20» — when something was asked, or when it was answered.
+ *
+ * Both halves are needed and neither is optional: a worker's ask and the
+ * office's verdict are read as a pair, and «вчора» would leave the two people
+ * arguing about which yesterday. The server sends these already converted to
+ * Kyiv, so this only formats.
+ *
+ * An unparseable value is returned as it arrived rather than as «Invalid
+ * Date» — a screen that cannot read a timestamp should show what it was given.
+ */
+export function dateTime(iso: string | null): string {
+    if (!iso) return '';
+    const at = new Date(iso);
+    if (Number.isNaN(at.getTime())) return iso;
+    return at.toLocaleString('uk-UA', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+    });
+}
+
 /** «03.08» — a day inside a month already named above it. */
 export function dayMonth(iso: string): string {
     const [, month, day] = iso.split('-');

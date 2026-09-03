@@ -98,14 +98,25 @@ describe('namespaces do not overlap', () => {
             foremanKeys.all[0],
             staffKeys.roster()[0],
             publicKeys.leaderboard()[0],
-            statsKeys.worker('001')[0],
+            statsKeys.worker('001', '2026-09-03')[0],
             audioKeys.all[0],
         ];
         expect(new Set(roots).size).toBe(roots.length);
     });
 
     it('stats are partitioned per worker', () => {
-        expect(statsKeys.worker('001')).not.toEqual(statsKeys.worker('002'));
+        expect(statsKeys.worker('001', '2026-09-03')).not.toEqual(
+            statsKeys.worker('002', '2026-09-03'),
+        );
+    });
+
+    it('stats are partitioned per day as well as per worker', () => {
+        // «Дані за день» in the cabinet must refetch rather than re-serve
+        // yesterday's counters under today's label: the server computes every
+        // window as of the chosen day, so two days are two answers.
+        expect(statsKeys.worker('001', '2026-09-02')).not.toEqual(
+            statsKeys.worker('001', '2026-09-03'),
+        );
     });
 });
 

@@ -18,6 +18,7 @@ import { shortenName } from '@/features/control-panel/sections/director.utils';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import SalaryRatesPanel from '@/features/control-panel/sections/widgets/SalaryRatesPanel';
 import SalaryRunsList from '@/features/control-panel/sections/widgets/SalaryRunsList';
+import WorkerRequestsPanel from '@/features/control-panel/sections/widgets/WorkerRequestsPanel';
 import {
     money,
     monthLabel,
@@ -119,6 +120,13 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                 mean — the one above is what the last run used, this one is
                 what the next run will. */}
             <SalaryRatesPanel />
+
+            {/* Directly under the rates, because the two are read together:
+                somebody asking for a raise is asking about the numbers in the
+                card above, and somebody asking for a payout is asking about
+                the grid below. Answering one moves no money by itself — the
+                payment is still made in that grid. */}
+            <WorkerRequestsPanel />
 
             <Card padding="none">
                 <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">

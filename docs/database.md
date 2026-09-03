@@ -327,6 +327,44 @@ shape it:
 keeps the lines and forgets only which card they pointed at — the sixty-day
 purge is this table's only eraser. `tests/test_worker_journal.py`.
 
+## A worker's ask (`worker_requests`, `c2d7f4b8e163`)
+
+The cabinet's «Оплата» tab (owner, 03.09.2026 — reversing the 25.08.2026
+decision that kept money off the phone) has three buttons: request a payout,
+request a raise, dispute a day. Each lands here as a worklist row for the
+office, never as a transaction — resolving one moves no money and corrects no
+day; the payment happens in «Оплати», the override in the dossier. The row
+records what was asked and what was answered, both halves dated.
+
+- **`kind` and `status` are English codes** (`payout|raise|dispute`,
+  `open|resolved|declined`) per the program's global rule; every Ukrainian
+  word a person reads is composed in the frontend or, for journal lines and
+  Telegram, at write time on the server. The worker's own words ride in
+  `message` verbatim.
+- **Duplicates are the schema's problem.** One open request per kind per
+  person (`uq_worker_requests_open_kind`, partial, disputes excluded) and one
+  open dispute per day (`uq_worker_requests_open_dispute`) — the second tap
+  of an impatient thumb is refused by name through CONSTRAINT_MESSAGES
+  instead of opening a second row for the office to answer twice.
+- **A dispute names its day, the other kinds must not**
+  (`ck_worker_requests_dispute_date` — `(kind = 'dispute') = (work_date IS
+  NOT NULL)`), and **closed means signed**: `ck_worker_requests_resolved`
+  requires `resolved_at` and `resolved_by_name` together or not at all, so a
+  half-closed row — an ask nobody can tell was answered — cannot exist.
+- **The worker's own pay reads through `payments.worker_payments`**, the same
+  function the office panel uses (`GET /auth/profile/pay` strips only the
+  plant-wide rate pair). One function on purpose: the phone and the office
+  must never name two different sums for the same day. The `totals` block
+  (today / three days / seven days / the viewed month) exists for the
+  cabinet's header and slides from the real today, not the viewed month.
+- A decline requires a comment (service-level): «відхилено» alone on a phone
+  screen is the notebook problem the table exists to end. Verdicts land in
+  the plant journal («Оплати»), the person's own journal (`worker_journal`,
+  `payout` for the money kinds, `other` for disputes), and the worker's
+  Telegram when the bot knows them.
+
+`tests/test_worker_requests.py`.
+
 ## When a trial period ends (`specializations.is_trainee`, `trainee_promotions`, `c4d8b1f7a293`)
 
 The plant has had trainee posts since `d7f2c5e8a9b4` and, until 27.08.2026, no

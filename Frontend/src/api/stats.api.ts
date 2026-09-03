@@ -20,8 +20,12 @@ const CountSchema = z.union([z.number(), z.string()]);
  * nobody has decided about this person yet, which is what every morning looks
  * like.
  *
- * No money here, deliberately. Rates and payroll stay with the accounting
- * office; hours and pieces are facts a worker can check the same day.
+ * No money in THIS payload, and that is now a division of labour rather than a
+ * ban. The owner reversed the 25.08.2026 decision on 03.09.2026: the worker's
+ * own pay lives in the cabinet, on the «Оплата» tab, served by
+ * `GET /auth/profile/pay` and priced by the same module the office reads. This
+ * summary stays hours and pieces because the two tabs answer two questions —
+ * «мені явку поставили?» here, «скільки мені винні?» there.
  */
 export const WorkSummarySchema = z.object({
     today: z.object({
@@ -53,9 +57,20 @@ export const WorkerStatsSchema = z.object({
 export type WorkerStats = z.infer<typeof WorkerStatsSchema>;
 
 export const statsApi = {
-    getWorkerStats: async (workerCode: string): Promise<WorkerStats> => {
+    /**
+     * The counters as of `date` — every window in the payload (the day's
+     * block, the seven print days, the month, the trends) is computed as of it,
+     * so the keys still named «today» mean «the day that was picked».
+     *
+     * Sent always rather than only when it differs from today: the value is
+     * already in the query key, and a request whose shape changes with the
+     * chosen day is one more thing to be wrong about. A day in the future is
+     * refused by the server with «Цей день ще не настав» — the picker's `max`
+     * keeps a thumb from reaching one, and the refusal covers everything else.
+     */
+    getWorkerStats: async (workerCode: string, date: string): Promise<WorkerStats> => {
         const res = await api.get<{ status: string; data: unknown }>(
-            `/api/v1/stats/${encodeURIComponent(workerCode)}`,
+            `/api/v1/stats/${encodeURIComponent(workerCode)}?date=${encodeURIComponent(date)}`,
         );
         return validate(WorkerStatsSchema, res.data, 'stats/worker');
     },

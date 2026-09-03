@@ -13,6 +13,7 @@ import { foremanApi } from '@/api/foreman.api';
 import { authKeys, foremanKeys } from '@/api/queryKeys';
 import TraineePrintForm from '@/features/staff/TraineePrintForm';
 import { useAuthStore } from '@/store/useAuthStore';
+import { todayLocalISO } from '@/lib/date';
 import {
     Button,
     EmptyState,
@@ -53,6 +54,15 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
     // could hold it — an ordinary worker gets nothing and sees no button.
     const [traineePrintOpen, setTraineePrintOpen] = useState(false);
 
+    /**
+     * «Дані за день» — which day the cabinet is showing.
+     *
+     * Held here rather than inside the Dashboard because it is what `useStats`
+     * is keyed by, and the hook is what the print modal refetches through. The
+     * default is today, and the picker refuses anything later.
+     */
+    const [statsDay, setStatsDay] = useState<string>(todayLocalISO());
+
     const {
         status,
         message,
@@ -65,7 +75,7 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
         isSubmitting,
         login,
     } = useWorkerAuth(sessionId);
-    const { stats, fetchStats } = useStats(workerNumber);
+    const { stats, fetchStats } = useStats(workerNumber, statsDay);
     const printLogic = useMobilePrint(() => {
         void fetchStats();
     });
@@ -200,7 +210,14 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                     />
                 )}
 
-                {canPrintForTrainees && (
+                {/* «Етикетки для стажерів» used to float above whichever
+                    dashboard was drawn, which put a printing control on the
+                    first screenful of a cabinet whose own print button was
+                    four screenfuls down. It now travels into the cabinet's
+                    «Друк» tab, beside the button it belongs next to. The
+                    foreman's admin view has no tabs, so it keeps the standing
+                    button. */}
+                {canPrintForTrainees && role === 'sub_admin' && (
                     <div className="px-5 pt-5">
                         <Button
                             size="lg"
@@ -238,11 +255,21 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                         workerName={workerName}
                         workerNumber={workerNumber}
                         stats={stats}
+                        day={statsDay}
+                        onDayChange={setStatsDay}
                         onPrintClick={() => {
                             printLogic.setTargetWorkerCode(null);
                             printLogic.setIsPrintModalOpen(true);
                         }}
                         {...(panelAction ? { panelAction } : {})}
+                        {...(canPrintForTrainees
+                            ? {
+                                  traineePrintAction: {
+                                      label: 'Етикетки для стажерів',
+                                      onClick: () => setTraineePrintOpen(true),
+                                  },
+                              }
+                            : {})}
                     />
                 )}
             </div>
