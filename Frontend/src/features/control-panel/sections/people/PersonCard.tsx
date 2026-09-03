@@ -139,8 +139,11 @@ export default function PersonCard({
         // Since D1 the tab is the personal-rights matrix and nothing else,
         // so the one right that edits the matrix is the one that opens it.
         ...(canAssignRoles ? [{ id: 'rights', label: 'Права' }] : []),
-        // «Журнал» reads /director/action-logs, which asks for manage_system
-        // since the audit (L-1).
+        // «Журнал» reads /admin/worker/:id/journal, which asks for
+        // view_all_logs. The tab is still drawn behind manage_system — the
+        // narrower of the two, and every bundle holding it holds the other —
+        // because who may read one person's whole history is the owner's
+        // decision, not a consequence of the endpoint being widened.
         ...(canManageSystem ? [{ id: 'journal', label: 'Журнал' }] : []),
     ];
     // The remembered tab may be one this viewer cannot see — «Права» is behind
@@ -382,7 +385,7 @@ export default function PersonCard({
             )}
 
             <TabPanel id="journal" active={activeTab}>
-                <PersonJournal fullName={d.worker.full_name} />
+                <PersonJournal workerId={d.worker.id} />
             </TabPanel>
         </Card>
     );

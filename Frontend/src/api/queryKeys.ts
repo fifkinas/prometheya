@@ -137,6 +137,16 @@ export const staffKeys = {
     workerRights: (workerId: number) => ['staff', 'worker-rights', workerId] as const,
     /** «Права посади»: one post's own bundle (GET /admin/specializations/:id/permissions). */
     postRights: (specId: number) => ['staff', 'post-rights', specId] as const,
+    /**
+     * One person's «Журнал» tab: their own journal lines merged with their
+     * attendance-change history (GET /admin/worker/:id/journal).
+     *
+     * Per worker, like the contacts and the rights above, and no longer a
+     * slice of `directorKeys.actionLogs()`: the tab used to filter the
+     * plant-wide log by surname in the browser, which meant every dossier
+     * held five hundred rows about everybody to draw thirty about one person.
+     */
+    workerJournal: (workerId: number) => ['staff', 'worker-journal', workerId] as const,
 };
 
 export const directorKeys = {

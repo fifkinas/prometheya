@@ -170,6 +170,7 @@ CONSTRAINT_MESSAGES = {
     "uq_role_permissions_role_perm": "Це право вже входить у набір",
     "uq_attendance_resets_worker_date": "Явку цього працівника за цю дату вже скинуто",
     "ck_attendance_history_action": "Невідомий тип запису в історії явки",
+    "ck_worker_journal_action": "Невідомий тип запису в журналі працівника",
     "uq_day_exports_date_revision": "Цю ревізію звіту за день уже створено",
     "ck_day_exports_revision_positive": "Номер ревізії звіту має починатися з 1",
     "uq_printers_code": "Принтер із таким кодом уже існує",

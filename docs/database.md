@@ -289,6 +289,44 @@ older than thirty days.
   write a «Журнал» line about what they did, and that line is itself never
   cosmetic, so the record of a deletion outlives what it recorded.
 
+## One person's journal (`worker_journal`, `b5d8e2c1a794`)
+
+The dossier's «Журнал» tab used to filter the plant-wide `admin_action_logs`
+by name on the client — five hundred rows of everything, searched for a
+surname, with «Іваненко» catching every line that mentioned an Іваненко
+anywhere. `worker_journal` is keyed by the person instead, and four decisions
+shape it:
+
+- **Every write is a copy, never a move.** `services/worker_journal.record`
+  runs in the same transaction as the AdminActionLog line about the same
+  change — beside it, not instead of it. The reason is the retention gap:
+  this table forgets at sixty days (`WORKER_JOURNAL_RETENTION_DAYS`), the
+  plant-wide journal never does, so a payout line purged here still stands
+  there forever.
+- **`action_type` is an English code, `details` a finished Ukrainian
+  sentence.** The program's global rule (enum-like values in the database are
+  English) meets the house rule for rendered history (compose the wording at
+  write time, where the old and new values are still in scope). The
+  vocabulary is a CHECK — `ck_worker_journal_action`, seven codes with
+  `'other'` as the honest catch-all — because the tab renders a Ukrainian
+  label per code and a typo'd writer would otherwise put an English token on
+  a director's screen (invariant 9).
+- **Stealth is never written here.** The tab sits behind `VIEW_ALL_LOGS`,
+  which foremen hold; the stealth paperwork is director-only since the audit
+  of 26.08.2026 (H-3). A journal line saying somebody was hidden would leak
+  through the weaker gate, so hiding and unhiding stay in the plant-wide
+  journal and the dossier's own gated fields.
+- **`attendance_history` joined the same retention clock** — the deliberate
+  contract change of 03.09.2026, recorded on its model. Both tables feed one
+  tab, merged newest-first by `GET /admin/worker/{id}/journal`; two retention
+  clocks over one screen would make «чому цього немає» unanswerable. On the
+  attendance record itself the change history shows for one day only; older
+  entries are the journal tab's to show.
+
+`worker_id` is SET NULL like the tombstones around it: deleting the card
+keeps the lines and forgets only which card they pointed at — the sixty-day
+purge is this table's only eraser. `tests/test_worker_journal.py`.
+
 ## When a trial period ends (`specializations.is_trainee`, `trainee_promotions`, `c4d8b1f7a293`)
 
 The plant has had trainee posts since `d7f2c5e8a9b4` and, until 27.08.2026, no

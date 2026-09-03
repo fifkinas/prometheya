@@ -41,6 +41,7 @@ from database.models import (
     SalaryReportRun,
     Worker,
 )
+from services import worker_journal
 from services.spec_order import spec_priority_map, worker_sort_key
 from services.worked_days import (
     WorkedDay,
@@ -349,15 +350,23 @@ async def pay_days(
         if first_day == last_day
         else f"{first_day:%d.%m.%Y}–{last_day:%d.%m.%Y}"
     )
+    settled = (
+        f"Оплачено '{worker.full_name}': {len(wanted)} дн. за {period}, "
+        f"{total} ₴ (ставки {rate_high}/{rate_low} ₴/год)"
+    )
     db.add(
         AdminActionLog(
             admin_name=actor.full_name,
             action_type="Оплати",
-            description=(
-                f"Оплачено '{worker.full_name}': {len(wanted)} дн. за {period}, "
-                f"{total} ₴ (ставки {rate_high}/{rate_low} ₴/год)"
-            ),
+            description=settled,
         )
+    )
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=actor.full_name,
+        action_type="payout",
+        details=settled,
     )
     await db.commit()
     logger.info(
@@ -396,17 +405,28 @@ async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
     days_count = len(payout.days)
     total = payout.total_amount
     worker_name = payout.worker_name
+    # Read before the delete: `payouts.worker_id` is the key the journal line
+    # hangs on, and it is gone from the instance the moment the row is.
+    worker_id = payout.worker_id
 
     await db.delete(payout)
+    voided = (
+        f"Скасував виплату №{payout_id} '{worker_name}': "
+        f"{days_count} дн., {total} ₴ — дні повернуто в борг"
+    )
     db.add(
         AdminActionLog(
             admin_name=actor.full_name,
             action_type="Оплати",
-            description=(
-                f"Скасував виплату №{payout_id} '{worker_name}': "
-                f"{days_count} дн., {total} ₴ — дні повернуто в борг"
-            ),
+            description=voided,
         )
+    )
+    worker_journal.record(
+        db,
+        worker_id=worker_id,
+        actor_name=actor.full_name,
+        action_type="payout",
+        details=voided,
     )
     await db.commit()
     logger.info(

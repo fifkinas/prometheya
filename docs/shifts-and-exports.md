@@ -203,7 +203,7 @@ The consequences worth knowing:
 
 ## Background jobs
 
-APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stealth expiry 03:05, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30, release of today's starters 00:05, «Працює з» stamping 00:10, end of trial periods 00:15, journal cleanup on the 1st at 03:30. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
+APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stealth expiry 03:05, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30, release of today's starters 00:05, «Працює з» stamping 00:10, end of trial periods 00:15, journal cleanup on the 1st at 03:30, worker-journal purge 03:35. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
 
 Every job is wrapped in `job_guard("name")` at registration: an escaping exception is logged with a traceback, sent to Sentry, and Telegrammed to `super_admin`/`director`. **A job that swallows its own exception defeats this** — the export and backup deliberately re-raise after logging, and new jobs should too. A silent nightly failure used to be indistinguishable from success.
 
@@ -239,6 +239,25 @@ It writes one «Журнал» line saying how many rows went, and writes nothin
 in a month where nothing qualified — a journal that quietly loses rows is not a
 journal, and «видалено 0» is noise. It re-raises after logging, like every other
 job (invariant 22). `tests/test_journal_retention.py`.
+
+## What the worker-journal cleanup may delete (03:35)
+
+`services/worker_journal.purge_worker_journal` deletes rows older than
+`WORKER_JOURNAL_RETENTION_DAYS` (60) from **two** tables: `worker_journal` and
+`attendance_history`. For the second that is a deliberate contract change
+(owner, 03.09.2026) — its docstring used to promise the rows survived
+everything, and now they survive every *deletion* but not time, because both
+tables feed the dossier's «Журнал» tab and one screen cannot honestly run on
+two retention clocks. Nothing is actually lost by it: every `worker_journal`
+line is a copy written beside an `AdminActionLog` line in the same
+transaction, and the plant-wide journal keeps its copy forever.
+
+Nightly rather than monthly because this one enforces a promise printed on the
+tab — «два місяці» checked monthly would run up to thirty days late. It writes
+no «Журнал» line about itself, unlike the cosmetic pass: retention IS the
+tab's contract, and a nightly «видалено N» would be the noise that pass exists
+to remove. The count goes to the log; it re-raises after logging (invariant
+22). `tests/test_worker_journal.py`.
 
 ## Stealth expiry (03:05)
 

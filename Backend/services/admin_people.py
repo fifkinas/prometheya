@@ -26,6 +26,7 @@ from database.models import (
     Specialization,
     Worker,
 )
+from services import worker_journal
 from services.admin_authority import (
     assert_can_manage,
     has_full_authority,
@@ -382,26 +383,44 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         archived_by_id=current_user.id if starts_on else None,
     )
     db.add(worker)
+    # Composed once and written twice: the plant-wide journal and the person's
+    # own tab say the same sentence about the same registration, because they
+    # are one fact and a reader comparing the two must not find two wordings.
+    registered = (
+        f"Додано працівника '{full_name}' (№{new_code}), посада: "
+        f"{post_label(specialization) if specialization else 'Без посади'}, "
+        f"права: «{role_label(granted_role)}»"
+        # «в архіві до» rather than «вихід», because that is now what the
+        # date does: the person is entered, filed away, and let out on the
+        # morning it names.
+        + (f", в архіві до {starts_on.strftime('%d.%m.%Y')}" if starts_on else "")
+        + (
+            f", оформлення: {EMPLOYMENT_KIND_LABELS[worker.employment_kind].lower()}"
+            if worker.employment_kind
+            else ""
+        )
+    )
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Реєстрація",
-            description=f"Додано працівника '{full_name}' (№{new_code}), посада: "
-            f"{post_label(specialization) if specialization else 'Без посади'}, "
-            f"права: «{role_label(granted_role)}»"
-            # «в архіві до» rather than «вихід», because that is now what the
-            # date does: the person is entered, filed away, and let out on the
-            # morning it names.
-            + (f", в архіві до {starts_on.strftime('%d.%m.%Y')}" if starts_on else "")
-            + (
-                f", оформлення: {EMPLOYMENT_KIND_LABELS[worker.employment_kind].lower()}"
-                if worker.employment_kind
-                else ""
-            ),
+            description=registered,
         )
     )
 
     try:
+        # The id the journal line is keyed by. Inside the try because a flush
+        # can raise the very IntegrityError the commit below is guarded
+        # against — a phone or an e-mail that collided with a row inserted
+        # between our check and this statement.
+        await db.flush()
+        worker_journal.record(
+            db,
+            worker_id=worker.id,
+            actor_name=current_user.full_name,
+            action_type="registration",
+            details=registered,
+        )
         await db.commit()
         await db.refresh(worker)
     except IntegrityError:
@@ -646,6 +665,10 @@ async def update_worker_profile(
     sent_until = "stealth_until" in data.model_fields_set
     sent_reason = "stealth_reason" in data.model_fields_set
 
+    # Declared out here because the per-person journal below has to be able to
+    # subtract them from `changes` — see the note where it does.
+    stealth_changes: list[str] = []
+
     if requested_stealth or sent_until or sent_reason:
         if not has_full_authority(current_user):
             raise HTTPException(
@@ -679,7 +702,6 @@ async def update_worker_profile(
             # for and nobody would understand while looking at it.
             raise HTTPException(status_code=422, detail="Термін стелсу вже минув")
 
-        stealth_changes = []
         for field, value in requested_stealth.items():
             if getattr(worker, field) != value:
                 stealth_changes.append(
@@ -731,6 +753,28 @@ async def update_worker_profile(
                 action_type="Профіль",
                 description=f"Змінено профіль '{worker.full_name}': " + ", ".join(changes),
             )
+        )
+
+    # The same save minus its stealth half. `stealth_changes` is extended onto
+    # the end of `changes` above, so the slice is exact rather than a match on
+    # text. The subtraction is a security rule, not tidiness: this tab is read
+    # behind VIEW_ALL_LOGS, which foremen hold, and the stealth paperwork is
+    # director-only by the audit of 26.08.2026 (H-3) — a line saying somebody
+    # was hidden would leak through the weaker gate. A save that ONLY toggled
+    # stealth therefore writes nothing here at all.
+    plain = changes[: len(changes) - len(stealth_changes)]
+    if plain:
+        # One line for the whole save, not one per field: the sentence already
+        # names everything that moved, and a card edited in six places is one
+        # decision. The post is what a reader scans the tab for first, so it
+        # takes the code whenever it is part of this save — «Профіль» over a
+        # post change would hide the move behind a telephone number.
+        worker_journal.record(
+            db,
+            worker_id=worker.id,
+            actor_name=current_user.full_name,
+            action_type="post" if old_spec != new_spec else "profile",
+            details=f"Змінено профіль '{worker.full_name}': " + ", ".join(plain),
         )
     await db.commit()
     return rights_reset

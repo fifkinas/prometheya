@@ -54,6 +54,7 @@ from database.models import (
     TraineePromotion,
     Worker,
 )
+from services import worker_journal
 from services.admin_rights import apply_post_rights
 from services.role_service import workers_with_permission
 from services.telegram_service import notify_chats
@@ -252,17 +253,25 @@ async def _apply_promotion(
     promotion.resolved_by_name = actor_name
     promotion.chosen_spec = chosen
 
+    promoted = (
+        f"Стажування закінчено: '{worker.full_name}' — посада з "
+        f"'{post_label(old)}' на '{post_label(chosen)}' "
+        f"({promotion.qualifying_days} робочих днів, "
+        f"з {promotion.ended_on.strftime('%d.%m.%Y')})"
+    )
     db.add(
         AdminActionLog(
             admin_name=actor_name,
             action_type="Посади",
-            description=(
-                f"Стажування закінчено: '{worker.full_name}' — посада з "
-                f"'{post_label(old)}' на '{post_label(chosen)}' "
-                f"({promotion.qualifying_days} робочих днів, "
-                f"з {promotion.ended_on.strftime('%d.%m.%Y')})"
-            ),
+            description=promoted,
         )
+    )
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=actor_name,
+        action_type="post",
+        details=promoted,
     )
 
 

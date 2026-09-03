@@ -30,6 +30,7 @@ from database.models import (
     TraineePromotion,
     Worker,
 )
+from services import worker_journal
 from services.admin_authority import assert_can_manage, has_full_authority
 from services.employment_dates import not_yet_started
 from services.photo_service import photo_versions
@@ -104,24 +105,49 @@ async def remove_worker(
         # `get_current_user` refuses `archived_at` outright as the third layer.
         worker.token_version = (worker.token_version or 0) + 1
         await revoke_all(db, worker.id, "Переведено в архів")
+        archived = (
+            f"Переведено в архів '{name}' (№{code}). "
+            f"Табельний номер {code} закріплено за ним назавжди."
+        )
         db.add(
             AdminActionLog(
                 admin_name=current_user.full_name,
                 action_type="Архів",
-                description=f"Переведено в архів '{name}' (№{code}). "
-                f"Табельний номер {code} закріплено за ним назавжди.",
+                description=archived,
             )
+        )
+        # The row survives the archive, so the line is keyed by it and the
+        # tab still answers for somebody the plant has parted with.
+        worker_journal.record(
+            db,
+            worker_id=worker.id,
+            actor_name=current_user.full_name,
+            action_type="archive",
+            details=archived,
         )
         await db.commit()
         return {"mode": "archive", "full_name": name, "unique_code": code}
 
+    deleted = f"Видалено співробітника '{name}' (№{code}). Табельний номер {code} звільнено."
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Видалення",
-            description=f"Видалено співробітника '{name}' (№{code}). "
-            f"Табельний номер {code} звільнено.",
+            description=deleted,
         )
+    )
+    # worker_id=None deliberately, and not because the id is unknown: the card
+    # is deleted three lines below, in this same transaction, and the FK would
+    # blank the key a moment later anyway. A NULL-keyed line is the honest
+    # shape — the name is inside the sentence, and this person's story stays
+    # readable in the plant-wide journal, which is where a deleted card is
+    # looked for.
+    worker_journal.record(
+        db,
+        worker_id=None,
+        actor_name=current_user.full_name,
+        action_type="archive",
+        details=deleted,
     )
     # The one manual child delete, and only because the schema cannot say it:
     # `trainee_promotions.worker_id` is SET NULL so a RESOLVED row survives as
@@ -174,12 +200,20 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
 
     worker.archived_at = None
     worker.archived_by_id = None
+    restored = f"Повернено з архіву '{worker.full_name}' (№{worker.unique_code})"
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Архів",
-            description=f"Повернено з архіву '{worker.full_name}' (№{worker.unique_code})",
+            description=restored,
         )
+    )
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=current_user.full_name,
+        action_type="archive",
+        details=restored,
     )
     await db.commit()
     return {"full_name": str(worker.full_name), "unique_code": str(worker.unique_code)}

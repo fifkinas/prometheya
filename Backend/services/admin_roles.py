@@ -38,6 +38,7 @@ from database.models import (
 # api.telegram.org with the factory's live bot token (invariant 26).
 from services import telegram_service  # isort: skip
 
+from services import worker_journal
 from services.admin_authority import (
     assert_can_manage,
     role_grant_refusal,
@@ -139,18 +140,23 @@ async def update_worker_role(
         worker.role_notice_from = old_role
         worker.role_notice_at = now_kyiv()
 
+    # role_label, not ROLE_TRANSLATIONS: a bundle the director invented last
+    # week has no entry in the trade dictionary, and the log line is the only
+    # place the change is written down.
+    moved = f"Змінено роль '{worker.full_name}': {role_label(old_role)} → {role_label(new_role)}"
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Ролі",
-            # role_label, not ROLE_TRANSLATIONS: a bundle the director invented
-            # last week has no entry in the trade dictionary, and the log line
-            # is the only place the change is written down.
-            description=(
-                f"Змінено роль '{worker.full_name}': "
-                f"{role_label(old_role)} → {role_label(new_role)}"
-            ),
+            description=moved,
         )
+    )
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=current_user.full_name,
+        action_type="rights",
+        details=moved,
     )
     await db.commit()
     await db.refresh(worker)

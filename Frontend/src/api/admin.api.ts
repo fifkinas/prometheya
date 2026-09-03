@@ -237,6 +237,30 @@ export const WorkerRightsSchema = z.object({
 });
 export type WorkerRights = z.infer<typeof WorkerRightsSchema>;
 
+/**
+ * One line of the dossier's «Журнал» tab.
+ *
+ * Two tables behind one list, and `kind` is which: `journal` rows come from
+ * the per-person journal written beside every plant-wide log line, `attendance`
+ * rows from the attendance-change history and carry the day they are about.
+ * The server merges and orders them; nothing here re-sorts.
+ *
+ * `action_type` is left as a plain string rather than an enum on purpose — the
+ * database's vocabulary can grow a code before this file hears about it, and a
+ * zod enum would turn that into a blank tab instead of one unlabelled row.
+ * `details` is the finished Ukrainian sentence, composed at write time.
+ */
+export const WorkerJournalRowSchema = z.object({
+    kind: z.enum(['journal', 'attendance']),
+    action_type: z.string(),
+    actor_name: z.string(),
+    details: z.string(),
+    /** Attendance rows only: the working day the correction was about. */
+    work_date: z.string().optional(),
+    created_at: z.string().nullable(),
+});
+export type WorkerJournalRow = z.infer<typeof WorkerJournalRowSchema>;
+
 /** What the worker card reads before it can offer the two fields for editing. */
 export const WorkerContactsSchema = z.object({
     phone: z.string().nullable(),
@@ -345,6 +369,21 @@ export const adminApi = {
             `/api/v1/admin/worker/${workerId}/permissions`,
         );
         return validate(WorkerRightsSchema, res.data, 'admin/worker/permissions');
+    },
+
+    /**
+     * The dossier's «Журнал» tab: what was done to this person, newest first.
+     *
+     * One request per person instead of the plant-wide log filtered by
+     * surname in the browser. The two months the server keeps are the whole
+     * answer — there is no paging, and an empty array is «нічого не робили»,
+     * not a missing card.
+     */
+    getWorkerJournal: async (workerId: number): Promise<WorkerJournalRow[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/admin/worker/${workerId}/journal`,
+        );
+        return validateList(WorkerJournalRowSchema, res.data ?? [], 'admin/worker/journal');
     },
 
     /**

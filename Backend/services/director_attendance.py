@@ -12,7 +12,7 @@ Both refuse a day that has already gone to Drive: that is
 `assert_day_not_exported`, and the way past it is `reopen_exported_day`.
 """
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, cast
 
 from fastapi import HTTPException
@@ -182,10 +182,23 @@ async def override_day_attendance(
 async def get_worker_attendance_history(
     db: AsyncSession, worker_id: int, limit: int = 20
 ) -> list[dict]:
-    """The dossier's «Історія змін явки», newest first."""
+    """The dossier's «Історія змін явки», newest first — the last day of it.
+
+    One day on the card, the rest in the dossier's «Журнал» tab (owner,
+    03.09.2026). The block sits under today's marks and answers one question,
+    «хто щойно це переписав» — and a month of corrections turned that answer
+    into a list to scroll, in which the older lines were the ones a reader had
+    to scroll past. Nothing is lost: «Журнал» merges this whole table with the
+    per-person journal and keeps both for sixty days, so the long view has a
+    home of its own and this block goes back to being the short one.
+
+    now_kyiv(), never datetime.now() (invariant 2): `created_at` is
+    timestamptz, and a naive cutoff would compare wrong twice a year.
+    """
+    since = now_kyiv() - timedelta(hours=24)
     res = await db.execute(
         select(AttendanceHistory)
-        .where(AttendanceHistory.worker_id == worker_id)
+        .where(AttendanceHistory.worker_id == worker_id, AttendanceHistory.created_at >= since)
         .order_by(desc(AttendanceHistory.created_at), desc(AttendanceHistory.id))
         .limit(limit)
     )

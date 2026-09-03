@@ -33,6 +33,7 @@ from core.permissions import Permission
 from core.timeutils import to_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Attendance, Shift, Worker
+from services import worker_journal
 from services.role_service import workers_with_permission
 from services.telegram_service import notify_chats
 
@@ -102,16 +103,29 @@ async def unarchive_started() -> None:
             if not due:
                 return
 
-            for _, full_name, starts_on in due:
+            for worker_id, full_name, starts_on in due:
+                released = (
+                    f"'{full_name}' вийшов з архіву: настала дата виходу "
+                    f"{starts_on.strftime('%d.%m.%Y')}"
+                )
                 db.add(
                     AdminActionLog(
                         admin_name="Система",
                         action_type="Архів",
-                        description=(
-                            f"'{full_name}' вийшов з архіву: настала дата виходу "
-                            f"{starts_on.strftime('%d.%m.%Y')}"
-                        ),
+                        description=released,
                     )
+                )
+                # «Архів», not «Профіль»: the person left the archive, which is
+                # the same event the two manual doors write, and a reader
+                # scanning for it must find the automatic release beside them.
+                # The actor is «Система» because nobody decided this morning —
+                # the date did, three weeks ago.
+                worker_journal.record(
+                    db,
+                    worker_id=worker_id,
+                    actor_name="Система",
+                    action_type="archive",
+                    details=released,
                 )
 
             # `starts_on` is cleared with the archive stamp. It described a day

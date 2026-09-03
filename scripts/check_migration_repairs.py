@@ -1093,6 +1093,17 @@ def verify_downgrade(conn: psycopg.Connection) -> None:
         == "Причину не вказано (до впровадження журналу стелсу)",
         "and carries the same placeholder c4e8b7d3f2a6 used, not a second wording",
     )
+    # b5d8e2c1a794's downgrade is the whole table: the per-worker journal has
+    # no rows anybody typed by hand — every line is a copy beside an
+    # AdminActionLog line that survives — so dropping it loses no original.
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_name = 'worker_journal'"
+        )
+        == 0,
+        "the per-worker journal table is gone below b5d8e2c1a794",
+    )
     # a6e3d9c2b571's downgrade is the columns and nothing else — the stamps
     # die with them, and a re-upgrade re-derives every backfilled one.
     check(
@@ -2566,6 +2577,41 @@ def verify(conn: psycopg.Connection) -> None:
         ),
         "and the pair cannot read backwards: an internship that ends before it "
         "starts is refused by the schema, whichever writer tries",
+    )
+
+    print("\n the per-worker journal, and what its schema refuses")
+    # Nothing to repair for b5d8e2c1a794 — the table is brand new and, with
+    # create_all() gone from prestart, cannot pre-exist. What CAN be checked
+    # is that the schema it built enforces its contract from day one.
+    conn.execute(
+        "INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden) "
+        "VALUES (9530, 'Журнальна Перевірка', 'D530', 'worker', false)"
+    )
+    conn.execute(
+        "INSERT INTO worker_journal (worker_id, actor_name, action_type, details) "
+        "VALUES (9530, 'Директор Заводу', 'payout', 'Виплату проведено: 1600 грн')"
+    )
+    check(
+        one("SELECT count(*) FROM worker_journal WHERE worker_id = 9530") == 1,
+        "a journal line lands, stamped by the database's own clock",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO worker_journal (worker_id, actor_name, action_type, details) "
+            "VALUES (9530, 'Директор Заводу', 'Виплата', 'кирилиця замість коду')",
+        ),
+        "a Cyrillic action_type is refused by the schema — the English-codes rule "
+        "is a constraint here, not a convention",
+    )
+    conn.execute("DELETE FROM workers WHERE id = 9530")
+    check(
+        one(
+            "SELECT count(*) FROM worker_journal "
+            "WHERE details LIKE 'Виплату проведено%' AND worker_id IS NULL"
+        )
+        == 1,
+        "deleting the card keeps the line and forgets only which card it pointed at",
     )
 
     print("\n a day is paid once")

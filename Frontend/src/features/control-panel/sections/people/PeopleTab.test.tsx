@@ -15,7 +15,6 @@ vi.mock('@/api/director.api', () => ({
     directorApi: {
         getAttendanceHistory: vi.fn(),
         getWorkerOutput: vi.fn(),
-        getActionLogs: vi.fn(),
         overrideDayAttendance: vi.fn(),
         resetWorkerAttendance: vi.fn(),
     },
@@ -27,6 +26,9 @@ vi.mock('@/api/admin.api', () => ({
         updateWorkerProfile: vi.fn(),
         changeWorkerPassword: vi.fn(),
         resetWorkerPassword: vi.fn(),
+        // «Журнал» is one request per person since «Е7»; it used to filter the
+        // plant-wide action log in the browser.
+        getWorkerJournal: vi.fn(),
     },
 }));
 vi.mock('@/api/staff.api', () => ({
@@ -151,7 +153,7 @@ beforeEach(() => {
     vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([]);
     vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
     vi.mocked(directorApi.getWorkerOutput).mockResolvedValue([]);
-    vi.mocked(directorApi.getActionLogs).mockResolvedValue([]);
+    vi.mocked(adminApi.getWorkerJournal).mockResolvedValue([]);
 });
 
 describe('PeopleTab', () => {
@@ -221,9 +223,10 @@ describe('PeopleTab', () => {
     });
 
     it('hides «Права» and «Журнал» from a viewer who cannot hand rights out', async () => {
-        // «Права» reads `assign_roles` (D1); «Журнал» reads `manage_system` —
-        // the action journal is the plant's audit trail (audit L-1). A foreman
-        // opening either tab would get «Недостатньо прав» — better not drawn.
+        // «Права» reads `assign_roles` (D1); «Журнал» is drawn behind
+        // `manage_system`, the narrower of the two rights that reach the
+        // per-person journal endpoint. A foreman opening either tab would get
+        // «Недостатньо прав» — better not drawn.
         const user = userEvent.setup();
         renderTab({ canManageSystem: false });
 

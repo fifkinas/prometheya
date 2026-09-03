@@ -40,6 +40,7 @@ from services.stealth_expiry import expire_stealth
 from services.stock_prediction import analyze_stock_and_predict
 from services.telegram_service import management_chat_ids, notify_chats
 from services.trainee_promotions import open_promotions
+from services.worker_journal import purge_worker_journal
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -161,6 +162,15 @@ def start_scheduler():
     scheduler.add_job(
         job_guard("Очищення журналу")(purge_cosmetic_entries),
         CronTrigger(day=1, hour=3, minute=30),
+    )
+    # Nightly, unlike the monthly pass above, because this one enforces a
+    # contract rather than tidying: the dossier's «Журнал» tab promises two
+    # months and no more (owner, 03.09.2026), and a promise checked monthly
+    # would run up to thirty days late. 03:35 continues the night queue —
+    # one job at a time, a log that reads in order.
+    scheduler.add_job(
+        job_guard("Очищення журналу працівників")(purge_worker_journal),
+        CronTrigger(hour=3, minute=35),
     )
     # The permission bundles, every minute. The API already refreshes its own
     # registry after each edit, so this is a safety net rather than the path:

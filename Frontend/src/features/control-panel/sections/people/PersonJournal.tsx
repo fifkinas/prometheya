@@ -1,78 +1,125 @@
-import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
-import { directorApi } from '@/api/director.api';
-import { directorKeys } from '@/api/queryKeys';
-import { EmptyState } from '@/components/ui';
+import { adminApi, type WorkerJournalRow } from '@/api/admin.api';
+import { staffKeys } from '@/api/queryKeys';
+import { Badge, EmptyState } from '@/components/ui';
+import { shortenName } from '@/features/control-panel/sections/director.utils';
+import { formatHistoryStamp } from '@/features/control-panel/sections/dossier/attendance.utils';
+import { formatFullDate } from '@/lib/date';
 
 interface PersonJournalProps {
-    fullName: string;
+    workerId: number;
 }
 
-/** As many lines as one screen holds without a second scroll of its own. */
-const LIMIT = 30;
+/**
+ * What each `action_type` is called on screen.
+ *
+ * The codes are English because they live in a database column; the labels are
+ * Ukrainian because a director reads them. Anything not listed falls back to
+ * «Інше» — the vocabulary is a CHECK constraint that can gain a code before
+ * this file hears about it, and an unlabelled row is better than an English
+ * token on a director's screen.
+ */
+const OTHER = 'Інше';
+
+const TYPE_LABELS: Record<string, string> = {
+    registration: 'Реєстрація',
+    post: 'Посада',
+    rights: 'Права',
+    archive: 'Архів',
+    payout: 'Оплата',
+    profile: 'Профіль',
+    other: OTHER,
+};
+
+/** Attendance rows come from the other table and have their own vocabulary. */
+const ATTENDANCE_LABEL = 'Явка';
+
+function label(row: WorkerJournalRow): string {
+    if (row.kind === 'attendance') return ATTENDANCE_LABEL;
+    return TYPE_LABELS[row.action_type] ?? OTHER;
+}
 
 /**
- * What was done by this person, and what was done to them.
+ * One person's history: what was done to them, and by whom.
  *
- * The same five hundred rows «Журнал» already loads, filtered by name on the
- * client — a query per person would hit a table that only ever grows, and the
- * journal is cached the moment either screen has opened once.
+ * Read from `/admin/worker/:id/journal`, which merges the per-person journal
+ * with that person's attendance-change history and answers newest first. It
+ * replaced a client-side filter of the plant-wide log by surname — five
+ * hundred rows of everything fetched to draw thirty about one person, with
+ * «Іваненко» matching every line that named any «Іваненко» and nothing at all
+ * for somebody whose name never appeared in a description.
  *
- * Matching is on the full name, not the payroll number: a number is three
- * digits and would catch every line that happened to contain them. The tab
- * therefore finds what is written about a person by name, which is what the
- * server writes; if a line names nobody, it belongs to the whole plant and
- * lives in «Журнал».
+ * The server's order is the order drawn: two tables with two clocks cannot be
+ * re-sorted here without knowing which of them the DST border fell inside.
+ *
+ * Both tables are purged at sixty days, which is why the empty state says so
+ * rather than apologising — «нічого немає» and «уже не зберігається» are
+ * different answers and the tab has to be able to give the second one.
  */
-export default function PersonJournal({ fullName }: PersonJournalProps) {
-    const { data: logs = [], isLoading } = useQuery({
-        queryKey: directorKeys.actionLogs(),
-        queryFn: () => directorApi.getActionLogs(),
+export default function PersonJournal({ workerId }: PersonJournalProps) {
+    const {
+        data: rows = [],
+        isLoading,
+        isError,
+        error,
+    } = useQuery({
+        queryKey: staffKeys.workerJournal(workerId),
+        queryFn: () => adminApi.getWorkerJournal(workerId),
     });
-
-    const mine = useMemo(() => {
-        const needle = fullName.trim().toLowerCase();
-        if (!needle) return [];
-        return logs
-            .filter(
-                (log) =>
-                    log.admin.toLowerCase().includes(needle) ||
-                    log.desc.toLowerCase().includes(needle),
-            )
-            .slice(0, LIMIT);
-    }, [logs, fullName]);
 
     if (isLoading) {
         return <p className="py-6 text-center text-sm text-ink-muted">Завантаження журналу…</p>;
     }
 
-    if (mine.length === 0) {
+    if (isError) {
+        // The server's own sentence, not a house phrase over it: a refusal
+        // names its cause, and this tab has no retry to offer beyond reopening.
         return (
             <EmptyState
-                title="У журналі нічого немає"
-                description="Журнал зберігає останні п'ятсот дій усього заводу. Якщо цю людину там не згадано, значить за цей час із нею нічого не робили."
+                title="Журнал не завантажився"
+                description={error instanceof Error ? error.message : "Немає зв'язку із сервером."}
+            />
+        );
+    }
+
+    if (rows.length === 0) {
+        return (
+            <EmptyState
+                title="Журнал порожній"
+                description="Тут з'являється все, що робили з цією людиною: реєстрація, посада, права, оплати, зміни явки. Записи зберігаються два місяці."
             />
         );
     }
 
     return (
         <div className="flex flex-col gap-2">
-            {mine.map((log) => (
+            {rows.map((row, index) => (
                 <div
-                    key={log.id}
+                    // No id in the payload: the two tables number their rows
+                    // separately, so the position in the server's merged order
+                    // is the only key that is unique across both. The list is
+                    // never reordered or edited in place, so it is a stable one.
+                    key={`${row.kind}-${index}`}
                     className="rounded-md border-l-4 border-accent/60 bg-canvas px-4 py-2.5"
                 >
                     <div className="flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate text-sm font-semibold text-ink">
-                            {log.action}
+                        <span className="flex min-w-0 flex-wrap items-center gap-2">
+                            <Badge size="sm">{label(row)}</Badge>
+                            {row.kind === 'attendance' && row.work_date && (
+                                <span className="text-xs text-ink-subtle">
+                                    за {formatFullDate(row.work_date)}
+                                </span>
+                            )}
                         </span>
                         <span className="shrink-0 text-xs font-semibold text-ink-muted">
-                            {log.time}
+                            {formatHistoryStamp(row.created_at)}
                         </span>
                     </div>
-                    <p className="mt-0.5 text-sm text-ink-muted">{log.desc}</p>
-                    <p className="mt-0.5 text-xs text-ink-subtle">Хто: {log.admin}</p>
+                    <p className="mt-1 text-sm text-ink-muted">{row.details}</p>
+                    <p className="mt-0.5 text-xs text-ink-subtle">
+                        Хто: {shortenName(row.actor_name)}
+                    </p>
                 </div>
             ))}
         </div>

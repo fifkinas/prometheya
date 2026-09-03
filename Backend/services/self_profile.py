@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.logger import logger
 from core.schemas import post_label
 from database.models import AdminActionLog, Worker
+from services import worker_journal
 from services.admin_people import (
     contact_conflict_detail,
     normalized_email,
@@ -105,13 +106,23 @@ async def update_own_contacts(
         setattr(worker, field, value)
 
     if changes:
+        edited = f"Змінив(ла) власні контакти (№{worker.unique_code}): " + "; ".join(changes)
         db.add(
             AdminActionLog(
                 admin_name=worker.full_name,
                 action_type="Профіль",
-                description=f"Змінив(ла) власні контакти (№{worker.unique_code}): "
-                + "; ".join(changes),
+                description=edited,
             )
+        )
+        # The actor is the subject: nobody did this to them, they did it
+        # themselves, and the tab has to say so — a contact is a credential
+        # here, and «хто це змінив» is the question the line answers.
+        worker_journal.record(
+            db,
+            worker_id=worker.id,
+            actor_name=worker.full_name,
+            action_type="profile",
+            details=edited,
         )
         await db.commit()
         logger.info("[ПРОФІЛЬ] %s: %s", worker.full_name, "; ".join(changes))

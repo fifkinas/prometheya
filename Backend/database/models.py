@@ -866,14 +866,21 @@ class AttendanceReset(Base):
 
 class AttendanceHistory(Base):
     """
-    The dossier's «Історія змін явки»: who rewrote whose day, durably.
+    The dossier's «Історія змін явки»: who rewrote whose day.
 
     AttendanceAudit cannot serve this — it is keyed by attendance_id, so it
     CASCADE-dies with the row it audits (a reset deletes the rows it would
     describe), and it names no worker once the row is gone. This table is
-    keyed by worker and survives everything: the director stays on record
-    («щоб можна було знайти крайнього») even after the marks, the shift, or
-    the director's own account are deleted.
+    keyed by worker and survives every DELETION: the director stays on record
+    («щоб можна було знайти крайнього») after the marks, the shift, or the
+    director's own account are gone.
+
+    It no longer survives TIME, and that is a deliberate contract change
+    (owner, 03.09.2026): these rows feed the dossier's «Журнал» tab, the tab
+    keeps two months, and `purge_worker_journal` ages this table out on the
+    same clock as `worker_journal` — one screen, one retention. On the
+    attendance record itself the history shows for one day only; older
+    entries are the journal's to show, until the journal too lets them go.
     """
 
     __tablename__ = "attendance_history"
@@ -905,6 +912,60 @@ class AttendanceHistory(Base):
         CheckConstraint(
             "action IN ('override', 'override_all', 'reset', 'reset_day')",
             name="ck_attendance_history_action",
+        ),
+    )
+
+
+class WorkerJournalEntry(Base):
+    """One line of the dossier's «Журнал»: what was done to this person, when.
+
+    The tab used to filter the plant-wide action journal by name on the
+    client — five hundred rows of everything, searched for a surname, with
+    «Іваненко» catching every line that mentioned any «Іваненко». This table is
+    keyed by the person instead, written in the same transaction as the
+    change it describes (`services/worker_journal.record`, beside the
+    AdminActionLog line, never instead of it), and read by one indexed query.
+
+    Two months and gone — `purge_worker_journal`, the owner's retention rule
+    for this tab. That is why the dual write is not a move: the payout that
+    leaves here at sixty days still stands in the plant-wide journal forever.
+
+    `action_type` is an English code (the global rule: enum-like values in
+    the database are English; Ukrainian is the UI's), and `details` is the
+    ready-to-render Ukrainian sentence, composed at write time so the tab
+    never re-derives wording from data that may since have changed — the
+    same decision AttendanceHistory made above.
+    """
+
+    __tablename__ = "worker_journal"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    # SET NULL, like the tombstones above: deleting the card must not erase
+    # the record of what management did — the purge is the only eraser here.
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
+    # Denormalized: the entry must keep naming its actor after the account
+    # is gone.
+    actor_name: Mapped[str] = mapped_column(String, nullable=False)
+    action_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    details: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        # The tab reads one worker's entries newest-first; the purge reads
+        # the other end of the same index.
+        Index("ix_worker_journal_worker_created", "worker_id", "created_at"),
+        # A closed vocabulary because the tab renders an Ukrainian label per
+        # code, and a typo'd writer would otherwise put an English token on a
+        # director's screen. 'other' is the honest catch-all a repair or a
+        # future writer can land on without lying more specifically.
+        CheckConstraint(
+            "action_type IN ('registration', 'post', 'rights', 'archive', "
+            "'payout', 'profile', 'other')",
+            name="ck_worker_journal_action",
         ),
     )
 

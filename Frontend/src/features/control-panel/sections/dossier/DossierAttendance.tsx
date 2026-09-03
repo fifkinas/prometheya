@@ -170,7 +170,13 @@ export default function DossierAttendance({
 
             {/* CHANGE LOG — the worker-keyed history that survives the marks
                 being deleted: every reset and override names its actor, so
-                the director on duty is always findable. */}
+                the director on duty is always findable.
+
+                One day of it since 03.09.2026 (owner). The block answers
+                «хто щойно це переписав», and a month of corrections turned
+                that into a list to scroll; the line under it says where the
+                rest went, because a list that quietly shortened is a list
+                somebody thinks has lost something. */}
             {history.length > 0 && (
                 <div className="bg-surface p-4 rounded-lg border border-surface-hover mb-6 shadow-inner">
                     <span className="overline mb-3 block">Історія змін явки</span>
@@ -192,6 +198,14 @@ export default function DossierAttendance({
                             </div>
                         ))}
                     </div>
+                    {/* «Журнал» is a tab of the person's card in «Люди», and
+                        this block is also drawn inside the dashboard's dossier
+                        dialog, which has no such tab — so the line names the
+                        journal itself rather than a tab that may not be on
+                        the screen the reader is looking at. */}
+                    <p className="mt-3 text-xs text-ink-subtle">
+                        Показано зміни за останню добу — давніші лишаються в «Журналі» цієї людини.
+                    </p>
                 </div>
             )}
 

@@ -47,6 +47,7 @@ from services import (
     printer_service,
     role_service,
     trainee_promotions,
+    worker_journal,
 )
 from services.excel_service import create_excel_response, generate_shift_report_buffer
 from services.spec_order import spec_priority_map
@@ -987,6 +988,31 @@ async def archived_worker_card(
     """
     data = await admin_service.archived_worker_card(db, worker_id, current_user)
     return {"status": "success", "data": data}
+
+
+@router.get("/worker/{worker_id}/journal")
+async def get_worker_journal(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    """The dossier's «Журнал» tab: one person's history, newest first.
+
+    One merged list from two tables — the per-worker journal and the
+    attendance-change history — because the reader asks «що з ним робили»,
+    not «у якій таблиці це лежить». Behind VIEW_ALL_LOGS, the right that
+    already opens the plant-wide journal these lines are copies of; what
+    that right must NOT see (the stealth paperwork, H-3) is never written
+    here in the first place — see services/worker_journal.
+
+    Works for archived people (their id survives, so their lines answer).
+    A DELETED person's lines still exist but with worker_id NULL — no id
+    reaches them any more, and the plant-wide journal is where their story
+    remains readable. No 404 for an unknown id on purpose: an empty journal
+    and a nonexistent worker look the same here, and the tab only ever opens
+    from a card that exists.
+    """
+    return {"status": "success", "data": await worker_journal.worker_journal(db, worker_id)}
 
 
 class AdminResolvePromotion(BaseModel):

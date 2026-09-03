@@ -47,6 +47,18 @@ COSMETIC_ACTIONS: tuple[str, ...] = (
 # answerable in full, whatever kind of question is asked of it.
 COSMETIC_RETENTION_DAYS = 30
 
+# How long the PER-WORKER journal keeps a line — the owner's rule for the
+# dossier's «Журнал» tab (03.09.2026): two months, and the whole tab lives by
+# it. A different constant from the cosmetic one above on purpose: that one
+# names what may go from a journal that otherwise never forgets, this one
+# names how long a journal remembers at all. The plant-wide action journal is
+# untouched by it — a payout line purged HERE at sixty days still stands
+# THERE forever, so nothing about money or access is ever actually lost.
+# `attendance_history` ages out on the same clock (the deliberate contract
+# change recorded on its model): its rows feed the same tab, and two
+# retention clocks over one screen would make «чому цього немає» unanswerable.
+WORKER_JOURNAL_RETENTION_DAYS = 60
+
 # The SQL predicate behind `admin_action_logs.keep_forever`, kept here so the
 # column and this module cannot drift apart. It is spelled out as a literal
 # rather than built from the tuple above because a GENERATED column's

@@ -45,6 +45,7 @@ from core.security import permissions_for
 from core.sessions import revoke_others
 from core.timeutils import now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
+from services import worker_journal
 from services.admin_authority import (
     assert_can_manage,
     can_manage,
@@ -249,12 +250,20 @@ async def set_worker_permission(
         ended = await revoke_others(db, worker.id, None, "Змінено набір прав")
 
     verb = "Надано" if enabled else "Знято"
+    decided = f"{verb} право «{label}»: {worker.full_name} (окремо від посади)"
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Доступ",
-            description=f"{verb} право «{label}»: {worker.full_name} (окремо від посади)",
+            description=decided,
         )
+    )
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=current_user.full_name,
+        action_type="rights",
+        details=decided,
     )
     await db.commit()
 
@@ -343,15 +352,26 @@ async def apply_post_rights(
 
     actor_name = actor.full_name if actor is not None else "Система"
     wiped = f" (знято {overrides} особистих змін)" if overrides else ""
+    reset = (
+        f"Змінено посаду '{worker.full_name}': {old_spec_label} → {new_spec_label} — "
+        f"права скинуто до базових посади{wiped}"
+    )
     db.add(
         AdminActionLog(
             admin_name=actor_name,
             action_type="Ролі",
-            description=(
-                f"Змінено посаду '{worker.full_name}': {old_spec_label} → {new_spec_label} — "
-                f"права скинуто до базових посади{wiped}"
-            ),
+            description=reset,
         )
+    )
+    # A second line beside the caller's own «Профіль»/«Посади» one, and not a
+    # duplicate of it: the post moved AND the person's rights were wiped back
+    # to a base, which is the half somebody reads this tab to find.
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=actor_name,
+        action_type="rights",
+        details=reset,
     )
     logger.info(
         "[ПРАВА] %s: пост-набір %s -> %s (%s)",
