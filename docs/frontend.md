@@ -50,6 +50,7 @@ One codebase serves five very different pieces of glass, so "responsive" here is
 - **A badge takes its own line rather than eating the name.** «Не потребує відмітки» is two thirds of a phone's card width, and beside it every name in the plant rendered as «Керівник…». The roster row and the HR calendar card are `flex-col` below `sm` and `flex-row` above it.
 - **`min-w-0` belongs on a grid item holding a scrolling tablist.** A `Tabs` strip scrolls, but its width still counts towards the automatic minimum of the grid item around it — the person's own «Дані Явка Виробіток…» is 509px of `shrink-0` buttons, and it dragged the whole «Люди» grid out to 567px. The strip scrolls; the card has to be *allowed* to be narrow.
 - **A tap target is 44px below `md` and the desktop's own size above it.** `Button` size `sm` is `h-11 md:h-9`, `Tabs` tabs are `min-h-11 md:min-h-0`, and the `sm` variants of `Input`/`Select` carry `min-h-11 md:min-h-0`. One edit each, and every management screen picked it up at once.
+- **Padding on a shared primitive is charged to every screen that uses it, twice per side.** «Та панель не адаптирована под телефон» (owner, 29.08.2026) was aimed at the trainee prompt, whose own content is a name, a sentence and two buttons — the width it was losing came from `Modal`. The backdrop's `p-5` plus the chrome's `px-6` spent 88 of a 390px phone's pixels before any content began; both step down below `sm` (`p-3 sm:p-5`, `px-4 sm:px-6`) and nothing above it moves, so a desktop dossier looks exactly as it did. The bottom sheet keeps its own `p-4 pb-8`: that gap is thumb reach on a wall tablet, not decoration. `Modal.test.tsx` pins all three bands and the sheet's exemption.
 
 **Directions are not layout-independent.** «Знайдіть її у списку зліва» is false on a phone, where that list is above and the card opens under it. An empty state says what to look for, not which way to look.
 
@@ -462,6 +463,17 @@ director's roster (`RosterPanel`), the mobile staff card (`StaffCard`) and the
 - **Neither figure is computed on the client.** Both arrive on the payload;
   every screen that summed rows its own way is how a doubled total stayed
   invisible for months. `RosterPanel.test.tsx` pins the pair.
+- **A line nobody can fill is not reserved, it is not drawn.** «Відмітив: …»
+  used to be present on all fifty cards and merely `invisible` where no foreman
+  had marked anybody, so the footers of a row would line up. `mt-auto` on the
+  footer already lines them up, and the reservation cost a blank line on every
+  card of a morning roster — half of «карточки очень большие, много пустого
+  пространства» (owner, 29.08.2026, batch «Д10»). The other half was padding:
+  the card is `p-4` with `gap-2`/`gap-1`, the density of the HR card. The
+  employment badge stays on its own line regardless — putting it back beside
+  the name reopens the «Керівн…» defect closed in «Г6», because `sm` measures
+  the viewport while the card lives in a three-column grid. **The stealth card
+  below the divider is a second copy of this markup and changes mirror-image.**
 
 ## Dialogs, and what an open one costs
 

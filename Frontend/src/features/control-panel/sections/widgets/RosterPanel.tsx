@@ -225,7 +225,7 @@ const WorkerCard = memo(function WorkerCard({
             // card stays keyboard-reachable. `relative isolate overflow-hidden`
             // is what lets the employment wash live behind the content as a
             // `-z-10` layer — see EMPLOYMENT_TINT in director.utils.
-            className={`${staggerDelayMs === null ? '' : 'stagger-item '}relative isolate flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-line hover:border-line-strong'}`}
+            className={`${staggerDelayMs === null ? '' : 'stagger-item '}relative isolate flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-surface p-4 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-line hover:border-line-strong'}`}
         >
             {showTint && worker.employment_kind && (
                 <span
@@ -238,12 +238,12 @@ const WorkerCard = memo(function WorkerCard({
                 while the card lives in a grid: at 1280px the grid is three
                 columns, the card is narrower than a phone, and every name in
                 the plant read «Керівн…» again (1280px pass, batch «Г6»). */}
-            <span className="mb-5 flex w-full flex-col gap-3">
+            <span className="mb-3 flex w-full flex-col gap-2">
                 {/* The two markers below used to live INSIDE the truncating span,
                     which carries white-space:nowrap and overflow:hidden — so
                     «Конфлікт даних» was clipped by the very rule meant for the
                     name. Truncation now applies to the name alone. */}
-                <span className="flex min-w-0 items-start gap-3">
+                <span className="flex min-w-0 items-start gap-2">
                     {/* The card is itself the button that opens the dossier, so
                         no `fullSrc`: a nested button is markup the keyboard
                         cannot resolve. The big version is one click away. */}
@@ -291,7 +291,7 @@ const WorkerCard = memo(function WorkerCard({
                     {badge}
                 </span>
             </span>
-            <span className="mt-auto flex w-full flex-col gap-1.5">
+            <span className="mt-auto flex w-full flex-col gap-1">
                 <span className="truncate overline">{getRoleLabel(worker.specialization)}</span>
                 {/* Two counts of the day, each under its own word. They differ
                     all day by design — the label is printed before the battery
@@ -304,12 +304,16 @@ const WorkerCard = memo(function WorkerCard({
                     {' · '}
                     Записано: <span className="text-ink tnum">{worker.today_output}</span>
                 </span>
-                <span
-                    className={`truncate text-xs text-ink-subtle ${marker ? 'visible' : 'invisible'}`}
-                >
-                    Відмітив:{' '}
-                    <span className="text-ink">{marker ? shortenName(marker) : 'Ніхто'}</span>
-                </span>
+                {/* Drawn only when somebody marked him. This line used to be
+                    reserved at every card with `invisible`, to keep the footers
+                    of a row level — but `mt-auto` above already does that, and
+                    the reservation cost every card in the plant a blank line of
+                    height it never used (batch «Д10»). */}
+                {marker && (
+                    <span className="truncate text-xs text-ink-subtle">
+                        Відмітив: <span className="text-ink">{shortenName(marker)}</span>
+                    </span>
+                )}
                 {/* The note itself, not only an icon: the card is the director's
                     first glance, and a note exists to be read. */}
                 {commentTip && (
@@ -676,7 +680,7 @@ export default function RosterPanel({
                                     type="button"
                                     onClick={() => onSelectWorker(w)}
                                     aria-label={`Відкрити досьє: ${w.full_name}`}
-                                    className={`relative isolate flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-accent/40 hover:border-accent'}`}
+                                    className={`relative isolate flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-surface p-4 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-accent/40 hover:border-accent'}`}
                                 >
                                     {showTint && w.employment_kind && (
                                         <span
@@ -687,8 +691,8 @@ export default function RosterPanel({
                                     {/* Badge on its own line at every width, like the
                                         ordinary card above — the card sits in the same
                                         three-column grid. */}
-                                    <span className="mb-5 flex w-full flex-col gap-3">
-                                        <span className="flex min-w-0 items-start gap-3">
+                                    <span className="mb-3 flex w-full flex-col gap-2">
+                                        <span className="flex min-w-0 items-start gap-2">
                                             <Avatar
                                                 name={w.full_name}
                                                 src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
@@ -720,7 +724,7 @@ export default function RosterPanel({
                                         </span>
                                         <span className="shrink-0 self-start">{badge}</span>
                                     </span>
-                                    <span className="mt-auto flex w-full flex-col gap-1.5">
+                                    <span className="mt-auto flex w-full flex-col gap-1">
                                         <span className="truncate overline">
                                             {getRoleLabel(w.specialization)}
                                         </span>

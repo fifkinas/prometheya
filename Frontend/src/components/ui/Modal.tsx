@@ -216,9 +216,15 @@ export const Modal: React.FC<ModalProps> = ({
             // their own backgrounds as well, so it was blur over blur. The
             // overlay is opaque enough to do the same job for nothing
             // («модалки лагают» — the owner, 19.08.2026).
+            // The centred backdrop keeps a narrower gutter on a phone. Every
+            // padding on this primitive is charged twice — once each side — and
+            // it is charged to every dialog in the product, so 5 and 6 at 390px
+            // spent 44 of 390 pixels on empty margin before the content began.
+            // The bottom sheet keeps its own: it is a tablet shape, and the gap
+            // under it is thumb reach rather than decoration.
             className={[
                 'fixed inset-0 z-[999999] flex justify-center bg-[var(--p-overlay)]',
-                placement === 'bottom' ? 'items-end p-4 pb-8' : 'items-center p-5',
+                placement === 'bottom' ? 'items-end p-4 pb-8' : 'items-center p-3 sm:p-5',
             ].join(' ')}
             onMouseDown={(e) => {
                 // mousedown specifically, and on the backdrop specifically: otherwise the dialog
@@ -250,7 +256,7 @@ export const Modal: React.FC<ModalProps> = ({
                 ) : (
                     <>
                         {(title || dismissible) && (
-                            <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-5">
+                            <div className="flex items-start justify-between gap-4 border-b border-line px-4 py-5 sm:px-6">
                                 <div className="min-w-0">
                                     {title && (
                                         <h2
@@ -285,10 +291,10 @@ export const Modal: React.FC<ModalProps> = ({
                             </div>
                         )}
 
-                        <div className="px-6 py-5 text-ink">{children}</div>
+                        <div className="px-4 py-5 text-ink sm:px-6">{children}</div>
 
                         {footer && (
-                            <div className="flex flex-wrap justify-end gap-3 border-t border-line px-6 py-4">
+                            <div className="flex flex-wrap justify-end gap-3 border-t border-line px-4 py-4 sm:px-6">
                                 {footer}
                             </div>
                         )}

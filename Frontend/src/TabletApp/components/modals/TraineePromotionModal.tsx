@@ -90,7 +90,10 @@ function PromotionQuestion({
             onClose={stayOpen}
             // No Escape, no backdrop, no cross in the header.
             dismissible={false}
-            size="lg"
+            // One name, one sentence and two or three posts do not need 672px.
+            // The choices are full-width buttons either way, so `lg` bought
+            // nothing but a wider gap between the finger and the text.
+            size="sm"
             title={
                 <span className="flex items-center gap-2">
                     <GraduationCap size={20} aria-hidden="true" />
@@ -101,10 +104,14 @@ function PromotionQuestion({
                 total > 1 ? `Питання ${position} з ${total} — відповідайте по черзі` : undefined
             }
             footer={
-                <div className="flex justify-end">
+                <div className="flex w-full justify-end">
                     <Button
                         variant="primary"
                         size="lg"
+                        // Full width on a phone: this is the one button of a
+                        // dialog nothing else can close, and it is pressed with
+                        // a work glove on.
+                        className="w-full sm:w-auto"
                         disabled={!chosen || resolveMut.isPending}
                         onClick={handleConfirm}
                     >

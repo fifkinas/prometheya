@@ -175,3 +175,33 @@ describe('TraineePromotionModal', () => {
         expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeDisabled();
     });
 });
+
+/**
+ * «Та панель тоже не красиво реализована и не адаптирована под телефон» — the
+ * owner, 29.08.2026. Batch «Д10».
+ *
+ * The content here was already three lines and a short list of posts; the
+ * dialog was wearing the width of a report. Most of the gain came from the
+ * `Modal` primitive's own padding (see Modal.test.tsx), and these two hold the
+ * part that belongs to this prompt.
+ */
+describe('TraineePromotionModal is sized for the question it asks', () => {
+    it('takes the narrow frame rather than the width of a report', async () => {
+        show([question()]);
+
+        // 672px for one name and two posts left the choices floating in the
+        // middle of a tablet with nothing beside them.
+        expect(await screen.findByRole('dialog')).toHaveClass('max-w-sm');
+    });
+
+    it('gives the only way out of this dialog the full width of a phone', async () => {
+        show([question()]);
+
+        // Pressed with a work glove, and the one control that ends a dialog
+        // Escape and the backdrop cannot.
+        expect(await screen.findByRole('button', { name: 'Підтвердити посаду' })).toHaveClass(
+            'w-full',
+            'sm:w-auto',
+        );
+    });
+});

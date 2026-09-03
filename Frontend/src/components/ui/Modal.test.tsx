@@ -282,3 +282,64 @@ describe('Modal and the page beneath it', () => {
         expect(root.hasAttribute('inert')).toBe(true);
     });
 });
+
+/**
+ * «Та панель не адаптирована под телефон» — the owner, 29.08.2026, about the
+ * trainee prompt. The prompt's own content is three lines; the width it was
+ * losing came from here, and so it is spent by every dialog in the product.
+ *
+ * Each of these paddings is charged twice, once per side. Backdrop 5 plus
+ * chrome 6 took 88px of a 390px screen before any content began. Below `sm`
+ * they drop to 3 and 4 — 56px — and above it nothing changes at all, which is
+ * the half these tests exist to hold: the dossier and «Розрахунок ЗП» on a
+ * desktop must look exactly as they did.
+ */
+describe('Modal gives a phone its width back', () => {
+    const chromeOf = (part: 'header' | 'body' | 'footer') => {
+        const dialog = screen.getByRole('dialog');
+        const at = { header: 0, body: 1, footer: 2 }[part];
+        return dialog.children[at] as HTMLElement;
+    };
+
+    it('halves the gutter on a phone and restores it from sm up', () => {
+        render(
+            <Modal isOpen onClose={() => {}} title="Стажування закінчилось">
+                вміст
+            </Modal>,
+        );
+
+        const backdrop = screen.getByRole('dialog').parentElement!;
+        expect(backdrop).toHaveClass('p-3', 'sm:p-5');
+    });
+
+    it('applies the same narrowing to all three bands of the chrome', () => {
+        // Header, body and footer, because a dialog whose body pulled in while
+        // its header did not is a misaligned title on every phone.
+        render(
+            <Modal
+                isOpen
+                onClose={() => {}}
+                title="Стажування закінчилось"
+                footer={<button>Підтвердити посаду</button>}
+            >
+                вміст
+            </Modal>,
+        );
+
+        for (const part of ['header', 'body', 'footer'] as const) {
+            expect(chromeOf(part)).toHaveClass('px-4', 'sm:px-6');
+        }
+    });
+
+    it('leaves the gutter of the bottom sheet alone', () => {
+        // The sheet is a tablet shape and the space under it is thumb reach,
+        // not decoration — the one placement this change must not touch.
+        render(
+            <Modal isOpen onClose={() => {}} placement="bottom" title="Причина відсутності">
+                вміст
+            </Modal>,
+        );
+
+        expect(screen.getByRole('dialog').parentElement).toHaveClass('p-4', 'pb-8');
+    });
+});

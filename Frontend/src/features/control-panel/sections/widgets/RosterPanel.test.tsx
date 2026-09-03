@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import RosterPanel from './RosterPanel';
 import type { StaffMember } from '@/api/admin.api';
+import type { LiveAttendanceRow } from '@/api/director.api';
 import type { RosterStatusFilter } from '@/features/control-panel/sections/director.utils';
 
 /**
@@ -31,13 +32,17 @@ function makeWorker(n: number, overrides: Partial<StaffMember> = {}): StaffMembe
 }
 
 /** The status filter lives in MainTab, so the harness owns it here too. */
-function renderRoster(workers: StaffMember[], showTint = true) {
+function renderRoster(
+    workers: StaffMember[],
+    showTint = true,
+    liveAttendance: LiveAttendanceRow[] = [],
+) {
     function Harness() {
         const [statusFilter, setStatusFilter] = useState<RosterStatusFilter>('all');
         return (
             <RosterPanel
                 workers={workers}
-                liveAttendance={[]}
+                liveAttendance={liveAttendance}
                 onSelectWorker={vi.fn()}
                 attDate="2026-08-21"
                 viewerCode={null}
@@ -262,5 +267,55 @@ describe('RosterPanel washes the cards only if the viewer asked for it', () => {
         renderRoster([makeWorker(1, { is_hidden: true, employment_kind: 'unofficial' })], false);
 
         expect(washesIn(cards()[0]!)).toHaveLength(0);
+    });
+});
+
+/**
+ * «Карточки людей очень большие, много пустого пространства» — the owner,
+ * 29.08.2026, looking at a roster of fifty. Batch «Д10».
+ *
+ * The tightening itself is padding and gaps, which no test can hold honestly.
+ * What is worth pinning is the one line that was structural: every card in the
+ * plant reserved a row for «Відмітив: …» whether or not anybody had marked
+ * that person, kept invisible so the footers of a row lined up. `mt-auto` on
+ * the footer already lines them up, so the reservation was pure height — and
+ * on a morning roster nobody has touched yet, that is a blank line on all
+ * fifty cards.
+ */
+describe('RosterPanel spends a line on who marked somebody only when one did', () => {
+    const markedBy = (workerId: number, foreman: string): LiveAttendanceRow => ({
+        worker_id: workerId,
+        worker_name: `Працівник ${String(workerId).padStart(3, '0')}`,
+        specialization: 'solderer',
+        has_conflict: false,
+        marks: [
+            {
+                att_id: 1,
+                foreman,
+                is_present: true,
+                hours: 9,
+                minutes: 0,
+                live_hours: 9,
+                live_minutes: 0,
+                marked_at: '2026-08-21T09:14:23+03:00',
+            },
+        ],
+    });
+
+    it('names the foreman who marked the day', () => {
+        renderRoster([makeWorker(1)], true, [markedBy(1, 'Бражник Станіслав')]);
+
+        expect(screen.getByText(/Відмітив:/)).toBeInTheDocument();
+        expect(screen.getByText('Бражник С.')).toBeInTheDocument();
+    });
+
+    it('draws no such line at all for somebody nobody has marked', () => {
+        // Not «Відмітив: Ніхто» hidden behind `invisible` — absent. A card that
+        // reserves height for a sentence it will not say is the empty space the
+        // owner was pointing at.
+        renderRoster([makeWorker(1)]);
+
+        expect(screen.queryByText(/Відмітив:/)).not.toBeInTheDocument();
+        expect(screen.queryByText('Ніхто')).not.toBeInTheDocument();
     });
 });
