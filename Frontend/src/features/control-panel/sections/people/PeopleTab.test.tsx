@@ -34,6 +34,9 @@ vi.mock('@/api/staff.api', () => ({
         getSpecializations: vi.fn(),
         getSpecializationDictionary: vi.fn(),
         getSystemRoles: vi.fn(),
+        // «Стажування закінчилось» sits above the section strip since «Е6».
+        getTraineePromotions: vi.fn(),
+        resolveTraineePromotion: vi.fn(),
     },
 }));
 vi.mock('@/api/foreman.api', () => ({
@@ -80,6 +83,7 @@ interface Overrides {
     canAssignRoles?: boolean;
     canArchive?: boolean;
     canDelete?: boolean;
+    canRegister?: boolean;
     focusWorkerId?: number;
     workers?: StaffMember[];
 }
@@ -90,7 +94,7 @@ const baseProps = (over: Overrides = {}) => ({
     canManageSystem: over.canManageSystem ?? false,
     canAssignRoles: over.canAssignRoles ?? over.canManageSystem ?? false,
     canOverrideAttendance: false,
-    canRegister: true,
+    canRegister: over.canRegister ?? true,
     canArchive: over.canArchive ?? true,
     canDelete: over.canDelete ?? true,
     canSetEmployment: false,
@@ -144,6 +148,7 @@ beforeEach(() => {
     });
     vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
     vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([]);
+    vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([]);
     vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
     vi.mocked(directorApi.getWorkerOutput).mockResolvedValue([]);
     vi.mocked(directorApi.getActionLogs).mockResolvedValue([]);
@@ -495,5 +500,135 @@ describe('how the office files a person, in «Люди»', () => {
 
         expect(screen.queryByLabelText('Оформлення')).not.toBeInTheDocument();
         expect(screen.getByLabelText('Посада')).toBeInTheDocument();
+    });
+});
+
+/**
+ * The three dates «Е6» put on the card: since when the office files somebody
+ * the way it does, and the trainee POST's own beginning and end.
+ *
+ * They ride on EXPORT_SALARY with «Оформлення», so the same half of the
+ * subject applies — a viewer the columns never reached is told nothing, and
+ * absence must never read as «не стажувався».
+ */
+describe('the internship dates on somebody’s card', () => {
+    const dated = (over: Partial<StaffMember>) =>
+        person({ id: 3, full_name: 'Петренко Петро', unique_code: '027', ...over });
+
+    const openCard = async () => {
+        const user = userEvent.setup();
+        await user.click(screen.getByRole('button', { name: /Петренко Петро/ }));
+        return screen.getByRole('heading', { name: 'Петренко Петро' }).closest('header')!;
+    };
+
+    it('says an internship is still running when nothing has ended it', async () => {
+        renderTab({
+            workers: [
+                dated({
+                    employment_kind: null,
+                    internship_started_on: '2026-08-12',
+                    internship_ended_on: null,
+                }),
+            ],
+        });
+
+        expect(await openCard()).toHaveTextContent('Стажування: з 12.08.2026, триває');
+    });
+
+    it('gives both ends once somebody has been taken off the trainee post', async () => {
+        renderTab({
+            workers: [
+                dated({
+                    employment_kind: null,
+                    internship_started_on: '2026-08-12',
+                    internship_ended_on: '2026-09-02',
+                }),
+            ],
+        });
+
+        expect(await openCard()).toHaveTextContent('Стажування: з 12.08.2026 по 02.09.2026');
+    });
+
+    it('says nothing at all about an internship nobody ever served', async () => {
+        // Almost everybody in the plant. A line reading «Стажування: —» on
+        // every packer would be a field inventing a subject.
+        renderTab({
+            workers: [
+                dated({
+                    employment_kind: 'official',
+                    internship_started_on: null,
+                    internship_ended_on: null,
+                }),
+            ],
+        });
+
+        expect(await openCard()).not.toHaveTextContent('Стажування');
+    });
+
+    it('dates the filing beside the word it dates', async () => {
+        renderTab({
+            workers: [dated({ employment_kind: 'official', employment_kind_since: '2026-07-01' })],
+        });
+
+        const header = await openCard();
+        expect(within(header).getByText('Офіційно')).toBeInTheDocument();
+        expect(header).toHaveTextContent('з 01.07.2026');
+    });
+
+    it('draws no dates for a viewer the office columns never reached', async () => {
+        // A foreman's copy of the roster has no such keys. `undefined` must
+        // not read as «не стажувався» — see `employmentKnown`.
+        renderTab();
+
+        expect(await openCard()).not.toHaveTextContent('Стажування');
+    });
+});
+
+/**
+ * «Стажування закінчилось» — the office door to the questions the foremen's
+ * tablets block on («Е6»). Above the section strip on purpose: burying it in one
+ * of three sections would hide it from whoever last left this panel on «Архів».
+ */
+describe('trial periods waiting for an answer, in «Люди»', () => {
+    const QUESTION = {
+        id: 7,
+        worker_id: 3,
+        worker_name: 'Петренко Петро',
+        spec_code: 'trial_solderer',
+        spec_label: 'Стажер паяльщик',
+        qualifying_days: 5,
+        ended_on: '2026-09-01',
+        choices: [{ code: 'solderer', label: 'Паяльщик' }],
+    };
+
+    it('shows nothing on a day when nobody finished a trial', async () => {
+        renderTab();
+
+        await waitFor(() => expect(staffApi.getTraineePromotions).toHaveBeenCalled());
+        expect(screen.queryByText('Стажування закінчилось')).not.toBeInTheDocument();
+    });
+
+    it('asks the question above the sections, and keeps asking it in «Архів»', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([QUESTION]);
+        renderTab();
+
+        expect(await screen.findByText('Стажування закінчилось')).toBeInTheDocument();
+
+        await user.click(within(sectionTabs()).getByRole('tab', { name: /Архів/ }));
+
+        expect(screen.getByText('Архів працівників')).toBeInTheDocument();
+        expect(screen.getByText('Стажування закінчилось')).toBeInTheDocument();
+    });
+
+    it('asks nobody who may not put a person on a post', async () => {
+        // The route is behind register_workers; drawing the question for a
+        // viewer without it would only tease a 403.
+        vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([QUESTION]);
+        renderTab({ canRegister: false });
+
+        await waitFor(() => expect(screen.getByText('Оберіть людину')).toBeInTheDocument());
+        expect(screen.queryByText('Стажування закінчилось')).not.toBeInTheDocument();
+        expect(staffApi.getTraineePromotions).not.toHaveBeenCalled();
     });
 });

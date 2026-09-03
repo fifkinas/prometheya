@@ -278,6 +278,24 @@ class Worker(Base):
     # has one date the office cares about and it is the first one.
     employed_since: Mapped[date | None] = mapped_column(Date, nullable=True)
 
+    # Since when the current `employment_kind` holds. Stamped beside every
+    # write of that column and cleared with it; NULL means the office never
+    # said. NOT backfilled by a6e3d9c2b571 — there was no evidence to read a
+    # date from, and a stamp invented by a migration would claim the whole
+    # roster changed its paperwork on deploy night.
+    employment_kind_since: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+    # The trial period, as two dates on the person rather than a question in
+    # `trainee_promotions`: when they were put onto the trainee post, and when
+    # they stopped wearing it — promoted from a tablet, moved from the dossier,
+    # or simply taken off it. `services/trainee_promotions.note_post_change`
+    # is the one writer of both going forward; a6e3d9c2b571 backfilled history
+    # from qualifying attendance days and resolved promotions, evidence only.
+    # An open internship is started IS NOT NULL AND ended IS NULL; the CHECK
+    # below keeps the pair from ever reading backwards.
+    internship_started_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    internship_ended_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+
     # «Этот номер 101 по-прежнему закрепляется за этим человеком» (owner,
     # 20.08.2026). NULL means the person works here; a timestamp means they do
     # not, and the row stays so `unique_code` stays theirs — the unique index
@@ -317,6 +335,16 @@ class Worker(Base):
         CheckConstraint(
             "employment_kind IS NULL OR employment_kind IN ('official', 'unofficial', 'trainee')",
             name="ck_workers_employment_kind",
+        ),
+        # An internship cannot end before it starts. In the schema (invariant
+        # 9) because two writers stamp the pair — the dossier save and the
+        # promotion resolve — and they must not be able to disagree into
+        # nonsense. Either half alone is fine: history often knows one date
+        # and not the other. Message in CONSTRAINT_MESSAGES.
+        CheckConstraint(
+            "internship_started_on IS NULL OR internship_ended_on IS NULL "
+            "OR internship_ended_on >= internship_started_on",
+            name="ck_workers_internship_dates",
         ),
         # A right cannot be granted and revoked at once — the pair would read
         # differently in permissions_for (revoked wins) and on the screen

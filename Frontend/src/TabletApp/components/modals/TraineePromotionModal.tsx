@@ -9,8 +9,11 @@ import { useResolveTraineePromotionMutation } from '@/features/foreman/api/forem
  * «Стажування закінчилось — ким тепер буде ця людина?»
  *
  * The nightly pass counts five days of at least an hour each and opens a row
- * per person whose trial is over. The ones with a single answer it applies by
- * itself; the rest arrive here, and this dialog is the only way they leave.
+ * per person whose trial is over. Every one of them arrives here, a trial with
+ * a single possible end included — the job used to apply those itself and the
+ * owner ended that on 03.09.2026 («день 6 всегда спрашивает»). A machine may
+ * notice that five days have passed; what somebody now IS belongs to whoever
+ * watched them work, and this dialog is the only way a question leaves.
  *
  * Blocking on purpose, and the only dialog in the product that is. Every other
  * modal interrupts something the person chose to start; this one interrupts

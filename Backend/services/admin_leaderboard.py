@@ -233,6 +233,17 @@ async def get_leaderboard_data(
                         "employed_since": (
                             w.employed_since.isoformat() if w.employed_since else None
                         ),
+                        # The internship dates ride the same office gate:
+                        # since when the paperwork holds, and the two ends.
+                        "employment_kind_since": (
+                            w.employment_kind_since.isoformat() if w.employment_kind_since else None
+                        ),
+                        "internship_started_on": (
+                            w.internship_started_on.isoformat() if w.internship_started_on else None
+                        ),
+                        "internship_ended_on": (
+                            w.internship_ended_on.isoformat() if w.internship_ended_on else None
+                        ),
                     }
                     if office
                     else {}

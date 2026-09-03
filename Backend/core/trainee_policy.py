@@ -17,15 +17,15 @@ Both halves matter and both were said out loud:
   filling in the times later.
 
 What the person becomes is `specializations.trainee_next_posts`, and the shape
-of that column is the whole of the choice logic:
+of that column narrows the offered list — it never answers by itself. Until
+03.09.2026 a single-entry array promoted the person automatically; the owner
+ended that («день 6 всегда спрашивает»), and since the trainee flavours merged
+into the one `trainee` post the column is normally NULL anyway:
 
-- **one post** — automatic. «Стажер зварник» graduates into `welder` and nobody
-  is asked, because there is nothing to ask.
-- **several** — the foreman picks between exactly those. «Стажер паяльщик»
-  becomes a solderer or a connector solderer, and only the person who watched
-  them for five days knows which.
-- **NULL or empty** — the foreman picks from every ordinary post. That is plain
-  `trainee`, which says what somebody is not rather than what they are learning.
+- **one post** — the foreman is asked, with exactly that one on offer.
+- **several** — the foreman picks between exactly those, and only the person
+  who watched the trainee for five days knows which.
+- **NULL or empty** — the foreman picks from every ordinary post.
 
 `assert_promotable` is the floor under all three. A trainee period may not end
 in a management post and may not end in another trainee post, whatever is in

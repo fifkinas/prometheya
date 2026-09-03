@@ -18,7 +18,7 @@ docs/language-policy.md).
 | Е3 | Archive: «Видалити назавжди» button behind `delete_workers` | on dev | 03.09.2026 |
 | Е4 | Defect reasons: hard delete behind `manage_system` with typed confirmation | on dev | 03.09.2026 |
 | Е5 | Migration A: English spec codes + single `trainee` post merge, `label_uk`, spec registry | on dev | 03.09.2026 |
-| Е6 | Migration B: internship/employment dates, always-ask promotions, force-complete hook | planned | |
+| Е6 | Migration B: internship/employment dates, always-ask promotions, force-complete hook | on dev | 03.09.2026 |
 | Е7 | Migration C: per-worker journal (2-month retention), 24 h attendance-history window | planned | |
 | Е8 | Migration D: worker cabinet tabs, «Оплата» tab, payout/raise/dispute requests | planned | |
 | Е9 | HR «Оплати» tab (renders existing PaymentsTab behind `export_salary`) | planned | |

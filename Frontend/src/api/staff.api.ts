@@ -218,6 +218,39 @@ const TraineeEmploymentResponseSchema = z.object({
     data: z.array(TraineeEmploymentSchema),
 });
 
+/**
+ * A trial period that has ended and is waiting for somebody to say what next.
+ *
+ * The third worklist, and the only one of the three that is answered here
+ * rather than by opening somebody's card: the trainee POSTS, as opposed to the
+ * paper «стажер» above. The nightly pass counts five qualifying days and opens
+ * a row per person; since 03.09.2026 it never answers any of them itself
+ * («день 6 всегда спрашивает», the owner), so every row is a question.
+ *
+ * `choices` is what the server is prepared to accept, recomputed against the
+ * live dictionary each time it is asked: a post since retired is not in it, and
+ * neither is one that hands out authority. The screen offers exactly this list
+ * and nothing it composes itself.
+ *
+ * The tablets read the identical payload through `foremanApi` — the two routes
+ * call one service, and `TestTheOfficeDoor` in the backend suite pins that the
+ * two answers are equal. Written out here rather than imported from
+ * `foreman.api.ts` so that mocking one door in a test cannot empty the other.
+ */
+export const TraineePromotionSchema = z.object({
+    id: z.number(),
+    // Null once the person's card has been deleted: the row survives as
+    // history with the name it was opened under.
+    worker_id: z.number().nullable(),
+    worker_name: z.string(),
+    spec_code: z.string(),
+    spec_label: z.string(),
+    qualifying_days: z.number(),
+    ended_on: z.string(),
+    choices: z.array(z.object({ code: z.string(), label: z.string() })),
+});
+export type TraineePromotion = z.infer<typeof TraineePromotionSchema>;
+
 export interface WorkerCreatePayload {
     full_name: string;
     /** Empty means «без посади» — a legal state, not a missing field. */
@@ -505,6 +538,31 @@ export const staffApi = {
         return validate(TraineeEmploymentResponseSchema, data, 'admin/workers/trainee-employment')
             .data;
     },
+
+    /** The office door to the questions the tablets are also being asked. */
+    getTraineePromotions: async (): Promise<TraineePromotion[]> => {
+        const data = await api.get<unknown>('/api/v1/admin/trainee-promotions');
+        return validateList(TraineePromotionSchema, data, 'admin/trainee-promotions');
+    },
+
+    /**
+     * «Тепер він зварник» — the post changes and the question closes for
+     * everybody, the tablets included.
+     *
+     * The same refusals apply here as on the shop floor, because it is the same
+     * answer to the same question: a post that hands out authority is refused
+     * at both doors. The dossier remains the way to put somebody on a post this
+     * list may not offer.
+     */
+    resolveTraineePromotion: (promotionId: number, chosenSpec: string) =>
+        api.post<{
+            status: string;
+            worker_name: string;
+            chosen_spec: string;
+            chosen_label: string;
+        }>(`/api/v1/admin/trainee-promotions/${promotionId}/resolve`, {
+            chosen_spec: chosenSpec,
+        }),
 
     createWorker: async (payload: WorkerCreatePayload): Promise<CreatedWorker> => {
         const data = await api.post<unknown>('/api/v1/admin/workers', {

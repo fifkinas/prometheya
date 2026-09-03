@@ -46,9 +46,11 @@ from services import (
     printer_admin_service,
     printer_service,
     role_service,
+    trainee_promotions,
 )
 from services.excel_service import create_excel_response, generate_shift_report_buffer
 from services.spec_order import spec_priority_map
+from services.ws_manager import manager
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -985,6 +987,50 @@ async def archived_worker_card(
     """
     data = await admin_service.archived_worker_card(db, worker_id, current_user)
     return {"status": "success", "data": data}
+
+
+class AdminResolvePromotion(BaseModel):
+    chosen_spec: str = Field(min_length=1)
+
+
+@router.get("/trainee-promotions")
+async def admin_trainee_promotions(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """The same open questions the tablets see, for the People tab.
+
+    Behind REGISTER_WORKERS rather than the tablets' SUBMIT_REPORTS: this is
+    the office door to the same list, and the office right that already covers
+    putting somebody onto a post is the right that covers finishing their
+    internship. The payload is shared with the foreman route on purpose —
+    one list, two doors, no way for them to disagree.
+    """
+    return await trainee_promotions.list_open_promotions(db)
+
+
+@router.post("/trainee-promotions/{promotion_id}/resolve")
+async def admin_resolve_trainee_promotion(
+    promotion_id: int,
+    data: AdminResolvePromotion,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """The office answers instead of a tablet — same rules, same journal line.
+
+    Deliberately the same service call as the foreman route, refusal rules
+    included: HR choosing from this list is answering the tablet's question,
+    not making a dossier post change, so a management post is refused here
+    exactly as it is on the shop floor. The dossier remains the door for
+    anything the list may not offer.
+    """
+    result = await trainee_promotions.resolve_promotion(
+        db, promotion_id, data.chosen_spec, current_user
+    )
+    # Same signal the foreman route sends: a post change moves the person in
+    # every roster ordered by «посада» (invariant 28).
+    await manager.notify_dashboard("worker_updated")
+    return result
 
 
 @router.get("/workers/incomplete")

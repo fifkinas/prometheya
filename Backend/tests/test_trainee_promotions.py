@@ -11,17 +11,20 @@ on the day and a packer of two years moved onto a trial post has not served a
 trial. And not «present», which is a box a foreman ticks before filling in the
 times: an hour, at least, or nobody watched anybody work.
 
-The other half is the question the tablet asks. «Стажер зварник» has one end
-and asks nothing; «Стажер паяльщик» has two; plain «Стажер» has the whole
-dictionary minus the posts that hand out authority. Whoever answers first
-answers for every brigade.
+The other half is the question the tablet asks, and since 03.09.2026 it is
+always asked — «день 6 всегда спрашивает», the owner. «Стажер зварник» has one
+end and is still offered as a question with one button; «Стажер паяльщик» has
+two; plain «Стажер» has the whole dictionary minus the posts that hand out
+authority. A machine may notice that five days have passed; only a person says
+what somebody now is, and whoever answers first answers for every brigade.
 """
 
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
+from core.errors import NotFoundError
 from core.timeutils import today_kyiv
 from core.trainee_policy import promotion_refusal
 from database.models import (
@@ -38,6 +41,8 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
 OPEN = "/api/v1/foreman/trainee-promotions"
 RESOLVE = "/api/v1/foreman/trainee-promotions/{id}/resolve"
+OFFICE_OPEN = "/api/v1/admin/trainee-promotions"
+OFFICE_RESOLVE = "/api/v1/admin/trainee-promotions/{id}/resolve"
 
 
 class _Handle:
@@ -300,9 +305,16 @@ class TestCountingTheDays:
 
 
 class TestTheNightlyPass:
-    async def test_a_welder_is_promoted_without_asking_anybody(
+    async def test_a_single_ended_trial_is_still_only_asked_about(
         self, db, make_worker, make_post, worked, job_session, quiet_telegram
     ):
+        """The owner's decision of 03.09.2026, «день 6 всегда спрашивает».
+
+        Until that day a trial with one possible end was applied by the job
+        itself, and the person was a welder by morning without anybody saying
+        so. A machine may notice that five days have passed; what somebody now
+        IS belongs to whoever watched them work.
+        """
         await make_post("welder_end")
         await make_post("trial_welder", is_trainee=True, trainee_next_posts=["welder_end"])
         foreman = await make_worker(role="sub_admin")
@@ -312,12 +324,21 @@ class TestTheNightlyPass:
         assert await trainee_promotions.open_promotions() == 1
 
         await db.refresh(trainee)
-        assert trainee.specialization == "welder_end"
-        assert await open_rows(db) == []
+        assert trainee.specialization == "trial_welder"
+        [row] = await open_rows(db)
+        assert row.resolved_at is None
+        # One button, and it is still a button somebody has to press.
+        [question] = await trainee_promotions.list_open_promotions(db)
+        assert [c["code"] for c in question["choices"]] == ["welder_end"]
 
-    async def test_and_the_journal_says_who_did_it_and_out_of_what(
+    async def test_the_night_writes_no_journal_line_of_its_own(
         self, db, make_worker, make_post, worked, job_session, quiet_telegram
     ):
+        """Nothing happened to anybody, so «Система» has nothing to record.
+
+        The «Посади» line is written when the question is ANSWERED — by the
+        name of the person who answered it. See TestAnsweringIt below.
+        """
         await make_post("welder_end")
         await make_post("trial_welder", is_trainee=True, trainee_next_posts=["welder_end"])
         foreman = await make_worker(role="sub_admin")
@@ -326,21 +347,12 @@ class TestTheNightlyPass:
 
         await trainee_promotions.open_promotions()
 
-        line = (
-            (
-                await db.execute(
-                    select(AdminActionLog)
-                    .where(AdminActionLog.action_type == "Посади")
-                    .order_by(AdminActionLog.id.desc())
-                )
-            )
+        lines = (
+            (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Посади")))
             .scalars()
-            .first()
+            .all()
         )
-        assert line is not None
-        assert line.admin_name == "Система"
-        assert "Коваль Петро" in line.description
-        assert "welder_end" in line.description
+        assert [line for line in lines if line.admin_name == "Система"] == []
 
     async def test_a_solderer_is_asked_about_and_not_moved(
         self, db, make_worker, make_post, worked, job_session, quiet_telegram
@@ -395,9 +407,12 @@ class TestTheNightlyPass:
         assert await trainee_promotions.open_promotions() == 0
         assert quiet_telegram == []
 
-    async def test_the_foremen_are_told_what_moved_and_what_is_waiting(
+    async def test_the_foremen_are_told_everyone_who_is_waiting(
         self, db, make_worker, make_post, worked, job_session, quiet_telegram
     ):
+        # One message a night, naming everybody — the one-ended trial and the
+        # two-ended one are the same kind of question now, and the message no
+        # longer has a «посаду змінено автоматично» half to put anybody in.
         await make_post("welder_end")
         await make_post("solder_end")
         await make_post("connector_end")
@@ -408,10 +423,10 @@ class TestTheNightlyPass:
             trainee_next_posts=["solder_end", "connector_end"],
         )
         foreman = await make_worker(role="sub_admin", tg_chat_id="777001")
-        automatic = await make_worker(specialization="trial_welder", full_name="Зварник Один")
-        asked = await make_worker(specialization="trial_solderer", full_name="Паяльник Два")
-        await worked(foreman, automatic, 5)
-        await worked(foreman, asked, 5)
+        one_ended = await make_worker(specialization="trial_welder", full_name="Зварник Один")
+        two_ended = await make_worker(specialization="trial_solderer", full_name="Паяльник Два")
+        await worked(foreman, one_ended, 5)
+        await worked(foreman, two_ended, 5)
 
         await trainee_promotions.open_promotions()
 
@@ -421,10 +436,11 @@ class TestTheNightlyPass:
         assert "Зварник Один" in text
         assert "Паяльник Два" in text
         assert "планшеті" in text
+        assert "автоматично" not in text
 
 
 class TestWhatTheTabletIsOffered:
-    async def test_one_named_end_means_no_question_reaches_a_screen(
+    async def test_one_named_end_reaches_the_screen_as_one_button(
         self, db, make_worker, make_post, worked, job_session, quiet_telegram
     ):
         await make_post("welder_end")
@@ -434,7 +450,11 @@ class TestWhatTheTabletIsOffered:
         await worked(foreman, trainee, 5)
         await trainee_promotions.open_promotions()
 
-        assert await trainee_promotions.list_open_promotions(db) == []
+        [question] = await trainee_promotions.list_open_promotions(db)
+
+        assert [c["code"] for c in question["choices"]] == ["welder_end"]
+        assert question["worker_id"] == trainee.id
+        assert question["spec_code"] == "trial_welder"
 
     async def test_two_named_ends_are_offered_and_nothing_else(
         self, db, make_worker, make_post, worked, job_session, quiet_telegram
@@ -475,10 +495,13 @@ class TestWhatTheTabletIsOffered:
         await worked(foreman, trainee, 5)
         await trainee_promotions.open_promotions()
 
-        # One survivor means one answer, so the night resolves it rather than
-        # putting a question with a single button on a tablet.
+        [question] = await trainee_promotions.list_open_promotions(db)
+
+        # The retired post is gone from the offer; the survivor is offered
+        # alone, and is still offered rather than applied.
+        assert [c["code"] for c in question["choices"]] == ["solder_end"]
         await db.refresh(trainee)
-        assert trainee.specialization == "solder_end"
+        assert trainee.specialization == "trial_solderer"
 
     async def test_a_plain_trainee_may_become_any_ordinary_post(
         self, db, make_worker, make_post, worked, job_session, quiet_telegram
@@ -557,6 +580,106 @@ class TestAnsweringIt:
         assert refreshed.resolved_at is not None
         assert refreshed.chosen_spec == "connector_end"
         assert refreshed.resolved_by_name == foreman.full_name
+
+    async def test_the_journal_says_who_did_it_and_out_of_what(
+        self,
+        client,
+        db,
+        make_worker,
+        make_post,
+        worked,
+        auth_cookie,
+        job_session,
+        quiet_telegram,
+    ):
+        """The «Посади» line carries the answerer's name, never «Система».
+
+        The nightly pass writes nothing (it decides nothing); the line belongs
+        to whoever pressed the button, and it names the post the person came
+        out of — the trial is what the plant was paying for.
+        """
+        await make_post("solder_end")
+        await make_post("connector_end")
+        await make_post(
+            "trial_solderer",
+            is_trainee=True,
+            trainee_next_posts=["solder_end", "connector_end"],
+        )
+        foreman = await make_worker(role="sub_admin", full_name="Бригадир Перший")
+        trainee = await make_worker(specialization="trial_solderer", full_name="Коваль Петро")
+        await worked(foreman, trainee, 5)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        await db.commit()
+
+        res = await client.post(
+            RESOLVE.format(id=row.id),
+            json={"chosen_spec": "solder_end"},
+            headers=auth_cookie(foreman),
+        )
+        assert res.status_code == 200, res.text
+
+        db.expunge_all()
+        line = (
+            (
+                await db.execute(
+                    select(AdminActionLog)
+                    .where(AdminActionLog.action_type == "Посади")
+                    .order_by(AdminActionLog.id.desc())
+                )
+            )
+            .scalars()
+            .first()
+        )
+        assert line is not None
+        assert line.admin_name == "Бригадир Перший"
+        assert "Коваль Петро" in line.description
+        assert "trial_solderer" in line.description
+        assert "solder_end" in line.description
+
+    async def test_the_answer_stamps_the_internship_closed(
+        self,
+        client,
+        db,
+        make_worker,
+        make_post,
+        worked,
+        auth_cookie,
+        job_session,
+        quiet_telegram,
+    ):
+        """The internship ends the day somebody said so, not the fifth shift.
+
+        The gap between the two is real time the card should not erase, and
+        the start is left exactly as evidence stamped it — a resolution is not
+        evidence about beginnings.
+        """
+        await make_post("solder_end")
+        await make_post("connector_end")
+        await make_post(
+            "trial_solderer",
+            is_trainee=True,
+            trainee_next_posts=["solder_end", "connector_end"],
+        )
+        foreman = await make_worker(role="sub_admin")
+        started = today_kyiv() - timedelta(days=20)
+        trainee = await make_worker(specialization="trial_solderer", internship_started_on=started)
+        await worked(foreman, trainee, 5)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        await db.commit()
+
+        res = await client.post(
+            RESOLVE.format(id=row.id),
+            json={"chosen_spec": "solder_end"},
+            headers=auth_cookie(foreman),
+        )
+        assert res.status_code == 200, res.text
+
+        db.expunge_all()
+        fresh = (await db.execute(select(Worker).where(Worker.id == trainee.id))).scalar_one()
+        assert fresh.internship_started_on == started
+        assert fresh.internship_ended_on == today_kyiv()
 
     async def test_the_move_resets_hand_written_rights(
         self,
@@ -792,6 +915,288 @@ class TestAnsweringIt:
             headers=auth_cookie(outsider),
         )
         assert refused.status_code == 403
+
+
+class TestTheOfficeDoor:
+    """The same list, opened from «Штат» instead of a tablet («Е6»).
+
+    HR sits in the panel all day and the foremen are on the floor; a question
+    that only a tablet could answer would wait for somebody to walk to one.
+    The office door is REGISTER_WORKERS — the right that already covers putting
+    somebody onto a post — and it calls the very same service, so the two
+    doors cannot drift into disagreeing about what may be chosen.
+    """
+
+    async def test_hr_sees_the_same_questions_the_tablets_do(
+        self,
+        client,
+        db,
+        make_worker,
+        make_post,
+        worked,
+        auth_cookie,
+        job_session,
+        quiet_telegram,
+    ):
+        await make_post("solder_end")
+        await make_post("connector_end")
+        await make_post(
+            "trial_solderer",
+            is_trainee=True,
+            trainee_next_posts=["solder_end", "connector_end"],
+        )
+        foreman = await make_worker(role="sub_admin")
+        hr = await make_worker(role="hr")
+        trainee = await make_worker(specialization="trial_solderer", full_name="Коваль Петро")
+        await worked(foreman, trainee, 5)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        await db.commit()
+
+        office = await client.get(OFFICE_OPEN, headers=auth_cookie(hr))
+        tablet = await client.get(OPEN, headers=auth_cookie(foreman))
+
+        assert office.status_code == 200, office.text
+        assert office.json() == tablet.json()
+        [question] = office.json()
+        assert question["id"] == row.id
+        assert question["worker_name"] == "Коваль Петро"
+        assert [c["code"] for c in question["choices"]] == ["solder_end", "connector_end"]
+
+    async def test_hr_may_answer_and_the_tablets_stop_asking(
+        self,
+        client,
+        db,
+        make_worker,
+        make_post,
+        worked,
+        auth_cookie,
+        job_session,
+        quiet_telegram,
+    ):
+        await make_post("solder_end")
+        await make_post("connector_end")
+        await make_post(
+            "trial_solderer",
+            is_trainee=True,
+            trainee_next_posts=["solder_end", "connector_end"],
+        )
+        foreman = await make_worker(role="sub_admin")
+        hr = await make_worker(role="hr", full_name="Кадровик Ольга")
+        trainee = await make_worker(specialization="trial_solderer")
+        await worked(foreman, trainee, 5)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        await db.commit()
+
+        res = await client.post(
+            OFFICE_RESOLVE.format(id=row.id),
+            json={"chosen_spec": "connector_end"},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 200, res.text
+        assert res.json()["chosen_spec"] == "connector_end"
+        db.expunge_all()
+        fresh = (await db.execute(select(Worker).where(Worker.id == trainee.id))).scalar_one()
+        assert fresh.specialization == "connector_end"
+        assert fresh.internship_ended_on == today_kyiv()
+        assert (await client.get(OPEN, headers=auth_cookie(foreman))).json() == []
+
+    async def test_a_management_post_is_refused_at_this_door_too(
+        self,
+        client,
+        db,
+        make_worker,
+        make_post,
+        worked,
+        auth_cookie,
+        job_session,
+        quiet_telegram,
+    ):
+        # Answering the tablet's question is answering the tablet's question,
+        # whoever presses it. The dossier stays the door for anything the list
+        # may not offer.
+        await make_post("plain_packer")
+        await make_post("floor_lead", default_role_code="sub_admin")
+        await make_post("trial_generic", is_trainee=True)
+        foreman = await make_worker(role="sub_admin")
+        hr = await make_worker(role="hr")
+        trainee = await make_worker(specialization="trial_generic")
+        await worked(foreman, trainee, 5)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        await db.commit()
+
+        res = await client.post(
+            OFFICE_RESOLVE.format(id=row.id),
+            json={"chosen_spec": "floor_lead"},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 422
+        assert "керівник" in res.json()["detail"].lower()
+
+    async def test_a_plain_worker_gets_neither_half(
+        self,
+        client,
+        db,
+        make_worker,
+        make_post,
+        worked,
+        auth_cookie,
+        job_session,
+        quiet_telegram,
+    ):
+        await make_post("solder_end")
+        await make_post("connector_end")
+        await make_post(
+            "trial_solderer",
+            is_trainee=True,
+            trainee_next_posts=["solder_end", "connector_end"],
+        )
+        foreman = await make_worker(role="sub_admin")
+        outsider = await make_worker()
+        trainee = await make_worker(specialization="trial_solderer")
+        await worked(foreman, trainee, 5)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        await db.commit()
+
+        assert (await client.get(OFFICE_OPEN, headers=auth_cookie(outsider))).status_code == 403
+        refused = await client.post(
+            OFFICE_RESOLVE.format(id=row.id),
+            json={"chosen_spec": "solder_end"},
+            headers=auth_cookie(outsider),
+        )
+        assert refused.status_code == 403
+
+
+class TestAQuestionAboutSomebodyWhoIsGone:
+    """A card deleted under an open question. The question has to go too."""
+
+    async def test_deleting_the_card_takes_the_open_question_with_it(
+        self,
+        client,
+        db,
+        make_worker,
+        make_post,
+        worked,
+        auth_cookie,
+        job_session,
+        quiet_telegram,
+    ):
+        await make_post("solder_end")
+        await make_post("connector_end")
+        await make_post(
+            "trial_solderer",
+            is_trainee=True,
+            trainee_next_posts=["solder_end", "connector_end"],
+        )
+        boss = await make_worker(role="super_admin")
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(specialization="trial_solderer")
+        await worked(foreman, trainee, 5)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        await db.commit()
+
+        res = await client.delete(
+            f"/api/v1/admin/worker/{trainee.id}?mode=delete",
+            headers=auth_cookie(boss),
+        )
+
+        assert res.status_code == 200, res.text
+        db.expunge_all()
+        assert await open_rows(db) == []
+        assert (
+            await db.execute(select(TraineePromotion).where(TraineePromotion.id == row.id))
+        ).scalar_one_or_none() is None
+
+    async def test_a_resolved_row_survives_the_delete_as_history(
+        self,
+        client,
+        db,
+        make_worker,
+        make_post,
+        worked,
+        auth_cookie,
+        job_session,
+        quiet_telegram,
+    ):
+        # SET NULL on the foreign key, on purpose: what the plant decided about
+        # somebody is not undone by their card being removed a year later. Only
+        # the OPEN row is deleted, because an open row is a live question.
+        await make_post("solder_end")
+        await make_post("connector_end")
+        await make_post(
+            "trial_solderer",
+            is_trainee=True,
+            trainee_next_posts=["solder_end", "connector_end"],
+        )
+        boss = await make_worker(role="super_admin")
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(specialization="trial_solderer", full_name="Коваль Петро")
+        await worked(foreman, trainee, 5)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        await db.commit()
+        await client.post(
+            RESOLVE.format(id=row.id),
+            json={"chosen_spec": "solder_end"},
+            headers=auth_cookie(foreman),
+        )
+
+        res = await client.delete(
+            f"/api/v1/admin/worker/{trainee.id}?mode=delete",
+            headers=auth_cookie(boss),
+        )
+        assert res.status_code == 200, res.text
+
+        db.expunge_all()
+        kept = (
+            await db.execute(select(TraineePromotion).where(TraineePromotion.id == row.id))
+        ).scalar_one()
+        assert kept.worker_id is None
+        assert kept.worker_name == "Коваль Петро"
+        assert kept.chosen_spec == "solder_end"
+
+    async def test_an_orphaned_question_is_withdrawn_rather_than_answered(
+        self, db, make_worker, make_post, worked, job_session, quiet_telegram
+    ):
+        """Rows orphaned before the delete path learned to clear them.
+
+        There is nobody to promote, and a question about nobody would sit on
+        every tablet forever. The refusal names what happened and the row goes
+        with it — that is the repair, and it needs no second press.
+        """
+        await make_post("solder_end")
+        await make_post("connector_end")
+        await make_post(
+            "trial_solderer",
+            is_trainee=True,
+            trainee_next_posts=["solder_end", "connector_end"],
+        )
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(specialization="trial_solderer")
+        await worked(foreman, trainee, 5)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        question_id = row.id
+        # Straight out of the table, so the FK's SET NULL fires and the row is
+        # left exactly as the old delete path used to leave it.
+        await db.execute(delete(Attendance).where(Attendance.worker_id == trainee.id))
+        await db.delete(trainee)
+        await db.commit()
+
+        with pytest.raises(NotFoundError) as raised:
+            await trainee_promotions.resolve_promotion(db, question_id, "solder_end", foreman)
+
+        assert "питання знято" in str(raised.value)
+        db.expunge_all()
+        assert (
+            await db.execute(select(TraineePromotion).where(TraineePromotion.id == question_id))
+        ).scalar_one_or_none() is None
 
 
 class TestTheRuleOnItsOwn:

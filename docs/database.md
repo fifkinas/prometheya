@@ -304,13 +304,16 @@ the period is over.
   that is the only evidence the database holds today — but it runs once, and
   after it the answer is a column somebody can correct. «Студент» is
   deliberately not caught: a student goes back to school in September.
-- **`trainee_next_posts` is an array, and its shape is the choice logic.** One
-  element means automatic («Стажер зварник» → `welder`, nobody is asked),
-  several mean the foreman picks between exactly those, NULL means the foreman
-  picks from every ordinary post. The plan for this batch called the column
-  `trainee_result` and gave it a single code; it is plural because «Стажер
-  паяльщик» has two ends, and a singular column would have needed a second
-  column beside it to say so.
+- **`trainee_next_posts` is an array, and its shape narrows the offer.** One
+  element means the foreman is asked with exactly that one on offer, several
+  mean he picks between exactly those, NULL means he picks from every ordinary
+  post. Until 03.09.2026 a single element was applied automatically; the owner
+  ended that («день 6 всегда спрашивает» — a machine notices the five days,
+  a person says what somebody now is), and since the trainee merge
+  (`f3b8d2c6a917`) left one `trainee` post the column is normally NULL anyway.
+  The plan for this batch called the column `trainee_result` and gave it a
+  single code; it is plural because «Стажер паяльщик» had two ends, and a
+  singular column would have needed a second column beside it to say so.
 - **No foreign key on the array's elements** — PostgreSQL has none for array
   members. The consequence is handled where it lands: `services/trainee_promotions.py`
   filters the offered posts against the live dictionary at the moment of asking,
@@ -327,13 +330,31 @@ the period is over.
   NOTHING` (invariant 8) rather than select-then-insert, which would open a
   second row for the same person the night a run overlapped.
 - **`ck_trainee_promotions_resolved` is all-three-or-none.** Two different
-  writers close these rows — the nightly job for the automatic ones, a foreman
-  for the rest — and a half-closed row is a person who is neither promoted nor
-  on anybody's list. In the schema (invariant 9) for exactly that reason.
+  writers close these rows — a person answering on a tablet or in the panel
+  (`resolve_promotion`), and a dossier post change that makes the question moot
+  (`note_post_change`, the force-complete) — and a half-closed row is a person
+  who is neither promoted nor on anybody's list. In the schema (invariant 9)
+  for exactly that reason. A deleted card takes its OPEN row with it (the one
+  manual child delete in `remove_worker`, because SET NULL must keep the
+  resolved rows and one FK cannot carry two ondeletes); resolved rows survive
+  with `worker_id = NULL`.
 - **The counting query lives in `_finished_trials_query()`** and reads
   `attendances.spec_code`, not `workers.specialization`: five days IN the trial
   post, so a packer of two years moved onto one does not finish it the same
-  night on the strength of days worked as a packer.
+  night on the strength of days worked as a packer. The count is
+  attendance-derived and nothing else — editing somebody's post back and forth
+  cannot reset it, because no counter is stored anywhere to reset (owner rule
+  B2: the five days belong to the person).
+- **The internship dates live on the person** (`a6e3d9c2b571`):
+  `workers.internship_started_on` / `internship_ended_on`, plus
+  `employment_kind_since` for the paperwork. All three nullable — NULL is
+  «невідомо», and the backfill read evidence only (first qualifying day,
+  last resolved promotion) rather than inventing history. One writer going
+  forward: `services/trainee_promotions.note_post_change`, called from the
+  dossier save; `resolve_promotion` stamps the end too. The CHECK
+  `ck_workers_internship_dates` keeps the pair from reading backwards,
+  because two writers that can never disagree in the schema can always
+  disagree in the code.
 
 ## What has already been paid for (`payouts`, `paid_days`, `e5a3c92d17b8`)
 

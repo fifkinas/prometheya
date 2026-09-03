@@ -109,6 +109,19 @@ export const staffKeys = {
      */
     finishedTrainees: () => ['staff', 'finished-trainees'] as const,
     /**
+     * Trial periods that have ended and nobody has answered for yet, as the
+     * office reads them (GET /admin/trainee-promotions).
+     *
+     * The tablets read the same rows under `foremanKeys.traineePromotions()`,
+     * and the two keys are deliberately separate: the doors sit behind
+     * different rights, so one cache must not serve the other — a foreman's
+     * cached list arriving on an HR screen (or the reverse) would be a list
+     * fetched under an authority its reader does not hold. What keeps the two
+     * showing the same thing is the server, which answers both from one
+     * service.
+     */
+    traineePromotions: () => ['staff', 'trainee-promotions'] as const,
+    /**
      * One person's phone and mail (GET /admin/worker/:id/contacts).
      *
      * Per worker, because that is how the server hands them out: the roster is

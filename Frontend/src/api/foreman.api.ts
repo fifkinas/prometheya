@@ -65,10 +65,11 @@ export const BatteryOptionSchema = z.object({
  * A trial period that has ended and is waiting for somebody to say what next.
  *
  * `choices` is what the server is prepared to accept, computed against the
- * live dictionary — one entry means the night already applied it and this row
- * never reaches a tablet, several mean the foreman picks. The screen offers
- * exactly this list and nothing it composes itself: a post that has since been
- * retired is not in it, and neither is one that hands out authority.
+ * live dictionary. One entry is still a question — the night stopped applying
+ * single-ended trials on 03.09.2026 («день 6 всегда спрашивает», the owner) —
+ * so the foreman picks either way. The screen offers exactly this list and
+ * nothing it composes itself: a post that has since been retired is not in it,
+ * and neither is one that hands out authority.
  */
 export const TraineePromotionSchema = z.object({
     id: z.number(),

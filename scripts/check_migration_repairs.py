@@ -19,6 +19,7 @@ dropped at the end whether or not the check passes.
 
 from __future__ import annotations
 
+import datetime as dt
 import os
 import subprocess
 import sys
@@ -97,6 +98,12 @@ BEFORE_OPTIONAL_STEALTH = "d2f9a4c1e7b6"
 # Cyrillic codes, and the only place a trainee's 5-day history can be written
 # ACROSS two trial flavours before the merge collapses them into one.
 BEFORE_ENGLISH_CODES = "e1a9d7c3b204"
+
+# f3b8d2c6a917 is Migration A itself: the trainee merge is done and every code
+# is a slug, which is exactly the world a6e3d9c2b571 (the internship dates)
+# wakes up in. The trainee-history block is applied here so its backfill has
+# history to read.
+BEFORE_INTERNSHIP_DATES = "f3b8d2c6a917"
 
 failures: list[str] = []
 
@@ -773,6 +780,69 @@ PRICING_BEFORE: tuple[int, int, int] | None = None
 
 
 # --------------------------------------------------------------------------
+# Applied at BEFORE_INTERNSHIP_DATES — after the merge, before a6e3d9c2b571
+# adds the internship dates. Three lives for the backfill to read:
+#
+# - 9014 already exists from the block above and is the OPEN case: she wears
+#   `trainee` tonight with an unanswered promotion, so her start must be her
+#   first qualifying day and her end must stay NULL — the open question is
+#   part of the CURRENT internship and must not push the start past itself.
+# - 9520 is the CLOSED case, twice over: two finished internships, and only
+#   the second one may end up on the card. Her start must be the first
+#   qualifying day AFTER the first trial's end — the same boundary the
+#   nightly counter draws — and her end the Kyiv day the last answer landed.
+# - 9521 is the case the plant mostly is: no trainee history at all, and a
+#   backfill honest about evidence leaves every one of her dates NULL.
+#
+# The ten attendance stamps here are counted by INTERNSHIP_STAMPED_ROWS: they
+# enter AFTER the pricing census was taken and cross only Migration B, so the
+# census check at head adds exactly that many to «stamped» and nothing else.
+# --------------------------------------------------------------------------
+INTERNSHIP_HISTORY = """
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, specialization) VALUES
+    (9520, 'Випускниця Історична', 'D520', 'worker', false, 'solderer'),
+    (9521, 'Ветеранка Безстажу',   'D521', 'worker', false, 'motalnyk');
+
+-- Foreman 9013, not 9001: uq_shifts_foreman_date is one shift per foreman per
+-- date, and 9001 already runs shifts on some of these dates in earlier blocks.
+INSERT INTO shifts (id, date, foreman_id, status, submitted_at) VALUES
+    (9131, DATE '2026-02-01', 9013, 'closed', TIMESTAMPTZ '2026-02-01 17:05+02'),
+    (9132, DATE '2026-02-02', 9013, 'closed', TIMESTAMPTZ '2026-02-02 17:05+02'),
+    (9133, DATE '2026-02-03', 9013, 'closed', TIMESTAMPTZ '2026-02-03 17:05+02'),
+    (9134, DATE '2026-02-04', 9013, 'closed', TIMESTAMPTZ '2026-02-04 17:05+02'),
+    (9135, DATE '2026-02-05', 9013, 'closed', TIMESTAMPTZ '2026-02-05 17:05+02'),
+    (9136, DATE '2026-03-05', 9013, 'closed', TIMESTAMPTZ '2026-03-05 17:05+02'),
+    (9137, DATE '2026-03-06', 9013, 'closed', TIMESTAMPTZ '2026-03-06 17:05+02'),
+    (9138, DATE '2026-03-08', 9013, 'closed', TIMESTAMPTZ '2026-03-08 17:05+02'),
+    (9139, DATE '2026-03-09', 9013, 'closed', TIMESTAMPTZ '2026-03-09 17:05+02'),
+    (9140, DATE '2026-03-10', 9013, 'closed', TIMESTAMPTZ '2026-03-10 17:05+02');
+
+INSERT INTO attendances (id, shift_id, worker_id, is_present, hours, minutes, spec_code, marked_at) VALUES
+    (9231, 9131, 9520, true, 8, 0, 'trainee', TIMESTAMPTZ '2026-02-01 09:10+02'),
+    (9232, 9132, 9520, true, 8, 0, 'trainee', TIMESTAMPTZ '2026-02-02 09:10+02'),
+    (9233, 9133, 9520, true, 8, 0, 'trainee', TIMESTAMPTZ '2026-02-03 09:10+02'),
+    (9234, 9134, 9520, true, 8, 0, 'trainee', TIMESTAMPTZ '2026-02-04 09:10+02'),
+    (9235, 9135, 9520, true, 8, 0, 'trainee', TIMESTAMPTZ '2026-02-05 09:10+02'),
+    (9236, 9136, 9520, true, 8, 0, 'trainee', TIMESTAMPTZ '2026-03-05 09:10+02'),
+    (9237, 9137, 9520, true, 8, 0, 'trainee', TIMESTAMPTZ '2026-03-06 09:10+02'),
+    (9238, 9138, 9520, true, 8, 0, 'trainee', TIMESTAMPTZ '2026-03-08 09:10+02'),
+    (9239, 9139, 9520, true, 8, 0, 'trainee', TIMESTAMPTZ '2026-03-09 09:10+02'),
+    (9240, 9140, 9520, true, 8, 0, 'trainee', TIMESTAMPTZ '2026-03-10 09:10+02');
+
+INSERT INTO trainee_promotions
+    (worker_id, worker_name, spec_code, qualifying_days, ended_on,
+     resolved_at, resolved_by_name, chosen_spec) VALUES
+    (9520, 'Випускниця Історична', 'trainee', 5, DATE '2026-02-05',
+     TIMESTAMPTZ '2026-02-06 10:00+02', 'Бригадир Зразковий', 'welder'),
+    (9520, 'Випускниця Історична', 'trainee', 5, DATE '2026-03-10',
+     TIMESTAMPTZ '2026-03-12 09:00+02', 'Бригадир Зразковий', 'solderer');
+"""
+
+# How many stamped attendance rows INTERNSHIP_HISTORY adds after the census.
+INTERNSHIP_STAMPED_ROWS = 10
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -800,7 +870,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/14] schema at {BEFORE}")
+        print(f"[1/15] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -809,11 +879,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/14] seeding a thoroughly broken database")
+        print("[2/15] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/14] alembic upgrade {MIDPOINT}")
+        print(f"[3/15] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -822,12 +892,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/14] drifting the schema the way production has drifted before")
+        print("[4/15] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/14] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/15] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -845,7 +915,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/14] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/15] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -864,7 +934,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/14] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/15] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -878,7 +948,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/14] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/15] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -892,7 +962,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/14] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/15] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -906,7 +976,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/14] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/15] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -921,7 +991,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/14] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/15] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -936,7 +1006,21 @@ def main() -> int:
             conn.execute(TRAINEE_ACROSS_FLAVOURS)
             PRICING_BEFORE = pricing_census(conn)
 
-        print("[12/14] alembic upgrade head")
+        print(
+            f"[12/15] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            "for the internship-date backfill to read"
+        )
+        subprocess.run(
+            ["alembic", "upgrade", BEFORE_INTERNSHIP_DATES],
+            cwd=backend,
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(INTERNSHIP_HISTORY)
+
+        print("[13/15] alembic upgrade head")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -951,12 +1035,12 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[13/14] checking what it did")
+        print("[14/15] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
         print(
-            f"[14/14] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
+            f"[15/15] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
@@ -1008,6 +1092,17 @@ def verify_downgrade(conn: psycopg.Connection) -> None:
         one("SELECT stealth_reason FROM workers WHERE id = 9009")
         == "Причину не вказано (до впровадження журналу стелсу)",
         "and carries the same placeholder c4e8b7d3f2a6 used, not a second wording",
+    )
+    # a6e3d9c2b571's downgrade is the columns and nothing else — the stamps
+    # die with them, and a re-upgrade re-derives every backfilled one.
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_name = 'workers' AND column_name IN "
+            "('internship_started_on', 'internship_ended_on', 'employment_kind_since')"
+        )
+        == 0,
+        "the internship-date columns are gone below a6e3d9c2b571",
     )
     # The way down passed through f3b8d2c6a917 too, whose honest downgrade is
     # schema-only: the label column goes, the one-way merge and the slugs stay.
@@ -2287,10 +2382,21 @@ def verify(conn: psycopg.Connection) -> None:
     print("\n english codes, and the days they must not reprice")
     check(PRICING_BEFORE is not None, "the census at e1a9d7c3b204 was actually taken")
     after = pricing_census(conn)
+    # INTERNSHIP_HISTORY lands between the census and head, and its ten
+    # stamped low-rate rows cross only Migration B — so «identical» here means
+    # exactly those ten more stamps, zero more HIGH ones, and not a qualifying
+    # day moved.
+    assert PRICING_BEFORE is not None
+    expected = (
+        PRICING_BEFORE[0],
+        PRICING_BEFORE[1] + INTERNSHIP_STAMPED_ROWS,
+        PRICING_BEFORE[2],
+    )
     check(
-        after == PRICING_BEFORE,
+        after == expected,
         f"payroll classification is identical: {PRICING_BEFORE} before, {after} after "
-        "(high-priced stamps, stamped rows, the trainee's qualifying days)",
+        "(high-priced stamps, stamped rows + the seeded internship history, the "
+        "trainee's qualifying days)",
     )
     check(
         after[2] == 5,
@@ -2415,6 +2521,52 @@ def verify(conn: psycopg.Connection) -> None:
         "in together or not at all",
     )
     conn.execute("DELETE FROM trainee_promotions WHERE worker_id = 9005")
+
+    print("\n internship dates, read from evidence and from nothing else")
+    check(
+        one("SELECT internship_started_on FROM workers WHERE id = 9014")
+        == dt.date(2026, 4, 1),
+        "the open case starts on her first qualifying day — the open question is "
+        "part of the current internship and must not push the start past itself",
+    )
+    check(
+        one("SELECT internship_ended_on FROM workers WHERE id = 9014") is None,
+        "and does not end: she is still a trainee tonight",
+    )
+    check(
+        one("SELECT internship_started_on FROM workers WHERE id = 9520")
+        == dt.date(2026, 3, 5),
+        "the twice-promoted case starts with her SECOND trial's first qualifying day "
+        "— the first internship belongs to the first promotion, not to the card",
+    )
+    check(
+        one("SELECT internship_ended_on FROM workers WHERE id = 9520")
+        == dt.date(2026, 3, 12),
+        "and ends on the Kyiv day the last answer landed, not the fifth shift — the "
+        "gap between the rule and the person is real time",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM workers WHERE id = 9521 AND "
+            "internship_started_on IS NULL AND internship_ended_on IS NULL"
+        )
+        == 1,
+        "no trainee history backfills to NULL, not to an invented date",
+    )
+    check(
+        one("SELECT count(*) FROM workers WHERE employment_kind_since IS NOT NULL") == 0,
+        "«оформлення з» is backfilled from nothing: there was no evidence, so there "
+        "is no date",
+    )
+    check(
+        refused(
+            conn,
+            "UPDATE workers SET internship_started_on = DATE '2026-05-01', "
+            "internship_ended_on = DATE '2026-04-01' WHERE id = 9521",
+        ),
+        "and the pair cannot read backwards: an internship that ends before it "
+        "starts is refused by the schema, whichever writer tries",
+    )
 
     print("\n a day is paid once")
     # The whole payments feature rests on one unique constraint. Everything

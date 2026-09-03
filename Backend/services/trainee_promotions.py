@@ -7,16 +7,24 @@ the day (H-2). «Стажер зварник» is the clearest case: after five 
 nothing left to decide, and the plant went on paying trainee money because no
 screen ever said so.
 
-Three parts, in the order they run:
+Four parts, in the order they run:
 
 - `open_promotions` — the nightly pass. Counts the qualifying days
   (`core/trainee_policy.py` holds the rule), opens a row per person whose trial
-  is over, closes by itself the ones with a single answer, and tells the
-  foremen about the rest over Telegram.
+  is over, and tells the foremen over Telegram. It never answers for anybody:
+  until 03.09.2026 a single-choice trial was applied automatically, and the
+  owner ended that — «день 6 всегда спрашивает». A machine may notice that
+  five days have passed; only a person says what somebody now is.
 - `list_open_promotions` — what the tablet asks for. Every open row, to every
   foreman: whoever answers first answers for all of them.
 - `resolve_promotion` — the answer. Changes the post through the same kind of
   journal line an ordinary post change writes, and stamps the row closed.
+- `note_post_change` — the other direction. When a dossier save moves somebody
+  onto or off the trainee post, this stamps `internship_started_on` /
+  `internship_ended_on` on the card and closes any open question the move has
+  already answered. Assigning a real post to a trainee from the dossier IS the
+  force-complete the owner asked for (B3) — no separate button, because the
+  action already exists and this makes it mean what it plainly says.
 
 Since D1 a promotion moves the rights along with the post: every post owns
 its base bundle, and `apply_post_rights` resets the person to the new post's
@@ -27,7 +35,7 @@ through a tablet — `_choices_for` filters every offer through
 
 from typing import Any
 
-from sqlalchemy import Row, Select, and_, func, or_, select
+from sqlalchemy import Row, Select, and_, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,7 +43,7 @@ from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.permissions import Permission
 from core.schemas import post_label
-from core.timeutils import now_kyiv
+from core.timeutils import now_kyiv, today_kyiv
 from core.trainee_policy import QUALIFYING_DAYS, promotion_refusal, qualifying_mark
 from database.config import AsyncSessionLocal
 from database.models import (
@@ -149,7 +157,8 @@ async def _choices_for(db: AsyncSession, trial_code: str) -> list[dict[str, str]
 
     The dictionary's `trainee_next_posts` narrows the list and never widens it:
 
-    - **one post** — that one, and the caller promotes without asking.
+    - **one post** — that one, offered alone. Still offered, not applied: the
+      owner's rule since 03.09.2026 is that day six always asks.
     - **several** — exactly those, in dictionary order.
     - **NULL or empty** — every ordinary post.
 
@@ -193,21 +202,21 @@ async def _apply_promotion(
     promotion: TraineePromotion,
     chosen: str,
     *,
-    actor: Worker | None,
+    actor: Worker,
     actor_name: str,
 ) -> None:
     """Move the person onto the new post and close the row. No commit.
 
-    Both writers land here — the nightly job for the automatic ones (`actor
-    is None`) and a foreman for the rest — so «стажування закінчилось» means
-    one thing in the database and reads as one line in the journal whoever
-    caused it.
+    Only a person lands here since 03.09.2026 — the nightly job used to come
+    through for single-choice trials, and the owner ended that (always ask).
+    The signature keeps `actor` mandatory so the next automatic writer has to
+    argue with this line first.
 
     The rights move with the post (D1): `apply_post_rights` repoints the
-    bundle and wipes any personal deviations, in this same transaction. For
-    the foreman path its guards run against the foreman; the offers were
-    already filtered through `promotion_refusal`, so a refusal here means the
-    dictionary changed between the screen and the press — aborting is right.
+    bundle and wipes any personal deviations, in this same transaction. Its
+    guards run against the foreman; the offers were already filtered through
+    `promotion_refusal`, so a refusal here means the dictionary changed
+    between the screen and the press — aborting is right.
     """
     worker = None
     if promotion.worker_id is not None:
@@ -232,9 +241,14 @@ async def _apply_promotion(
         actor=actor,
     )
     worker.specialization = chosen
+    # The internship is over the day a person said so, not the day the fifth
+    # qualifying shift fell — the gap between those two is real time the card
+    # should not erase. The start is left alone: evidence stamped it (or
+    # honestly did not), and a resolution is not evidence about beginnings.
+    worker.internship_ended_on = today_kyiv()
 
     promotion.resolved_at = now_kyiv()
-    promotion.resolved_by_id = actor.id if actor is not None else None
+    promotion.resolved_by_id = actor.id
     promotion.resolved_by_name = actor_name
     promotion.chosen_spec = chosen
 
@@ -299,43 +313,21 @@ async def open_promotions() -> int:
             if not new_ids:
                 return 0
 
-            rows = list(
+            # Every row opens as a question and stays one. The auto-apply that
+            # used to live here — one possible post, so the job promoted the
+            # person itself — was removed on the owner's decision (03.09.2026,
+            # «день 6 всегда спрашивает»): even a trial with a single exit is
+            # answered by whoever watched the person work, not by a scheduler.
+            to_ask = list(
                 (await db.execute(select(TraineePromotion).where(TraineePromotion.id.in_(new_ids))))
                 .scalars()
                 .all()
             )
 
-            promoted: list[tuple[TraineePromotion, str]] = []
-            to_ask: list[TraineePromotion] = []
-            for promotion in rows:
-                choices = await _choices_for(db, promotion.spec_code)
-                # One answer means there is nothing to ask. Zero means the
-                # dictionary named posts that no longer qualify, and that goes
-                # to a person too — the alternative is a silent nothing.
-                if len(choices) != 1:
-                    to_ask.append(promotion)
-                    continue
-                try:
-                    await _apply_promotion(
-                        db, promotion, choices[0]["code"], actor=None, actor_name="Система"
-                    )
-                except NotFoundError:
-                    # A deleted card. Nothing to promote and nothing to ask, so
-                    # the row goes with it rather than sitting open forever —
-                    # and nothing about it is announced, because nothing
-                    # happened to anybody.
-                    await db.delete(promotion)
-                else:
-                    promoted.append((promotion, choices[0]["code"]))
-
             await db.commit()
-            logger.info(
-                "[СТАЖУВАННЯ] Opened %d promotion(s), %d applied automatically",
-                len(new_ids),
-                len(promoted),
-            )
+            logger.info("[СТАЖУВАННЯ] Opened %d promotion(s), all awaiting an answer", len(new_ids))
 
-            await _tell_the_foremen(db, promoted, to_ask)
+            await _tell_the_foremen(db, to_ask)
             return len(new_ids)
         except Exception:
             await db.rollback()
@@ -343,37 +335,27 @@ async def open_promotions() -> int:
             raise
 
 
-async def _tell_the_foremen(
-    db: AsyncSession,
-    automatic: list[tuple[TraineePromotion, str]],
-    to_ask: list[TraineePromotion],
-) -> None:
+async def _tell_the_foremen(db: AsyncSession, to_ask: list[TraineePromotion]) -> None:
     """One message per night, to whoever hands in shifts.
 
     By the right and not by the role code, like every audience since the audit
     of 26.08.2026: whoever may submit a report is whoever stands in front of a
     tablet, and that is who the blocking question will be waiting for.
     """
-    if not automatic and not to_ask:
+    if not to_ask:
         return
     recipients = await workers_with_permission(db, Permission.SUBMIT_REPORTS)
     chat_ids = {a.tg_chat_id for a in recipients}
     if not chat_ids:
         return
 
-    parts = ["🎓 <b>ЗАКІНЧИЛОСЬ СТАЖУВАННЯ</b>"]
-    if automatic:
-        listed = "\n".join(
-            f"• {p.worker_name} — тепер «{post_label(chosen)}»" for p, chosen in automatic
-        )
-        parts.append(f"Посаду змінено автоматично:\n{listed}")
-    if to_ask:
-        listed = "\n".join(f"• {p.worker_name} («{post_label(p.spec_code)}»)" for p in to_ask)
-        parts.append(
-            f"Треба обрати посаду — питання чекає на планшеті:\n{listed}\n\n"
-            "Хто відповість першим, той відповість за всіх."
-        )
-    await notify_chats(chat_ids, "\n\n".join(parts))
+    listed = "\n".join(f"• {p.worker_name} («{post_label(p.spec_code)}»)" for p in to_ask)
+    await notify_chats(
+        chat_ids,
+        "🎓 <b>ЗАКІНЧИЛОСЬ СТАЖУВАННЯ</b>\n\n"
+        f"Треба обрати посаду — питання чекає на планшеті:\n{listed}\n\n"
+        "Хто відповість першим, той відповість за всіх.",
+    )
 
 
 async def list_open_promotions(db: AsyncSession) -> list[dict[str, Any]]:
@@ -454,6 +436,15 @@ async def resolve_promotion(
     try:
         await _apply_promotion(db, promotion, chosen_spec, actor=actor, actor_name=actor.full_name)
         await db.commit()
+    except NotFoundError:
+        # The card was deleted while the question sat open (the delete path
+        # now removes open rows itself, but rows orphaned before it shipped
+        # are still out there). An unanswerable question must not block a
+        # tablet forever — the row goes, and the refusal says why.
+        await db.rollback()
+        await db.execute(delete(TraineePromotion).where(TraineePromotion.id == promotion_id))
+        await db.commit()
+        raise NotFoundError("Картку працівника видалено — питання знято") from None
     except Exception:
         await db.rollback()
         raise
@@ -470,3 +461,102 @@ async def resolve_promotion(
         "chosen_spec": chosen_spec,
         "chosen_label": post_label(chosen_spec),
     }
+
+
+async def note_post_change(
+    db: AsyncSession,
+    worker: Worker,
+    *,
+    old_spec: str | None,
+    new_spec: str | None,
+    actor: Worker,
+) -> str | None:
+    """What a dossier post change means for the internship. No commit.
+
+    Called by `update_worker_profile` inside its transaction, after the change
+    passed every guard, and returns a Ukrainian fragment for the same journal
+    line the change itself writes — one line in the journal per decision,
+    however many columns it touched.
+
+    Three moves matter, judged by `specializations.is_trainee` on both ends:
+
+    - **onto the trainee post** — the internship starts today; a leftover end
+      date from a previous internship is cleared, because the pair describes
+      the current one.
+    - **off it, onto a real post** — the internship ends today, and any open
+      TraineePromotion is closed with this very post as the answer. This IS
+      the force-complete the owner asked for (B3): the dossier action already
+      says «ця людина тепер X», and a question left open after that would be
+      asking the tablets something the plant has answered. No refusal rules
+      run here beyond the dossier's own — the tablet's floor
+      (`promotion_refusal`) exists to keep a TABLET from minting authority,
+      and this path's authority was just checked by `apply_post_rights`.
+    - **off it, onto no post at all** — the internship still ends, and an open
+      question is deleted rather than resolved: there is no post to answer
+      with, and a row cannot close without one (ck_trainee_promotions_resolved).
+
+    The one exception: a future hire (starts_on ahead) taken off the trainee
+    post before their first day never had an internship — the pair is cleared,
+    not closed, because an end date before the start date is nonsense and a
+    backdated start would be an invented fact.
+
+    The counter itself is attendance-derived (`_finished_trials_query`), so
+    nothing here — and no post edit anywhere — can reset somebody's qualifying
+    days (B2). The five days belong to the person.
+    """
+    if old_spec == new_spec:
+        return None
+
+    trainee_flags = {
+        row.code: bool(row.is_trainee)
+        for row in (
+            await db.execute(
+                select(Specialization.code, Specialization.is_trainee).where(
+                    Specialization.code.in_([c for c in (old_spec, new_spec) if c])
+                )
+            )
+        ).all()
+    }
+    was_trainee = bool(old_spec) and trainee_flags.get(old_spec, False)
+    now_trainee = bool(new_spec) and trainee_flags.get(new_spec, False)
+
+    if now_trainee and not was_trainee:
+        worker.internship_started_on = today_kyiv()
+        worker.internship_ended_on = None
+        return "початок стажування"
+
+    if was_trainee and not now_trainee:
+        today = today_kyiv()
+        if worker.internship_started_on is not None and worker.internship_started_on > today:
+            # Registered as a future hire onto the trainee post, moved off it
+            # before day one: nothing began, so nothing ended.
+            worker.internship_started_on = None
+            worker.internship_ended_on = None
+        else:
+            worker.internship_ended_on = today
+
+        # Locked like resolve_promotion locks it: a foreman answering on a
+        # tablet and HR moving the post in the dossier at the same moment must
+        # serialise, or both would write the close.
+        open_row = (
+            await db.execute(
+                select(TraineePromotion)
+                .where(
+                    TraineePromotion.worker_id == worker.id,
+                    TraineePromotion.resolved_at.is_(None),
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if open_row is None:
+            return "стажування закінчено"
+        if new_spec is not None:
+            open_row.resolved_at = now_kyiv()
+            open_row.resolved_by_id = actor.id
+            open_row.resolved_by_name = actor.full_name
+            open_row.chosen_spec = new_spec
+            return "стажування закінчено, відкрите питання на планшетах закрито цим призначенням"
+        await db.delete(open_row)
+        return "стажування закінчено, питання з планшетів знято — посади не лишилось"
+
+    return None

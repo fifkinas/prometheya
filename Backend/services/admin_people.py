@@ -23,6 +23,7 @@ from core.sessions import revoke_all
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
+    Specialization,
     Worker,
 )
 from services.admin_authority import (
@@ -47,6 +48,7 @@ from services.auth_service import (
 from services.role_service import (
     default_role_for_specialization,
 )
+from services.trainee_promotions import note_post_change
 
 
 def normalized_worker_code(raw: str) -> str:
@@ -337,6 +339,21 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     # Archived BY the registrar, not by nobody: «Хто в архів» is a column HR
     # reads, and «система» there would be a lie about who made the decision.
     employed_since = getattr(data, "employed_since", None)
+    employment_kind = getattr(data, "employment_kind", None)
+    # Whether the card is being opened straight onto the trainee post — that
+    # is the day the internship starts (or the planned first day, for a hire
+    # entered ahead of time). Evidence the nightly counter never needs, but
+    # the office does: «відколи він стажується?» must not be answered by
+    # scrolling the journal.
+    spec_is_trainee = False
+    if specialization:
+        spec_is_trainee = bool(
+            (
+                await db.execute(
+                    select(Specialization.is_trainee).where(Specialization.code == specialization)
+                )
+            ).scalar_one_or_none()
+        )
     worker = Worker(
         full_name=full_name,
         unique_code=new_code,
@@ -348,7 +365,14 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         password_hash=None,
         is_hidden=False,
         starts_on=starts_on,
-        employment_kind=getattr(data, "employment_kind", None),
+        employment_kind=employment_kind,
+        # The paperwork holds from the day the person is in — the planned
+        # first day for a future hire, today for somebody already standing on
+        # the floor. Nothing for a card entered without an «оформлення».
+        employment_kind_since=(starts_on or today_kyiv()) if employment_kind else None,
+        # Same day, same reasoning, for a card opened straight onto the
+        # trainee post: the internship begins when the person does.
+        internship_started_on=(starts_on or today_kyiv()) if spec_is_trainee else None,
         # Somebody who starts on Monday has not worked a day yet, so the first
         # working day is the day they start — the one fact about them the form
         # actually has. For everybody else it is left for the first attendance
@@ -442,6 +466,16 @@ async def update_worker_profile(
         )
         changes.append(f"посаду з '{old_spec or 'Без посади'}' на '{new_spec or 'Без посади'}'")
     worker.specialization = new_spec
+    if old_spec != new_spec:
+        # Moving onto or off the trainee post stamps the internship dates and
+        # closes any open question on the tablets — the dossier assigning a
+        # real post IS the force-complete (B3). Same transaction, same journal
+        # line: one decision, one record.
+        internship_note = await note_post_change(
+            db, worker, old_spec=old_spec, new_spec=new_spec, actor=current_user
+        )
+        if internship_note:
+            changes.append(internship_note)
 
     # The name, on the same authority as the number below and for the same
     # reason: HR enters everybody, and «Іван» with no surname prints on every
@@ -523,6 +557,10 @@ async def update_worker_profile(
                 )
             )
             worker.employment_kind = new_kind
+            # «З якого числа так оформлено» — the day the office said so. A
+            # cleared kind clears the date with it: «не вказано з 12.09» is
+            # not a sentence.
+            worker.employment_kind_since = today_kyiv() if new_kind else None
 
     if "employed_since" in data.model_fields_set:
         new_since = data.employed_since

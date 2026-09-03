@@ -14,7 +14,7 @@ import PersonJournal from '@/features/control-panel/sections/people/PersonJourna
 import PersonOutput from '@/features/control-panel/sections/people/PersonOutput';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import { usePersistentState } from '@/hooks/usePersistentState';
-import { todayLocalISO } from '@/lib/date';
+import { formatFullDate, todayLocalISO } from '@/lib/date';
 import {
     EMPLOYMENT_LABELS,
     EMPLOYMENT_OPTIONS,
@@ -52,6 +52,26 @@ interface PersonCardProps {
 }
 
 type PersonTabId = 'data' | 'attendance' | 'output' | 'pay' | 'rights' | 'journal';
+
+/**
+ * «Стажування: з 12.08.2026, триває» — the trainee POST, dated («Е6»).
+ *
+ * The other axis entirely from «Оформлення» beside it: this one says what
+ * somebody does, that one says how the office carries them, and they routinely
+ * disagree. Null when the card has neither date, which is almost everybody —
+ * a line reading «Стажування: —» on every packer in the plant would be a field
+ * inventing a subject.
+ *
+ * An end without a start is a card from before these columns existed; it says
+ * only what it knows rather than guessing a beginning.
+ */
+function internshipLine(startedOn?: string | null, endedOn?: string | null): string | null {
+    if (!startedOn) {
+        return endedOn ? `Стажування: завершено ${formatFullDate(endedOn)}` : null;
+    }
+    const from = `Стажування: з ${formatFullDate(startedOn)}`;
+    return endedOn ? `${from} по ${formatFullDate(endedOn)}` : `${from}, триває`;
+}
 
 /**
  * One person, whole, as a page rather than a dialog.
@@ -169,10 +189,31 @@ export default function PersonCard({
                         question for somebody the plant does not employ on
                         paper. */}
                     {d.worker.employment_kind && (
-                        <Badge tone={EMPLOYMENT_TONE[d.worker.employment_kind]} size="sm">
-                            {EMPLOYMENT_LABELS[d.worker.employment_kind]}
-                        </Badge>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                            <Badge tone={EMPLOYMENT_TONE[d.worker.employment_kind]} size="sm">
+                                {EMPLOYMENT_LABELS[d.worker.employment_kind]}
+                            </Badge>
+                            {/* Since when it has been THAT — the question
+                                payroll asks, and one «офіційно» alone cannot
+                                answer. Beside the badge rather than under it:
+                                the date belongs to the word it dates. */}
+                            {d.worker.employment_kind_since && (
+                                <span className="text-xs">
+                                    з {formatFullDate(d.worker.employment_kind_since)}
+                                </span>
+                            )}
+                        </span>
                     )}
+                    {/* Drawn on the same authority as «Оформлення», because the
+                        server ships the columns together — see `employmentKnown`. */}
+                    {d.employmentKnown &&
+                        (() => {
+                            const line = internshipLine(
+                                d.worker.internship_started_on,
+                                d.worker.internship_ended_on,
+                            );
+                            return line ? <span className="shrink-0 text-xs">{line}</span> : null;
+                        })()}
                 </p>
             </header>
 

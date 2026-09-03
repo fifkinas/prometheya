@@ -15,7 +15,7 @@ as they answer an unknown one.
 """
 
 from fastapi import HTTPException
-from sqlalchemy import desc, not_
+from sqlalchemy import delete, desc, not_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import aliased
@@ -27,6 +27,7 @@ from core.sessions import revoke_all
 from core.timeutils import now_kyiv
 from database.models import (
     AdminActionLog,
+    TraineePromotion,
     Worker,
 )
 from services.admin_authority import assert_can_manage, has_full_authority
@@ -120,6 +121,16 @@ async def remove_worker(
             action_type="Видалення",
             description=f"Видалено співробітника '{name}' (№{code}). "
             f"Табельний номер {code} звільнено.",
+        )
+    )
+    # The one manual child delete, and only because the schema cannot say it:
+    # `trainee_promotions.worker_id` is SET NULL so a RESOLVED row survives as
+    # history, but an OPEN row is a question on every tablet, and orphaned it
+    # would ask about nobody forever — one FK cannot carry two ondeletes.
+    await db.execute(
+        delete(TraineePromotion).where(
+            TraineePromotion.worker_id == worker.id,
+            TraineePromotion.resolved_at.is_(None),
         )
     )
     await db.delete(worker)

@@ -7,6 +7,7 @@ import { Card, EmptyState, TabPanel, Tabs, type TabItem } from '@/components/ui'
 import { usePersistentState } from '@/hooks/usePersistentState';
 import PeopleList from '@/features/control-panel/sections/people/PeopleList';
 import PersonCard from '@/features/control-panel/sections/people/PersonCard';
+import TraineePromotionsPanel from '@/features/control-panel/sections/people/TraineePromotionsPanel';
 import ArchivedWorkersPanel from '@/features/staff/ArchivedWorkersPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 
@@ -156,6 +157,15 @@ export default function PeopleTab({
 
     return (
         <div className="flex flex-col gap-4">
+            {/* Above the section strip rather than inside «Штат»: a trial that
+                ended is a question the plant is being asked, and burying it in
+                one of three sections would hide it from whoever last left this
+                panel on «Архів». It renders nothing on the ordinary day when
+                nobody's trial has ended, so it costs that reader nothing.
+                Behind register_workers, which is the right the route itself
+                asks for. */}
+            {canRegister && <TraineePromotionsPanel workers={workers} loadData={loadData} />}
+
             <Tabs
                 label="Розділи"
                 tabs={sections}

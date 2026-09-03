@@ -306,17 +306,22 @@ marking a roster. 00:15 is the third of the three midnight passes over
 `workers`, after the archive release and the «Працює з» stamp, so their log
 lines do not interleave.
 
-What the job does with a row depends on the dictionary
-(`specializations.trainee_next_posts`, see `docs/database.md`):
-
-- **one named end** — it applies the post change itself, writes the «Посади»
-  journal line under «Система», and nobody is asked.
-- **several, or none named** — the row stays open, and a foreman answers it on
-  the tablet. One Telegram message per night names both groups.
+Every row the job opens STAYS open. Until 03.09.2026 a trial whose dictionary
+entry named exactly one next post was applied by the job itself, under
+«Система» in the journal; the owner ended that («день 6 всегда спрашивает») —
+a machine notices that five days have passed, a person says what somebody now
+is. The dictionary (`specializations.trainee_next_posts`, see
+`docs/database.md`) only narrows the offered list. One Telegram message per
+night names everyone waiting.
 
 The question then belongs to the plant rather than to a brigade: `GET
 /api/v1/foreman/trainee-promotions` returns every open row to every holder of
 `submit_reports`, and the first foreman to answer closes it for all of them.
+Since the same date the office has a second door to the same list —
+`GET/POST /api/v1/admin/trainee-promotions…` behind `register_workers` — and
+a dossier post change that moves the person off the trainee post resolves the
+open question itself (`note_post_change`, the force-complete), stamping the
+internship dates either way.
 Both routes sit behind `submit_reports`, and the post a trial may end in is
 filtered through `core/trainee_policy.promotion_refusal` on the way out AND on
 the way back in — never a retired post, never another trial post, never one

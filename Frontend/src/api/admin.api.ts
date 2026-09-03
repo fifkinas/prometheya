@@ -54,6 +54,19 @@ export const StaffMemberSchema = z.object({
     // The first working day, as a fact. `starts_on` above is the plan and is
     // cleared once it arrives, so it cannot answer «відколи ця людина працює».
     employed_since: z.string().nullable().optional(),
+    // Since when the card carries THAT `employment_kind` («Е6»). Re-stamped
+    // every time the office changes the filing, cleared when it is cleared:
+    // «офіційно» without a date cannot answer the question payroll asks.
+    employment_kind_since: z.string().nullable().optional(),
+    // The trainee POST — the other axis entirely, and unrelated to the paper
+    // «стажер» in `employment_kind` above. Started when somebody goes onto a
+    // post flagged `is_trainee`, ended when they come off it, whether by the
+    // answer on a tablet or by the dossier assigning a real post.
+    //
+    // Both ride on EXPORT_SALARY with the pair above and are absent, not null,
+    // for a viewer the columns never reached.
+    internship_started_on: z.string().nullable().optional(),
+    internship_ended_on: z.string().nullable().optional(),
     // The author as an id, not a name: they are in this very roster, so the
     // card resolves them locally instead of the server joining for it.
     stealth_set_by_id: z.number().nullable().optional(),
