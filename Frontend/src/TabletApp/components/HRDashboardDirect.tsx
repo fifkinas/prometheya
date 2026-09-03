@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Briefcase, CalendarDays, ClipboardList, Users } from 'lucide-react';
+import { AlertTriangle, Briefcase, CalendarDays, ClipboardList, Users, Wallet } from 'lucide-react';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import HRTab from '@/features/control-panel/sections/HRTab';
+import PaymentsTab from '@/features/control-panel/sections/PaymentsTab';
 import SpecializationsPanel from '@/features/control-panel/sections/widgets/SpecializationsPanel';
 import ArchivedWorkersPanel from '@/features/staff/ArchivedWorkersPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
@@ -43,11 +44,22 @@ const NAV: NavItem[] = [
  */
 const POSTS_NAV: NavItem = { id: 'posts', label: 'Посади', icon: Briefcase };
 
+/**
+ * The control panel's «Оплати», unchanged, on the screen HR actually works
+ * from: the same right opens both, and the routes behind the section are
+ * gated on EXPORT_SALARY server-side either way.
+ *
+ * Appended like «Посади» and for the same reason — the bundle a director
+ * builds decides it, so it cannot be bolted onto the `hr` role code.
+ */
+const PAYMENTS_NAV: NavItem = { id: 'payments', label: 'Оплати', icon: Wallet };
+
 const TITLES: Record<string, string> = {
     hr: 'HR-календар',
     staff: 'Штат',
     todo: 'До заповнення',
     posts: 'Довідник посад',
+    payments: 'Оплати',
 };
 
 export default function HRDashboardDirect() {
@@ -157,7 +169,11 @@ export default function HRDashboardDirect() {
     const withCount = NAV.map((item) =>
         item.id === 'todo' && todoCount ? { ...item, badge: todoCount } : item,
     );
-    const nav = permissions.includes('manage_posts') ? [...withCount, POSTS_NAV] : withCount;
+    const nav = [
+        ...withCount,
+        ...(permissions.includes('manage_posts') ? [POSTS_NAV] : []),
+        ...(permissions.includes('export_salary') ? [PAYMENTS_NAV] : []),
+    ];
 
     return (
         <AppShell
@@ -330,6 +346,19 @@ export default function HRDashboardDirect() {
             {active === 'posts' && permissions.includes('manage_posts') && (
                 <div className="animate-fade-in flex min-w-0 flex-col gap-5">
                     <SpecializationsPanel canEditBundles={false} />
+                </div>
+            )}
+
+            {/* The right is read twice on purpose: the section is behind
+                export_salary, and `canPay` is the same right the payroll
+                workbook is behind — written out here exactly as the control
+                panel writes it, so the two usage sites stay comparable. */}
+            {active === 'payments' && permissions.includes('export_salary') && (
+                <div className="animate-fade-in min-w-0">
+                    <PaymentsTab
+                        canPay={permissions.includes('export_salary')}
+                        canOverride={permissions.includes('override_attendance')}
+                    />
                 </div>
             )}
 

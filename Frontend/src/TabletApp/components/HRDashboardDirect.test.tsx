@@ -117,6 +117,16 @@ vi.mock('@/features/control-panel/sections/widgets/SpecializationsPanel', () => 
         <div>Довідник посад: {String(canEditBundles)}</div>
     ),
 }));
+// The control panel's own «Оплати», stubbed for the same reason: the tab is
+// tested where it lives, and what belongs here is that HR reaches it with the
+// two rights read off her session and not off her role.
+vi.mock('@/features/control-panel/sections/PaymentsTab', () => ({
+    default: ({ canPay, canOverride }: { canPay?: boolean; canOverride?: boolean }) => (
+        <div>
+            Таблиця оплат: {String(canPay)}/{String(canOverride)}
+        </div>
+    ),
+}));
 
 // The worker card is real here, not stubbed: what this file is about is
 // whether the roster opens it on the right person and leaves the rest alone.
@@ -127,7 +137,12 @@ vi.mock('@/api/admin.api', () => ({
     },
 }));
 vi.mock('@/api/staff.api', () => ({
-    staffApi: { getSpecializations: vi.fn().mockResolvedValue([]) },
+    staffApi: {
+        getSpecializations: vi.fn().mockResolvedValue([]),
+        // Behind export_salary on the screen too, so it is asked for in the
+        // tests below that hold the right — and nowhere else.
+        getFinishedTrainees: vi.fn().mockResolvedValue([]),
+    },
 }));
 // `useSpecLabels` reads the session answer itself rather than trusting a prop,
 // so the mock above `useManagementSession` is not enough for it: this screen
@@ -280,6 +295,39 @@ describe('HRDashboardDirect', () => {
         renderDashboard();
 
         expect(screen.queryByRole('button', { name: 'Посади' })).not.toBeInTheDocument();
+    });
+
+    it('gives «Оплати» to a holder of export_salary', async () => {
+        // «Е9»: the same section the control panel has, on the screen HR
+        // actually works from. One component, one set of routes behind it.
+        session.permissions = ['view_all_logs', 'register_workers', 'export_salary'];
+        const user = userEvent.setup();
+        const { unmount } = renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Оплати' }));
+
+        // canOverride is override_attendance, a separate right this bundle
+        // does not carry: settling money and correcting a day are not the
+        // same permission, and the tab must not assume they travel together.
+        expect(screen.getByText('Таблиця оплат: true/false')).toBeInTheDocument();
+        unmount();
+
+        session.permissions = ['view_all_logs', 'export_salary', 'override_attendance'];
+        renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Оплати' }));
+
+        expect(screen.getByText('Таблиця оплат: true/true')).toBeInTheDocument();
+    });
+
+    it('has no «Оплати» section without export_salary', () => {
+        // The screen opens on view_all_logs, so a foreman can be standing in
+        // front of it — and pay is not his to read.
+        session.permissions = ['view_all_logs', 'register_workers'];
+        renderDashboard();
+
+        expect(screen.queryByRole('button', { name: 'Оплати' })).not.toBeInTheDocument();
+        expect(screen.queryByText(/Таблиця оплат/)).not.toBeInTheDocument();
     });
 
     it('shows the archive under the staff list for a holder of archive_workers', async () => {

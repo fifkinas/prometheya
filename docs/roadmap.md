@@ -21,7 +21,7 @@ docs/language-policy.md).
 | Е6 | Migration B: internship/employment dates, always-ask promotions, force-complete hook | on dev | 03.09.2026 |
 | Е7 | Migration C: per-worker journal (2-month retention), 24 h attendance-history window | on dev | 03.09.2026 |
 | Е8 | Migration D: worker cabinet tabs, «Оплата» tab, payout/raise/dispute requests | on dev | 03.09.2026 |
-| Е9 | HR «Оплати» tab (renders existing PaymentsTab behind `export_salary`) | planned | |
+| Е9 | HR «Оплати» tab (renders existing PaymentsTab behind `export_salary`) | on dev | 03.09.2026 |
 
 ## Batch Ж — catalog / warehouse / orders / exports
 
