@@ -1,0 +1,71 @@
+# Roadmap — improvement program of 03.09.2026
+
+The owner's brain-dump («Prometeya Improvements») decoded into four batches. One line per
+item; the status column is updated **in the same commit** as the change it describes, so this
+file is always the live state of the program. Statuses: `planned` → `in progress` → `on dev` →
+`deployed`.
+
+Global rule for the whole program: roles/specializations and every enum-like value stored in
+the database are English codes only; Ukrainian stays in the UI layer (see
+docs/language-policy.md).
+
+## Batch Е — fixes & quick wins
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| Е1 | Sound: versioned slot/gong URLs (stale-playback bug), ▶ disabled while voicing, ffmpeg label | on dev | 03.09.2026 |
+| Е2 | «Статуси бригадирів»: capability-driven filter (seniors appear, incl. /tv — owner OK), `?date=` | in progress | 03.09.2026 |
+| Е3 | Archive: «Видалити назавжди» button behind `delete_workers` | in progress | 03.09.2026 |
+| Е4 | Defect reasons: hard delete behind `manage_system` with typed confirmation | in progress | 03.09.2026 |
+| Е5 | Migration A: English spec codes + single `trainee` post merge, `label_uk`, spec registry | in progress | 03.09.2026 |
+| Е6 | Migration B: internship/employment dates, always-ask promotions, force-complete hook | planned | |
+| Е7 | Migration C: per-worker journal (2-month retention), 24 h attendance-history window | planned | |
+| Е8 | Migration D: worker cabinet tabs, «Оплата» tab, payout/raise/dispute requests | planned | |
+| Е9 | HR «Оплати» tab (renders existing PaymentsTab behind `export_salary`) | planned | |
+
+## Batch Ж — catalog / warehouse / orders / exports
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| Ж-0 | Permissions `manage_orders` / `approve_orders` + seed | planned | |
+| Ж-1 | Battery constructor: article compose/parse, cells + components directories, config fields, bonus rates | planned | |
+| Ж-2 | Photos/3D: `catalog_media` (bytea + version), model-viewer wrapper (plain GLB) | planned | |
+| Ж-3 | Generic xlsx importer with dry-run diff report | planned | |
+| Ж-4 | Multi-warehouse: warehouses, per-warehouse stocks, RETURN/TRANSFER, history, export, URL fetch | planned | |
+| Ж-5 | Orders: state machine, external `/orders` page, control-panel approval tab | planned | |
+| Ж-6 | Period exports + per-person export behind `export_salary` | planned | |
+| Ж-7 | Remarks journal + Excel export | planned | |
+
+## Batch З — QR production pilot
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| З-0 | Printer verification day: QR label path decision (bitmap / native / spec printer) | planned | |
+| З-1 | Migration: workplaces, bindings, battery_units, stage_events, `is_current` order, permissions | planned | |
+| З-2 | `unit_qr` label kind + serial print flow + table QR sheets | planned | |
+| З-3 | WS topics (signal-only) + `useStationChannel` | planned | |
+| З-4 | Production router/service: units, scan, test-result, bind, station/dashboard reads | planned | |
+| З-5 | Phone binding `/w/:code` + conflict UX; phase 2: station login by personal password | planned | |
+| З-6 | Station pages `/station/:code` (assembly / weld / solder / test layouts) | planned | |
+| З-7 | Percent-norm engine (configurable bonus threshold, default 105 — owner decides during pilot) | planned | |
+| З-8 | ProductionPanel replaces OutputPanel; PersonCard scan sub-view; reconciliation view | planned | |
+| З-9 | Pilot hardware: stations, scanners, table QRs, printer routing | planned | |
+| З-10 | Dual-run rollout + reconciliation exit criterion | planned | |
+
+## Batch И — infrastructure
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| И-1 | «Система» tab (programmer-only), kiosk-password card moves there | planned | |
+| И-2 | Warm local standby + failover runbook + guided DB export/import + cloud checklist | planned | |
+| И-3 | Bluetooth speakers: host bt-agent, hardened pairing, sink routing | planned | |
+| И-4 | Instructions KB: models, admin tab, both navigation prototypes, station embed | planned | |
+| И-5 | Vaultwarden + offboarding checklist engine | planned | |
+| И-6 | Personnel distribution canvas (rank-6 only) | planned | |
+
+## Cross-cutting
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| M2 | Full site audit (security scan, code review, Lighthouse mobile/SEO) — after Е, re-run before И ships | planned | |
+| M3 | This document | on dev | 03.09.2026 |

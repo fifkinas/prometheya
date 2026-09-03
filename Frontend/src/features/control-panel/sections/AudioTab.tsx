@@ -598,7 +598,7 @@ function ScheduleCard() {
 
     /** Listen here, at this desk — not in the workshop. */
     const preview = (slot: AnnouncementSlot) => {
-        const player = new Audio(slotAudioUrl(slot.id));
+        const player = new Audio(slotAudioUrl(slot.id, slot.audio_version));
         player.play().catch(() => toast.error('Браузер не зміг відтворити запис'));
     };
 
@@ -720,11 +720,18 @@ function ScheduleCard() {
                             >
                                 Озвучити
                             </Button>
+                            {/* Also greyed while THIS row is being re-voiced:
+                                the bytes are changing on the server, and a ▶
+                                mid-flight is how the old recording got heard
+                                and reported as «плеє старе». */}
                             <Button
                                 variant="ghost"
                                 size="icon"
                                 aria-label={`Прослухати оголошення о ${slot.time}`}
-                                disabled={!slot.has_audio}
+                                disabled={
+                                    !slot.has_audio ||
+                                    (busyId === slot.id && voiceMutation.isPending)
+                                }
                                 onClick={() => preview(slot)}
                             >
                                 <Play size={16} aria-hidden="true" />
@@ -1047,8 +1054,12 @@ function SettingsCard() {
     });
 
     const playGong = () => {
-        const player = new Audio(gongUrl());
-        player.play().catch(() => toast.error('Браузер не зміг відтворити гонг'));
+        const version = settings?.gong_version ?? 0;
+        const player = new Audio(gongUrl(version));
+        // The element swallows the response body on failure, so re-ask through
+        // the API client for the server's own sentence — a missing house gong
+        // («Штатного гонга немає в образі») is fixable, «не зміг відтворити» is not.
+        player.play().catch(async () => toast.error(await audioApi.gongFailure(version)));
     };
 
     return (

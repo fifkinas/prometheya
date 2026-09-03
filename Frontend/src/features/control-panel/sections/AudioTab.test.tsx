@@ -82,6 +82,10 @@ const SLOTS: AnnouncementSlot[] = [
         stale: false,
         voice_id: 'voice-7',
         audio_source: 'tts',
+        // The row's `updated_at` as a Unix second, which is what the server
+        // sends. Different per row on purpose: a URL built from the wrong
+        // slot's version would pass an assertion on a single shared number.
+        audio_version: 1787961600,
     },
     {
         id: 11,
@@ -94,6 +98,7 @@ const SLOTS: AnnouncementSlot[] = [
         stale: true,
         voice_id: null,
         audio_source: 'tts',
+        audio_version: 1787961900,
     },
 ];
 
@@ -109,6 +114,7 @@ const UPLOADED: AnnouncementSlot = {
     stale: false,
     voice_id: null,
     audio_source: 'upload',
+    audio_version: 1787965200,
 };
 
 const SETTINGS: AudioSettings = {
@@ -117,6 +123,7 @@ const SETTINGS: AudioSettings = {
     announce_gain: 250,
     speech_tempo: 100,
     custom_gong: false,
+    gong_version: 1787958000,
     elevenlabs_configured: true,
 };
 
@@ -325,6 +332,11 @@ describe('the schedule card', () => {
         // A cross-origin <audio src> sends no cookie and the route answers 401;
         // an object URL would be refused outright once the plant is on HTTPS,
         // because the CSP has no `media-src` and blob: is not in `default-src`.
+        //
+        // The `?v=` is this slot's own audio_version. The route answers
+        // `no-store`, and Chrome's media cache ignores that for `new Audio()`
+        // often enough that ▶ after «Озвучити» replayed the voice that had
+        // just been replaced: a changed recording has to be a changed address.
         const play = vi.fn().mockResolvedValue(undefined);
         const created: string[] = [];
         // A class, not `vi.fn()`: the component says `new Audio(...)`, and a
@@ -343,7 +355,7 @@ describe('the schedule card', () => {
             await screen.findByRole('button', { name: /Прослухати оголошення о 10:20/ }),
         );
 
-        expect(created).toEqual(['/api/v1/audio/slots/10/audio']);
+        expect(created).toEqual(['/api/v1/audio/slots/10/audio?v=1787961600']);
         expect(play).toHaveBeenCalled();
         vi.unstubAllGlobals();
     });
@@ -354,6 +366,45 @@ describe('the schedule card', () => {
         expect(
             within(await row('Обідня перерва.')).getByRole('button', { name: /Прослухати/ }),
         ).toBeDisabled();
+    });
+
+    it('greys out ▶ on the row being re-recorded, and leaves the other rows playable', async () => {
+        // The other half of the stale-playback fix. A new URL is no help while
+        // «Озвучити» is still running: the bytes at that address are the ones
+        // being replaced, so pressing ▶ mid-flight is how the old take got
+        // heard and reported. It comes back the moment the recording lands.
+        let finish = () => {};
+        vi.mocked(audioApi.voiceSlot).mockReturnValue(
+            new Promise((resolve) => {
+                finish = () => resolve({ status: 'success' });
+            }),
+        );
+        // A recorded slot whose wording has since changed: «Озвучити» is open
+        // to it and ▶ has something to play, which is the row this is about.
+        vi.mocked(audioApi.getSlots).mockResolvedValue([{ ...SLOTS[0]!, stale: true }, UPLOADED]);
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(
+            within(await row("Увага! Перерва п'ять хвилин.")).getByRole('button', {
+                name: 'Озвучити',
+            }),
+        );
+
+        const listen = await screen.findByRole('button', {
+            name: 'Прослухати оголошення о 10:20',
+        });
+        await waitFor(() => expect(listen).toBeDisabled());
+        // Only that row: one slot's wait must not stop the rest being heard.
+        expect(screen.getByRole('button', { name: 'Прослухати оголошення о 16:00' })).toBeEnabled();
+
+        finish();
+
+        await waitFor(() =>
+            expect(
+                screen.getByRole('button', { name: 'Прослухати оголошення о 10:20' }),
+            ).toBeEnabled(),
+        );
     });
 
     it('switching a slot on does not touch its text', async () => {
@@ -750,8 +801,10 @@ describe('the settings card', () => {
 
         // One address for both answers: the route decides between the uploaded
         // gong and the one in the image, so the button is «what the shop floor
-        // hears» rather than «what is in the database».
-        expect(created).toEqual(['/api/v1/audio/gong']);
+        // hears» rather than «what is in the database». The `?v=` carries the
+        // settings' gong_version, for the media-cache reason a slot's ▶ does:
+        // an uploaded gong would otherwise play back as the one it replaced.
+        expect(created).toEqual(['/api/v1/audio/gong?v=1787958000']);
         vi.unstubAllGlobals();
     });
 

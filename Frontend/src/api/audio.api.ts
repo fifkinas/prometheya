@@ -72,6 +72,11 @@ export const AnnouncementSlotSchema = z.object({
      * behind their back.
      */
     audio_source: z.enum(['tts', 'upload']),
+    /**
+     * Goes into the recording's URL as `?v=` — a new value means a new URL and
+     * the browser's media cache cannot answer with the replaced recording.
+     */
+    audio_version: z.number(),
 });
 export type AnnouncementSlot = z.infer<typeof AnnouncementSlotSchema>;
 
@@ -104,6 +109,8 @@ export const AudioSettingsSchema = z.object({
     speech_tempo: z.number(),
     /** Whether somebody has uploaded a gong, as opposed to the packaged one. */
     custom_gong: z.boolean(),
+    /** Cache-buster for `gongUrl` — same job as a slot's `audio_version`. */
+    gong_version: z.number(),
     /** Whether the server has an ElevenLabs key at all. */
     elevenlabs_configured: z.boolean(),
 });
@@ -158,18 +165,23 @@ export interface SlotSaved {
  * because its request is a POST, and that is the whole reason `media-src`
  * carries `blob:` in `nginx-ssl.conf`.
  *
- * No cache-buster, unlike the photographs: that route is cached hard on
- * purpose and this one answers `no-store`, because the whole point of the
- * button is to hear what is stored right now rather than the recording it
- * replaced a moment ago.
+ * `version` is the slot's `audio_version`, and it is what actually keeps the
+ * playback honest. The route answers `no-store`, but Chrome's media cache
+ * ignores that for `<audio>`/`new Audio()` often enough that ▶ after
+ * «Озвучити» replayed the previous voice — the exact bug the photographs had,
+ * fixed the exact same way: a changed recording changes the URL.
  */
-export function slotAudioUrl(slotId: number): string {
-    return `/api/v1/audio/slots/${slotId}/audio`;
+export function slotAudioUrl(slotId: number, version: number): string {
+    return `/api/v1/audio/slots/${slotId}/audio?v=${version}`;
 }
 
-/** The chime that plays before an announcement — whichever one is in force. */
-export function gongUrl(): string {
-    return '/api/v1/audio/gong';
+/**
+ * The chime that plays before an announcement — whichever one is in force.
+ * `version` is the settings' `gong_version`, for the same media-cache reason
+ * as `slotAudioUrl`.
+ */
+export function gongUrl(version: number): string {
+    return `/api/v1/audio/gong?v=${version}`;
 }
 
 /**
@@ -296,6 +308,23 @@ export const audioApi = {
             return error instanceof Error && error.message
                 ? error.message
                 : 'Не вдалося озвучити цей голос';
+        }
+        return 'Браузер не зміг відтворити запис';
+    },
+
+    /**
+     * Why the gong would not play — `previewFailure`, but for the chime.
+     * Same shape for the same reason: the `<audio>` element swallows the 503
+     * body, and «Штатного гонга немає в образі» is actionable where a generic
+     * «не вдалося» is not.
+     */
+    gongFailure: async (version: number): Promise<string> => {
+        try {
+            await api.get<unknown>(gongUrl(version), { timeoutMs: 60_000 });
+        } catch (error) {
+            return error instanceof Error && error.message
+                ? error.message
+                : 'Не вдалося відтворити гонг';
         }
         return 'Браузер не зміг відтворити запис';
     },

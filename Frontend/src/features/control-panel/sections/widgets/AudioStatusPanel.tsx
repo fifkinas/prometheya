@@ -9,7 +9,7 @@ import { Button, Card, Skeleton, useToast } from '@/components/ui';
  * Why the shop-floor announcement is silent.
  *
  * The code path for a spoken announcement is fine and has been for a while:
- * a `pactl info` pre-flight, mpg123 and pulseaudio-utils baked into the image,
+ * a `pactl info` pre-flight, ffmpeg and pulseaudio-utils baked into the image,
  * and actionable Ukrainian on every failure. What breaks is the server around
  * it — the host PulseAudio socket is not mounted into the container, or the
  * plant has no outbound internet for the synthesiser (docs/audio-runbook.md).
@@ -25,7 +25,7 @@ import { Button, Card, Skeleton, useToast } from '@/components/ui';
 /** Ukrainian for each check code. The server sends codes; the wording is ours. */
 const CHECK_LABELS: Record<AudioCheck['name'], string> = {
     sink: 'Звук сервера',
-    decoder: 'Декодер mpg123',
+    decoder: 'Декодер ffmpeg',
     player: 'Програвач paplay',
     speech: 'Синтез мовлення',
 };

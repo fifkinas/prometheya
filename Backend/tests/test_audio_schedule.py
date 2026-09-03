@@ -7,7 +7,7 @@ crashing the job, and that only the right people can put a voice through the
 speakers.
 """
 
-from datetime import time
+from datetime import UTC, datetime, time
 
 import pytest
 import pytest_asyncio
@@ -405,6 +405,56 @@ async def test_the_recording_can_be_listened_to_in_the_browser(client, director,
     # Caching this would play back the version somebody just replaced.
     assert response.headers["cache-control"] == "no-store"
     assert response.content == MP3
+
+
+# --- the version a recording is fetched by ----------------------------------
+
+
+@pytest.mark.asyncio
+async def test_every_slot_says_which_version_of_its_recording_to_fetch(client, director, slot, db):
+    """The panel builds the ▶ address as `…/audio?v=<audio_version>`.
+
+    A field the server stops sending is not a missing badge: zod refuses the
+    whole listing, and the «Розклад оголошень» card goes blank.
+    """
+    _worker, headers = director
+
+    response = await client.get("/api/v1/audio/slots", headers=headers)
+
+    assert response.status_code == 200
+    rows = response.json()["data"]
+    assert rows
+    assert all(isinstance(row["audio_version"], int) for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_recording_a_slot_again_moves_the_version_in_its_url(
+    client, director, slot, with_a_voice, synthesiser, db
+):
+    """«Озвучити», then ▶, played the take that had just been replaced.
+
+    The GET answers `no-store` and Chrome's media cache ignored it anyway, so
+    the address itself has to change — which it does only while the version is
+    made of the row's `updated_at`.
+
+    Written back to a past instant first: PostgreSQL's `now()` is the
+    transaction's, and this whole test is one transaction, so every row touched
+    in it carries the same timestamp. A version that moved is only visible
+    against one recorded before the edit — which is exactly what the browser
+    holds when it replays the wrong recording.
+    """
+    _worker, headers = director
+    heard_at = datetime(2026, 8, 29, 10, 20, tzinfo=UTC)
+    slot.updated_at = heard_at
+    await db.flush()
+
+    response = await client.post(f"/api/v1/audio/slots/{slot.id}/voice", headers=headers)
+
+    assert response.status_code == 200
+    version = response.json()["data"]["audio_version"]
+    assert version != int(heard_at.timestamp()), "the browser would replay the old recording"
+    await db.refresh(slot)
+    assert version == int(slot.updated_at.timestamp())
 
 
 # --- the dispatcher ---------------------------------------------------------
@@ -806,9 +856,13 @@ async def test_the_panel_is_told_every_setting_it_has_to_send_back(client, direc
         "speech_tempo",
         "elevenlabs_configured",
         "custom_gong",
+        "gong_version",
     }
     assert data["announce_gain"] == 250
     assert data["speech_tempo"] == 100
+    # Not a setting anybody sends back — it is what the gong button's `?v=` is
+    # built from, and without it a replaced gong plays as the one before it.
+    assert isinstance(data["gong_version"], int)
 
 
 # --- how fast the voice reads -----------------------------------------------

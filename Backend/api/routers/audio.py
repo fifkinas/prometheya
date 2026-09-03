@@ -165,6 +165,12 @@ def _slot_out(slot: AnnouncementSlot, house_voice: str | None, tempo: int) -> di
     now says (different wording, a different house voice, a different reading
     speed), or a file somebody uploaded, which is none of the above and never
     goes out of date.
+
+    `audio_version` goes into the recording's URL as `?v=`. The GET already
+    answers `no-store`, but Chrome's media cache ignores that often enough that
+    ▶ after «Озвучити» replayed the previous voice — the same bug the worker
+    photos had, fixed the same way. It moves on any edit of the row, not only
+    on new audio; a spare refetch is nothing, a stale replay was the complaint.
     """
     return {
         "id": slot.id,
@@ -177,6 +183,7 @@ def _slot_out(slot: AnnouncementSlot, house_voice: str | None, tempo: int) -> di
         "stale": announce_service.is_stale(slot, house_voice, tempo),
         "voice_id": slot.voice_id,
         "audio_source": slot.audio_source,
+        "audio_version": int(slot.updated_at.timestamp()) if slot.updated_at else 0,
     }
 
 
@@ -937,6 +944,11 @@ async def get_settings(
             # panel needs the fact, to offer «Повернути стандартний» only when
             # there is something to return from.
             "custom_gong": settings.gong_audio is not None,
+            # Cache-buster for the gong URL, same story as a slot's
+            # audio_version: `no-store` alone did not keep Chrome's media cache
+            # from replaying the gong somebody just replaced. Moves when any
+            # setting moves, which only costs a refetch.
+            "gong_version": int(settings.updated_at.timestamp()) if settings.updated_at else 0,
         },
     }
 
