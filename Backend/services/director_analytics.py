@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from core.output import consolidate_output, defect_rate
-from core.schemas import ROLE_TRANSLATIONS
+from core.schemas import post_label
 from database.models import (
     PrintLog,
     Shift,
@@ -207,7 +207,7 @@ async def get_worker_output(db: AsyncSession, target_date: date) -> list[dict]:
                 "is_defect": is_defect,
                 "worker_key": worker_key,
                 "worker_name": name or "Видалений працівник",
-                "specialization": ROLE_TRANSLATIONS.get(spec or role, spec or role or "—"),
+                "specialization": post_label(spec or role) or "—",
             }
         )
 

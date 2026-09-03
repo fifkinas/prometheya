@@ -56,6 +56,7 @@ function StatusChip({ shift }: { shift: ShiftLiveStatus }) {
 export default function LiveShiftsPanel({
     visibleLiveShifts,
     canSubmitForForeman,
+    attDate,
 }: {
     visibleLiveShifts: ShiftLiveStatus[];
     /**
@@ -65,6 +66,8 @@ export default function LiveShiftsPanel({
      * there to tease a 403.
      */
     canSubmitForForeman: boolean;
+    /** The day the list answers about — the «Дані за день» picker's value. */
+    attDate: string;
 }) {
     const navigate = useNavigate();
     const confirm = useConfirm();
@@ -169,7 +172,13 @@ export default function LiveShiftsPanel({
         <Card padding="md" className="flex max-h-[450px] min-w-0 flex-col">
             <CardHeader
                 title="Статуси бригадирів"
-                subtitle={`Бригадирів у списку: ${visibleLiveShifts.length}`}
+                subtitle={`Бригадирів у списку: ${visibleLiveShifts.length} · за ${new Date(
+                    attDate,
+                ).toLocaleDateString('uk-UA', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric',
+                })}`}
             />
             {/* No scrollbar-hide: the card is capped at 450px, and a hidden
                 scrollbar made a cut list look like a complete one. */}

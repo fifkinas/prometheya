@@ -27,7 +27,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import Row, Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.schemas import ROLE_TRANSLATIONS
+from core.schemas import post_label
 from core.timesheet import consolidate_attendance, manual_records
 from database.models import Attendance, Shift, Specialization, Worker
 
@@ -125,7 +125,7 @@ def _daily_records(shifts: Sequence[Shift], attendances: Sequence[_Mark]) -> dic
                 "locked_at": att.locked_at,
                 "absence_reason": getattr(att, "absence_reason", None),
                 "submitted_at": shift_time_map.get(att.shift_id, EPOCH),
-                "spec": ROLE_TRANSLATIONS.get(day_code, day_code) if day_code else "Різноробочий",
+                "spec": post_label(day_code) if day_code else "Різноробочий",
                 # The RAW dictionary code, kept alongside the translated label:
                 # the pay rate is decided against specializations.is_high_rate,
                 # which stores codes, not labels. Deleted workers price LOW.

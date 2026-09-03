@@ -218,7 +218,7 @@ export default function PeopleTab({
 
             {canArchive && (
                 <TabPanel id="archive" active={section}>
-                    <ArchivedWorkersPanel />
+                    <ArchivedWorkersPanel canDelete={canDelete} />
                 </TabPanel>
             )}
         </div>

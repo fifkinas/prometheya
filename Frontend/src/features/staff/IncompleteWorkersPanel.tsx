@@ -5,7 +5,7 @@ import { Avatar, Badge, Card, CardHeader, EmptyState } from '@/components/ui';
 import { INCOMPLETE_FIELD_LABELS, staffApi, type IncompleteWorker } from '@/api/staff.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { staffKeys } from '@/api/queryKeys';
-import { getRoleLabel } from '@/lib/roles';
+import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
 /**
  * «До заповнення» — the cards the office has not finished, worst first.
@@ -29,6 +29,9 @@ export default function IncompleteWorkersPanel({
         queryKey: staffKeys.incompleteWorkers(),
         queryFn: staffApi.getIncompleteWorkers,
     });
+    // The rows carry the stored CODE, and since «Е5» a code the director typed
+    // is a slug the shipped map has never heard of.
+    const specLabel = useSpecLabels();
 
     const rows = data ?? [];
 
@@ -94,7 +97,7 @@ export default function IncompleteWorkersPanel({
                                         </span>
                                     </span>
                                     <span className="truncate overline">
-                                        {getRoleLabel(person.specialization) || 'Без посади'}
+                                        {specLabel(person.specialization)}
                                     </span>
                                 </span>
                                 {/* The words themselves, not a count. A row

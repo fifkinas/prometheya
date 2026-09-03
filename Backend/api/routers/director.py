@@ -92,11 +92,23 @@ class BatteryConfigPayload(BaseModel):
 
 @router.get("/shifts/live")
 async def get_live_shifts_status(
+    target_date_str: str = Query(None, alias="date"),
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
 ):
-    # 🔥 The router just calls the service
-    data = await director_service.get_live_shifts_status(db)
+    # Same optional `?date=` as the attendance board below: the two panels sit
+    # under one date picker, and until 03.09.2026 this one ignored it and
+    # always answered about today.
+    if target_date_str:
+        try:
+            target_date = date.fromisoformat(target_date_str)
+        except ValueError:
+            raise HTTPException(
+                status_code=422, detail="Невірний формат дати. Очікується РРРР-ММ-ДД"
+            )
+    else:
+        target_date = None
+    data = await director_service.get_live_shifts_status(db, target_date)
     return {"status": "success", "data": data}
 
 
@@ -218,6 +230,26 @@ async def retire_defect_reason(
         "status": "success",
         "data": {"id": reason.id, "code": reason.code, "is_retired": bool(reason.is_retired)},
     }
+
+
+@router.delete("/quality/reasons/{reason_id}")
+async def delete_defect_reason(
+    reason_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Remove a reason from the dictionary for good.
+
+    The PUT above is the other half of the choice, and the one to reach for
+    when the plant has simply stopped seeing a fault: it hides the word from
+    the foreman and keeps it everywhere it was ever chosen. This one is for
+    the entry that should never have been added.
+
+    Defects already filed are untouched: `work_logs.defect_reason` holds the
+    text that was chosen, not a reference to this row.
+    """
+    data = await defect_service.delete_reason(db, reason_id, current_user)
+    return {"status": "success", "data": data}
 
 
 @router.get("/export/salary")

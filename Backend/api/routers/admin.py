@@ -24,7 +24,7 @@ from core.role_registry import (
     password_2fa_roles,
     role_rank,
 )
-from core.schemas import EmploymentKind, post_label
+from core.schemas import EmploymentKind
 from core.security import (
     COOKIE_PARAMS,
     RequirePermission,
@@ -183,11 +183,6 @@ class RoleUpdate(BaseModel):
     system_role: str = Field(min_length=2, max_length=40)
 
 
-def _spec_label(code: str) -> str:
-    """Seeded English codes translate; director-created Ukrainian ones ARE the label."""
-    return post_label(code)
-
-
 @router.get("/specializations")
 async def list_specializations(
     db: AsyncSession = Depends(get_db),
@@ -205,7 +200,10 @@ async def list_specializations(
         "data": [
             {
                 "value": row.code,
-                "label": _spec_label(row.code),
+                # Straight off the row, not through the spec-registry cache: a
+                # post created a moment ago is already in this query's result
+                # while the cache may not have refreshed yet.
+                "label": row.label_uk,
             }
             for row in rows
         ],
@@ -233,7 +231,7 @@ async def list_specializations_for_management(
             {
                 "id": row.id,
                 "value": row.code,
-                "label": _spec_label(row.code),
+                "label": row.label_uk,
                 "is_retired": row.is_retired,
                 "is_high_rate": row.is_high_rate,
                 "display_order": row.display_order,
@@ -526,7 +524,7 @@ async def create_specialization(
     spec = await admin_service.create_specialization(db, data.name, current_user, background_tasks)
     return {
         "status": "success",
-        "data": {"id": spec.id, "value": spec.code, "label": _spec_label(spec.code)},
+        "data": {"id": spec.id, "value": spec.code, "label": spec.label_uk},
     }
 
 

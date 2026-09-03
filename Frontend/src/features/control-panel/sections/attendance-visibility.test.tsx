@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -8,8 +8,9 @@ import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { adminApi } from '@/api/admin.api';
 import { directorApi } from '@/api/director.api';
 import { staffApi } from '@/api/staff.api';
+import { foremanApi } from '@/api/foreman.api';
 import HRTab from './HRTab';
-import RosterPanel from './widgets/RosterPanel';
+import RosterPanelRaw from './widgets/RosterPanel';
 import StatsRow from './widgets/StatsRow';
 import {
     formatMarkClock,
@@ -35,18 +36,43 @@ vi.mock('@/api/admin.api', () => ({
     adminApi: { updateWorkerProfile: vi.fn(), getWorkerContacts: vi.fn() },
 }));
 vi.mock('@/api/staff.api', () => ({ staffApi: { getSpecializations: vi.fn() } }));
+// Since «Е5» the roster names a post through the dictionary, and the hook that
+// does it reads the session first to learn whether it may ask. These tests are
+// about which cards are on screen, not about what they are captioned, so the
+// viewer here holds no rights and every card reads the shipped map — the
+// wording the assertions below were written against.
+vi.mock('@/api/foreman.api', () => ({ foremanApi: { checkSession: vi.fn() } }));
 
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(directorApi.downloadAttendanceMerge).mockResolvedValue(undefined);
     vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
     vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({ phone: null, email: null });
+    vi.mocked(foremanApi.checkSession).mockResolvedValue({ status: 'success', permissions: [] });
     vi.mocked(staffApi.getSpecializations).mockResolvedValue([
         { value: 'trainee', label: 'Стажер' },
         { value: 'solderer', label: 'Пайщик' },
         { value: 'welder', label: 'Зварювальник' },
     ]);
 });
+
+/**
+ * The roster with a query client around it.
+ *
+ * Every `<RosterPanel>` below is this one: the post on a card is a query since
+ * «Е5», and a component that reads one cannot be rendered bare. A fresh client
+ * per mount, so one test's dictionary cannot reach the next.
+ */
+function RosterPanel(props: ComponentProps<typeof RosterPanelRaw>) {
+    const [client] = useState(
+        () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+    );
+    return (
+        <QueryClientProvider client={client}>
+            <RosterPanelRaw {...props} />
+        </QueryClientProvider>
+    );
+}
 
 /**
  * The director must be able to see everyone, not only who is missing.

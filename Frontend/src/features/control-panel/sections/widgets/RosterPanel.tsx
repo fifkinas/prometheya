@@ -13,7 +13,8 @@ import {
     type RosterStatusFilter,
 } from '@/features/control-panel/sections/director.utils';
 import { EMPLOYMENT_TINT, type EmploymentKind } from '@/lib/employment';
-import { compareWorkers, getRoleLabel, normalizeRoleKey } from '@/lib/roles';
+import { compareWorkers, normalizeRoleKey } from '@/lib/roles';
+import { useSpecLabels } from '@/features/staff/useSpecLabels';
 import { hasStarted } from '@/lib/date';
 import type { LiveAttendanceRow } from '@/api/director.api';
 import type { StaffMember } from '@/api/admin.api';
@@ -182,6 +183,16 @@ interface WorkerCardProps {
      * other prop on this component.
      */
     showTint: boolean;
+    /**
+     * The post as a person reads it, already resolved by the panel.
+     *
+     * A string and not the `useSpecLabels` function, for the same reason
+     * `showTint` is a boolean and not a hook call: this card is memoized and
+     * fifty of them render off one dictionary. A string prop compares by value,
+     * so a card whose post did not move does not re-render when the dictionary
+     * finally lands.
+     */
+    specLabel: string;
 }
 
 /**
@@ -205,6 +216,7 @@ const WorkerCard = memo(function WorkerCard({
     onSelect,
     staggerDelayMs,
     showTint,
+    specLabel,
 }: WorkerCardProps) {
     const { badge, marker, commentTip } = renderAttendanceStatus(record, worker.is_management);
     const hasConflict = record?.has_conflict || false;
@@ -292,7 +304,7 @@ const WorkerCard = memo(function WorkerCard({
                 </span>
             </span>
             <span className="mt-auto flex w-full flex-col gap-1">
-                <span className="truncate overline">{getRoleLabel(worker.specialization)}</span>
+                <span className="truncate overline">{specLabel}</span>
                 {/* Two counts of the day, each under its own word. They differ
                     all day by design — the label is printed before the battery
                     is built, the work is written up after it — and the roster
@@ -342,6 +354,11 @@ export default function RosterPanel({
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
     const [employmentFilter, setEmploymentFilter] = useState<'' | EmploymentKind>('');
+    // The roster payload carries the stored code only. Since «Е5» that code is
+    // an English slug for every post the director typed, so the dictionary is
+    // what turns `motalnyk` back into «Мотальник» — here, in the filter
+    // dropdown, and in the stealth section below.
+    const specLabel = useSpecLabels();
 
     // First-mount gate for the entrance stagger. The flip must be async (the
     // compiler lint rejects a bare setState in an effect body) and must land
@@ -551,7 +568,7 @@ export default function RosterPanel({
                         <option value="">Всі посади</option>
                         {uniqueSpecsRaw.map((s) => (
                             <option key={s} value={s}>
-                                {getRoleLabel(s)}
+                                {specLabel(s)}
                             </option>
                         ))}
                     </select>
@@ -654,6 +671,7 @@ export default function RosterPanel({
                             onSelect={onSelectWorker}
                             staggerDelayMs={entrance ? Math.min(index, 8) * 25 : null}
                             showTint={showTint}
+                            specLabel={specLabel(w.specialization)}
                         />
                     ))}
                 </div>
@@ -726,7 +744,7 @@ export default function RosterPanel({
                                     </span>
                                     <span className="mt-auto flex w-full flex-col gap-1">
                                         <span className="truncate overline">
-                                            {getRoleLabel(w.specialization)}
+                                            {specLabel(w.specialization)}
                                         </span>
                                         {/* Distinguish level 2 inside the stealth section:
                                             both is_hidden levels live here, but only 2

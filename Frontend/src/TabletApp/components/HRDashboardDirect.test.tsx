@@ -5,6 +5,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import { foremanApi } from '@/api/foreman.api';
+import { staffApi } from '@/api/staff.api';
 import HRDashboardDirect from './HRDashboardDirect';
 
 /**
@@ -127,6 +129,10 @@ vi.mock('@/api/admin.api', () => ({
 vi.mock('@/api/staff.api', () => ({
     staffApi: { getSpecializations: vi.fn().mockResolvedValue([]) },
 }));
+// `useSpecLabels` reads the session answer itself rather than trusting a prop,
+// so the mock above `useManagementSession` is not enough for it: this screen
+// opens on `view_all_logs`, and the dictionary is behind `register_workers`.
+vi.mock('@/api/foreman.api', () => ({ foremanApi: { checkSession: vi.fn() } }));
 
 function renderDashboard() {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -145,7 +151,16 @@ function renderDashboard() {
 
 describe('HRDashboardDirect', () => {
     beforeEach(() => {
+        // The call history too: one test below asserts that the dictionary was
+        // never asked for, and it cannot see its own requests apart from the
+        // ones the tests above it made.
+        vi.clearAllMocks();
         session.permissions = ['view_all_logs', 'register_workers', 'manage_posts'];
+        vi.mocked(foremanApi.checkSession).mockResolvedValue({
+            status: 'success',
+            permissions: session.permissions,
+        });
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
     });
 
     it('opens on the calendar, as it always did', () => {
@@ -164,6 +179,46 @@ describe('HRDashboardDirect', () => {
         expect(screen.getByText('Форма реєстрації')).toBeInTheDocument();
         expect(screen.getByText('Пайщик Павло')).toBeInTheDocument();
         expect(screen.getByText('№ 102')).toBeInTheDocument();
+    });
+
+    /**
+     * «Е5»: what HR types into «Довідник посад» is stored as an English slug,
+     * and «Штат» prints the stored code under every name.
+     */
+    it('names a post from the dictionary in «Штат», and falls back without it', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
+            { value: 'solderer', label: 'Мотальник' },
+        ]);
+        renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Штат' }));
+
+        // Two people are stored as `solderer`, which the stub above renames.
+        expect(await screen.findAllByText('Мотальник')).toHaveLength(2);
+        expect(screen.queryByText('Паяльник')).not.toBeInTheDocument();
+        // «Кадровик Катерина» is `hr` — a management job title with no
+        // dictionary row of its own, so the shipped map still names her. Twice
+        // on screen: her card, and the caption under her name in the sidebar.
+        expect(screen.getAllByText('HR-Менеджер').length).toBeGreaterThan(0);
+    });
+
+    it('asks for no dictionary at all without register_workers', async () => {
+        // The screen opens on `view_all_logs`, so a foreman can be standing in
+        // front of it. Asking would spend a 403 on every load of the tab.
+        const user = userEvent.setup();
+        session.permissions = ['view_all_logs'];
+        vi.mocked(foremanApi.checkSession).mockResolvedValue({
+            status: 'success',
+            permissions: ['view_all_logs'],
+        });
+        renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Штат' }));
+
+        expect(await screen.findAllByText('Паяльник')).toHaveLength(2);
+        expect(screen.queryByText('Мотальник')).not.toBeInTheDocument();
+        expect(staffApi.getSpecializations).not.toHaveBeenCalled();
     });
 
     it('never puts a pay rate on a screen that lives in the shop', async () => {

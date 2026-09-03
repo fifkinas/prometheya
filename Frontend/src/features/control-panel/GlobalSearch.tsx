@@ -6,7 +6,8 @@ import { directorApi, type Material } from '@/api/director.api';
 import { staffApi } from '@/api/staff.api';
 import { directorKeys, staffKeys } from '@/api/queryKeys';
 import { EmptyState, Input, Modal } from '@/components/ui';
-import { compareWorkers, getRoleLabel } from '@/lib/roles';
+import { compareWorkers } from '@/lib/roles';
+import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
 import { sectionLabel, type TabId } from './nav';
 
@@ -100,6 +101,14 @@ export default function GlobalSearch({
         enabled: isOpen && canSeePrinters,
     });
 
+    // The post under a name in the results. Gated like everything else in this
+    // component — nothing is requested for a viewer who never opens the
+    // palette, and the hook adds the permission check of its own. It is NOT the
+    // `posts` query above: that one lists the dictionary as its own section and
+    // rides on manage_posts, which most people who search for a surname do not
+    // hold.
+    const specLabel = useSpecLabels({ enabled: isOpen });
+
     const groups = useMemo(() => {
         const needle = fold(query.trim());
         if (!needle) return [];
@@ -126,7 +135,7 @@ export default function GlobalSearch({
                     .map((w) => ({
                         id: `person-${w.id}`,
                         title: w.full_name,
-                        hint: `${getRoleLabel(w.specialization)} · таб. ${w.unique_code}`,
+                        hint: `${specLabel(w.specialization)} · таб. ${w.unique_code}`,
                         section: 'people' as const,
                         workerId: w.id,
                     })),
@@ -212,6 +221,7 @@ export default function GlobalSearch({
         canSeeWarehouse,
         canSeePosts,
         canSeePrinters,
+        specLabel,
     ]);
 
     const flat = useMemo(() => groups.flatMap((g) => g.hits), [groups]);

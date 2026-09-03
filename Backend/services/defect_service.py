@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.output import consolidate_output, defect_rate
-from core.schemas import ROLE_TRANSLATIONS
+from core.schemas import post_label
 from core.timeutils import today_kyiv
 from database.models import AdminActionLog, DefectReason, Shift, Worker, WorkLog
 
@@ -114,6 +114,50 @@ async def set_defect_reason_retired(
     return reason
 
 
+async def delete_reason(db: AsyncSession, reason_id: int, current_user: Worker) -> dict:
+    """Drop a reason out of the dictionary outright.
+
+    Retirement is the right answer for a cause the plant has stopped seeing:
+    it leaves the word in the list and takes it out of the foreman's dropdown.
+    What retirement is not is a way to undo a typo, and a dictionary that only
+    ever grows is a dropdown a foreman reads past every shift.
+
+    **Records that name it are not touched, and cannot be.**
+    `work_logs.defect_reason` is a text column with no foreign key behind it
+    (models.py), so a defect already filed keeps the words it was filed under
+    and every report keeps counting it. That is what makes this safe here, and
+    it is the same reason the battery card can be deleted.
+
+    Returns what went, so the confirmation the director accepted can be
+    checked against what actually happened.
+    """
+    res = await db.execute(select(DefectReason).where(DefectReason.id == reason_id))
+    reason = res.scalar_one_or_none()
+    if not reason:
+        raise NotFoundError("Причину браку не знайдено")
+
+    code = str(reason.code)
+
+    # How many records will keep naming it after it stops existing. Read before
+    # the delete for the journal line: the point of the entry is that a
+    # director can see the history was left standing.
+    kept = (
+        await db.execute(select(func.count(WorkLog.id)).where(WorkLog.defect_reason == code))
+    ).scalar_one()
+
+    await db.delete(reason)
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Якість",
+            description=f"Видалено причину браку «{code}» "
+            f"(записів у журналах, де вона залишилась текстом: {kept})",
+        )
+    )
+    await db.commit()
+    return {"id": reason_id, "code": code, "work_logs": kept}
+
+
 def _bump(bucket: dict, name: str, good: int, defect: int) -> None:
     row = bucket.setdefault(name, {"good": 0, "defect": 0})
     row["good"] += good
@@ -196,7 +240,7 @@ async def get_quality_analytics(db: AsyncSession, date_from: date, date_to: date
                 "is_defect": is_defect,
                 "worker_key": worker_key,
                 "worker_name": name or "Видалений працівник",
-                "specialization": ROLE_TRANSLATIONS.get(spec or role, spec or role or "—"),
+                "specialization": post_label(spec or role) or "—",
                 "battery_name": battery or "Невідомо",
             }
         )

@@ -110,6 +110,31 @@ describe('MyProfileModal', () => {
         expect(screen.getByLabelText('Телефон')).toBeInTheDocument();
     });
 
+    /**
+     * «Е5»: the code is an English slug and the Ukrainian belongs to the
+     * dictionary, which this screen cannot read — «Мій профіль» opens on a
+     * worker's own phone, and /admin/specializations answers a worker 403. The
+     * server resolves the label and sends it beside the code.
+     */
+    it('prints the post the server named rather than the stored code', async () => {
+        vi.mocked(authApi.getProfile).mockResolvedValue({
+            ...PROFILE,
+            specialization: 'motalnyk',
+            specialization_label: 'Мотальник',
+        });
+        renderModal();
+
+        expect(await screen.findByText('Мотальник')).toBeInTheDocument();
+        expect(screen.queryByText('motalnyk')).not.toBeInTheDocument();
+    });
+
+    it('falls back to the shipped map when the answer carries no label', async () => {
+        // A rolled-back server. The screen is one line poorer, not broken.
+        renderModal();
+
+        expect(await screen.findByText('Паяльник')).toBeInTheDocument();
+    });
+
     it('sends only the field that changed', async () => {
         const user = userEvent.setup();
         vi.mocked(authApi.updateProfile).mockResolvedValue({ ...PROFILE, phone: '0509998877' });

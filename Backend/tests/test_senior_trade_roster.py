@@ -20,10 +20,17 @@ from services.foreman_service import get_allowed_workers
 pytestmark = pytest.mark.asyncio
 
 
-async def trainee_post(db, code: str, next_posts: list[str] | None):
-    """A trainee row in «Довідник посад», replacing any seeded one for the code."""
+async def trainee_post(db, code: str, next_posts: list[str] | None, label: str):
+    """A trainee row in «Довідник посад», replacing any seeded one for the code.
+
+    `code` is the English slug the rule is written against — `label` is only
+    the Ukrainian this dictionary row would read as on a screen, NOT NULL
+    since f3b8d2c6a917 and never consulted by `get_allowed_workers`.
+    """
     await db.execute(delete(Specialization).where(Specialization.code == code))
-    db.add(Specialization(code=code, is_trainee=True, trainee_next_posts=next_posts))
+    db.add(
+        Specialization(code=code, label_uk=label, is_trainee=True, trainee_next_posts=next_posts)
+    )
     await db.flush()
 
 
@@ -33,7 +40,9 @@ async def sees(db, senior, worker) -> bool:
 
 
 async def test_a_senior_solderer_sees_the_whole_soldering_trade(db, make_worker):
-    await trainee_post(db, "trainee_solderer", ["solderer", "connector_solderer"])
+    await trainee_post(
+        db, "trainee_solderer", ["solderer", "connector_solderer"], "Стажер паяльник"
+    )
     senior = await make_worker("sub_admin", specialization="senior_solderer")
     solderer = await make_worker("worker", specialization="solderer")
     connectors = await make_worker("worker", specialization="connector_solderer")
@@ -49,8 +58,10 @@ async def test_a_senior_solderer_sees_the_whole_soldering_trade(db, make_worker)
 
 
 async def test_a_senior_welder_sees_welders_and_the_trainees_who_will_be_welders(db, make_worker):
-    await trainee_post(db, "trainee_welder", ["welder"])
-    await trainee_post(db, "trainee_solderer", ["solderer", "connector_solderer"])
+    await trainee_post(db, "trainee_welder", ["welder"], "Стажер зварник")
+    await trainee_post(
+        db, "trainee_solderer", ["solderer", "connector_solderer"], "Стажер паяльник"
+    )
     senior = await make_worker("sub_admin", specialization="senior_welder")
     welder = await make_worker("worker", specialization="welder")
     his_trainee = await make_worker("worker", specialization="trainee_welder")
@@ -70,7 +81,7 @@ async def test_a_trainee_whose_trade_is_undecided_is_on_every_seniors_list(db, m
     allowed to mark, standing on the floor all day, absent from the timesheet
     because a dictionary row had an empty column.
     """
-    await trainee_post(db, "trainee", None)
+    await trainee_post(db, "trainee", None, "Стажер")
     solderers = await make_worker("sub_admin", specialization="senior_solderer")
     welders = await make_worker("sub_admin", specialization="senior_welder")
     undecided = await make_worker("worker", specialization="trainee")

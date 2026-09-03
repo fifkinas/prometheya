@@ -15,10 +15,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import IncompleteWorkersPanel from './IncompleteWorkersPanel';
 import { staffApi, type IncompleteWorker } from '@/api/staff.api';
+import { foremanApi } from '@/api/foreman.api';
 
 vi.mock('@/api/staff.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/staff.api')>();
-    return { ...actual, staffApi: { getIncompleteWorkers: vi.fn() } };
+    return { ...actual, staffApi: { getIncompleteWorkers: vi.fn(), getSpecializations: vi.fn() } };
+});
+// The post under each name is resolved through the dictionary since «Е5», and
+// the hook behind it reads the session to decide whether it may ask at all.
+vi.mock('@/api/foreman.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/foreman.api')>();
+    return { ...actual, foremanApi: { checkSession: vi.fn() } };
 });
 
 const person = (over: Partial<IncompleteWorker> = {}): IncompleteWorker => ({
@@ -45,6 +52,11 @@ function renderPanel() {
 
 beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(foremanApi.checkSession).mockResolvedValue({
+        status: 'success',
+        permissions: ['register_workers'],
+    });
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
 });
 
 describe('IncompleteWorkersPanel', () => {
@@ -90,5 +102,43 @@ describe('IncompleteWorkersPanel', () => {
 
         await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('503 Service'));
         expect(screen.queryByText('Усі картки заповнені')).not.toBeInTheDocument();
+    });
+
+    /**
+     * «Е5»: the row carries an English slug, and this list is where a new hire
+     * on a post the director typed last week is most likely to be standing.
+     */
+    it('names a post the director typed, and falls back for a code the dictionary lacks', async () => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
+            { value: 'motalnyk', label: 'Мотальник' },
+        ]);
+        vi.mocked(staffApi.getIncompleteWorkers).mockResolvedValue([
+            person({ specialization: 'motalnyk' }),
+            person({ id: 2, full_name: 'Петренко Петро', specialization: 'senior_welder' }),
+        ]);
+        renderPanel();
+
+        expect(await screen.findByText('Мотальник')).toBeInTheDocument();
+        expect(screen.queryByText('motalnyk')).not.toBeInTheDocument();
+        // Not in the dictionary — a management job title or a retired post —
+        // so the map compiled into the bundle answers, as it always did.
+        expect(screen.getByText('Старший зварник')).toBeInTheDocument();
+    });
+
+    it('reads the shipped map alone for a viewer who may not read the dictionary', async () => {
+        vi.mocked(foremanApi.checkSession).mockResolvedValue({
+            status: 'success',
+            permissions: ['view_all_logs'],
+        });
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
+            { value: 'solderer', label: 'Мотальник' },
+        ]);
+        vi.mocked(staffApi.getIncompleteWorkers).mockResolvedValue([
+            person({ specialization: 'solderer' }),
+        ]);
+        renderPanel();
+
+        expect(await screen.findByText('Паяльник')).toBeInTheDocument();
+        expect(staffApi.getSpecializations).not.toHaveBeenCalled();
     });
 });

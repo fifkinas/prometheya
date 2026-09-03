@@ -5,7 +5,7 @@ import { Avatar, Badge, Card, CardHeader } from '@/components/ui';
 import { staffApi, type TraineeEmployment } from '@/api/staff.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { staffKeys } from '@/api/queryKeys';
-import { getRoleLabel } from '@/lib/roles';
+import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
 /** «5 днів», «2 дні», «21 день» — the count is read aloud, so it has to agree. */
 function daysWord(n: number): string {
@@ -41,6 +41,9 @@ export default function TraineeEmploymentPanel({
         queryKey: staffKeys.finishedTrainees(),
         queryFn: staffApi.getFinishedTrainees,
     });
+    // A trainee post is exactly the kind the director types in the panel, so
+    // this list is the likeliest place a raw slug would have surfaced.
+    const specLabel = useSpecLabels();
 
     const rows = data ?? [];
     // An error still speaks: a section that vanished on a failed request would
@@ -100,7 +103,7 @@ export default function TraineeEmploymentPanel({
                                         </span>
                                     </span>
                                     <span className="truncate overline">
-                                        {getRoleLabel(person.specialization) || 'Без посади'}
+                                        {specLabel(person.specialization)}
                                     </span>
                                 </span>
                                 {/* The days, not a tick: five is «щойно» and

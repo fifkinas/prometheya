@@ -18,13 +18,8 @@ import { staffKeys } from '@/api/queryKeys';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
 import { formatStartDate, todayLocalISO } from '@/lib/date';
-import {
-    SYSTEM_ROLE_RANK,
-    canManageRank,
-    compareWorkers,
-    getRoleLabel,
-    systemRoleLabel,
-} from '@/lib/roles';
+import { SYSTEM_ROLE_RANK, canManageRank, compareWorkers, systemRoleLabel } from '@/lib/roles';
+import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
 /**
  * Two sections, not one — «доступ не только к HR-календарь, но и к штату»
@@ -132,6 +127,16 @@ export default function HRDashboardDirect() {
         return [...rows].sort(compareWorkers);
     }, [dashboardData]);
 
+    // The post under every name in «Штат». The roster sends the stored code,
+    // and since «Е5» a post typed into «Довідник посад» is an English slug the
+    // shipped map cannot name — the dictionary can.
+    //
+    // The right is passed explicitly although the hook checks it too: this
+    // screen opens on `view_all_logs`, so a foreman can be standing here
+    // without `register_workers`, and the gate reads better where the session
+    // answer is in hand than three files away.
+    const specLabel = useSpecLabels({ enabled: permissions.includes('register_workers') });
+
     // While authorisation is being checked or data is loading, show the loader
     if (isAuthChecking || !isReady || (isDataLoading && !dashboardData)) {
         return <FullScreenLoader label="Завантажуємо панель" />;
@@ -222,7 +227,7 @@ export default function HRDashboardDirect() {
                                             </span>
                                             <span className="mt-auto flex w-full min-w-0 flex-col items-start gap-2 overflow-hidden pt-3">
                                                 <span className="w-full truncate overline">
-                                                    {getRoleLabel(person.specialization)}
+                                                    {specLabel(person.specialization)}
                                                 </span>
                                                 <span className="flex flex-wrap items-center gap-1.5">
                                                     <Badge tone="neutral" size="sm">
@@ -287,7 +292,10 @@ export default function HRDashboardDirect() {
                         bring them back from. Behind the right, not the role —
                         a bundle without it gets no empty section. */}
                     {permissions.includes('archive_workers') && (
-                        <ArchivedWorkersPanel title="Архів" />
+                        <ArchivedWorkersPanel
+                            title="Архів"
+                            canDelete={permissions.includes('delete_workers')}
+                        />
                     )}
                 </div>
             )}

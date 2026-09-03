@@ -194,6 +194,131 @@ class TestTheDictionary:
         assert stored.defect_reason == "Тріщина корпусу"
 
 
+class TestDeletingAReason:
+    """
+    Retiring is for a fault the plant stopped seeing; deleting is for the entry
+    that should never have been typed. Both leave the records alone, and these
+    tests exist to keep the second one that way — a dictionary edit that could
+    reach back into filed defects would destroy the only thing recording a
+    cause is for.
+    """
+
+    async def test_a_reason_that_is_not_there(self, db, make_worker):
+        from core.errors import NotFoundError
+
+        director = await make_worker("super_admin")
+        with pytest.raises(NotFoundError) as excinfo:
+            await defect_service.delete_reason(db, 10_000, director)
+        assert excinfo.value.detail == "Причину браку не знайдено"
+
+    async def test_it_leaves_the_dictionary(self, db, make_worker):
+        director = await make_worker("super_admin")
+        reason = await defect_service.create_defect_reason(db, "Тріщина корпусу", director)
+
+        gone = await defect_service.delete_reason(db, reason.id, director)
+
+        assert gone["code"] == "Тріщина корпусу"
+        everything = await defect_service.get_defect_reasons(db, include_retired=True)
+        assert "Тріщина корпусу" not in [r.code for r in everything]
+
+    async def test_records_that_name_it_keep_naming_it(self, db, make_worker, make_shift):
+        """
+        The one that matters. `work_logs.defect_reason` is the chosen text and
+        not a reference, so a defect filed last month keeps the words it was
+        filed under after the dictionary entry stops existing — and every
+        report keeps counting it under those words.
+        """
+        director = await make_worker("super_admin")
+        foreman = await make_worker("sub_admin")
+        worker = await make_worker("worker")
+        shift = await make_shift(foreman, status="draft")
+
+        reason = await defect_service.create_defect_reason(db, "Тріщина корпусу", director)
+        db.add(
+            WorkLog(
+                shift_id=shift.id,
+                worker_id=worker.id,
+                battery_name="6СТ-190",
+                task_type="Паяння",
+                amount=2,
+                is_defect=True,
+                defect_reason="Тріщина корпусу",
+            )
+        )
+        await db.flush()
+
+        gone = await defect_service.delete_reason(db, reason.id, director)
+
+        stored = (
+            await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
+        ).scalar_one()
+        assert stored.defect_reason == "Тріщина корпусу"
+        # And the director was told how many such records they were leaving.
+        assert gone["work_logs"] == 1
+
+    async def test_the_journal_says_what_went(self, db, make_worker):
+        from database.models import AdminActionLog
+
+        director = await make_worker("super_admin", full_name="Директор Дмитро")
+        reason = await defect_service.create_defect_reason(db, "Тріщина корпусу", director)
+
+        await defect_service.delete_reason(db, reason.id, director)
+
+        res = await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Якість"))
+        entries = res.scalars().all()
+        lines = [e.description for e in entries]
+        assert any(line.startswith("Видалено причину браку «Тріщина корпусу»") for line in lines)
+        assert all(e.admin_name == "Директор Дмитро" for e in entries)
+
+
+class TestTheDeleteRoute:
+    async def test_a_foreman_may_not_edit_the_dictionary(
+        self, db, client, auth_cookie, make_worker
+    ):
+        """
+        The route sits behind MANAGE_SYSTEM like the other two writes. A
+        foreman picks reasons from this list all shift; nothing about that
+        makes the list his to shorten.
+        """
+        director = await make_worker("super_admin")
+        foreman = await make_worker("sub_admin")
+        reason = await defect_service.create_defect_reason(db, "Тріщина корпусу", director)
+
+        resp = await client.delete(
+            f"/api/v1/director/quality/reasons/{reason.id}", headers=auth_cookie(foreman)
+        )
+
+        assert resp.status_code == 403
+        assert "Тріщина корпусу" in [
+            r.code for r in await defect_service.get_defect_reasons(db, include_retired=True)
+        ]
+
+    async def test_a_director_deletes_it(self, db, client, auth_cookie, make_worker):
+        director = await make_worker("super_admin")
+        reason = await defect_service.create_defect_reason(db, "Тріщина корпусу", director)
+
+        resp = await client.delete(
+            f"/api/v1/director/quality/reasons/{reason.id}", headers=auth_cookie(director)
+        )
+
+        assert resp.status_code == 200
+        assert resp.json()["data"]["code"] == "Тріщина корпусу"
+
+    async def test_deleting_it_twice_answers_in_ukrainian(
+        self, db, client, auth_cookie, make_worker
+    ):
+        director = await make_worker("super_admin")
+        reason = await defect_service.create_defect_reason(db, "Тріщина корпусу", director)
+        await defect_service.delete_reason(db, reason.id, director)
+
+        resp = await client.delete(
+            f"/api/v1/director/quality/reasons/{reason.id}", headers=auth_cookie(director)
+        )
+
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "Причину браку не знайдено"
+
+
 class TestTheConstraint:
     async def test_the_database_refuses_a_reason_on_good_output(self, db, make_worker, make_shift):
         """

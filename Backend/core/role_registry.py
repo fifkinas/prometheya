@@ -302,9 +302,12 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # A senior's rights are a worker's rights plus the trainee series — the
     # bundle exists to carry the password login (long_session). It is
     # deliberately NOT management: seniors stay line workers everywhere else —
-    # «авто-явка» default rows, no elite/control-panel, and absent both from
-    # «Статуси бригадирів» and from broadcasts. The trainee labels are here
-    # because the senior solderer is who a trainee is handed to on day one.
+    # «авто-явка» default rows, no elite/control-panel, absent from broadcasts.
+    # They DO appear on «Статуси бригадирів» (and the /tv copy of it) since
+    # 03.09.2026: the board asks «who may submit a shift», which SUBMIT_REPORTS
+    # below answers yes to — the owner confirmed that is the point. The trainee
+    # labels are here because the senior solderer is who a trainee is handed to
+    # on day one.
     "senior": RoleRecord(
         code="senior",
         label_uk="Старший (вхід без QR)",

@@ -37,6 +37,7 @@ from core.security import (
     refresh_kiosk_settings,
     session_security_warnings,
 )
+from core.spec_registry import refresh_specs
 from database.config import AsyncSessionLocal
 from services import telegram_service
 from services.health_service import health_snapshot
@@ -64,6 +65,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # director in to fix it.
     async with AsyncSessionLocal() as db:
         await refresh_roles(db)
+        # The post labels beside them, same floor: until the first successful
+        # read the seeded codes translate through ROLE_TRANSLATIONS and only
+        # the director-typed posts render as slugs.
+        await refresh_specs(db)
         # Printer cards, for the same reason and with the same floor: a failure
         # leaves the map that ships in the image, so the shop keeps printing on
         # this morning's geometry rather than not at all.
@@ -137,6 +142,7 @@ CONSTRAINT_MESSAGES = {
     "uq_attendances_shift_worker": "Цей працівник уже є в табелі цієї зміни",
     "uq_battery_specs_name_material": "Цей матеріал уже є у специфікації цієї батареї",
     "uq_specializations_code": "Така посада вже існує",
+    "ck_specializations_code_slug": "Код посади має бути латиницею (a-z, цифри, підкреслення)",
     "ix_materials_name": "Матеріал з такою назвою вже існує",
     "ix_workers_unique_code": "Працівник з таким номером уже існує",
     "workers_phone_key": "Цей номер телефону вже зареєстровано",

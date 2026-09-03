@@ -59,7 +59,7 @@ export const useDirectorData = (workerCode: string | null, attDate: string, show
             // dead panel cannot blank the other six.
             const [shifts, analytics, attendance, workers, phases, materials, specs] =
                 await Promise.all([
-                    directorApi.getLiveShifts().catch(() => [] as ShiftLiveStatus[]),
+                    directorApi.getLiveShifts(attDate).catch(() => [] as ShiftLiveStatus[]),
                     directorApi.getAnalytics().catch(() => null),
                     directorApi
                         .getLiveAttendance(attDate, showDrafts)

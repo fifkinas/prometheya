@@ -7,6 +7,10 @@
  * a draft, and only for a viewer who holds `override_attendance` — an elite
  * foreman reaches this panel without that right and the server refuses him,
  * so the button must not be there to tease a 403.
+ *
+ * The header is pinned here too: since 03.09.2026 the panel follows the
+ * «Дані за день» picker instead of always answering about today, and the only
+ * place a reader can tell which day they are looking at is that subtitle.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -66,9 +70,16 @@ function makeWrapper() {
     );
 }
 
-function renderPanel(shifts: ShiftLiveStatus[], canSubmitForForeman = true) {
+/** The picker's value, in the ISO shape the panel is handed by MainTab. */
+const ATT_DATE = '2026-09-03';
+
+function renderPanel(shifts: ShiftLiveStatus[], canSubmitForForeman = true, attDate = ATT_DATE) {
     return render(
-        <LiveShiftsPanel visibleLiveShifts={shifts} canSubmitForForeman={canSubmitForForeman} />,
+        <LiveShiftsPanel
+            visibleLiveShifts={shifts}
+            canSubmitForForeman={canSubmitForForeman}
+            attDate={attDate}
+        />,
         { wrapper: makeWrapper() },
     );
 }
@@ -83,6 +94,23 @@ beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(directorApi.closeShift).mockResolvedValue({ status: 'success' });
     vi.mocked(directorApi.reopenShift).mockResolvedValue({ status: 'success' });
+});
+
+describe('which day the board is answering about', () => {
+    /* The list stopped being «зараз» when it started following the date
+       picker: a closed shift from 18.08 looks exactly like a closed shift
+       from today, so the header has to say which one it is. */
+    it('names the picked day beside the count', () => {
+        renderPanel([DRAFT, CLOSED]);
+
+        expect(screen.getByText('Бригадирів у списку: 2 · за 03.09.2026')).toBeInTheDocument();
+    });
+
+    it('follows the picker to another day', () => {
+        renderPanel([DRAFT], true, '2026-08-18');
+
+        expect(screen.getByText('Бригадирів у списку: 1 · за 18.08.2026')).toBeInTheDocument();
+    });
 });
 
 describe('submitting a shift for its foreman', () => {

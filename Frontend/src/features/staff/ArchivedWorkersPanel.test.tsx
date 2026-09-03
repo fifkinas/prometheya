@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import ArchivedWorkersPanel from './ArchivedWorkersPanel';
 import { adminApi, type ArchivedWorker } from '@/api/admin.api';
+import { foremanApi } from '@/api/foreman.api';
+import { staffApi } from '@/api/staff.api';
 
 vi.mock('@/api/admin.api', () => ({
     adminApi: {
@@ -15,6 +17,19 @@ vi.mock('@/api/admin.api', () => ({
         restoreWorker: vi.fn(),
     },
 }));
+
+vi.mock('@/api/foreman.api', () => ({
+    foremanApi: {
+        deleteWorker: vi.fn(),
+        // The card names the post through the dictionary since «Е5», and the
+        // hook behind it reads the session to learn whether it may ask.
+        checkSession: vi.fn(),
+    },
+}));
+vi.mock('@/api/staff.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/staff.api')>();
+    return { ...actual, staffApi: { getSpecializations: vi.fn() } };
+});
 
 const person = (over: Partial<ArchivedWorker>): ArchivedWorker => ({
     id: 12,
@@ -34,7 +49,7 @@ const CROWD = [
     person({ id: 14, unique_code: '203', full_name: 'Звільнився Богдан' }),
 ];
 
-function renderPanel() {
+function renderPanel({ canDelete = false }: { canDelete?: boolean } = {}) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -45,7 +60,7 @@ function renderPanel() {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<ArchivedWorkersPanel />, { wrapper });
+    return render(<ArchivedWorkersPanel canDelete={canDelete} />, { wrapper });
 }
 
 const search = () => screen.getByLabelText('Пошук в архіві');
@@ -121,6 +136,11 @@ describe('opening an archived person', () => {
         vi.clearAllMocks();
         vi.mocked(adminApi.getArchivedWorkers).mockResolvedValue([leaver]);
         vi.mocked(adminApi.getArchivedCard).mockResolvedValue(CARD);
+        vi.mocked(foremanApi.checkSession).mockResolvedValue({
+            status: 'success',
+            permissions: ['register_workers'],
+        });
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
     });
 
     it('opens the whole card from the row', async () => {
@@ -154,6 +174,44 @@ describe('opening an archived person', () => {
 
         expect(within(card).getByText('№ 101 · Паяльник')).toBeInTheDocument();
         expect(within(card).queryByText('post_1')).not.toBeInTheDocument();
+    });
+
+    /**
+     * «Е5»: the code stored on a leaver is an English slug, and this card is
+     * the only place their post is ever read again.
+     */
+    it('names a post the director typed rather than printing its slug', async () => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
+            { value: 'motalnyk', label: 'Мотальник' },
+        ]);
+        vi.mocked(adminApi.getArchivedCard).mockResolvedValue({
+            ...CARD,
+            specialization: 'motalnyk',
+        });
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: /Пішов Петро/ }));
+        const card = await screen.findByRole('dialog');
+
+        await waitFor(() =>
+            expect(within(card).getByText('№ 101 · Мотальник')).toBeInTheDocument(),
+        );
+    });
+
+    it('falls back to the shipped map for a post the dictionary no longer offers', async () => {
+        // /admin/specializations lists the ASSIGNABLE posts, so a leaver whose
+        // post has since been retired is not in it. The static map answers, and
+        // the person beside them proves the dictionary really did land.
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
+            { value: 'motalnyk', label: 'Мотальник' },
+        ]);
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: /Пішов Петро/ }));
+        const card = await screen.findByRole('dialog');
+
+        await waitFor(() => expect(staffApi.getSpecializations).toHaveBeenCalled());
+        expect(within(card).getByText('№ 101 · Паяльник')).toBeInTheDocument();
     });
 
     it('still prints the bundle when it is one a person was given by name', async () => {
@@ -198,6 +256,87 @@ describe('opening an archived person', () => {
 
         expect(await screen.findByText(/під своїм табельним номером 101/)).toBeInTheDocument();
         expect(adminApi.getArchivedCard).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * The archive holds the payroll number, and holding it is the whole point —
+ * so releasing one is the single action in this panel that no other screen
+ * can take back. It is gated twice: on `delete_workers`, and on the surname.
+ */
+describe('erasing an archived person for good', () => {
+    /** The row's button and the dialog's carry the same words; scope matters. */
+    const dialogButton = async () =>
+        within(await screen.findByRole('dialog')).getByRole('button', {
+            name: 'Видалити назавжди',
+        });
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(adminApi.getArchivedWorkers).mockResolvedValue([leaver]);
+        vi.mocked(foremanApi.deleteWorker).mockResolvedValue({
+            status: 'success',
+            data: { mode: 'delete', full_name: 'Пішов Петро', unique_code: '101' },
+        });
+    });
+
+    it('draws no delete at all for a viewer without the right', async () => {
+        // HR archives people (`archive_workers`) and that is a separate right
+        // from erasing them — an HR viewer sees this list and no delete on it.
+        renderPanel();
+        await screen.findByText('Пішов Петро');
+
+        expect(screen.queryByRole('button', { name: /Видалити назавжди/ })).not.toBeInTheDocument();
+    });
+
+    it('says what goes and what stays without the name on it', async () => {
+        renderPanel({ canDelete: true });
+
+        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
+        const dialog = await screen.findByRole('dialog');
+
+        expect(within(dialog).getByText(/табельний номер 101/)).toBeInTheDocument();
+        expect(within(dialog).getByText(/«Видалений працівник»/)).toBeInTheDocument();
+        expect(within(dialog).getByText(/неможливо/)).toBeInTheDocument();
+    });
+
+    it('will not fire until the surname has been typed back', async () => {
+        renderPanel({ canDelete: true });
+
+        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
+        const go = await dialogButton();
+        const box = screen.getByLabelText(/Щоб підтвердити, введіть «Пішов»/);
+
+        expect(go).toBeDisabled();
+
+        // A prefix is not the name: half a surname is half a reflex.
+        await userEvent.type(box, 'Пішо');
+        expect(go).toBeDisabled();
+
+        await userEvent.type(box, 'в');
+        expect(go).toBeEnabled();
+
+        await userEvent.click(go);
+
+        await waitFor(() => {
+            expect(foremanApi.deleteWorker).toHaveBeenCalledWith(12, 'delete');
+        });
+        expect(await screen.findByText(/Номер 101 звільнено/)).toBeInTheDocument();
+    });
+
+    it('does not ask the surname of the person the last dialog was about', async () => {
+        // The typed answer is cleared when a dialog opens, not when it closes:
+        // otherwise cancelling and reopening arrives already satisfied.
+        renderPanel({ canDelete: true });
+
+        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
+        await userEvent.type(screen.getByLabelText(/Щоб підтвердити/), 'Пішов');
+        await userEvent.click(screen.getByRole('button', { name: 'Скасувати' }));
+
+        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
+
+        expect(await dialogButton()).toBeDisabled();
+        expect(foremanApi.deleteWorker).not.toHaveBeenCalled();
     });
 });
 

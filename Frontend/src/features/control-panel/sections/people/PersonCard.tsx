@@ -21,7 +21,7 @@ import {
     EMPLOYMENT_TONE,
     type EmploymentKind,
 } from '@/lib/employment';
-import { getRoleLabel } from '@/lib/roles';
+import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
 interface PersonCardProps {
     worker: StaffMember;
@@ -98,6 +98,11 @@ export default function PersonCard({
         closeOnSave: false,
     });
 
+    // The list beside this card already names posts through the dictionary;
+    // a header that answers `motalnyk` next to a row saying «Мотальник» reads
+    // as two different posts.
+    const specLabel = useSpecLabels();
+
     // Remembered across people on purpose, and NOT per person: a director
     // checking yesterday's attendance goes down a list doing the same thing to
     // each of them, and a tab that reset to «Дані» on every click would be one
@@ -153,7 +158,7 @@ export default function PersonCard({
                         {/* The badge names a bundle worn ON TOP of the post —
                             «Директор», «Бригадир». Wearing the post's own
                             bundle is the ordinary case and adds nothing. */}
-                        {getRoleLabel(d.worker.specialization) || 'Без посади'}
+                        {specLabel(d.worker.specialization) || 'Без посади'}
                         {d.roleBadge && ` · ${d.roleBadge}`}
                     </span>
                     {/* What the office filed, as SAVED — the Select on «Дані»

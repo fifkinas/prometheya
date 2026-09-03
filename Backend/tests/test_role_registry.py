@@ -287,7 +287,16 @@ async def test_a_bundle_somebody_wears_cannot_be_deleted(client, db, make_worker
 async def test_a_bundle_a_post_defaults_to_cannot_be_deleted(client, db, make_worker, auth_cookie):
     director = await make_worker("super_admin")
     await _make_bundle(db)
-    db.add(Specialization(code="Фрезерувальник", display_order=99, default_role_code=BUNDLE))
+    # Slug in `code`, Ukrainian in `label_uk` — ck_specializations_code_slug
+    # since f3b8d2c6a917. The post is here only to point at the bundle.
+    db.add(
+        Specialization(
+            code="miller",
+            label_uk="Фрезерувальник",
+            display_order=99,
+            default_role_code=BUNDLE,
+        )
+    )
     await db.flush()
 
     res = await client.delete(f"/api/v1/admin/roles/{BUNDLE}", headers=auth_cookie(director))
@@ -299,12 +308,22 @@ async def test_registering_onto_a_post_applies_its_bundle(client, db, make_worke
     there — the owner's own acceptance check for this batch."""
     director = await make_worker("super_admin")
     await _make_bundle(db, permissions=(Permission.PRINT_LABELS,))
-    db.add(Specialization(code="Фрезерувальник", display_order=99, default_role_code=BUNDLE))
+    # Slug in `code`, Ukrainian in `label_uk` — ck_specializations_code_slug
+    # since f3b8d2c6a917. The registration payload names the CODE: that is
+    # what `workers.specialization` stores and what the bundle is looked up by.
+    db.add(
+        Specialization(
+            code="miller",
+            label_uk="Фрезерувальник",
+            display_order=99,
+            default_role_code=BUNDLE,
+        )
+    )
     await db.flush()
 
     res = await client.post(
         "/api/v1/admin/workers",
-        json={"full_name": "Іван Фрезерувальник", "specialization": "Фрезерувальник"},
+        json={"full_name": "Іван Фрезерувальник", "specialization": "miller"},
         headers=auth_cookie(director),
     )
     assert res.status_code == 201, res.text
@@ -329,11 +348,14 @@ async def test_a_new_post_seeds_its_own_worker_clone(client, db, make_worker, au
     )
     assert res.status_code == 201, res.text
 
+    # Found by the name the director typed, not by it as a code: since
+    # f3b8d2c6a917 the typed name is `label_uk` and `code` is its slug.
     stored = (
         await db.execute(
-            Specialization.__table__.select().where(Specialization.code == "Фрезерувальник")
+            Specialization.__table__.select().where(Specialization.label_uk == "Фрезерувальник")
         )
     ).one()
+    assert stored.code == "frezeruvalnyk"
     assert stored.default_role_code == f"post_{stored.id}"
 
     bundle = (
@@ -370,7 +392,9 @@ async def test_the_old_default_role_payload_is_dead(client, db, make_worker, aut
     assert res.status_code == 201, res.text
 
     stored = (
-        await db.execute(Specialization.__table__.select().where(Specialization.code == "Технолог"))
+        await db.execute(
+            Specialization.__table__.select().where(Specialization.label_uk == "Технолог")
+        )
     ).one()
     assert stored.default_role_code == f"post_{stored.id}"
 

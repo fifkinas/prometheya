@@ -11,7 +11,9 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.schemas import ROLE_TRANSLATIONS
+from core.permissions import Permission
+from core.role_registry import LEGACY_MANAGEMENT_SPECIALIZATIONS
+from core.schemas import post_label
 from core.timesheet import (
     locked_record,
     manual_records,
@@ -24,25 +26,34 @@ from database.models import (
     Worker,
 )
 from services.director_common import KYIV_TZ
+from services.role_service import permission_predicate
 from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
 
 
-async def get_live_shifts_status(db: AsyncSession):
-    target_date = datetime.now(KYIV_TZ).date()
+async def get_live_shifts_status(db: AsyncSession, target_date: date | None = None):
+    # None means today — what the /tv screen and the panel's default view ask.
+    # The panel can now also ask about any past day (owner, 03.09.2026):
+    # «хто здав зміну і коли» has to follow the date picker, not the wall clock.
+    if target_date is None:
+        target_date = datetime.now(KYIV_TZ).date()
 
-    # Both columns. `system_role` is the access bundle; `specialization` is the
-    # post, and four people in the plant carry «director» or «shift_supervisor»
-    # THERE -- values that predate the posts dictionary and are in no row of it.
-    # e5b2c8a41f36 retired both as bundles and left them alone as posts, so the
-    # second half of this OR is still what keeps those four on the board.
+    # Who belongs on this board: whoever may SUBMIT a shift, by capability
+    # rather than by a list of bundle codes. The old hand-written
+    # `system_role IN ('sub_admin', 'super_admin')` predates posts-as-data:
+    # once post assignment started repointing system_role to `post_{id}`
+    # bundles, a senior welder with tablet rights stopped matching and fell
+    # off the board while her shifts kept landing (the Ulinets bug,
+    # 03.09.2026). permission_predicate is the same overlay-aware SQL the
+    # Telegram audiences use. The second OR arm keeps the four people whose
+    # «director»/«shift_supervisor» job titles predate the posts dictionary.
     # is_hidden.isnot(True) rather than == False: in SQL `NULL = false` yields NULL,
     # so rows with is_hidden unset (the column is in no migration, and old rows leave
     # it empty) silently dropped out of the foreman list.
     res_admins = await db.execute(
         select(Worker).where(
             or_(
-                Worker.system_role.in_(["sub_admin", "super_admin"]),
-                Worker.specialization.in_(["shift_supervisor", "director"]),
+                permission_predicate(Permission.SUBMIT_REPORTS),
+                Worker.specialization.in_(LEGACY_MANAGEMENT_SPECIALIZATIONS),
             ),
             # Stealth level 2 is the single carve-out from is_hidden: hidden
             # everywhere else, but still on THIS board. `.is_(True)` on the new
@@ -92,7 +103,9 @@ async def get_live_shifts_status(db: AsyncSession):
             }
         )
 
-    result.sort(key=lambda x: x["foreman_name"])
+    # name_sort_key, not the bare string: Python orders Cyrillic by code point,
+    # which put «Іваненко» after «Яременко» — same fix the attendance board got.
+    result.sort(key=lambda x: name_sort_key(x["foreman_name"]))
     return result
 
 
@@ -156,11 +169,7 @@ async def get_live_attendance_board(
             continue
 
         if worker.id not in worker_data:
-            spec_ua = (
-                ROLE_TRANSLATIONS.get(worker.specialization, worker.specialization)
-                if worker.specialization
-                else "Різноробочий"
-            )
+            spec_ua = post_label(worker.specialization) or "Різноробочий"
             worker_data[worker.id] = {
                 # The id is what the dashboard keys its maps by — matching on
                 # full_name collapsed two same-named workers into one card.

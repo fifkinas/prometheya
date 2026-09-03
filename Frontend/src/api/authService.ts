@@ -81,6 +81,15 @@ export const ProfileSchema = z.object({
     full_name: z.string(),
     unique_code: z.string(),
     specialization: z.string().nullable(),
+    /**
+     * The post as the person reads it, resolved by the server («Е5»).
+     *
+     * The code above stays for a client that keys logic off it; this is what
+     * goes on screen. Optional rather than required so that a rolled-back
+     * server — which answers without the field — makes the profile fall back to
+     * the shipped map rather than fail validation and show nothing at all.
+     */
+    specialization_label: z.string().optional(),
     phone: z.string().nullable(),
     email: z.string().nullable(),
     editable: z.array(z.string()),

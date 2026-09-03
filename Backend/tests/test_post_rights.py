@@ -256,7 +256,11 @@ async def test_seeding_a_bundle_translates_the_code_it_is_named_for(db):
     taken = set((await db.execute(select(Specialization.code))).scalars().all())
     code = next(c for c in ROLE_TRANSLATIONS if c not in taken)
 
-    spec = Specialization(code=code, display_order=71)
+    # The label the dictionary would hold for a seeded code since
+    # f3b8d2c6a917 — `label_uk` is NOT NULL, and this row must be the one the
+    # migration would have written, or the assertion below would be comparing
+    # the bundle's name against a label nothing ever stored.
+    spec = Specialization(code=code, label_uk=ROLE_TRANSLATIONS[code], display_order=71)
     db.add(spec)
     await db.flush()
     await seed_post_bundle(db, spec)

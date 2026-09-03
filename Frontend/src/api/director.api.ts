@@ -436,9 +436,15 @@ export const directorApi = {
     // --- ANALYTICS AND DASHBOARDS ---
     // No adminCode in the parameters: the server identifies the user by the HttpOnly cookie.
 
-    getLiveShifts: async (): Promise<ShiftLiveStatus[]> => {
+    /**
+     * «Статуси бригадирів» for one day. No date means today — what the /tv
+     * screen keeps asking; the panel passes the picker's date so
+     * «хто здав і коли» follows it instead of the wall clock.
+     */
+    getLiveShifts: async (dateStr?: string): Promise<ShiftLiveStatus[]> => {
         const res = await api.get<{ status: string; data: unknown }>(
             '/api/v1/director/shifts/live',
+            dateStr ? { params: { date: dateStr } } : undefined,
         );
         return validateList(ShiftLiveStatusSchema, res.data ?? [], 'director/shifts/live');
     },
@@ -507,6 +513,20 @@ export const directorApi = {
         api.put<{ status: string }>(`/api/v1/director/quality/reasons/${reasonId}`, {
             is_retired: isRetired,
         }),
+
+    /**
+     * Drop a reason out of the dictionary for good.
+     *
+     * Defects already filed are untouched: `work_logs.defect_reason` holds the
+     * text that was chosen, not a reference to this row — same arrangement as
+     * a battery's name, and the same reason deleting is safe. `work_logs` in
+     * the answer counts the records that keep naming it.
+     */
+    deleteDefectReason: (reasonId: number) =>
+        api.delete<{
+            status: string;
+            data: { id: number; code: string; work_logs: number };
+        }>(`/api/v1/director/quality/reasons/${reasonId}`),
 
     /**
      * «Перезаписати явку в усіх бригадирів»: the director's mark lands in

@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 
 import { Button } from './Button';
+import { Input } from './Input';
 import { Modal } from './Modal';
 
 export interface ConfirmOptions {
@@ -18,6 +19,19 @@ export interface ConfirmOptions {
     cancelLabel?: string;
     /** Dangerous actions (deletion, zeroing the warehouse) are coloured red. */
     danger?: boolean;
+    /**
+     * A word the person must retype before the confirming button will work —
+     * the surname being erased, the name of the reason being dropped.
+     *
+     * For the deletes that no screen can undo. Confirming is otherwise the
+     * same gesture as the one that opened the dialog, made by the same finger
+     * a moment later, so the dialog asks for the one thing a reflex cannot
+     * supply: the name of what is about to go, read off the sentence above it.
+     *
+     * Reserve it for the irreversible. Asking on an action that can simply be
+     * repeated teaches people to type past the box without reading.
+     */
+    requireText?: string;
 }
 
 type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
@@ -46,8 +60,15 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
         pendingRef.current = pending;
     }, [pending]);
 
+    /** What has been typed into the `requireText` box of the open dialog. */
+    const [typed, setTyped] = useState('');
+
     const confirm = useCallback<ConfirmFn>((options) => {
         return new Promise<boolean>((resolve) => {
+            // Cleared on open, not on close: the same dialog asked for twice
+            // in a row would otherwise reopen already satisfied by the answer
+            // to the previous question.
+            setTyped('');
             setPending({ ...options, resolve });
         });
     }, []);
@@ -56,6 +77,12 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
         pendingRef.current?.resolve(value);
         setPending(null);
     }, []);
+
+    // Case and surrounding spaces are ignored. The box is there to prove the
+    // person read which name they are erasing; «пішов» proves that exactly as
+    // well as «Пішов», and refusing it would only make the gate feel broken.
+    const required = pending?.requireText?.trim() ?? '';
+    const answered = !required || typed.trim().toLocaleLowerCase() === required.toLocaleLowerCase();
 
     const api = useMemo(() => confirm, [confirm]);
 
@@ -77,6 +104,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
                         </Button>
                         <Button
                             variant={pending?.danger ? 'danger' : 'primary'}
+                            disabled={!answered}
                             onClick={() => settle(true)}
                         >
                             {pending?.confirmLabel ?? 'Підтвердити'}
@@ -87,6 +115,19 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 {pending?.message ? (
                     <p className="text-sm leading-relaxed text-ink-muted">{pending.message}</p>
                 ) : null}
+
+                {required && (
+                    <div className="mt-4">
+                        <Input
+                            inputSize="sm"
+                            autoComplete="off"
+                            label={`Щоб підтвердити, введіть «${required}»`}
+                            placeholder={required}
+                            value={typed}
+                            onChange={(e) => setTyped(e.target.value)}
+                        />
+                    </div>
+                )}
             </Modal>
         </ConfirmContext>
     );

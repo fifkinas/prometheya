@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.logger import logger
+from core.schemas import post_label
 from database.models import AdminActionLog, Worker
 from services.admin_people import (
     contact_conflict_detail,
@@ -56,6 +57,9 @@ def own_profile(worker: Worker) -> dict[str, object]:
         "full_name": worker.full_name,
         "unique_code": worker.unique_code,
         "specialization": worker.specialization,
+        # The code above stays for clients that key logic off it; what the
+        # person reads comes from the dictionary (f3b8d2c6a917).
+        "specialization_label": post_label(worker.specialization),
         "phone": worker.phone,
         "email": worker.email,
         "editable": ["phone", "email"],

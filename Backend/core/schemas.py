@@ -42,19 +42,30 @@ ROLE_TRANSLATIONS = {
 }
 
 
-def post_label(code: str) -> str:
+def post_label(code: str | None) -> str:
     """The post as a person reads it. The only place that decides this.
 
-    Half the dictionary is seeded English codes and half is Ukrainian typed
-    straight into «Довідник посад» — «Стажер паяльщик» is its own label. The
-    fallback is not a placeholder; for those rows it is the answer.
+    Since f3b8d2c6a917 every dictionary code is an English slug and the
+    Ukrainian lives in `specializations.label_uk`, cached in
+    `core.spec_registry`. That cache answers first; `ROLE_TRANSLATIONS` stays
+    as the shipped fallback for the seeded codes (a fresh process before its
+    first refresh, and the handful of job titles that live on
+    `workers.specialization` without a dictionary row). The bare code is the
+    last resort and the honest one for orphan free-text values.
 
-    It exists because the two halves were once assumed to be one: «Д1» filled
-    `roles.label_uk` — a column whose whole contract is «what a person reads» —
-    with the raw code, and seventeen post bundles went to production labelled
-    `solderer`, `handyman`, `trainee`. Anything naming a post now goes through
-    here rather than reasoning about the dictionary again.
+    It exists because label and code were once assumed to be one thing: «Д1»
+    filled `roles.label_uk` — a column whose whole contract is «what a person
+    reads» — with the raw code, and seventeen post bundles went to production
+    labelled `solderer`, `handyman`, `trainee`. Anything naming a post goes
+    through here rather than reasoning about the dictionary again.
     """
+    from core.spec_registry import spec_label
+
+    if not code:
+        return ""
+    live = spec_label(code)
+    if live is not None:
+        return live
     return ROLE_TRANSLATIONS.get(code, code)
 
 

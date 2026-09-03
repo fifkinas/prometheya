@@ -15,7 +15,14 @@ Visibility: the marks themselves stay with the foreman until he presses
 «Зберегти зміну». The board reads submitted statements by default; `drafts=true`
 is the explicit ask behind «Показати чернетки», and only then do marks come
 back flagged is_preliminary.
+
+Date: both panels sit under one «Дані за день» picker, and both take the day as
+`?date=`. «Статуси бригадирів» did not until 03.09.2026 — it answered about
+today whatever the picker said, so a director reading last Friday was told
+nobody had started.
 """
+
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import select
@@ -71,6 +78,18 @@ async def _board(client, headers, drafts=False):
     )
     assert response.status_code == 200, response.text
     return response.json()["data"]
+
+
+async def _status_rows(client, headers, date_str: str | None = None) -> dict[int, dict]:
+    """«Статуси бригадирів», keyed by foreman. No `date` means today, which is
+    what both the panel's default view and the /tv screen ask for."""
+    response = await client.get(
+        "/api/v1/director/shifts/live",
+        headers=headers,
+        params={"date": date_str} if date_str else None,
+    )
+    assert response.status_code == 200, response.text
+    return {row["foreman_id"]: row for row in response.json()["data"]}
 
 
 async def _last_activity(db, shift_id):
@@ -146,12 +165,50 @@ async def test_the_status_board_reports_the_last_activity_time(
     )
     assert marked.status_code == 200, marked.text
 
-    response = await client.get("/api/v1/director/shifts/live", headers=auth_cookie(director))
-    assert response.status_code == 200, response.text
-    rows = {row["foreman_id"]: row for row in response.json()["data"]}
+    rows = await _status_rows(client, auth_cookie(director))
 
     assert rows[busy.id]["last_activity"] != "-", "the edit is invisible on the status board"
     assert rows[idle.id]["last_activity"] == "-", "an untouched draft claims activity"
+
+
+async def test_the_status_board_follows_the_date_picker(
+    client, make_worker, make_shift, auth_cookie
+):
+    """«хто здав зміну і коли» has to follow «Дані за день», not the wall clock.
+
+    Until 03.09.2026 the route took no date at all: the attendance board beside
+    it moved with the picker while this one kept answering about today, so a
+    director reading a past day was told every foreman was «Не починав» on a day
+    they had all handed in.
+    """
+    director = await make_worker("super_admin")
+    foreman = await make_worker("sub_admin")
+    yesterday = today_kyiv() - timedelta(days=1)
+    await make_shift(foreman, status="closed", date=yesterday)
+
+    today_rows = await _status_rows(client, auth_cookie(director))
+    assert today_rows[foreman.id]["status"] == "not_started", (
+        "yesterday's shift is being reported as today's"
+    )
+
+    then_rows = await _status_rows(client, auth_cookie(director), yesterday.isoformat())
+    assert then_rows[foreman.id]["status"] == "closed", "the board ignored the date it was given"
+
+
+async def test_the_status_board_refuses_a_date_it_cannot_read(client, make_worker, auth_cookie):
+    """Mirrors /shifts/live-attendance beside it, in Ukrainian: one picker feeds
+    both routes, so a caller that sends the day in the wrong shape must not get
+    silently answered about today by one of them."""
+    director = await make_worker("super_admin")
+
+    response = await client.get(
+        "/api/v1/director/shifts/live",
+        headers=auth_cookie(director),
+        params={"date": "03.09.2026"},
+    )
+
+    assert response.status_code == 422, response.text
+    assert "Невірний формат дати" in response.json()["detail"]
 
 
 async def _two_marks_one_draft_one_closed(db, make_worker, make_shift):

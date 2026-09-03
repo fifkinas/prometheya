@@ -1,8 +1,17 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ListChecks } from 'lucide-react';
+import { ListChecks, Trash2 } from 'lucide-react';
 
-import { Badge, Button, Card, CardHeader, EmptyState, Input, useToast } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    Card,
+    CardHeader,
+    EmptyState,
+    Input,
+    useConfirm,
+    useToast,
+} from '@/components/ui';
 import { directorApi } from '@/api/director.api';
 import { directorKeys, foremanKeys } from '@/api/queryKeys';
 
@@ -21,6 +30,7 @@ interface DefectReasonsPanelProps {
  */
 export default function DefectReasonsPanel({ canManage }: DefectReasonsPanelProps) {
     const toast = useToast();
+    const confirm = useConfirm();
     const queryClient = useQueryClient();
     const [newName, setNewName] = useState('');
 
@@ -56,6 +66,36 @@ export default function DefectReasonsPanel({ canManage }: DefectReasonsPanelProp
         },
         onError: (err: Error) => toast.error(err.message, 6000),
     });
+
+    const deleteMut = useMutation({
+        mutationFn: (id: number) => directorApi.deleteDefectReason(id),
+        onSuccess: (res) => {
+            toast.success(`Причину «${res.data.code}» видалено зі списку`);
+            refresh();
+        },
+        onError: (err: Error) => toast.error(err.message || 'Не вдалося видалити', 6000),
+    });
+
+    /**
+     * «Вивести» is for a fault the plant stopped seeing; this is for the entry
+     * that should never have been typed. The label is retyped because the
+     * button next to it does something that looks nearly identical and is
+     * entirely undoable.
+     */
+    const remove = async (id: number, code: string) => {
+        const ok = await confirm({
+            title: `Видалити причину «${code}»?`,
+            message:
+                `Зникне зі списку назавжди — бригадир більше її не побачить. ` +
+                `Записи браку в журналах збережуть цю причину як текст, ` +
+                `і звіти рахуватимуть їх, як і раніше. ` +
+                `Якщо причина просто застаріла — оберіть «Вивести»: її можна повернути.`,
+            requireText: code,
+            confirmLabel: 'Видалити назавжди',
+            danger: true,
+        });
+        if (ok) deleteMut.mutate(id);
+    };
 
     const submit = (e: React.SyntheticEvent) => {
         e.preventDefault();
@@ -124,21 +164,36 @@ export default function DefectReasonsPanel({ canManage }: DefectReasonsPanelProp
                                     {reason.is_retired ? 'Виведена' : 'В ужитку'}
                                 </Badge>
                                 {canManage && (
-                                    <Button
-                                        type="button"
-                                        variant={reason.is_retired ? 'secondary' : 'outline'}
-                                        size="sm"
-                                        className="whitespace-nowrap"
-                                        disabled={retireMut.isPending}
-                                        onClick={() =>
-                                            retireMut.mutate({
-                                                id: reason.id,
-                                                isRetired: !reason.is_retired,
-                                            })
-                                        }
-                                    >
-                                        {reason.is_retired ? 'Повернути' : 'Вивести'}
-                                    </Button>
+                                    <>
+                                        <Button
+                                            type="button"
+                                            variant={reason.is_retired ? 'secondary' : 'outline'}
+                                            size="sm"
+                                            className="whitespace-nowrap"
+                                            disabled={retireMut.isPending}
+                                            onClick={() =>
+                                                retireMut.mutate({
+                                                    id: reason.id,
+                                                    isRetired: !reason.is_retired,
+                                                })
+                                            }
+                                        >
+                                            {reason.is_retired ? 'Повернути' : 'Вивести'}
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            variant="danger"
+                                            size="icon"
+                                            aria-label={`Видалити причину «${reason.code}»`}
+                                            isLoading={
+                                                deleteMut.isPending &&
+                                                deleteMut.variables === reason.id
+                                            }
+                                            onClick={() => void remove(reason.id, reason.code)}
+                                        >
+                                            <Trash2 size={16} aria-hidden="true" />
+                                        </Button>
+                                    </>
                                 )}
                             </div>
                         </div>

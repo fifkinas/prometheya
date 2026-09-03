@@ -154,11 +154,17 @@ async def spec_priority_map(db: AsyncSession) -> dict[str, int]:
         ranks[code] = rank
         ranks[ROLE_TRANSLATIONS.get(code, code)] = rank
 
-    rows = await db.execute(select(Specialization.code, Specialization.display_order))
-    for code, order in rows.all():
+    rows = await db.execute(
+        select(Specialization.code, Specialization.label_uk, Specialization.display_order)
+    )
+    for code, label, order in rows.all():
         rank = DICT_ORDER_BASE + (order if order is not None else UNKNOWN_ORDER)
         # setdefault: a dictionary post must never shadow a management head
         # («Бригадир» as free text cannot outrank the real one).
         ranks.setdefault(code, rank)
+        # The label space now comes from label_uk (f3b8d2c6a917); the
+        # ROLE_TRANSLATIONS entry stays as well — historic DataFrames built
+        # before a rename still carry the old translation.
+        ranks.setdefault(label, rank)
         ranks.setdefault(ROLE_TRANSLATIONS.get(code, code), rank)
     return ranks

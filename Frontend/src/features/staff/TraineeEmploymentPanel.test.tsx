@@ -16,10 +16,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import TraineeEmploymentPanel from './TraineeEmploymentPanel';
 import { staffApi, type TraineeEmployment } from '@/api/staff.api';
+import { foremanApi } from '@/api/foreman.api';
 
 vi.mock('@/api/staff.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/staff.api')>();
-    return { ...actual, staffApi: { getFinishedTrainees: vi.fn() } };
+    return { ...actual, staffApi: { getFinishedTrainees: vi.fn(), getSpecializations: vi.fn() } };
+});
+// The post under each name comes from the dictionary since «Е5», and the hook
+// behind it reads the session to decide whether it may ask at all.
+vi.mock('@/api/foreman.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/foreman.api')>();
+    return { ...actual, foremanApi: { checkSession: vi.fn() } };
 });
 
 const person = (over: Partial<TraineeEmployment> = {}): TraineeEmployment => ({
@@ -46,6 +53,11 @@ function renderPanel() {
 
 beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(foremanApi.checkSession).mockResolvedValue({
+        status: 'success',
+        permissions: ['register_workers'],
+    });
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
 });
 
 describe('TraineeEmploymentPanel', () => {
@@ -94,5 +106,30 @@ describe('TraineeEmploymentPanel', () => {
         renderPanel();
 
         await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('503 Service'));
+    });
+
+    /**
+     * «Е5». A trainee post is exactly the kind the director types in the panel
+     * — «Стажер мотальника» is a row in the dictionary, not a seeded code — so
+     * this list is where a raw slug would have shown up first.
+     */
+    it('names a post the director typed, and falls back for a code the dictionary lacks', async () => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
+            { value: 'stazher_motalnyka', label: 'Стажер мотальника' },
+        ]);
+        vi.mocked(staffApi.getFinishedTrainees).mockResolvedValue([
+            person({ specialization: 'stazher_motalnyka' }),
+            person({
+                id: 2,
+                full_name: 'Петренко Петро',
+                unique_code: '015',
+                specialization: 'senior_welder',
+            }),
+        ]);
+        renderPanel();
+
+        expect(await screen.findByText('Стажер мотальника')).toBeInTheDocument();
+        expect(screen.queryByText('stazher_motalnyka')).not.toBeInTheDocument();
+        expect(screen.getByText('Старший зварник')).toBeInTheDocument();
     });
 });

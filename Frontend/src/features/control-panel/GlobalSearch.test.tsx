@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { StaffMember } from '@/api/admin.api';
 import { directorApi, type Material } from '@/api/director.api';
+import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
 import GlobalSearch, { type SearchTarget } from './GlobalSearch';
 
@@ -22,8 +23,19 @@ vi.mock('@/api/director.api', async (importOriginal) => {
     return { ...actual, directorApi: { getBatteries: vi.fn() } };
 });
 vi.mock('@/api/staff.api', () => ({
-    staffApi: { getSpecializationDictionary: vi.fn(), getPrinters: vi.fn() },
+    staffApi: {
+        getSpecializationDictionary: vi.fn(),
+        getPrinters: vi.fn(),
+        // The post under a name in the results, resolved through the assignable
+        // dictionary since «Е5». Not the `manage` list above it: that one is a
+        // section of the palette and rides on manage_posts.
+        getSpecializations: vi.fn(),
+    },
 }));
+// `useSpecLabels` reads the session to decide whether it may ask for the
+// dictionary at all — the palette must not spend a 403 on a viewer who only
+// searches for surnames.
+vi.mock('@/api/foreman.api', () => ({ foremanApi: { checkSession: vi.fn() } }));
 
 const WORKERS: StaffMember[] = [
     {
@@ -54,7 +66,9 @@ const MATERIALS: Material[] = [
 
 const ALL_RIGHTS = ['view_all_logs', 'view_warehouse', 'manage_posts', 'manage_system'];
 
-function renderSearch(over: { permissions?: string[]; isOpen?: boolean } = {}) {
+function renderSearch(
+    over: { permissions?: string[]; isOpen?: boolean; workers?: StaffMember[] } = {},
+) {
     const onGo = vi.fn<(target: SearchTarget) => void>();
     const onClose = vi.fn();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -65,7 +79,7 @@ function renderSearch(over: { permissions?: string[]; isOpen?: boolean } = {}) {
         <GlobalSearch
             isOpen={over.isOpen ?? true}
             onClose={onClose}
-            workers={WORKERS}
+            workers={over.workers ?? WORKERS}
             materials={MATERIALS}
             permissions={over.permissions ?? ALL_RIGHTS}
             onGo={onGo}
@@ -80,6 +94,11 @@ const type = (user: ReturnType<typeof userEvent.setup>, text: string) =>
 
 beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(foremanApi.checkSession).mockResolvedValue({
+        status: 'success',
+        permissions: [...ALL_RIGHTS, 'register_workers'],
+    });
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
     vi.mocked(directorApi.getBatteries).mockResolvedValue([
         {
             id: 1,
@@ -186,6 +205,52 @@ describe('GlobalSearch', () => {
         expect(directorApi.getBatteries).not.toHaveBeenCalled();
         expect(staffApi.getSpecializationDictionary).not.toHaveBeenCalled();
         expect(staffApi.getPrinters).not.toHaveBeenCalled();
+        expect(staffApi.getSpecializations).not.toHaveBeenCalled();
+    });
+
+    /**
+     * «Е5»: the second line under a name is the post, and the roster carries
+     * the stored code. A director-typed post reached this list as `motalnyk`.
+     */
+    it('names a director-typed post under the name, and falls back for the rest', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
+            { value: 'motalnyk', label: 'Мотальник' },
+        ]);
+        renderSearch({
+            workers: [
+                { ...WORKERS[0]!, specialization: 'motalnyk' },
+                { ...WORKERS[1]!, specialization: 'senior_welder' },
+            ],
+        });
+
+        await type(user, 'енко');
+
+        const found = await screen.findByRole('button', { name: /Іваненко Іван/ });
+        await waitFor(() => expect(found).toHaveTextContent('Мотальник · таб. 014'));
+        // Not in the assignable dictionary — the map compiled into the bundle
+        // is still the answer for it.
+        expect(screen.getByRole('button', { name: /Петренко Петро/ })).toHaveTextContent(
+            'Старший зварник · таб. 027',
+        );
+    });
+
+    it('does not ask for the dictionary without register_workers', async () => {
+        // The palette already refuses to spend a 403 per section; the post
+        // label is no different. The shipped map names what it can.
+        const user = userEvent.setup();
+        vi.mocked(foremanApi.checkSession).mockResolvedValue({
+            status: 'success',
+            permissions: ['view_all_logs'],
+        });
+        renderSearch({ permissions: ['view_all_logs'] });
+
+        await type(user, 'іван');
+
+        expect(screen.getByRole('button', { name: /Іваненко Іван/ })).toHaveTextContent(
+            'Паяльник · таб. 014',
+        );
+        expect(staffApi.getSpecializations).not.toHaveBeenCalled();
     });
 
     it('walks the list with the arrows and opens what Enter is on', async () => {

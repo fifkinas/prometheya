@@ -4,7 +4,8 @@ import type { StaffMember } from '@/api/admin.api';
 import { Avatar, Badge, Input } from '@/components/ui';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { EMPLOYMENT_LABELS, EMPLOYMENT_TONE } from '@/lib/employment';
-import { compareWorkers, getRoleLabel } from '@/lib/roles';
+import { compareWorkers } from '@/lib/roles';
+import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
 interface PeopleListProps {
     workers: StaffMember[];
@@ -32,6 +33,9 @@ export default function PeopleList({
     className = '',
 }: PeopleListProps) {
     const [query, setQuery] = useState('');
+    // The roster carries the stored code and no label, so the post under each
+    // name is named here — from the dictionary first, «Е5».
+    const specLabel = useSpecLabels();
 
     const found = useMemo(() => {
         const needle = query.trim().toLowerCase();
@@ -93,7 +97,7 @@ export default function PeopleList({
                                     {w.full_name}
                                 </span>
                                 <span className="block truncate text-xs text-ink-muted">
-                                    {getRoleLabel(w.specialization) || 'Без посади'}
+                                    {specLabel(w.specialization)}
                                 </span>
                             </span>
                             {/* The number and how the office files the person,

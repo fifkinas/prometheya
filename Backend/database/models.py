@@ -502,7 +502,13 @@ class Specialization(Base):
     __tablename__ = "specializations"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    # English slug only, enforced by ck_specializations_code_slug (owner rule
+    # 03.09.2026: the database stores no Cyrillic codes). What a person reads
+    # lives in label_uk; f3b8d2c6a917 split the two apart.
     code: Mapped[str] = mapped_column(String, nullable=False)
+    # The Ukrainian name every screen shows. For director-created posts this
+    # holds exactly what was typed; the slug in `code` is derived from it.
+    label_uk: Mapped[str] = mapped_column(String, nullable=False)
     is_retired: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false", nullable=False
     )
@@ -549,6 +555,9 @@ class Specialization(Base):
         # Named so the central IntegrityError handler can translate a race
         # between two directors adding the same post (invariant 9).
         UniqueConstraint("code", name="uq_specializations_code"),
+        # The owner's English-only rule as schema: no reader has to wonder
+        # which alphabet a stored code is in. Labels are free Ukrainian.
+        CheckConstraint("code ~ '^[a-z0-9_]+$'", name="ck_specializations_code_slug"),
     )
 
 

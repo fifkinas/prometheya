@@ -1,11 +1,14 @@
-import { render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import RosterPanel from './RosterPanel';
 import type { StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow } from '@/api/director.api';
+import { foremanApi } from '@/api/foreman.api';
+import { staffApi } from '@/api/staff.api';
 import type { RosterStatusFilter } from '@/features/control-panel/sections/director.utils';
 
 /**
@@ -17,6 +20,29 @@ import type { RosterStatusFilter } from '@/features/control-panel/sections/direc
  * out. These tests hold both ends: every worker really is painted, and the card
  * states what it is showing (owner report, 19.08.2026).
  */
+
+// The post under each name comes from the dictionary since «Е5»; both queries
+// behind `useSpecLabels` are stubbed so the roster asks the network for
+// nothing. The default session holds no rights, so the dictionary stays shut
+// and every test below reads the shipped map, exactly as it did before.
+vi.mock('@/api/foreman.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/foreman.api')>();
+    return { ...actual, foremanApi: { checkSession: vi.fn() } };
+});
+vi.mock('@/api/staff.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/staff.api')>();
+    return { ...actual, staffApi: { getSpecializations: vi.fn() } };
+});
+
+beforeEach(() => {
+    // The history too, not only the answers: one test below asserts that the
+    // dictionary was never asked for, and it cannot see its own request apart
+    // from the ones the tests above it made.
+    vi.clearAllMocks();
+    vi.mocked(foremanApi.checkSession).mockResolvedValue({ status: 'success', permissions: [] });
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
+});
+
 function makeWorker(n: number, overrides: Partial<StaffMember> = {}): StaffMember {
     return {
         id: n,
@@ -37,6 +63,7 @@ function renderRoster(
     showTint = true,
     liveAttendance: LiveAttendanceRow[] = [],
 ) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     function Harness() {
         const [statusFilter, setStatusFilter] = useState<RosterStatusFilter>('all');
         return (
@@ -54,7 +81,11 @@ function renderRoster(
             />
         );
     }
-    return render(<Harness />);
+    return render(
+        <QueryClientProvider client={queryClient}>
+            <Harness />
+        </QueryClientProvider>,
+    );
 }
 
 /** The wash layer inside one card — `aria-hidden`, so no role finds it. */
@@ -317,5 +348,75 @@ describe('RosterPanel spends a line on who marked somebody only when one did', (
 
         expect(screen.queryByText(/Відмітив:/)).not.toBeInTheDocument();
         expect(screen.queryByText('Ніхто')).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Е5»: a post code is an English slug and the Ukrainian lives in the
+ * dictionary.
+ *
+ * The map compiled into this bundle knows the seeded posts and nothing else, so
+ * a post the director typed in the panel — `motalnyk` — was printed as
+ * `motalnyk`, under somebody's name, on the busiest screen in the plant.
+ */
+describe('RosterPanel names a post the director invented', () => {
+    const permitted = { status: 'success', permissions: ['register_workers'] };
+    const dictionary = [{ value: 'motalnyk', label: 'Мотальник' }];
+
+    /** The card of the n-th person on screen, whatever it currently says. */
+    const cardOf = (index: number) => cards()[index]!;
+
+    it('reads the Ukrainian off the dictionary rather than the slug', async () => {
+        vi.mocked(foremanApi.checkSession).mockResolvedValue(permitted);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue(dictionary);
+
+        renderRoster([makeWorker(1, { specialization: 'motalnyk' })]);
+
+        await waitFor(() => expect(cardOf(0)).toHaveTextContent('Мотальник'));
+        expect(cardOf(0)).not.toHaveTextContent('motalnyk');
+    });
+
+    it('names the post in the «Посада» filter too, not only on the card', async () => {
+        // The dropdown is built from the codes the roster happens to carry, so
+        // it had the same hole: «Всі посади», then a line of latin.
+        vi.mocked(foremanApi.checkSession).mockResolvedValue(permitted);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue(dictionary);
+
+        renderRoster([makeWorker(1, { specialization: 'motalnyk' })]);
+
+        const option = await screen.findByRole('option', { name: 'Мотальник' });
+        expect(option).toHaveValue('motalnyk');
+    });
+
+    it('falls back to the shipped map for a code the dictionary does not carry', async () => {
+        // A retired post, or a job title that lives on `workers.specialization`
+        // without a dictionary row of its own. The static map still names it,
+        // and the person beside them proves the dictionary really did land.
+        vi.mocked(foremanApi.checkSession).mockResolvedValue(permitted);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue(dictionary);
+
+        renderRoster([
+            makeWorker(1, { specialization: 'motalnyk' }),
+            makeWorker(2, { specialization: 'senior_welder' }),
+        ]);
+
+        await waitFor(() => expect(cardOf(0)).toHaveTextContent('Мотальник'));
+        expect(cardOf(1)).toHaveTextContent('Старший зварник');
+    });
+
+    it('leaves the request unmade for a viewer without register_workers', async () => {
+        // The route is gated; asking would spend a 403 to learn what the
+        // session answer already said. The label the dictionary WOULD have
+        // supplied is stubbed here, so its absence on screen is the proof.
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
+            { value: 'solderer', label: 'Мотальник' },
+        ]);
+
+        renderRoster([makeWorker(1, { specialization: 'solderer' })]);
+
+        await waitFor(() => expect(foremanApi.checkSession).toHaveBeenCalled());
+        expect(staffApi.getSpecializations).not.toHaveBeenCalled();
+        expect(cardOf(0)).toHaveTextContent('Паяльник');
+        expect(cardOf(0)).not.toHaveTextContent('Мотальник');
     });
 });

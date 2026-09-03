@@ -154,6 +154,29 @@ def fresh_role_registry():
 
 
 @pytest.fixture(autouse=True)
+def fresh_spec_registry():
+    """Every test starts with an empty post-label cache, and leaves it that way.
+
+    `core/spec_registry.py` is the same shape of module-level state as the two
+    registries above, and it leaks the same way: `create_specialization` and
+    `reload_role_registry` both call `refresh_specs`, so one test that adds a
+    post fills the cache with slug→label pairs whose rows are rolled back the
+    moment it ends. Without this, `post_label` in the NEXT test would answer
+    from a dictionary that no longer exists — «Фрезерувальник» for a code the
+    database has never heard of.
+
+    Empty is also the state that matters: an empty cache falls back to
+    ROLE_TRANSLATIONS, which is what a fresh process runs on (ASGITransport
+    does not run `lifespan`), and that fallback has to keep working.
+    """
+    from core import spec_registry
+
+    spec_registry.reset_specs()
+    yield
+    spec_registry.reset_specs()
+
+
+@pytest.fixture(autouse=True)
 def fresh_printer_registry():
     """Every test starts on the printer map that ships in the image.
 

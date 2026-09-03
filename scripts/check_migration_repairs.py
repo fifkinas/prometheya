@@ -93,6 +93,11 @@ BEFORE_EXPORT_SETTINGS = "b8c2f47e91d3"
 # something has actually run it against rows that violate the constraint.
 BEFORE_OPTIONAL_STEALTH = "d2f9a4c1e7b6"
 
+# The revision f3b8d2c6a917 sits on: the last moment the dictionary still holds
+# Cyrillic codes, and the only place a trainee's 5-day history can be written
+# ACROSS two trial flavours before the merge collapses them into one.
+BEFORE_ENGLISH_CODES = "e1a9d7c3b204"
+
 failures: list[str] = []
 
 
@@ -688,6 +693,86 @@ UPDATE roles SET label_uk = 'Паяльник конекторів (нічна �
 
 
 # --------------------------------------------------------------------------
+# Applied at BEFORE_ENGLISH_CODES, the last revision before f3b8d2c6a917
+# merges every trial flavour into one English `trainee` and slugs the rest.
+#
+# One person, five qualifying days, and the thing that makes her worth
+# seeding: the days are stamped across TWO trial flavours, because a foreman
+# corrected her sub-type mid-week. The 5-day trial belongs to the person
+# (owner decision B2), so after the merge those five days must still count as
+# five — a migration that only moved one flavour would silently reset her
+# counter on day four.
+#
+# She also wears her post's own permission bundle (`post_{id}` of «Стажер
+# паяльщик»), holds an OPEN promotion question, and has one day already paid
+# under the old stamp — the three other tables the merge has to move through
+# in the same transaction. And beside her, a control row that must NOT move:
+# a senior solderer's day stamped high-rate, because «nothing repriced» is
+# only a claim until a high stamp has actually crossed the migration intact.
+# --------------------------------------------------------------------------
+TRAINEE_ACROSS_FLAVOURS = """
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, specialization)
+SELECT 9014, 'Стажистка Наскрізна', 'D014', 'post_' || s.id, false, 'Стажер паяльщик'
+FROM specializations s WHERE s.code = 'Стажер паяльщик';
+
+INSERT INTO shifts (id, date, foreman_id, status, submitted_at) VALUES
+    (9121, DATE '2026-04-01', 9001, 'closed', TIMESTAMPTZ '2026-04-01 17:05+03'),
+    (9122, DATE '2026-04-02', 9001, 'closed', TIMESTAMPTZ '2026-04-02 17:05+03'),
+    (9123, DATE '2026-04-03', 9001, 'closed', TIMESTAMPTZ '2026-04-03 17:05+03'),
+    (9124, DATE '2026-04-04', 9001, 'closed', TIMESTAMPTZ '2026-04-04 17:05+03'),
+    (9125, DATE '2026-04-05', 9001, 'closed', TIMESTAMPTZ '2026-04-05 17:05+03');
+
+-- Explicit marked_at: these rows are inserted ABOVE e4a9c7b2f651, where the
+-- column already carries a live now() default — and a check below rightly
+-- treats any post-deploy stamp as the backfill having lied about time.
+INSERT INTO attendances (id, shift_id, worker_id, is_present, hours, minutes, spec_code, marked_at) VALUES
+    (9221, 9121, 9014, true, 8, 0, 'Стажер паяльщик', TIMESTAMPTZ '2026-04-01 09:10+03'),
+    (9222, 9122, 9014, true, 8, 0, 'Стажер паяльщик', TIMESTAMPTZ '2026-04-02 09:10+03'),
+    (9223, 9123, 9014, true, 8, 0, 'Стажер зварник',  TIMESTAMPTZ '2026-04-03 09:10+03'),
+    (9224, 9124, 9014, true, 8, 0, 'Стажер зварник',  TIMESTAMPTZ '2026-04-04 09:10+03'),
+    (9225, 9125, 9014, true, 8, 0, 'Стажер зварник',  TIMESTAMPTZ '2026-04-05 09:10+03'),
+    (9226, 9121, 9013, true, 8, 0, 'senior_solderer', TIMESTAMPTZ '2026-04-01 09:10+03');
+
+INSERT INTO payouts (id, worker_id, worker_name, rate_high, rate_low, total_amount) VALUES
+    (9451, 9014, 'Стажистка Наскрізна', 200, 165, 1320);
+INSERT INTO paid_days (id, payout_id, worker_id, work_date, hours, spec_code, amount) VALUES
+    (9461, 9451, 9014, DATE '2026-04-01', 8, 'Стажер паяльщик', 1320);
+
+INSERT INTO trainee_promotions (worker_id, worker_name, spec_code, qualifying_days, ended_on) VALUES
+    (9014, 'Стажистка Наскрізна', 'Стажер паяльщик', 5, DATE '2026-04-05');
+"""
+
+
+def pricing_census(conn: psycopg.Connection) -> tuple[int, int, int]:
+    """The three numbers f3b8d2c6a917 swears it does not move.
+
+    How many attendance stamps price HIGH (their code's dictionary row says
+    is_high_rate — a stamp with no row prices LOW, which the LEFT-less JOIN
+    encodes), how many carry a stamp at all, and how many distinct qualifying
+    days worker 9014 has as a trainee. Taken once before the migration and
+    once after: equal or the migration repriced somebody's history.
+    """
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+    high = one(
+        "SELECT count(*) FROM attendances a "
+        "JOIN specializations s ON s.code = a.spec_code WHERE s.is_high_rate"
+    )
+    stamped = one("SELECT count(*) FROM attendances WHERE spec_code IS NOT NULL")
+    qualifying = one(
+        "SELECT count(DISTINCT sh.date) FROM attendances a "
+        "JOIN shifts sh ON sh.id = a.shift_id "
+        "JOIN specializations sp ON sp.code = a.spec_code "
+        "WHERE a.worker_id = 9014 AND a.is_present IS TRUE AND sp.is_trainee "
+        "AND (a.hours * 60 + COALESCE(a.minutes, 0)) >= 60"
+    )
+    return high, stamped, qualifying
+
+
+# Filled by main() at BEFORE_ENGLISH_CODES, read by verify() at head.
+PRICING_BEFORE: tuple[int, int, int] | None = None
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -715,7 +800,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/13] schema at {BEFORE}")
+        print(f"[1/14] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -724,11 +809,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/13] seeding a thoroughly broken database")
+        print("[2/14] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/13] alembic upgrade {MIDPOINT}")
+        print(f"[3/14] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -737,12 +822,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/13] drifting the schema the way production has drifted before")
+        print("[4/14] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/13] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/14] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -760,7 +845,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/13] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/14] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -779,7 +864,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/13] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/14] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -793,7 +878,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/13] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/14] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -807,7 +892,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/13] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/14] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -821,7 +906,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/13] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/14] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -835,7 +920,23 @@ def main() -> int:
             conn.execute(EXPORT_SCHEDULE_BY_HAND)
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
-        print("[11/13] alembic upgrade head")
+        print(
+            f"[11/14] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            "days straddle two trial flavours — and a census of what payroll would pay"
+        )
+        subprocess.run(
+            ["alembic", "upgrade", BEFORE_ENGLISH_CODES],
+            cwd=backend,
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        global PRICING_BEFORE
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(TRAINEE_ACROSS_FLAVOURS)
+            PRICING_BEFORE = pricing_census(conn)
+
+        print("[12/14] alembic upgrade head")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -850,12 +951,12 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[12/13] checking what it did")
+        print("[13/14] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
         print(
-            f"[13/13] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
+            f"[14/14] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
@@ -907,6 +1008,32 @@ def verify_downgrade(conn: psycopg.Connection) -> None:
         one("SELECT stealth_reason FROM workers WHERE id = 9009")
         == "Причину не вказано (до впровадження журналу стелсу)",
         "and carries the same placeholder c4e8b7d3f2a6 used, not a second wording",
+    )
+    # The way down passed through f3b8d2c6a917 too, whose honest downgrade is
+    # schema-only: the label column goes, the one-way merge and the slugs stay.
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_name = 'specializations' AND column_name = 'label_uk'"
+        )
+        == 0,
+        "label_uk is gone below f3b8d2c6a917",
+    )
+    check(
+        one("SELECT count(*) FROM specializations WHERE code !~ '^[a-z0-9_]+$'") == 0,
+        "while the codes stay English — the merge is one-way, and a downgrade that "
+        "invented Cyrillic back would be fiction",
+    )
+    check(
+        # `is_trainee` itself is gone this far down (d7f2c5e8a9b4 is above us),
+        # so the merge's one-wayness is read off the rows: the flavours were
+        # deleted at head and no downgrade re-invents them.
+        one(
+            "SELECT count(*) FROM specializations "
+            "WHERE code IN ('Стажер паяльщик', 'Стажер зварник', 'Стажер пакувальник')"
+        )
+        == 0,
+        "and the merged trial flavours stay merged",
     )
 
 
@@ -1128,7 +1255,9 @@ def verify(conn: psycopg.Connection) -> None:
         "the assignable posts are seeded",
     )
     check(
-        one("SELECT is_retired FROM specializations WHERE code = 'мотальник'") is True,
+        # Captured as «мотальник»; f3b8d2c6a917 slugged the code, the flag rode
+        # along with its row.
+        one("SELECT is_retired FROM specializations WHERE code = 'motalnyk'") is True,
         "a legacy free-text post was captured as retired, not made assignable",
     )
     check(
@@ -1143,8 +1272,9 @@ def verify(conn: psycopg.Connection) -> None:
         "would be a second, unguarded way of becoming management",
     )
     check(
-        one("SELECT specialization FROM workers WHERE id = 9005") == "мотальник",
-        "the worker holding the legacy post was not mutated",
+        one("SELECT specialization FROM workers WHERE id = 9005") == "motalnyk",
+        "the worker holding the legacy post moved WITH his dictionary row when "
+        "f3b8d2c6a917 slugged it — what he reads («мотальник») now lives in label_uk",
     )
 
     print("\n days exported before the export history existed")
@@ -1295,12 +1425,17 @@ def verify(conn: psycopg.Connection) -> None:
         label_of("programmer") == "Програміст",
         "a seeded English code is translated — «Права доступу» said «programmer» in production",
     )
+    # The two director-typed codes below were Cyrillic when e1a9d7c3b204
+    # labelled their bundles; f3b8d2c6a917 has since slugged the CODES while
+    # the bundle labels stay exactly what the director typed. «Студент» slugs
+    # to `student_2` — the seeded `student` already owns the plain slug, and
+    # the collision suffix is what keeps two same-named posts two posts.
     check(
-        label_of("Студент") == "Студент",
-        "a code the director typed in Ukrainian IS the label and is not touched",
+        label_of("student_2") == "Студент",
+        "a code the director typed in Ukrainian keeps its label through the re-code",
     )
     check(
-        label_of("начальник цеху") == "начальник цеху",
+        label_of("nachalnyk_tsekhu") == "начальник цеху",
         "including one nobody would find in the dictionary of translations",
     )
     check(
@@ -1349,11 +1484,13 @@ def verify(conn: psycopg.Connection) -> None:
         "old bundle through role_label(), which falls back to the raw code once the "
         "row is deleted, so the stamp would have greeted him with «director»",
     )
+    # The post is queried by its post-f3b8d2c6a917 slug: the row that was typed
+    # in as «начальник цеху» carries the code `nachalnyk_tsekhu` at head.
     check(
         one(
             "SELECT count(*) FROM role_permissions rp "
             "JOIN specializations s ON rp.role_code = s.default_role_code "
-            "WHERE s.code = 'начальник цеху' AND rp.permission_code NOT IN "
+            "WHERE s.code = 'nachalnyk_tsekhu' AND rp.permission_code NOT IN "
             "(SELECT permission_code FROM role_permissions WHERE role_code = 'worker')"
         )
         == 0,
@@ -1362,13 +1499,13 @@ def verify(conn: psycopg.Connection) -> None:
         "beyond «Працівник», so the fallback survived the repoint",
     )
     check(
-        one("SELECT is_retired FROM specializations WHERE code = 'начальник цеху'")
+        one("SELECT is_retired FROM specializations WHERE code = 'nachalnyk_tsekhu'")
         is True,
         "and nothing else on the post moved: it is still retired, so the repair did not "
         "hand a withdrawn job title back to the person filling in a hiring form",
     )
     check(
-        one("SELECT display_order FROM specializations WHERE code = 'начальник цеху'")
+        one("SELECT display_order FROM specializations WHERE code = 'nachalnyk_tsekhu'")
         == 88,
         "and still sits where the director put it",
     )
@@ -2087,44 +2224,40 @@ def verify(conn: psycopg.Connection) -> None:
     )
 
     print("\n which posts end, and what they end in")
+    # c4d8b1f7a293's answers («Стажер пакувальник» marked, «Студент» not) are
+    # now read through what f3b8d2c6a917 did with them: every marked flavour
+    # was merged into the one `trainee` row, and the unmarked «Студент» was
+    # only re-coded. A flavour surviving the merge, or the student joining it,
+    # would each mean one of the two backfills answered wrong.
     trial = lambda code: one(  # noqa: E731
         f"SELECT is_trainee FROM specializations WHERE code = '{code}'"
     )
     check(
-        trial("trainee") is True
-        and trial("Стажер паяльщик") is True
-        and trial("Стажер зварник") is True,
-        "the three trial posts the plant actually holds are marked",
+        one("SELECT count(*) FROM specializations WHERE is_trainee") == 1
+        and trial("trainee") is True,
+        "one trial post remains, and it is the English `trainee` — the seeded "
+        "flavours AND the hand-typed «Стажер пакувальник» all merged into it",
     )
     check(
-        trial("Стажер пакувальник") is True,
-        "and so is one nobody predicted — the flag is what the nightly pass reads, and "
-        "an unmarked trial post is a trainee who is never promoted",
-    )
-    check(
-        trial("Студент") is False,
-        "«Студент» is not: a student goes back to school in September, and promoting "
-        "them into a trade on the fifth day is what a «%стаж%» match would have done",
+        trial("student_2") is False,
+        "«Студент» did not: a student goes back to school in September, and merging "
+        "them into the trial post would put them on a promotion tablet on day five",
     )
     check(
         trial("welder") is False and trial("packer") is False,
         "and neither is any ordinary post",
     )
+    check(
+        one("SELECT count(*) FROM specializations WHERE code !~ '^[a-z0-9_]+$'") == 0,
+        "no Cyrillic code survived anywhere in the dictionary (owner rule 03.09.2026)",
+    )
     ends = lambda code: one(  # noqa: E731
         f"SELECT trainee_next_posts FROM specializations WHERE code = '{code}'"
     )
     check(
-        ends("Стажер зварник") == ["welder"],
-        "a welding trial has one end, so nobody is asked about it",
-    )
-    check(
-        ends("Стажер паяльщик") == ["solderer", "connector_solderer"],
-        "a soldering trial has two, and only the foreman who watched knows which",
-    )
-    check(
         ends("trainee") is None,
-        "and a trial in nothing in particular names none — the foreman picks from the "
-        "whole dictionary",
+        "and the merged trial names no endings — per-flavour endings died with the "
+        "flavours, and NULL is what the promotion flow reads as «ask, offer everything»",
     )
     check(
         one("SELECT count(*) FROM specializations WHERE code = 'storekeeper'") == 1,
@@ -2150,6 +2283,97 @@ def verify(conn: psycopg.Connection) -> None:
         == 95,
         "in the place he put it, too",
     )
+
+    print("\n english codes, and the days they must not reprice")
+    check(PRICING_BEFORE is not None, "the census at e1a9d7c3b204 was actually taken")
+    after = pricing_census(conn)
+    check(
+        after == PRICING_BEFORE,
+        f"payroll classification is identical: {PRICING_BEFORE} before, {after} after "
+        "(high-priced stamps, stamped rows, the trainee's qualifying days)",
+    )
+    check(
+        after[2] == 5,
+        "five qualifying days across two trial flavours are still five — the trial "
+        "belongs to the PERSON, and a foreman correcting the sub-type mid-week must "
+        "not reset it",
+    )
+    check(
+        one("SELECT specialization FROM workers WHERE id = 9014") == "trainee",
+        "the trainee wears the merged post",
+    )
+    check(
+        one(
+            "SELECT w.system_role = 'post_' || s.id FROM workers w, specializations s "
+            "WHERE w.id = 9014 AND s.code = 'trainee'"
+        )
+        is True,
+        "and the merged post's own bundle — her dead flavour's bundle let go of her",
+    )
+    check(
+        one("SELECT token_version FROM workers WHERE id = 9014") == 1,
+        "with a token bump: the two bundles could have been edited apart, and a "
+        "cookie minted against the old one may not survive the swap",
+    )
+    check(
+        one(
+            "SELECT spec_code FROM trainee_promotions "
+            "WHERE worker_id = 9014 AND resolved_at IS NULL"
+        )
+        == "trainee",
+        "the open promotion question moved with her, still exactly one and still open",
+    )
+    check(
+        one("SELECT spec_code FROM paid_days WHERE id = 9461") == "trainee"
+        and one("SELECT amount FROM paid_days WHERE id = 9461") == 1320,
+        "the paid-day receipt names the merged post and its frozen amount did not move",
+    )
+    check(
+        one(
+            "SELECT s.is_high_rate FROM attendances a "
+            "JOIN specializations s ON s.code = a.spec_code WHERE a.id = 9226"
+        )
+        is True,
+        "the senior solderer's day beside her still prices HIGH — nothing was swept "
+        "into the low-rate merge that did not belong there",
+    )
+    check(
+        one("SELECT count(*) FROM specializations WHERE label_uk IS NULL") == 0,
+        "every dictionary row now says what a person reads",
+    )
+    check(
+        one("SELECT label_uk FROM specializations WHERE code = 'solderer'")
+        == "Паяльник",
+        "a seeded English code was translated from the migration's frozen snapshot",
+    )
+    check(
+        one("SELECT label_uk FROM specializations WHERE code = 'motalnyk'")
+        == "мотальник",
+        "and a re-coded legacy post reads exactly as it was typed",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM roles r WHERE r.is_post_base AND NOT EXISTS "
+            "(SELECT 1 FROM specializations s WHERE 'post_' || s.id = r.code)"
+        )
+        == 0,
+        "no post bundle outlived its dictionary row — rights, dictionary and bundle "
+        "went in the order the RESTRICT FKs police",
+    )
+    conn.execute(
+        "INSERT INTO specializations (code, label_uk, is_high_rate, is_retired) "
+        "VALUES ('slug_probe', 'Проба', false, false)"
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO specializations (code, label_uk, is_high_rate, is_retired) "
+            "VALUES ('Проба Кирилиці', 'Проба', false, false)",
+        ),
+        "and the slug CHECK bites: the shape the merge just cleaned out cannot come "
+        "back through psql",
+    )
+    conn.execute("DELETE FROM specializations WHERE code = 'slug_probe'")
     # The worklist itself. The partial unique index is what lets the nightly
     # pass insert blindly (invariant 8), so it has to hold exactly one rule:
     # one OPEN question per person, and any number of closed ones.

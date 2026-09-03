@@ -5,7 +5,8 @@ import { directorKeys } from '@/api/queryKeys';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { Avatar, Badge, EmptyState, Modal, Skeleton } from '@/components/ui';
 import { employmentLabel } from '@/lib/employment';
-import { getRoleLabel, systemRoleLabel } from '@/lib/roles';
+import { systemRoleLabel } from '@/lib/roles';
+import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
 interface ArchivedWorkerCardProps {
     workerId: number;
@@ -63,6 +64,14 @@ export default function ArchivedWorkerCard({ workerId, name, onClose }: Archived
         queryKey: directorKeys.archivedCard(workerId),
         queryFn: () => adminApi.getArchivedCard(workerId),
     });
+    // The card carries the stored code, so a post the director typed reads as
+    // its Ukrainian name rather than as `motalnyk`. One gap stays, knowingly:
+    // /admin/specializations lists the ASSIGNABLE posts, so somebody archived
+    // while holding a post that has since been retired falls back to the
+    // shipped map. The retired rows are behind MANAGE_POSTS — a rarer right
+    // than this screen's — and a second query for that case would 403 for most
+    // of the people who open this card.
+    const specLabel = useSpecLabels();
 
     return (
         <Modal isOpen onClose={onClose} title={data?.full_name ?? name} size="md">
@@ -86,7 +95,7 @@ export default function ArchivedWorkerCard({ workerId, name, onClose }: Archived
                         />
                         <div className="min-w-0">
                             <p className="m-0 truncate text-sm text-ink-muted">
-                                № {data.unique_code} · {getRoleLabel(data.specialization)}
+                                № {data.unique_code} · {specLabel(data.specialization)}
                             </p>
                             {/* The named bundle, when there is one to name.
                                 A post-bundle wearer gets nothing here: the

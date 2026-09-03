@@ -8,6 +8,7 @@ import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import PeopleTab from './PeopleTab';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { directorApi } from '@/api/director.api';
+import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
 
 vi.mock('@/api/director.api', () => ({
@@ -35,7 +36,15 @@ vi.mock('@/api/staff.api', () => ({
         getSystemRoles: vi.fn(),
     },
 }));
-vi.mock('@/api/foreman.api', () => ({ foremanApi: { deleteWorker: vi.fn() } }));
+vi.mock('@/api/foreman.api', () => ({
+    foremanApi: {
+        deleteWorker: vi.fn(),
+        // The post under each name in the list is resolved through the
+        // dictionary since «Е5», and the hook behind it reads the session to
+        // learn whether it may ask for it at all.
+        checkSession: vi.fn(),
+    },
+}));
 // The other two sections run their own queries and are not what these tests
 // are about; TabPanel keeps them unmounted until their tab is chosen.
 vi.mock('@/features/staff/RegisterWorkerPanel', () => ({
@@ -129,6 +138,10 @@ const sectionTabs = () => screen.getByRole('tablist', { name: 'Розділи' }
 beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    vi.mocked(foremanApi.checkSession).mockResolvedValue({
+        status: 'success',
+        permissions: ['register_workers'],
+    });
     vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
     vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([]);
     vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
@@ -156,6 +169,27 @@ describe('PeopleTab', () => {
 
         expect(listedNames()).toHaveLength(1);
         expect(screen.getByText('Іваненко Іван')).toBeInTheDocument();
+    });
+
+    /**
+     * «Е5»: the roster carries the stored code, which is an English slug for
+     * every post the director typed. The second line of a row was printing it.
+     */
+    it('names a director-typed post in the list, and falls back for the rest', async () => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
+            { value: 'motalnyk', label: 'Мотальник' },
+        ]);
+        renderTab({
+            workers: [
+                person({ id: 1, full_name: 'Іваненко Іван', specialization: 'motalnyk' }),
+                person({ id: 2, full_name: 'Петренко Петро', specialization: 'senior_welder' }),
+            ],
+        });
+
+        expect(await screen.findByText('Мотальник')).toBeInTheDocument();
+        expect(screen.queryByText('motalnyk')).not.toBeInTheDocument();
+        // Not a dictionary row — the map compiled into the bundle answers.
+        expect(screen.getByText('Старший зварник')).toBeInTheDocument();
     });
 
     it('orders the list by surname within one post, with Ukrainian letters in place', () => {

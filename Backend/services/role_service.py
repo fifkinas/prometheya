@@ -52,6 +52,7 @@ from core.role_registry import (
 )
 from core.security import permissions_for
 from core.sessions import revoke_for_role
+from core.spec_registry import refresh_specs
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
 
@@ -518,6 +519,28 @@ async def delete_role(db: AsyncSession, code: str, current_user: Worker) -> None
     logger.info("[РОЛІ] %s видалив набір %s", current_user.full_name, code)
 
 
+def permission_predicate(permission: Permission):
+    """The SQL for «this Worker row holds the right», overlays included.
+
+    One reading of the rights question, shared by every query that filters
+    PEOPLE by a permission — the Telegram audiences below, and the
+    «Статуси бригадирів» board, which used to keep its own hand-written role
+    list and silently lost every post bundle (`post_{id}`) the moment posts
+    became data. A bundle grant counts unless the person's `revoked_permissions`
+    takes it back; a `granted_permissions` entry counts on its own.
+
+    The caller still owns the other filters (archived, hidden, chat id): who
+    holds a right and who should be shown or messaged are different questions.
+    """
+    codes = roles_with(permission)
+    by_bundle = and_(
+        Worker.system_role.in_(codes),
+        ~(any_(Worker.revoked_permissions) == permission.value),
+    )
+    by_grant = any_(Worker.granted_permissions) == permission.value
+    return or_(by_bundle, by_grant) if codes else by_grant
+
+
 async def workers_with_permission(
     db: AsyncSession,
     permission: Permission,
@@ -556,16 +579,8 @@ async def workers_with_permission(
     than loading everybody: a bundle grant counts unless the person revoked
     it, and a personal grant counts on its own.
     """
-    codes = roles_with(permission)
-    by_bundle = and_(
-        Worker.system_role.in_(codes),
-        ~(any_(Worker.revoked_permissions) == permission.value),
-    )
-    by_grant = any_(Worker.granted_permissions) == permission.value
-    holds = or_(by_bundle, by_grant) if codes else by_grant
-
     stmt = select(Worker).where(
-        holds,
+        permission_predicate(permission),
         Worker.tg_chat_id.isnot(None),
         Worker.archived_at.is_(None),
     )
@@ -589,6 +604,9 @@ async def reload_role_registry() -> None:
     try:
         async with AsyncSessionLocal() as db:
             await refresh_roles(db)
+            # The post-label cache rides the same timer: same staleness bound,
+            # same reasons, not worth a second scheduler entry.
+            await refresh_specs(db)
     except Exception as e:
         logger.error(f"[РОЛІ] Планове оновлення реєстру впало: {e}", exc_info=True)
         raise

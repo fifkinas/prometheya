@@ -50,7 +50,13 @@ def make_post(db):
 
     async def _make(code: str, **kwargs) -> Specialization:
         spec = Specialization(
-            code=code, display_order=kwargs.pop("display_order", 600 + len(made)), **kwargs
+            code=code,
+            # `label_uk` is NOT NULL since f3b8d2c6a917 and `code` may hold
+            # nothing but an English slug. Nothing here reads the label, so it
+            # only has to be Ukrainian and traceable back to the row.
+            label_uk=kwargs.pop("label_uk", f"Посада {code}"),
+            display_order=kwargs.pop("display_order", 600 + len(made)),
+            **kwargs,
         )
         db.add(spec)
         await db.flush()

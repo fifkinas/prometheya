@@ -22,7 +22,7 @@ from core.logger import logger
 from core.observability import report
 from core.output import consolidate_output, defect_rate
 from core.permissions import Permission
-from core.schemas import ROLE_TRANSLATIONS
+from core.schemas import post_label
 from core.timesheet import consolidate_attendance, records_disagree
 from core.timeutils import EPOCH, as_aware, today_kyiv
 from database.config import AsyncSessionLocal
@@ -286,9 +286,7 @@ def _attendance_rows(consolidated_att):
         att_data.append(
             {
                 "Працівник": data["Працівник"],
-                "Спеціалізація": ROLE_TRANSLATIONS.get(
-                    data["Спеціалізація"], data["Спеціалізація"]
-                ),
+                "Спеціалізація": post_label(data["Спеціалізація"]),
                 "Явка": presence_status,
                 "Відпрацьований час": time_str,
                 # Every foreman's note, each prefixed with its author. Appended

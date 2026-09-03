@@ -20,6 +20,7 @@ from core.role_registry import (
     refresh_roles,
     role_rank,
 )
+from core.spec_registry import refresh_specs, slugify_post_code
 from database.models import (
     AdminActionLog,
     Specialization,
@@ -94,8 +95,9 @@ async def create_specialization(
     current_user: Worker,
     background_tasks=None,
 ):
-    """A new assignable post. The director types it in Ukrainian; the code IS
-    the display string (reports already show unknown codes as-is).
+    """A new assignable post. The director types it in Ukrainian; that becomes
+    `label_uk`, and the stored code is its transliterated slug — the database
+    holds English identifiers only (owner rule 03.09.2026, f3b8d2c6a917).
 
     Since D1 every post owns its bundle, seeded here as a clone of
     «Працівник» (rank 0): MANAGE_POSTS on its own must not assemble
@@ -116,22 +118,42 @@ async def create_specialization(
     # a top-level import would make the two service layers a cycle.
     from services.admin_rights import seed_post_bundle
 
-    code = " ".join((name or "").split())
-    if len(code) < 2:
+    label = " ".join((name or "").split())
+    if len(label) < 2:
         raise ValidationError("Вкажіть назву посади")
-    if code in MANAGEMENT_SPECIALIZATIONS:
+
+    slug = slugify_post_code(label)
+    if not slug:
+        # Only punctuation or symbols survive to here — nothing to identify
+        # the post by.
+        raise ValidationError("Назва посади має містити літери або цифри")
+    if slug in MANAGEMENT_SPECIALIZATIONS:
         raise ValidationError("Керівні посади призначаються не через довідник")
 
+    # The friendly refusal is about what the director SEES — the label. Slug
+    # collisions from different spellings are resolved silently with a suffix
+    # below; two posts reading identically is the thing to refuse.
     dup = await db.execute(
-        select(Specialization).where(func.lower(Specialization.code) == code.lower())
+        select(Specialization).where(func.lower(Specialization.label_uk) == label.lower())
     )
     existing = dup.scalar_one_or_none()
     if existing:
         if existing.is_retired:
             raise ConflictError(
-                f"Посада «{existing.code}» вже існує, але виведена з ужитку — поверніть її"
+                f"Посада «{existing.label_uk}» вже існує, але виведена з ужитку — поверніть її"
             )
-        raise ConflictError(f"Посада «{existing.code}» вже існує")
+        raise ConflictError(f"Посада «{existing.label_uk}» вже існує")
+
+    taken = set(
+        (await db.execute(select(Specialization.code).where(Specialization.code.like(f"{slug}%"))))
+        .scalars()
+        .all()
+    )
+    if slug in taken:
+        n = 2
+        while f"{slug}_{n}" in taken:
+            n += 1
+        slug = f"{slug}_{n}"
 
     # New posts append to the end of the drag-order (owner decision). A race
     # between two directors can duplicate the position — harmless, id breaks
@@ -139,7 +161,7 @@ async def create_specialization(
     max_order = (
         await db.execute(select(func.coalesce(func.max(Specialization.display_order), 0)))
     ).scalar_one()
-    spec = Specialization(code=code, display_order=max_order + 1)
+    spec = Specialization(code=slug, label_uk=label, display_order=max_order + 1)
     db.add(spec)
     # Flushed for its id: the bundle's code is `post_{id}`, so the row has to
     # exist before its bundle can be named after it.
@@ -149,7 +171,7 @@ async def create_specialization(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Посади",
-            description=f"Додано посаду «{code}» — базові права як у «Працівник»",
+            description=f"Додано посаду «{label}» — базові права як у «Працівник»",
         )
     )
     # A race between two directors lands on uq_specializations_code and the
@@ -157,8 +179,10 @@ async def create_specialization(
     await db.commit()
     await db.refresh(spec)
     # The very next registration onto this post reads the registry, and the
-    # registry must already know the bundle.
+    # registry must already know the bundle — and the label cache must know
+    # the label, or the roster renders the slug until the next timer tick.
     await refresh_roles(db)
+    await refresh_specs(db)
 
     if background_tasks is not None:
         # After the commit, never before: a notice about a post that failed to
@@ -171,7 +195,7 @@ async def create_specialization(
             background_tasks.add_task(
                 telegram_service.notify_chats,
                 {w.tg_chat_id for w in keepers},
-                f"🗂 <b>Нова посада:</b> «{html.escape(code)}»\n"
+                f"🗂 <b>Нова посада:</b> «{html.escape(label)}»\n"
                 f"Додав: {html.escape(current_user.full_name)}\n"
                 f"Права нових призначень: базові, як у «Працівник»",
             )
@@ -210,7 +234,7 @@ async def update_specialization_flags(
             AdminActionLog(
                 admin_name=current_user.full_name,
                 action_type="Посади",
-                description=f"{action}: посада «{spec.code}»",
+                description=f"{action}: посада «{spec.label_uk}»",
             )
         )
         changed = True
@@ -222,7 +246,7 @@ async def update_specialization_flags(
             AdminActionLog(
                 admin_name=current_user.full_name,
                 action_type="Посади",
-                description=f"Ставка: посада «{spec.code}» → {tier}",
+                description=f"Ставка: посада «{spec.label_uk}» → {tier}",
             )
         )
         changed = True
@@ -268,4 +292,6 @@ async def assert_assignable_specialization(db: AsyncSession, code: str) -> None:
     if spec is None:
         raise ValidationError("Невідома посада")
     if spec.is_retired:
-        raise ValidationError(f"Посаду «{spec.code}» виведено з ужитку — призначати її не можна")
+        raise ValidationError(
+            f"Посаду «{spec.label_uk}» виведено з ужитку — призначати її не можна"
+        )

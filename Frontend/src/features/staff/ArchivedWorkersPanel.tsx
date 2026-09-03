@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RotateCcw } from 'lucide-react';
+import { RotateCcw, Trash2 } from 'lucide-react';
 
 import { Button, Card, EmptyState, Input, Spinner, useConfirm, useToast } from '@/components/ui';
 import { adminApi, type ArchivedWorker } from '@/api/admin.api';
+import { foremanApi } from '@/api/foreman.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import ArchivedWorkerCard from '@/features/staff/ArchivedWorkerCard';
-import { getRoleLabel } from '@/lib/roles';
+import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
 /**
  * Everyone the plant has parted with, and the payroll number each still holds.
@@ -36,8 +37,20 @@ function formatStamp(iso: string | null): string {
     });
 }
 
+/**
+ * «Пішов Петро» → «Пішов». Names are stored surname first throughout.
+ *
+ * The whole name would be the safer challenge and the wrong one: a person
+ * confirming a delete has the row in front of them and would copy it back
+ * word for word without reading either word.
+ */
+function surnameOf(fullName: string): string {
+    return fullName.trim().split(/\s+/)[0] ?? fullName.trim();
+}
+
 export default function ArchivedWorkersPanel({
     title,
+    canDelete = false,
 }: {
     /**
      * A heading inside the card, for hosts that stack it under other panels.
@@ -46,10 +59,23 @@ export default function ArchivedWorkersPanel({
      * two different archives.
      */
     title?: string;
+    /**
+     * `delete_workers` — whether «Видалити назавжди» is drawn at all.
+     *
+     * Threaded from the host rather than read here: both hosts already hold
+     * the viewer's permission list, and archiving (`archive_workers`, which
+     * is what puts people in this list) is a separate right held by HR.
+     */
+    canDelete?: boolean;
 } = {}) {
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
+    // The rows and the search index must speak the same language as the card
+    // this panel opens: a director-typed post is «Мотальник» in the dictionary
+    // and `motalnyk` in the static map, and somebody searching by the word
+    // they read on screen has to find the person.
+    const specLabel = useSpecLabels();
     const [query, setQuery] = useState('');
     /**
      * Whose card is open — an id, resolved against the list on every render.
@@ -74,12 +100,12 @@ export default function ArchivedWorkersPanel({
         const needle = query.trim().toLowerCase();
         if (!needle) return archived;
         return archived.filter((person) =>
-            [person.full_name, person.unique_code, getRoleLabel(person.specialization)]
+            [person.full_name, person.unique_code, specLabel(person.specialization)]
                 .join(' ')
                 .toLowerCase()
                 .includes(needle),
         );
-    }, [archived, query]);
+    }, [archived, query, specLabel]);
 
     const restoreMut = useMutation({
         mutationFn: (workerId: number) => adminApi.restoreWorker(workerId),
@@ -106,6 +132,44 @@ export default function ArchivedWorkersPanel({
             confirmLabel: 'Повернути у штат',
         });
         if (ok) restoreMut.mutate(person.id);
+    };
+
+    const deleteMut = useMutation({
+        mutationFn: (workerId: number) => foremanApi.deleteWorker(workerId, 'delete'),
+        onSuccess: (res) => {
+            // The card of the person just erased must not stay open over a
+            // list they are no longer in.
+            setOpenId(null);
+            toast.success(
+                `${res.data.full_name} видалений назавжди. Номер ${res.data.unique_code} звільнено.`,
+                6000,
+            );
+            void queryClient.invalidateQueries({ queryKey: directorKeys.archivedWorkers() });
+        },
+        onError: (err: Error) => toast.error(err.message || 'Не вдалося видалити', 6000),
+    });
+
+    /**
+     * The one action here that no screen can undo — hence the typed surname.
+     *
+     * Restoring is the opposite of archiving and archiving is the opposite of
+     * restoring; this row is the only place in the panel where a wrong tap
+     * costs something that cannot be tapped back.
+     */
+    const remove = async (person: ArchivedWorker) => {
+        const ok = await confirm({
+            title: `Видалити ${person.full_name} назавжди?`,
+            message:
+                `Картка зникне без сліду, а табельний номер ${person.unique_code} ` +
+                `звільниться — його зможе отримати новачок. ` +
+                `Нарахування зарплати за минулі зміни залишаться в журналах, ` +
+                `але вже без імені: у них буде «Видалений працівник». ` +
+                `Повернути цю людину з архіву після цього неможливо.`,
+            requireText: surnameOf(person.full_name),
+            confirmLabel: 'Видалити назавжди',
+            danger: true,
+        });
+        if (ok) deleteMut.mutate(person.id);
     };
 
     return (
@@ -178,7 +242,7 @@ export default function ArchivedWorkersPanel({
                                 {person.full_name}
                             </span>
                             <span className="block text-sm text-ink-muted">
-                                № {person.unique_code} · {getRoleLabel(person.specialization)}
+                                № {person.unique_code} · {specLabel(person.specialization)}
                             </span>
                             {person.archived_at && (
                                 <span className="block text-xs text-ink-muted">
@@ -187,14 +251,30 @@ export default function ArchivedWorkersPanel({
                                 </span>
                             )}
                         </button>
-                        <Button
-                            variant="secondary"
-                            onClick={() => void restore(person)}
-                            isLoading={restoreMut.isPending && restoreMut.variables === person.id}
-                        >
-                            <RotateCcw size={16} aria-hidden="true" />
-                            Повернути
-                        </Button>
+                        <div className="flex shrink-0 flex-wrap items-center gap-3">
+                            <Button
+                                variant="secondary"
+                                onClick={() => void restore(person)}
+                                isLoading={
+                                    restoreMut.isPending && restoreMut.variables === person.id
+                                }
+                            >
+                                <RotateCcw size={16} aria-hidden="true" />
+                                Повернути
+                            </Button>
+                            {canDelete && (
+                                <Button
+                                    variant="danger"
+                                    onClick={() => void remove(person)}
+                                    isLoading={
+                                        deleteMut.isPending && deleteMut.variables === person.id
+                                    }
+                                >
+                                    <Trash2 size={16} aria-hidden="true" />
+                                    Видалити назавжди
+                                </Button>
+                            )}
+                        </div>
                     </div>
                 ))}
             </div>

@@ -18,7 +18,8 @@ from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from core.schemas import ROLE_TRANSLATIONS
+from core.role_registry import role_label
+from core.schemas import post_label
 from core.timesheet import consolidate_attendance
 from core.timeutils import EPOCH, as_aware, start_of_day_kyiv, today_kyiv
 from database.models import (
@@ -103,7 +104,7 @@ async def get_logs_dataframe(db: AsyncSession, start_date=None, end_date=None) -
                 if worker
                 else (f"Стажер {log.trainee_code}" if log.trainee_code else "Видалений/Невідомий"),
                 "Час": local_time,
-                "Роль": ROLE_TRANSLATIONS.get(log.role, log.role),
+                "Роль": post_label(log.role),
                 "Кількість етикеток": log.amount,
             }
         )
@@ -125,10 +126,8 @@ async def get_workers_dataframe(db: AsyncSession) -> pd.DataFrame:
             "ПІБ": w.full_name,
             "Email": w.email,
             "Телефон": w.phone,
-            "Роль в системі": ROLE_TRANSLATIONS.get(w.system_role, w.system_role),
-            "Спеціалізація": ROLE_TRANSLATIONS.get(w.specialization, w.specialization)
-            if w.specialization
-            else "-",
+            "Роль в системі": role_label(w.system_role),
+            "Спеціалізація": post_label(w.specialization) if w.specialization else "-",
         }
         for w in res.scalars().all()
     ]
@@ -167,7 +166,7 @@ async def get_stats_dataframe(db: AsyncSession) -> pd.DataFrame:
         [
             {
                 "Співробітник": full_name or "Видалений/Невідомий",
-                "Роль": ROLE_TRANSLATIONS.get(role, role),
+                "Роль": post_label(role),
                 "Всього надруковано (шт)": int(amount or 0),
             }
             for full_name, role, amount in rows
@@ -287,9 +286,7 @@ def _attendance_sheet_rows(consolidated_att: dict) -> list[dict]:
         att_data.append(
             {
                 "Працівник": data["Працівник"],
-                "Спеціалізація": ROLE_TRANSLATIONS.get(
-                    data["Спеціалізація"], data["Спеціалізація"]
-                ),
+                "Спеціалізація": post_label(data["Спеціалізація"]),
                 "Явка": "Так"
                 if data["is_present"]
                 else reason_map.get(data["absence_reason"], "Прогул"),

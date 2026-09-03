@@ -14,10 +14,10 @@ docs/language-policy.md).
 | Item | What | Status | Date |
 |---|---|---|---|
 | Е1 | Sound: versioned slot/gong URLs (stale-playback bug), ▶ disabled while voicing, ffmpeg label | on dev | 03.09.2026 |
-| Е2 | «Статуси бригадирів»: capability-driven filter (seniors appear, incl. /tv — owner OK), `?date=` | in progress | 03.09.2026 |
-| Е3 | Archive: «Видалити назавжди» button behind `delete_workers` | in progress | 03.09.2026 |
-| Е4 | Defect reasons: hard delete behind `manage_system` with typed confirmation | in progress | 03.09.2026 |
-| Е5 | Migration A: English spec codes + single `trainee` post merge, `label_uk`, spec registry | in progress | 03.09.2026 |
+| Е2 | «Статуси бригадирів»: capability-driven filter (seniors appear, incl. /tv — owner OK), `?date=` | on dev | 03.09.2026 |
+| Е3 | Archive: «Видалити назавжди» button behind `delete_workers` | on dev | 03.09.2026 |
+| Е4 | Defect reasons: hard delete behind `manage_system` with typed confirmation | on dev | 03.09.2026 |
+| Е5 | Migration A: English spec codes + single `trainee` post merge, `label_uk`, spec registry | on dev | 03.09.2026 |
 | Е6 | Migration B: internship/employment dates, always-ask promotions, force-complete hook | planned | |
 | Е7 | Migration C: per-worker journal (2-month retention), 24 h attendance-history window | planned | |
 | Е8 | Migration D: worker cabinet tabs, «Оплата» tab, payout/raise/dispute requests | planned | |

@@ -20,13 +20,22 @@ combination of flags and was never stored.
 Management roles get no auto-created 'present 9h' row when a shift opens
 (owner decision): they appear on «Явка» only when someone deliberately marks
 them, or via their own submit-generated auto row.
+
+The stealth levels decide who is REMOVED from «Статуси бригадирів». Who is on
+it in the first place is the other half of the same question, and it is asked
+by capability since 03.09.2026: whoever may hand a shift in (SUBMIT_REPORTS),
+plus the four legacy management job titles no bundle grants. The tests for that
+audience live here beside the levels, because a person missing from the board
+looks identical whichever of the two answers it.
 """
 
 import pytest
 from sqlalchemy import select
 
-from core.timeutils import today_kyiv
-from database.models import Attendance
+from core.permissions import Permission
+from core.role_registry import BUILTIN_ROLES, refresh_roles
+from core.timeutils import now_kyiv, today_kyiv
+from database.models import Attendance, Role, RolePermission
 
 pytestmark = pytest.mark.asyncio
 
@@ -35,6 +44,41 @@ async def _roster_ids(client, headers) -> set[int]:
     response = await client.get("/api/v1/foreman/workers", headers=headers)
     assert response.status_code == 200, response.text
     return {w["id"] for w in response.json()}
+
+
+async def _status_board_ids(client, headers) -> set[int]:
+    """Whom «Статуси бригадирів» lists — the ids, which is all this file reads."""
+    response = await client.get("/api/v1/director/shifts/live", headers=headers)
+    assert response.status_code == 200, response.text
+    return {row["foreman_id"] for row in response.json()["data"]}
+
+
+async def _post_bundle(db, code: str = "post_999", permissions=None) -> str:
+    """A post's own bundle, the shape «Довідник посад» creates: `post_{id}`,
+    flagged is_post_base, carrying whatever rights the post was given.
+
+    Written straight into the tables and pushed into the registry, the same
+    shortcut test_role_registry.py takes: the machinery that seeds these is
+    tested in test_post_rights.py, and all that matters here is that the code
+    sitting in `workers.system_role` is one nobody could have hardcoded.
+    """
+    db.add(
+        Role(
+            code=code,
+            label_uk="Старший зварник",
+            rank=3,
+            display_order=90,
+            is_builtin=False,
+            is_management=False,
+            long_session=True,
+            is_post_base=True,
+        )
+    )
+    for permission in permissions or BUILTIN_ROLES["sub_admin"].permissions:
+        db.add(RolePermission(role_code=code, permission_code=permission.value))
+    await db.flush()
+    await refresh_roles(db)
+    return code
 
 
 def _capture_shift_notice(monkeypatch) -> list[str]:
@@ -92,9 +136,7 @@ async def test_level_one_stealth_hides_only_from_the_status_board(client, make_w
     assert shy_foreman.id in ids, "level-1 stealth must not touch rosters"
 
     # ...but gone from the live status board.
-    response = await client.get("/api/v1/director/shifts/live", headers=auth_cookie(director))
-    assert response.status_code == 200, response.text
-    board_ids = {row["foreman_id"] for row in response.json()["data"]}
+    board_ids = await _status_board_ids(client, auth_cookie(director))
 
     assert shy_foreman.id not in board_ids, "level-1 stealth leaked onto the status board"
     assert foreman.id in board_ids
@@ -183,11 +225,146 @@ async def test_stealth_two_stays_on_the_status_board_but_out_of_rosters(
     ids = await _roster_ids(client, auth_cookie(foreman))
     assert covert.id not in ids, "level-2 stealth leaked into a roster"
 
-    response = await client.get("/api/v1/director/shifts/live", headers=auth_cookie(director))
-    assert response.status_code == 200, response.text
-    board_ids = {row["foreman_id"] for row in response.json()["data"]}
+    board_ids = await _status_board_ids(client, auth_cookie(director))
     assert covert.id in board_ids, "level-2 stealth vanished from the one board it belongs on"
     assert foreman.id in board_ids
+
+
+# --------------------------------------------------------------------------
+# Who «Статуси бригадирів» is about at all
+# --------------------------------------------------------------------------
+
+
+async def test_a_post_bundle_that_may_submit_is_on_the_status_board(
+    db, client, make_worker, auth_cookie
+):
+    """The board's audience used to be a hand-written
+    `system_role IN ('sub_admin', 'super_admin')`, written before posts became
+    data. Post assignment then started repointing `system_role` at `post_{id}`
+    bundles, and a senior welder with tablet rights fell off
+    «Статуси бригадирів» while her shifts kept arriving — the one screen that
+    would have shown they had not (the Ulinets bug, 03.09.2026).
+
+    Nothing about her rights changed, so nothing but the question the query asks
+    can put her back: whoever may SUBMIT a shift belongs on the board of who
+    has submitted one.
+    """
+    director = await make_worker("super_admin")
+    code = await _post_bundle(db)
+    ulinets = await make_worker(code, full_name="Улінець Тестова")
+
+    board_ids = await _status_board_ids(client, auth_cookie(director))
+
+    assert ulinets.id in board_ids, (
+        "a bundle the posts dictionary invented is invisible to the board again"
+    )
+
+
+async def test_a_post_bundle_without_the_right_stays_off_the_board(
+    db, client, make_worker, auth_cookie
+):
+    """`post_` is a naming convention, not an admission ticket. A post whose
+    base rights stop at printing labels has no shift to hand in, and a row for
+    its holder would read «Не починав» every day forever."""
+    director = await make_worker("super_admin")
+    code = await _post_bundle(db, permissions=(Permission.PRINT_LABELS,))
+    packer = await make_worker(code, full_name="Пакувальник Тестовий")
+
+    board_ids = await _status_board_ids(client, auth_cookie(director))
+
+    assert packer.id not in board_ids
+
+
+async def test_a_senior_is_on_the_status_board(client, make_worker, auth_cookie):
+    """«Старший зварник» is a foreman of one trade: he marks it and closes its
+    shift, which is what SUBMIT_REPORTS says and what the board asks about. The
+    owner confirmed on 03.09.2026 that this is the point, here and on the /tv
+    copy of the same list."""
+    director = await make_worker("super_admin")
+    senior = await make_worker("senior", full_name="Старший Зварник")
+    plain = await make_worker("worker")
+
+    board_ids = await _status_board_ids(client, auth_cookie(director))
+
+    assert senior.id in board_ids, "a senior may submit a shift and is not on the board of them"
+    assert plain.id not in board_ids, "the board is not a roster"
+
+
+async def test_hr_is_not_on_the_status_board(client, make_worker, auth_cookie):
+    """Being management is not the question. «HR-Менеджер» is management by
+    every other measure in the system and holds no SUBMIT_REPORTS, so she has
+    no shift for anyone to be waiting on."""
+    director = await make_worker("super_admin")
+    hr = await make_worker("hr")
+
+    board_ids = await _status_board_ids(client, auth_cookie(director))
+
+    assert hr.id not in board_ids
+
+
+async def test_a_personal_grant_puts_someone_on_the_board(client, make_worker, auth_cookie):
+    """The per-person overlays decide rights everywhere else (permissions_for),
+    and the board now reads the same rule in SQL: a solderer handed the right
+    by hand is a person whose statement management is waiting for."""
+    director = await make_worker("super_admin")
+    stand_in = await make_worker(
+        "worker",
+        full_name="Заміна Тестова",
+        granted_permissions=[Permission.SUBMIT_REPORTS.value],
+    )
+
+    board_ids = await _status_board_ids(client, auth_cookie(director))
+
+    assert stand_in.id in board_ids, "a granted right did not reach the board"
+
+
+async def test_a_personal_revocation_takes_a_foreman_off_the_board(
+    client, make_worker, auth_cookie
+):
+    """The direction a list of bundle codes cannot express at all: the right
+    taken back from ONE foreman leaves «Бригадир» on his card, and leaves the
+    board nothing to wait for."""
+    director = await make_worker("super_admin")
+    stood_down = await make_worker(
+        "sub_admin",
+        full_name="Відсторонений Бригадир",
+        revoked_permissions=[Permission.SUBMIT_REPORTS.value],
+    )
+    keeps_it = await make_worker("sub_admin")
+
+    board_ids = await _status_board_ids(client, auth_cookie(director))
+
+    assert stood_down.id not in board_ids, "a revoked right still put him on the board"
+    assert keeps_it.id in board_ids, "the revocation reached the wrong people"
+
+
+async def test_the_legacy_management_job_titles_stay_on_the_board(client, make_worker, auth_cookie):
+    """«Директор» and «Керівник зміни» are job titles four people still hold and
+    no bundle grants — e5b2c8a41f36 retired both as roles and left the strings
+    in `specialization`. The second OR arm of the audience is theirs; without it
+    the move to asking by capability would have quietly removed them."""
+    director = await make_worker("super_admin")
+    legacy_director = await make_worker("worker", specialization="director")
+    supervisor = await make_worker("worker", specialization="shift_supervisor")
+
+    board_ids = await _status_board_ids(client, auth_cookie(director))
+
+    assert legacy_director.id in board_ids, "the legacy «Директор» job title fell off the board"
+    assert supervisor.id in board_ids, "the legacy «Керівник зміни» job title fell off the board"
+
+
+async def test_an_archived_foreman_is_off_the_board(client, make_worker, auth_cookie):
+    """Unlike the stealth flags there is no carve-out here: a foreman who no
+    longer works at the plant has no shift to be in the middle of, and his
+    permanent «Не починав» is a question somebody would eventually ask."""
+    director = await make_worker("super_admin")
+    leaver = await make_worker("sub_admin", archived_at=now_kyiv())
+    working = await make_worker("sub_admin")
+
+    board_ids = await _status_board_ids(client, auth_cookie(director))
+
+    assert leaver.id not in board_ids, "a person who left is still on the board"
+    assert working.id in board_ids
 
 
 async def test_a_hidden_foremans_auto_self_row_is_suppressed(db, client, make_worker, auth_cookie):

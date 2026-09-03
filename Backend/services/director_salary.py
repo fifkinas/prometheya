@@ -16,7 +16,7 @@ import xlsxwriter.utility
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.schemas import ROLE_TRANSLATIONS
+from core.schemas import post_label
 from core.timeutils import now_kyiv
 from database.models import (
     SalaryReportRun,
@@ -194,7 +194,7 @@ def _report_stamp(
     remembers them in the browser, and the high-rate set is whatever the posts
     dictionary says at the moment the button is pressed (audit H-2).
     """
-    labels = sorted(ROLE_TRANSLATIONS.get(code, code) for code in high_rate_codes)
+    labels = sorted(post_label(code) for code in high_rate_codes)
     posts = (
         f"Висока ставка діє для посад: {', '.join(labels)}."
         if labels

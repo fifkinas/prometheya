@@ -234,6 +234,7 @@ export default function MainTab({
                     <LiveShiftsPanel
                         visibleLiveShifts={visibleLiveShifts}
                         canSubmitForForeman={canOverrideAttendance}
+                        attDate={attDate}
                     />
 
                     {/* Directly under the live picture, because it answers the

@@ -47,13 +47,18 @@ async def test_a_new_post_becomes_assignable_and_a_duplicate_is_refused(
         headers=auth_cookie(director),
     )
     assert created.status_code == 201, created.text
-    assert created.json()["data"]["value"] == "Фрезерувальник", "зайві пробіли мали зникнути"
+    # Since f3b8d2c6a917 the typed name is the LABEL and the stored code is its
+    # slug, so the trimming this asserts is visible on `label` — leading and
+    # trailing spaces in the code would be invisible under the slug rule
+    # (they transliterate to nothing) and the defect would come straight back.
+    assert created.json()["data"]["label"] == "Фрезерувальник", "зайві пробіли мали зникнути"
+    assert created.json()["data"]["value"] == "frezeruvalnyk"
 
     reg = await client.post(
         "/api/v1/admin/workers",
         json={
             "full_name": f"Фрезерувальник Новий {uuid.uuid4().hex[:6]}",
-            "specialization": "Фрезерувальник",
+            "specialization": "frezeruvalnyk",
         },
         headers=auth_cookie(director),
     )
@@ -240,21 +245,39 @@ async def test_a_new_post_appends_to_the_end_of_the_order(client, make_worker, a
 
     listing = await client.get("/api/v1/admin/specializations", headers=auth_cookie(director))
     values = [row["value"] for row in listing.json()["data"]]
-    assert values[-1] == "Шліфувальник", "a new post must land at the end of the drag-order"
+    assert values[-1] == "shlifuvalnyk", "a new post must land at the end of the drag-order"
 
 
-async def test_trainee_posts_are_seeded_on_the_low_rate(client, make_worker, auth_cookie):
-    """The migration seeds both trainee trades — assignable and priced LOW."""
+async def test_the_merged_trainee_post_is_seeded_on_the_low_rate(client, make_worker, auth_cookie):
+    """One «Стажер», assignable and priced LOW — and no trade-flavoured twin.
+
+    The trial used to be seeded per trade — «Стажер паяльщик» beside
+    «Стажер зварник» — both typed in by hand and therefore both Cyrillic codes.
+    f3b8d2c6a917 merged them into the single English `trainee` row, because
+    the five-day trial belongs to the PERSON and not to a solder/weld flavour
+    of being new (owner, 03.09.2026).
+
+    The rate is the half the merge could have broken silently: `day_amount`
+    prices a historic day off the post stamped on it, so a trainee row that
+    came out of the merge on the HIGH rate would reprice everybody's trial
+    retroactively.
+    """
     director = await make_worker("super_admin")
 
     manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(director))
     assert manage.status_code == 200, manage.text
     rows = {r["value"]: r for r in manage.json()["data"]}
 
-    for post in ("Стажер паяльщик", "Стажер зварник"):
-        assert post in rows, f"посада «{post}» має бути посіяна міграцією"
-        assert rows[post]["is_high_rate"] is False, f"«{post}» не сміє мати високу ставку"
-        assert rows[post]["is_retired"] is False
+    assert "trainee" in rows, "посада «Стажер» має бути посіяна міграцією"
+    assert rows["trainee"]["label"] == "Стажер"
+    assert rows["trainee"]["is_high_rate"] is False, "«Стажер» не сміє мати високу ставку"
+    assert rows["trainee"]["is_retired"] is False
+
+    # The merged-away rows, named by what they read as: neither may survive,
+    # under a Cyrillic code or a slugged one.
+    survivors = {r["label"] for r in rows.values()} | set(rows)
+    assert "Стажер паяльщик" not in survivors
+    assert "Стажер зварник" not in survivors
 
     # The backfill half of the same migration: real solder/weld posts ARE high.
     for post in ("solderer", "welder", "senior_solderer", "senior_welder"):

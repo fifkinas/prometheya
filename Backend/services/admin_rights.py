@@ -384,11 +384,12 @@ async def seed_post_bundle(
         Role(
             code=code,
             # The post's own name — what every screen shows for the bundle.
-            # Through `post_label`, never the bare code: a seeded post carries
-            # an English identifier ('solderer'), and this column is read out
-            # loud on the login answer, in «Права доступу» and in the Telegram
-            # notice about a changed post.
-            label_uk=post_label(spec.code)[:60],
+            # The row's label first: for a post created THIS request the spec
+            # registry has not refreshed yet, and `post_label` would fall back
+            # to the bare slug — the column read out loud on the login answer,
+            # in «Права доступу» and in the Telegram notice about a changed
+            # post would then say `stazher_pakuvalnyk`.
+            label_uk=(spec.label_uk or post_label(spec.code))[:60],
             rank=source.rank,
             # Parked far below the builtins: the list in «Системні ролі»
             # filters these rows out anyway, and 900+ keeps any raw read of

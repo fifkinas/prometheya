@@ -156,8 +156,19 @@ export default function MyProfileModal({ onClose }: { onClose: () => void }) {
                                 </div>
                                 <div className="min-w-0">
                                     <dt className="overline">Посада</dt>
+                                    {/* The server resolved it against the
+                                        dictionary («Е5»), so a post the
+                                        director typed reads as its Ukrainian
+                                        name. No query of its own here on
+                                        purpose: this modal opens on a worker's
+                                        phone as well as in the panel, and
+                                        /admin/specializations would answer that
+                                        phone 403. The shipped map is the
+                                        fallback for a server that has not sent
+                                        the label. */}
                                     <dd className="m-0 truncate text-sm font-semibold text-ink">
-                                        {getRoleLabel(profile.specialization)}
+                                        {profile.specialization_label ||
+                                            getRoleLabel(profile.specialization)}
                                     </dd>
                                 </div>
                             </dl>

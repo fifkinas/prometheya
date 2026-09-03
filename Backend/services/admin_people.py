@@ -18,7 +18,7 @@ from sqlalchemy.future import select
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.role_registry import role_label
-from core.schemas import EMPLOYMENT_KIND_LABELS, ROLE_TRANSLATIONS
+from core.schemas import EMPLOYMENT_KIND_LABELS, post_label
 from core.sessions import revoke_all
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
@@ -363,7 +363,7 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
             admin_name=current_user.full_name,
             action_type="Реєстрація",
             description=f"Додано працівника '{full_name}' (№{new_code}), посада: "
-            f"{ROLE_TRANSLATIONS.get(specialization, specialization) if specialization else 'Без посади'}, "
+            f"{post_label(specialization) if specialization else 'Без посади'}, "
             f"права: «{role_label(granted_role)}»"
             # «в архіві до» rather than «вихід», because that is now what the
             # date does: the person is entered, filed away, and let out on the
@@ -436,8 +436,8 @@ async def update_worker_profile(
             db,
             worker,
             new_spec=new_spec,
-            old_spec_label=ROLE_TRANSLATIONS.get(old_spec or "", old_spec or "Без посади"),
-            new_spec_label=ROLE_TRANSLATIONS.get(new_spec or "", new_spec or "Без посади"),
+            old_spec_label=post_label(old_spec) if old_spec else "Без посади",
+            new_spec_label=post_label(new_spec) if new_spec else "Без посади",
             actor=current_user,
         )
         changes.append(f"посаду з '{old_spec or 'Без посади'}' на '{new_spec or 'Без посади'}'")
