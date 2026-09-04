@@ -48,9 +48,30 @@ from `FACTORY_LAN_CIDRS` — enforced by the backend per request
   only way that counts: reboot the server, then `ping 192.168.0.109`.
 - Forward TCP **80** and **443** → the server (`192.168.0.109`).
 - Enable **NAT loopback / hairpin** so on-site devices that open
-  `https://svarog.net.ua` still arrive. Hairpinned clients keep their
-  `192.168.0.x` source address — that is exactly what lets the LAN policy
-  pass them on-site while blocking the same phone on mobile data.
+  `https://svarog.net.ua` still arrive.
+
+  **Then check what the router does to the source address, because there are
+  two implementations and this runbook used to assert the friendlier one.** It
+  said hairpinned clients keep their own `192.168.0.x` address, and that this
+  is what lets the LAN policy pass them on-site. That is true of one kind of
+  router and false of the other: many consumer models hairpin by rewriting the
+  *source* as well as the destination, so every on-site device reaches nginx
+  as the router itself. The LAN policy survives either way — the router's
+  address is `192.168.0.x` too, so `connection_on_factory_lan` passes, and a
+  phone on mobile data still arrives from outside and is still refused. What
+  does not survive is anything counted **per IP**: `core/ratelimit.py` keys its
+  buckets on the client address, so under source-rewriting hairpin the whole
+  plant shares one bucket. `auth_status` is 400 requests per 10 minutes and
+  every wall tablet polls it every two seconds — that is one bucket for the
+  shop. This is the same shape as the defect M2-9 fixed by keying the ask limit
+  to the person instead of «the plant's one NAT address»; the rest of the
+  buckets have not been moved.
+
+  Check it, do not assume it: open the site by hostname from a phone on the
+  shop Wi-Fi and read one line of `docker compose logs frontend`. The address
+  nginx logs is the address the limiter will count. If it is the router's, either
+  turn off hairpin and let on-site devices keep using `http://192.168.0.109:3000`,
+  or raise the affected buckets before the tablets meet them.
 
 ## 3. First deploy + certificate
 
