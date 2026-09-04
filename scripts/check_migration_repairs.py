@@ -108,6 +108,11 @@ BEFORE_INTERNSHIP_DATES = "f3b8d2c6a917"
 failures: list[str] = []
 
 
+# The revision before the weight stopped carrying its own unit. `weight` is
+# still free text here, which is what lets the damage below be planted at all.
+BEFORE_WEIGHT_UNITS = "a4e9c1d7b528"
+
+
 def check(condition: bool, description: str) -> None:
     print(f"  {'ok  ' if condition else 'FAIL'}  {description}")
     if not condition:
@@ -875,6 +880,30 @@ INTERNSHIP_STAMPED_ROWS = 10
 
 
 # --------------------------------------------------------------------------
+# Battery weights as they were actually typed. `weight` was free text with no
+# pattern anywhere, and on 04.09.2026 the plant's stickers were found reading
+# «Вага: 1,95 кг кг» -- the renderer appends the unit and two cards carried it
+# inside the number as well.
+#
+# b9e2f4a71c53 takes each value apart. Every shape below is one somebody could
+# plausibly have typed, and the last three are the ones that cannot be read at
+# all: the migration must clear those and say which cards they were, not invent
+# a number for them.
+# --------------------------------------------------------------------------
+WEIGHTS_AS_TYPED = """
+INSERT INTO battery_configs (id, name, norm, weight, is_active) VALUES
+    (9740, 'PRO-ОДИНИЦЯ-ВСЕРЕДИНІ', 10, '1,95 кг',  true),
+    (9741, 'PRO-ГОЛЕ-ЧИСЛО',        10, '2,40',      true),
+    (9742, 'PRO-КРАПКА-БЕЗ-ПРОБІЛУ', 10, '1.32кг',   true),
+    (9743, 'PRO-ГРАМИ',             10, '950 г',     true),
+    (9744, 'PRO-ЛАТИНКА',           10, '3 KG',      true),
+    (9745, 'PRO-ПЕРЕНОС-РЯДКА',     10, '1,5' || chr(10) || 'кг', true),
+    (9746, 'PRO-СЛОВАМИ',           10, 'важка',     true),
+    (9747, 'PRO-ПОРОЖНЬО',          10, '   ',       true);
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -902,7 +931,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/15] schema at {BEFORE}")
+        print(f"[1/16] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -911,11 +940,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/15] seeding a thoroughly broken database")
+        print("[2/16] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/15] alembic upgrade {MIDPOINT}")
+        print(f"[3/16] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -924,12 +953,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/15] drifting the schema the way production has drifted before")
+        print("[4/16] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/15] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/16] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -947,7 +976,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/15] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/16] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -966,7 +995,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/15] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/16] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -980,7 +1009,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/15] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/16] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -994,7 +1023,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/15] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/16] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -1008,7 +1037,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/15] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/16] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -1023,7 +1052,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/15] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/16] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -1039,7 +1068,7 @@ def main() -> int:
             PRICING_BEFORE = pricing_census(conn)
 
         print(
-            f"[12/15] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            f"[12/16] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
             "for the internship-date backfill to read"
         )
         subprocess.run(
@@ -1052,7 +1081,21 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(INTERNSHIP_HISTORY)
 
-        print("[13/15] alembic upgrade head")
+        print(
+            f"[13/16] alembic upgrade {BEFORE_WEIGHT_UNITS}, then eight battery cards "
+            "whose weight was typed eight different ways, two of them unreadable"
+        )
+        subprocess.run(
+            ["alembic", "upgrade", BEFORE_WEIGHT_UNITS],
+            cwd=backend,
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(WEIGHTS_AS_TYPED)
+
+        print("[14/16] alembic upgrade head")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1067,12 +1110,12 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[14/15] checking what it did")
+        print("[15/16] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
         print(
-            f"[15/15] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
+            f"[16/16] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
@@ -3352,6 +3395,95 @@ def verify(conn: psycopg.Connection) -> None:
     check(
         not missing,
         f"every constraint is in place{'' if not missing else f' (missing {missing})'}",
+    )
+
+    # -- b9e2f4a71c53: the weight stops carrying its own unit ----------------
+    def weight_of(battery_id: int) -> tuple[str | None, str | None]:
+        row = conn.execute(
+            "SELECT weight, weight_unit FROM battery_configs WHERE id = %s",
+            (battery_id,),
+        ).fetchone()
+        assert row is not None
+        return row[0], row[1]
+
+    check(
+        weight_of(9740) == ("1,95", "кг"),
+        "«1,95 кг» came apart into a number and a unit — the card that printed "
+        "«Вага: 1,95 кг кг» on every sticker for a month",
+    )
+    check(
+        weight_of(9741) == ("2,40", "кг"),
+        "a bare number was given «кг» rather than left unusable: «кг» is exactly what "
+        "the old template printed after it, so the sticker does not change",
+    )
+    check(
+        weight_of(9742) == ("1,32", "кг"),
+        "«1.32кг» — no space, a decimal point — read the same way, and the point "
+        "became the comma the sticker prints",
+    )
+    check(
+        weight_of(9743) == ("950", "г"), "«950 г» kept the unit it was actually given"
+    )
+    check(
+        weight_of(9744) == ("3", "кг"),
+        "«3 KG» is the same unit typed on the other keyboard layout, not a second one",
+    )
+    check(
+        weight_of(9745) == ("1,5", "кг"),
+        "a newline between the number and the unit is whitespace like any other, so "
+        "the value is read rather than thrown away — and the newline is gone either "
+        "way, which is the part that matters to a line protocol",
+    )
+    for battery_id, why in (
+        (9746, "a weight spelled out in words"),
+        (9747, "a weight that was only spaces"),
+    ):
+        check(
+            weight_of(battery_id) == (None, None),
+            f"{why} was cleared rather than guessed at — and the migration named the "
+            "card on stdout so the owner knows which one to retype",
+        )
+    check(
+        one(r"SELECT count(*) FROM battery_configs WHERE weight ~ '[\r\n]'") == 0,
+        "and no weight anywhere still carries a newline: EZPL is a line protocol, and "
+        "this column never had the guard `battery_label_lines` has always had",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO battery_configs (name, norm, weight, weight_unit, is_active) "
+            "VALUES ('PRO-ЗНОВУ-КГКГ', 10, '1,95 кг', 'кг', true)",
+        ),
+        "the unit can no longer be typed into the number: ck_battery_configs_weight "
+        "is the hard limiter, and it is in the schema rather than only in the form",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO battery_configs (name, norm, weight, is_active) "
+            "VALUES ('PRO-БЕЗ-ОДИНИЦІ', 10, '1,95', true)",
+        ),
+        "and a number with no unit is refused too — the sticker would have to guess, "
+        "and guessing is what printed «кг кг»",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO battery_configs (name, norm, weight, weight_unit, is_active) "
+            "VALUES ('PRO-ВИГАДАНА', 10, '1,95', 'пудів', true)",
+        ),
+        "a unit that is not in the dictionary is refused by the foreign key, so the "
+        "list on screen is the list the stickers can actually print",
+    )
+    check(
+        sorted(
+            row[0]
+            for row in conn.execute(
+                "SELECT code FROM weight_units WHERE code IN ('кг', 'г', 'мг')"
+            ).fetchall()
+        )
+        == ["г", "кг", "мг"],
+        "the three seeded units are there for the selector to offer",
     )
 
 
