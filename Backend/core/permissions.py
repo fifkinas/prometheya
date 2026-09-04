@@ -70,6 +70,21 @@ class Permission(str, Enum):
     # Changing warehouse stock and catalogues. Writing to the warehouse used to be
     # protected by a READ permission (VIEW_ALL_LOGS), so a shift supervisor could edit stock.
     MANAGE_WAREHOUSE = "manage_warehouse"
+    # Writing an order down: the external `/orders` page, and editing one's own
+    # order while it is still pending. The accountant's right — she is the one
+    # the customer talks to — and the bundle the director builds for her holds
+    # this and nothing else from this file.
+    #
+    # Split from APPROVE_ORDERS below rather than shipped as one «orders» right
+    # for the reason every split in this file exists: an order is a request, and
+    # a request whose author may also grant it is not a request. The person who
+    # types what the plant will build is not the person who decides the plant
+    # will build it.
+    MANAGE_ORDERS = "manage_orders"
+    # Deciding on a written order: approve, decline with a reason, close.
+    # Approving is what puts an article in front of the assembly station, so it
+    # is a production decision and stays with management.
+    APPROVE_ORDERS = "approve_orders"
     # The «Довідник посад»: adding a post, retiring one, its pay tier, and the
     # drag-order every roster and report sorts by. Split off MANAGE_SYSTEM on
     # 21.08.2026, when the owner put the HR manager in charge of posts —
@@ -152,6 +167,8 @@ PERMISSION_LABELS = {
     Permission.SUBMIT_REPORTS: "Здає звіти змін (панель бригадира)",
     Permission.VIEW_WAREHOUSE: "Бачить склад і залишки",
     Permission.MANAGE_WAREHOUSE: "Керує складом і матеріалами",
+    Permission.MANAGE_ORDERS: "Подає замовлення",
+    Permission.APPROVE_ORDERS: "Затверджує замовлення",
     Permission.MANAGE_POSTS: "Керує довідником посад",
     Permission.ASSIGN_ROLES: "Призначає набори прав людям",
     Permission.MANAGE_SYSTEM: "Керує системою: налаштування, скидання явки за день",

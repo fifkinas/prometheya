@@ -194,6 +194,29 @@ def test_choosing_a_bundle_is_a_narrower_right_than_editing_one():
     assert Permission.ASSIGN_ROLES not in ROLE_PERMISSIONS["sub_admin"]
 
 
+def test_writing_an_order_and_approving_one_are_two_separate_rights():
+    """Batch «Ж-0». An order is a request, and a request whose author may also
+    grant it is not a request.
+
+    The shipped map gives both to the top tier — somebody has to be able to
+    approve on day one — but the pair must stay separable, because the whole
+    point is the accountant's bundle: `manage_orders` and not the other. A
+    later edit that folds them into one right, or hands `approve_orders` to
+    whoever may merely submit, puts the approval step back in the author's
+    hands.
+    """
+    holders_of_writing = {r for r, p in ROLE_PERMISSIONS.items() if Permission.MANAGE_ORDERS in p}
+    holders_of_approval = {r for r, p in ROLE_PERMISSIONS.items() if Permission.APPROVE_ORDERS in p}
+    assert holders_of_writing == {"super_admin", "programmer"}
+    assert holders_of_approval == {"super_admin", "programmer"}
+
+    # Nobody below the top tier picked either up by accident. A foreman decides
+    # what his shift builds today, not what the plant is contracted to build.
+    for role in ("worker", "senior", "sub_admin", "hr"):
+        assert Permission.MANAGE_ORDERS not in ROLE_PERMISSIONS[role]
+        assert Permission.APPROVE_ORDERS not in ROLE_PERMISSIONS[role]
+
+
 def test_permissions_for_reads_the_personal_overlay(make_worker_obj):
     """The D1 formula: bundle ∪ granted − revoked, and nothing else.
 

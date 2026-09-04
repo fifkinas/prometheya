@@ -113,3 +113,29 @@ async def test_the_migration_gave_the_dictionary_to_whoever_already_kept_it(db):
     assert holders.get("manage_system", set()) <= holders.get("manage_posts", set())
     assert "hr" in holders.get("manage_posts", set())
     assert "hr" not in holders.get("manage_system", set())
+
+
+async def test_the_order_rights_reached_whoever_runs_the_plant(db):
+    """a4e9c1d7b528, batch «Ж-0», on the migrated database.
+
+    Neither capability existed before that migration, so the seed had no prior
+    holder to follow and takes `manage_system` as its floor instead. What this
+    pins is that the floor was actually laid: a right nobody holds is a feature
+    nobody can reach, and the orders panel would open empty on the plant.
+    """
+    rows = await db.execute(
+        text(
+            "SELECT role_code, permission_code FROM role_permissions "
+            "WHERE permission_code IN ('manage_system', 'manage_orders', 'approve_orders')"
+        )
+    )
+    holders: dict[str, set[str]] = {}
+    for role_code, permission_code in rows:
+        holders.setdefault(permission_code, set()).add(role_code)
+
+    if not holders:
+        pytest.skip("роль-таблиці порожні — завод працює на зашитій карті прав")
+
+    runs_the_plant = holders.get("manage_system", set())
+    assert runs_the_plant <= holders.get("manage_orders", set())
+    assert runs_the_plant <= holders.get("approve_orders", set())
