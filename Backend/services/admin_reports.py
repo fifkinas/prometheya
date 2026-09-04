@@ -111,21 +111,36 @@ async def get_logs_dataframe(db: AsyncSession, start_date=None, end_date=None) -
     return pd.DataFrame(data)
 
 
-async def get_workers_dataframe(db: AsyncSession) -> pd.DataFrame:
+async def get_workers_dataframe(db: AsyncSession, *, office: bool = False) -> pd.DataFrame:
     """The «Працівники» sheet: everybody the office still has a card for.
 
     `on_the_books`, not the whole table. This sheet used to print every row
     `workers` had ever held, so a list handed round the plant as "who works
     here" carried people who left years ago — and carried their telephone
     numbers with them.
+
+    `office` says whether the two contact columns are on it. Until 04.09.2026
+    they always were, and the route is `DOWNLOAD_EXCEL` — which «Бригадир»
+    holds — so every foreman could download the whole plant's telephone
+    numbers and e-mail addresses, the director's included, in one click
+    (M2-19-5). The same `EXPORT_SALARY` line that the roster payload and the
+    «До заповнення» worklist already draw, drawn here too.
+
+    **Default False, and that is the point of the default.** A caller that
+    forgets the argument prints a sheet with nothing personal on it; a caller
+    that forgets it the other way round would have leaked the plant's contacts
+    to whoever it serves. Keyword-only for the same reason: no positional
+    caller can hand it a truthy value by accident.
     """
     res = await db.execute(select(Worker).where(on_the_books()))
     data = [
         {
             "Унікальний код": w.unique_code,
             "ПІБ": w.full_name,
-            "Email": w.email,
-            "Телефон": w.phone,
+            # Between «ПІБ» and «Роль в системі», where they have always been:
+            # pandas takes the column order from the first row's keys, and the
+            # office workbook is a file somebody has saved a template against.
+            **({"Email": w.email, "Телефон": w.phone} if office else {}),
             "Роль в системі": role_label(w.system_role),
             "Спеціалізація": post_label(w.specialization) if w.specialization else "-",
         }

@@ -31,6 +31,21 @@ def _sheet_names(buffer: io.BytesIO) -> list[str]:
     return re.findall(r'<sheet[^>]*name="([^"]+)"', workbook_xml)
 
 
+def _all_text(buffer: io.BytesIO) -> str:
+    """Every string the workbook actually contains, as one blob.
+
+    An absence test has to be made against the file, not against the frame it
+    was built from: «this column is not in the DataFrame» and «this telephone
+    number is not in the download» are different claims, and only the second
+    one is the security property. xlsx keeps its text in one shared table, so
+    reading that part is the whole of it — and it needs no reader library.
+    """
+    with zipfile.ZipFile(buffer) as zf:
+        if "xl/sharedStrings.xml" not in zf.namelist():
+            return ""
+        return zf.read("xl/sharedStrings.xml").decode("utf-8")
+
+
 def test_generic_export_sheet_is_named_in_ukrainian():
     df = pd.DataFrame([{"Працівник": "Тест", "Кількість": 1}])
 
@@ -163,7 +178,7 @@ class TestStaffDownload:
             email="ivan@example.com",
         )
 
-        df = await get_workers_dataframe(db)
+        df = await get_workers_dataframe(db, office=True)
 
         assert list(df.columns) == [
             "Унікальний код",
@@ -176,6 +191,36 @@ class TestStaffDownload:
         row = df[df["ПІБ"] == "Іваненко Іван"].iloc[0]
         assert row["Телефон"] == "+380501234567"
         # Codes are for the database; the sheet is read by a person.
+        assert row["Роль в системі"] != "worker"
+
+    async def test_the_foreman_s_copy_carries_no_contacts_and_the_default_is_his(
+        self, db, make_worker
+    ):
+        """M2-19-5: the column order is the office's, minus two columns.
+
+        Called with no `office` at all, deliberately — the default is the half
+        of this that actually protects anything. Every caller that forgets the
+        argument gets the sheet without contacts on it; a default the other way
+        round would mean the next route to reach this function leaks the
+        plant's telephone book by omission.
+        """
+        await make_worker(
+            "worker",
+            full_name="Іваненко Іван",
+            phone="+380501234567",
+            email="ivan@example.com",
+        )
+
+        df = await get_workers_dataframe(db)
+
+        assert list(df.columns) == [
+            "Унікальний код",
+            "ПІБ",
+            "Роль в системі",
+            "Спеціалізація",
+        ]
+        # And the sheet still does its job: it names the person and their post.
+        row = df[df["ПІБ"] == "Іваненко Іван"].iloc[0]
         assert row["Роль в системі"] != "worker"
 
     async def test_a_person_with_no_post_reads_as_a_dash_not_as_nothing(self, db, make_worker):
@@ -193,6 +238,33 @@ class TestStaffDownload:
 
         assert res.status_code == 200, res.text
         assert _sheet_names(io.BytesIO(res.content)) == ["Звіт"]
+
+    async def test_the_foreman_downloads_the_roster_without_the_telephone_book(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """M2-19-5, at the door rather than at the function.
+
+        «Бригадир» holds DOWNLOAD_EXCEL, so this file was one click away from
+        him — and it carried every number in the plant, including the
+        director's, which no screen of his would have shown. The assertion goes
+        through the workbook's own bytes because that is what leaves the
+        server: a column dropped from the frame but written into the sheet by
+        some other path would still be a leak.
+        """
+        director = await make_worker("super_admin", phone="+380509998877")
+        foreman = await make_worker("sub_admin", full_name="Бригадиренко Богдан")
+        await db.commit()
+
+        his = await client.get("/api/v1/admin/export/workers", headers=auth_cookie(foreman))
+        hers = await client.get("/api/v1/admin/export/workers", headers=auth_cookie(director))
+
+        assert his.status_code == 200, his.text
+        assert hers.status_code == 200, hers.text
+        assert director.phone not in _all_text(io.BytesIO(his.content))
+        # Not a sheet emptied of everything: the roster is still a roster, and
+        # the office copy is unchanged.
+        assert "Бригадиренко Богдан" in _all_text(io.BytesIO(his.content))
+        assert director.phone in _all_text(io.BytesIO(hers.content))
 
 
 @pytest.mark.db
