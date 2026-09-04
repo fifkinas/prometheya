@@ -19,16 +19,24 @@ What each one refuses is as much the design as what it does, so both halves are
 here.
 """
 
+from datetime import timedelta
+
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from core.passwords import hash_secret, verify_secret
 from core.permissions import Permission
 from core.redis_client import redis_client
 from core.role_registry import refresh_roles
+from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Worker
-from services.admin_service import change_worker_password, reset_worker_password
+from services.admin_service import (
+    change_worker_password,
+    reopen_first_password_window,
+    reset_worker_password,
+)
 
 pytestmark = pytest.mark.db
 
@@ -198,6 +206,23 @@ class TestResettingAPasswordNobodyRemembers:
         assert manager.password_hash is None
         assert manager.pin_code is None
         assert manager.password_reset_required is True
+
+    async def test_the_reset_opens_the_hour_the_person_needs_to_repair_it(self, db, make_worker):
+        """The reset leaves the account exactly where a promotion does, and
+        since d1a8c5f2b703 that state has a clock on it. Without this line the
+        emergency door would open onto a wall: the password comes off, and the
+        route that lets the owner set a new one refuses because no window was
+        ever stamped."""
+        director = await make_worker("super_admin")
+        manager = await make_worker(
+            "hr", password_hash=hash_secret("забутий"), first_password_open_until=None
+        )
+
+        await reset_worker_password(db, manager.id, director)
+
+        assert manager.first_password_open_until is not None
+        remaining = as_aware(manager.first_password_open_until) - now_kyiv()
+        assert timedelta(minutes=55) < remaining <= timedelta(minutes=60)
 
     async def test_the_flag_is_what_tells_the_two_empty_states_apart(self, db, make_worker):
         """A promotion and a reset both leave `password_hash IS NULL`, and the
@@ -375,3 +400,116 @@ class TestThroughTheRoutes:
         )
 
         assert res.status_code == 404, res.text
+
+
+class TestReopeningTheWindow:
+    """The door beside the wall the hour builds.
+
+    The hour is stamped when the director acts, and the promoted person is
+    usually at a workbench when that happens. So the ordinary way to meet a
+    shut window is not an attack, it is a fitter who came in at lunchtime —
+    and without this route the only answer to that would be a password reset,
+    a rank-6 act that ends every session on an account which never had one.
+    """
+
+    async def test_it_opens_another_hour(self, db, make_worker):
+        director = await make_worker("super_admin")
+        manager = await make_worker("hr", first_password_open_until=None)
+
+        answer = await reopen_first_password_window(db, manager.id, director)
+
+        assert manager.first_password_open_until is not None
+        remaining = as_aware(manager.first_password_open_until) - now_kyiv()
+        assert timedelta(minutes=55) < remaining <= timedelta(minutes=60)
+        assert answer["open_until"]
+
+    async def test_an_account_that_already_has_a_password_is_refused(self, db, make_worker):
+        """409, and the sentence names the right repair. Opening a window for
+        somebody who has a password would be nothing at all — the route behind
+        it refuses a row with a hash — so the honest answer points at
+        «скиньте пароль» rather than pretending to have done something."""
+        director = await make_worker("super_admin")
+        manager = await make_worker("hr", password_hash=hash_secret("памʼятає"))
+
+        with pytest.raises(HTTPException) as raised:
+            await reopen_first_password_window(db, manager.id, director)
+
+        assert raised.value.status_code == 409
+        assert "скиньте пароль" in raised.value.detail
+
+    async def test_a_qr_only_worker_has_no_window_to_open(self, db, make_worker):
+        director = await make_worker("super_admin")
+        worker = await make_worker("worker")
+
+        with pytest.raises(HTTPException) as raised:
+            await reopen_first_password_window(db, worker.id, director)
+
+        assert raised.value.status_code == 409
+        assert worker.first_password_open_until is None
+
+    async def test_your_own_is_refused_for_the_reason_a_reset_is(self, db, make_worker):
+        # The way in through this door is a phone number, so opening it on
+        # yourself opens it for anybody who knows yours.
+        director = await make_worker("super_admin", first_password_open_until=None)
+
+        with pytest.raises(HTTPException) as raised:
+            await reopen_first_password_window(db, director.id, director)
+
+        assert raised.value.status_code == 400
+        assert director.first_password_open_until is None
+
+    async def test_a_foreman_cannot_reach_over_a_director(self, db, make_worker):
+        """The ladder still applies. ASSIGN_ROLES opens the route; whom it may
+        be used on is `assert_can_manage`, exactly as everywhere else."""
+        foreman = await make_worker("sub_admin")
+        director = await make_worker("super_admin", first_password_open_until=None)
+
+        with pytest.raises(HTTPException) as raised:
+            await reopen_first_password_window(db, director.id, foreman)
+
+        assert raised.value.status_code == 403
+        assert director.first_password_open_until is None
+
+    async def test_the_journal_says_who_opened_it(self, db, make_worker):
+        director = await make_worker("super_admin", full_name="Директор Петро")
+        manager = await make_worker(
+            "hr", full_name="Кадровик Ольга", first_password_open_until=None
+        )
+
+        await reopen_first_password_window(db, manager.id, director)
+
+        lines = await _log_lines(db)
+        written = [line for line in lines if "Відкрив вікно першого пароля" in line]
+        assert written, "opening a credential's door must be written down"
+        assert "Кадровик Ольга" in written[0]
+
+    async def test_the_route_is_not_rank_six_the_way_its_neighbour_is(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """The pin for the decision, and it is a decision somebody will want to
+        undo. A reset takes a credential away and only «Керівник» and
+        «Програміст» may do it; this opens an hour on an account with none, and
+        the person who made a promotion is the one who should be able to finish
+        it. Requiring rank 6 here would mean a director could appoint an HR
+        manager and then be unable to let her in."""
+        # «HR-Менеджер» is the role that makes the difference visible: rank 4,
+        # holds ASSIGN_ROLES, holds neither MANAGE_SYSTEM nor rank 6. The
+        # target is rank 3, so the ladder is satisfied and the only thing left
+        # separating the two calls is the guard on each route.
+        chief = await make_worker("hr")
+        manager = await make_worker("sub_admin", first_password_open_until=None)
+
+        opened = await client.post(
+            f"/api/v1/admin/worker/{manager.id}/reopen-first-password",
+            headers=auth_cookie(chief),
+        )
+        refused = await client.post(
+            f"/api/v1/admin/worker/{manager.id}/reset-password",
+            headers=auth_cookie(chief),
+        )
+
+        assert opened.status_code == 200, opened.text
+        assert opened.json()["data"]["open_until"]
+        assert refused.status_code == 403, refused.text
+        fresh = (await db.execute(select(Worker).where(Worker.id == manager.id))).scalar_one()
+        assert fresh.first_password_open_until is not None

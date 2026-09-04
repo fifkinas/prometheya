@@ -319,6 +319,9 @@ export default function WorkerDossierModal({
                         canResetPassword={d.canResetPassword}
                         onResetPassword={() => void d.handleResetPassword()}
                         isResettingPassword={d.isResettingPassword}
+                        canReopenFirstPassword={d.canReopenFirstPassword}
+                        onReopenFirstPassword={d.reopenFirstPassword}
+                        isReopeningFirstPassword={d.isReopeningFirstPassword}
                     />
                 </TabPanel>
             )}

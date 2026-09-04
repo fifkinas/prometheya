@@ -10,6 +10,7 @@ devices alone. The difference is deliberate; see each docstring.
 """
 
 import html
+from datetime import datetime, timedelta
 
 from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,6 +45,34 @@ from services.admin_authority import (
     role_grant_refusal,
     self_role_change_refusal,
 )
+
+# How long somebody has to invent their own first password. Stamped when the
+# director acts, not when the person reaches a computer — which is the honest
+# reading of «an hour», and also the thing to watch: on a shop floor the
+# promoted person may be at a workbench. If «Відкрив вікно першого пароля»
+# starts outnumbering «Змінено роль» in the journal, this constant is wrong and
+# the people are not.
+FIRST_PASSWORD_WINDOW = timedelta(minutes=60)
+
+
+def open_first_password_window(worker: Worker) -> datetime:
+    """Stamp the hour in which this person may invent their own password.
+
+    Re-stamped rather than extended, deliberately: each of the four events that
+    calls this — a bundle change, a post change, a registration, a reset — is a
+    fresh decision by a human, and the clock belongs to the decision. Two of
+    them in a morning should give the person an hour from the second one, not
+    two hours from the first.
+
+    It writes and does not commit, so it can be used by `apply_post_rights`,
+    which deliberately does not commit either: a card save the server later
+    refuses must not leave a window standing open behind it. The stamp comes
+    back so a caller can tell the person when it runs out without re-reading
+    the row it just wrote.
+    """
+    until = now_kyiv() + FIRST_PASSWORD_WINDOW
+    worker.first_password_open_until = until
+    return until
 
 
 async def update_worker_role(
@@ -109,7 +138,7 @@ async def update_worker_role(
 
     assert_can_manage(current_user, worker)
 
-    refusal = role_grant_refusal(current_user, new_role)
+    refusal = role_grant_refusal(current_user, worker, new_role)
     if refusal:
         raise HTTPException(status_code=403, detail=refusal)
 
@@ -121,6 +150,19 @@ async def update_worker_role(
     # Revocation: the victim's cookie carries the old version and 401s on its
     # next request — a demoted director does not coast on a 12 h cookie.
     worker.token_version = (worker.token_version or 0) + 1
+    # And the hour in which they may invent a password, for a bundle that signs
+    # in with one. Only for those: a date on a «Працівник» row would be a
+    # promise about a door that role does not have, and it reads on the card as
+    # noise. The no-op return above is correctly upstream of this — re-saving
+    # the same bundle is not an event and must not re-open anything.
+    if new_role in password_2fa_roles():
+        open_first_password_window(worker)
+    else:
+        # And a move the other way takes the door away, so any hour standing on
+        # the row is now about a screen this person cannot reach. Harmless where
+        # it stands — both readers check the bundle before the clock — but the
+        # column has to mean one thing on a card somebody is looking at.
+        worker.first_password_open_until = None
     # And the device rows behind those cookies, so «Пристрої» stops calling
     # them active. `keep_session` is set only when somebody is changing their
     # OWN role, where the route hands back a working cookie for this very
@@ -165,6 +207,18 @@ async def update_worker_role(
     # is down must not undo it. Only reaches the people who already have a chat
     # — everyone else is told by role_notice_from when they next sign in.
     if background_tasks is not None and worker.tg_chat_id:
+        # Two closing lines, because the two changes ask different things of
+        # the person. Into a password bundle, what they have to do is bounded
+        # and they must be told by how much — otherwise the hour is a rule only
+        # the server knows. Everywhere else the old sentence is still the whole
+        # of it.
+        closing = (
+            "Протягом години зайдіть на сайт і введіть свій номер телефону — "
+            "система попросить придумати пароль. Якщо не встигнете, "
+            "попросіть керівництво відкрити вікно ще раз."
+            if new_role in password_2fa_roles()
+            else "Щоб продовжити роботу, увійдіть у систему заново."
+        )
         background_tasks.add_task(
             telegram_service.send_message,
             worker.tg_chat_id,
@@ -172,7 +226,7 @@ async def update_worker_role(
             f"{html.escape(role_label(old_role))} → "
             f"<b>{html.escape(role_label(new_role))}</b>\n\n"
             f"Змінив: {html.escape(current_user.full_name)}\n"
-            f"Щоб продовжити роботу, увійдіть у систему заново.",
+            f"{closing}",
             context="TG ROLE",
         )
 
@@ -329,6 +383,9 @@ async def reset_worker_password(
     worker.password_hash = None
     worker.pin_code = None
     worker.password_reset_required = True
+    # Unconditional here: _assert_password_account has already refused anything
+    # that is not a password account, so there is no bundle left to test for.
+    open_first_password_window(worker)
     # Nothing left to force out on first use — there is no password at all,
     # and the screen that asks for a new one is the login screen now.
     worker.must_change_password = False
@@ -367,12 +424,99 @@ async def reset_worker_password(
             "🔑 <b>Ваш пароль скинуто</b>\n\n"
             f"Це зробив: {html.escape(current_user.full_name)}.\n"
             "Відкрийте сайт, введіть свій номер телефону — система попросить "
-            "придумати новий пароль.\n\n"
+            "придумати новий пароль. Зробіть це протягом години: далі вікно "
+            "зачиняється, і його доведеться відкривати знову.\n\n"
             "Якщо ви не очікували цього — негайно повідомте керівництво.",
             context="TG PASSWORD",
         )
 
     logger.info("[ПАРОЛІ] %s скинув пароль %s", current_user.full_name, worker.unique_code)
+
+
+async def reopen_first_password_window(
+    db: AsyncSession,
+    worker_id: int,
+    current_user: Worker,
+    background_tasks: BackgroundTasks | None = None,
+) -> dict:
+    """Give somebody another hour to invent the password they missed.
+
+    The door beside the wall. The hour is stamped when the director acts, and
+    the promoted person is usually at a workbench when that happens — so the
+    ordinary way to meet a shut window is not an attack, it is a fitter who
+    came in at lunchtime. Without this route the answer to that would be a
+    password reset, which is a rank-6 operation that ends every session on the
+    account, for somebody who never had one.
+
+    ASSIGN_ROLES, deliberately, and NOT the rank 6 its neighbour above demands.
+    A reset takes a credential away; this opens an hour on an account that
+    already has none, and the person who promoted somebody is exactly the
+    person who should be able to finish the job. Nothing here is reachable for
+    an account that HAS a password — the 409 below is what keeps the two
+    routes from becoming one. Do not «fix» this to match `reset_worker_password`.
+
+    Bounded the same way a reset is: the shared `worker_password` limiter, since
+    a loop against this route is a machine handing out windows.
+    """
+    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+
+    # Your own, for the reason a reset refuses it: the way in through this door
+    # is a phone number, and opening it on yourself opens it for anybody who
+    # knows yours. Your own password is changed in your own cabinet.
+    if worker.id == current_user.id:
+        raise HTTPException(
+            status_code=400,
+            detail="Власний пароль змінюють у своєму кабінеті",
+        )
+    assert_can_manage(current_user, worker)
+    _assert_password_account(worker)
+
+    if worker.password_hash or worker.pin_code:
+        raise HTTPException(
+            status_code=409,
+            detail="Цей обліковий запис уже має пароль. Відкривати вікно нема потреби — "
+            "скиньте пароль, якщо його забуто.",
+        )
+
+    open_until = open_first_password_window(worker)
+    opened = f"Відкрив вікно першого пароля '{worker.full_name}' (№{worker.unique_code})"
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Паролі",
+            description=opened,
+        )
+    )
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=current_user.full_name,
+        action_type="rights",
+        details=opened,
+    )
+    await db.commit()
+    await db.refresh(worker)
+
+    if background_tasks is not None and worker.tg_chat_id:
+        background_tasks.add_task(
+            telegram_service.send_message,
+            worker.tg_chat_id,
+            "🔑 <b>Вікно для пароля відкрито</b>\n\n"
+            f"Це зробив: {html.escape(current_user.full_name)}.\n"
+            "Протягом години зайдіть на сайт, введіть свій номер телефону "
+            "і придумайте пароль.",
+            context="TG PASSWORD",
+        )
+
+    logger.info(
+        "[ПАРОЛІ] %s відкрив вікно першого пароля %s",
+        current_user.full_name,
+        worker.unique_code,
+    )
+    return {"open_until": open_until.isoformat()}
 
 
 # set_worker_elite lived here until D1. The per-person Control Panel switch

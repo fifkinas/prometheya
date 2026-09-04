@@ -11,16 +11,19 @@ A route that writes a credential without one is the sort of thing that has to
 be pinned from both ends, so what it refuses is most of this file:
 
   opens for  a ticket minted minutes ago, for a management account with no
-             password of any kind, still employed
-  refuses    an expired or invented ticket · an account that already has a
-             password · a legacy pin · a QR-only worker · an archived person
-  performs   a bcrypt hash · the reset flag cleared · the lockout lifted ·
-             a Telegram ticket in the answer and no cookie · a journal line ·
-             a message to everybody holding MANAGE_SYSTEM
+             password of any kind, still employed, inside the hour its
+             promotion opened
+  refuses    an expired or invented ticket · a spent one · a shut or expired
+             window · an account that already has a password · a legacy pin ·
+             a QR-only worker · an archived person
+  performs   a bcrypt hash · the reset flag cleared · the window closed behind
+             them · the lockout lifted · no cookie and no Telegram ticket ·
+             a journal line · a message to everybody holding MANAGE_SYSTEM
 """
 
 import os
 import uuid
+from datetime import timedelta
 
 import pytest
 import pytest_asyncio
@@ -30,6 +33,7 @@ os.environ.setdefault("AUTH_BOT_TOKEN", "123456:TEST-TOKEN")
 
 from core.passwords import hash_secret, verify_secret
 from core.redis_client import redis_client
+from core.timeutils import now_kyiv
 from database.models import AdminActionLog, Worker
 from services import auth_service
 
@@ -83,16 +87,26 @@ class TestTheHappyRoad:
         fresh = (await db.execute(select(Worker).where(Worker.id == promoted.id))).scalar_one()
         assert verify_secret("мій-власний-пароль", fresh.password_hash)
 
-    async def test_the_answer_carries_the_telegram_link_and_no_cookie(self, client, make_worker):
+    async def test_the_answer_carries_neither_a_cookie_nor_the_binding_link(
+        self, client, make_worker
+    ):
         """The account is not signed in yet and must not be: `get_current_user`
-        refuses a management account whose chat is unbound. So what comes back
-        is the next step, not a session."""
+        refuses a management account whose chat is unbound.
+
+        Nor does the binding link come back any more. It used to, so the person
+        went password → Telegram → in without an errand. But the only thing
+        this route knows about its caller is that they held a ticket minted for
+        a phone number, and if that was not the number's owner then returning
+        the link hands the same stranger the second factor in the same breath.
+        The screen sends them to the bot with their payroll number instead —
+        which the account's owner knows and a stranger does not."""
         promoted = await make_worker("hr", phone=_phone(), tg_chat_id=None)
         ticket = await _ticket_for(client, promoted)
 
         res = await _set(client, ticket, "мій-власний-пароль")
 
-        assert res.json()["telegram_ticket"]
+        assert res.status_code == 200, res.text
+        assert "telegram_ticket" not in res.json()
         assert "worker_code" not in res.cookies
 
     async def test_a_reset_account_comes_back_off_the_flag(self, client, db, make_worker):
@@ -187,8 +201,6 @@ class TestWhatItRefuses:
         assert refused.status_code == 409, refused.text
 
     async def test_an_archived_person_does_not_get_a_way_back_in(self, client, db, make_worker):
-        from core.timeutils import now_kyiv
-
         promoted = await make_worker("hr", phone=_phone())
         ticket = await _ticket_for(client, promoted)
         promoted.archived_at = now_kyiv()
@@ -221,10 +233,12 @@ class TestWhatItRefuses:
     async def test_the_ticket_is_spent_and_will_not_set_a_second_password(
         self, client, db, make_worker
     ):
-        # Not strictly a second door — the account holds a password now, so the
-        # state check would refuse anyway — but the ticket must not outlive its
-        # use: it is the only secret standing between a phone number and a
-        # credential.
+        # The name always claimed this and the assertion used to hedge, because
+        # nothing spent the ticket: the second call was refused by the state
+        # check, at 409, having read a ticket that was still perfectly good for
+        # another nine minutes. `spend_login_ticket` is what makes the name
+        # true, and 403 rather than 409 is how you can tell which of the two
+        # refused — so the hedge is gone deliberately.
         promoted = await make_worker("hr", phone=_phone())
         ticket = await _ticket_for(client, promoted)
         first = await _set(client, ticket, "перший-пароль")
@@ -232,7 +246,7 @@ class TestWhatItRefuses:
 
         second = await _set(client, ticket, "другий-пароль")
 
-        assert second.status_code in (403, 409), second.text
+        assert second.status_code == 403, second.text
         fresh = (await db.execute(select(Worker).where(Worker.id == promoted.id))).scalar_one()
         assert verify_secret("перший-пароль", fresh.password_hash)
 
@@ -243,6 +257,87 @@ class TestWhatItRefuses:
         refused = await _set(client, ticket, "123")
 
         assert refused.status_code == 422, refused.text
+
+
+class TestTheWindow:
+    """The hour, which is the whole of what d1a8c5f2b703 added.
+
+    Before it, the route's test was a state and states do not expire: «no hash,
+    no pin, a management bundle» is as true six months after a promotion as it
+    is on the morning of one. Anybody who knew the phone number of an account
+    that had never been used could set its password whenever they liked.
+    """
+
+    async def test_inside_the_hour_the_person_sets_their_password(self, client, db, make_worker):
+        promoted = await make_worker(
+            "hr", phone=_phone(), first_password_open_until=now_kyiv() + timedelta(minutes=30)
+        )
+        ticket = await _ticket_for(client, promoted)
+
+        res = await _set(client, ticket, "встиг-за-півгодини")
+
+        assert res.status_code == 200, res.text
+        fresh = (await db.execute(select(Worker).where(Worker.id == promoted.id))).scalar_one()
+        assert verify_secret("встиг-за-півгодини", fresh.password_hash)
+
+    async def test_a_shut_window_is_refused_in_its_own_words(self, client, db, make_worker):
+        """And NOT with the four-state sentence above it, which is the point.
+
+        «Ви вже маєте пароль» and «вас звільнено» share one sentence because
+        neither is something this screen can act on. A shut window is the
+        opposite: somebody with «Права доступу» can open it again, and the
+        person reading this can go and ask. Folding it into the shared sentence
+        would quietly reverse the reasoning that put the four together.
+        """
+        promoted = await make_worker("hr", phone=_phone(), first_password_open_until=None)
+        # By hand: with the window shut, /auth/identify answers this account
+        # exactly as it answers a stranger and hands out no ticket at all.
+        ticket = await auth_service.issue_login_ticket(promoted)
+
+        refused = await _set(client, ticket, "пізно-прийшов")
+
+        assert refused.status_code == 403, refused.text
+        detail = refused.json()["detail"]
+        assert "Попросіть керівництво" in detail
+        assert "уже має пароль" not in detail
+        fresh = (await db.execute(select(Worker).where(Worker.id == promoted.id))).scalar_one()
+        assert fresh.password_hash is None
+
+    async def test_one_minute_past_the_stamp_is_already_too_late(self, client, db, make_worker):
+        promoted = await make_worker(
+            "hr", phone=_phone(), first_password_open_until=now_kyiv() - timedelta(minutes=1)
+        )
+        ticket = await auth_service.issue_login_ticket(promoted)
+
+        refused = await _set(client, ticket, "на-хвилину-пізніше")
+
+        assert refused.status_code == 403, refused.text
+        fresh = (await db.execute(select(Worker).where(Worker.id == promoted.id))).scalar_one()
+        assert fresh.password_hash is None
+
+    async def test_setting_the_password_closes_the_window_behind_them(
+        self, client, db, make_worker
+    ):
+        # A date left standing on a row that now holds a password is the one
+        # thing this column must never mean.
+        promoted = await make_worker("hr", phone=_phone())
+        ticket = await _ticket_for(client, promoted)
+
+        await _set(client, ticket, "мій-власний-пароль")
+
+        fresh = (await db.execute(select(Worker).where(Worker.id == promoted.id))).scalar_one()
+        assert fresh.first_password_open_until is None
+
+    async def test_a_refusal_for_a_shut_window_still_spends_the_ticket(self, client, make_worker):
+        # Every refusal this route can answer is terminal, so there is no
+        # ordinary retry to protect — and a ticket that survives a refusal is a
+        # ticket somebody can keep trying with for the rest of its ten minutes.
+        promoted = await make_worker("hr", phone=_phone(), first_password_open_until=None)
+        ticket = await auth_service.issue_login_ticket(promoted)
+
+        await _set(client, ticket, "пізно-прийшов")
+
+        assert await auth_service.resolve_login_ticket(ticket) is None
 
 
 class TestManagementIsTold:

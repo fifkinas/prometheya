@@ -37,7 +37,7 @@ from core.security import (
     session_expire_minutes,
 )
 from core.sessions import open_session
-from core.timeutils import today_kyiv
+from core.timeutils import now_kyiv, today_kyiv
 from database.config import engine, get_db
 from database.models import Role, RolePermission, Worker
 from main import app
@@ -270,6 +270,18 @@ def make_worker(db: AsyncSession):
     dropped in a4e7c2b9f513, so `is_hidden=True` alone is a legal row and a
     fixture that quietly typed a reason into it would hide the very case the
     owner asked for. Pass `stealth_reason` when the paperwork IS the subject.
+
+    first_password_open_until is defaulted open on management roles for the
+    same shape of reason as tg_chat_id, and it is worth spelling out. A fixture
+    management account has no password_hash and no pin_code — nobody passes
+    one, because almost no test is about the credential — so every one of them
+    is, in the columns, a person promoted a moment ago and not yet signed in.
+    Since d1a8c5f2b703 that state has a clock on it, and with the clock at NULL
+    /auth/identify answers such a row exactly as it answers a stranger: no
+    login ticket, which is a 422 in every test that mints one. Defaulting the
+    hour open is what makes the fixture mean what it has always meant. Tests
+    that are ABOUT the window pass the field explicitly — `None` for a shut
+    one, a past datetime for an expired one.
     """
 
     async def _make(role: str = "worker", **kwargs) -> Worker:
@@ -277,6 +289,10 @@ def make_worker(db: AsyncSession):
         # Everyone in PASSWORD_2FA_ROLES (management AND seniors) needs the
         # linked Telegram account, or get_current_user answers 403.
         management = role in PASSWORD_2FA_ROLES
+        kwargs.setdefault(
+            "first_password_open_until",
+            now_kyiv() + timedelta(hours=1) if management else None,
+        )
         worker = Worker(
             full_name=kwargs.pop("full_name", f"Тест {suffix}"),
             unique_code=kwargs.pop("unique_code", f"T{suffix}"),

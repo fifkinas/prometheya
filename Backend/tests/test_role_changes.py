@@ -36,6 +36,7 @@ from sqlalchemy.future import select
 from core.passwords import hash_secret
 from core.redis_client import redis_client
 from core.security import create_session_token
+from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Worker
 from services.admin_rights import set_worker_permission
 from services.admin_service import update_worker_role
@@ -385,6 +386,41 @@ async def test_a_promotion_leaves_no_credential_behind_it(client, db, make_worke
     assert target.password_reset_required is False
     # And no forced-change gate: there is no password to force out.
     assert target.must_change_password is False
+
+
+async def test_a_promotion_opens_an_hour_and_only_an_hour(client, db, make_worker, auth_cookie):
+    """The credential-less state above used to have no clock on it at all.
+
+    It is as true in September as it was on the morning of the promotion, so
+    the login screen would let whoever knew the phone number set a password on
+    any day they liked. The promotion is what starts the clock.
+    """
+    director = await make_worker("super_admin")
+    target = await make_worker("worker", tg_chat_id="1000038")
+
+    resp = await _change_role(client, auth_cookie(director), target.id, "hr")
+    assert resp.status_code == 200, resp.text
+
+    await db.refresh(target)
+    assert target.first_password_open_until is not None
+    remaining = as_aware(target.first_password_open_until) - now_kyiv()
+    assert timedelta(minutes=55) < remaining <= timedelta(minutes=60)
+
+
+async def test_a_move_to_a_qr_role_opens_nothing(client, db, make_worker, auth_cookie):
+    """«Працівник» signs in by scanning the tablet and has no password door.
+
+    A date on that row would be a promise about a screen the person never
+    reaches, and it reads on the card as noise.
+    """
+    director = await make_worker("super_admin")
+    manager = await make_worker("hr", tg_chat_id="1000039")
+
+    resp = await _change_role(client, auth_cookie(director), manager.id, "worker")
+    assert resp.status_code == 200, resp.text
+
+    await db.refresh(manager)
+    assert manager.first_password_open_until is None
 
 
 async def test_the_temporary_password_route_no_longer_exists(client, make_worker, auth_cookie):

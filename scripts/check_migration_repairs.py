@@ -105,12 +105,13 @@ BEFORE_ENGLISH_CODES = "e1a9d7c3b204"
 # history to read.
 BEFORE_INTERNSHIP_DATES = "f3b8d2c6a917"
 
+# a4e9c1d7b528 is the last revision before d1a8c5f2b703 puts an hour on the
+# first password. Its backfill is a four-way join, and the whole risk in it is
+# that a join written slightly wrong covers NOBODY — which looks exactly like
+# success, right up to the morning a manager promoted yesterday cannot get in.
+BEFORE_FIRST_PASSWORD_WINDOW = "a4e9c1d7b528"
+
 failures: list[str] = []
-
-
-# The revision before the weight stopped carrying its own unit. `weight` is
-# still free text here, which is what lets the damage below be planted at all.
-BEFORE_WEIGHT_UNITS = "a4e9c1d7b528"
 
 
 def check(condition: bool, description: str) -> None:
@@ -880,6 +881,37 @@ INTERNSHIP_STAMPED_ROWS = 10
 
 
 # --------------------------------------------------------------------------
+# Applied at BEFORE_FIRST_PASSWORD_WINDOW, for d1a8c5f2b703's grace backfill.
+# Four rows, and exactly one of them may come out with a window open:
+#
+# - 9560 is the case the grace exists for: a manager promoted yesterday
+#   afternoon who has not typed a password yet. NULL here would lock her out of
+#   a door nobody told her about.
+# - 9561 is an ordinary worker with no password either — because a worker never
+#   has one. A window on her row would mean nothing, since her bundle has no
+#   password login to open.
+# - 9562 has left. `identify_contact` already answers an archived row exactly
+#   as it answers a stranger, so a window here is a door on a bolted wall.
+# - 9563 is the plant's normal management row: she has a password, so there is
+#   no first password left to set.
+#
+# 'hr' is used rather than a bundle invented here: it is long_session in
+# BUILTIN_ROLES and f2a6c9b4d817 has already written the roles rows by this
+# point, so the join has something true to join to.
+# --------------------------------------------------------------------------
+PASSWORDLESS_MANAGERS = """
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, specialization,
+                     password_hash, pin_code, archived_at) VALUES
+    (9560, 'Кадровичка Щойно Підвищена', 'D560', 'hr',     false, 'solderer', NULL, NULL, NULL),
+    (9561, 'Паяльниця Без Пароля',       'D561', 'worker', false, 'solderer', NULL, NULL, NULL),
+    (9562, 'Кадровичка Звільнена',       'D562', 'hr',     false, 'solderer', NULL, NULL,
+     TIMESTAMPTZ '2026-06-01 10:00+03'),
+    (9563, 'Кадровичка При Паролі',      'D563', 'hr',     false, 'solderer',
+     '$2b$12$notarealhashbutthecolumnonlyneedsastring', NULL, NULL);
+"""
+
+
+# --------------------------------------------------------------------------
 # Battery weights as they were actually typed. `weight` was free text with no
 # pattern anywhere, and on 04.09.2026 the plant's stickers were found reading
 # «Вага: 1,95 кг кг» -- the renderer appends the unit and two cards carried it
@@ -931,7 +963,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/16] schema at {BEFORE}")
+        print(f"[1/17] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -940,11 +972,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/16] seeding a thoroughly broken database")
+        print("[2/17] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/16] alembic upgrade {MIDPOINT}")
+        print(f"[3/17] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -953,12 +985,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/16] drifting the schema the way production has drifted before")
+        print("[4/17] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/16] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/17] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -976,7 +1008,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/16] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/17] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -995,7 +1027,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/16] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/17] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -1009,7 +1041,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/16] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/17] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -1023,7 +1055,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/16] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/17] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -1037,7 +1069,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/16] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/17] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -1052,7 +1084,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/16] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/17] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -1068,7 +1100,7 @@ def main() -> int:
             PRICING_BEFORE = pricing_census(conn)
 
         print(
-            f"[12/16] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            f"[12/17] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
             "for the internship-date backfill to read"
         )
         subprocess.run(
@@ -1082,20 +1114,27 @@ def main() -> int:
             conn.execute(INTERNSHIP_HISTORY)
 
         print(
-            f"[13/16] alembic upgrade {BEFORE_WEIGHT_UNITS}, then eight battery cards "
-            "whose weight was typed eight different ways, two of them unreadable"
+            f"[13/17] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
+            "with no password, only one of which should be handed a grace window"
         )
         subprocess.run(
-            ["alembic", "upgrade", BEFORE_WEIGHT_UNITS],
+            ["alembic", "upgrade", BEFORE_FIRST_PASSWORD_WINDOW],
             cwd=backend,
             env=env,
             check=True,
             stdout=subprocess.DEVNULL,
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(PASSWORDLESS_MANAGERS)
+
+        print(
+            f"[14/17] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
+            "weight was typed eight different ways, three of them unreadable"
+        )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(WEIGHTS_AS_TYPED)
 
-        print("[14/16] alembic upgrade head")
+        print("[15/17] alembic upgrade head")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1110,12 +1149,12 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[15/16] checking what it did")
+        print("[16/17] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
         print(
-            f"[16/16] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
+            f"[17/17] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
@@ -3395,6 +3434,43 @@ def verify(conn: psycopg.Connection) -> None:
     check(
         not missing,
         f"every constraint is in place{'' if not missing else f' (missing {missing})'}",
+    )
+
+    print("\n the grace window d1a8c5f2b703 hands out, and to whom")
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns WHERE table_name = 'workers' "
+            "AND column_name = 'first_password_open_until'"
+        )
+        == 1,
+        "workers carries the window column",
+    )
+    check(
+        one("SELECT first_password_open_until IS NOT NULL FROM workers WHERE id = 9560"),
+        "the manager promoted yesterday and still passwordless got her grace — this is "
+        "the check that catches a join which silently covers nobody",
+    )
+    check(
+        one("SELECT first_password_open_until IS NULL FROM workers WHERE id = 9561"),
+        "the ordinary worker got none: her bundle has no password login to open",
+    )
+    check(
+        one("SELECT first_password_open_until IS NULL FROM workers WHERE id = 9562"),
+        "nor did the manager who has left — identify_contact already answers her "
+        "exactly as it answers a stranger",
+    )
+    check(
+        one("SELECT first_password_open_until IS NULL FROM workers WHERE id = 9563"),
+        "nor the manager who already has a password: there is no first one left to set",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM workers WHERE id IN (9560, 9561, 9562, 9563) "
+            "AND first_password_open_until IS NOT NULL"
+        )
+        == 1,
+        "exactly one of the four, and not «all of them» — a backfill too generous is "
+        "the old hole under a new name",
     )
 
     # -- b9e2f4a71c53: the weight stops carrying its own unit ----------------

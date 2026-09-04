@@ -362,6 +362,32 @@ export function useWorkerDossier({
         onError: (error: Error) => toast.error(error.message, 6000),
     });
 
+    /**
+     * The door beside the wall: another hour for somebody who missed theirs.
+     *
+     * No confirmation, and that is the point rather than an omission. What it
+     * does is open an hour on an account that has no password to lose, and it
+     * undoes itself when the hour runs out — a dialog in front of it would put
+     * the same weight on it as on the reset above, which ends every session
+     * the person holds. The two buttons sit next to each other and must not
+     * read alike.
+     */
+    const reopenFirstPasswordMutation = useMutation({
+        mutationFn: () => adminApi.reopenFirstPassword(worker.id),
+        onSuccess: () => {
+            // «Права» draws the button off `first_password_open_until`, so the
+            // stamp the server just wrote has to reach the tab — otherwise the
+            // screen goes on offering an hour that is already running.
+            void queryClient.invalidateQueries({ queryKey: staffKeys.workerRights(worker.id) });
+            toast.success(
+                `${shortenName(worker.full_name)} має годину: зайти на сайт за своїм номером ` +
+                    'телефону і придумати пароль.',
+                9000,
+            );
+        },
+        onError: (error: Error) => toast.error(error.message, 6000),
+    });
+
     const handleResetPassword = async () => {
         const ok = await confirm({
             title: 'Скинути пароль?',
@@ -730,6 +756,19 @@ export function useWorkerDossier({
         canResetPassword: !isSelf && viewerRank >= FULL_AUTHORITY_RANK,
         handleResetPassword,
         isResettingPassword: resetPasswordMutation.isPending,
+        /**
+         * Whether to offer «Відкрити вікно для пароля» at all.
+         *
+         * ASSIGN_ROLES, deliberately, and not the rank the reset above needs:
+         * the person who made a promotion is the person who should be able to
+         * finish it, and requiring rank 6 here would mean a director could
+         * appoint an HR manager and then not be able to let her in. WHETHER
+         * this particular account is in a state that needs it is decided in
+         * «Права» from the rights payload, because that is where the fact is.
+         */
+        canReopenFirstPassword: !isSelf && canAssignRoles,
+        reopenFirstPassword: () => reopenFirstPasswordMutation.mutate(),
+        isReopeningFirstPassword: reopenFirstPasswordMutation.isPending,
 
         isFounder,
         handleSaveWorker,

@@ -126,12 +126,7 @@ export function UnifiedLogin({
                 ticket={answer.login_ticket}
                 roleLabel={answer.role_label}
                 wasReset={answer.password_reset}
-                onDone={(telegramTicket) => {
-                    setAnswer((prev) =>
-                        prev ? { ...prev, telegram_ticket: telegramTicket } : prev,
-                    );
-                    setStep('TELEGRAM_BIND');
-                }}
+                onDone={() => setStep('TELEGRAM_BIND')}
                 onBack={backToContact}
             />
         );
@@ -142,9 +137,14 @@ export function UnifiedLogin({
         // second factor, and until it is bound `get_current_user` refuses the
         // account — so this screen is a step in a sequence, not the dead end
         // the QR-code screen below is for somebody with no code.
-        const href = answer?.telegram_ticket
-            ? botStartLink(`lnk_${answer.telegram_ticket}`)
-            : TELEGRAM_BOT_URL;
+        //
+        // A plain bot link, never a `lnk_` deep link. Until 04.09.2026 the
+        // answer to the password carried a binding ticket and this screen
+        // spent it, which meant whoever set the password bound the chat in the
+        // same breath — including, if the phone number was not theirs, a
+        // stranger. The bot asks for the payroll number instead, and the copy
+        // below has to say so: a link that leads to an unannounced question is
+        // how somebody decides the system is broken and stops.
         return (
             <Screen>
                 <Card padding="lg">
@@ -152,12 +152,13 @@ export function UnifiedLogin({
                         Пароль збережено
                     </h1>
                     <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
-                        Залишився останній крок: підтвердіть себе в Telegram-боті. Без нього вхід не
-                        завершиться — так система переконується, що це справді ви.
+                        Залишився останній крок: підтвердіть себе в Telegram-боті. Він запитає ваш
+                        табельний номер і новий пароль. Без цього вхід не завершиться — так система
+                        переконується, що це справді ви.
                     </p>
                     <div className="flex flex-col gap-3">
                         <a
-                            href={href}
+                            href={TELEGRAM_BOT_URL}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex h-14 w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface-hover px-8 text-base font-semibold text-ink transition-[background-color,border-color,color,transform] duration-200 ease-swift hover:border-line-strong active:scale-[0.98]"
@@ -296,8 +297,8 @@ interface FirstPasswordScreenProps {
     roleLabel: string | null;
     /** Whether the password is missing because somebody reset it, not because it never existed. */
     wasReset: boolean;
-    /** Password stored; the ticket that binds Telegram comes back with it. */
-    onDone: (telegramTicket: string) => void;
+    /** Password stored. Nothing comes back with it — see `authApi.setFirstPassword`. */
+    onDone: () => void;
     onBack: () => void;
 }
 
@@ -310,10 +311,11 @@ interface FirstPasswordScreenProps {
  * only so the person could immediately replace it. So the person types the
  * password they want, here, the first time they come to the door.
  *
- * No cookie comes back from this. The account is still short a second factor,
- * and `get_current_user` refuses one without a bound Telegram chat — so the
- * answer is the link that binds it, and TELEGRAM_BIND is the next step rather
- * than the dashboard.
+ * No cookie comes back from this, and since 04.09.2026 no binding link either.
+ * The account is still short a second factor, and `get_current_user` refuses
+ * one without a bound Telegram chat — so TELEGRAM_BIND is the next step rather
+ * than the dashboard, and it points at the bot's front door, where the person
+ * is asked for the payroll number only the account's owner knows.
  */
 function FirstPasswordScreen({
     ticket,
@@ -340,8 +342,8 @@ function FirstPasswordScreen({
         setError(null);
         setSaving(true);
         try {
-            const res = await authApi.setFirstPassword({ ticket, password });
-            onDone(res.telegram_ticket);
+            await authApi.setFirstPassword({ ticket, password });
+            onDone();
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Сервер не відповідає');
         } finally {
@@ -403,7 +405,8 @@ function FirstPasswordScreen({
                 </form>
 
                 <p className="mt-6 text-center text-sm text-ink-subtle">
-                    Далі знадобиться підтвердження в Telegram — без нього вхід не завершиться.
+                    Далі знадобиться підтвердження в Telegram — бот запитає ваш табельний номер. Без
+                    цього вхід не завершиться.
                 </p>
             </Card>
         </Screen>

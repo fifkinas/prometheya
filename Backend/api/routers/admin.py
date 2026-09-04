@@ -845,6 +845,40 @@ async def reset_worker_password(
     return {"status": "success"}
 
 
+@router.post(
+    "/worker/{worker_id}/reopen-first-password",
+    dependencies=[Depends(RateLimit("worker_password", limit=20, window=600))],
+)
+async def reopen_first_password(
+    worker_id: int,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.ASSIGN_ROLES)),
+):
+    """Another hour for somebody who missed the one their promotion opened.
+
+    ASSIGN_ROLES, and NOT the MANAGE_SYSTEM + rank 6 its neighbour above
+    demands. The two routes look alike and are not: a reset takes a credential
+    off an account and ends every session on it, which is why only the people
+    who already hold every other key may do it. This one opens an hour on an
+    account that has no password to take — and the person who should be able to
+    finish a promotion is the person who made it. Requiring rank 6 here would
+    mean a director could appoint an HR manager and then not be able to let her
+    in. If a later reader «fixes» this to match the route above, they have
+    reintroduced exactly the wall the 19.08.2026 owner report was about.
+
+    It shares the reset's rate-limit bucket deliberately: a loop against this
+    route is a machine handing out first-password windows on every management
+    account whose number it knows.
+    """
+    return {
+        "status": "success",
+        "data": await admin_service.reopen_first_password_window(
+            db, worker_id, current_user, background_tasks
+        ),
+    }
+
+
 class KioskPasswordChange(BaseModel):
     # Empty is the legal value for the first setting — there is no current
     # password to know when the kiosk is still open. The service is what
@@ -1129,7 +1163,21 @@ async def export_workers(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL)),
 ):
-    df = await admin_service.get_workers_dataframe(db)
+    """«Працівники» as a workbook — with contacts only for the office.
+
+    The route stays on DOWNLOAD_EXCEL, which is right: a foreman downloading
+    the roster is an ordinary thing to do. What was wrong was what came down
+    with it. «Бригадир» holds this right, and until 04.09.2026 the sheet
+    carried every telephone number and e-mail address in the plant, the
+    director's among them — a directory that no screen would have shown him,
+    in a file (M2-19-5). Narrowing the route instead would have taken the
+    roster away from the people who print it; narrowing the sheet takes away
+    only the two columns that were never theirs.
+
+    The same EXPORT_SALARY line «До заповнення» draws two hundred lines above.
+    """
+    office = Permission.EXPORT_SALARY in permissions_for(current_user)
+    df = await admin_service.get_workers_dataframe(db, office=office)
     return await create_excel_response(df, "all_staff")
 
 

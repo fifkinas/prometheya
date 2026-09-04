@@ -43,7 +43,7 @@ from core.role_registry import (
 from core.schemas import post_label
 from core.security import permissions_for
 from core.sessions import revoke_others
-from core.timeutils import now_kyiv
+from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
 from services import worker_journal
 from services.admin_authority import (
@@ -52,6 +52,12 @@ from services.admin_authority import (
     role_grant_refusal,
     self_role_change_refusal,
 )
+
+# From admin_roles and not the other way round: that module owns the credential
+# — «what they hold the key with» — and a post change is one of the four events
+# that leaves somebody without one. It imports nothing from here, so the arrow
+# only ever points one way.
+from services.admin_roles import open_first_password_window
 from services.role_service import (
     PROTECTED_PERMISSIONS,
     PROTECTED_ROLE_CODE,
@@ -160,6 +166,26 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         # bundles are filtered out of GET /admin/roles and the panel cannot
         # look the flag up there.
         "long_session": bool(role.long_session) if role else False,
+        # Whether this person still has a password at all, and until when they
+        # may set one. The dossier draws «Відкрити вікно для пароля» from these
+        # two: the button is pointless for somebody who has a password, and
+        # misleading if it does not say that an hour is already running.
+        "has_password": bool(worker.password_hash or worker.pin_code),
+        "first_password_open_until": (
+            worker.first_password_open_until.isoformat()
+            if worker.first_password_open_until
+            else None
+        ),
+        # Whether that hour is still running — decided here, not by comparing
+        # the date in the browser. The same reason a device row carries
+        # `is_live` beside its dates: the server is the one holding the clock,
+        # and a dossier tab left open since the morning would otherwise go on
+        # offering an hour that shut before lunch. The date beside it is for
+        # the sentence «до 14:35», nothing else.
+        "first_password_open": (
+            worker.first_password_open_until is not None
+            and as_aware(worker.first_password_open_until) > now_kyiv()
+        ),
         "base": [p.value for p in base],
         "granted": [p.value for p in granted],
         "revoked": [p.value for p in revoked],
@@ -335,7 +361,11 @@ async def apply_post_rights(
         if refusal:
             raise ForbiddenError(refusal)
         assert_can_manage(actor, worker)
-        refusal = role_grant_refusal(actor, target)
+        # `target` is a role CODE here, not a person — the worker is `worker`.
+        # The three-argument form is (actor, subject, role); getting it wrong
+        # would pass a string where a Worker is read and blow up only on the
+        # one branch that reads it.
+        refusal = role_grant_refusal(actor, worker, target)
         if refusal:
             raise ForbiddenError(refusal)
 
@@ -344,6 +374,31 @@ async def apply_post_rights(
     worker.granted_permissions = []
     worker.revoked_permissions = []
     worker.token_version = (worker.token_version or 0) + 1
+    # A post that signs in with a password leaves the person without one, the
+    # same as an ordinary promotion does — so it opens the same hour. Written
+    # through the caller's transaction like everything else here, which is what
+    # makes it right: `update_worker_profile` still has four guards to run
+    # after this returns, and a save it refuses rolls the stamp back with the
+    # rest of the row rather than leaving a window standing open on a card
+    # nobody saved.
+    # Read from the table, not from `get_role`, and deliberately: the bundle's
+    # CODE came out of the database three lines up, so its flag has to come
+    # from the same place or the two can disagree. The registry is a cache — a
+    # post created in this same request is not in it yet, and after a database
+    # blip it falls back to BUILTIN_ROLES, which holds no post bundles at all.
+    # Either way `get_role` would answer None here and the stamp would silently
+    # not happen, which is a manager who cannot get into the account they were
+    # just given.
+    target_long_session = (
+        await db.execute(select(Role.long_session).where(Role.code == target))
+    ).scalar_one_or_none()
+    if target_long_session:
+        open_first_password_window(worker)
+    else:
+        # The mirror of `update_worker_role`: a move onto a QR-only post takes
+        # the password door away, and an hour left standing on the row would be
+        # about a screen this person can no longer reach.
+        worker.first_password_open_until = None
     is_self = actor is not None and worker.id == actor.id
     await revoke_others(db, worker.id, keep_session if is_self else None, "Змінено посаду")
     if not is_self:

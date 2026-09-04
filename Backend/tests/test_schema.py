@@ -72,6 +72,10 @@ async def test_columns_the_application_writes_actually_exist():
             # the two ways an account can be sitting there with no password,
             # and the login screen has a different sentence for each.
             "password_reset_required",
+            # The hour those two states are allowed to last. Without the column
+            # /auth/set-first-password has no clock to read, and the state it
+            # tests for is as true six months after a promotion as on the day.
+            "first_password_open_until",
         },
         "attendances": {"hours", "minutes", "absence_reason", "edited_by_id"},
         "work_logs": {

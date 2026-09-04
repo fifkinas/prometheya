@@ -16,8 +16,9 @@ import pytest
 from sqlalchemy import select
 
 from core.permissions import Permission
-from core.role_registry import BUILTIN_ROLES
+from core.role_registry import BUILTIN_ROLES, refresh_roles
 from database.models import AdminActionLog, Specialization
+from services.admin_people import create_worker_manually
 from services.admin_rights import apply_post_rights, update_post_rights
 
 pytestmark = pytest.mark.db
@@ -96,6 +97,135 @@ async def test_the_nightly_pass_resets_without_a_ladder(db, make_worker):
     assert any(
         line.admin_name == "Система" and worker.full_name in line.description for line in lines
     )
+
+
+async def test_a_move_onto_a_post_that_signs_in_with_a_password_opens_the_hour(db, make_worker):
+    """The third of the four events that leave somebody without a password.
+
+    «Старший зварник» clones the `senior` bundle, which is long_session, so a
+    solderer moved onto it acquires a password login and no password. Without
+    the stamp, the login screen would answer that account exactly as it answers
+    a stranger and there would be no way in at all.
+    """
+    # The suite runs on BUILTIN_ROLES on purpose (see `fresh_role_registry`),
+    # and post bundles are not in it — so `_same_rights` would read two empty
+    # records, call «Паяльник» and «Старший зварник» the same rights, and take
+    # the silent-repoint branch that exists for solderer→welder. Production
+    # fills the registry in `lifespan`; this is the test standing where
+    # production stands.
+    await refresh_roles(db)
+    boss = await make_worker("super_admin")
+    person = await make_worker("worker", specialization="solderer")
+
+    await apply_post_rights(
+        db,
+        person,
+        new_spec="senior_welder",
+        old_spec_label="Паяльник",
+        new_spec_label="Старший зварник",
+        actor=boss,
+    )
+
+    assert person.first_password_open_until is not None
+
+
+async def test_a_move_between_two_shop_floor_posts_opens_nothing(db, make_worker):
+    """Neither post has a password door, so an hour on the row would be about
+    a screen this person never reaches."""
+    boss = await make_worker("super_admin")
+    person = await make_worker(
+        "worker",
+        specialization="solderer",
+        granted_permissions=[Permission.ACCESS_CONTROL_PANEL.value],
+    )
+
+    await apply_post_rights(
+        db,
+        person,
+        new_spec="welder",
+        old_spec_label="Паяльник",
+        new_spec_label="Зварник",
+        actor=boss,
+    )
+
+    assert person.first_password_open_until is None
+
+
+async def test_the_window_rides_the_callers_transaction_and_commits_nothing(
+    db, make_worker, monkeypatch
+):
+    """The transactional pin, and the whole reason this function does not commit.
+
+    The stamp is written early — beside the token bump — while
+    `update_worker_profile` still has four guards to run after this returns
+    (a payroll-number clash, `employed_since`, a contact clash, stealth). Each
+    of them raises, and `get_db` rolls the session back, so a save the server
+    refused takes the stamp down with the rest of the row.
+
+    All of that holds only while the write here is uncommitted, so that is what
+    is pinned. A refactor that gave this function a commit of its own would
+    leave an hour standing open on the account of somebody whose card the
+    director was told had NOT been saved — and no screen anywhere would say so.
+    """
+    await refresh_roles(db)  # same reason as the test above
+    boss = await make_worker("super_admin")
+    person = await make_worker("worker", specialization="solderer")
+
+    commits: list[str] = []
+
+    async def _refuse_to_commit() -> None:
+        commits.append("commit")
+
+    monkeypatch.setattr(db, "commit", _refuse_to_commit)
+
+    await apply_post_rights(
+        db,
+        person,
+        new_spec="senior_welder",
+        old_spec_label="Паяльник",
+        new_spec_label="Старший зварник",
+        actor=boss,
+    )
+
+    assert commits == [], "apply_post_rights must leave the commit to its caller"
+    assert person.first_password_open_until is not None
+
+
+class _NewWorker:
+    """What the router's payload looks like to `create_worker_manually`."""
+
+    def __init__(self, full_name, specialization, phone=None):
+        self.full_name = full_name
+        self.specialization = specialization
+        self.phone = phone
+        self.email = None
+        self.unique_code = None
+        self.starts_on = None
+
+
+async def test_a_card_opened_straight_onto_a_password_post_opens_the_hour(db, make_worker):
+    """The fourth event, and the one easiest to forget: nobody was promoted
+    here, the account was simply born with a password login and no password.
+
+    `assert_registrable_bundle` already refuses such a post without a contact,
+    which is why the phone is here — the password login is found by phone or
+    e-mail, and an account with neither can never sign in at all.
+    """
+    boss = await make_worker("super_admin")
+
+    person = await create_worker_manually(
+        db, _NewWorker("Старша Оксана", "senior_welder", phone="+380501112233"), boss
+    )
+
+    assert person.first_password_open_until is not None
+
+
+async def test_a_card_opened_onto_a_shop_floor_post_opens_nothing(db, make_worker):
+    boss = await make_worker("super_admin")
+
+    person = await create_worker_manually(db, _NewWorker("Паяльник Петро", "solderer"), boss)
+
+    assert person.first_password_open_until is None
 
 
 async def test_no_post_means_the_worker_base(db, make_worker):

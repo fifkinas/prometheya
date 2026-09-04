@@ -23,6 +23,7 @@ from core.sessions import revoke_all
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
+    Role,
     Specialization,
     Worker,
 )
@@ -36,6 +37,7 @@ from services.admin_posts import (
     assert_registrable_bundle,
 )
 from services.admin_rights import apply_post_rights
+from services.admin_roles import FIRST_PASSWORD_WINDOW
 
 # Shared with the QR registration path: the same Postgres advisory lock, so two
 # people being registered at the same time can never get the same number. The
@@ -323,6 +325,14 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     # phone or e-mail, and an account with neither can never sign in.
     granted_role = await default_role_for_specialization(db, specialization)
     assert_registrable_bundle(current_user, granted_role, has_contact=bool(phone or email))
+    # Whether the bundle this card is born on signs in with a password. From
+    # the table rather than the role registry for the reason `apply_post_rights`
+    # gives: the code beside it came from the database, the registry is a cache
+    # that holds no post bundles at all when it has fallen back, and the cost of
+    # answering wrong here is a manager who cannot get into a brand-new account.
+    grants_password_login = (
+        await db.execute(select(Role.long_session).where(Role.code == granted_role))
+    ).scalar_one_or_none()
 
     # A date already gone by is not a future start, it is somebody who works
     # here: stored as NULL so no roster has to compare it every time it is read.
@@ -364,6 +374,15 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         system_role=granted_role,
         pin_code=None,
         password_hash=None,
+        # A card opened straight onto a post that signs in with a password is
+        # the fourth way to make an account with none, so it opens the same
+        # hour the other three do. The long_session test is the one
+        # assert_registrable_bundle just ran two lines above — reused rather
+        # than re-derived, so the two can never disagree about which posts
+        # these are.
+        first_password_open_until=(
+            now_kyiv() + FIRST_PASSWORD_WINDOW if grants_password_login else None
+        ),
         is_hidden=False,
         starts_on=starts_on,
         employment_kind=employment_kind,

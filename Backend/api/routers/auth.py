@@ -237,10 +237,12 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
         # stand-in for the payroll number, so what the browser learns is
         # unchanged.
         #
-        # No Telegram ticket, though. That link binds a chat to an account, and
-        # the bot proves who you are by asking for a password this person does
-        # not have yet; set-first-password mints one in its own answer, after
-        # the password exists.
+        # No Telegram ticket, though — and since 04.09.2026 not from
+        # set-first-password either, which used to mint one once the password
+        # existed. That link binds a chat to an account, and everything this
+        # side of it knows about the caller is that they typed a phone number.
+        # Handing it over would give whoever that is the second factor as well
+        # as the first; the bot's own door asks for a payroll number instead.
         return {
             "status": "success",
             "outcome": outcome,
@@ -300,15 +302,20 @@ async def set_first_password_route(
 
     No cookie leaves here, and that is deliberate rather than an omission: the
     account is not signed in until Telegram is bound, which is a rule
-    `get_current_user` enforces on every request. What comes back is the link
-    that binds it, so the person goes password → Telegram → in, without ever
-    being told to find their director first.
+    `get_current_user` enforces on every request.
+
+    Nor does the binding link, any more. It used to: the answer carried a
+    `telegram_ticket`, so the person went password → Telegram → in without ever
+    being told to find their director. The trouble is who «the person» is. The
+    only thing this route knows about the caller is that they held a ticket
+    minted for a phone number, and if that was not its owner then handing back
+    the binding link gives the same stranger the second factor in the same
+    breath — the one thing standing behind the password they just set. So the
+    screen sends them to the bot the ordinary way, with their payroll number,
+    which is a thing the account's owner knows and a stranger does not.
     """
-    worker = await set_first_password(data.ticket, data.password, db, background_tasks)
-    return {
-        "status": "success",
-        "telegram_ticket": await issue_telegram_ticket(worker),
-    }
+    await set_first_password(data.ticket, data.password, db, background_tasks)
+    return {"status": "success"}
 
 
 class KioskUnlockRequest(BaseModel):

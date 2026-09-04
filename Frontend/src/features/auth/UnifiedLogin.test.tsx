@@ -146,10 +146,7 @@ describe('UnifiedLogin first password', () => {
     it('sends the ticket and the chosen password, then offers the bot', async () => {
         const user = userEvent.setup();
         answersPromoted(false);
-        vi.mocked(authApi.setFirstPassword).mockResolvedValue({
-            status: 'success',
-            telegram_ticket: 'tkt-bot',
-        });
+        vi.mocked(authApi.setFirstPassword).mockResolvedValue({ status: 'success' });
         renderLogin();
         await identify(user);
 
@@ -165,12 +162,35 @@ describe('UnifiedLogin first password', () => {
             }),
         );
         // The account is not signed in yet — Telegram is still owed — so the
-        // link that binds it is what the answer is for.
+        // bot is where this screen points. Its FRONT door, with no `lnk_`
+        // payload on it: see the next test for why that matters.
         const link = await screen.findByText('Відкрити Telegram-бота');
-        expect(link.closest('a')).toHaveAttribute(
-            'href',
-            'https://t.me/prometeya_auth_Bot?start=lnk_tkt-bot',
-        );
+        expect(link.closest('a')).toHaveAttribute('href', 'https://t.me/prometeya_auth_Bot');
+    });
+
+    it('never hands the binding link to whoever just set the password', async () => {
+        // The defect this pins is not on screen, it is in the sequence. The
+        // route knows one thing about its caller: they held a ticket minted for
+        // a phone number. If that was not the number's owner, a deep link here
+        // would bind the stranger's chat to the account — password and second
+        // factor collected at one form. So the deep link is gone from this leg
+        // entirely, and the bot asks for a payroll number the owner knows.
+        const user = userEvent.setup();
+        answersPromoted(false);
+        vi.mocked(authApi.setFirstPassword).mockResolvedValue({ status: 'success' });
+        renderLogin();
+        await identify(user);
+
+        await screen.findByText('Вас підвищено');
+        await user.type(screen.getByLabelText('Новий пароль'), 'мій-пароль');
+        await user.type(screen.getByLabelText('Повторіть пароль'), 'мій-пароль');
+        await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
+
+        const link = await screen.findByText('Відкрити Telegram-бота');
+        expect(link.closest('a')?.getAttribute('href')).not.toContain('start=');
+        // And the screen says what the bot will ask, so the question is not a
+        // surprise the person reads as a broken link.
+        expect(screen.getByText(/табельний номер/)).toBeInTheDocument();
     });
 
     it('names a reset as a reset, because the two empty states are not the same', async () => {

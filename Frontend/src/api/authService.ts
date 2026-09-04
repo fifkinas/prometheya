@@ -240,19 +240,20 @@ export const authApi = {
     },
 
     /**
-     * The password a promoted manager chooses for themselves, and the Telegram
-     * link that comes back with it.
+     * The password a promoted manager chooses for themselves.
      *
      * No cookie: the account is not signed in until its Telegram chat is
-     * bound, so the answer is the link that binds it. That ordering is the
-     * whole design — the person goes password, then Telegram, then in, without
-     * a temporary code being read aloud to them across a shop floor.
+     * bound. Until 04.09.2026 the binding link came back here, so the person
+     * went password → Telegram → in without ever being told to find their
+     * director. The trouble was who «the person» is: the only thing that route
+     * knows about the caller is that they held a ticket minted for a phone
+     * number, and handing the binding link straight back would give a stranger
+     * who guessed the number the second factor in the same breath as the
+     * password. So the screen sends them to the bot the ordinary way, with
+     * their payroll number — a thing the account's owner knows.
      */
     setFirstPassword: (payload: { ticket: string; password: string }) =>
-        api.post<{ status: string; telegram_ticket: string }>(
-            '/api/v1/auth/set-first-password',
-            payload,
-        ),
+        api.post<{ status: string }>('/api/v1/auth/set-first-password', payload),
 
     // No `register` here on purpose: a phone cannot create an account. New
     // hires are entered from «Штат» (staffApi.createWorker), where the payroll

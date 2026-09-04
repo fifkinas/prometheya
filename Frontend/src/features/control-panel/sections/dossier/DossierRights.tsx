@@ -1,4 +1,4 @@
-import { KeyRound, ShieldAlert, UserCog } from 'lucide-react';
+import { Clock, KeyRound, ShieldAlert, UserCog } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { adminApi, type WorkerRights } from '@/api/admin.api';
@@ -16,6 +16,15 @@ interface DossierRightsProps {
     canResetPassword: boolean;
     onResetPassword: () => void;
     isResettingPassword: boolean;
+    /** Whether the viewer holds `assign_roles` — a lower bar than the reset's. */
+    canReopenFirstPassword: boolean;
+    onReopenFirstPassword: () => void;
+    isReopeningFirstPassword: boolean;
+}
+
+/** «до 14:35» — the same clock every other panel here prints. */
+function untilLabel(iso: string) {
+    return new Date(iso).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
 }
 
 /**
@@ -37,6 +46,9 @@ export default function DossierRights({
     canResetPassword,
     onResetPassword,
     isResettingPassword,
+    canReopenFirstPassword,
+    onReopenFirstPassword,
+    isReopeningFirstPassword,
 }: DossierRightsProps) {
     const toast = useToast();
     const queryClient = useQueryClient();
@@ -73,6 +85,13 @@ export default function DossierRights({
         },
         onError: (err: Error) => toast.error(err.message, 6000),
     });
+
+    // Whether the hour to invent a first password is still running — the
+    // server's answer, not a comparison made here. A tab left open since the
+    // morning holds a stale clock, and the sentence under the button is the
+    // only place a director learns which of the two things they are doing.
+    const openUntil = rights?.first_password_open_until ?? null;
+    const windowRunning = rights?.first_password_open === true;
 
     return (
         <div className="rounded-lg border border-line-strong bg-surface-raised/40 p-4">
@@ -145,6 +164,35 @@ export default function DossierRights({
                         own password is changed in your own cabinet. */}
                     {!isSelf && rights.long_session && (
                         <div className="mt-4 flex flex-col gap-3 border-t border-line pt-3">
+                            {/* Only for an account that has no password yet,
+                                which is the only state this route accepts —
+                                offering it beside a working credential would be
+                                a button whose single answer is 409. The field
+                                is optional, so a rolled-back server hides it
+                                rather than drawing a control its API lacks. */}
+                            {canReopenFirstPassword && rights.has_password === false && (
+                                <div>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        isLoading={isReopeningFirstPassword}
+                                        onClick={onReopenFirstPassword}
+                                    >
+                                        <Clock size={16} aria-hidden="true" />
+                                        Відкрити вікно для пароля
+                                    </Button>
+                                    <p className="mt-2 text-xs text-ink-muted">
+                                        {windowRunning && openUntil
+                                            ? `Вікно відкрите до ${untilLabel(openUntil)} — людина має ` +
+                                              'увійти на сайті за своїм номером телефону і придумати ' +
+                                              'пароль. Кнопка відлічує годину заново.'
+                                            : 'Людина ще не придумала свій пароль, а година на це минула. ' +
+                                              'Відкрийте нову — увійти треба на сайті за своїм номером ' +
+                                              'телефону.'}
+                                    </p>
+                                </div>
+                            )}
                             <div>
                                 <Button
                                     type="button"

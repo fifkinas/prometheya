@@ -380,6 +380,9 @@ export default function PersonCard({
                         canResetPassword={d.canResetPassword}
                         onResetPassword={() => void d.handleResetPassword()}
                         isResettingPassword={d.isResettingPassword}
+                        canReopenFirstPassword={d.canReopenFirstPassword}
+                        onReopenFirstPassword={d.reopenFirstPassword}
+                        isReopeningFirstPassword={d.isReopeningFirstPassword}
                     />
                 </TabPanel>
             )}

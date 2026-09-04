@@ -16,6 +16,7 @@ from core.permissions import Permission
 from core.redis_client import redis_client
 from core.role_registry import password_2fa_roles, role_label
 from core.security import payroll_number
+from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, PrintLog, Worker
 from services import telegram_service
 from services.role_service import workers_with_permission
@@ -134,7 +135,18 @@ async def identify_contact(contact: str, db: AsyncSession) -> tuple[IdentifyOutc
     if worker.system_role not in password_2fa_roles():
         return "worker", worker
     if not worker.password_hash and not worker.pin_code:
-        return "promoted", worker
+        # An hour, and outside it this account is answered exactly as a stranger
+        # is. Not «зачинено», which would be a third sentence and a gift: it
+        # would tell whoever is holding a phone number both that the number
+        # belongs to management AND that the account is standing open with no
+        # password on it. That is precisely the directory question the outcome
+        # above folds away. Somebody inside the hour gets the news; everybody
+        # else gets a plain worker's answer, field for field — which is also
+        # what keeps the byte-identity test honest.
+        until = worker.first_password_open_until
+        if until is not None and as_aware(until) > now_kyiv():
+            return "promoted", worker
+        return "worker", worker
     return "management", worker
 
 
@@ -161,6 +173,26 @@ async def resolve_login_ticket(ticket: str) -> str | None:
     return value.decode() if isinstance(value, bytes) else str(value)
 
 
+async def spend_login_ticket(ticket: str) -> str | None:
+    """The same read, except the ticket does not survive it.
+
+    Only `set_first_password` uses this, and `/foreman/request-auth`
+    deliberately does not — see `issue_login_ticket`. The difference is whether
+    a refusal is an ordinary thing to meet. At the foreman's door it is: a
+    password typed wrong is the common case, and burning the ticket would cost
+    the person their phone number over a typo. Here it is not — every refusal
+    this route can answer is terminal — and the ticket is the only secret
+    standing between a phone number and a credential, so it is spent on the
+    first use whether that use succeeded or not.
+    """
+    key = f"{LOGIN_TICKET_PREFIX}{ticket}"
+    value = await redis_client.get(key)
+    if value is None:
+        return None
+    await redis_client.delete(key)
+    return value.decode() if isinstance(value, bytes) else str(value)
+
+
 async def set_first_password(
     ticket: str, password: str, db: AsyncSession, background_tasks: BackgroundTasks | None = None
 ) -> Worker:
@@ -179,7 +211,15 @@ async def set_first_password(
     own:
 
     - the ticket, which is minted only for a contact `/auth/identify` matched
-      to a real management account, lives ten minutes and never leaves Redis;
+      to a real management account, lives ten minutes, never leaves Redis, and
+      is spent here rather than merely read — `spend_login_ticket` says why
+      this route differs from `/foreman/request-auth` on that;
+    - the hour. `first_password_open_until` is stamped by the four events that
+      leave an account passwordless, and outside it this route refuses. Until
+      04.09.2026 there was no clock at all: the state below was the whole test,
+      and it is as true six months after a promotion as it is on the morning of
+      one, so anybody who knew the phone number of an account that had never
+      been used could set its password whenever they liked;
     - the state, which is exact: the account holds no password of any kind. An
       account WITH one is refused here and goes to «Змінити пароль», which asks
       for the old one;
@@ -189,12 +229,13 @@ async def set_first_password(
     - the journal and a message to everyone holding MANAGE_SYSTEM, because this
       is the one credential in the system nobody in management authorised.
 
-    The residual risk is real and is the price of the owner's decision: anybody
-    who knows the phone number of a management account that has never had a
-    password can set one. It is bounded by the Telegram factor behind it and
-    by the fact that management is told the moment it happens (docs/auth.md).
+    What remains is the price of the owner's decision and is now bounded: for
+    one hour after a promotion or a reset, somebody who knows the phone number
+    can set the password before its owner does. Behind it stand the Telegram
+    factor and the message that goes to every MANAGE_SYSTEM holder as it
+    happens, and the person themselves is told the hour is running.
     """
-    code = await resolve_login_ticket(ticket)
+    code = await spend_login_ticket(ticket)
     if not code:
         raise HTTPException(
             status_code=403, detail="Термін дії посилання минув — введіть номер ще раз"
@@ -219,10 +260,28 @@ async def set_first_password(
             detail="Цей обліковий запис уже має пароль. Увійдіть із ним або зверніться до керівництва.",
         )
 
+    # Its own sentence, and NOT a fifth state folded into the block above — the
+    # difference is the whole reason that block shares one.
+    # «Ви вже маєте пароль» and «вас звільнено» are answers this screen cannot
+    # act on, so telling them apart buys the person nothing. A shut window is
+    # the opposite: somebody with «Права доступу» can open it again, and the
+    # person reading this can go and ask for that in a minute.
+    until = worker.first_password_open_until
+    if until is None or as_aware(until) <= now_kyiv():
+        raise HTTPException(
+            status_code=403,
+            detail="Час на встановлення пароля минув. Попросіть керівництво "
+            "відкрити його знову — і одразу введіть свій номер телефону.",
+        )
+
     worker.password_hash = hash_secret(password)
     # Belt and braces: the branch above already refused a row holding either,
     # and a credential set here must not leave a second one usable beside it.
     worker.pin_code = None
+    # The window closes behind them. It has done what it was opened for, and a
+    # date left standing on a row that now holds a password would be the one
+    # thing this column must never mean.
+    worker.first_password_open_until = None
     worker.password_reset_required = False
     # The temporary-password gate has nothing to force out — this password was
     # never spoken aloud, and the person who chose it is the only one who knows
@@ -375,11 +434,18 @@ async def process_login(
     # A QR scan plus a phone number is the WORKER credential, and the router
     # mints the cookie with session_expire_minutes(worker.system_role) — so
     # typing the director's phone number here handed out a full director
-    # session, for 30 days, with no password and no second factor. Management
-    # phone numbers are not secret (they are in the workers export, and the
-    # leaderboard is public), get_current_user exempts long-session roles from
-    # the LAN check, and token_version never changes — so nothing revoked it.
-    # Management has its own door and must use it.
+    # session, for 30 days, with no password and no second factor. A management
+    # phone number is not a secret this guard can rely on — the leaderboard is
+    # public and the number is known to everybody the manager works with —
+    # get_current_user exempts long-session roles from the LAN check, and
+    # token_version never changes, so nothing revoked it. Management has its own
+    # door and must use it.
+    #
+    # This used to say «they are in the workers export», which stopped being
+    # true on 04.09.2026: the foreman's copy of that sheet no longer carries
+    # contacts (M2-19-5). The guard does not depend on it either way — the
+    # sentence is corrected rather than dropped because a stale reason is what
+    # gets a boundary re-opened by somebody who checks it and finds it false.
     if worker.system_role in password_2fa_roles():
         # The button this used to name is gone: there is one login screen now,
         # and it asks for a password by itself when the contact belongs to a

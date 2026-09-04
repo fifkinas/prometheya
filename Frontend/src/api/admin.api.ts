@@ -224,6 +224,28 @@ export const WorkerRightsSchema = z.object({
     role_label: z.string(),
     /** Whether this person signs in with a password rather than the tablet QR. */
     long_session: z.boolean(),
+    /**
+     * Whether the account holds a credential of any kind today.
+     *
+     * The «Відкрити вікно для пароля» button is drawn from this and the stamp
+     * below, and from nothing the browser works out for itself: a promotion
+     * made in another tab five minutes ago is a fact only the server has.
+     * Optional so that a rolled-back server, which answers without either
+     * field, hides the button rather than failing the whole tab's validation
+     * and leaving a director with no rights screen at all.
+     */
+    has_password: z.boolean().optional(),
+    /** When the hour to invent a first password runs out; null means shut. */
+    first_password_open_until: z.string().nullable().optional(),
+    /**
+     * Whether that hour is still running, as the SERVER's clock sees it.
+     *
+     * A boolean rather than a comparison done here, for the reason `is_live`
+     * exists on a device row: a tab left open since the morning would go on
+     * drawing a window that shut before lunch. The date above is only for the
+     * sentence «до 14:35».
+     */
+    first_password_open: z.boolean().optional(),
     base: z.array(z.string()),
     granted: z.array(z.string()),
     revoked: z.array(z.string()),
@@ -430,6 +452,22 @@ export const adminApi = {
      */
     resetWorkerPassword: (workerId: number) =>
         api.post<{ status: string }>(`/api/v1/admin/worker/${workerId}/reset-password`, {}),
+
+    /**
+     * Another hour for somebody who missed the one their promotion opened.
+     *
+     * Not the route above with a friendlier name. That one takes a credential
+     * off an account and needs rank 6; this one opens an hour on an account
+     * that has none, and ASSIGN_ROLES is enough — the person who made the
+     * promotion is the person who should be able to finish it. The ordinary
+     * way to meet a shut window is not an attack, it is a fitter who was at a
+     * workbench when the director clicked.
+     */
+    reopenFirstPassword: (workerId: number) =>
+        api.post<{ status: string; data: { open_until: string } }>(
+            `/api/v1/admin/worker/${workerId}/reopen-first-password`,
+            {},
+        ),
 
     /**
      * Everyone in the archive, newest first. Their numbers are still reserved,

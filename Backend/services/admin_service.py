@@ -56,6 +56,7 @@ from services.admin_reports import (
 )
 from services.admin_roles import (
     change_worker_password,
+    reopen_first_password_window,
     reset_worker_password,
     update_worker_role,
 )
@@ -85,6 +86,7 @@ __all__ = [
     "normalized_full_name",
     "normalized_worker_code",
     "remove_worker",
+    "reopen_first_password_window",
     "reorder_specializations",
     "reset_worker_password",
     "restore_worker",

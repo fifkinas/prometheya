@@ -15,6 +15,7 @@ never leaves the server: what the browser holds is a ticket.
 
 import os
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -26,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import auth_bot
 from core.redis_client import redis_client
+from core.timeutils import now_kyiv
 from services import auth_service
 from services.ws_manager import manager
 
@@ -88,6 +90,11 @@ async def test_a_promoted_manager_is_told_so_by_name_of_the_role(client, make_wo
     # No password yet — which since 28.08.2026 is a step rather than the dead
     # end the plant kept reporting. Every screen this person knew used to
     # answer «спробуйте ще раз» or «зверніться до керівника».
+    #
+    # Since d1a8c5f2b703 the step is also an hour long. The fixture opens the
+    # window for management rows, which is what a promoted person's row looks
+    # like a minute after the promotion; the two tests below are the same
+    # account once the hour has run out.
     phone = _phone()
     await make_worker("hr", phone=phone)
 
@@ -130,6 +137,39 @@ async def test_a_worker_and_a_stranger_are_answered_identically(client, make_wor
     # works at this plant, answerable for any number in the country.
     assert known.json() == unknown.json()
     assert known.json()["outcome"] == "telegram"
+
+
+async def test_a_manager_whose_window_never_opened_is_answered_like_a_stranger(client, make_worker):
+    # The whole point of folding a shut window back into this answer instead of
+    # giving it a sentence of its own. A «вікно зачинено» answer would tell
+    # somebody holding a phone number both that it belongs to management and
+    # that the account is standing there with no password on it — which is
+    # exactly the directory question the outcome above exists to refuse.
+    phone = _phone()
+    await make_worker("hr", phone=phone, first_password_open_until=None)
+
+    shut = await _identify(client, phone)
+    unknown = await _identify(client, _phone())
+
+    assert shut.status_code == 200, shut.text
+    assert shut.json() == unknown.json()
+    assert shut.json()["outcome"] == "telegram"
+    assert shut.json()["login_ticket"] is None
+
+
+async def test_a_manager_whose_window_ran_out_a_minute_ago_is_too(client, make_worker):
+    # A minute, not a month: the boundary is what a clock-comparison bug lands
+    # on, and «still open six months later» was the bug this replaced.
+    phone = _phone()
+    await make_worker(
+        "hr", phone=phone, first_password_open_until=now_kyiv() - timedelta(minutes=1)
+    )
+
+    expired = await _identify(client, phone)
+    unknown = await _identify(client, _phone())
+
+    assert expired.json() == unknown.json()
+    assert expired.json()["login_ticket"] is None
 
 
 async def test_a_number_typed_the_way_people_type_it_still_finds_them(client, make_worker):
