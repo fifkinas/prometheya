@@ -46,7 +46,11 @@ export const BatteryConfigSchema = z.object({
     id: z.number(),
     name: z.string(),
     norm: z.number(),
+    // The number alone. Until 04.09.2026 it was the whole phrase, and two cards
+    // filled in «1,95 кг» printed «Вага: 1,95 кг кг» -- the sticker appends the
+    // unit itself.
     weight: z.string().nullable(),
+    weight_unit: z.string().nullable(),
     is_active: z.boolean(),
     // null means nobody has said yet, which is not the same as zero: the box
     // form asks rather than dividing an order into infinitely many boxes.
@@ -415,10 +419,19 @@ export const AttendanceHistoryEntrySchema = z.object({
 });
 export type AttendanceHistoryEntry = z.infer<typeof AttendanceHistoryEntrySchema>;
 
+export const WeightUnitSchema = z.object({
+    id: z.number(),
+    code: z.string(),
+});
+export type WeightUnit = z.infer<typeof WeightUnitSchema>;
+
 export interface BatteryConfigPayload {
     name: string;
     norm: number;
+    // Digits and at most one separator. The server refuses anything else rather
+    // than tidying it, so what is sent here is what the sticker will say.
     weight: string | null;
+    weight_unit: string | null;
     is_active: boolean;
     units_per_box: number | null;
     // The whole list every time: the server replaces it wholesale, so a line
@@ -746,6 +759,21 @@ export const directorApi = {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/batteries');
         return validateList(BatteryConfigSchema, res.data ?? [], 'director/batteries');
     },
+
+    /** The units a weight may be given in, for the selector beside the number. */
+    getWeightUnits: async (): Promise<WeightUnit[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/weight-units',
+        );
+        return validateList(WeightUnitSchema, res.data ?? [], 'director/weight-units');
+    },
+
+    /** Add one from inside the battery card, without leaving it. */
+    createWeightUnit: (code: string) =>
+        api.post<{ status: string; data: { id: number; code: string } }>(
+            '/api/v1/director/weight-units',
+            { code },
+        ),
 
     createBattery: (payload: BatteryConfigPayload) =>
         api.post<{ status: string }>('/api/v1/director/batteries', payload),

@@ -18,10 +18,19 @@ Two rules matter more than the shape:
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
+from pydantic import ValidationError as PydanticValidationError
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from database.models import BatteryConfig, BatteryLabelLine, BatterySpec, Material, WorkLog
+from api.routers.director import BatteryConfigPayload
+from database.models import (
+    BatteryConfig,
+    BatteryLabelLine,
+    BatterySpec,
+    Material,
+    WeightUnit,
+    WorkLog,
+)
 from services import director_service
 
 
@@ -38,6 +47,10 @@ class Payload:
         self.name = name
         self.norm = norm
         self.weight = weight
+        # A weight always arrives with its unit -- ck_battery_configs_weight_unit
+        # refuses the pair the other way round, and the router's own validator
+        # refuses it before that.
+        self.weight_unit = kw.get("weight_unit", "кг")
         self.is_active = is_active
         self.units_per_box = kw.get("units_per_box")
         self.label_lines = kw.get("label_lines", [])
@@ -59,6 +72,69 @@ async def test_a_box_of_zero_is_refused_by_the_database(db):
     with pytest.raises(IntegrityError):
         await db.flush()
     await db.rollback()
+
+
+# ---------------------------------------------------------------------------
+# The weight, and the unit that belongs beside it rather than inside it
+#
+# On 04.09.2026 the plant's small stickers read «Вага: 1,95 кг кг» -- the
+# renderer appends the unit and two cards had it typed into the number as well.
+# Nothing refused it anywhere: free-text column, no pattern on the payload, and
+# a field labelled «Вага» that never said what unit it wanted. These four pin
+# each layer that now does.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_database_refuses_a_unit_typed_into_the_number(db):
+    db.add(BatteryConfig(name="PRO-КГКГ", norm=1, weight="1,95 кг", weight_unit="кг"))
+    with pytest.raises(IntegrityError):
+        await db.flush()
+    await db.rollback()
+
+
+@pytest.mark.asyncio
+async def test_the_database_refuses_a_number_with_nothing_to_measure_it_in(db):
+    # A weight the sticker cannot name is a number the sticker would have to
+    # guess a unit for, and guessing is what printed «кг кг».
+    db.add(BatteryConfig(name="PRO-БЕЗОДИНИЦІ", norm=1, weight="1,95"))
+    with pytest.raises(IntegrityError):
+        await db.flush()
+    await db.rollback()
+
+
+@pytest.mark.asyncio
+async def test_a_card_carries_its_unit_back_out_again(db, make_worker):
+    director = await make_worker(role="super_admin")
+    created = await director_service.create_battery_config(
+        db, Payload(name="PRO-ГРАМИ", weight="950", weight_unit="г"), director
+    )
+
+    assert created["weight"] == "950"
+    assert created["weight_unit"] == "г"
+
+
+@pytest.mark.asyncio
+async def test_clearing_the_weight_takes_its_unit_with_it(db, make_worker):
+    """Otherwise the next person to fill this field in inherits a unit nobody
+    chose — and «г» left over from a correction is how 1,95 kg becomes 1,95 g."""
+    director = await make_worker(role="super_admin")
+    created = await director_service.create_battery_config(
+        db, Payload(name="PRO-ОЧИЩЕННЯ", weight="1,32", weight_unit="кг"), director
+    )
+
+    await director_service.update_battery_config(
+        db,
+        created["id"],
+        Payload(name="PRO-ОЧИЩЕННЯ", weight=None, weight_unit="кг"),
+        director,
+    )
+
+    fresh = (
+        await db.execute(select(BatteryConfig).where(BatteryConfig.id == created["id"]))
+    ).scalar_one()
+    assert fresh.weight is None
+    assert fresh.weight_unit is None
 
 
 @pytest.mark.asyncio
@@ -372,3 +448,88 @@ async def test_the_catalogue_is_read_in_two_queries_however_many_cards_there_are
 
     assert len(rows) >= 4
     assert len(seen) == 2, f"expected two queries, ran {len(seen)}"
+
+
+# ---------------------------------------------------------------------------
+# The units dictionary
+# ---------------------------------------------------------------------------
+
+
+def test_the_payload_refuses_a_unit_typed_into_the_number():
+    """The router's own answer, before the column ever sees the value.
+
+    Refused rather than stripped. A server that quietly rewrites «1,95 кг» into
+    «1,95» teaches nobody that the unit belongs in the selector, and the person
+    goes on typing it -- which is precisely how it survived a month unnoticed.
+    """
+    with pytest.raises(PydanticValidationError) as refusal:
+        BatteryConfigPayload(name="PRO-6S3P", weight="1,95 кг", weight_unit="кг")
+
+    assert "Вага — саме число" in str(refusal.value)
+
+
+def test_the_payload_refuses_a_number_with_no_unit_chosen():
+    with pytest.raises(PydanticValidationError) as refusal:
+        BatteryConfigPayload(name="PRO-6S3P", weight="1,95")
+
+    assert "виберіть одиницю виміру" in str(refusal.value)
+
+
+def test_a_dot_typed_out_of_habit_becomes_the_comma_the_sticker_prints():
+    # Two cards printing «1.95» and «1,95» for the same quantity is drift the
+    # roll shows and nobody catches.
+    payload = BatteryConfigPayload(name="PRO-6S3P", weight="1.95", weight_unit="кг")
+
+    assert payload.weight == "1,95"
+
+
+def test_an_empty_weight_stays_empty_rather_than_demanding_a_unit():
+    payload = BatteryConfigPayload(name="PRO-6S3P", weight="   ", weight_unit=None)
+
+    assert payload.weight is None
+
+
+@pytest.mark.asyncio
+async def test_the_seeded_units_are_offered(db):
+    codes = [unit["code"] for unit in await director_service.list_weight_units(db)]
+
+    assert "кг" in codes
+    assert "г" in codes
+    assert "мг" in codes
+
+
+@pytest.mark.asyncio
+async def test_the_owner_can_add_a_unit_nobody_thought_of(db, make_worker):
+    # «или добавить свое новое» (owner, 04.09.2026) -- the whole reason this is
+    # a table rather than an enum.
+    director = await make_worker(role="super_admin")
+    created = await director_service.create_weight_unit(db, "фунт", director)
+
+    assert created["code"] == "фунт"
+    assert "фунт" in [unit["code"] for unit in await director_service.list_weight_units(db)]
+
+
+@pytest.mark.asyncio
+async def test_adding_a_unit_that_is_already_offered_is_refused(db, make_worker):
+    director = await make_worker(role="super_admin")
+    await director_service.create_weight_unit(db, "тонна", director)
+
+    with pytest.raises(HTTPException) as refusal:
+        await director_service.create_weight_unit(db, "тонна", director)
+
+    assert refusal.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_a_unit_a_card_still_carries_cannot_be_deleted(db, make_worker):
+    """RESTRICT, not SET NULL. A sticker that loses its unit prints a bare
+    number, and a bare number on a battery is worse than no line at all."""
+    director = await make_worker(role="super_admin")
+    await director_service.create_weight_unit(db, "унція", director)
+    await director_service.create_battery_config(
+        db, Payload(name="PRO-УНЦІЯ", weight="3,5", weight_unit="унція"), director
+    )
+
+    with pytest.raises(IntegrityError):
+        await db.execute(delete(WeightUnit).where(WeightUnit.code == "унція"))
+    await db.rollback()

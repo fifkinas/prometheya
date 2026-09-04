@@ -1,4 +1,5 @@
 import asyncio
+import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
@@ -6,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -72,10 +73,23 @@ class BatteryLabelLinePayload(BaseModel):
     value: str = Field(default="", max_length=60, pattern=r"^[^\r\n]*$")
 
 
+class WeightUnitPayload(BaseModel):
+    # The same shape ck_weight_units_code enforces. A unit is printed straight
+    # into an EZPL field, so a space or a newline in it is a command to the
+    # printer, not a character on the sticker.
+    code: str = Field(min_length=1, max_length=12, pattern=r"^\S{1,12}$")
+
+
 class BatteryConfigPayload(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     norm: int = Field(default=1, gt=0)
+    # The number alone. Until 04.09.2026 this was unconstrained free text, and
+    # two cards filled in «1,95 кг» printed «Вага: 1,95 кг кг» on every sticker
+    # for a month -- the renderer appends the unit itself. It is refused here
+    # rather than stripped: the panel now has a selector for the unit, and a
+    # server that quietly rewrites what was typed teaches nobody where it went.
     weight: str | None = None
+    weight_unit: str | None = Field(default=None, max_length=12)
     is_active: bool = True
     # NULL means «nobody has said», and the box form asks. Zero is refused here
     # as well as by ck_battery_configs_units_per_box.
@@ -84,6 +98,29 @@ class BatteryConfigPayload(BaseModel):
     # wholesale replace is the only shape that cannot leave a reorder half done.
     # 20 lines is far past anything that fits on a 58x40 sticker.
     label_lines: list[BatteryLabelLinePayload] = Field(default_factory=list, max_length=20)
+
+    @field_validator("weight")
+    @classmethod
+    def _weight_is_a_number(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if not re.fullmatch(r"\d+([.,]\d{1,3})?", cleaned):
+            raise ValueError(
+                "Вага — саме число, наприклад «1,95». Одиницю виміру виберіть у списку поруч"
+            )
+        # The plant writes a decimal comma and the sticker prints what is
+        # stored, so a dot typed out of habit is settled here rather than
+        # leaving two cards printing the same weight two ways.
+        return cleaned.replace(".", ",")
+
+    @model_validator(mode="after")
+    def _a_weight_carries_its_unit(self) -> "BatteryConfigPayload":
+        if self.weight and not self.weight_unit:
+            raise ValueError("Разом із вагою виберіть одиницю виміру")
+        return self
 
 
 # ==========================================
@@ -726,6 +763,29 @@ async def list_batteries(
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
 ):
     data = await director_service.list_battery_configs(db)
+    return {"status": "success", "data": data}
+
+
+@router.get("/weight-units")
+async def list_weight_units(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    # The same right the catalogue itself asks for: this list is read inside the
+    # battery card, and whoever may see the card may see the units on it.
+    data = await director_service.list_weight_units(db)
+    return {"status": "success", "data": data}
+
+
+@router.post("/weight-units")
+async def create_weight_unit(
+    payload: WeightUnitPayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    # MANAGE_SYSTEM, like editing a battery card: adding a unit is editing the
+    # vocabulary the stickers print in.
+    data = await director_service.create_weight_unit(db, payload.code, current_user)
     return {"status": "success", "data": data}
 
 

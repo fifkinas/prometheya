@@ -105,6 +105,7 @@ beforeEach(() => {
             name: 'PRO-6S3P-EVE50E',
             norm: 40,
             weight: null,
+            weight_unit: null,
             is_active: true,
             units_per_box: null,
             label_lines: [],

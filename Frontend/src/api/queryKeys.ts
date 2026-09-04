@@ -190,6 +190,8 @@ export const directorKeys = {
     /** The four preconditions for a spoken announcement, probed on the server. */
     audioStatus: () => ['director', 'audio-status'] as const,
     batteries: () => ['director', 'batteries'] as const,
+    /** The units a battery's weight may be given in. */
+    weightUnits: () => ['director', 'weight-units'] as const,
     materials: () => ['director', 'materials'] as const,
     /** The dossier's «Історія змін явки» for one worker. */
     attendanceHistory: (workerId: number) => ['director', 'attendance-history', workerId] as const,

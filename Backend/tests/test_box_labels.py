@@ -83,9 +83,24 @@ class PreviewRequest:
         self.lines = lines
 
 
-async def make_battery(db, name="PRO-6S3P", units_per_box=9, lines=(), weight=None, is_active=True):
+async def make_battery(
+    db,
+    name="PRO-6S3P",
+    units_per_box=9,
+    lines=(),
+    weight=None,
+    is_active=True,
+    weight_unit="кг",
+):
     battery = BatteryConfig(
-        name=name, norm=10, units_per_box=units_per_box, weight=weight, is_active=is_active
+        name=name,
+        norm=10,
+        units_per_box=units_per_box,
+        weight=weight,
+        # ck_battery_configs_weight_unit: a number with no unit is not a weight.
+        # NULL travels with a NULL weight so the no-weight cards stay valid.
+        weight_unit=weight_unit if weight else None,
+        is_active=is_active,
     )
     db.add(battery)
     await db.flush()

@@ -189,6 +189,12 @@ CONSTRAINT_MESSAGES = {
     "fk_label_kinds_printer_code": "Невідомий принтер для цього типу наклейки",
     "ck_battery_configs_units_per_box": "Кількість у коробці має бути більшою за нуль "
     "або порожньою",
+    "ck_battery_configs_weight": "Вага — саме число, наприклад «1,95». "
+    "Одиниця виміру вибирається поруч окремо",
+    "ck_battery_configs_weight_unit": "Разом із вагою треба вибрати одиницю виміру",
+    "fk_battery_configs_weight_unit": "Такої одиниці виміру немає в довіднику",
+    "uq_weight_units_code": "Така одиниця виміру вже є",
+    "ck_weight_units_code": "Одиниця виміру — до 12 символів без пробілів",
     "uq_battery_label_lines_battery_position": "Два рядки наклейки не можуть стояти "
     "на одному місці",
     "ck_battery_label_lines_no_newlines": "Рядок наклейки не може містити переносу рядка",

@@ -220,7 +220,9 @@ def generate_ezpl_command(
     return ezpl_items(labels, printer), final_text
 
 
-def battery_small_items(name: str, weight: str | None, date_str: str) -> list[TextItem]:
+def battery_small_items(
+    name: str, weight: str | None, date_str: str, unit: str | None = None
+) -> list[TextItem]:
     """One small battery sticker, as the strings the head is told to burn.
 
     An empty weight drops the LINE, not just the number. «Вага: --- кг» was what
@@ -228,6 +230,13 @@ def battery_small_items(name: str, weight: str | None, date_str: str) -> list[Te
     field left empty inherited it — three rows, one of them a row of dashes
     where a number belongs. The owner's answer (21.08.2026): print the name and
     the date, and lay those two out properly.
+
+    The unit comes off the card. It was a literal « кг» here until 04.09.2026,
+    when the plant's stickers turned out to read «Вага: 1,95 кг кг» — two cards
+    had the unit typed into the number as well, and nothing refused it. `None`
+    still falls back to «кг» so a row written before that migration prints what
+    it always printed rather than a bare number; `ck_battery_configs_weight_unit`
+    is what stops a new one arriving that way.
 
     65 × 20 mm at 203 dpi is roughly 160 dots tall. Three rows sit at 20/60/100,
     the last glyphs ending near 130. Two rows go to 30/85 instead, so the space
@@ -242,10 +251,11 @@ def battery_small_items(name: str, weight: str | None, date_str: str) -> list[Te
     """
     full_text = ezpl_field(name)
     weight_value = ezpl_field(weight or "")
+    unit_value = ezpl_field(unit or "") or "кг"
     date_line = f"Дата виробництва: {ezpl_field(date_str)}"
 
     if weight_value:
-        rows = [(20, full_text), (60, f"Вага: {weight_value} кг"), (100, date_line)]
+        rows = [(20, full_text), (60, f"Вага: {weight_value} {unit_value}"), (100, date_line)]
     else:
         rows = [(30, full_text), (85, date_line)]
     return [TextItem("D", 40, y, 1, text) for y, text in rows]
@@ -257,13 +267,14 @@ def generate_battery_ezpl_command(
     date_str: str,
     amount: int,
     printer: PrinterRecord | None = None,
+    unit: str | None = None,
 ) -> bytes:
-    # Both values come from the battery card. They used to be a format string —
+    # All three come from the battery card. They used to be a format string —
     # `PRO-{тип}-21700-EVE50E-01` — and a two-branch if/elif that knew «6s3p»
     # and «3s9p» and printed «Вага: --- кг» for every battery the plant added
-    # afterwards.
+    # afterwards. The unit joined them on 04.09.2026, after a month of «кг кг».
     printer = printer or printer_for_kind("battery_small")
-    items = battery_small_items(name, weight, date_str)
+    items = battery_small_items(name, weight, date_str, unit)
     return ezpl_items([items] * amount, printer, extra="^I8\r\n")
 
 
@@ -442,12 +453,13 @@ async def submit_trainee_print_job(db: AsyncSession, request, current_user: Work
 async def submit_battery_print_job(db: AsyncSession, request, current_user: Worker) -> str:
     """Queue the small battery label. Returns the model it names.
 
-    The name and the weight are read here rather than in the drain task for the
-    reason the big labels are rendered here: the worker has no session.
+    The name, the weight and its unit are read here rather than in the drain
+    task for the reason the big labels are rendered here: the worker has no
+    session.
     """
     row = (
         await db.execute(
-            select(BatteryConfig.name, BatteryConfig.weight).where(
+            select(BatteryConfig.name, BatteryConfig.weight, BatteryConfig.weight_unit).where(
                 BatteryConfig.id == request.battery_id
             )
         )
@@ -456,12 +468,14 @@ async def submit_battery_print_job(db: AsyncSession, request, current_user: Work
         raise HTTPException(status_code=404, detail="Батарею не знайдено")
     name: str = row[0]
     weight: str | None = row[1]
+    weight_unit: str | None = row[2]
 
     await print_queue.put(
         {
             "job_type": "batteries",
             "battery_name": name,
             "battery_weight": weight,
+            "battery_weight_unit": weight_unit,
             "date_str": request.date_str,
             "amount": request.amount,
         }
@@ -534,6 +548,7 @@ async def _run_one_job(job: dict) -> None:
             job.get("date_str", ""),
             job.get("amount", 1),
             printer,
+            job.get("battery_weight_unit"),
         )
         await _attempt_print(ezpl_bytes, printer, websocket)
         await _notify(websocket, {"type": "print_success", "message": "Готово: Батареї"})
@@ -652,9 +667,10 @@ class BatteryLabelCard:
     name: str
     units_per_box: int | None
     rows: list[LabelRow]
-    # Only the small sticker prints it, and only its preview reads it from
-    # here — the print route has always taken it straight off the row.
+    # Only the small sticker prints them, and only its preview reads them from
+    # here — the print route has always taken them straight off the row.
     weight: str | None = None
+    weight_unit: str | None = None
 
 
 async def list_printable_batteries(db: AsyncSession) -> list[dict]:
@@ -674,6 +690,7 @@ async def list_printable_batteries(db: AsyncSession) -> list[dict]:
                 BatteryConfig.id,
                 BatteryConfig.name,
                 BatteryConfig.weight,
+                BatteryConfig.weight_unit,
                 BatteryConfig.units_per_box,
             )
             .where(BatteryConfig.is_active.isnot(False))
@@ -709,10 +726,11 @@ async def list_printable_batteries(db: AsyncSession) -> list[dict]:
             "id": battery_id,
             "name": name,
             "weight": weight,
+            "weight_unit": weight_unit,
             "units_per_box": units_per_box,
             "label_lines": grouped.get(battery_id, []),
         }
-        for battery_id, name, weight, units_per_box in batteries
+        for battery_id, name, weight, weight_unit, units_per_box in batteries
     ]
 
 
@@ -730,14 +748,17 @@ async def load_battery_card(
     """
     row = (
         await db.execute(
-            select(BatteryConfig.name, BatteryConfig.units_per_box, BatteryConfig.weight).where(
-                BatteryConfig.id == battery_id
-            )
+            select(
+                BatteryConfig.name,
+                BatteryConfig.units_per_box,
+                BatteryConfig.weight,
+                BatteryConfig.weight_unit,
+            ).where(BatteryConfig.id == battery_id)
         )
     ).first()
     if row is None:
         raise HTTPException(status_code=404, detail="Батарею не знайдено")
-    name, units_per_box, weight = row
+    name, units_per_box, weight, weight_unit = row
 
     lines = (
         await db.execute(
@@ -752,7 +773,11 @@ async def load_battery_card(
         (label, value) for position, label, value in lines if wanted is None or position in wanted
     ]
     return BatteryLabelCard(
-        name=name, units_per_box=units_per_box, rows=rows_from_pairs(pairs), weight=weight
+        name=name,
+        units_per_box=units_per_box,
+        rows=rows_from_pairs(pairs),
+        weight=weight,
+        weight_unit=weight_unit,
     )
 
 
@@ -924,7 +949,10 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
             raise HTTPException(status_code=422, detail="Оберіть батарею")
         card = await load_battery_card(db, request.battery_id)
         items = battery_small_items(
-            card.name, card.weight, request.date_str or default_production_month()
+            card.name,
+            card.weight,
+            request.date_str or default_production_month(),
+            card.weight_unit,
         )
         return await _preview_png(items, printer_for_kind("battery_small"))
 

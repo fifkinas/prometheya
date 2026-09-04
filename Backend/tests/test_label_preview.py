@@ -48,8 +48,16 @@ def ink_columns(image: Image.Image) -> list[int]:
     return [x for x in range(image.width) if black.crop((x, 0, x + 1, image.height)).getbbox()]
 
 
-async def make_battery(db, name="PRO-6S3P", weight=None):
-    battery = BatteryConfig(name=name, norm=10, weight=weight, is_active=True)
+async def make_battery(db, name="PRO-6S3P", weight=None, weight_unit="кг"):
+    battery = BatteryConfig(
+        name=name,
+        norm=10,
+        weight=weight,
+        # The unit travels with the number: ck_battery_configs_weight_unit
+        # refuses one without the other.
+        weight_unit=weight_unit if weight else None,
+        is_active=True,
+    )
     db.add(battery)
     await db.flush()
     return battery

@@ -41,8 +41,10 @@ from services.director_attendance import (
 )
 from services.director_batteries import (
     create_battery_config,
+    create_weight_unit,
     delete_battery_config,
     list_battery_configs,
+    list_weight_units,
     update_battery_config,
 )
 from services.director_common import KYIV_TZ
@@ -54,6 +56,7 @@ from services.director_salary import generate_salary_report, list_salary_runs
 __all__ = [
     "KYIV_TZ",
     "create_battery_config",
+    "create_weight_unit",
     "delete_battery_config",
     "generate_salary_report",
     "get_action_logs",
@@ -66,6 +69,7 @@ __all__ = [
     "get_worker_output",
     "list_battery_configs",
     "list_salary_runs",
+    "list_weight_units",
     "override_attendance",
     "override_day_attendance",
     "reopen_exported_day",

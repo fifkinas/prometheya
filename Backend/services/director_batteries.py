@@ -15,6 +15,7 @@ from database.models import (
     BatteryConfig,
     BatteryLabelLine,
     BatterySpec,
+    WeightUnit,
     Worker,
 )
 
@@ -25,10 +26,65 @@ def _battery_dict(bat: BatteryConfig, lines: list[BatteryLabelLine]) -> dict:
         "name": bat.name,
         "norm": bat.norm,
         "weight": bat.weight,
+        "weight_unit": bat.weight_unit,
         "is_active": bat.is_active,
         "units_per_box": bat.units_per_box,
         "label_lines": [{"label": ln.label, "value": ln.value} for ln in lines],
     }
+
+
+async def list_weight_units(db: AsyncSession) -> list[dict]:
+    """The units a weight may be given in, for the selector beside the number.
+
+    Retired ones are left out for the same reason retired battery cards are: the
+    screen is filling a card in, and a unit the plant stopped using is a wrong
+    sticker waiting in a dropdown. Cards already carrying it keep printing it —
+    the FK on `battery_configs.weight_unit` is what guarantees that, not this.
+    """
+    res = await db.execute(
+        select(WeightUnit).where(WeightUnit.is_active.isnot(False)).order_by(WeightUnit.id)
+    )
+    return [{"id": unit.id, "code": unit.code} for unit in res.scalars().all()]
+
+
+async def create_weight_unit(db: AsyncSession, code: str, director: Worker) -> dict:
+    """Add a unit from inside the battery card, without leaving it.
+
+    The owner asked for «или добавить свое новое» (04.09.2026) next to the
+    chooser, so this is deliberately not behind a separate dictionary screen:
+    the moment somebody needs a unit is the moment they are typing a weight.
+
+    A retired unit typed again is revived rather than refused. The alternative
+    is telling a director that a unit «already exists» while it is nowhere in
+    the list they are looking at.
+    """
+    cleaned = code.strip()
+    existing = (
+        await db.execute(select(WeightUnit).where(WeightUnit.code == cleaned))
+    ).scalar_one_or_none()
+    if existing:
+        if existing.is_active:
+            raise HTTPException(status_code=400, detail=f"Одиниця «{cleaned}» вже є у списку")
+        existing.is_active = True
+        unit = existing
+    else:
+        unit = WeightUnit(code=cleaned, is_active=True)
+        db.add(unit)
+
+    db.add(
+        AdminActionLog(
+            admin_name=director.full_name,
+            action_type="Створення",
+            description=f"Додав одиницю виміру ваги «{cleaned}»",
+        )
+    )
+    try:
+        await db.commit()
+        await db.refresh(unit)
+    except Exception:
+        await db.rollback()
+        raise
+    return {"id": unit.id, "code": unit.code}
 
 
 async def _replace_label_lines(db: AsyncSession, battery_id: int, payload_lines) -> None:
@@ -82,6 +138,10 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
         name=data.name,
         norm=data.norm,
         weight=data.weight,
+        # Cleared together with the number: ck_battery_configs_weight_unit lets
+        # a unit stand alone, but a unit with nothing to measure is a leftover
+        # that the next person to fill the weight in would silently inherit.
+        weight_unit=data.weight_unit if data.weight else None,
         is_active=data.is_active,
         units_per_box=data.units_per_box,
     )
@@ -130,6 +190,7 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
     bat.name = data.name
     bat.norm = data.norm
     bat.weight = data.weight
+    bat.weight_unit = data.weight_unit if data.weight else None
     bat.is_active = data.is_active
     bat.units_per_box = data.units_per_box
     await _replace_label_lines(db, battery_id, data.label_lines)

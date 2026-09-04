@@ -44,11 +44,16 @@ def test_solderer_uses_its_own_prefix():
 
 
 def test_battery_labels_say_what_the_card_says():
-    data = generate_battery_ezpl_command("PRO-6S3P-21700-EVE50E-01", "1,32", "08.2026", amount=2)
+    data = generate_battery_ezpl_command(
+        "PRO-6S3P-21700-EVE50E-01", "1,32", "08.2026", amount=2, unit="кг"
+    )
     text = data.decode("cp1251")
 
     assert "PRO-6S3P-21700-EVE50E-01" in text
-    assert "Вага: 1,32 кг" in text
+    # Equality, not `in`. As a substring this assertion was green against the
+    # «Вага: 1,32 кг кг» the plant actually printed for a month — which is
+    # exactly how this line watched the defect go past it (04.09.2026).
+    assert _label_rows(text)[1] == "AD,40,60,1,1,0,0,Вага: 1,32 кг"
     assert "08.2026" in text
 
 
@@ -83,14 +88,37 @@ def test_the_two_remaining_rows_are_spread_over_the_label():
 
 
 def test_a_card_with_a_weight_keeps_all_three_rows_where_they_were():
-    text = generate_battery_ezpl_command("PRO-6S3P", "1,32", "01.2026", amount=1).decode("cp1251")
+    text = generate_battery_ezpl_command("PRO-6S3P", "1,32", "01.2026", amount=1, unit="кг").decode(
+        "cp1251"
+    )
 
     rows = _label_rows(text)
     assert len(rows) == 3
     assert rows[0].startswith("AD,40,20,")
     assert rows[1].startswith("AD,40,60,")
     assert rows[2].startswith("AD,40,100,")
-    assert "Вага: 1,32 кг" in rows[1]
+    assert rows[1] == "AD,40,60,1,1,0,0,Вага: 1,32 кг"  # equality, see the test above
+
+
+def test_the_unit_is_read_off_the_card_not_baked_into_the_template():
+    # Until 04.09.2026 « кг» was a literal here, so a card measured in anything
+    # else had no way to say so -- and a card that said so by typing «кг» into
+    # the number printed it twice.
+    text = generate_battery_ezpl_command("PRO-6S3P", "950", "01.2026", amount=1, unit="г").decode(
+        "cp1251"
+    )
+
+    assert _label_rows(text)[1] == "AD,40,60,1,1,0,0,Вага: 950 г"
+
+
+def test_a_card_that_predates_the_unit_column_still_prints_kilograms():
+    # Rows written before the migration carry no unit. The sticker they used to
+    # print said «кг», so that is what a NULL keeps printing -- the fallback
+    # exists so nothing on the roll changes, not so new cards may skip it.
+    # ck_battery_configs_weight_unit is what refuses a new one.
+    text = generate_battery_ezpl_command("PRO-6S3P", "1,32", "01.2026", amount=1).decode("cp1251")
+
+    assert _label_rows(text)[1] == "AD,40,60,1,1,0,0,Вага: 1,32 кг"
 
 
 def test_a_cyrillic_model_name_reaches_the_roll_instead_of_raising():

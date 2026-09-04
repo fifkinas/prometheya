@@ -35,6 +35,7 @@ const BATTERY: BatteryConfig = {
     name: 'PRO-6S3P',
     norm: 10,
     weight: '1,32',
+    weight_unit: 'кг',
     is_active: true,
     units_per_box: 9,
     label_lines: [{ label: 'Ємність', value: '15 Ah' }],

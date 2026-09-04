@@ -100,6 +100,24 @@ class Worker(Base):
         Boolean, default=False, server_default="false", nullable=False
     )
 
+    # Until when this account may invent its own first password. NULL means the
+    # window is SHUT, which is what almost every row holds almost always — and
+    # what a row must fall back to if anything ever fails to stamp it.
+    #
+    # It exists because the two columns above describe a state with no clock on
+    # it. «No hash, no pin, and a management bundle» was the whole of what
+    # /auth/set-first-password asked, so an account promoted in March could
+    # still have its password set by whoever knew its phone number in
+    # September. The four events that create that state — a bundle change, a
+    # post change onto a password bundle, registration straight onto one, a
+    # reset — now each stamp an hour, and the hour is the only time the door
+    # answers. Nullable rather than NOT NULL with a default in the past:
+    # «вікна немає» is honestly an absence, and those four writers are the only
+    # ones there will ever be.
+    first_password_open_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     # NOT NULL with a server default. A NULL here reaches the permission lookup
     # as an empty list, so the account is silently locked out of everything and
     # the reason is invisible.
@@ -1217,6 +1235,37 @@ class BatterySpec(Base):
     )
 
 
+# 🔥 ENTITY 3d: the units a battery's weight may be given in
+class WeightUnit(Base):
+    """«кг», «г», «мг» — and whatever the owner adds next.
+
+    The code IS what the sticker prints, so there is no second label column to
+    drift away from it. A dictionary rather than free text on the battery card
+    because a free-text unit is how «кг» and «Кг» become two units nobody meant
+    to have; a dictionary rather than an enum because the owner asked outright
+    to be able to add one (04.09.2026) and an enum would mean a deploy for it.
+    """
+
+    __tablename__ = "weight_units"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    code: Mapped[str] = mapped_column(String(12), nullable=False)
+    # Retired rather than deleted, the way retired posts and defect reasons are:
+    # a unit some card still carries must keep printing, it just stops being
+    # offered. The FK below refuses the deletion outright -- this is the way out
+    # that does not need one.
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_text("true"), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("code", name="uq_weight_units_code"),
+        # A unit is a token printed straight into an EZPL field: no whitespace,
+        # no newline, and short enough that it cannot push the weight row off a
+        # 65 mm roll on its own.
+        CheckConstraint(r"code ~ '^[^[:space:]]{1,12}$'", name="ck_weight_units_code"),
+    )
+
+
 # 🔥 ENTITY 4: battery configuration (master data)
 class BatteryConfig(Base):
     __tablename__ = "battery_configs"
@@ -1225,9 +1274,20 @@ class BatteryConfig(Base):
         String, unique=True, index=True, nullable=False
     )  # e.g. PRO-6S3P-21700-EVE50E-01
     norm: Mapped[int] = mapped_column(Integer, nullable=False, default=1)  # Target per shift
-    weight: Mapped[str | None] = mapped_column(
-        String, nullable=True
-    )  # Weight, if the labels need it
+    # The NUMBER only. It used to be the whole phrase, and on 04.09.2026 the
+    # plant printed «Вага: 1,95 кг кг» for a month: two cards had been filled in
+    # «1,95 кг» by hand and the sticker appends the unit itself. Nothing here
+    # does arithmetic on this -- the label prints the characters -- so it stays
+    # text and the CHECK below is what makes the unit impossible to type in.
+    weight: Mapped[str | None] = mapped_column(String, nullable=True)
+    # RESTRICT: a unit a card still carries may not be deleted out from under
+    # it, or the sticker loses the half that gives the number meaning. CASCADE
+    # on update so renaming the unit reaches every card at once.
+    weight_unit: Mapped[str | None] = mapped_column(
+        String(12),
+        ForeignKey("weight_units.code", ondelete="RESTRICT", onupdate="CASCADE"),
+        nullable=True,
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=sa_text("true"), nullable=False
     )  # If False, foremen do not see it
@@ -1251,6 +1311,21 @@ class BatteryConfig(Base):
         # allowed and means the question has not been answered yet.
         CheckConstraint(
             "units_per_box IS NULL OR units_per_box > 0", name="ck_battery_configs_units_per_box"
+        ),
+        # The hard limiter the owner asked for after the «кг кг» stickers: a
+        # number, optionally fractional, and nothing else. Three decimals is far
+        # past what a scale in this shop reads and stops «1,000000001» reaching
+        # a 65 mm roll. Both separators are accepted because the panel sends a
+        # comma and a script somebody writes later will send a dot.
+        CheckConstraint(
+            r"weight IS NULL OR weight ~ '^[0-9]+([.,][0-9]{1,3})?$'",
+            name="ck_battery_configs_weight",
+        ),
+        # A number with no unit is not a weight, it is a rumour. The sticker
+        # would have to guess, and guessing is what printed «кг кг».
+        CheckConstraint(
+            "weight IS NULL OR weight_unit IS NOT NULL",
+            name="ck_battery_configs_weight_unit",
         ),
     )
 

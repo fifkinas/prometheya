@@ -166,10 +166,28 @@ Both now come from `battery_configs`. `POST /print/battery` takes a `battery_id`
 Three consequences worth knowing:
 
 - **`GET /print/batteries` exists rather than reusing `GET /director/batteries`.** The catalogue route asks for `VIEW_ALL_LOGS`, which is the right the HR manager holds for the attendance calendar. Whoever may print needs this list; whoever may not, does not. The print list also leaves out retired cards — a battery nobody makes is a wrong roll waiting in a dropdown.
-- **A card's name reaches the EZPL stream, and a card is edited by a person.** The card editor's schema forbids `\r` and `\n` in a line, but the `name` and `weight` columns predate it, so `printer_service.ezpl_text` replaces both with a space before the text is encoded. A newline mid-`AD` command is the difference between one label and a reconfigured printer.
+- **A card's name reaches the EZPL stream, and a card is edited by a person.** The card editor's schema forbids `\r` and `\n` in a line, but the `name` column predates it, so `label_render.ezpl_field` replaces both with a space before the text is encoded. A newline mid-`AD` command is the difference between one label and a reconfigured printer.
 - **The name is encoded cp1251, not ascii.** It used to be an ascii f-string, which would have thrown on a card named «Тягова-48».
 
-An empty weight prints «Вага: --- кг» — the same admission the unknown-type branch used to make, and better than a blank where a number belongs.
+An empty weight prints **no weight line at all**. «Вага: --- кг» was what the unknown-type branch used to say, and a card with the field left blank inherited it — three rows, one of them dashes where a number belongs. The owner's answer on 21.08.2026 was «мы вес полностью убираем»: the name and the date are laid out at y=30/85 instead of 20/60/100, so the label is evenly spread rather than top-heavy with a hole under it.
+
+## «Вага: 1,95 кг кг» — the unit was in the data (04.09.2026)
+
+For about a month the plant's small stickers printed the unit twice. The template appends it once, and it was appended once — `battery_configs.weight` held the string `1,95 кг`, typed that way on two cards out of twelve.
+
+Nothing anywhere refused it. The column was free text; `BatteryConfigPayload.weight` was a bare `str | None` with no `pattern`, unlike its `label`/`value` siblings; the service assigned it verbatim; and the field in the panel was labelled «Вага (необов'язково)» — it named the quantity and never the unit, so typing «1,95 кг» was the reasonable thing to do.
+
+The tests over that line were green throughout and always would have been: `assert "Вага: 1,32 кг" in text` is a **substring** check, and `"Вага: 1,32 кг кг"` contains it. They also only ever fed a clean `"1,32"`. `test_label_preview` compares the preview against `battery_small_items` itself, so it proves preview/print parity — which is why the preview faithfully reproduced the defect instead of catching it. Those two assertions are equality now.
+
+What shipped, after the owner asked for a hard limiter and a chooser:
+
+- `weight` is the **number only**, `ck_battery_configs_weight` refusing anything but digits with at most one separator and three decimals. It stays TEXT: nothing does arithmetic on it, and making it `Numeric` would insert a formatter between the card and the head — which is exactly where a printed byte changes without anyone deciding it should.
+- the unit is `battery_configs.weight_unit`, an FK to the new `weight_units` dictionary (`RESTRICT` on delete, `CASCADE` on update), seeded «кг»/«г»/«мг» and extensible from inside the battery card.
+- `ck_battery_configs_weight_unit` refuses a number with no unit. The sticker would otherwise have to guess, and guessing is what printed «кг кг».
+- `battery_small_items(name, weight, date_str, unit)` reads the unit off the card. A `NULL` unit still prints «кг», so a row written before `b9e2f4a71c53` prints exactly what it always printed.
+- the payload **refuses** «1,95 кг» rather than stripping it. A server that quietly rewrites what was typed teaches nobody where the unit belongs, and the panel now has a selector for it.
+
+`b9e2f4a71c53` takes the existing values apart — a bare number is given «кг», because «кг» is what the old template printed after it — and prints the name of any card whose weight it could not read, having cleared it. A weight that cannot be read cannot be invented.
 
 ## Editing the cards (`services/printer_admin_service.py`)
 

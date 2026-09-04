@@ -1517,10 +1517,11 @@ def verify(conn: psycopg.Connection) -> None:
     # delete_workers so that HR could archive without being able to delete.
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'")
-        == 17,
+        == 19,
         "«Керівник» kept every right it held in the hardcoded map, and gained only the "
         "trainee labels, the warehouse read, the posts dictionary, the attendance "
-        "correction, the payroll export and the archive door split out of it",
+        "correction, the payroll export, the archive door split out of it, and the "
+        "two order rights a4e9c1d7b528 seeded (writing one and approving one)",
     )
     check(
         one(
@@ -2217,7 +2218,7 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'programmer'")
-        == 18,
+        == 20,
         "every right «Керівник» holds, plus delete_action_logs",
     )
     check(

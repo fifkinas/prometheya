@@ -11,6 +11,7 @@ import {
     Input,
     LabelPreview,
     Modal,
+    Select,
     Skeleton,
     Switch,
     useConfirm,
@@ -19,12 +20,38 @@ import {
 import { directorKeys, foremanKeys } from '@/api/queryKeys';
 import LabelLinesEditor from '@/features/control-panel/sections/widgets/LabelLinesEditor';
 
+/** What the plant weighs batteries in, and what an empty card starts on. */
+const DEFAULT_UNIT = 'кг';
+
+/** The sentinel the unit list carries for «I need one that is not here». */
+const ADD_UNIT = '__add__';
+
+/**
+ * Keep the digits and at most one decimal comma, drop everything else.
+ *
+ * The hard limiter the owner asked for on 04.09.2026, after the plant's
+ * stickers spent a month reading «Вага: 1,95 кг кг»: the unit was typed into
+ * this field and the sticker appends its own. Typing «кг» here now simply does
+ * not appear — there is nowhere for it to land, and the selector beside the
+ * field is where it goes. A dot becomes the comma the sticker prints, so two
+ * cards cannot end up writing the same quantity two ways.
+ */
+const parseWeight = (raw: string): string => {
+    const [whole = '', ...fraction] = raw
+        .replace(/[^\d.,]/g, '')
+        .replace(/\./g, ',')
+        .split(',');
+    if (!fraction.length) return whole;
+    return `${whole},${fraction.join('').slice(0, 3)}`;
+};
+
 /** A blank battery, pre-filled with the prefix every model here starts with. */
 const emptyDraft = (): BatteryConfigPayload & { id: number | null } => ({
     id: null,
     name: 'PRO-',
     norm: 1,
     weight: '',
+    weight_unit: DEFAULT_UNIT,
     is_active: true,
     units_per_box: null,
     label_lines: [],
@@ -44,10 +71,41 @@ export default function BatteriesTab() {
 
     const [modalOpen, setModalOpen] = useState(false);
     const [editData, setEditData] = useState(emptyDraft());
+    const [unitModalOpen, setUnitModalOpen] = useState(false);
+    const [newUnit, setNewUnit] = useState('');
 
     const { data: batteries = [], isLoading } = useQuery({
         queryKey: directorKeys.batteries(),
         queryFn: () => directorApi.getBatteries(),
+    });
+
+    const { data: weightUnits = [] } = useQuery({
+        queryKey: directorKeys.weightUnits(),
+        queryFn: () => directorApi.getWeightUnits(),
+    });
+
+    // The card's own unit is kept in the list even if it has since been
+    // retired: a dropdown that silently drops the value it is showing would
+    // rewrite the card the moment somebody saved an unrelated field.
+    const unitOptions = [
+        ...weightUnits.map((unit) => ({ value: unit.code, label: unit.code })),
+        ...(editData.weight_unit && !weightUnits.some((u) => u.code === editData.weight_unit)
+            ? [{ value: editData.weight_unit, label: editData.weight_unit }]
+            : []),
+        { value: ADD_UNIT, label: 'Інша одиниця…' },
+    ];
+
+    const addUnitMutation = useMutation({
+        mutationFn: (code: string) => directorApi.createWeightUnit(code),
+        onSuccess: (res) => {
+            void queryClient.invalidateQueries({ queryKey: directorKeys.weightUnits() });
+            // Chosen straight away: the person opened this box because they
+            // needed this unit on the card in front of them.
+            setEditData((current) => ({ ...current, weight_unit: res.data.code }));
+            setUnitModalOpen(false);
+            toast.success(`Одиницю «${res.data.code}» додано`);
+        },
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося додати одиницю', 6000),
     });
 
     const invalidateBatteries = () => {
@@ -62,6 +120,9 @@ export default function BatteriesTab() {
                 name: editData.name,
                 norm: editData.norm,
                 weight: editData.weight || null,
+                // Cleared together: a unit with no number is a leftover the
+                // next person to fill the weight in would silently inherit.
+                weight_unit: editData.weight ? editData.weight_unit : null,
                 is_active: editData.is_active,
                 units_per_box: editData.units_per_box,
                 // A line with no wording is a row somebody added and left
@@ -92,6 +153,7 @@ export default function BatteriesTab() {
                 name: editData.name,
                 norm: editData.norm,
                 weight: editData.weight || null,
+                weight_unit: editData.weight ? editData.weight_unit : null,
                 is_active: false,
                 units_per_box: editData.units_per_box,
                 label_lines: editData.label_lines.filter((line) => line.label.trim()),
@@ -136,6 +198,10 @@ export default function BatteriesTab() {
         setEditData({
             ...battery,
             weight: battery.weight ?? '',
+            // A card written before the unit column carries none. «кг» is what
+            // its sticker has been printing all along, so that is what the
+            // field shows rather than an empty box the director must guess at.
+            weight_unit: battery.weight_unit ?? DEFAULT_UNIT,
             // Copied, not aliased: the editor mutates this list on every
             // keystroke, and the cached query result must not move under it.
             label_lines: battery.label_lines.map((line) => ({ ...line })),
@@ -303,10 +369,30 @@ export default function BatteriesTab() {
                             />
                             <Input
                                 label="Вага (необов'язково)"
+                                type="tel"
+                                inputMode="decimal"
                                 value={editData.weight ?? ''}
                                 onChange={(e) =>
-                                    setEditData({ ...editData, weight: e.target.value })
+                                    setEditData({
+                                        ...editData,
+                                        weight: parseWeight(e.target.value),
+                                    })
                                 }
+                                hint="Тільки число"
+                            />
+                            <Select
+                                label="Одиниця"
+                                value={editData.weight_unit ?? DEFAULT_UNIT}
+                                options={unitOptions}
+                                onChange={(e) => {
+                                    const chosen = e.target.value;
+                                    if (chosen === ADD_UNIT) {
+                                        setNewUnit('');
+                                        setUnitModalOpen(true);
+                                        return;
+                                    }
+                                    setEditData({ ...editData, weight_unit: chosen });
+                                }}
                             />
                         </div>
 
@@ -344,6 +430,34 @@ export default function BatteriesTab() {
                         />
                     </div>
                 </div>
+            </Modal>
+
+            <Modal
+                isOpen={unitModalOpen}
+                onClose={() => setUnitModalOpen(false)}
+                title="Нова одиниця виміру"
+                footer={
+                    <Button
+                        variant="primary"
+                        size="lg"
+                        onClick={() => addUnitMutation.mutate(newUnit.trim())}
+                        isLoading={addUnitMutation.isPending}
+                        disabled={!newUnit.trim()}
+                    >
+                        <Plus size={16} aria-hidden="true" />
+                        Додати
+                    </Button>
+                }
+            >
+                <Input
+                    label="Як вона друкується на наклейці"
+                    value={newUnit}
+                    // No spaces: the unit is written straight into an EZPL
+                    // field, where a space is a separator and not a character.
+                    onChange={(e) => setNewUnit(e.target.value.replace(/\s/g, ''))}
+                    hint="Наприклад «т» або «фунт». До 12 символів, без пробілів"
+                    maxLength={12}
+                />
             </Modal>
         </div>
     );
