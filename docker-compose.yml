@@ -73,10 +73,16 @@ services:
     #
     # Major 180 is `usbmisc`, where the three Godex G500s arrive as
     # /dev/usb/lp0..2; `/dev/godex_*` are udev symlinks onto those, keyed by
-    # USB serial (/etc/udev/rules.d/99-godex.rules on the server). Major 116 is
-    # ALSA, granted because the shop-floor announcements are one host audio
-    # change away from needing it — today they reach the speakers through the
-    # PulseAudio socket mounted below and touch no device node at all.
+    # USB serial (/etc/udev/rules.d/99-godex.rules on the server).
+    #
+    # Major 116 is ALSA, and it is deliberately NOT granted (04.09.2026). It
+    # was here as a hedge — "in case announcements ever stop going via Pulse" —
+    # and a hedge is a poor reason to hold every sound device on the host. The
+    # announcements reach the speakers over the PulseAudio socket mounted
+    # below and touch no device node at all; the `bot` service is the proof,
+    # since it plays /shout with no /dev mount and no cgroup rules whatsoever.
+    # If the host audio session is ever moved off PipeWire/Pulse onto raw
+    # ALSA, announcements go silent and this line comes back.
     #
     # Explicit `devices:` entries are the obvious alternative and are the wrong
     # tool here, for two reasons that both end with the plant stopped. A
@@ -96,7 +102,6 @@ services:
     # already carries /sys/class/usbmisc, which is all the probe reads.
     device_cgroup_rules:
       - "c 180:* rmw" # usbmisc: the three Godex label printers
-      - "c 116:* rmw" # ALSA, in case announcements ever stop going via Pulse
     # `host.docker.internal` is a Docker Desktop convenience that does not
     # exist on Linux unless it is asked for. `host-gateway` resolves it to the
     # bridge gateway, which is the address MPD is reachable at from in here.

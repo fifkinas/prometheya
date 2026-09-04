@@ -50,7 +50,9 @@ Every caller still puts onto `print_queue`; `print_worker` is now a dispatcher t
 
 `get_printer_port_by_serial` probes `/sys/class/usbmisc/lp*`, and the label bytes go to `/dev/usb/lpN` — the `/dev/godex_*` names are udev symlinks onto those, keyed by USB serial (`/etc/udev/rules.d/99-godex.rules` on the server).
 
-**How the container is allowed to reach them.** It used to be `privileged: true`, which is root on the host in all but name. It is now the `/dev` bind mount plus two `device_cgroup_rules` in `docker-compose.yml`: major 180 (`usbmisc`, the printers) and major 116 (ALSA). `/sys` is no longer mounted at all — docker's own read-only sysfs already carries `/sys/class/usbmisc`, which is everything the probe reads.
+**How the container is allowed to reach them.** It used to be `privileged: true`, which is root on the host in all but name. It is now the `/dev` bind mount plus one `device_cgroup_rule` in `docker-compose.yml`: major 180, `usbmisc`, the printers. `/sys` is no longer mounted at all — docker's own read-only sysfs already carries `/sys/class/usbmisc`, which is everything the probe reads.
+
+Major 116 (ALSA) was granted alongside it until 04.09.2026, as a hedge in case the shop-floor announcements ever stopped going through PulseAudio. They never did: the sound reaches the speakers over the mounted PulseAudio socket, and the `bot` service plays `/shout` with no `/dev` mount and no cgroup rules at all — a running proof that the announcement path needs no sound device. Holding every ALSA node on the host for a hedge is not a trade worth making; if the host session is ever moved onto raw ALSA, announcements will go silent and the rule comes back.
 
 Do not "tidy" this into explicit `devices:` entries. A printer switched off at the wall takes its udev symlink with it, and compose refuses to *start* a container whose `devices:` names a path that is not there: one printer off in the morning would mean no login and no shift entry, for everybody. A device handed over at create time is also frozen at that minor number, so replugging a printer would point the container at the wrong machine in silence.
 
