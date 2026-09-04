@@ -67,24 +67,7 @@ async def handle_shout(message):
     text_to_shout = message.text.replace("/shout", "").strip()
 
     async with AsyncSessionLocal() as db:
-        # By the right, not by the role code (audit 26.08.2026, finding M-8).
-        # `system_role not in ["sub_admin", "super_admin"]` is a hand-kept list
-        # guarding the plant's loudspeaker, in a system where the owner can
-        # build a permission bundle at runtime: one holding every right a
-        # foreman holds could not speak, and a legacy holder of `sub_admin`
-        # stripped of every right still could.
-        #
-        # SUBMIT_REPORTS is «runs a brigade», which is who the loudspeaker has
-        # always been for. It is held by exactly «Керівник» and «Бригадир»
-        # today, so the audience does not move — widening or narrowing it is
-        # the owner's call, not a side effect of this repair.
-        #
-        # A separate process from the API, so it learns about new bundles
-        # through the cache TTL, exactly as the login handlers do.
-        await ensure_roles_fresh(db)
-        res = await db.execute(select(Worker).where(Worker.tg_chat_id == str(chat_id)))
-        worker = res.scalar_one_or_none()
-        if not worker or Permission.SUBMIT_REPORTS not in permissions_for(worker):
+        if not await _brigade_leader(db, chat_id):
             await bot.send_message(
                 chat_id,
                 "❌ <b>Відмова в доступі:</b> У вас немає прав для використання гучномовця заводу!",
@@ -117,6 +100,46 @@ async def _shout_to_the_floor(text: str) -> None:
         await speak_text(db, text)
 
 
+async def _brigade_leader(db, chat_id) -> Worker | None:
+    """Who is speaking in this chat, if they run a brigade — otherwise None.
+
+    By the right, not by the role code (audit 26.08.2026, finding M-8).
+    `system_role not in ["sub_admin", "super_admin"]` is a hand-kept list in a
+    system where the owner builds permission bundles at runtime: a bundle
+    holding every right a foreman holds would be turned away, and a legacy
+    holder of `sub_admin` stripped of every right would be let through.
+
+    SUBMIT_REPORTS is «runs a brigade», which is who all three callers have
+    always been for — the plant's loudspeaker, and both doors into an appeal
+    against a shift report. It is held by exactly «Керівник» and «Бригадир»
+    today, so no audience moves; widening or narrowing one is the owner's call,
+    not a side effect of a repair.
+
+    A separate process from the API, so it learns about new bundles through the
+    cache TTL, exactly as the login handlers do.
+    """
+    await ensure_roles_fresh(db)
+    res = await db.execute(select(Worker).where(Worker.tg_chat_id == str(chat_id)))
+    worker: Worker | None = res.scalar_one_or_none()
+    if not worker or Permission.SUBMIT_REPORTS not in permissions_for(worker):
+        return None
+    return worker
+
+
+# One sentence for every door into the appeal stage. An appeal is broadcast to
+# every foreman in the plant over somebody's name, and until 04.09.2026 a chat
+# belonging to nobody could send one: the deep link opened the stage without
+# asking who was typing, and the broadcast signed whatever came back
+# «АПЕЛЯЦІЯ ВІД НЕВІДОМИЙ БРИГАДИР» (M2-19-8). The sentence names the repair,
+# because the likeliest person to meet it is a foreman whose Telegram is not
+# linked yet rather than a stranger.
+_APPEAL_REFUSAL = (
+    "❌ <b>Апеляцію може подати лише бригадир.</b>\n\n"
+    "Якщо ви бригадир — спершу прив'яжіть Telegram до свого акаунта: "
+    "натисніть /start і введіть табельний номер."
+)
+
+
 # ==========================================
 # 1. COMMAND HANDLING (/start) AND APPEALS
 # ==========================================
@@ -133,8 +156,17 @@ async def handle_start(message):
         # kept in `user_states` and quoted again in the appeal that goes out to
         # every brigade leader. Escaped at both compositions, so a hand-written
         # /start cannot put markup into somebody else's private chat.
+        #
+        # The whole argument is hand-written, which is why the chat has to earn
+        # the stage before it gets one. The branch is gated rather than deleted
+        # — the link may be in circulation somewhere outside this repository,
+        # and a foreman following one should meet a sentence, not silence.
         if len(args) > 1 and args[1].startswith("appeal_"):
             shift_id = args[1].split("_")[1]
+            async with AsyncSessionLocal() as db:
+                if not await _brigade_leader(db, chat_id):
+                    await bot.send_message(chat_id, _APPEAL_REFUSAL, parse_mode="HTML")
+                    return
             user_states[chat_id] = {"stage": "appeal", "shift_id": shift_id}
             await bot.send_message(
                 chat_id,
@@ -324,9 +356,22 @@ async def callback_reject_shift(call):
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("appeal_"))
 async def callback_appeal(call):
-    """The foreman pressed 'Submit appeal' under a complaint message"""
+    """The foreman pressed 'Submit appeal' under a complaint message.
+
+    The message this button hangs under was sent to one particular chat, so the
+    press is nearly always the person it was meant for. Nearly is not a check:
+    the same gate process_appeal_step applies to the broadcast is applied here
+    too, so nobody is invited to type an appeal that would then be refused.
+    """
     shift_id = call.data.split("_")[1]
     chat_id = call.message.chat.id
+
+    async with AsyncSessionLocal() as db:
+        if not await _brigade_leader(db, chat_id):
+            await bot.answer_callback_query(
+                call.id, "❌ Апеляцію може подати лише бригадир.", show_alert=True
+            )
+            return
 
     # Remove the button so it cannot be pressed twice
     await bot.edit_message_reply_markup(chat_id, call.message.message_id, reply_markup=None)
@@ -334,7 +379,7 @@ async def callback_appeal(call):
     user_states[chat_id] = {"stage": "appeal", "shift_id": shift_id}
     await bot.send_message(
         chat_id,
-        f"✍️ <b>Подання апеляції (Звіт #{shift_id})</b>\n\nНапишіть текст апеляції одним повідомленням нижче. Я перешлю його керівництву:",
+        f"✍️ <b>Подання апеляції (Звіт #{escape_html(shift_id)})</b>\n\nНапишіть текст апеляції одним повідомленням нижче. Я перешлю його керівництву:",
         parse_mode="HTML",
     )
     await bot.answer_callback_query(call.id)
@@ -489,9 +534,21 @@ async def process_appeal_step(message):
         appeal_text = html.escape(message.text)
 
         async with AsyncSessionLocal() as db:
-            res_s = await db.execute(select(Worker).where(Worker.tg_chat_id == str(chat_id)))
-            sender = res_s.scalar_one_or_none()
-            sender_name = sender.full_name if sender else "Невідомий бригадир"
+            # The last gate before the broadcast, and the one that matters:
+            # both doors into the `appeal` stage are gated now, so arriving
+            # here as nobody means either that the chat lost the right while
+            # the person was typing, or that a third door was added without
+            # one. What goes out is a message to every foreman in the plant
+            # over somebody's name — until 04.09.2026 over the name «Невідомий
+            # бригадир», which is what an unresolved chat used to be given
+            # (M2-19-8).
+            sender = await _brigade_leader(db, chat_id)
+            if sender is None:
+                logger.warning(f"[BOT] Апеляція з чату {chat_id} без прав бригадира — відхилено")
+                await bot.send_message(chat_id, _APPEAL_REFUSAL, parse_mode="HTML")
+                user_states.pop(chat_id, None)
+                return
+            sender_name = sender.full_name
 
             # By the right (audit 26.08.2026, M-8 and M-7 — this one is both:
             # a hand-kept recipient list, and one that never filtered
@@ -499,7 +556,6 @@ async def process_appeal_step(message):
             # SUBMIT_REPORTS is «runs a brigade», the same audience the pair of
             # codes named, and `workers_with_permission` brings the three
             # filters every other recipient list already has.
-            await ensure_roles_fresh(db)
             admins = [
                 admin
                 for admin in await workers_with_permission(db, Permission.SUBMIT_REPORTS)

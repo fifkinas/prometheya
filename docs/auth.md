@@ -490,6 +490,8 @@ The swap raised a question the old queries never had to answer. `workers_with_pe
 
 The same audit found the bot **authorizing** by role code as well as addressing by it: `/shout`, which is the plant's loudspeaker, and the button that sends a submitted report back to draft. Both now ask `permissions_for(worker)` for a right — `SUBMIT_REPORTS` and `MANAGE_SYSTEM` respectively, the second being the bot's twin of `POST /director/timesheet/{date}/reopen`.
 
+The scan of 04.09.2026 found a third question of that kind, and this one had no gate at all (M2-19-8): who may *send* an appeal. `/start appeal_5` is typed by hand and opened the appeal stage for whoever typed it; `process_appeal_step` then looked the sender up, and when the chat belonged to nobody it broadcast the text to every foreman in the plant over the name «Невідомий бригадир». All three doors — the deep link, the inline button under a complaint, and the broadcast itself — now go through `_brigade_leader`, which asks for `SUBMIT_REPORTS`: the same right the recipient list is built from, so the people who may send an appeal are exactly the people who receive one. The deep-link branch is gated rather than deleted, because such a link may be in circulation outside this repository and a foreman following one should meet a sentence naming the repair, not silence.
+
 `tests/test_notifications.py` pins the mailing/alarm split and carries a structural check that fails if a sixth literal list appears; `tests/test_auth_bot.py` carries the same check for the bot, plus a bundle a director could have built this morning proving both halves.
 
 Cookies are `secure=False` until the factory has HTTPS. Flip `COOKIE_SECURE=true` (one env var, already wired) at that point — step 4 of `docs/https-runbook.md`.

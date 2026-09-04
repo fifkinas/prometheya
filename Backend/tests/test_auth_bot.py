@@ -566,6 +566,61 @@ async def test_appeal_reaches_the_management(fake_bot, make_worker):
     assert sender_chat not in auth_bot.user_states
 
 
+async def test_a_deep_link_appeal_needs_a_brigade_to_run(fake_bot, make_worker):
+    # «/start appeal_5» is typed by hand and used to open the appeal stage for
+    # whoever typed it. The chat here belongs to a real person — a plain worker
+    # — which is the shape that shows the gate reads the right and not merely
+    # «is this chat somebody».
+    chat = _chat_id()
+    await make_worker("worker", tg_chat_id=str(chat))
+
+    await auth_bot.handle_start(_message(chat, "/start appeal_123"))
+
+    assert chat not in auth_bot.user_states, "жодної стадії апеляції"
+    assert "лише бригадир" in fake_bot.texts_for(chat)
+
+
+async def test_a_deep_link_appeal_from_a_foreman_still_opens_the_stage(fake_bot, make_worker):
+    # Gated, not deleted: the link may be in circulation outside this
+    # repository, and it has to keep working for the person it was built for.
+    chat = _chat_id()
+    await make_worker("sub_admin", tg_chat_id=str(chat))
+
+    await auth_bot.handle_start(_message(chat, "/start appeal_123"))
+
+    assert auth_bot.user_states[chat] == {"stage": "appeal", "shift_id": "123"}
+    assert "Подання апеляції" in fake_bot.texts_for(chat)
+
+
+async def test_the_appeal_button_refuses_a_chat_that_is_nobody(fake_bot):
+    chat = _chat_id()
+
+    await auth_bot.callback_appeal(_callback(chat, "appeal_123"))
+
+    assert chat not in auth_bot.user_states
+    assert any("лише бригадир" in (t or "") for t in fake_bot.answered)
+
+
+async def test_an_appeal_from_a_chat_that_is_nobody_is_not_broadcast(fake_bot, make_worker):
+    """The broadcast is the thing worth refusing.
+
+    It goes to every foreman in the plant over somebody's name, and an
+    unresolved chat used to be given one: «АПЕЛЯЦІЯ ВІД НЕВІДОМИЙ БРИГАДИР».
+    Both doors into the stage are gated now, so this is the belt to their
+    braces — and the place a third door added later would be caught.
+    """
+    admin_chat = _chat_id()
+    await make_worker("super_admin", tg_chat_id=str(admin_chat))
+    stranger = _chat_id()
+    auth_bot.user_states[stranger] = {"stage": "appeal", "shift_id": "123"}
+
+    await auth_bot.process_appeal_step(_message(stranger, "Незгоден із виробітком"))
+
+    assert fake_bot.texts_for(admin_chat) == "", "нічого не пішло бригадирам"
+    assert "лише бригадир" in fake_bot.texts_for(stranger)
+    assert stranger not in auth_bot.user_states
+
+
 async def test_shout_denies_a_worker(fake_bot, make_worker):
     chat = _chat_id()
     await make_worker("worker", tg_chat_id=str(chat))
