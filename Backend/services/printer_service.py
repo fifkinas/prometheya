@@ -99,9 +99,26 @@ def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
 # What the panel is allowed to say about a machine. Codes rather than sentences:
 # the Ukrainian belongs on the screen, and a state is also what a test asserts.
 PROBE_SERIAL = "serial"  # matched by USB serial number — the good case
-PROBE_FALLBACK = "fallback"  # serial not found, but the configured path is there
-PROBE_MISSING = "missing"  # the path does not exist: no udev rule, most likely
+PROBE_FALLBACK = "fallback"  # serial not found, but the configured path is a device
+PROBE_MISSING = "missing"  # nothing usable there: no node, or something that is not one
 PROBE_MOCK = "mock"  # emulation — printing succeeds and nothing comes out
+
+
+class NotAPrinterDeviceError(OSError):
+    """The path is there and it is not a printer.
+
+    A device node is not an ordinary file, and until 04.09.2026 nothing in this
+    module knew the difference: `send_to_hardware` opened whatever the row named
+    and wrote the label into it. A typed path, a udev rule that produced a plain
+    file, a stray leftover — every one of them absorbed the bytes, returned
+    without error, and the panel said «Готово» while nothing came off the roll.
+    A typo reaches that far more easily than malice does.
+
+    Subclassing OSError is load-bearing: `_attempt_print` catches
+    `(FileNotFoundError, OSError)` and must keep catching this. Subclassing
+    FileNotFoundError would be wrong — that arm sends the reader after a udev
+    rule for a path that does not exist, and this path does exist.
+    """
 
 
 def probe_printer(usb_serial: str, device_fallback: str) -> dict[str, str]:
@@ -132,7 +149,14 @@ def probe_printer(usb_serial: str, device_fallback: str) -> dict[str, str]:
         return {"state": PROBE_SERIAL, "device": port}
     if device_fallback == "MOCK":
         return {"state": PROBE_MOCK, "device": "MOCK"}
-    if Path(device_fallback).exists():
+    # `is_char_device` rather than `exists`, and it answers the question the card
+    # is actually asking: a path that exists but is not a device node is not a
+    # printer, and drawing the card healthy over it would promise a machine that
+    # the sink then refuses. It falls into MISSING with no new state and no
+    # frontend change — from the panel's side there is still nothing to print
+    # on. (`is_char_device` returns False rather than raising for a path that is
+    # not there, so the missing case is unchanged.)
+    if Path(device_fallback).is_char_device():
         return {"state": PROBE_FALLBACK, "device": device_fallback}
     return {"state": PROBE_MISSING, "device": device_fallback}
 
@@ -285,6 +309,13 @@ def send_to_hardware(device_path: str, data: bytes):
         return
     if not Path(device_path).exists():
         raise FileNotFoundError(f"USB-принтер не знайдено: {device_path}")
+    # After the exists() raise, never before it: a symlink whose target is gone
+    # is not there at all, and it keeps the loud missing-node message that sends
+    # the reader to the udev rule. What is left for this one is the path that IS
+    # there and is not a device — the case that used to swallow a whole run in
+    # silence.
+    if not Path(device_path).is_char_device():
+        raise NotAPrinterDeviceError(f"{device_path} існує, але це не пристрій принтера")
     with Path(device_path).open("wb") as f:
         chunk_size = 512
         for i in range(0, len(data), chunk_size):
@@ -328,15 +359,22 @@ async def _attempt_print(ezpl_bytes: bytes, printer: PrinterRecord, websocket) -
         logger.error(
             f"[ДРУК] Принтер «{printer.label_uk}» ({printer.usb_serial}) недоступний: {exc}"
         )
-        # The two failures need different people. A missing device NODE is a
+        # The three failures need different people. A missing device NODE is a
         # server-side udev rule that was never written — checking the cable for
         # it wastes a trip to the machine, which is what the old single message
-        # sent everyone on. An OSError on a node that exists really is the
-        # cable, the power switch or a jammed head.
+        # sent everyone on. A path that exists and is not a device is the
+        # printer card: somebody typed it, and nobody should be sent anywhere.
+        # An OSError on a node that really is one is the cable, the power switch
+        # or a jammed head.
         if isinstance(exc, FileNotFoundError):
             message = (
                 f"Принтер «{printer.label_uk}»: пристрій {port} не існує на сервері. "
                 f"Це не кабель — потрібне правило udev."
+            )
+        elif isinstance(exc, NotAPrinterDeviceError):
+            message = (
+                f"Принтер «{printer.label_uk}»: шлях {port} існує, але це не пристрій "
+                f"принтера. Виправте його в картці принтера."
             )
         else:
             message = f"Принтер «{printer.label_uk}» не відповідає. Перевірте живлення і кабель."
@@ -1088,6 +1126,15 @@ async def queue_test_print(printer_code: str) -> dict:
             status_code=503,
             detail=f"Пристрій {probe['device']} зник під час друку. "
             f"Перевірте правило udev і кабель.",
+        ) from exc
+    # Before the OSError arm, never after it: NotAPrinterDeviceError IS an OSError,
+    # so below it this branch could not be reached and «Тестовий друк» would
+    # answer «принтер не відповідає» about a machine that was never asked.
+    except NotAPrinterDeviceError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Шлях {probe['device']} існує, але це не пристрій принтера. "
+            f"Виправте його в картці принтера.",
         ) from exc
     except OSError as exc:
         raise HTTPException(

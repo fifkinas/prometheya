@@ -384,16 +384,48 @@ def test_a_device_that_does_not_exist_is_named_as_missing():
     assert probe["device"] == "/dev/godex_spec_definitely_not_here"
 
 
-def test_a_device_that_exists_is_reported_as_usable(tmp_path):
-    from services.printer_service import PROBE_FALLBACK, probe_printer
+def test_a_path_that_is_not_a_device_is_named_as_missing(tmp_path):
+    # It used to be reported as usable, because the question asked was «does
+    # this path exist». An ordinary file at the end of a printer card exists
+    # perfectly well and absorbs a whole run without a word: the card was drawn
+    # healthy, the panel said «Готово», and the roll never moved. Nothing to
+    # print on is nothing to print on, so it falls into the state that already
+    # means that — no new state, no frontend change.
+    from services.printer_service import PROBE_MISSING, probe_printer
 
     node = tmp_path / "godex_spec"
     node.write_bytes(b"")
 
     probe = probe_printer("254607F6", str(node))
 
-    assert probe["state"] == PROBE_FALLBACK
+    assert probe["state"] == PROBE_MISSING
     assert probe["device"] == str(node)
+
+
+def test_a_path_that_is_not_a_device_refuses_the_bytes(tmp_path):
+    from services.printer_service import NotAPrinterDeviceError
+
+    node = tmp_path / "godex_spec"
+    node.write_bytes(b"")
+
+    with pytest.raises(NotAPrinterDeviceError):
+        send_to_hardware(str(node), b"^L\r\nE\r\n")
+
+    # And it wrote nothing on the way: the whole point is that this used to
+    # succeed, silently, with the label inside an ordinary file.
+    assert node.read_bytes() == b""
+
+
+def test_the_type_of_the_refusal_keeps_the_missing_message_for_itself():
+    # NotAPrinterDeviceError subclasses OSError and NOT FileNotFoundError, and both
+    # halves are load-bearing: _attempt_print catches (FileNotFoundError,
+    # OSError) and must keep catching this one, while the FileNotFoundError arm
+    # sends the reader after a udev rule for a path that is not there — which is
+    # not this case at all.
+    from services.printer_service import NotAPrinterDeviceError
+
+    assert issubclass(NotAPrinterDeviceError, OSError)
+    assert not issubclass(NotAPrinterDeviceError, FileNotFoundError)
 
 
 @pytest.mark.asyncio
@@ -421,6 +453,77 @@ async def test_a_missing_device_blames_udev_and_not_the_cable():
     # because the old message sent people to check it.
     assert "не кабель" in said[-1]["message"]
     assert "/dev/usb/lp-nope" in said[-1]["message"], "name the path the rule has to create"
+
+
+@pytest.mark.asyncio
+async def test_a_path_that_is_not_a_device_blames_the_card_and_nobody_else(tmp_path):
+    # The third message, and it exists because the other two both send somebody
+    # somewhere: to the server for a udev rule, or to the machine for the cable.
+    # A path that exists and is not a device is neither — it is the printer card
+    # itself, and the repair is on the screen the reader is already looking at.
+    from core.printer_registry import PrinterRecord
+    from services.printer_service import NotAPrinterDeviceError, _attempt_print
+
+    node = tmp_path / "godex_spec"
+    node.write_bytes(b"")
+    miscarded = PrinterRecord("spec", "Великі наклейки", "254607F6", str(node), 58, 40, 3, 12, 4)
+    said = []
+
+    class Socket:
+        async def send_json(self, payload):
+            said.append(payload)
+
+    with pytest.raises(NotAPrinterDeviceError):
+        await _attempt_print(b"^L\r\nE\r\n", miscarded, Socket())
+
+    assert str(node) in said[-1]["message"]
+    assert "картці принтера" in said[-1]["message"]
+    assert "кабель" not in said[-1]["message"], "nobody is walking to the machine for this"
+    assert "udev" not in said[-1]["message"], "the path is there; the rule is not the problem"
+
+
+@pytest.mark.asyncio
+async def test_a_test_print_names_a_card_mistake_and_not_a_dead_machine(monkeypatch):
+    # queue_test_print's except arms are ordered, and the order is the whole
+    # test: NotAPrinterDeviceError IS an OSError, so under the generic arm this
+    # answer would read «принтер не відповідає» about a machine that was never
+    # asked anything — and the director would go and look at it.
+    #
+    # The probe passes and the write refuses, which is the real shape of this:
+    # the card is checked when the button is pressed and the bytes go out a
+    # moment later. `_drain_printer` puts whatever the write raised onto the
+    # job's future, so the queue is where the fault is injected.
+    from fastapi import HTTPException
+
+    import core.printer_registry as registry
+    import services.printer_service as ps
+    from core.printer_registry import PrinterRecord
+    from services.printer_service import PROBE_SERIAL, NotAPrinterDeviceError, queue_test_print
+
+    monkeypatch.setattr(
+        ps, "probe_printer", lambda *_: {"state": PROBE_SERIAL, "device": "/dev/godex_x"}
+    )
+
+    class RefusingQueue:
+        async def put(self, job):
+            job["result"].set_exception(
+                NotAPrinterDeviceError("/dev/godex_x існує, але це не пристрій принтера")
+            )
+
+    monkeypatch.setattr(ps, "print_queue", RefusingQueue())
+    registry.reset_printers()
+    registry._printers["ghost"] = PrinterRecord(
+        "ghost", "Привид", "254607F6", "/dev/godex_x", 58, 40, 3, 12, 4
+    )
+    try:
+        with pytest.raises(HTTPException) as raised:
+            await queue_test_print("ghost")
+    finally:
+        registry.reset_printers()
+
+    assert raised.value.status_code == 503
+    assert "не пристрій принтера" in raised.value.detail
+    assert "не відповідає" not in raised.value.detail
 
 
 @pytest.mark.asyncio
