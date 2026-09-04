@@ -13,15 +13,15 @@ docs/language-policy.md).
 
 | Item | What | Status | Date |
 |---|---|---|---|
-| Е1 | Sound: versioned slot/gong URLs (stale-playback bug), ▶ disabled while voicing, ffmpeg label | on dev | 03.09.2026 |
-| Е2 | «Статуси бригадирів»: capability-driven filter (seniors appear, incl. /tv — owner OK), `?date=` | on dev | 03.09.2026 |
-| Е3 | Archive: «Видалити назавжди» button behind `delete_workers` | on dev | 03.09.2026 |
-| Е4 | Defect reasons: hard delete behind `manage_system` with typed confirmation | on dev | 03.09.2026 |
-| Е5 | Migration A: English spec codes + single `trainee` post merge, `label_uk`, spec registry | on dev | 03.09.2026 |
-| Е6 | Migration B: internship/employment dates, always-ask promotions, force-complete hook | on dev | 03.09.2026 |
-| Е7 | Migration C: per-worker journal (2-month retention), 24 h attendance-history window | on dev | 03.09.2026 |
-| Е8 | Migration D: worker cabinet tabs, «Оплата» tab, payout/raise/dispute requests | on dev | 03.09.2026 |
-| Е9 | HR «Оплати» tab (renders existing PaymentsTab behind `export_salary`) | on dev | 03.09.2026 |
+| Е1 | Sound: versioned slot/gong URLs (stale-playback bug), ▶ disabled while voicing, ffmpeg label | deployed | 04.09.2026 |
+| Е2 | «Статуси бригадирів»: capability-driven filter (seniors appear, incl. /tv — owner OK), `?date=` | deployed | 04.09.2026 |
+| Е3 | Archive: «Видалити назавжди» button behind `delete_workers` | deployed | 04.09.2026 |
+| Е4 | Defect reasons: hard delete behind `manage_system` with typed confirmation | deployed | 04.09.2026 |
+| Е5 | Migration A: English spec codes + single `trainee` post merge, `label_uk`, spec registry | deployed | 04.09.2026 |
+| Е6 | Migration B: internship/employment dates, always-ask promotions, force-complete hook | deployed | 04.09.2026 |
+| Е7 | Migration C: per-worker journal (2-month retention), 24 h attendance-history window | deployed | 04.09.2026 |
+| Е8 | Migration D: worker cabinet tabs, «Оплата» tab, payout/raise/dispute requests | deployed | 04.09.2026 |
+| Е9 | HR «Оплати» tab (renders existing PaymentsTab behind `export_salary`) | deployed | 04.09.2026 |
 
 ## Batch Ж — catalog / warehouse / orders / exports
 
@@ -68,23 +68,23 @@ docs/language-policy.md).
 | Item | What | Status | Date |
 |---|---|---|---|
 | M2 | Full site audit (security scan, code review, Lighthouse mobile/SEO) — after Е, re-run before И ships | in progress | 03.09.2026 |
-| M2-1 | Audit fix: real robots.txt (Disallow all — internal ERP must not be indexed) | on dev | 03.09.2026 |
-| M2-2 | Audit fix: print-agent URL moved to env (`PRINT_AGENT_URL`, default unchanged) | on dev | 03.09.2026 |
-| M2-3 | Code review of dev vs main: 23 findings confirmed, 1 refuted — the fixes are M2-4…M2-10 | on dev | 04.09.2026 |
-| M2-4 | Audit fix: a card owed wages cannot be hard-deleted, and the confirm text says what the delete really does | on dev | 04.09.2026 |
-| M2-5 | Audit fix: the per-worker journal splits a card save by audience, so pay-gated facts stop reaching foremen | on dev | 04.09.2026 |
-| M2-6 | Audit fix: person-typed text escaped in every HTML Telegram message (18 sites, 8 files) | on dev | 04.09.2026 |
-| M2-7 | Audit fix: Migration A stops repricing historic days, keeps `label_uk` on downgrade, repoints `chosen_spec` | on dev | 04.09.2026 |
-| M2-8 | Audit fix: the cabinet uses Kyiv's day, repeats the server's refusal, and can dispute a day with no row | on dev | 04.09.2026 |
-| M2-9 | Audit fix: the ask limit is keyed to the person, not to the plant's one NAT address; disputes bounded by the employment start | on dev | 04.09.2026 |
-| M2-10 | Audit fix: Ukrainian counts agree with their number (`core/plural.py`) | on dev | 04.09.2026 |
-| M2-11 | Security scan (Opus, 13 components, two adversarial voters per finding): 30 confirmed, 11 refuted — 6 of the 30 were already closed by M2-4…M2-10 | on dev | 04.09.2026 |
-| M2-12 | Scan fix: the offline replay honours the roster for attendance **and** output — either could be written for any worker id | on dev | 04.09.2026 |
-| M2-13 | Scan fix: the uncropped photo source goes through the rank ladder its three siblings enforce | on dev | 04.09.2026 |
-| M2-14 | Scan fix: `/print/mobile`, `/print/battery`, `/print/trainee` carry the shared `label_print` rate limit | on dev | 04.09.2026 |
-| M2-15 | Scan fix: photo upload refuses a decompression bomb by pixel count instead of exhausting memory | on dev | 04.09.2026 |
-| M2-16 | Scan fix: Sentry no longer captures exception frame locals — the backup passphrase and PGPASSWORD were leaving with every backup failure | on dev | 04.09.2026 |
+| M2-1 | Audit fix: real robots.txt (Disallow all — internal ERP must not be indexed) | deployed | 04.09.2026 |
+| M2-2 | Audit fix: print-agent URL moved to env (`PRINT_AGENT_URL`, default unchanged) | deployed | 04.09.2026 |
+| M2-3 | Code review of dev vs main: 23 findings confirmed, 1 refuted — the fixes are M2-4…M2-10 | deployed | 04.09.2026 |
+| M2-4 | Audit fix: a card owed wages cannot be hard-deleted, and the confirm text says what the delete really does | deployed | 04.09.2026 |
+| M2-5 | Audit fix: the per-worker journal splits a card save by audience, so pay-gated facts stop reaching foremen | deployed | 04.09.2026 |
+| M2-6 | Audit fix: person-typed text escaped in every HTML Telegram message (18 sites, 8 files) | deployed | 04.09.2026 |
+| M2-7 | Audit fix: Migration A stops repricing historic days, keeps `label_uk` on downgrade, repoints `chosen_spec` | deployed | 04.09.2026 |
+| M2-8 | Audit fix: the cabinet uses Kyiv's day, repeats the server's refusal, and can dispute a day with no row | deployed | 04.09.2026 |
+| M2-9 | Audit fix: the ask limit is keyed to the person, not to the plant's one NAT address; disputes bounded by the employment start | deployed | 04.09.2026 |
+| M2-10 | Audit fix: Ukrainian counts agree with their number (`core/plural.py`) | deployed | 04.09.2026 |
+| M2-11 | Security scan (Opus, 13 components, two adversarial voters per finding): 30 confirmed, 11 refuted — 6 of the 30 were already closed by M2-4…M2-10 | deployed | 04.09.2026 |
+| M2-12 | Scan fix: the offline replay honours the roster for attendance **and** output — either could be written for any worker id | deployed | 04.09.2026 |
+| M2-13 | Scan fix: the uncropped photo source goes through the rank ladder its three siblings enforce | deployed | 04.09.2026 |
+| M2-14 | Scan fix: `/print/mobile`, `/print/battery`, `/print/trainee` carry the shared `label_print` rate limit | deployed | 04.09.2026 |
+| M2-15 | Scan fix: photo upload refuses a decompression bomb by pixel count instead of exhausting memory | deployed | 04.09.2026 |
+| M2-16 | Scan fix: Sentry no longer captures exception frame locals — the backup passphrase and PGPASSWORD were leaving with every backup failure | deployed | 04.09.2026 |
 | M2-17 | Scan finding — **owner decision**: Google Drive refresh token and service-account key remain in git history (private repo, files since gitignored). Rotating them is a production action | planned | |
-| M2-18 | Scan finding — **owner decision**: a promoted manager's first password and their Telegram binding are both issued from one unauthenticated request keyed only on a phone number | planned | |
+| M2-18 | Scan finding — **owner decision**: anybody knowing the contact of a password account that has no password yet can set one and then bind their own Telegram, because the bot gates binding on the password they just set. Four states feed it, incl. «Скинути пароль». Schemes compared 04.09.2026; D (a bounded first-password window) recommended | planned | |
 | M2-19 | Scan findings still unassigned: HR→rank-6 escalation, payroll-number enumeration with lockout, two state-changing GETs, tablet socket takeover, contacts in the workers export, printer device path, host `/dev` mount | planned | |
-| M3 | This document | on dev | 03.09.2026 |
+| M3 | This document | deployed | 04.09.2026 |
