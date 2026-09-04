@@ -381,24 +381,33 @@ async def test_the_link_never_binds_a_manager_by_itself(db, fake_bot, make_worke
     assert "пароль" in fake_bot.texts_for(chat).lower()
 
 
-async def test_a_manager_with_no_password_is_told_so_instead_of_being_locked_out(
-    fake_bot, make_worker
-):
-    # Three inevitable wrong guesses would lock the account of somebody who was
-    # never given anything to type — the same trap process_id_step refuses to
-    # walk them into.
+async def test_the_link_no_longer_says_whether_a_password_exists(fake_bot, make_worker):
+    """
+    This branch used to answer «Пароля ще немає» out loud, so that three
+    inevitable wrong guesses could not lock the account of somebody who was
+    never given anything to type. It bought that with the one bit
+    `process_id_step` refuses to hand out at the other door — and this door is
+    opened with a phone number, which is in every workers export. Since
+    04.09.2026 both kinds of account reach the password step, and what protects
+    the passwordless one is that nothing is charged to it (M2-19-2).
+    """
     promoted = await make_worker("hr", tg_chat_id=None)
-    ticket = await auth_service.issue_telegram_ticket(promoted)
-    chat = _chat_id()
+    ready = await make_worker("hr", tg_chat_id=None, pin_code="1234")
+    chats = []
+    for worker in (promoted, ready):
+        ticket = await auth_service.issue_telegram_ticket(worker)
+        chat = _chat_id()
+        chats.append(chat)
+        await auth_bot.handle_start(_message(chat, f"/start lnk_{ticket}"))
 
-    await auth_bot.handle_start(_message(chat, f"/start lnk_{ticket}"))
+    assert fake_bot.texts_for(chats[0]) == fake_bot.texts_for(chats[1])
+    assert auth_bot.user_states[chats[0]]["stage"] == "pin"
 
-    assert chat not in auth_bot.user_states
-    # And told where to go: since 28.08.2026 the repair is the person's own —
-    # the login page asks them for a password — not a director's to hand over.
-    said = fake_bot.texts_for(chat)
-    assert "Пароля ще немає" in said
-    assert "номер телефону" in said
+    for _ in range(3):
+        await auth_bot.process_pin_step(_message(chats[0], "0000"))
+
+    assert await redis_client.get(f"fails:{promoted.id}") is None
+    assert await redis_client.get(f"lockout:{promoted.id}") is None
 
 
 async def test_the_link_is_single_use(fake_bot, make_worker):

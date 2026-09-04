@@ -168,78 +168,82 @@ async def test_the_router_walks_the_whole_link_dialog(db, fake_bot, make_worker)
     assert chat not in auth_bot.user_states
 
 
-async def test_id_step_rejects_a_plain_worker(fake_bot, make_worker):
-    # The bot is the second factor for management logins; letting a worker link
-    # a chat would hand them the approve button for someone else's login.
-    worker = await make_worker("worker")
-    chat = _chat_id()
-    auth_bot.user_states[chat] = {"stage": "id", "attempts": 0}
-
-    await auth_bot.process_id_step(_message(chat, worker.unique_code))
-
-    assert auth_bot.user_states[chat]["stage"] == "id", "no PIN prompt for a worker"
-    assert "не підходить" in fake_bot.texts_for(chat)
-
-
-async def test_a_worker_and_an_unknown_number_read_the_same(fake_bot, make_worker):
-    # «Не знайдено» versus «тільки для керівництва» walked the payroll numbers
-    # — 001, 002, 003… — into a list of every management account.
-    worker = await make_worker("worker")
-    as_worker, as_nobody = _chat_id(), _chat_id()
-    auth_bot.user_states[as_worker] = {"stage": "id", "attempts": 0}
-    auth_bot.user_states[as_nobody] = {"stage": "id", "attempts": 0}
-
-    await auth_bot.process_id_step(_message(as_worker, worker.unique_code))
-    await auth_bot.process_id_step(_message(as_nobody, f"NOPE-{uuid.uuid4().hex[:6]}"))
-
-    assert fake_bot.texts_for(as_worker) == fake_bot.texts_for(as_nobody)
-
-
-async def test_a_manager_awaiting_a_password_never_reaches_the_pin_stage(fake_bot, make_worker):
+async def test_all_four_kinds_of_number_read_the_same(fake_bot, make_worker):
     """
-    The dead end a promotion used to walk somebody into.
+    Payroll numbers run 001, 002, 003, so anything the bot says differently
+    about one of them is a directory of the plant's management, handed over one
+    message at a time.
+
+    Three of the four kinds could never get past the prompt below, and the bot
+    used to say so on the spot. The sentence it said was shared — but the SHAPE
+    of the dialog was not, because the fourth kind was asked for a password
+    instead of being asked for an ID again. All four are asked the same thing
+    now, and the difference between them is only what a wrong answer costs.
+    """
+    plain = await make_worker("worker")
+    awaiting = await make_worker("hr", tg_chat_id=None)
+    assert awaiting.password_hash is None and awaiting.pin_code is None
+    manager = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
+
+    chats = {}
+    for kind, code in (
+        ("nobody", f"NOPE-{uuid.uuid4().hex[:6]}"),
+        ("worker", plain.unique_code),
+        ("awaiting", awaiting.unique_code),
+        ("manager", manager.unique_code),
+    ):
+        chat = _chat_id()
+        chats[kind] = chat
+        auth_bot.user_states[chat] = {"stage": "id", "attempts": 0}
+        await auth_bot.process_id_step(_message(chat, code))
+
+    answers = {kind: fake_bot.texts_for(chat) for kind, chat in chats.items()}
+    assert len(set(answers.values())) == 1, answers
+    for kind, chat in chats.items():
+        assert auth_bot.user_states[chat]["stage"] == "pin", kind
+
+
+async def test_an_account_awaiting_a_password_is_charged_for_nothing(fake_bot, make_worker):
+    """
+    The dead end a promotion used to walk somebody into, and the guarantee that
+    survived moving.
 
     Appointing an HR manager leaves an account in a password role with no
-    password at all — issuing one is a separate step. The bot asked for a PIN
-    anyway, and three inevitable wrong guesses later the account was locked
-    for fifteen minutes, holding hostage the very Telegram link the person had
-    come to make. Refusing at the ID step is what removes the lockout: there
-    is no PIN prompt, so there is nothing to get wrong.
-
-    The wording stays the generic one, and that is deliberate rather than
-    lazy. A distinguishable reply would tell anybody walking the sequential
-    payroll numbers which of them are management — the whole reason «no such
-    number» and «not a management account» already share one sentence. The
-    honest explanation is on the web login screen, which is where the director
-    sends them.
+    password at all — issuing one is a separate step. Three inevitable wrong
+    guesses later the account was locked for fifteen minutes, holding hostage
+    the very Telegram link the person had come to make. The bot used to avoid
+    that by refusing at the ID step, which is exactly what made the four kinds
+    of number tell themselves apart. The dialog goes on now; what does not
+    happen is any of it reaching the account.
     """
-    manager = await make_worker("hr", tg_chat_id=None)
-    assert manager.password_hash is None and manager.pin_code is None
+    awaiting = await make_worker("hr", tg_chat_id=None)
+    chat = _chat_id()
+    auth_bot.user_states[chat] = {"stage": "id", "attempts": 0}
+    await auth_bot.process_id_step(_message(chat, awaiting.unique_code))
 
-    plain = await make_worker("worker")
-    as_manager, as_worker = _chat_id(), _chat_id()
-    auth_bot.user_states[as_manager] = {"stage": "id", "attempts": 0}
-    auth_bot.user_states[as_worker] = {"stage": "id", "attempts": 0}
+    for _ in range(3):
+        await auth_bot.process_pin_step(_message(chat, "0000"))
 
-    await auth_bot.process_id_step(_message(as_manager, manager.unique_code))
-    await auth_bot.process_id_step(_message(as_worker, plain.unique_code))
-
-    assert auth_bot.user_states[as_manager]["stage"] == "id", "жодного запиту PIN"
-    assert fake_bot.texts_for(as_manager) == fake_bot.texts_for(as_worker)
-    # Nothing was counted against the account either: it cannot have got a
-    # password wrong when it has never had one.
-    assert await redis_client.get(f"fails:{manager.id}") is None
+    assert await redis_client.get(f"fails:{awaiting.id}") is None
+    assert await redis_client.get(f"lockout:{awaiting.id}") is None
+    # The chat paid, exactly what it would have paid for a real number.
+    assert await redis_client.get(f"lockout:chat:{chat}") == "1"
 
 
-async def test_id_step_gives_exactly_three_attempts(fake_bot):
+async def test_a_number_belonging_to_nobody_costs_what_a_real_check_costs(fake_bot, monkeypatch):
+    """Identical wording that arrives instantly is the same one bit, read off a
+    stopwatch instead of a screen. bcrypt is a quarter of a second; a lookup
+    that finds nothing is microseconds, so the empty path spends the difference
+    on purpose."""
+    burned = []
+    monkeypatch.setattr(auth_bot, "burn_verification_time", lambda plain: burned.append(plain))
     chat = _chat_id()
     auth_bot.user_states[chat] = {"stage": "id", "attempts": 0}
 
-    for _ in range(3):
-        await auth_bot.process_id_step(_message(chat, f"NOPE-{uuid.uuid4().hex[:6]}"))
+    await auth_bot.process_id_step(_message(chat, f"NOPE-{uuid.uuid4().hex[:6]}"))
+    await auth_bot.process_pin_step(_message(chat, "1234"))
 
-    assert "вичерпали 3 спроби" in fake_bot.texts_for(chat)
-    assert chat not in auth_bot.user_states
+    assert burned == ["1234"]
 
 
 async def test_correct_pin_links_the_telegram_chat(db, fake_bot, make_worker):
@@ -311,12 +315,14 @@ async def test_three_wrong_pins_cancel_the_link(db, fake_bot, make_worker):
     assert chat not in auth_bot.user_states
 
 
-async def test_the_lockout_survives_a_fresh_start(db, fake_bot, make_worker):
+async def test_pressing_start_does_not_buy_a_fresh_budget(db, fake_bot, make_worker):
     """
     The attempt counter used to live in the in-process user_states dict, and
     the failure message told the person to press /start — which reset it. That
     made the bot an unthrottled PIN oracle against sequential payroll numbers,
-    with tg_chat_id moving to the guesser's chat as the prize.
+    with tg_chat_id moving to the guesser's chat as the prize. The budget lives
+    in Redis and belongs to the chat, and a chat id is not something /start
+    changes.
     """
     worker = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
     chat = _chat_id()
@@ -325,32 +331,68 @@ async def test_the_lockout_survives_a_fresh_start(db, fake_bot, make_worker):
     for _ in range(3):
         await auth_bot.process_pin_step(_message(chat, "0000"))
 
-    # A brand-new dialog, in a brand-new chat, with the CORRECT PIN.
-    second_chat = _chat_id()
-    auth_bot.user_states[second_chat] = {
+    # A brand-new dialog in the same chat, this time with the CORRECT password.
+    await auth_bot.handle_start(_message(chat, "/start"))
+    await auth_bot.route_dialog_reply(_message(chat, worker.unique_code))
+    await auth_bot.route_dialog_reply(_message(chat, "4321"))
+
+    await db.refresh(worker)
+    assert worker.tg_chat_id is None, "the budget is spent, and /start does not refill it"
+    assert "Забагато невдалих спроб" in fake_bot.texts_for(chat)
+
+
+async def test_a_stranger_guessing_does_not_lock_the_owner_out(db, fake_bot, make_worker):
+    """
+    Three wrong guesses at somebody's payroll number used to lock that person
+    out of their own bot and their own panel for fifteen minutes, from a chat
+    belonging to nobody. It also gave the dialog a voice it should not have
+    had: only a number naming a real account with a real password could be
+    locked at all, so the lockout answered «is 007 management?» by itself.
+    """
+    owner_chat = _chat_id()
+    worker = await make_worker("sub_admin", tg_chat_id=str(owner_chat), password_hash=_hash("4321"))
+    stranger = _chat_id()
+
+    for _ in range(3):
+        auth_bot.user_states[stranger] = {
+            "stage": "pin",
+            "unique_code": worker.unique_code,
+            "attempts": 0,
+        }
+        await auth_bot.process_pin_step(_message(stranger, "0000"))
+
+    assert await redis_client.get(f"lockout:{worker.id}") is None
+    assert await redis_client.get(f"fails:{worker.id}") is None
+    assert await redis_client.get(f"lockout:chat:{stranger}") == "1", "the guesser paid"
+
+    # And the account's owner walks up to their own chat and gets straight in.
+    auth_bot.user_states[owner_chat] = {
         "stage": "pin",
         "unique_code": worker.unique_code,
         "attempts": 0,
     }
-    await auth_bot.process_pin_step(_message(second_chat, "4321"))
+    await auth_bot.process_pin_step(_message(owner_chat, "4321"))
 
-    await db.refresh(worker)
-    assert worker.tg_chat_id is None, "the lockout belongs to the account, not the chat"
-    assert "заблоковано на 15 хвилин" in fake_bot.texts_for(second_chat)
+    assert "Успішно прив'язано" in fake_bot.texts_for(owner_chat)
 
 
-async def test_a_correct_pin_clears_the_shared_failure_counter(db, fake_bot, make_worker):
-    # The counter is the web login's too: two typos today plus one tomorrow
-    # must not lock a manager out of their own panel.
-    worker = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
+async def test_a_managers_own_typo_counts_against_the_shared_counter(db, fake_bot, make_worker):
+    # The account budget is the web login's too, and it is charged in the one
+    # place a wrong password is certainly the owner's own: the chat already
+    # bound to that account. Two typos here today plus one in the browser
+    # tomorrow still add up to three, and a clean login clears both counters.
     chat = _chat_id()
+    worker = await make_worker("sub_admin", tg_chat_id=str(chat), password_hash=_hash("4321"))
     auth_bot.user_states[chat] = {"stage": "pin", "unique_code": worker.unique_code, "attempts": 0}
 
     await auth_bot.process_pin_step(_message(chat, "0000"))
+    assert await redis_client.get(f"fails:{worker.id}") == "1"
+
     auth_bot.user_states[chat] = {"stage": "pin", "unique_code": worker.unique_code, "attempts": 0}
     await auth_bot.process_pin_step(_message(chat, "4321"))
 
     assert await redis_client.get(f"fails:{worker.id}") is None
+    assert await redis_client.get(f"fails:chat:{chat}") is None
     await db.refresh(worker)
     assert worker.tg_chat_id == str(chat)
 
@@ -374,7 +416,10 @@ async def test_the_previous_chat_hears_about_a_relink(db, fake_bot, make_worker)
     assert "ІНШОГО Telegram-чату" in fake_bot.texts_for(old_chat)
 
 
-async def test_the_owner_is_warned_when_their_account_gets_locked(fake_bot, make_worker):
+async def test_the_owner_is_warned_when_somebody_guesses_at_their_account(fake_bot, make_worker):
+    # The guessing happens in somebody else's chat, so this is the only warning
+    # the account's owner would ever get — and now that their account is not
+    # the thing being locked, the warning must not tell them that it is.
     owner_chat = _chat_id()
     worker = await make_worker(
         "super_admin", tg_chat_id=str(owner_chat), password_hash=_hash("4321")
@@ -389,7 +434,9 @@ async def test_the_owner_is_warned_when_their_account_gets_locked(fake_bot, make
         }
         await auth_bot.process_pin_step(_message(attacker_chat, "0000"))
 
-    assert "КРИТИЧНА УВАГА" in fake_bot.texts_for(owner_chat)
+    warning = fake_bot.texts_for(owner_chat)
+    assert "КРИТИЧНА УВАГА" in warning
+    assert "заблоковано" not in warning, "нічого не заблоковано — не можна казати, що заблоковано"
 
 
 # --------------------------------------------------------------------------

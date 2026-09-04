@@ -53,6 +53,26 @@ def verify_secret(plain: str, hashed: str | None) -> bool:
         return False
 
 
+# Bcrypt of a value generated once and thrown away, at the same cost factor a
+# real password is stored under. Nobody holds the plaintext and nothing is meant
+# to match it -- its only job is to be something to check against when there is
+# nothing to check against. Written down as a literal rather than hashed at
+# import so that the very first call costs what every later one costs.
+_DUMMY_HASH = "$2b$12$uExbryOmPoq8r.mYSx44seLoIGw3JUZwyLV/A3Ab3ogRErQgdYkdy"
+
+
+def burn_verification_time(plain: str) -> bool:
+    """Spend what a real check spends, and answer False.
+
+    An answer that arrives in two milliseconds where a real account takes a
+    quarter of a second has said «no such account» out loud, in exactly the
+    words that were chosen not to say it. A caller with no hash to check
+    against calls this instead, so both paths cost the same stopwatch reading.
+    """
+    verify_secret(plain, _DUMMY_HASH)
+    return False
+
+
 def looks_like_bcrypt(stored: str | None) -> bool:
     return stored is not None and stored.startswith(("$2a$", "$2b$", "$2y$"))
 

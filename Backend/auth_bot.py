@@ -17,7 +17,7 @@ from telebot.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
 sys.path.append(str(Path(__file__).resolve().parent))
 
 from core.logger import logger
-from core.passwords import verify_and_upgrade_secret
+from core.passwords import burn_verification_time, verify_and_upgrade_secret
 from core.permissions import Permission
 from core.redis_client import redis_client, redis_get_str
 from core.role_registry import ensure_roles_fresh, password_2fa_roles
@@ -233,22 +233,19 @@ async def _open_login_link(chat_id, ticket):
             return
 
         if worker.system_role in password_2fa_roles():
-            if not worker.password_hash and not worker.pin_code:
-                # Promoted, no password issued yet. Three inevitable wrong
-                # guesses would lock the account of somebody who was never
-                # given anything to type — the same trap process_id_step
-                # refuses to walk them into.
-                await bot.send_message(
-                    chat_id,
-                    "🔑 <b>Пароля ще немає.</b>\n\nВідкрийте сторінку входу, введіть свій "
-                    "номер телефону й придумайте пароль — а тоді поверніться сюди.",
-                    parse_mode="HTML",
-                )
-                return
+            # An account promoted but never issued a password used to be told
+            # exactly that here, out loud. That is the same one bit
+            # process_id_step refuses to hand out at the other door, arriving
+            # by this one: a ticket is minted from a phone number, and a
+            # manager's phone number is in every workers export. The dialog
+            # goes to the password step either way now, and `real` carries the
+            # verdict silently into process_pin_step — where an account that
+            # has never had a password is still charged for nothing.
             user_states[chat_id] = {
                 "stage": "pin",
                 "unique_code": worker.unique_code,
                 "attempts": 0,
+                "real": bool(worker.password_hash or worker.pin_code),
             }
             await bot.send_message(
                 chat_id,
@@ -585,85 +582,135 @@ async def process_appeal_step(message):
         await bot.send_message(message.chat.id, "⚠️ Помилка обробки апеляції.")
 
 
-async def _register_failed_attempt(chat_id, state, retry_text, final_text, parse_mode=None):
-    """Count a failed try; the third one resets the dialog instead of retrying.
-
-    `retry_text` may carry an `{attempts}` placeholder — it is formatted after
-    the increment, so the number shown is the attempt just spent. The pending
-    stage stays in `user_states`, so the router keeps sending replies here.
-    """
-    state["attempts"] += 1
-    if state["attempts"] >= 3:
-        await bot.send_message(chat_id, final_text, parse_mode=parse_mode)
-        user_states.pop(chat_id, None)
-    else:
-        user_states[chat_id] = state
-        await bot.send_message(
-            chat_id, retry_text.format(attempts=state["attempts"]), parse_mode=parse_mode
-        )
-
-
-# Brute-force protection shared with the web login: these are the very keys
-# services/foreman_service.py writes, so the budget belongs to the ACCOUNT and
-# a fresh Telegram chat does not buy a new one. The bot used to count attempts
-# in the in-process user_states dict — which /start resets, and the failure
-# message literally told the person to press /start. Unlimited PIN guesses
-# against sequential payroll numbers, with tg_chat_id moving to the guesser's
-# chat as the prize: their takeover completed AND the real owner locked out.
+# Brute-force protection, in two budgets.
+#
+# Every wrong secret typed in a chat is charged to THAT CHAT. It is charged to
+# the ACCOUNT as well only when the chat already belongs to it — and that
+# account budget is the very key services/foreman_service.py writes, so a
+# manager's own two typos here plus one at the web login still add up to three.
+#
+# It used to be charged to the account alone. That closed the original hole:
+# the bot counted attempts in the in-process user_states dict, which /start
+# resets, and the failure message literally told the person to press /start —
+# unlimited guesses against sequential payroll numbers, with tg_chat_id moving
+# to the guesser's chat as the prize. But it opened another one, and gave the
+# dialog a voice it should not have had: three wrong guesses at a payroll
+# number, from a chat belonging to nobody, locked that person out of their own
+# bot and their own panel for fifteen minutes — and only a number that named a
+# real account with a real password could be locked at all, so the lockout was
+# itself the answer to «is 007 management?». Charging the chat closes both:
+# pressing /start does not change a chat id, and a stranger's guesses now cost
+# the stranger.
+#
+# What it costs, stated plainly (04.09.2026 audit, M2-19-2): somebody who
+# rotates Telegram accounts buys three fresh guesses per account, which is a
+# phone number per three guesses at a password — and the account's owner is
+# told by name the first time it happens, which is more than they got before.
 _LOCKOUT_SECONDS = 900
 _MAX_PIN_FAILS = 3
 
+# Said to whoever is typing, so it speaks about them and not about an account.
+# The old wording — «Акаунт заблоковано на 15 хвилин» — was true only of a real
+# account with a real password, which is precisely the bit this dialog exists
+# not to answer.
+_TOO_MANY_TRIES = "🔒 <b>Забагато невдалих спроб.</b>\n\nСпробуйте ще раз через 15 хвилин."
 
-async def _account_is_locked(worker_id) -> bool:
-    return bool(await redis_client.get(f"lockout:{worker_id}"))
+
+async def _chat_is_locked(chat_id) -> bool:
+    return bool(await redis_client.get(f"lockout:chat:{chat_id}"))
 
 
-async def _register_pin_failure(worker) -> int:
-    """Count a wrong PIN against the account; returns the failure count.
+async def _account_is_locked(worker) -> bool:
+    """Whether the account's own budget is spent. Asked only of its own chat.
 
-    At the limit the account is locked for 15 minutes and, if it already has a
-    Telegram channel, its real owner is told — the guessing happens in someone
-    else's chat, so this is the only warning they would ever get.
+    The web login writes this key too, so the answer is often about something
+    that happened in a browser. It is deliberately never consulted for a chat
+    the account does not own: a stranger would read out of it that the number
+    they typed belongs to a real account with a real password.
     """
-    fails_key = f"fails:{worker.id}"
+    return bool(await redis_client.get(f"lockout:{worker.id}"))
+
+
+async def _register_pin_failure(chat_id, worker) -> int:
+    """Charge a wrong secret to this chat; returns how many it has now spent.
+
+    `worker` is None whenever the number typed cannot lead anywhere — unknown,
+    a plain worker's, or an account still waiting for its first password. Those
+    cost this chat exactly what a real miss costs it and cost nobody else
+    anything, which is what makes all four cases read alike.
+    """
+    fails_key = f"fails:chat:{chat_id}"
     fails = await redis_client.incr(fails_key)
     if fails == 1:
         await redis_client.expire(fails_key, _LOCKOUT_SECONDS)
 
-    if fails < _MAX_PIN_FAILS:
-        return fails
+    if worker is not None and worker.tg_chat_id == str(chat_id):
+        # The owner mistyping in the account's own chat: the shared budget.
+        account_key = f"fails:{worker.id}"
+        account_fails = await redis_client.incr(account_key)
+        if account_fails == 1:
+            await redis_client.expire(account_key, _LOCKOUT_SECONDS)
+        if account_fails >= _MAX_PIN_FAILS:
+            await redis_client.setex(f"lockout:{worker.id}", _LOCKOUT_SECONDS, "1")
+            await redis_client.delete(account_key)
 
-    await redis_client.setex(f"lockout:{worker.id}", _LOCKOUT_SECONDS, "1")
-    await redis_client.delete(fails_key)
+    if fails >= _MAX_PIN_FAILS:
+        await redis_client.setex(f"lockout:chat:{chat_id}", _LOCKOUT_SECONDS, "1")
+        await redis_client.delete(fails_key)
+        await _warn_the_owner(worker, chat_id)
 
-    if worker.tg_chat_id:
-        try:
-            await bot.send_message(
-                worker.tg_chat_id,
-                "⚠️ <b>КРИТИЧНА УВАГА!</b>\n\nХтось тричі ввів невірний PIN-код "
-                "до вашого акаунта в боті.\nВхід <b>заблоковано на 15 хвилин</b>.",
-                parse_mode="HTML",
-            )
-        except Exception as e:
-            logger.warning(f"[BOT] Не вдалося попередити власника акаунта {worker.id}: {e}")
     return fails
+
+
+async def _warn_the_owner(worker, chat_id) -> None:
+    """Tell an account's own chat that somebody else has been guessing at it.
+
+    The guessing happens in a stranger's chat, so this is the only warning its
+    owner would ever get. Since the account itself is no longer locked by it,
+    the message must not claim that it was — what they have to do is decide
+    whether the guessing was them.
+    """
+    if worker is None or not worker.tg_chat_id or worker.tg_chat_id == str(chat_id):
+        return
+    try:
+        await bot.send_message(
+            worker.tg_chat_id,
+            "⚠️ <b>КРИТИЧНА УВАГА!</b>\n\nХтось тричі ввів невірний пароль до вашого "
+            "акаунта в боті з чужого чату.\n\nВаш власний вхід працює як звичайно — "
+            "але якщо це були не ви, негайно змініть пароль і повідомте керівництво.",
+            parse_mode="HTML",
+        )
+    except Exception as e:
+        logger.warning(f"[BOT] Не вдалося попередити власника акаунта {worker.id}: {e}")
+
+
+async def _refuse_the_secret(chat_id, worker) -> None:
+    """The one answer to a wrong secret, whoever it was aimed at.
+
+    Both callers share it on purpose: the reply a real account's wrong password
+    earns and the reply a number belonging to nobody earns have to be the same
+    bytes, and the surest way to keep them the same is to have one of them.
+    """
+    fails = await _register_pin_failure(chat_id, worker)
+    if fails >= _MAX_PIN_FAILS:
+        await bot.send_message(
+            chat_id,
+            "❌ <b>Невірний PIN-код 3 рази!</b>\n\nСпробуйте ще раз через 15 хвилин.",
+            parse_mode="HTML",
+        )
+        user_states.pop(chat_id, None)
+    else:
+        await bot.send_message(
+            chat_id,
+            f"❌ <b>Невірний PIN-код!</b>\nЗалишилось спроб: {_MAX_PIN_FAILS - fails}",
+            parse_mode="HTML",
+        )
 
 
 async def process_id_step(message):
     try:
         chat_id = message.chat.id
         unique_code = message.text.strip()
-
-        state = user_states.get(chat_id, {"stage": "id", "attempts": 0})
-
-        # One answer for «no such number» and «not a management account».
-        # Telling them apart turned sequential payroll numbers into a directory
-        # of every manager, and the payroll numbers are 001, 002, 003…
-        unknown_retry = (
-            "❌ Цей номер не підходить для входу в бот.\n"
-            "Спробуйте ще раз (спроба {attempts}/3). Введіть ID:"
-        )
-        unknown_final = "❌ Ви вичерпали 3 спроби. Натисніть /start, щоб почати спочатку."
 
         async with AsyncSessionLocal() as db:
             res_w = await db.execute(select(Worker).where(Worker.unique_code == unique_code))
@@ -677,29 +724,39 @@ async def process_id_step(message):
             # A separate process: it never sees the API's writes, so it
             # catches up on the bundle list through the cache TTL.
             await ensure_roles_fresh(db)
-            if not worker or worker.system_role not in password_2fa_roles():
-                await _register_failed_attempt(chat_id, state, unknown_retry, unknown_final)
-                return
-
-            # An account with no credential at all — somebody just promoted
-            # into a password role, before their director issued them one. It
-            # gets the SAME generic answer as «not a management account», and
-            # deliberately so: a distinguishable reply here would tell anyone
-            # walking the sequential payroll numbers which of them are
-            # management, which is the whole reason the two cases share one
-            # message. What matters is what does NOT happen — the dialog never
-            # reaches the `pin` stage, so three inevitable wrong guesses can no
-            # longer lock an account whose owner was never given anything to
-            # type. The honest explanation lives on the web login screen, which
-            # is where their director sends them (process_auth_request).
-            if not worker.password_hash and not worker.pin_code:
-                await _register_failed_attempt(chat_id, state, unknown_retry, unknown_final)
-                return
-
-            user_states[chat_id] = {"stage": "pin", "unique_code": unique_code, "attempts": 0}
-            await bot.send_message(
-                chat_id, "🔑 <b>Тепер введіть ваш 4-значний PIN-код:</b>", parse_mode="HTML"
+            real = (
+                worker is not None
+                and worker.system_role in password_2fa_roles()
+                and bool(worker.password_hash or worker.pin_code)
             )
+
+        # Every payroll number reaches the password step, and the three kinds
+        # that cannot possibly get past it are told nothing here (04.09.2026
+        # audit, M2-19-2). An unknown number, a plain worker's, and a manager
+        # still awaiting a first password used to be refused on this line with
+        # one shared sentence. The sentence was shared; the SHAPE of the dialog
+        # was not — a fourth kind of number asked for a PIN instead of asking
+        # for an ID again. Payroll numbers run 001, 002, 003, so walking them
+        # answered «which of these are management» one message at a time.
+        #
+        # `real` carries the verdict silently to process_pin_step, which is the
+        # one place a wrong secret is charged for. The guarantee that nothing
+        # is ever charged to an account that has never had a password has not
+        # moved — only the place it is kept.
+        #
+        # The cost, stated plainly: a plain worker who tries the bot now meets
+        # a prompt they can never satisfy instead of being told so. The bot is
+        # management's second factor; a worker signs in by scanning the tablet,
+        # and there was never a way in for them through this door.
+        user_states[chat_id] = {
+            "stage": "pin",
+            "unique_code": unique_code,
+            "attempts": 0,
+            "real": real,
+        }
+        await bot.send_message(
+            chat_id, "🔑 <b>Тепер введіть ваш 4-значний PIN-код:</b>", parse_mode="HTML"
+        )
 
     except Exception as e:
         logger.error(f"[BOT] Помилка БД при перевірці ID: {e}")
@@ -779,27 +836,51 @@ async def process_pin_step(message):
         state = user_states[chat_id]
         unique_code = state["unique_code"]
 
+        # This chat's own budget, and it survives /start — a chat id does not
+        # change when somebody presses it, which is what the in-process counter
+        # this replaced could never say.
+        if await _chat_is_locked(chat_id):
+            await bot.send_message(chat_id, _TOO_MANY_TRIES, parse_mode="HTML")
+            user_states.pop(chat_id, None)
+            return
+
         async with AsyncSessionLocal() as db:
             try:
-                res_w = await db.execute(select(Worker).where(Worker.unique_code == unique_code))
-                worker = res_w.scalar_one_or_none()
-
-                if not worker:
-                    await bot.send_message(
-                        chat_id, "❌ Помилка синхронізації з БД. Спробуйте знову: /start"
+                # `real` was decided at the door (process_id_step or
+                # _open_login_link) and is not re-derived here: a number that
+                # can lead nowhere is never looked up, so nothing about it is
+                # read, written or counted. A director who issues the password
+                # while this dialog is open changes nothing until the person
+                # starts again — which is what they would do anyway.
+                worker = None
+                if state.get("real", True):
+                    res_w = await db.execute(
+                        select(Worker).where(Worker.unique_code == unique_code)
                     )
+                    worker = res_w.scalar_one_or_none()
+
+                # The account's own budget, asked only in the account's own
+                # chat — see _account_is_locked for why never in anyone else's.
+                own_chat = worker is not None and worker.tg_chat_id == str(chat_id)
+                if own_chat and await _account_is_locked(worker):
+                    await bot.send_message(chat_id, _TOO_MANY_TRIES, parse_mode="HTML")
                     user_states.pop(chat_id, None)
                     return
 
-                # The lockout is the account's and lives in Redis, so pressing
-                # /start does not clear it — that was the whole hole.
-                if await _account_is_locked(worker.id):
-                    await bot.send_message(
-                        chat_id,
-                        "🔒 <b>Акаунт заблоковано на 15 хвилин</b> через підбір PIN-коду.",
-                        parse_mode="HTML",
-                    )
-                    user_states.pop(chat_id, None)
+                if worker is None:
+                    # Nothing to check against — and «nothing to check against»
+                    # has to cost what a check costs. bcrypt is a quarter of a
+                    # second, so identical wording arriving instantly is the
+                    # same one bit, read off a stopwatch instead of a screen.
+                    #
+                    # A row that vanished mid-dialog lands here too, and gets
+                    # the ordinary wrong-secret answer rather than the
+                    # «Помилка синхронізації з БД» it used to earn. That reply
+                    # was a fourth distinguishable one, and an account deleted
+                    # between two messages is not something the person typing
+                    # can do anything about.
+                    burn_verification_time(input_pin)
+                    await _refuse_the_secret(chat_id, None)
                     return
 
                 # The check shared with the backend (core/passwords.py): bcrypt, and a
@@ -807,27 +888,14 @@ async def process_pin_step(message):
                 # rehash. This used to hold its own copy of the comparison
                 # against unsalted SHA-256 and plaintext.
                 if not await verify_and_upgrade_secret(db, worker, input_pin):
-                    fails = await _register_pin_failure(worker)
-                    if fails >= _MAX_PIN_FAILS:
-                        await bot.send_message(
-                            chat_id,
-                            "❌ <b>Невірний PIN-код 3 рази!</b>\n\n"
-                            "Акаунт заблоковано на 15 хвилин.",
-                            parse_mode="HTML",
-                        )
-                        user_states.pop(chat_id, None)
-                    else:
-                        await bot.send_message(
-                            chat_id,
-                            f"❌ <b>Невірний PIN-код!</b>\nЗалишилось спроб: {_MAX_PIN_FAILS - fails}",
-                            parse_mode="HTML",
-                        )
+                    await _refuse_the_secret(chat_id, worker)
                     return
 
-                # A clean login clears the shared counter, exactly as the web
-                # path does — otherwise two typos today plus one tomorrow
-                # would lock a manager out of their own account.
-                await redis_client.delete(f"fails:{worker.id}")
+                # A clean login clears both counters, and the account one for
+                # the same reason the web path clears it — otherwise two typos
+                # today plus one tomorrow would lock a manager out of their own
+                # account.
+                await redis_client.delete(f"fails:{worker.id}", f"fails:chat:{chat_id}")
                 await _link_and_congratulate(db, worker, chat_id)
 
             except Exception as db_e:
