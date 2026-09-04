@@ -18,12 +18,13 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+import pytest_asyncio
 from fastapi import WebSocketDisconnect
 from sqlalchemy.future import select
 
 from api.routers import websocket as websocket_module
 from api.routers.websocket import websocket_endpoint
-from core.security import create_access_token, create_kiosk_token
+from core.security import create_access_token, create_kiosk_token, kiosk_device_id
 from database.models import PrintLog, Worker
 from services.ws_manager import manager
 
@@ -82,6 +83,23 @@ class _ScriptedSocket:
 
     async def send_json(self, data: dict):
         self.sent.append(data)
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def fresh_redis_connections():
+    """
+    Same medicine as test_ws_manager.py, and needed here for the same reason:
+    issuing a QR writes to Redis, the module-level client pools its connections,
+    and every test gets its own event loop. A connection left in the pool when
+    this test's loop dies is one the NEXT file's identical fixture cannot close
+    — it fails with «Event loop is closed» while setting up, and the failure
+    lands on a stranger's test rather than on the one that leaked.
+    """
+    from core.redis_client import redis_client
+
+    await redis_client.connection_pool.disconnect()
+    yield
+    await redis_client.connection_pool.disconnect()
 
 
 @pytest.fixture(autouse=True)
@@ -369,6 +387,53 @@ async def test_printing_needs_the_kiosk_cookie_even_with_a_real_grant(
     assert wired == []
     res = await db.execute(select(PrintLog).where(PrintLog.worker_id == worker.id))
     assert res.scalars().all() == []
+
+
+async def test_a_rotated_password_takes_the_grant_back_from_an_open_socket(wired, monkeypatch):
+    """
+    Kiosk cookies last a year, and this question used to be asked once per
+    socket. A tablet unlocked at 08:00 went on issuing QR codes at 18:00 on a
+    password that had been changed at noon, because nothing on the connection
+    ever asked again. The cookie itself cannot change — it is parsed from the
+    handshake — so asking again is exactly and only how a revocation on our
+    side reaches a connection that is already open.
+    """
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    cookies = {"kiosk_token": create_kiosk_token()}
+
+    def rotate_the_password():
+        monkeypatch.setenv("TABLET_KIOSK_PASSWORD", "нове-слово-цеху")
+
+    ws = _ScriptedSocket(
+        ['{"action": "get_qr"}', rotate_the_password, '{"action": "get_qr"}'], cookies=cookies
+    )
+
+    await websocket_endpoint(ws)
+
+    assert [m["type"] for m in ws.sent] == ["new_qr", "kiosk_locked"]
+
+
+async def test_a_stale_kiosk_cookie_no_longer_claims_a_tablets_name(wired, monkeypatch):
+    """
+    `kiosk_device_id` checks the signature and the `typ` claim — not
+    `kiosk_ver`. So a cookie minted against a password that has since been
+    changed still named a real tablet, and the endpoint handed that name to
+    `manager.connect` regardless: the stale device could do nothing else on the
+    socket, but it displaced the live tablet in `tablet_to_ws` and took
+    delivery of the unlock meant for it.
+    """
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    stale = create_kiosk_token()
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", "нове-слово-цеху")
+
+    names: list[str] = []
+    ws = _ScriptedSocket([], cookies={"kiosk_token": stale})
+    ws._script = [lambda: names.append(manager.ws_to_tablet[ws])]
+
+    await websocket_endpoint(ws)
+
+    assert names[0] != kiosk_device_id(stale), "a revoked cookie may not name a tablet"
+    assert names[0].startswith("anon-")
 
 
 async def test_an_unconfigured_password_leaves_the_plant_printing(wired):

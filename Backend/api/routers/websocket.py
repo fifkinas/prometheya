@@ -158,12 +158,24 @@ async def websocket_endpoint(websocket: WebSocket):
     # is inside the plant; this says it is one of OUR tablets and not a phone
     # somebody carried in. The handshake still succeeds without it — the socket
     # is how the kiosk learns it must ask for the password.
+    #
+    # The answer is NOT frozen here. `websocket.cookies` is parsed from the
+    # handshake and cannot change, so what asking again buys is revocation on
+    # our side: kiosk cookies last a year, and a socket that answered this
+    # question at 08:00 went on printing at 18:00 on a password rotated at
+    # noon. `kiosk_token_is_valid` reads the current fingerprint out of the
+    # in-memory snapshot, so asking per action costs nothing.
     kiosk_cookie = websocket.cookies.get("kiosk_token")
-    is_kiosk = kiosk_token_is_valid(kiosk_cookie)
 
     # The tablet's durable name, so its QR codes survive this socket. Read from
-    # the signed kiosk cookie, never from the client — see manager.connect.
-    await manager.connect(websocket, kiosk_device_id(kiosk_cookie))
+    # the signed kiosk cookie, never from the client — see manager.connect —
+    # and only while that cookie still authorises: `kiosk_device_id` checks the
+    # signature and the `typ` claim but not `kiosk_ver`, so a cookie minted
+    # against a revoked password still names a real tablet. It could do nothing
+    # else with the socket, and it displaced the live tablet in `tablet_to_ws`
+    # anyway, taking delivery of unlocks meant for it.
+    tablet_id = kiosk_device_id(kiosk_cookie) if kiosk_token_is_valid(kiosk_cookie) else None
+    await manager.connect(websocket, tablet_id)
 
     async def keep_alive():
         try:
@@ -194,7 +206,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 # worker login flow the LAN gate exists to prevent.
                 if not on_factory_lan:
                     pass
-                elif not is_kiosk:
+                elif not kiosk_token_is_valid(kiosk_cookie):
                     await websocket.send_json({"type": "kiosk_locked"})
                 else:
                     await _handle_get_qr(websocket)
@@ -208,7 +220,7 @@ async def websocket_endpoint(websocket: WebSocket):
                             "message": "Друк можливий лише з мережі підприємства.",
                         }
                     )
-                elif not is_kiosk:
+                elif not kiosk_token_is_valid(kiosk_cookie):
                     # Belt and braces: a socket without the kiosk cookie never
                     # got a QR, so it should hold no print grant either. Saying
                     # no here too means the grant check is not the only thing

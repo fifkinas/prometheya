@@ -276,11 +276,19 @@ migration that seeded the row (`f2c7a91e4d63`, deployed 29.08.2026):
   `secrets.compare_digest`, and sets `kiosk_token` — a signed cookie carrying
   `typ: "kiosk"`, good for a year so a wall tablet never asks a shift for a
   password. LAN-only and rate-limited (10 per 10 minutes per address).
-- `/ws` reads that cookie **at the handshake** and gates `get_qr` and `print`
-  on it, answering `{"type": "kiosk_locked"}` instead. The handshake itself
-  still succeeds — that is how the tablet learns to show its password screen.
-  The frontend must reconnect after unlocking, since the answer is decided
-  once per connection (`useKioskSocket.reconnect`).
+- `/ws` reads that cookie from the handshake and gates `get_qr` and `print` on
+  it, answering `{"type": "kiosk_locked"}` instead. The handshake itself still
+  succeeds — that is how the tablet learns to show its password screen. The
+  frontend still reconnects after unlocking (`useKioskSocket.reconnect`),
+  because the cookie is only sent with a handshake.
+- **The answer is re-asked per action** (M2-19-4, 04.09.2026), and this is
+  about revocation, not about the cookie: `websocket.cookies` is parsed from
+  the handshake and cannot change mid-connection, but the *password* it is
+  measured against can. Kiosk cookies are good for a year, so a tablet
+  unlocked at 08:00 went on issuing QR codes at 18:00 on a password rotated at
+  noon — the socket had asked once, at 08:00, and never again. Asking per
+  action costs nothing: `kiosk_token_is_valid` compares `kiosk_ver` against a
+  fingerprint held in an in-memory snapshot.
 - The `typ` claim is checked explicitly. A worker's token is signed with the
   same secret, so without that check copying `worker_code` into `kiosk_token`
   would widen a worker session into a kiosk grant.
@@ -290,6 +298,18 @@ exactly as before, and `main.py` logs CRITICAL on every boot. A variable
 nobody got round to setting must not stop the shop floor. The endpoint does
 not fail open with it: an empty configured password matches nothing, so `""`
 cannot unlock anything.
+
+**A revoked cookie no longer names a tablet either.** The kiosk cookie carries
+two separable things: whether this device may act (`kiosk_ver` against the
+current password) and *which* wall it is (`kiosk_device_id`, which checks the
+signature and the `typ` claim and nothing else — a device's name must survive a
+password rotation, or every tablet would lose its identity along with its
+unlock). The endpoint read the name unconditionally, so a cookie minted against
+a password since changed still registered under a real tablet id: it could do
+nothing on its own socket, but it took that tablet's place in `tablet_to_ws`
+and with it the delivery of the `auth_success` a worker on the real wall had
+just earned. The name is now read only while the cookie still authorises;
+otherwise the socket is an anonymous one like any phone's.
 
 Owner action after deploying this: set the secret, then enter it once on each
 wall tablet.
