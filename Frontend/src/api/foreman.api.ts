@@ -362,7 +362,9 @@ export const foremanApi = {
      * the token is in the path and there is nothing else to send.
      */
     getAuthStatus: (pollToken: string) =>
-        api.post<{ status: string }>(`/api/v1/foreman/auth-status/${encodeURIComponent(pollToken)}`),
+        api.post<{ status: string }>(
+            `/api/v1/foreman/auth-status/${encodeURIComponent(pollToken)}`,
+        ),
 
     confirmAuth: (confirmToken: string) =>
         api.post<{ status: string; detail?: string }>(
