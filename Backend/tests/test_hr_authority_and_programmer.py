@@ -149,35 +149,81 @@ class TestSupervisionDidNotMoveWithHer:
 
 
 class TestHandingOutABundle:
+    """The ladder, asked about a bundle.
+
+    Every test here passes a target, because the carve-out — and only the
+    carve-out — now asks who is receiving. Where the answer comes off the rank
+    ladder the target is inert, and `somebody` says so by being anonymous.
+    """
+
     async def test_hr_may_grant_beneath_herself(self, make_worker):
         hr = await make_worker(role="hr")
+        somebody = await make_worker(role="worker")
 
-        assert role_grant_refusal(hr, "sub_admin") is None
-        assert role_grant_refusal(hr, "senior") is None
+        assert role_grant_refusal(hr, somebody, "sub_admin") is None
+        assert role_grant_refusal(hr, somebody, "senior") is None
 
     async def test_but_not_her_own_bundle(self, make_worker):
         hr = await make_worker(role="hr")
+        somebody = await make_worker(role="worker")
 
-        assert role_grant_refusal(hr, "hr") is not None
+        assert role_grant_refusal(hr, somebody, "hr") is not None
 
     async def test_nor_the_owner_s(self, make_worker):
         hr = await make_worker(role="hr")
+        somebody = await make_worker(role="worker")
 
-        assert role_grant_refusal(hr, "super_admin") is not None
+        assert role_grant_refusal(hr, somebody, "super_admin") is not None
 
     async def test_the_programmer_is_the_one_exception(self, make_worker):
         # The owner's decision, 27.08.2026: HR onboards whoever keeps the
-        # system running, without waiting for him to be at a computer.
+        # system running, without waiting for him to be at a computer. The
+        # appointee is somebody who already signs in as themselves — which is
+        # the precondition below, and the ordinary case.
         hr = await make_worker(role="hr")
+        engineer = await make_worker(role="worker", pin_code="1234", tg_chat_id="900001")
 
-        assert role_grant_refusal(hr, "programmer") is None
+        assert role_grant_refusal(hr, engineer, "programmer") is None
+
+    async def test_but_not_onto_a_card_that_cannot_sign_in_as_itself(self, make_worker):
+        # The hole the carve-out's three original arguments all missed. They
+        # are about who holds the bundle AFTERWARDS; none of them noticed that
+        # HR can create the card first. An account with no credential and no
+        # chat is not a person yet — the only way in is the phone number on it,
+        # and the person who typed that number in is the one making the grant.
+        # She gave away authority she does not hold, one way, to herself.
+        hr = await make_worker(role="hr")
+        fresh = await make_worker(role="worker")
+
+        refusal = role_grant_refusal(hr, fresh, "programmer")
+
+        assert refusal is not None
+        # The sentence names what to do, not just that it was refused: the
+        # repair is to let the person log in first, and HR reading a bare
+        # «не можна» would go and ask the owner instead of finishing her job.
+        assert "пароль" in refusal
+
+    async def test_nor_onto_one_that_has_a_password_but_no_telegram(self, make_worker):
+        # Both halves are load-bearing, and the second is the one that actually
+        # blocks the escalation: `get_current_user` refuses a password bundle
+        # whose chat is unbound, so an account with a password and no Telegram
+        # is still an account whose second factor is unclaimed — and the
+        # binding link is minted from a payroll number HR can read.
+        hr = await make_worker(role="hr")
+        half = await make_worker(role="worker", pin_code="1234")
+
+        refusal = role_grant_refusal(hr, half, "programmer")
+
+        assert refusal is not None
+        assert "Telegram" in refusal
 
     async def test_and_it_is_hers_alone(self, make_worker):
         # Named by code rather than derived from a rank comparison, so it
         # cannot spread: a foreman does not get the same door.
         foreman = await make_worker(role="sub_admin")
+        engineer = await make_worker(role="worker", pin_code="1234", tg_chat_id="900001")
 
-        assert role_grant_refusal(foreman, "programmer") is not None
+        assert role_grant_refusal(foreman, engineer, "programmer") is not None
 
 
 class TestGivingItAndNotTakingItBack:
@@ -185,7 +231,11 @@ class TestGivingItAndNotTakingItBack:
 
     async def test_hr_can_make_somebody_the_programmer(self, client, db, make_worker, auth_cookie):
         hr = await make_worker(role="hr")
-        person = await make_worker(role="worker", tg_chat_id="900001")
+        # A credential as well as the chat, since 04.09.2026: the route refuses
+        # an upward grant onto a card that cannot sign in as itself. `pin_code`
+        # rather than a hash only because it is the cheaper of the two to mint
+        # — what the check reads is «either».
+        person = await make_worker(role="worker", tg_chat_id="900001", pin_code="1234")
         await db.commit()
 
         res = await client.put(
@@ -197,6 +247,34 @@ class TestGivingItAndNotTakingItBack:
         assert res.status_code == 200, res.text
         await db.refresh(person)
         assert person.system_role == "programmer"
+
+    async def test_but_not_a_card_she_has_just_minted(self, client, db, make_worker, auth_cookie):
+        """The escalation the carve-out's own comment did not see (M2-19-1).
+
+        HR creates a card, puts «Програміст» on it, and walks away from a rank-6
+        account with no password and no chat. The only way into it is the phone
+        number written on it, and she is the one who wrote it — so she signs in
+        as the programmer, binds her own Telegram, and the one-way grant has
+        come back to her with full authority attached. The window scheme D put
+        on the first password bounds that to an hour; it does not close it,
+        because she is the one who started the clock.
+        """
+        hr = await make_worker(role="hr")
+        just_minted = await make_worker(role="worker")
+        await db.commit()
+
+        res = await client.put(
+            self.ROUTE.format(id=just_minted.id),
+            json={"system_role": "programmer"},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 403, res.text
+        await db.refresh(just_minted)
+        assert just_minted.system_role == "worker"
+        # And nothing was opened on the way out: the refusal happens before the
+        # writer, so there is no hour standing on a card nobody promoted.
+        assert just_minted.first_password_open_until is None
 
     async def test_and_then_cannot_take_it_back(self, client, db, make_worker, auth_cookie):
         # The whole safety of the carve-out is that it points one way. The

@@ -50,6 +50,16 @@ from database.models import (
 #   this check, so the target has to be somebody she may already edit.
 # - the grant is journalled under her name like every other role change, and
 #   the victim's sessions are revoked by the same writer.
+# - **and the appointee has to be somebody already, not a card she just made.**
+#   The three arguments above are all about who holds the bundle afterwards,
+#   and none of them noticed that the card can be empty. HR creates a person,
+#   puts «Програміст» on them, and that account now has full authority, no
+#   password and no Telegram — so the next thing to happen is that somebody
+#   sets its first password and binds a chat to it, and the only person who
+#   knows the phone number on that card is the person who typed it in. The
+#   grant went one way; the authority came straight back. `role_grant_refusal`
+#   therefore refuses an upward grant onto anybody who cannot already sign in
+#   as themselves (04.09.2026 audit, M2-19-1).
 UPWARD_GRANTABLE_ROLES: dict[str, frozenset[str]] = {"hr": frozenset({"programmer"})}
 
 
@@ -81,17 +91,39 @@ def self_role_change_refusal(actor: Worker, target: Worker, new_role: str) -> st
     )
 
 
-def role_grant_refusal(actor: Worker, new_role: str) -> str | None:
-    """Why the actor may not hand this bundle to anybody — None when they may.
+def role_grant_refusal(actor: Worker, target: Worker, new_role: str) -> str | None:
+    """Why the actor may not hand this bundle to THIS person — None when they may.
 
     The same ladder as `assert_can_manage`, asked about the ROLE rather than
     about the person: full authority may grant up to its own tier, everyone
     below may grant strictly beneath themselves. See the docstring above for
     why this returns a sentence instead of raising it.
 
-    One exception, and it is named rather than computed — UPWARD_GRANTABLE_ROLES.
+    One exception, and it is named rather than computed — UPWARD_GRANTABLE_ROLES
+    — and since 04.09.2026 the exception has a precondition, which is the only
+    reason this function needs the target at all. The ladder itself still does
+    not care who the person is.
     """
     if new_role in UPWARD_GRANTABLE_ROLES.get(actor.system_role or "", frozenset()):
+        # The upward grant is for onboarding somebody who keeps the plant
+        # running, not for animating a card. An account that holds no
+        # credential and no chat cannot sign in as itself, so whoever knows the
+        # phone number on it signs in as it instead — and that is the person
+        # who typed the number in. Refused here rather than at the four
+        # stamping sites, because this is the one branch where the giver ends
+        # up outranked by the gift.
+        #
+        # Not scoped to `password_2fa_roles()`, deliberately. That would read
+        # the registry, which falls back to BUILTIN_ROLES after a database
+        # blip, and a fallback that answers «not a password bundle» would skip
+        # this check on exactly the grant it exists for. The carve-out is a
+        # named pair either way; every upward grant is to authority.
+        if not (target.password_hash or target.pin_code):
+            return (
+                "Спершу людина має увійти й придумати собі пароль — лише тоді їй можна дати цю роль"
+            )
+        if not target.tg_chat_id:
+            return "Спершу людина має прив'язати Telegram — лише тоді їй можна дати цю роль"
         return None
     actor_rank = role_rank(actor.system_role)
     if has_full_authority(actor):
