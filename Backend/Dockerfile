@@ -95,5 +95,12 @@ EXPOSE 8000
 # Migrations are applied before the server starts.
 # NO --workers: APScheduler runs in-process — N workers would run N
 # schedulers and every scheduled job (17:40 export, backups) N times.
+#
+# --ws-max-size: uvicorn's default is 16 MB per websocket frame, and /ws is
+# open to anything on the plant LAN before any cookie is checked, so a single
+# machine could hand the process 16 MB at a time for as long as it liked. The
+# value sits ABOVE the application's own WS_MAX_MESSAGE_BYTES (64 KiB) on
+# purpose: a frame between the two is refused by the endpoint, where the reason
+# reaches the log, instead of being dropped silently by the protocol layer.
 ENTRYPOINT ["/app/prestart.sh"]
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "262144"]

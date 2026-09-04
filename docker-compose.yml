@@ -57,7 +57,12 @@ services:
     # (start_scheduler in main.py), so N workers means N schedulers — the
     # 17:40 export, the nightly backup and every Telegram report would fire
     # N times. Scale reads some other way if it ever matters.
-    command: sh -c "uvicorn main:app --host 0.0.0.0 --port 8000"
+    # --ws-max-size, kept in step with the image's own CMD: uvicorn's default
+    # is a 16 MB websocket frame, and /ws answers anything on the plant LAN
+    # before a single cookie is read. Higher than the application's
+    # WS_MAX_MESSAGE_BYTES (64 KiB) deliberately — a frame in between is
+    # refused by the endpoint, which can say so in the log.
+    command: sh -c "uvicorn main:app --host 0.0.0.0 --port 8000 --ws-max-size 262144"
     env_file:
       - ./Backend/.env
 
