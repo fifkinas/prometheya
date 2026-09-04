@@ -55,6 +55,23 @@ THUMB_PX = 96
 # turns a 20-second call into a 2-second one and changes the cut-out not at all.
 SEGMENT_MAX_PX = 1600
 
+# How many pixels an upload may decode to. The router caps the BYTES at 10 MB,
+# and bytes bound nothing here: a 66-byte PNG can declare 13000x13000 in its
+# header, and `image.load()` then materialises half a gigabyte of RGB before
+# anything else in this file gets a say.
+#
+# 64 megapixels is 8000x8000 — above the widest setting on any phone HR is
+# likely to hold (a 48 MP sensor writes 8000x6000) and far below a bomb.
+#
+# Pillow's own guard rather than a hand-rolled check on `image.size`, because
+# Pillow applies it inside `Image.open`, before a single row of pixels is read.
+# Its arithmetic is the reason the constant below is halved: `Image.open` only
+# RAISES above twice `MAX_IMAGE_PIXELS` and merely warns between the two, so
+# handing it half the ceiling puts the refusal exactly at the ceiling. The
+# warning band, 32-64 MP, is the range deliberately accepted.
+MAX_PHOTO_PIXELS = 64_000_000
+Image.MAX_IMAGE_PIXELS = MAX_PHOTO_PIXELS // 2
+
 # Beyond this the cut-out is abandoned and the photo is stored as it came in.
 # The model has no timeout of its own, and a request that never answers is a
 # worker of the thread pool that never comes back.
@@ -349,11 +366,23 @@ def _decode(raw: bytes) -> Image.Image:
     into EXIF and leave the pixels as they were, so a portrait taken in the
     workshop arrives on its side, and every reader that ignores the tag draws
     it that way.
+
+    The pixel ceiling (MAX_PHOTO_PIXELS) is enforced by `Image.open` itself and
+    caught here, so an oversized canvas leaves as the plant's ordinary refusal
+    rather than as a 500 — a decompression bomb is a file HR chose, and HR has
+    to be told which file and what to do about it.
     """
     try:
         Image.open(io.BytesIO(raw)).verify()
         image = Image.open(io.BytesIO(raw))
         image.load()
+    except Image.DecompressionBombError as exc:
+        # Its own clause: DecompressionBombError descends straight from
+        # Exception, so the tuple below never sees it.
+        raise ValidationError(
+            f"Зображення завелике: понад {MAX_PHOTO_PIXELS // 1_000_000} мегапікселів. "
+            "Зменшіть роздільну здатність фото і спробуйте ще раз."
+        ) from exc
     except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise ValidationError(
             "Файл не є зображенням. Підійде JPEG, PNG або WebP — "
@@ -592,20 +621,29 @@ async def set_photo_crop(
     }
 
 
-async def get_photo_source(db: AsyncSession, worker_id: int) -> tuple[bytes, CropBox | None]:
+async def get_photo_source(
+    db: AsyncSession, worker_id: int, current_user: Worker
+) -> tuple[bytes, CropBox | None]:
     """The frame the crop editor works on, and where the current crop sits.
 
     Separate from `get_worker_photo` because it is a different thing with a
     different audience: the squares are read by every roster on the floor, this
     is read once, by one person, while they drag a box around a face.
+
+    Through `_load_target` like its three siblings, and it was the one photo
+    entry point that was not: `register_workers` alone let a foreman fetch the
+    uncropped picture off the director's card, which is the whole frame before
+    anybody chose what part of it the plant may see. Reading somebody's card is
+    the same ladder question as writing to it.
     """
+    worker = await _load_target(db, worker_id, current_user)
     res = await db.execute(
         select(
             WorkerPhoto.original,
             WorkerPhoto.crop_x,
             WorkerPhoto.crop_y,
             WorkerPhoto.crop_size,
-        ).where(WorkerPhoto.worker_id == worker_id)
+        ).where(WorkerPhoto.worker_id == worker.id)
     )
     row = res.first()
     if row is None or row.original is None:

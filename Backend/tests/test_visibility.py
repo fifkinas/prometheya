@@ -35,7 +35,7 @@ from sqlalchemy import select
 from core.permissions import Permission
 from core.role_registry import BUILTIN_ROLES, refresh_roles
 from core.timeutils import now_kyiv, today_kyiv
-from database.models import Attendance, Role, RolePermission
+from database.models import Attendance, Role, RolePermission, Shift, WorkLog
 
 pytestmark = pytest.mark.asyncio
 
@@ -554,6 +554,97 @@ async def test_output_cannot_be_logged_against_a_hidden_worker(client, make_work
         },
     )
     assert logged.status_code == 403, logged.text
+
+
+async def test_an_offline_replay_cannot_mark_people_off_the_roster(
+    db, client, make_worker, auth_cookie
+):
+    """The third door into «Явка», and the one that had no guard on it at all.
+
+    The two live routes above check the roster; POST /sync-shift took the
+    payload's ids and upserted them, so the stealth switch and the archive
+    undid themselves for anyone willing to edit a queued request body. Dropped
+    rather than refused, because this endpoint is the offline queue: one stale
+    id must not fail a whole shift's replay.
+    """
+    foreman = await make_worker("sub_admin")
+    real = await make_worker("worker", full_name="Справжній Робітник")
+    ghost = await make_worker("worker", is_hidden=True, full_name="Прихований Робітник")
+    gone = await make_worker("worker", archived_at=now_kyiv(), full_name="Звільнений Робітник")
+
+    replay = await client.post(
+        "/api/v1/foreman/sync-shift",
+        headers=auth_cookie(foreman),
+        json={
+            "shift_date": today_kyiv().isoformat(),
+            "foreman_code": "ignored",
+            "attendances": [
+                {"worker_id": real.id, "is_present": True, "hours": 8, "minutes": 30},
+                {"worker_id": ghost.id, "is_present": True, "hours": 9, "minutes": 0},
+                {"worker_id": gone.id, "is_present": True, "hours": 9, "minutes": 0},
+            ],
+            "work_logs": [],
+        },
+    )
+    assert replay.status_code == 200, replay.text
+
+    marked = {
+        row.worker_id: row
+        for row in (await db.execute(select(Attendance))).scalars().all()
+        if row.worker_id in (real.id, ghost.id, gone.id)
+    }
+    assert ghost.id not in marked, "a replay marked a hidden worker"
+    assert gone.id not in marked, "a replay marked somebody who no longer works here"
+    # The legitimate mark in the same payload is untouched -- a shift's replay
+    # must not be lost over the ids it had no business carrying.
+    assert real.id in marked, "the honest mark was dropped along with the forged ones"
+    assert (marked[real.id].hours, marked[real.id].minutes) == (8, 30)
+
+    shift_row = (await db.execute(select(Shift).where(Shift.foreman_id == foreman.id))).scalar_one()
+    assert shift_row.status == "closed", "the shift itself must still have been handed in"
+
+
+async def test_an_offline_replay_cannot_credit_output_to_people_off_the_roster(
+    db, client, make_worker, auth_cookie
+):
+    """The same hole as above, one step further into payroll.
+
+    `POST /shift/{id}/log` gates its `worker_id` through the roster; the replay
+    path wrote whatever the payload said. Output is what «Виробіток» counts and
+    what the warehouse is charged for, so an unguarded id credits production to
+    somebody the foreman may not even mark. Dropped, not refused, for the same
+    reason the attendance half is.
+    """
+    foreman = await make_worker("sub_admin")
+    real = await make_worker("worker", full_name="Справжній Пакувальник")
+    ghost = await make_worker("worker", is_hidden=True, full_name="Прихований Пакувальник")
+
+    def made(worker_id: int, amount: int) -> dict:
+        return {
+            "worker_id": worker_id,
+            "battery_name": "PRO-2S4P",
+            "task_type": "Паяння",
+            "amount": amount,
+            "time_period": "MORNING",
+        }
+
+    replay = await client.post(
+        "/api/v1/foreman/sync-shift",
+        headers=auth_cookie(foreman),
+        json={
+            "shift_date": today_kyiv().isoformat(),
+            "foreman_code": "ignored",
+            "attendances": [{"worker_id": real.id, "is_present": True, "hours": 8, "minutes": 0}],
+            "work_logs": [made(real.id, 40), made(ghost.id, 999)],
+        },
+    )
+    assert replay.status_code == 200, replay.text
+
+    logged = {
+        row.worker_id: row.amount for row in (await db.execute(select(WorkLog))).scalars().all()
+    }
+    assert ghost.id not in logged, "a replay credited output to a hidden worker"
+    assert logged.get(real.id) == 40, "the honest output was dropped along with the forged row"
 
 
 async def test_a_senior_solderer_cannot_mark_a_welder(client, make_worker, auth_cookie):

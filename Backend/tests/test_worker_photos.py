@@ -13,7 +13,10 @@ not read is still kept (owner decision, 25.08.2026).
 """
 
 import io
+import struct
 import time
+import warnings
+import zlib
 
 import pytest
 from PIL import Image, ImageDraw
@@ -31,6 +34,30 @@ def a_photograph(colour: str = "red", size: tuple[int, int] = (64, 48)) -> bytes
     buffer = io.BytesIO()
     Image.new("RGB", size, colour).save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+def a_png_declaring(width: int, height: int) -> bytes:
+    """A valid PNG header claiming a canvas of this size, and nothing behind it.
+
+    Written by hand rather than by Pillow, because that is the whole point: a
+    decompression bomb costs the person sending it nothing. Every one of these
+    is under a hundred bytes whatever it declares, so the 10 MB byte cap in the
+    router never sees it — the cost lands on the machine that decodes it.
+    """
+
+    def chunk(kind: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(kind + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", crc)
+
+    # width, height, 8-bit, colour type 2 (truecolour), no compression/filter/
+    # interlace variations — the minimum a PNG reader needs to believe the size.
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(b"\x00"))
+        + chunk(b"IEND", b"")
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -179,6 +206,38 @@ class TestWhenTheModelCannotReadThePhotograph:
 
         assert res.status_code == 413
         assert "10 МБ" in res.json()["detail"]
+
+    async def test_a_tiny_file_declaring_a_huge_canvas_is_refused(
+        self, client, make_worker, auth_cookie
+    ):
+        """The byte cap above bounds nothing on its own.
+
+        This file is under a hundred bytes and passes it comfortably; the
+        canvas it declares is 169 megapixels, which `image.load()` would have
+        turned into half a gigabyte of RGB inside the request.
+        """
+        hr = await make_worker(role="hr")
+        person = await make_worker(role="worker")
+
+        res = await upload(client, person.id, auth_cookie(hr), a_png_declaring(13000, 13000))
+
+        # 422 and not a 500: an oversized picture is a file somebody chose, so
+        # the answer names the ceiling and the repair.
+        assert res.status_code == 422, res.text
+        assert "мегапікселів" in res.json()["detail"]
+
+    def test_a_real_phone_photograph_clears_the_ceiling(self):
+        """The guard must not refuse a picture HR would actually take.
+
+        8000x6000 is what a 48 MP phone writes at its widest setting. Only the
+        header is opened, so nothing is allocated either way; what is asserted
+        is that this size is not refused. Pillow warns above half the ceiling —
+        the band deliberately accepted — and the warning is silenced here so
+        the assertion is about the refusal and nothing else.
+        """
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+            Image.open(io.BytesIO(a_png_declaring(8000, 6000)))
 
 
 class TestHowLongTheCutOutIsGiven:
@@ -660,6 +719,26 @@ class TestReadingTheSourceFrame:
 
         response = await client.get(
             f"/api/v1/admin/workers/{target.id}/photo/source", headers=auth_cookie(target)
+        )
+
+        assert response.status_code == 403, response.text
+
+    async def test_a_foreman_cannot_read_the_directors_source_frame(
+        self, client, make_worker, auth_cookie
+    ):
+        """The same ladder the re-crop above is held to.
+
+        This route was guarded by `register_workers` and nothing else — the
+        caller was bound and never used — so it was the one photo entry point
+        that skipped `_load_target`. The uncropped frame is more of somebody's
+        card than the square the plant sees, not less.
+        """
+        director = await make_worker(role="super_admin")
+        foreman = await make_worker(role="sub_admin")
+        await upload(client, director.id, auth_cookie(director))
+
+        response = await client.get(
+            f"/api/v1/admin/workers/{director.id}/photo/source", headers=auth_cookie(foreman)
         )
 
         assert response.status_code == 403, response.text

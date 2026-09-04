@@ -108,6 +108,7 @@ async def test_a_tablet_autosave_cannot_undo_the_override(db, make_worker, make_
         db,
         shift,
         [AttendanceItem(worker_id=worker.id, is_present=False, hours=0, minutes=0)],
+        foreman,
     )
 
     row = await _row(db, shift, worker)
@@ -142,6 +143,7 @@ async def test_an_unlocked_worker_in_the_same_payload_still_saves(db, make_worke
             AttendanceItem(worker_id=locked_worker.id, is_present=True, hours=9, minutes=0),
             AttendanceItem(worker_id=free_worker.id, is_present=True, hours=4, minutes=30),
         ],
+        foreman,
     )
 
     assert (await _row(db, shift, locked_worker)).is_present is False

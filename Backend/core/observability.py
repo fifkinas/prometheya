@@ -68,6 +68,17 @@ def init_sentry() -> bool:
         traces_sample_rate=SENTRY_TRACES_SAMPLE_RATE,
         # No PII is sent: the requests carry people's names, phone numbers and payroll numbers.
         send_default_pii=False,
+        # sentry-sdk defaults this to True, and `_scrub` below cannot reach what
+        # it captures: local variables are attached to every exception FRAME,
+        # not to `request`. What that means for this plant is specific and bad.
+        # The backup job derives its key from BACKUP_ENCRYPTION_KEY and puts the
+        # database password into a `dump_env` dict for pg_dump; both are plain
+        # locals in the frames a failed backup raises through. So a night when
+        # pg_dump fell over used to ship the passphrase that decrypts every copy
+        # on Drive, and the Postgres password, to a third-party service — the one
+        # secret whose whole job is to make the copies on Drive useless to
+        # whoever holds them.
+        include_local_variables=False,
         before_send=_scrub,
         integrations=[StarletteIntegration(), FastApiIntegration()],
     )

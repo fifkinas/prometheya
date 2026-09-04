@@ -78,4 +78,13 @@ docs/language-policy.md).
 | M2-8 | Audit fix: the cabinet uses Kyiv's day, repeats the server's refusal, and can dispute a day with no row | on dev | 04.09.2026 |
 | M2-9 | Audit fix: the ask limit is keyed to the person, not to the plant's one NAT address; disputes bounded by the employment start | on dev | 04.09.2026 |
 | M2-10 | Audit fix: Ukrainian counts agree with their number (`core/plural.py`) | on dev | 04.09.2026 |
+| M2-11 | Security scan (Opus, 13 components, two adversarial voters per finding): 30 confirmed, 11 refuted — 6 of the 30 were already closed by M2-4…M2-10 | on dev | 04.09.2026 |
+| M2-12 | Scan fix: the offline replay honours the roster for attendance **and** output — either could be written for any worker id | on dev | 04.09.2026 |
+| M2-13 | Scan fix: the uncropped photo source goes through the rank ladder its three siblings enforce | on dev | 04.09.2026 |
+| M2-14 | Scan fix: `/print/mobile`, `/print/battery`, `/print/trainee` carry the shared `label_print` rate limit | on dev | 04.09.2026 |
+| M2-15 | Scan fix: photo upload refuses a decompression bomb by pixel count instead of exhausting memory | on dev | 04.09.2026 |
+| M2-16 | Scan fix: Sentry no longer captures exception frame locals — the backup passphrase and PGPASSWORD were leaving with every backup failure | on dev | 04.09.2026 |
+| M2-17 | Scan finding — **owner decision**: Google Drive refresh token and service-account key remain in git history (private repo, files since gitignored). Rotating them is a production action | planned | |
+| M2-18 | Scan finding — **owner decision**: a promoted manager's first password and their Telegram binding are both issued from one unauthenticated request keyed only on a phone number | planned | |
+| M2-19 | Scan findings still unassigned: HR→rank-6 escalation, payroll-number enumeration with lockout, two state-changing GETs, tablet socket takeover, contacts in the workers export, printer device path, host `/dev` mount | planned | |
 | M3 | This document | on dev | 03.09.2026 |

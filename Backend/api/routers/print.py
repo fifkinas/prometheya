@@ -158,7 +158,31 @@ class LabelPreviewRequest(BaseModel):
         return self
 
 
-@router.post("/mobile")
+# Both counters are shared by the whole plant: through the router's NAT hairpin
+# every screen inside the building arrives from one address. So the limits are
+# generous -- these routes already sit behind PRINT_LABELS, and a limit tight
+# enough to stop an attacker would stop a shift instead. The preview gets its
+# own, higher one because it draws on every keystroke and prints nothing.
+#
+# ONE bucket for every route that reaches the physical queue, so that the three
+# immediately below join /battery-spec and /box in it. They carried no limit at
+# all -- and PRINT_LABELS is in the base «worker» bundle, so an ordinary phone
+# could flood the queue through /mobile or /battery until a roll of labels ran
+# out, which is a roll somebody has to walk over and replace. /trainee sits
+# behind the narrower PRINT_TRAINEE_LABELS and shares the counter anyway: it
+# feeds the same rolls, and one number for "requests that put ink on a label"
+# is easier to reason about than four.
+#
+# The ceiling counts REQUESTS, not labels: one request still queues up to a
+# thousand stickers, which is what the forms are for. So 200 in ten minutes
+# cannot bite a real worker — printing a batch is choosing a number and
+# pressing a button once, and it takes 200 of those presses from the whole
+# building inside ten minutes to reach the limit.
+_print_rate = Depends(RateLimit("label_print", limit=200, window=600))
+_preview_rate = Depends(RateLimit("label_preview", limit=1200, window=600))
+
+
+@router.post("/mobile", dependencies=[_print_rate])
 async def create_mobile_print_job(
     request: PrintRequest,
     # get_db returns an AsyncSession -- the Session annotation here was simply misleading.
@@ -169,7 +193,7 @@ async def create_mobile_print_job(
     return {"status": "success", "message": f"Відправлено на принтер для {target_name}!"}
 
 
-@router.post("/battery")
+@router.post("/battery", dependencies=[_print_rate])
 async def create_battery_print_job(
     request: BatteryPrintRequest,
     db: AsyncSession = Depends(get_db),
@@ -181,7 +205,7 @@ async def create_battery_print_job(
     return {"status": "success", "message": f"Черга батарей «{name}» запущена!"}
 
 
-@router.post("/trainee")
+@router.post("/trainee", dependencies=[_print_rate])
 async def create_trainee_print_job(
     request: TraineePrintRequest,
     db: AsyncSession = Depends(get_db),
@@ -192,15 +216,6 @@ async def create_trainee_print_job(
     # invent one is a right the director hands out in «Системні ролі».
     code = await printer_service.submit_trainee_print_job(db, request, current_user)
     return {"status": "success", "message": f"Відправлено на принтер для стажера {code}!"}
-
-
-# Both counters are shared by the whole plant: through the router's NAT hairpin
-# every screen inside the building arrives from one address. So the limits are
-# generous -- these routes already sit behind PRINT_LABELS, and a limit tight
-# enough to stop an attacker would stop a shift instead. The preview gets its
-# own, higher one because it draws on every keystroke and prints nothing.
-_print_rate = Depends(RateLimit("label_print", limit=200, window=600))
-_preview_rate = Depends(RateLimit("label_preview", limit=1200, window=600))
 
 
 @router.get("/batteries")

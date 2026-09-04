@@ -1249,7 +1249,7 @@ async def recrop_worker_photo(
 async def get_worker_photo_source(
     worker_id: int,
     db: AsyncSession = Depends(get_db),
-    _current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
 ):
     """The uncropped frame, for the editor to draw a box on.
 
@@ -1258,11 +1258,18 @@ async def get_worker_photo_source(
     this is the picture before anybody chose what part of it to show. There is
     no reason for a roster to fetch it and no reason for a foreman to have it.
 
+    The right alone was the whole guard here, and it should never have been:
+    the caller was bound and then not used, so this route skipped the rank
+    ladder its three siblings — upload, re-crop and delete — all apply inside
+    the service. `current_user` now travels down to `_load_target` with them,
+    so a foreman is refused the director's frame the same way he is refused
+    the director's crop.
+
     The crop window rides in a header rather than the body because the body is
     the JPEG. `X-Photo-Crop: x,y,size` — three integers, so the editor opens
     where the last crop left off; absent when nothing has been cropped yet.
     """
-    data, box = await photo_service.get_photo_source(db, worker_id)
+    data, box = await photo_service.get_photo_source(db, worker_id, current_user)
     headers = {"Cache-Control": "private, no-store"}
     if box is not None:
         headers["X-Photo-Crop"] = f"{box.x},{box.y},{box.size}"

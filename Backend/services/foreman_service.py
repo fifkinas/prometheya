@@ -1233,13 +1233,47 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
         )
 
 
-async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances) -> None:
+async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, foreman: Worker) -> None:
     """Write the payload's attendance over whatever the shift already holds."""
     # Last entry wins if the payload names a worker twice. A queue replayed
     # from IndexedDB can carry the same worker more than once, and
     # ON CONFLICT DO UPDATE refuses to touch one row twice in a statement --
     # it would fail the whole sync, which is the shift's payroll.
     by_worker = {a.worker_id: a for a in attendances}
+    if not by_worker:
+        return
+    # The same roster the two live write routes gate on through
+    # assert_worker_on_roster, applied to the replay path -- which used to skip
+    # it entirely. So a payload could write attendance, the thing payroll is
+    # computed from, for ANY id in the plant: somebody hidden, somebody
+    # archived, somebody who has not started yet, somebody outside a senior's
+    # trade. The button was guarded and the queue behind it was not.
+    #
+    # Resolved ONCE for the whole payload rather than per worker: it is the
+    # same query and the same answer for every id in the list, and asking per
+    # id would turn one SELECT into fifty on the shift's slowest path.
+    #
+    # Dropped in silence rather than raised, exactly the way a tombstoned id is
+    # dropped below and for the same reason: this endpoint IS the offline
+    # queue, so an exception over one stale id would fail a whole shift's
+    # replay and take every honest mark in the payload with it. An offline
+    # tablet also cannot argue -- its list may simply be older than the
+    # director's decision to hide or archive somebody. Logged, so that a drop
+    # leaves a trace instead of being invisible.
+    on_roster = {w.id for w in await get_allowed_workers(db, foreman)}
+    off_roster = sorted(set(by_worker) - on_roster)
+    if off_roster:
+        logger.warning(
+            "[SYNC] Shift %s: dropped replayed attendance for %s — not on the "
+            "roster of foreman %s (hidden, archived, not started yet, or another trade)",
+            shift.id,
+            off_roster,
+            foreman.id,
+        )
+        for worker_id in off_roster:
+            by_worker.pop(worker_id, None)
+        if not by_worker:
+            return
     # An offline tablet cannot out-vote the director: replayed marks for a
     # worker whose day was reset are dropped, not applied. Only a live PUT
     # (upsert_attendance) clears the tombstone.
@@ -1311,8 +1345,33 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances) -> Non
     )
 
 
-async def _replace_shift_output(db: AsyncSession, shift: Shift, work_logs, foreman_name: str):
+async def _replace_shift_output(db: AsyncSession, shift: Shift, work_logs, foreman: Worker):
     """Replace the shift's work logs with the payload's and settle the warehouse."""
+    # The roster guard the attendance half of this endpoint now applies, applied
+    # to output for the same reason and one step further in: the live route
+    # gates `data.worker_id` through assert_worker_on_roster
+    # (api/routers/foreman.py:316), and this replay path did not. Output is what
+    # «Виробіток» counts and what the warehouse is charged for, so an unguarded
+    # id here credits production to somebody the foreman may not mark at all.
+    #
+    # Dropped and logged rather than raised, exactly as the attendance half
+    # does: the offline queue must not lose an honest shift over one stale id.
+    on_roster = {w.id for w in await get_allowed_workers(db, foreman)}
+    kept = [w for w in work_logs if w.worker_id in on_roster]
+    dropped = sorted({w.worker_id for w in work_logs} - on_roster)
+    if dropped:
+        logger.warning(
+            "[SYNC] Shift %s: dropped replayed output for %s — not on the roster "
+            "of foreman %s (hidden, archived, not started yet, or another trade)",
+            shift.id,
+            dropped,
+            foreman.id,
+        )
+    # `kept` from here on, the warehouse included: the charge is stated as a
+    # target rather than an increment (invariant 7), so it has to be computed
+    # from the rows that were actually written, never from the payload.
+    work_logs = kept
+
     res_wl = await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
     for old_log in res_wl.scalars().all():
         await db.delete(old_log)
@@ -1338,7 +1397,7 @@ async def _replace_shift_output(db: AsyncSession, shift: Shift, work_logs, forem
     )
     await db.flush()
 
-    await _charge_shift_for_output(db, shift, work_logs, foreman_name)
+    await _charge_shift_for_output(db, shift, work_logs, foreman.full_name)
 
 
 async def _notify_other_admins(db: AsyncSession, foreman: Worker, shift: Shift, background_tasks):
@@ -1383,7 +1442,7 @@ async def process_offline_sync(
     shift = await get_or_insert_shift(db, foreman.id, payload.shift_date)
 
     if payload.attendances:
-        await _upsert_attendance(db, shift, payload.attendances)
+        await _upsert_attendance(db, shift, payload.attendances, foreman)
 
     # Output is replaced only by a payload that actually carries some.
     #
@@ -1398,7 +1457,7 @@ async def process_offline_sync(
     # sheet came out empty again, this time with the rows genuinely gone rather
     # than merely unjoined.
     if payload.work_logs:
-        await _replace_shift_output(db, shift, payload.work_logs, foreman.full_name)
+        await _replace_shift_output(db, shift, payload.work_logs, foreman)
 
     # Nobody hands in a day they have not answered for. Between the payload's
     # marks and the automatic one below, which is the only window where "no row"
