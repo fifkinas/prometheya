@@ -129,7 +129,7 @@ via `refetch`, never by reloading `/`: a reload throws away the scanned
 
 ## Management — password + real Telegram 2FA
 
-`api/routers/foreman.py` → `services/foreman_service.py`. `POST /request-auth` checks code + password against Redis limits (`rate:`, `fails:`, `lockout:`; 3 bad attempts = 15-minute lockout) and returns a **`poll_token`**. A *separate* `confirm_token` goes only to the Telegram DM. `/confirm-auth/{confirm_token}` approves; `/auth-status/{poll_token}` hands back the cookie and burns the session. Both tokens are single-use and expire after `AUTH_SESSION_TTL` (300 s).
+`api/routers/foreman.py` → `services/foreman_service.py`. `POST /request-auth` checks code + password against Redis limits (`rate:`, `fails:`, `lockout:`; 3 bad attempts = 15-minute lockout) and returns a **`poll_token`**. A *separate* `confirm_token` goes only to the Telegram DM. `/confirm-auth/{confirm_token}` approves; `POST /auth-status/{poll_token}` hands back the cookie and burns the session — a POST since 04.09.2026, because a request that spends a session and sets a login cookie is not something a GET should do (M2-19-3). The route answers GET as well for one release, so the wall tablets still running the previous bundle keep polling; that leg goes once they have taken the new one. Both tokens are single-use and expire after `AUTH_SESSION_TTL` (300 s).
 
 **The two tokens must stay distinct**: when one value did both jobs, an attacker completed both 2FA steps from one machine.
 
@@ -611,7 +611,7 @@ the tablet in his hand. So since `a9f4d21e6b70` the cookie also carries a
 
 | Where | What happens |
 |---|---|
-| `POST /auth/login`, `GET /foreman/auth-status/{token}` | `open_session()` writes the row **before** the token is minted — a cookie naming a session that does not exist is one `get_current_user` refuses |
+| `POST /auth/login`, `POST /foreman/auth-status/{token}` | `open_session()` writes the row **before** the token is minted — a cookie naming a session that does not exist is one `get_current_user` refuses |
 | `get_current_user` | refuses a token whose row is missing or revoked, stamps `last_seen_at` (throttled to `SEEN_THROTTLE`, 5 min), and extends `expires_at` when the sliding renewal re-mints the cookie |
 | `GET /auth/sessions` | the person's own list, current device first |
 | `DELETE /auth/sessions/{id}` | ends one; if it is the one asking, the cookie is cleared in the same response and `ended_self` says so |

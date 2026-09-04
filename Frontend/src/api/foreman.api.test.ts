@@ -113,3 +113,25 @@ describe('getWorkers', () => {
         expect(worker).toMatchObject({ spec_order: 3, is_management: true });
     });
 });
+
+describe('getAuthStatus', () => {
+    /**
+     * The poll that completes a login is a POST, not a GET (M2-19-3).
+     *
+     * Nothing on the calling side can catch this: `useForemanLogin` spies on
+     * this function, and the client's 401 rule matches by URL prefix and never
+     * looks at the verb. So the verb is asserted here or nowhere — and the two
+     * sides disagreeing is silent on screen, because a 405 is neither the 404
+     * that ends the wait nor a network blink: the tablet just polls forever.
+     */
+    it('spends the session with a POST, and sends no body with it', async () => {
+        vi.mocked(api.post).mockResolvedValue({ status: 'approved' });
+
+        await foremanApi.getAuthStatus('tok en/1');
+
+        expect(api.get).not.toHaveBeenCalled();
+        const [url, body] = vi.mocked(api.post).mock.calls[0]!;
+        expect(url).toBe('/api/v1/foreman/auth-status/tok%20en%2F1');
+        expect(body).toBeUndefined();
+    });
+});

@@ -351,8 +351,18 @@ export const foremanApi = {
             pin_code: pinCode,
         }),
 
+    /**
+     * The login poll — a POST, because the answer to it mints a cookie.
+     *
+     * It reads like a read and it is not: reaching this URL burns the session
+     * and hands back the session cookie. A GET is the one verb everything on
+     * the web feels free to repeat by itself — a prefetch, a link scanner, an
+     * address-bar completion — and any of those spends a login nobody asked
+     * for (M2-19-3). Bodyless, like `confirmAuth` and `denyAuth` beside it:
+     * the token is in the path and there is nothing else to send.
+     */
     getAuthStatus: (pollToken: string) =>
-        api.get<{ status: string }>(`/api/v1/foreman/auth-status/${encodeURIComponent(pollToken)}`),
+        api.post<{ status: string }>(`/api/v1/foreman/auth-status/${encodeURIComponent(pollToken)}`),
 
     confirmAuth: (confirmToken: string) =>
         api.post<{ status: string; detail?: string }>(

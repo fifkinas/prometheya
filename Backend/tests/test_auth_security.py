@@ -529,8 +529,57 @@ async def test_a_management_login_issues_the_long_cookie(client, make_worker, mo
     confirmed = await client.post(f"/api/v1/foreman/confirm-auth/{confirm_token}")
     assert confirmed.status_code == 200, confirmed.text
 
-    status = await client.get(f"/api/v1/foreman/auth-status/{poll_token}")
+    status = await client.post(f"/api/v1/foreman/auth-status/{poll_token}")
     assert status.json()["status"] == "approved"
+    assert f"Max-Age={MANAGEMENT_SESSION_EXPIRE_MINUTES * 60}" in status.headers["set-cookie"]
+
+
+@pytest.mark.parametrize("verb", ["post", "get"])
+async def test_the_login_poll_answers_both_verbs_for_one_release(
+    client, make_worker, monkeypatch, verb
+):
+    """M2-19-3: the poll became a POST, and the GET leg is still load-bearing.
+
+    Reaching this URL burns the session and sets a cookie, which is not
+    something a GET should do — a prefetcher or a link scanner spends somebody
+    else's login. But every wall tablet in the shop is running the bundle it
+    was last given and polls with GET every two seconds, and a 405 there is
+    neither the 404 that ends the wait nor a network blink: `useForemanLogin`
+    would log a warning and spin until a person walked over. So both, for one
+    release, and this test is what stops the GET being dropped early by
+    somebody tidying up.
+    """
+    import services.telegram_service as tg
+    from core.security import MANAGEMENT_SESSION_EXPIRE_MINUTES
+
+    sent_payloads: list[str] = []
+
+    async def record(chat_id, text, *, reply_markup=None, **kwargs):
+        if reply_markup:
+            sent_payloads.append(reply_markup["inline_keyboard"][0][0]["callback_data"])
+        return True
+
+    monkeypatch.setattr(tg, "send_message", record)
+    await _reset_request_auth_budget()
+
+    boss = await make_worker(role="super_admin", pin_code="1234")
+    resp = await client.post(
+        "/api/v1/foreman/request-auth",
+        json={"foreman_code": boss.unique_code, "pin_code": "1234"},
+    )
+    assert resp.status_code == 200, resp.text
+    poll_token = resp.json()["poll_token"]
+
+    confirm_token = sent_payloads[0].split("_", 2)[2]
+    await client.post(f"/api/v1/foreman/confirm-auth/{confirm_token}")
+
+    status = await getattr(client, verb)(f"/api/v1/foreman/auth-status/{poll_token}")
+
+    assert status.status_code == 200, status.text
+    assert status.json()["status"] == "approved"
+    # Both legs complete the login, cookie and all — a leg that answered 200
+    # and set nothing would be worse than a 405, because the screen would say
+    # nothing at all.
     assert f"Max-Age={MANAGEMENT_SESSION_EXPIRE_MINUTES * 60}" in status.headers["set-cookie"]
 
 

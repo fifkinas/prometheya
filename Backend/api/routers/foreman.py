@@ -128,8 +128,9 @@ async def request_foreman_auth(
     return {"status": "pending", "poll_token": poll_token}
 
 
-@router.get(
+@router.api_route(
     "/auth-status/{poll_token}",
+    methods=["POST", "GET"],
     dependencies=[Depends(RateLimit("auth_status", limit=400, window=600))],
 )
 async def check_auth_status(
@@ -138,6 +139,25 @@ async def check_auth_status(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ):
+    """The tablet's poll — and the request that actually mints the cookie.
+
+    A GET that changes state, which is what M2-19-3 named: reaching this URL
+    burns the session and sets a login cookie, and a GET is the one verb the
+    web treats as safe to repeat on its own. A prefetcher, a link scanner, an
+    address-bar autocomplete or a «відкрити в новій вкладці» spends somebody's
+    login without anybody clicking anything.
+
+    **Both verbs for one release, and the GET leg is not dead weight.** Every
+    wall tablet in the shop is running the bundle it was last given, polling
+    this URL every two seconds; a 405 is neither the 404 that ends the wait
+    nor a network blink, so `useForemanLogin` would log a warning and spin
+    until somebody walked over. The GET goes in a later release, once the
+    tablets have taken the new bundle.
+
+    `/auth/check` is deliberately NOT part of this. Making that one a POST
+    would reverse the 19.08.2026 autologin decision and close nothing —
+    `/?session=<id>` is the same top-level link either way.
+    """
     status, worker = await foreman_service.check_auth_session_status(poll_token, db)
     if worker:
         # Long-lived by role (session_expire_minutes): this endpoint only ever

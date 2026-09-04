@@ -53,7 +53,7 @@ describe('session death reporting', () => {
     it('stays quiet while the foreman is still proving who he is', async () => {
         vi.stubGlobal('fetch', answer(401, { detail: 'Невірний пароль' }));
 
-        await expect(api.get('/api/v1/foreman/auth-status/abc')).rejects.toBeInstanceOf(ApiError);
+        await expect(api.post('/api/v1/foreman/auth-status/abc')).rejects.toBeInstanceOf(ApiError);
 
         expect(onExpired).not.toHaveBeenCalled();
     });

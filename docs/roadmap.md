@@ -84,7 +84,15 @@ docs/language-policy.md).
 | M2-14 | Scan fix: `/print/mobile`, `/print/battery`, `/print/trainee` carry the shared `label_print` rate limit | deployed | 04.09.2026 |
 | M2-15 | Scan fix: photo upload refuses a decompression bomb by pixel count instead of exhausting memory | deployed | 04.09.2026 |
 | M2-16 | Scan fix: Sentry no longer captures exception frame locals — the backup passphrase and PGPASSWORD were leaving with every backup failure | deployed | 04.09.2026 |
-| M2-17 | Scan finding — **owner decision**: Google Drive refresh token and service-account key remain in git history (private repo, files since gitignored). Rotating them is a production action | planned | |
-| M2-18 | Scan finding — **owner decision**: anybody knowing the contact of a password account that has no password yet can set one and then bind their own Telegram, because the bot gates binding on the password they just set. Four states feed it, incl. «Скинути пароль». Schemes compared 04.09.2026; D (a bounded first-password window) recommended | planned | |
-| M2-19 | Scan findings still unassigned: HR→rank-6 escalation, payroll-number enumeration with lockout, two state-changing GETs, tablet socket takeover, contacts in the workers export, printer device path, host `/dev` mount | planned | |
+| M2-17-1 | Scan fix: CI and pre-commit refuse a commit carrying a credential file — the guard that stops the next one | on dev | 04.09.2026 |
+| M2-17-2 | Scan finding — **owner decision, owner-run**: the Google Drive refresh token and the service-account key are still in git history (private repo, files since gitignored). Rotating them is a production action; the runbook goes to `docs/backups.md`. **`BACKUP_ENCRYPTION_KEY` is not rotated** — it was never in a git tree, and changing it makes every dump on Drive unopenable | planned | |
+| M2-18 | Scan fix (scheme D): the first password lives in a bounded window. `workers.first_password_open_until`, stamped by the four events that leave an account passwordless and cleared when it is used; outside it `/auth/identify` answers as it answers a stranger. `POST /admin/worker/{id}/reopen-first-password` (ASSIGN_ROLES) opens another hour. `set-first-password` stops handing back the Telegram binding link | on dev | 04.09.2026 |
+| M2-19-1 | Scan fix: HR cannot promote a card she has just minted — an upward grant needs an appointee who already holds a credential and a bound Telegram | on dev | 04.09.2026 |
+| M2-19-2 | Scan finding: the bot tells a real payroll number from an invented one, and its lockout is keyed to the account a stranger names | planned | |
+| M2-19-3 | Scan fix: `/foreman/auth-status` becomes a POST — it burns a session and mints a cookie. GET answered for one release, until the wall tablets take the new bundle | on dev | 04.09.2026 |
+| M2-19-4 | Scan finding: a revoked kiosk password never reaches an already-open socket, and a duplicated kiosk cookie silently steals the delivery address. Plus WS message-size, rate and connection caps | planned | |
+| M2-19-5 | Scan fix: contacts leave the foreman's «Працівники» sheet — the two columns follow EXPORT_SALARY, the route stays on DOWNLOAD_EXCEL | on dev | 04.09.2026 |
+| M2-19-6 | Scan finding: a printer path that merely exists reports «Готово» with nothing coming off the roll — `is_char_device()` in four places | planned | |
+| M2-19-7 | Scan finding: the container may write the host's `/dev`, including the three godex symlinks it depends on. `- /dev:/dev:ro`, and `c 116:* rmw` leaves `device_cgroup_rules` | planned | |
+| M2-19-8 | Scan finding: `/start appeal_…` broadcasts on behalf of a chat that resolves to nobody | planned | |
 | M3 | This document | deployed | 04.09.2026 |
