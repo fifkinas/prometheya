@@ -41,6 +41,27 @@ MAX_SESSIONS_PER_TABLET = int(os.getenv("MAX_SESSIONS_PER_TABLET", 5))
 PRINT_GRANT_TTL = int(os.getenv("PRINT_GRANT_TTL", 900))
 PRINT_GRANT_MAX_USES = int(os.getenv("PRINT_GRANT_MAX_USES", 5))
 
+# The socket's denial-of-service ceilings, and they are in-process rather than
+# in Redis like core/ratelimit.py deliberately. That limiter fails OPEN when
+# Redis is unreachable, which is the right call for an HTTP route and the wrong
+# one here: a Redis outage must not be the moment these caps evaporate. Nor may
+# it be the moment the plant's tablets are locked out of the socket that
+# carries their QR codes, which is what a fail-CLOSED Redis limiter would do.
+# A plain integer in this process answers correctly whatever Redis is doing.
+#
+# Every number is roughly twenty-five times a measured peak: a ceiling on
+# absurdity, not a throttle anybody legitimate can feel. The measurements, from
+# Frontend/src/TabletApp/useKioskSocket.ts — a tablet sends one `get_qr` every
+# 90 s and one `pong` per 20 s server ping, so four frames a minute, maybe
+# fifteen through a login-and-print. The largest legitimate frame is the print
+# payload: a payroll number, a role, two integers and a 32-character token, a
+# few hundred bytes. And there is one socket per wall tablet — sixteen slots in
+# the plant today — plus whatever management dashboards are open.
+WS_MAX_MESSAGE_BYTES = int(os.getenv("WS_MAX_MESSAGE_BYTES", 65536))
+WS_MAX_MESSAGES_PER_MINUTE = int(os.getenv("WS_MAX_MESSAGES_PER_MINUTE", 240))
+WS_MAX_CONNECTIONS = int(os.getenv("WS_MAX_CONNECTIONS", 500))
+WS_MAX_CONNECTIONS_PER_IP = int(os.getenv("WS_MAX_CONNECTIONS_PER_IP", 40))
+
 
 @dataclass(slots=True)
 class QrSession:
@@ -226,29 +247,88 @@ class ConnectionManager:
         # print_token -> PrintGrant
         self.print_grants: dict[str, PrintGrant] = {}
 
+        # How many sockets each address is holding open, for the caps above.
+        # Two dictionaries because the count has to be undone on disconnect and
+        # the socket is the only thing `disconnect` is handed.
+        self.connections_per_ip: dict[str, int] = {}
+        self.ws_to_ip: dict[WebSocket, str] = {}
+
     # --- Connections ---
 
-    async def connect(self, websocket: WebSocket, tablet_id: str | None = None):
+    def has_room_for(self, client_ip: str) -> bool:
+        """Whether another socket may be accepted from this address.
+
+        Asked BEFORE `accept()`, because a handshake that has been accepted has
+        already cost what it costs. Two ceilings rather than one: the global
+        number protects the process, and the per-address number stops one
+        machine on the LAN from spending the whole global budget and starving
+        the wall tablets — which is the shape a denial of service here takes.
+        """
+        if len(self.active_connections) >= WS_MAX_CONNECTIONS:
+            return False
+        return self.connections_per_ip.get(client_ip, 0) < WS_MAX_CONNECTIONS_PER_IP
+
+    async def connect(
+        self, websocket: WebSocket, tablet_id: str | None = None, *, client_ip: str | None = None
+    ):
         """
         `tablet_id` comes from the kiosk cookie (`core.security.kiosk_device_id`)
         and never from the client: it is the address `send_auth_success` writes
         to, so a device that could name its own id could take delivery of a
-        neighbouring tablet's unlock. Sockets without one — a manager's dashboard,
-        a plant that has not set the kiosk password — get a per-connection id and
-        behave exactly as they did before.
+        neighbouring tablet's unlock. It is passed only while that cookie
+        CURRENTLY authorises — `kiosk_device_id` checks the signature and the
+        `typ` claim but not `kiosk_ver`, so a cookie minted against a password
+        that has since been changed still yields a real id. Sockets without one
+        — a manager's dashboard, a plant that has not set the kiosk password, a
+        tablet whose cookie has gone stale — get a per-connection id and behave
+        exactly as they did before.
+
+        `client_ip` is bookkeeping for `has_room_for`, and optional because the
+        manager's own tests drive it with sockets that have no peer.
         """
         await websocket.accept()
         self.active_connections.add(websocket)
 
+        if client_ip is not None:
+            self.ws_to_ip[websocket] = client_ip
+            self.connections_per_ip[client_ip] = self.connections_per_ip.get(client_ip, 0) + 1
+
         resolved = tablet_id or f"anon-{secrets.token_hex(6)}"
+        displaced = self.tablet_to_ws.get(resolved)
         self.ws_to_tablet[websocket] = resolved
         self.tablet_to_ws[resolved] = websocket
+
+        if (
+            displaced is not None
+            and displaced is not websocket
+            and displaced in self.active_connections
+        ):
+            # Two live sockets answering to one tablet name, and the newcomer
+            # takes delivery from here on — which is right for the ordinary
+            # cause: a reconnect that overtook the old handler's `finally`,
+            # because the shop-floor Wi-Fi blinked and the tablet was back
+            # before the 60 s read timeout noticed it had gone. That is why
+            # this is a line in the log rather than a refusal, and why it is
+            # INFO: on this network it happens by itself.
+            #
+            # The cause worth being able to grep for is the other one — two
+            # devices holding the SAME kiosk cookie, one of which then stops
+            # receiving its own unlocks with nothing on screen to say so.
+            logger.info("[WS] Планшет %s перехоплено іншим з'єднанням", resolved)
 
         logger.info("[WS] Планшет підключено. Всього: %s", len(self.active_connections))
 
     def disconnect(self, websocket: WebSocket):
         self.active_connections.discard(websocket)
         self.dashboard_subscribers.discard(websocket)
+
+        client_ip = self.ws_to_ip.pop(websocket, None)
+        if client_ip is not None:
+            remaining = self.connections_per_ip.get(client_ip, 1) - 1
+            if remaining > 0:
+                self.connections_per_ip[client_ip] = remaining
+            else:
+                self.connections_per_ip.pop(client_ip, None)
 
         tablet_id = self.ws_to_tablet.pop(websocket, None)
         # Only if this socket is still the current one. A tablet that reconnected

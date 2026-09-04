@@ -22,11 +22,16 @@ import pytest_asyncio
 from fastapi import WebSocketDisconnect
 from sqlalchemy.future import select
 
+import services.ws_manager as ws_manager_module
 from api.routers import websocket as websocket_module
 from api.routers.websocket import websocket_endpoint
 from core.security import create_access_token, create_kiosk_token, kiosk_device_id
 from database.models import PrintLog, Worker
-from services.ws_manager import manager
+from services.ws_manager import (
+    WS_MAX_MESSAGE_BYTES,
+    WS_MAX_MESSAGES_PER_MINUTE,
+    manager,
+)
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -116,6 +121,12 @@ def clean_manager():
     manager.tablet_to_ws.clear()
     manager.ws_to_tablet.clear()
     manager.print_grants.clear()
+    # The connection accounting behind the per-address cap. Every scripted
+    # socket in this file arrives from one address, so a count left behind by a
+    # test that never reached the endpoint's `finally` would spend the next
+    # test's budget.
+    manager.connections_per_ip.clear()
+    manager.ws_to_ip.clear()
 
 
 @pytest.fixture
@@ -434,6 +445,53 @@ async def test_a_stale_kiosk_cookie_no_longer_claims_a_tablets_name(wired, monke
 
     assert names[0] != kiosk_device_id(stale), "a revoked cookie may not name a tablet"
     assert names[0].startswith("anon-")
+
+
+async def test_an_oversized_frame_closes_the_socket(wired):
+    # The application's own twin of uvicorn's --ws-max-size, so the cap holds
+    # however the process was started. The largest legitimate frame is a print
+    # payload of a few hundred bytes.
+    padding = "x" * (WS_MAX_MESSAGE_BYTES + 10)
+    ws = _ScriptedSocket([json.dumps({"action": "pong", "pad": padding})])
+
+    await websocket_endpoint(ws)
+
+    assert ws.closed_with == 1009
+    assert ws.sent == []
+
+
+async def test_a_flood_of_frames_closes_the_socket(wired):
+    # Malformed frames are counted too: they are the cheapest thing to send,
+    # and the loop used to skip past them without charging anything.
+    ws = _ScriptedSocket(["not json at all"] * (WS_MAX_MESSAGES_PER_MINUTE + 1))
+
+    await websocket_endpoint(ws)
+
+    assert ws.closed_with == 1008
+
+
+async def test_one_address_may_not_hold_every_socket(wired, monkeypatch):
+    """
+    A global cap alone protects the process and not the plant: one machine on
+    the LAN could spend the whole budget and leave the wall tablets unable to
+    connect. The refusal happens before `accept()`, and it is 1013 rather than
+    the LAN gate's 1008 — this one is temporary, and coming back later is
+    exactly what the tablet does by itself.
+    """
+    monkeypatch.setattr(ws_manager_module, "WS_MAX_CONNECTIONS_PER_IP", 1)
+    refused: list[_ScriptedSocket] = []
+
+    def open_a_second_one():
+        second = _ScriptedSocket([])
+        refused.append(second)
+        return websocket_endpoint(second)
+
+    held = _ScriptedSocket([open_a_second_one])
+
+    await websocket_endpoint(held)
+
+    assert refused[0].closed_with == 1013
+    assert refused[0].sent == []
 
 
 async def test_an_unconfigured_password_leaves_the_plant_printing(wired):

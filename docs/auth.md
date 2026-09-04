@@ -215,6 +215,25 @@ The whole path, end to end: assign the role → the person opens the site and ty
 
 `RateLimit.key_by` may now be `async def`; `__call__` awaits it if what it returns is awaitable. Use this pattern for any future route the whole shop floor hits; do not simply raise the address limit.
 
+### The socket has its own ceilings, and they are not Redis-backed
+
+`RateLimit` guards HTTP routes. `/ws` had nothing: it accepted an unbounded number of connections, an unbounded number of frames on each, and — on uvicorn's default `--ws-max-size` — 16 MB per frame, all of it before a single cookie was read. Four numbers in `services/ws_manager.py` close that (M2-19-4, 04.09.2026), each overridable by an env var of the same name:
+
+| | default | what it bounds |
+|---|---|---|
+| `WS_MAX_MESSAGE_BYTES` | 65536 | one frame; over it the socket closes with 1009 |
+| `WS_MAX_MESSAGES_PER_MINUTE` | 240 | frames per connection per fixed minute; over it, 1008 |
+| `WS_MAX_CONNECTIONS` | 500 | open sockets in the process |
+| `WS_MAX_CONNECTIONS_PER_IP` | 40 | open sockets from one address |
+
+Both connection caps are refused **before** `accept()` and with code 1013, not the LAN gate's 1008: that refusal is temporary and the client should come back, which is exactly what a tablet does by itself. A global cap alone would protect the process and not the plant — one machine on the LAN could spend the whole budget and leave sixteen wall tablets unable to connect — so the per-address cap is the one that matters and the global one is the backstop.
+
+**In-process integers, deliberately, where `core/ratelimit.py` uses Redis.** That limiter fails open when Redis is unreachable, which is right for an HTTP route and wrong here: a Redis outage must not be the moment these ceilings evaporate, and a fail-*closed* Redis limiter would be worse still — it would lock the plant's tablets out of the socket that carries their QR codes. A plain integer answers correctly whatever Redis is doing. The frame counter is a per-connection local, so there is no shared dictionary to leak; a fixed window rather than a rolling one, since the worst it allows is two budgets across one boundary.
+
+Every number is roughly twenty-five times a measured peak — a ceiling on absurdity, not a throttle anybody legitimate can feel. From `useKioskSocket.ts`: one `get_qr` per 90 s and one `pong` per 20 s server ping, so four frames a minute, maybe fifteen through a whole login-and-print; the largest legitimate frame is the print payload, a few hundred bytes; and there is one socket per wall tablet, sixteen in the plant today, plus whatever dashboards are open. The frame count is charged **before** the JSON parse, so a stream of malformed frames — the cheapest thing there is to send — costs what a real one costs.
+
+uvicorn is started with `--ws-max-size 262144` in both `Backend/Dockerfile` and `docker-compose.yml`. It is set higher than `WS_MAX_MESSAGE_BYTES` on purpose: anything between the two is refused by the endpoint, where the reason reaches the log, rather than dropped inside the protocol layer. The application cap is what actually holds — it survives the process being started some other way, by a local `uvicorn --reload`, by the tests, or by a future gunicorn worker.
+
 ## The factory-LAN policy (netpolicy)
 
 `core/netpolicy.py`. With svarog.net.ua on the internet, WHO may connect from

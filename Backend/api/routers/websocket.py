@@ -2,6 +2,7 @@
 import asyncio
 import json
 import secrets
+import time
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
@@ -9,7 +10,9 @@ from sqlalchemy.future import select
 
 from core.crud import create_print_log
 from core.log_context import log_context
+from core.logger import logger
 from core.netpolicy import connection_on_factory_lan
+from core.ratelimit import client_ip
 from core.schemas import PrintRequest
 from core.security import (
     Permission,
@@ -22,7 +25,11 @@ from core.security import (
 from core.sessions import session_still_open
 from database.config import AsyncSessionLocal
 from database.models import Worker
-from services.ws_manager import manager
+from services.ws_manager import (
+    WS_MAX_MESSAGE_BYTES,
+    WS_MAX_MESSAGES_PER_MINUTE,
+    manager,
+)
 
 router = APIRouter()
 
@@ -154,6 +161,16 @@ async def websocket_endpoint(websocket: WebSocket):
         await websocket.close(code=1008)
         return
 
+    # Capacity, asked after the gate above so that an off-site director is
+    # refused for the right reason. 1013 rather than the gate's 1008: this
+    # refusal is temporary and the client should come back, which is exactly
+    # what the tablet does on its own.
+    peer = client_ip(websocket)
+    if not manager.has_room_for(peer):
+        logger.warning("[WS] Відмовлено %s: досягнуто ліміт відкритих сокетів", peer)
+        await websocket.close(code=1013)
+        return
+
     # The second half of the kiosk question. The LAN gate above says the device
     # is inside the plant; this says it is one of OUR tablets and not a phone
     # somebody carried in. The handshake still succeeds without it — the socket
@@ -175,7 +192,7 @@ async def websocket_endpoint(websocket: WebSocket):
     # else with the socket, and it displaced the live tablet in `tablet_to_ws`
     # anyway, taking delivery of unlocks meant for it.
     tablet_id = kiosk_device_id(kiosk_cookie) if kiosk_token_is_valid(kiosk_cookie) else None
-    await manager.connect(websocket, tablet_id)
+    await manager.connect(websocket, tablet_id, client_ip=peer)
 
     async def keep_alive():
         try:
@@ -187,9 +204,42 @@ async def websocket_endpoint(websocket: WebSocket):
 
     ping_task = asyncio.create_task(keep_alive())
 
+    # Per-connection, so there is no shared dictionary to clean up when the
+    # socket dies — a leak in the DOS defence would be a denial of service of
+    # its own. A fixed window rather than a rolling one: the worst it allows is
+    # two budgets across one boundary, and the budget is already twenty-five
+    # times what a tablet sends.
+    window_started = time.monotonic()
+    frames_in_window = 0
+
     try:
         while True:
             data = await asyncio.wait_for(websocket.receive_text(), timeout=60.0)
+
+            now = time.monotonic()
+            if now - window_started >= 60.0:
+                window_started = now
+                frames_in_window = 0
+            frames_in_window += 1
+
+            # Charged before the parse, so a stream of malformed frames — the
+            # cheapest thing there is to send — costs what a real one costs.
+            # The loop below `continue`s past a JSONDecodeError for free.
+            if frames_in_window > WS_MAX_MESSAGES_PER_MINUTE:
+                logger.warning("[WS] Забагато кадрів із %s — сокет закрито", peer)
+                await websocket.close(code=1008)
+                return
+
+            if len(data) > WS_MAX_MESSAGE_BYTES:
+                # The application's own twin of uvicorn's `--ws-max-size`, so
+                # the cap survives the process being started some other way: a
+                # local `uvicorn --reload`, the tests, a future gunicorn
+                # worker. The flag is set higher than this, so anything between
+                # the two is refused here — where the reason can be logged
+                # instead of vanishing into the protocol layer.
+                logger.warning("[WS] Кадр на %s Б із %s — сокет закрито", len(data), peer)
+                await websocket.close(code=1009)
+                return
 
             try:
                 payload = json.loads(data)

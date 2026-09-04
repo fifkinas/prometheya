@@ -269,6 +269,32 @@ async def test_disconnect_does_not_touch_other_sockets(manager):
     assert b in manager.ws_to_tablet
 
 
+async def test_a_closed_socket_gives_its_slot_back(manager):
+    # The per-address cap is only as good as its bookkeeping: a count that is
+    # never given back would refuse a tablet its own socket after enough
+    # reconnects, which is a denial of service written by us.
+    ws = FakeWS()
+    await manager.connect(ws, a_wall(), client_ip="192.168.0.7")
+    assert manager.connections_per_ip["192.168.0.7"] == 1
+    assert manager.has_room_for("192.168.0.7")
+
+    manager.disconnect(ws)
+
+    assert "192.168.0.7" not in manager.connections_per_ip
+    assert ws not in manager.ws_to_ip
+
+
+async def test_a_socket_with_no_peer_is_still_admitted(manager):
+    # `client_ip` is optional so that the manager can be exercised without a
+    # WebSocket that has a peer at all — which is how every other test in this
+    # file drives it, and how a future caller with no handshake would.
+    ws = FakeWS()
+    await manager.connect(ws, a_wall())
+
+    assert ws in manager.active_connections
+    assert manager.connections_per_ip == {}
+
+
 async def test_a_reconnect_that_overtakes_the_old_handler_stays_reachable(manager):
     """
     The tablet is back before the previous handler's `finally` has run — normal
