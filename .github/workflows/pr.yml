@@ -206,3 +206,26 @@ jobs:
 
       - name: 🗣️ Comments English, UI Ukrainian
         run: python3 scripts/check_comment_language.py
+
+  # deploy.yml searches the built IMAGE for the Google keys (🔍 Verify no secrets
+  # baked into the image). This searches the REPOSITORY, which is a different
+  # question: the image is what runs, and the tree is what anyone with read
+  # access can pull. A key pushed to `dev` is burned whether or not an image
+  # ever carried it — and two of them already were, which is why the script
+  # exists at all.
+  #
+  # Its own job rather than a step in the language one: it must stay a distinct
+  # red tick, and a job added is a job added — renaming an existing one would
+  # quietly drop whatever branch protection names it.
+  secrets:
+    name: 🔑 No credential in the tree
+    runs-on: ubuntu-latest
+    steps:
+      # Depth 1 on purpose. This gate is about what is tracked at this commit,
+      # not about history — history already carries the two Google keys and the
+      # answer to that is rotation, not a red tick on every push.
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🔑 Nothing tracked that looks like a key
+        run: python3 scripts/check_committed_secrets.py

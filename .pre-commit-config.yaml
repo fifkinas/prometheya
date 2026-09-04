@@ -21,12 +21,26 @@ repos:
         files: ^(Backend|scripts|docs)/
         args: [--markdown-linebreak-ext=md]
       - id: check-merge-conflict
+      # Content-based, per staged file, and it catches the one shape that is
+      # never recoverable by editing the commit: a private key. Runs on
+      # everything — a key pasted into a .tsx is still a key.
+      - id: detect-private-key
 
   - repo: local
     hooks:
       - id: comment-language
         name: comments/test names English, UI strings Ukrainian
         entry: python scripts/check_comment_language.py
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      # detect-private-key above reads what is staged; this reads what git is
+      # already tracking, so it also catches a key that was force-added in an
+      # earlier commit on this branch and is only now on its way out.
+      - id: committed-secrets
+        name: no credential tracked by git
+        entry: python scripts/check_committed_secrets.py
         language: system
         pass_filenames: false
         always_run: true
