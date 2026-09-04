@@ -23,6 +23,23 @@ FRONTEND_URL = os.getenv("FRONTEND_URL", "http://192.168.0.109:3000")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 
+def escape_html(value: object) -> str:
+    """Anything a person typed, made safe to interpolate into an HTML message.
+
+    `send_message` defaults to parse_mode="HTML", so a fragment somebody typed
+    is parsed as markup. A bare «<» in a worker's own words is not an attempt
+    at anything — «відпрацював < 8 год» — but Telegram answers 400
+    can't-parse-entities and a 4xx is never retried: the notification is
+    simply lost, and the log line is all that is left of it. The injection is
+    the other half — a message composed with our own <b> tags will honour
+    somebody else's <a href> just as happily.
+
+    Everything worker- or operator-typed goes through here; our own tags are
+    written outside it.
+    """
+    return html.escape(str(value))
+
+
 def public_button_url(path: str = "") -> str | None:
     """`FRONTEND_URL + path` if Telegram will accept it in a button, else None.
 

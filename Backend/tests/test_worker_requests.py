@@ -25,12 +25,14 @@ test_payments.py does it, and the two helpers borrowed from that file are what
 keep the suite honest on the 1st of a month.
 """
 
+import asyncio
 from datetime import timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
+from starlette.requests import Request
 
 from core.errors import ConflictError, ValidationError
 from core.timeutils import now_kyiv, today_kyiv
@@ -39,6 +41,7 @@ from database.models import (
     Attendance,
     Shift,
     Specialization,
+    Worker,
     WorkerJournalEntry,
     WorkerRequest,
 )
@@ -106,6 +109,43 @@ def worked(db):
     return _worked
 
 
+@pytest.fixture(autouse=True)
+async def drained_fanout():
+    """No test leaves a Telegram send in flight.
+
+    Both notification helpers hand their sends to a task now, so the phone's
+    answer never waits on the network. A task still running when the test's
+    event loop closes would be a warning nobody can trace back — and, worse,
+    a send that outlives `monkeypatch` would find the REAL `send_message`
+    restored and reach the factory's live bot (invariant 26). This drains
+    before either happens; a test that asserts on the outgoing text drains in
+    its own body first, and finds nothing left here.
+    """
+    yield
+    await worker_requests.wait_for_notifications()
+
+
+@pytest.fixture
+def telegram_out(monkeypatch):
+    """Everything the module actually sends, captured as (chat_id, text).
+
+    At `send_message`, the single point every outbound message goes through
+    (docs/testing.md): the autouse guard in conftest already swallows it, and
+    this replaces the swallow with a recorder so a test can read the composed
+    text. Nothing reaches api.telegram.org either way.
+    """
+    import services.telegram_service as tg
+
+    sent: list[tuple[str, str]] = []
+
+    async def record(chat_id, text, *args, **kwargs):
+        sent.append((chat_id, text))
+        return True
+
+    monkeypatch.setattr(tg, "send_message", record)
+    return sent
+
+
 def days_ago(n: int):
     return today_kyiv() - timedelta(days=n)
 
@@ -166,6 +206,123 @@ class TestAsking:
     async def test_a_dispute_about_a_day_that_has_not_happened_is_refused(self, db, make_worker):
         # Disputing tomorrow is not a dispute, it is a prediction.
         person = await make_worker("worker")
+
+        with pytest.raises(ValidationError) as raised:
+            await worker_requests.create_request(
+                db,
+                person,
+                kind="dispute",
+                work_date=today_kyiv() + timedelta(days=1),
+                message="Мене там не буде",
+            )
+
+        assert "ще не настав" in str(raised.value)
+
+    async def test_a_dispute_about_a_day_before_the_person_started_here_is_refused(
+        self, db, make_worker
+    ):
+        """The other end of the same rule. A future day was refused and nothing
+        was refused underneath, so one person could open a dispute for every day
+        since the calendar began — the partial unique is per (worker, day), so
+        distinct days never collide, and each accepted row is a Telegram message
+        to every EXPORT_SALARY holder.
+
+        The bound is the person's own first day, not a number of months: a day
+        before you worked here is not a day you can have been marked wrong on.
+        """
+        started = days_ago(30)
+        person = await make_worker("worker", employed_since=started)
+
+        with pytest.raises(ValidationError) as raised:
+            await worker_requests.create_request(
+                db,
+                person,
+                kind="dispute",
+                work_date=started - timedelta(days=1),
+                message="Мене не відмітили",
+            )
+
+        # The refusal names the reason AND what to do about it — the date in
+        # the card is the thing a person can actually get corrected.
+        assert str(raised.value) == (
+            f"Ви працюєте на заводі з {started:%d.%m.%Y} — "
+            f"оскаржити можна лише цей день або пізніший. "
+            f"Якщо дата початку роботи у вашій картці неправильна, "
+            f"скажіть про це у відділі кадрів."
+        )
+
+    async def test_a_planned_start_date_bounds_the_dispute_too(self, db, make_worker):
+        """`starts_on` is the plan and `employed_since` is the fact — the plan
+        is cleared the moment it arrives, so at most one of them is set and
+        either one answers «since when»."""
+        starts = days_ago(3)
+        person = await make_worker("worker", starts_on=starts)
+
+        with pytest.raises(ValidationError) as raised:
+            await worker_requests.create_request(
+                db,
+                person,
+                kind="dispute",
+                work_date=starts - timedelta(days=1),
+                message="Мене не відмітили",
+            )
+
+        assert f"з {starts:%d.%m.%Y}" in str(raised.value)
+
+    async def test_a_day_inside_the_employment_is_an_ordinary_dispute(self, db, make_worker):
+        """And no attendance row is required for it, because
+        «я був, а мене не відмітили» is the main reason this button exists:
+        demanding the record that is being disputed would refuse exactly the
+        case the feature is for.
+        """
+        person = await make_worker("worker", employed_since=days_ago(30))
+
+        created = await worker_requests.create_request(
+            db,
+            person,
+            kind="dispute",
+            work_date=days_ago(2),
+            message="Був на зміні, у табелі порожньо",
+        )
+
+        assert created["status"] == "open"
+        assert created["work_date"] == days_ago(2).isoformat()
+
+    async def test_the_first_day_itself_is_disputable(self, db, make_worker):
+        """The bound is inclusive: the day somebody started is a day they
+        worked, and it is the likeliest one to have been marked wrong."""
+        started = days_ago(10)
+        person = await make_worker("worker", employed_since=started)
+
+        created = await worker_requests.create_request(
+            db, person, kind="dispute", work_date=started, message="Перший день не порахували"
+        )
+
+        assert created["work_date"] == started.isoformat()
+
+    async def test_a_card_with_no_dates_at_all_keeps_every_past_day_open(self, db, make_worker):
+        """Much of the roster is still NULL on both columns — the office fills
+        them in from «До заповнення» — and a person whose first day nobody
+        recorded must not be refused for the office's paperwork."""
+        person = await make_worker("worker")
+        assert person.employed_since is None and person.starts_on is None
+
+        created = await worker_requests.create_request(
+            db,
+            person,
+            kind="dispute",
+            work_date=days_ago(400),
+            message="Давня зміна, якої немає в табелі",
+        )
+
+        assert created["status"] == "open"
+
+    async def test_the_future_day_refusal_still_holds_for_somebody_with_a_start_date(
+        self, db, make_worker
+    ):
+        """Both bounds, on one card. Adding the lower one must not have moved
+        the upper one — disputing tomorrow is still a prediction."""
+        person = await make_worker("worker", employed_since=days_ago(30))
 
         with pytest.raises(ValidationError) as raised:
             await worker_requests.create_request(
@@ -465,6 +622,146 @@ class TestAnswering:
         assert ask.id not in [r["id"] for r in board["open"]]
         assert ask.id in [r["id"] for r in board["closed"]]
 
+    async def test_an_ask_is_still_answerable_after_the_card_is_deleted(
+        self, db, make_worker, telegram_out
+    ):
+        """`worker_id` is SET NULL and the denormalised name is what is left.
+
+        The office has to be able to close the row anyway — an unanswerable
+        row sits on the worklist forever — and the verdict simply has nowhere
+        to be sent, which is not a failure.
+        """
+        person = await make_worker("worker", full_name="Звільнений Тест", tg_chat_id="1000502")
+        boss = await make_worker("super_admin", full_name="Відповідач Тест")
+        ask = await an_open_ask(db, person, kind="payout")
+        await db.execute(delete(Worker).where(Worker.id == person.id))
+        # The FK rewrote the row underneath the identity map; the office reads
+        # it from the database, so the test has to as well.
+        await db.refresh(ask)
+
+        answered = await worker_requests.resolve_request(
+            db, ask.id, action="resolve", comment=None, actor=boss
+        )
+        await worker_requests.wait_for_notifications()
+
+        assert answered["status"] == "resolved"
+        assert answered["worker_id"] is None
+        assert answered["worker_name"] == "Звільнений Тест"
+        board = await worker_requests.list_requests(db)
+        closed = next(r for r in board["closed"] if r["id"] == ask.id)
+        assert closed["worker_name"] == "Звільнений Тест"
+        assert [t for chat_id, t in telegram_out if chat_id == "1000502"] == [], (
+            "there is no longer anybody on the other end of that chat id"
+        )
+
+
+class TestWhatGoesOutToTelegram:
+    """The office's and the person's notifications: what they carry, and what
+    the HTTP answer is allowed to wait for."""
+
+    async def test_a_workers_own_words_reach_the_office_escaped(
+        self, db, make_worker, telegram_out
+    ):
+        """«відпрацював < 8 год» is a sentence, not markup — but the message
+        goes out with parse_mode="HTML", so Telegram reads the «<» as an
+        unclosed tag and answers 400. A 4xx is never retried, so the office
+        was simply never told the request existed.
+        """
+        await make_worker("super_admin")  # holds EXPORT_SALARY: the audience
+        person = await make_worker("worker", full_name="Кутовий <Тест>")
+
+        await worker_requests.create_request(
+            db,
+            person,
+            kind="dispute",
+            work_date=days_ago(1),
+            message="Записали < 8 год, а було 8 & ще пів",
+        )
+        await worker_requests.wait_for_notifications()
+
+        text = "\n".join(t for _, t in telegram_out)
+        assert "&lt; 8 год" in text
+        assert "8 &amp; ще пів" in text
+        assert "Кутовий &lt;Тест&gt;" in text
+        assert "<Тест>" not in text
+        # The tags the module writes itself are the ones being protected.
+        assert "<b>ЗАПИТ ПРАЦІВНИКА</b>" in text
+
+    async def test_the_reason_for_a_refusal_reaches_the_person_escaped(
+        self, db, make_worker, telegram_out
+    ):
+        person = await make_worker("worker", tg_chat_id="1000503")
+        boss = await make_worker("super_admin")
+        ask = await an_open_ask(db, person, kind="raise")
+
+        await worker_requests.resolve_request(
+            db,
+            ask.id,
+            action="decline",
+            comment="Ставка < 200 грн/год & перегляд у жовтні",
+            actor=boss,
+        )
+        await worker_requests.wait_for_notifications()
+
+        to_person = [t for chat_id, t in telegram_out if chat_id == "1000503"]
+        assert to_person, "the person who asked has to hear the answer"
+        assert "&lt; 200 грн/год &amp; перегляд у жовтні" in to_person[0]
+
+    async def test_the_phone_is_answered_without_waiting_for_telegram(
+        self, db, make_worker, monkeypatch
+    ):
+        """The row is committed before anything is sent, so a Telegram call
+        that hangs must not hold the worker's request open past the proxy
+        timeout — the phone would show a failure for a write that succeeded.
+        """
+        import services.telegram_service as tg
+
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hangs(chat_id, text, *args, **kwargs):
+            started.set()
+            await release.wait()
+            return True
+
+        monkeypatch.setattr(tg, "send_message", hangs)
+        await make_worker("super_admin")
+        person = await make_worker("worker")
+
+        created = await asyncio.wait_for(
+            worker_requests.create_request(db, person, kind="payout", work_date=None, message=None),
+            timeout=5,
+        )
+
+        assert created["status"] == "open"
+        await asyncio.sleep(0)
+        assert started.is_set(), "the send was scheduled, not skipped"
+        release.set()
+
+    async def test_a_recipient_lookup_that_fails_leaves_the_created_ask_alone(
+        self, db, make_worker, monkeypatch
+    ):
+        """Everything here happens after the commit. A lookup that raises used
+        to answer the phone with a 500 for a request that is already in the
+        table — and suppressed the office's WebSocket signal on the way out.
+        """
+
+        async def unavailable(*args, **kwargs):
+            raise RuntimeError("довідник отримувачів недоступний")
+
+        monkeypatch.setattr(worker_requests, "workers_with_permission", unavailable)
+        person = await make_worker("worker")
+
+        created = await worker_requests.create_request(
+            db, person, kind="payout", work_date=None, message=None
+        )
+
+        assert created["status"] == "open"
+        row = (
+            await db.execute(select(WorkerRequest).where(WorkerRequest.id == created["id"]))
+        ).scalar_one()
+        assert row.status == "open"
+
 
 class TestTheMoneyTheCabinetShows:
     async def test_a_settled_day_counts_at_the_receipt_and_an_open_one_at_its_price(
@@ -575,6 +872,101 @@ class TestTheDoors:
         mine = await client.get(MY_REQUESTS, headers=auth_cookie(person))
         assert mine.status_code == 200
         assert [r["kind"] for r in mine.json()["requests"]] == ["payout"]
+
+    async def test_the_ask_budget_belongs_to_the_person_not_to_the_address(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """Thirty asks in ten minutes is not a person — but it used to be
+        counted per address, and the whole plant leaves through one NAT hairpin.
+        So thirty taps from one impatient thumb spent the budget for everybody,
+        and the 429 landed on whoever asked next (the M-5 shape, on the route
+        that fans a Telegram message out to every EXPORT_SALARY holder).
+
+        The suite itself shares one address, which is exactly what makes this
+        assertable: both workers below reach the app from 127.0.0.1.
+        """
+        import contextlib
+
+        from core.ratelimit import RateLimit
+        from core.redis_client import redis_client
+
+        # Same medicine as `kiosk_budget` in test_network_policy.py: the redis
+        # client is module-level and pools connections bound to whichever event
+        # loop reached it first, so a test that talks to Redis directly would
+        # otherwise inherit a connection from a loop that has since closed.
+        # Best-effort, because dropping such a connection raises from inside
+        # that dead loop — which is the thing being cleaned up.
+        with contextlib.suppress(RuntimeError):
+            await redis_client.connection_pool.disconnect()
+
+        # The bucket arrives partly spent — other tests in this class post to
+        # the same route. Both keys start «rl:new_request», so this clears the
+        # address ceiling with it.
+        async for key in redis_client.scan_iter("rl:new_request*"):
+            await redis_client.delete(key)
+
+        limit = RateLimit("new_request", limit=30, window=600).limit
+        busy = await make_worker("worker")
+        quiet = await make_worker("worker")
+
+        # A kind no button sends, so the route refuses each one at 422 and
+        # writes nothing — and the flood still costs the caller their quota,
+        # because the limiter is a route dependency and runs first. That order
+        # is the point: a malformed ask that slipped past the counter would be
+        # the cheapest way around it.
+        last = None
+        for _ in range(limit + 1):
+            last = await client.post(MY_REQUESTS, json={"kind": "bonus"}, headers=auth_cookie(busy))
+        assert last is not None and last.status_code == 429, "one person does hit their own ceiling"
+
+        other = await client.post(MY_REQUESTS, json={"kind": "payout"}, headers=auth_cookie(quiet))
+
+        assert other.status_code == 200, other.text
+
+    async def test_an_unauthenticated_ask_is_still_counted_by_address(self, client):
+        """The fallback the hook needs: no cookie means no payroll number to
+        count against, and a probe that answered to no counter at all would be
+        a way around the limit rather than a way through it."""
+        from api.routers.auth import cookie_worker_subject
+
+        request = Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": MY_REQUESTS,
+                "headers": [],
+                "query_string": b"",
+                "client": ("203.0.113.9", 4242),
+            }
+        )
+
+        assert cookie_worker_subject(request) == "203.0.113.9"
+
+    async def test_a_signed_in_ask_is_counted_by_payroll_number(self, make_worker, auth_cookie):
+        """And a cookie that no longer verifies falls back the same way a
+        missing one does — the limiter is not the place a bad cookie should
+        first be answered; the route's own 401 says that better."""
+        from api.routers.auth import cookie_worker_subject
+
+        person = await make_worker("worker")
+        cookie = auth_cookie(person)["Cookie"].encode()
+
+        def asked(header: bytes | None) -> str:
+            return cookie_worker_subject(
+                Request(
+                    {
+                        "type": "http",
+                        "method": "POST",
+                        "path": MY_REQUESTS,
+                        "headers": [(b"cookie", header)] if header else [],
+                        "query_string": b"",
+                        "client": ("203.0.113.9", 4242),
+                    }
+                )
+            )
+
+        assert asked(cookie) == f"worker:{person.unique_code}"
+        assert asked(b"worker_code=not.a.token") == "203.0.113.9"
 
     async def test_the_second_identical_ask_comes_back_as_a_sentence(
         self, client, db, make_worker, auth_cookie

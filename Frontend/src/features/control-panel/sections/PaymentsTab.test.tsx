@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastProvider } from '@/components/ui';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { directorApi } from '@/api/director.api';
 import PaymentsTab from './PaymentsTab';
 
@@ -32,7 +32,12 @@ function renderTab(canPay = true) {
     });
     const wrapper = ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={queryClient}>
-            <ToastProvider>{children}</ToastProvider>
+            {/* The same pair main.tsx wraps the app in. «Запити працівників»
+                sits on this tab and asks before closing an ask, so the panel
+                needs the confirm primitive the way every other delete does. */}
+            <ToastProvider>
+                <ConfirmProvider>{children}</ConfirmProvider>
+            </ToastProvider>
         </QueryClientProvider>
     );
     render(<PaymentsTab canPay={canPay} canOverride />, { wrapper });

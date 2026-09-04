@@ -294,7 +294,7 @@ older than thirty days.
 The dossier's «Журнал» tab used to filter the plant-wide `admin_action_logs`
 by name on the client — five hundred rows of everything, searched for a
 surname, with «Іваненко» catching every line that mentioned an Іваненко
-anywhere. `worker_journal` is keyed by the person instead, and four decisions
+anywhere. `worker_journal` is keyed by the person instead, and six decisions
 shape it:
 
 - **Every write is a copy, never a move.** `services/worker_journal.record`
@@ -316,6 +316,34 @@ shape it:
   of 26.08.2026 (H-3). A journal line saying somebody was hidden would leak
   through the weaker gate, so hiding and unhiding stay in the plant-wide
   journal and the dossier's own gated fields.
+- **Money, employment kind and contact history are written, then filtered on
+  the way out.** `VIEW_ALL_LOGS` opens the tab and nothing more: it is
+  «Бригадир»'s right, and since audit L-1 it no longer opens
+  `/director/action-logs`, which the lines here are verbatim copies of. So a
+  reader without `EXPORT_SALARY` never receives the `payout`, `registration`
+  and `profile` rows (`SENSITIVE_ACTION_TYPES`) — the payout sentence carries
+  the sum and the plant's rate pair, registration carries
+  «оформлення: неофіційно», a profile edit carries the old and the new
+  telephone number, and each of those is behind `EXPORT_SALARY` or
+  `MANAGE_SYSTEM` everywhere else (M-6 stripped the same rate pair off the
+  leaderboard). Post, rights, archive and other entries and the whole
+  attendance history stay visible to a foreman. The read takes
+  `include_sensitive` with no default, so a caller must answer the rights
+  question rather than inherit an answer.
+- **A row's `action_type` must name the most sensitive thing in its
+  `details` — and a writer that mixes classes splits the row.** The filter
+  above keys on the code while the secret lives in the sentence, so the two
+  only agree if every write site decides sensitivity when it writes. This is
+  not hypothetical: `admin_people.update_worker_profile` saves the whole card
+  at once and wrote a single row typed «post if the post moved, else profile».
+  One «Картка працівника» PATCH — which always sends `specialization` and the
+  changed fields beside it — that moved a post and corrected a telephone number
+  therefore landed as `post`, a code the filter keeps, and carried the number
+  out to a foreman. It now composes the save into audience lists as the fields
+  are read and writes up to two rows: the operational half (post, name, payroll
+  number, «дата виходу») as `post`/`other`, the office half (the employment
+  columns and the contacts) as `profile`. The plant-wide log still gets one
+  undivided sentence.
 - **`attendance_history` joined the same retention clock** — the deliberate
   contract change of 03.09.2026, recorded on its model. Both tables feed one
   tab, merged newest-first by `GET /admin/worker/{id}/journal`; two retention

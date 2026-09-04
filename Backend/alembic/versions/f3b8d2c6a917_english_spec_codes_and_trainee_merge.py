@@ -9,7 +9,8 @@ Ukrainian is what people read, never what rows hold. Two things violated it.
 Director-typed posts («Стажер паяльщик», «Стажер зварник», anything added by
 hand) live in `specializations.code` as Cyrillic, and the same strings are
 stamped into `workers.specialization`, `attendances.spec_code`,
-`paid_days.spec_code` and `trainee_promotions.spec_code`.
+`paid_days.spec_code`, `trainee_promotions.spec_code` and
+`trainee_promotions.chosen_spec`.
 
 Four steps, repair before constrain:
 
@@ -20,17 +21,19 @@ Four steps, repair before constrain:
     director-typed rows — for those the code WAS the label.
 2.  Every trainee post merges into the single English `trainee` row: the
     5-day trial belongs to the PERSON, not to a solder/weld flavour of being
-    new (owner decision, 03.09.2026). All five stamp sites move in the same
+    new (owner decision, 03.09.2026). All six stamp sites move in the same
     transaction, wearers of the dead posts' `post_{id}` bundles move onto the
     trainee post's bundle (with a token bump — the bundles could have been
     edited apart), and the dead rows and bundles go. The merged row's
     `trainee_next_posts` becomes NULL: «ask, offer everything ordinary»,
     which is the promotion flow the owner chose.
-3.  Every remaining non-slug code is transliterated to one, same five sites,
+3.  Every remaining non-slug code is transliterated to one, same six sites,
     label kept in `label_uk`. `is_high_rate` travels with its row and the
     stamps move with their days, so `day_amount` prices every historic day
     exactly as before — the migration ASSERTS the trainee sources are
-    low-rate and aborts loudly rather than repricing anybody.
+    low-rate AND that the `trainee` row they pour into is, and aborts loudly
+    rather than repricing anybody. It never writes that flag itself: the
+    director owns it from «Довідник посад».
 4.  Only then the constraint: `specializations.code` must match
     `^[a-z0-9_]+$`. Orphan free text in `workers.specialization` and old
     attendance stamps that match no dictionary row are left alone — they
@@ -125,14 +128,18 @@ TRANSLIT = {
     "э": "e",
 }
 
-# The five places a specialization code is stored outside the dictionary
-# itself. Anything new that stores codes must join this list — the repair
-# scripts test exactly these.
+# The places a specialization code is stored outside the dictionary itself:
+# these five columns, plus the `trainee_next_posts` array `_repoint` handles
+# separately. `chosen_spec` is the post a resolved promotion moved somebody
+# INTO — a code stamped exactly like the others, and a resolved question is
+# read back on the dossier long after it was answered. Anything new that
+# stores codes must join this list — the repair scripts test exactly these.
 STAMP_SITES = (
     ("workers", "specialization"),
     ("attendances", "spec_code"),
     ("paid_days", "spec_code"),
     ("trainee_promotions", "spec_code"),
+    ("trainee_promotions", "chosen_spec"),
 )
 
 SLUG_RE = "^[a-z0-9_]+$"
@@ -192,13 +199,25 @@ def _ensure_trainee_row(bind) -> int:
     )
     # Rows that predate the flags: the seeded `trainee` exists on production
     # with is_trainee already true (c4d8b1f7a293), but this migration must
-    # also hold on a database where that repair never ran.
-    bind.execute(
-        sa.text(
-            "UPDATE specializations SET is_trainee = true, is_high_rate = false "
-            "WHERE code = 'trainee'"
+    # also hold on a database where that repair never ran. Only the trial flag
+    # is written. `is_high_rate` belongs to the director — the toggle is in
+    # «Довідник посад» — and forcing it to false would reprice every
+    # attendance and paid day already stamped 'trainee' downward, which is the
+    # exact harm the source-row assert in upgrade() aborts over. A row this
+    # INSERT just created already carries the low rate.
+    bind.execute(sa.text("UPDATE specializations SET is_trainee = true WHERE code = 'trainee'"))
+    # The same payroll invariant from the other side: the merge pours the
+    # low-rate flavours' history INTO this row, so a high-rate target reprices
+    # those days upward. Nothing here can guess which rate the plant meant.
+    if bind.execute(
+        sa.text("SELECT is_high_rate FROM specializations WHERE code = 'trainee'")
+    ).scalar():
+        raise RuntimeError(
+            "The merge target 'trainee' is flagged high-rate; merging the low-rate "
+            "trainee history into it would change historic pay — every day stamped "
+            "'trainee' would price at the high rate. Set the flag by hand (the toggle "
+            "is «Довідник посад»), then re-run the migration."
         )
-    )
     trainee_id = bind.execute(
         sa.text("SELECT id FROM specializations WHERE code = 'trainee'")
     ).scalar()
@@ -238,6 +257,10 @@ def upgrade() -> None:
     bind = op.get_bind()
 
     # --- 1. label_uk ---------------------------------------------------------
+    # Both backfills below fill NULLs only, and that is load-bearing rather
+    # than tidy: the downgrade keeps the column and its data, so a downgrade
+    # followed by a re-upgrade meets labels a director typed. Evidence fills
+    # blanks; it never overwrites a name a person wrote.
     op.execute("ALTER TABLE specializations ADD COLUMN IF NOT EXISTS label_uk VARCHAR")
     for code, label in SEEDED_LABELS.items():
         bind.execute(
@@ -332,13 +355,23 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Schema back, data stays English.
+    """The constraints come off; every word a person reads stays.
 
     The merge and the transliteration are one-way: which trainee flavour a
     stamp used to carry is gone, and the previous revision reads slug codes
     perfectly well (every reader falls back to displaying the code). A
     downgrade that invented Cyrillic back would be fiction.
+
+    `label_uk` is NOT dropped. For a post a director typed by hand the
+    original Ukrainian name survives the upgrade ONLY in that column — the
+    code beside it became a latin slug («мотальник» -> 'motalnyk') — so the
+    column holds the last copy of a name nothing else can reconstruct.
+    Dropping it and coming back up would leave latin slugs on every screen a
+    worker reads, permanently. Only the NOT NULL comes off, because the
+    revision below writes dictionary rows without a label; the upgrade's
+    backfill fills those NULLs and overwrites nothing.
     """
     op.execute("ALTER TABLE specializations DROP CONSTRAINT IF EXISTS ck_specializations_code_slug")
-    op.execute("ALTER TABLE specializations DROP COLUMN IF EXISTS label_uk")
+    op.execute("ALTER TABLE specializations ALTER COLUMN label_uk DROP NOT NULL")
     print("[МІГРАЦІЯ] Злиття стажерських посад і транслітерація кодів незворотні — лишаються")
+    print("[МІГРАЦІЯ] Колонку label_uk збережено: для посад, доданих вручну, це єдина копія назви")

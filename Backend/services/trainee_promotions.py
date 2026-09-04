@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.permissions import Permission
+from core.plural import plural
 from core.schemas import post_label
 from core.timeutils import now_kyiv, today_kyiv
 from core.trainee_policy import QUALIFYING_DAYS, promotion_refusal, qualifying_mark
@@ -57,7 +58,7 @@ from database.models import (
 from services import worker_journal
 from services.admin_rights import apply_post_rights
 from services.role_service import workers_with_permission
-from services.telegram_service import notify_chats
+from services.telegram_service import escape_html, notify_chats
 
 
 def _finished_trials_query() -> Select[Any]:
@@ -253,10 +254,15 @@ async def _apply_promotion(
     promotion.resolved_by_name = actor_name
     promotion.chosen_spec = chosen
 
+    # The count agrees with the number since force-completing an internship
+    # landed: the trial no longer always ends on its fifth qualifying day, so
+    # «1 робочих днів» became reachable the moment somebody was promoted early.
+    # Whole forms, because the number declines the adjective too.
+    worked_days = plural(promotion.qualifying_days, "робочий день", "робочі дні", "робочих днів")
     promoted = (
         f"Стажування закінчено: '{worker.full_name}' — посада з "
         f"'{post_label(old)}' на '{post_label(chosen)}' "
-        f"({promotion.qualifying_days} робочих днів, "
+        f"({promotion.qualifying_days} {worked_days}, "
         f"з {promotion.ended_on.strftime('%d.%m.%Y')})"
     )
     db.add(
@@ -358,7 +364,12 @@ async def _tell_the_foremen(db: AsyncSession, to_ask: list[TraineePromotion]) ->
     if not chat_ids:
         return
 
-    listed = "\n".join(f"• {p.worker_name} («{post_label(p.spec_code)}»)" for p in to_ask)
+    # Both halves are typed: the name by whoever entered the person, and the
+    # post label by the director who invented the post — `post_label` resolves
+    # the slug to `Specialization.label_uk`, which holds exactly what was typed.
+    listed = "\n".join(
+        f"• {escape_html(p.worker_name)} («{escape_html(post_label(p.spec_code))}»)" for p in to_ask
+    )
     await notify_chats(
         chat_ids,
         "🎓 <b>ЗАКІНЧИЛОСЬ СТАЖУВАННЯ</b>\n\n"

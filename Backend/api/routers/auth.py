@@ -695,9 +695,41 @@ async def my_requests(
     }
 
 
+def cookie_worker_subject(request: Request) -> str:
+    """Count an ask against the person asking, and only then against the address.
+
+    The third of the `key_by` hooks, and the plainest: this route is
+    cookie-authenticated, so the person is named in the request itself and no
+    QR session has to stand in for them. `verify_token_safe` rather than
+    `verify_token` — the limiter runs before `get_current_user`, and a limiter
+    is not the place a bad cookie should first be answered; the route's own
+    401 says that better.
+
+    It matters because of the NAT. Every phone in every shop leaves through
+    one address, so thirty asks per ten minutes counted per address is thirty
+    asks for the whole plant: the first 429 lands on whoever taps next, never
+    on whoever spent the quota (the same M-5 shape as /auth/login). Counted
+    per payroll number it is what it was always meant to be — a bound on one
+    impatient thumb.
+
+    The number is signed into the cookie and the account behind it is
+    unguessable without the key, so nobody can hide behind somebody else's
+    counter. An unauthenticated probe has no `sub` at all and falls back to
+    the address, which is also what bounds the key space above.
+    """
+    claims = verify_token_safe(request.cookies.get("worker_code"))
+    return f"worker:{claims.code}" if claims else client_ip(request)
+
+
 @router.post(
     "/profile/requests",
-    dependencies=[Depends(RateLimit("new_request", limit=30, window=600))],
+    dependencies=[
+        Depends(RateLimit("new_request", limit=30, window=600, key_by=cookie_worker_subject)),
+        # The flood ceiling, sized for the whole plant behind one address
+        # rather than for one phone. It bounds the key space above; it is not
+        # there to police a shift change (see the RateLimit docstring).
+        Depends(RateLimit("new_request_ip", limit=600, window=600)),
+    ],
 )
 async def make_request(
     data: WorkerRequestCreate,
@@ -707,8 +739,10 @@ async def make_request(
     """Ask the office: a payout, a raise, or that a day is wrong.
 
     The tight limit is deliberate — thirty asks in ten minutes is not a
-    person, and the duplicate guards below it are the schema's (one open ask
-    per kind, one open dispute per day, refused by name).
+    person — and it is keyed by the person, not by the address they share with
+    everybody else. The duplicate guards below it are the schema's (one open
+    ask per kind, one open dispute per day, refused by name), and the bound on
+    how far back a dispute may reach is in `create_request`.
     """
     created = await worker_requests.create_request(
         db,

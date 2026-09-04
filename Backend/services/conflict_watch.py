@@ -17,7 +17,7 @@ from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Attendance, Shift, Worker
 from services import defect_service
-from services.telegram_service import notify_chats
+from services.telegram_service import escape_html, notify_chats
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -124,7 +124,12 @@ def _conflict_details(worker_records: dict) -> tuple[list[str], set[int]]:
                 variants[val].append(mark["foreman_name"])
 
             if len(variants) > 1:
-                details = f"👷 <b>{data['name']}</b>:\n"
+                # Names are escaped, the <b> around them is not: this goes out
+                # with parse_mode="HTML", where a «<» somebody typed into a name
+                # costs an unretryable 400 and the foremen never hear that they
+                # disagree. Hours and minutes are CHECK-bounded integers and the
+                # absence reason is only ever a dict key here, so neither needs it.
+                details = f"👷 <b>{escape_html(data['name'])}</b>:\n"
                 for val, f_names in variants.items():
                     if val[0]:  # is_present == True
                         status_str = f"Присутній ({val[1]}г {val[2]}хв)"
@@ -136,7 +141,8 @@ def _conflict_details(worker_records: dict) -> tuple[list[str], set[int]]:
                             "truancy": "🚫 Прогул",
                         }
                         status_str = f"Відсутній ({reason_map.get(val[3], 'Невідомо')})"
-                    details += f"  ➖ {status_str} → {', '.join(f_names)}\n"
+                    named = ", ".join(escape_html(n) for n in f_names)
+                    details += f"  ➖ {status_str} → {named}\n"
 
                 conflict_messages.append(details)
                 involved_foreman_ids.update(counted_marks.keys())
@@ -202,8 +208,10 @@ async def weekly_defect_report():
             # Friday figure and the panel's «Якість» tab are the same figure.
             analytics = await defect_service.get_quality_analytics(db, seven_days_ago, today)
 
+            # The name is escaped; the percentage and the count are the server's
+            # own arithmetic and stay bare.
             alerts = [
-                f"⚠️ <b>{row['full_name']}</b>: {row['defect_rate']:.1f}% браку "
+                f"⚠️ <b>{escape_html(row['full_name'])}</b>: {row['defect_rate']:.1f}% браку "
                 f"({row['defect']} шт. зіпсовано)"
                 for row in analytics["by_worker"]
                 if row["defect"] > 0 and row["defect_rate"] >= 5.0
@@ -225,8 +233,12 @@ async def weekly_defect_report():
                     None,
                 )
                 if top:
+                    # The reason IS free text the director typed — it is its own
+                    # primary key in `defect_reasons`, not a code from a
+                    # vocabulary — so «Тріщина <2 мм>» would lose this whole
+                    # report to a 400 that is never retried.
                     msg += (
-                        f"\n\n🔎 Головна причина тижня: <b>{top['reason']}</b> "
+                        f"\n\n🔎 Головна причина тижня: <b>{escape_html(top['reason'])}</b> "
                         f"({top['defect']} шт.)"
                     )
 

@@ -51,6 +51,8 @@ function renderCabinet(over: Partial<React.ComponentProps<typeof Dashboard>> = {
                             workerName="Тест Людина"
                             workerNumber="042"
                             stats={stats}
+                            statsError={null}
+                            onRetryStats={vi.fn()}
                             day="2026-09-03"
                             onDayChange={onDayChange}
                             onPrintClick={vi.fn()}
@@ -166,5 +168,49 @@ describe('Dashboard day picker', () => {
 
         expect(screen.getByText('Етикеток за 12.08.2026')).toBeInTheDocument();
         expect(screen.getByText('Зміна 12.08.2026')).toBeInTheDocument();
+    });
+
+    it('caps the picker at today in Kyiv, not at the day the handset believes', () => {
+        // A personal phone roams timezones and carries whatever clock its owner
+        // set; the server's day is the plant's, and it refuses a later one with
+        // «Цей день ще не настав». The cap has to be the plant's day or the
+        // picker offers the refusal.
+        const kyivToday = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Europe/Kyiv',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        }).format(new Date());
+        renderCabinet();
+
+        expect(screen.getByLabelText(/Дані за день/)).toHaveAttribute('max', kyivToday);
+    });
+});
+
+/**
+ * Invariant 29: a refused read is not an empty day. Both used to reach this
+ * screen as `stats === null` and were drawn as the same blank «Огляд».
+ */
+describe('Dashboard when the counters could not be read', () => {
+    it('repeats the server refusal and offers the way to ask again', async () => {
+        const user = userEvent.setup();
+        const onRetryStats = vi.fn();
+        renderCabinet({
+            stats: null,
+            statsError: new Error('Цей день ще не настав'),
+            onRetryStats,
+        });
+
+        expect(screen.getByText('Цей день ще не настав')).toBeInTheDocument();
+
+        await user.click(screen.getByText('Спробувати ще раз'));
+        expect(onRetryStats).toHaveBeenCalled();
+    });
+
+    it('draws no error over a day that simply has nothing on it', () => {
+        renderCabinet({ stats: null });
+
+        expect(screen.queryByText('Спробувати ще раз')).not.toBeInTheDocument();
+        expect(screen.queryByText('Дані за цей день не показані')).not.toBeInTheDocument();
     });
 });

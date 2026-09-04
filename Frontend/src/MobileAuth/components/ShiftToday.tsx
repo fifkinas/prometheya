@@ -3,7 +3,7 @@ import { CheckCircle2, Clock, MinusCircle, Package } from 'lucide-react';
 import type { WorkSummary } from '@/api/stats.api';
 import { Badge, Card, StatCard } from '@/components/ui';
 import { findAbsenceReason } from '@/features/control-panel/sections/director.utils';
-import { formatFullDate, todayLocalISO } from '@/lib/date';
+import { formatFullDate, todayKyivISO } from '@/lib/date';
 import { plural } from '@/lib/plural';
 
 /**
@@ -45,6 +45,10 @@ const formatDuration = (hours: number, minutes: number): string =>
  * been reading since August; anything else is named outright. The alternative,
  * leaving «Сьогоднішня зміна» over Tuesday's hours, is a screen that lies at a
  * glance to somebody who is about to repeat it to a foreman.
+ *
+ * «Today» is Kyiv's, because this card lives on a phone and the day above it
+ * is picked in Kyiv too — comparing against the handset's clock would print a
+ * date over the current shift for anybody whose phone roamed east.
  */
 interface DayNaming {
     /** «Сьогоднішня зміна» / «Зміна 12.08.2026» */
@@ -58,7 +62,7 @@ interface DayNaming {
 }
 
 function nameTheDay(date: string | undefined): DayNaming {
-    if (!date || date === todayLocalISO()) {
+    if (!date || date === todayKyivISO()) {
         return {
             shift: 'Сьогоднішня зміна',
             made: 'Зроблено сьогодні',

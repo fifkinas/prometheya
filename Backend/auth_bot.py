@@ -28,7 +28,7 @@ from services.announce_service import speak_text
 from services.auth_service import resolve_telegram_ticket
 from services.foreman_service import confirm_session, deny_session
 from services.role_service import workers_with_permission
-from services.telegram_service import public_button_url
+from services.telegram_service import escape_html, public_button_url
 
 # ==========================================
 # ⚙️ INITIALISATION AND CONFIGURATION
@@ -126,13 +126,19 @@ async def handle_start(message):
         chat_id = message.chat.id
         args = message.text.split()
 
-        # Deep-linking support for appeals
+        # Deep-linking support for appeals.
+        #
+        # `shift_id` here is whatever followed «appeal_» in a /start the person
+        # typed — not the number our own callback_data carries — and it is
+        # kept in `user_states` and quoted again in the appeal that goes out to
+        # every brigade leader. Escaped at both compositions, so a hand-written
+        # /start cannot put markup into somebody else's private chat.
         if len(args) > 1 and args[1].startswith("appeal_"):
             shift_id = args[1].split("_")[1]
             user_states[chat_id] = {"stage": "appeal", "shift_id": shift_id}
             await bot.send_message(
                 chat_id,
-                f"✍️ <b>Подання апеляції (Звіт #{shift_id})</b>\n\nНапишіть текст апеляції одним повідомленням нижче. Я перешлю його керівництву для вирішення конфлікту:",
+                f"✍️ <b>Подання апеляції (Звіт #{escape_html(shift_id)})</b>\n\nНапишіть текст апеляції одним повідомленням нижче. Я перешлю його керівництву для вирішення конфлікту:",
                 parse_mode="HTML",
             )
             return
@@ -281,14 +287,20 @@ async def callback_reject_shift(call):
                 res_foreman = await db.execute(select(Worker).where(Worker.id == shift.foreman_id))
                 foreman = res_foreman.scalar_one_or_none()
 
-                # Edit the message, removing the button
+                # Edit the message, removing the button.
+                #
+                # `original_text` is Telegram's own HTML for the message it
+                # already accepted, so it is markup and must NOT be escaped.
+                # The name appended to it is the opposite: somebody typed it,
+                # and a «<» in it would make this edit 400 and leave the
+                # «Відхилити» button live under a report already in drafts.
                 original_text = (
                     call.message.html_text if call.message.html_text else call.message.text
                 )
                 await bot.edit_message_text(
                     chat_id=call.message.chat.id,
                     message_id=call.message.message_id,
-                    text=original_text + f"\n\n❌ <b>ВІДХИЛЕНО: {admin.full_name}</b>",
+                    text=original_text + f"\n\n❌ <b>ВІДХИЛЕНО: {escape_html(admin.full_name)}</b>",
                     parse_mode="HTML",
                 )
                 await bot.answer_callback_query(call.id, "✅ Звіт успішно повернуто в чернетки!")
@@ -297,7 +309,7 @@ async def callback_reject_shift(call):
                 if foreman and foreman.tg_chat_id:
                     await bot.send_message(
                         foreman.tg_chat_id,
-                        f"⚠️ <b>УВАГА!</b>\n\nКерівництво (<b>{admin.full_name}</b>) відхилило ваш звіт за сьогодні!\nВін знову переведений у статус <b>Чернетка</b>. Будь ласка, виправте дані у Панелі Бригадира.",
+                        f"⚠️ <b>УВАГА!</b>\n\nКерівництво (<b>{escape_html(admin.full_name)}</b>) відхилило ваш звіт за сьогодні!\nВін знову переведений у статус <b>Чернетка</b>. Будь ласка, виправте дані у Панелі Бригадира.",
                         parse_mode="HTML",
                     )
             except Exception as db_e:
@@ -501,7 +513,8 @@ async def process_appeal_step(message):
                 try:
                     await bot.send_message(
                         admin_chat_id,
-                        f"⚖️ <b>АПЕЛЯЦІЯ ВІД {html.escape(sender_name.upper())} (Звіт #{shift_id})</b>\n\n"
+                        f"⚖️ <b>АПЕЛЯЦІЯ ВІД {html.escape(sender_name.upper())} "
+                        f"(Звіт #{escape_html(shift_id)})</b>\n\n"
                         f"💬 <i>«{appeal_text}»</i>\n\n"
                         f"Будь ласка, узгодьте дані та внесіть виправлення в панелі.",
                         parse_mode="HTML",

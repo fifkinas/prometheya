@@ -4,7 +4,7 @@ import { Check, Inbox, X } from 'lucide-react';
 
 import { directorApi, type WorkerRequest } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
-import { Badge, Button, Card, CardHeader, Skeleton, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, Skeleton, useConfirm, useToast } from '@/components/ui';
 import { dateTime } from '@/features/control-panel/sections/payments/payments.utils';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 import { formatFullDate } from '@/lib/date';
@@ -51,6 +51,7 @@ const askTitle = (request: WorkerRequest): string =>
 
 export default function WorkerRequestsPanel() {
     const toast = useToast();
+    const confirm = useConfirm();
     const queryClient = useQueryClient();
 
     /** The row whose refusal is being written, and the words being written. */
@@ -61,6 +62,12 @@ export default function WorkerRequestsPanel() {
     const query = useQuery({
         queryKey: directorKeys.workerRequests(),
         queryFn: () => directorApi.getWorkerRequests(),
+        // The house 120 s safety net (invariant 24), and here it is not merely
+        // a net: this card opens on EXPORT_SALARY while the dashboard socket
+        // below only accepts a subscription that holds VIEW_ALL_LOGS, so a
+        // bookkeeper with one right and not the other is pushed nothing at all
+        // and would learn of an ask only by reloading the tab.
+        refetchInterval: 120_000,
     });
 
     // The same wiring the dashboard uses, pointed at this card's own key: the
@@ -107,6 +114,28 @@ export default function WorkerRequestsPanel() {
     const startDeclining = (id: number) => {
         setReason('');
         setDecliningId(id);
+    };
+
+    /**
+     * «Виконано» asks first. Declining already does — a refusal cannot be sent
+     * until its reason is typed, and that typing is itself the second thought.
+     * Resolving had no such step: one tap on a row in a list closed the ask for
+     * good and fired a Telegram message to somebody about their money, and the
+     * row it was aimed at is one of several stacked a thumb's width apart.
+     */
+    const askToResolve = async (request: WorkerRequest) => {
+        const ok = await confirm({
+            title: 'Позначити запит виконаним?',
+            message: `${request.worker_name} — ${askTitle(request)}. Запит закриється, і працівник одразу отримає повідомлення в Telegram. Скасувати це не можна.`,
+            confirmLabel: 'Позначити виконаним',
+        });
+        if (!ok) return;
+        answer.mutate({
+            id: request.id,
+            action: 'resolve',
+            title: askTitle(request),
+            who: request.worker_name,
+        });
     };
 
     return (
@@ -172,14 +201,7 @@ export default function WorkerRequestsPanel() {
                                         answer.variables?.id === request.id &&
                                         answer.variables.action === 'resolve'
                                     }
-                                    onClick={() =>
-                                        answer.mutate({
-                                            id: request.id,
-                                            action: 'resolve',
-                                            title: askTitle(request),
-                                            who: request.worker_name,
-                                        })
-                                    }
+                                    onClick={() => void askToResolve(request)}
                                 >
                                     <Check size={16} aria-hidden="true" />
                                     Виконано

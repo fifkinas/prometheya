@@ -460,7 +460,17 @@ async def update_worker_profile(
 
     old_spec = worker.specialization
     new_spec = data.specialization if data.specialization else None
-    changes = []
+    # The save is composed into lists by AUDIENCE rather than into one sentence,
+    # because the per-person journal at the bottom writes one row per audience
+    # and a row's `action_type` has to describe the most sensitive thing inside
+    # it. `changes` is the operational half — post, name, payroll number, the
+    # day somebody starts — which a foreman may read; `office_changes` is the
+    # office half (the employment columns and the contact details), which only
+    # EXPORT_SALARY may; `stealth_changes` further down is director-only and
+    # reaches the journal not at all. The plant-wide log joins all three and
+    # loses nothing.
+    changes: list[str] = []
+    office_changes: list[str] = []
 
     rights_reset = None
     if old_spec != new_spec:
@@ -562,14 +572,16 @@ async def update_worker_profile(
             changes.append(f"дата виходу: '{old}' на '{now}'")
             worker.starts_on = new_start
 
-    # The two office columns. Same model_fields_set contract as the contacts
-    # below: omitted is «не чіпати», null is «не вказано» — a state HR reaches
-    # on purpose when a card turns out to have been filled in wrongly, and one
-    # a posts-only save must not reach by accident.
+    # The two office columns, and the start of the office half of the save:
+    # everything from here to the end of the contacts loop is composed into
+    # `office_changes`. Same model_fields_set contract as the contacts below:
+    # omitted is «не чіпати», null is «не вказано» — a state HR reaches on
+    # purpose when a card turns out to have been filled in wrongly, and one a
+    # posts-only save must not reach by accident.
     if "employment_kind" in data.model_fields_set:
         new_kind = data.employment_kind
         if new_kind != worker.employment_kind:
-            changes.append(
+            office_changes.append(
                 "оформлення: '{}' на '{}'".format(
                     EMPLOYMENT_KIND_LABELS.get(worker.employment_kind or "", "не вказано"),
                     EMPLOYMENT_KIND_LABELS.get(new_kind or "", "не вказано"),
@@ -596,7 +608,7 @@ async def update_worker_profile(
                 worker.employed_since.strftime("%d.%m.%Y") if worker.employed_since else "невідомо"
             )
             now_since = new_since.strftime("%d.%m.%Y") if new_since else "невідомо"
-            changes.append(f"працює з: '{old_since}' на '{now_since}'")
+            office_changes.append(f"працює з: '{old_since}' на '{now_since}'")
             worker.employed_since = new_since
 
     # Contacts, on the same authority as the number. Omitted means "leave
@@ -621,7 +633,7 @@ async def update_worker_profile(
             conflict = await contact_conflict_detail(db, field, value, worker.id)
             if conflict:
                 raise HTTPException(status_code=409, detail=conflict)
-        changes.append(f"{label}: '{getattr(worker, field) or '—'}' на '{value or '—'}'")
+        office_changes.append(f"{label}: '{getattr(worker, field) or '—'}' на '{value or '—'}'")
         setattr(worker, field, value)
 
     # The four pay rates used to be written here, under full authority. They
@@ -665,8 +677,9 @@ async def update_worker_profile(
     sent_until = "stealth_until" in data.model_fields_set
     sent_reason = "stealth_reason" in data.model_fields_set
 
-    # Declared out here because the per-person journal below has to be able to
-    # subtract them from `changes` — see the note where it does.
+    # The third audience list, declared out here because the block that fills it
+    # is conditional and the plant-wide log below is not. Nothing in it ever
+    # reaches the per-person journal — see the note at the journal write.
     stealth_changes: list[str] = []
 
     if requested_stealth or sent_until or sent_reason:
@@ -744,37 +757,52 @@ async def update_worker_profile(
             worker.stealth_set_by_id = None
             worker.stealth_set_at = None
 
-        changes.extend(stealth_changes)
-
-    if changes:
+    # The plant-wide log is the whole save in one sentence — every audience,
+    # nothing withheld: `AdminActionLog` is MANAGE_SYSTEM since audit L-1. The
+    # three lists are joined only here, which is what lets the journal below
+    # take the save apart again by audience rather than by matching on text.
+    logged = changes + office_changes + stealth_changes
+    if logged:
         db.add(
             AdminActionLog(
                 admin_name=current_user.full_name,
                 action_type="Профіль",
-                description=f"Змінено профіль '{worker.full_name}': " + ", ".join(changes),
+                description=f"Змінено профіль '{worker.full_name}': " + ", ".join(logged),
             )
         )
 
-    # The same save minus its stealth half. `stealth_changes` is extended onto
-    # the end of `changes` above, so the slice is exact rather than a match on
-    # text. The subtraction is a security rule, not tidiness: this tab is read
-    # behind VIEW_ALL_LOGS, which foremen hold, and the stealth paperwork is
-    # director-only by the audit of 26.08.2026 (H-3) — a line saying somebody
-    # was hidden would leak through the weaker gate. A save that ONLY toggled
-    # stealth therefore writes nothing here at all.
-    plain = changes[: len(changes) - len(stealth_changes)]
-    if plain:
-        # One line for the whole save, not one per field: the sentence already
-        # names everything that moved, and a card edited in six places is one
-        # decision. The post is what a reader scans the tab for first, so it
-        # takes the code whenever it is part of this save — «Профіль» over a
-        # post change would hide the move behind a telephone number.
+    # Up to two journal rows for one save, split by AUDIENCE. This tab is read
+    # behind VIEW_ALL_LOGS, which foremen hold, and the read filter decides by
+    # `action_type` — so a row's code has to describe the most sensitive thing
+    # in its details (`worker_journal.SENSITIVE_ACTION_TYPES`). One line for the
+    # whole save could not: a card whose post AND telephone number moved in the
+    # same PATCH — which is what «Картка працівника» sends, always with
+    # `specialization` and the changed fields beside it — was typed «post», the
+    # code a foreman is allowed to read, and the number rode out inside it.
+    #
+    # So the office half goes to its own «profile» row, which the read filter
+    # drops — the same protection the stealth half gets by never being written
+    # here at all (audit 26.08.2026, H-3). A save that touched only one audience
+    # still writes exactly one row, and a stealth-only save still writes none.
+    #
+    # Still one row per audience rather than one per field: a card edited in six
+    # places is one decision, and the post is what a reader scans the tab for
+    # first, so it takes the code whenever it is part of this save.
+    if changes:
         worker_journal.record(
             db,
             worker_id=worker.id,
             actor_name=current_user.full_name,
-            action_type="post" if old_spec != new_spec else "profile",
-            details=f"Змінено профіль '{worker.full_name}': " + ", ".join(plain),
+            action_type="post" if old_spec != new_spec else "other",
+            details=f"Змінено профіль '{worker.full_name}': " + ", ".join(changes),
+        )
+    if office_changes:
+        worker_journal.record(
+            db,
+            worker_id=worker.id,
+            actor_name=current_user.full_name,
+            action_type="profile",
+            details=f"Змінено профіль '{worker.full_name}': " + ", ".join(office_changes),
         )
     await db.commit()
     return rights_reset

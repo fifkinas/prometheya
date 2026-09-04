@@ -21,7 +21,7 @@ from database.models import (
     Shift,
     Worker,
 )
-from services.telegram_service import notify_chats
+from services.telegram_service import escape_html, notify_chats
 
 
 async def get_day_export_state(db: AsyncSession, work_date: date) -> dict:
@@ -126,9 +126,13 @@ async def reopen_exported_day(
     await notify_chats(
         {row[0] for row in res_chats.all()},
         f"🔓 <b>ТАБЕЛЬ РОЗБЛОКОВАНО</b>\n\n"
-        f"<b>{director.full_name}</b> відкрив для виправлення табель за "
+        # The name and the reason are both typed — the reason is 300 free
+        # characters explaining why a shipped day is being reopened, which is
+        # exactly the text somebody writes «<8 год» into. The date and the
+        # count of shifts are the server's own.
+        f"<b>{escape_html(director.full_name)}</b> відкрив для виправлення табель за "
         f"{work_date.strftime('%d.%m.%Y')} (змін: {unlocked}).\n"
-        f"Причина: {reason}\n\n"
+        f"Причина: {escape_html(reason)}\n\n"
         f"<i>Після правок натисніть «Фінальне зведення дня» — буде створено новий файл "
         f"(корекцію), а попередній у теці позначено застарілим.</i>",
     )

@@ -300,6 +300,54 @@ describe('erasing an archived person for good', () => {
         expect(within(dialog).getByText(/неможливо/)).toBeInTheDocument();
     });
 
+    it('does not promise that the money survives, because the debt does not', async () => {
+        // The old wording promised «залишаться в журналах» of the past shifts'
+        // pay — true of the payroll workbook's pooled row and false of
+        // everything to do with what is still owed: after the delete the
+        // person's days and payouts are gone from every payments screen. It
+        // read as «нічого не втратиться» to the one operator who has to find
+        // them again.
+        renderPanel({ canDelete: true });
+
+        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
+        const dialog = await screen.findByRole('dialog');
+
+        expect(within(dialog).getByText(/зникне з екранів оплати/)).toBeInTheDocument();
+        expect(within(dialog).getByText(/неоплачені дні, сервер відмовить/)).toBeInTheDocument();
+        expect(within(dialog).queryByText(/залишаться в журналах/)).not.toBeInTheDocument();
+    });
+
+    it('repeats the server refusal about the unpaid days word for word', async () => {
+        // Invariant 29: the server now refuses the delete with 409 and names
+        // the count and the repair. A generic «не вдалося видалити» would hide
+        // the only sentence the operator can act on.
+        vi.mocked(foremanApi.deleteWorker).mockRejectedValue(
+            new Error('За цією людиною 3 неоплачені дні — спершу закрийте виплату.'),
+        );
+        renderPanel({ canDelete: true });
+
+        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
+        await userEvent.type(screen.getByLabelText(/Щоб підтвердити/), 'Пішов');
+        await userEvent.click(await dialogButton());
+
+        expect(
+            await screen.findByText('За цією людиною 3 неоплачені дні — спершу закрийте виплату.'),
+        ).toBeInTheDocument();
+    });
+
+    it('reports the deletion without guessing the person’s gender', async () => {
+        // The masculine «видалений» was printed over every woman in the
+        // archive. The neuter «видалено» agrees with «картку», not the name.
+        renderPanel({ canDelete: true });
+
+        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
+        await userEvent.type(screen.getByLabelText(/Щоб підтвердити/), 'Пішов');
+        await userEvent.click(await dialogButton());
+
+        expect(await screen.findByText(/Картку Пішов Петро видалено назавжди/)).toBeInTheDocument();
+        expect(screen.queryByText(/видалений назавжди/)).not.toBeInTheDocument();
+    });
+
     it('will not fire until the surname has been typed back', async () => {
         renderPanel({ canDelete: true });
 

@@ -9,11 +9,14 @@ new contract: shifts are orphaned, crew rows survive, and the reports still
 see all of it.
 """
 
+from decimal import Decimal
+
 import pytest
 from fastapi import HTTPException
 from sqlalchemy.future import select
 
 from database.models import AdminActionLog, Attendance, PrintLog, Shift, Worker, WorkLog
+from services import payments
 from services.admin_service import get_daily_shift_data, remove_worker
 
 pytestmark = pytest.mark.db
@@ -103,6 +106,9 @@ async def test_deleting_a_crew_worker_keeps_their_hours(db, crew_shift):
     crew_id, shift_id = crew.id, shift.id
     db.add(PrintLog(worker_id=crew_id, role="solderer", amount=3))
     await db.flush()
+    # The day has to be settled before the card can go: see the debt guard
+    # below. What this test is about starts after that.
+    await payments.pay_days(db, crew_id, [shift.date], Decimal(180), Decimal(150), boss)
 
     await remove_worker(db, crew_id, boss)
     db.expire_all()
@@ -157,3 +163,63 @@ async def test_a_director_cannot_delete_himself(db, make_worker):
         await remove_worker(db, director.id, director)
     assert exc.value.status_code == 400
     assert "самого себе" in exc.value.detail
+
+
+async def test_a_card_with_an_unpaid_day_on_it_is_not_deleted(db, crew_shift):
+    """
+    Hard delete is for a card typed by mistake, and money owed says it is not
+    one. The attendance survives the delete (D-3), but it pools under the
+    DELETED bucket, where «Оплати» stops counting it — `month_grid` skips a
+    non-int worker_id — so the debt would leave the screen with the row and
+    nothing in the plant would say the man is still owed a fortnight.
+    """
+    boss, _foreman, crew, _shift = crew_shift
+    crew_id, crew_name = crew.id, crew.full_name
+
+    with pytest.raises(HTTPException) as exc:
+        await remove_worker(db, crew_id, boss)
+
+    assert exc.value.status_code == 409
+    # The count and the repair, both named: «є борг» would send somebody
+    # looking for a screen the message does not name.
+    assert crew_name in exc.value.detail
+    # Counted in agreeing Ukrainian, not «1 відпрацьованих неоплачених днів».
+    # The number here is whatever the data says, and this is the sentence an
+    # HR manager reads at the moment they are being stopped.
+    assert "1 відпрацьований неоплачений день" in exc.value.detail
+    assert "«Оплати»" in exc.value.detail
+
+    db.expire_all()
+    still_there = (
+        await db.execute(select(Worker).where(Worker.id == crew_id))
+    ).scalar_one_or_none()
+    assert still_there is not None, "картку не можна було чіпати після відмови"
+
+
+async def test_the_same_delete_succeeds_once_the_day_is_paid(db, crew_shift):
+    """The repair the message names, taken: the receipt covers the day, the
+    debt is zero, and the card goes as it always did."""
+    boss, _foreman, crew, shift = crew_shift
+    crew_id = crew.id
+
+    await payments.pay_days(db, crew_id, [shift.date], Decimal(180), Decimal(150), boss)
+    await remove_worker(db, crew_id, boss)
+    db.expire_all()
+
+    gone = (await db.execute(select(Worker).where(Worker.id == crew_id))).scalar_one_or_none()
+    assert gone is None, "оплаченого працівника мали видалити"
+
+
+async def test_the_archive_is_still_open_to_somebody_who_is_owed(db, crew_shift):
+    """The guard is on the delete branch alone. Somebody leaving with a
+    fortnight unsettled is the payments module's MAIN case, and archiving is
+    how they leave — the row stays, so the debt column keeps answering."""
+    boss, _foreman, crew, _shift = crew_shift
+    crew_id = crew.id
+
+    result = await remove_worker(db, crew_id, boss, mode="archive")
+
+    assert result["mode"] == "archive"
+    db.expire_all()
+    archived = (await db.execute(select(Worker).where(Worker.id == crew_id))).scalar_one()
+    assert archived.archived_at is not None

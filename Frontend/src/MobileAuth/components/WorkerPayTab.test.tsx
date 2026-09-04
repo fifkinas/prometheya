@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -196,6 +196,107 @@ describe('WorkerPayTab', () => {
         await waitFor(() =>
             expect(screen.queryByLabelText('Що не так із цим днем')).not.toBeInTheDocument(),
         );
+    });
+
+    it('lets a worker dispute a day that is on no row at all', async () => {
+        // «Мене взагалі не внесли» is the commonest reason to dispute, and by
+        // definition that day has no row to press. The list can only offer the
+        // days somebody was already marked in, so until this button the one
+        // complaint the feature exists for could not be filed.
+        const user = userEvent.setup();
+        vi.mocked(authApi.createRequest).mockResolvedValue(
+            request({ id: 14, kind: 'dispute', work_date: '2026-08-27', message: 'Я працював' }),
+        );
+        renderTab();
+
+        await user.click(await screen.findByText('Оскаржити інший день'));
+
+        const picker = screen.getByLabelText('Який день ви оскаржуєте');
+        // Disabled while the day is still nobody's: the server refuses a
+        // dispute with no date, and so does the button.
+        await user.type(screen.getByLabelText('Що не так із цим днем'), 'Я працював');
+        expect(screen.getByText('Надіслати оскарження').closest('button')).toBeDisabled();
+
+        fireEvent.change(picker, { target: { value: '2026-08-27' } });
+        await user.click(screen.getByText('Надіслати оскарження'));
+
+        await waitFor(() =>
+            expect(authApi.createRequest).toHaveBeenCalledWith({
+                kind: 'dispute',
+                work_date: '2026-08-27',
+                message: 'Я працював',
+            }),
+        );
+    });
+
+    it('offers no day later than today in Kyiv, and no picker on a row dispute', async () => {
+        // The phone's clock is not the plant's: the server refuses anything
+        // after the Kyiv date, and a picker that offers one invites the
+        // refusal. A dispute opened FROM a row already knows its day.
+        const user = userEvent.setup();
+        const kyivToday = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Europe/Kyiv',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        }).format(new Date());
+        renderTab();
+
+        await user.click(await screen.findByText('Оскаржити інший день'));
+        expect(screen.getByLabelText('Який день ви оскаржуєте')).toHaveAttribute('max', kyivToday);
+
+        await user.click(screen.getByRole('button', { name: 'Закрити' }));
+        await user.click((await screen.findAllByText('Оскаржити день'))[0]!);
+
+        expect(screen.queryByLabelText('Який день ви оскаржуєте')).not.toBeInTheDocument();
+    });
+
+    it('says a dead request list is dead rather than «ви ще нічого не просили»', async () => {
+        // Invariant 29. The empty sentence over a failed fetch tells somebody
+        // who has asked twice that they never asked at all.
+        const user = userEvent.setup();
+        vi.mocked(authApi.getMyRequests)
+            .mockRejectedValueOnce(new Error('Сервер не відповідає. Перевірте зв’язок.'))
+            .mockResolvedValue([request()]);
+        renderTab();
+
+        expect(
+            await screen.findByText('Сервер не відповідає. Перевірте зв’язок.'),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/Ви ще нічого не просили/)).not.toBeInTheDocument();
+
+        await user.click(screen.getByText('Спробувати ще раз'));
+
+        expect(await screen.findByText('Очікує')).toBeInTheDocument();
+    });
+
+    it('says the asks are still loading rather than «ви ще нічого не просили»', async () => {
+        // The two queries are independent: the tab renders as soon as the pay
+        // half answers, so a slow or retrying request list used to sit under a
+        // finished screen showing the empty sentence. A person with two open
+        // asks read that they had never asked for anything.
+        let release!: (rows: never[]) => void;
+        vi.mocked(authApi.getMyRequests).mockReturnValue(
+            new Promise((resolve) => {
+                release = resolve;
+            }),
+        );
+        renderTab();
+
+        expect(await screen.findByText('Завантажуємо ваші запити…')).toBeInTheDocument();
+        expect(screen.queryByText(/Ви ще нічого не просили/)).not.toBeInTheDocument();
+
+        release([]);
+
+        expect(await screen.findByText(/Ви ще нічого не просили/)).toBeInTheDocument();
+    });
+
+    it('repeats the refusal that hid the whole month, instead of blaming the Wi-Fi', async () => {
+        vi.mocked(authApi.getMyPay).mockRejectedValue(new Error('Цей день ще не настав'));
+        renderTab();
+
+        expect(await screen.findByText('Цей день ще не настав')).toBeInTheDocument();
+        expect(screen.queryByText(/Немає зв'язку із сервером/)).not.toBeInTheDocument();
     });
 
     it('shows the answer to an ask with the name and the reason on it', async () => {

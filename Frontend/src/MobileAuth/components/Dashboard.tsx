@@ -15,7 +15,7 @@ import {
     type TabItem,
 } from '@/components/ui';
 import { monthStart } from '@/features/control-panel/sections/payments/payments.utils';
-import { formatFullDate, todayLocalISO } from '@/lib/date';
+import { formatFullDate, todayKyivISO } from '@/lib/date';
 import { ShiftToday } from './ShiftToday';
 import { WorkerPayTab } from './WorkerPayTab';
 
@@ -23,6 +23,16 @@ interface DashboardProps {
     workerName: string;
     workerNumber: string;
     stats: WorkerStats | null;
+    /**
+     * Why the counters are missing, in the server's own words, or null.
+     *
+     * Told apart from `stats === null` on purpose (invariant 29): a day nobody
+     * has marked yet and a refused request both used to arrive here as an empty
+     * «Огляд», and the screen said neither which it was nor what to do.
+     */
+    statsError: Error | null;
+    /** Ask for the counters again — the «Спробувати ще раз» beside the error. */
+    onRetryStats: () => void;
     /** «Дані за день»: which day the «Огляд» tab is showing, as an ISO date. */
     day: string;
     onDayChange: (day: string) => void;
@@ -97,6 +107,8 @@ export function Dashboard({
     workerName,
     workerNumber,
     stats,
+    statsError,
+    onRetryStats,
     day,
     onDayChange,
     onPrintClick,
@@ -114,8 +126,12 @@ export function Dashboard({
      * the day picker: choosing a day in July and finding «Оплата» still on
      * September would be two controls disagreeing about which period the
      * screen is showing.
+     *
+     * Kyiv's month, for the same reason the day above it is Kyiv's: a phone
+     * running ahead on the last evening of a month would open «Оплата» on the
+     * next one and find it empty.
      */
-    const [payMonth, setPayMonth] = useState<string>(monthStart(todayLocalISO()));
+    const [payMonth, setPayMonth] = useState<string>(monthStart(todayKyivISO()));
 
     // Was a two-tap button that silently re-armed itself after 3 seconds:
     // tapping once and looking away left no trace of what had happened.
@@ -155,9 +171,10 @@ export function Dashboard({
             {/* Above the tab strip and outside it, exactly as the day sits
                 above the control panel's sections: it governs what «Огляд» and
                 «Оплата» are showing, so switching tabs must not change or hide
-                it. `max` is today — a day that has not happened is refused by
-                the server anyway, and a picker that offers one is a picker
-                that invites the refusal. */}
+                it. `max` is today IN KYIV — a day that has not happened is
+                refused by the server anyway, and a picker that offers one is a
+                picker that invites the refusal. The phone's own clock is not
+                the plant's: see `todayKyivISO`. */}
             <Card padding="md">
                 <label className="flex min-w-0 max-w-full flex-col gap-2 sm:max-w-[280px]">
                     <span className="flex items-center gap-2 text-sm font-semibold text-ink">
@@ -167,7 +184,7 @@ export function Dashboard({
                     <input
                         type="date"
                         value={day}
-                        max={todayLocalISO()}
+                        max={todayKyivISO()}
                         onChange={(e) => pickDay(e.target.value)}
                         className="min-w-0 max-w-full rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent"
                     />
@@ -185,6 +202,26 @@ export function Dashboard({
 
             <TabPanel id="overview" active={tab}>
                 <div className="flex flex-col gap-5 pt-5">
+                    {/* The refusal, before anything that would be drawn empty
+                        because of it. A refused day («Цей день ще не настав»)
+                        and a dead network send a person to two different next
+                        steps, and neither of them is a blank card — so the
+                        server's sentence is repeated word for word (invariant
+                        29) with the way to ask again directly under it. */}
+                    {statsError && (
+                        <Card padding="md">
+                            <div className="flex flex-col items-start gap-3">
+                                <p className="overline">Дані за цей день не показані</p>
+                                <p className="text-sm font-semibold text-danger">
+                                    {statsError.message}
+                                </p>
+                                <Button variant="secondary" size="sm" onClick={onRetryStats}>
+                                    Спробувати ще раз
+                                </Button>
+                            </div>
+                        </Card>
+                    )}
+
                     {stats?.work && <ShiftToday work={stats.work} date={day} />}
 
                     <section className="flex flex-col gap-4" aria-label="Друк етикеток">
@@ -192,7 +229,7 @@ export function Dashboard({
 
                         <StatCard
                             label={
-                                day === todayLocalISO()
+                                day === todayKyivISO()
                                     ? 'Етикеток за сьогодні'
                                     : `Етикеток за ${formatFullDate(day)}`
                             }

@@ -44,7 +44,7 @@ vi.mock('@/features/auth/hooks/useWorkerAuth.ts', () => ({
 }));
 
 vi.mock('@/MobileAuth/hooks/useStats', () => ({
-    useStats: () => ({ stats: null, fetchStats: vi.fn() }),
+    useStats: () => ({ stats: null, error: null, fetchStats: vi.fn() }),
 }));
 
 vi.mock('@/MobileAuth/hooks/useMobilePrint', () => ({
@@ -76,12 +76,15 @@ vi.mock('@/MobileAuth/components/AdminDashboard', () => ({
 // whether anybody ever sees it.
 vi.mock('@/MobileAuth/components/Dashboard', () => ({
     Dashboard: ({
+        day,
         traineePrintAction,
     }: {
+        day: string;
         traineePrintAction?: { label: string; onClick: () => void };
     }) => (
         <div>
             worker-dashboard-stub
+            <span>day:{day}</span>
             {traineePrintAction && (
                 <button type="button" onClick={traineePrintAction.onClick}>
                     {traineePrintAction.label}
@@ -200,6 +203,22 @@ describe('MobileAuth landing', () => {
         renderWithRole('worker');
         expect(await screen.findByText('worker-dashboard-stub')).toBeInTheDocument();
         expect(screen.queryByText('Відкрити панель бригадира')).not.toBeInTheDocument();
+    });
+
+    it('opens on Kyiv today, not on whatever day the handset thinks it is', async () => {
+        // The cabinet lives on personal phones, which roam timezones and carry
+        // whatever clock their owner set. `GET /stats` now always sends this
+        // day, and the server refuses one ahead of Kyiv's outright, so a
+        // device running ahead used to open on a blank «Огляд».
+        const kyivToday = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Europe/Kyiv',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        }).format(new Date());
+        renderWithRole('worker');
+
+        expect(await screen.findByText(`day:${kyivToday}`)).toBeInTheDocument();
     });
 
     // A senior signs in like management but works like a worker — no foreman

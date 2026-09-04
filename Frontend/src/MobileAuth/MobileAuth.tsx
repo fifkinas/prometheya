@@ -13,7 +13,7 @@ import { foremanApi } from '@/api/foreman.api';
 import { authKeys, foremanKeys } from '@/api/queryKeys';
 import TraineePrintForm from '@/features/staff/TraineePrintForm';
 import { useAuthStore } from '@/store/useAuthStore';
-import { todayLocalISO } from '@/lib/date';
+import { todayKyivISO } from '@/lib/date';
 import {
     Button,
     EmptyState,
@@ -60,8 +60,13 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
      * Held here rather than inside the Dashboard because it is what `useStats`
      * is keyed by, and the hook is what the print modal refetches through. The
      * default is today, and the picker refuses anything later.
+     *
+     * Kyiv's today, not the phone's: the server's day is the plant's, and it
+     * refuses a date ahead of it. A phone whose clock or timezone ran ahead
+     * opened the cabinet on a day that did not exist yet and got a blank
+     * «Огляд» for it — see `todayKyivISO`.
      */
-    const [statsDay, setStatsDay] = useState<string>(todayLocalISO());
+    const [statsDay, setStatsDay] = useState<string>(todayKyivISO());
 
     const {
         status,
@@ -75,7 +80,7 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
         isSubmitting,
         login,
     } = useWorkerAuth(sessionId);
-    const { stats, fetchStats } = useStats(workerNumber, statsDay);
+    const { stats, error: statsError, fetchStats } = useStats(workerNumber, statsDay);
     const printLogic = useMobilePrint(() => {
         void fetchStats();
     });
@@ -255,6 +260,8 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                         workerName={workerName}
                         workerNumber={workerNumber}
                         stats={stats}
+                        statsError={statsError}
+                        onRetryStats={() => void fetchStats()}
                         day={statsDay}
                         onDayChange={setStatsDay}
                         onPrintClick={() => {

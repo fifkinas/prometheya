@@ -716,8 +716,25 @@ UPDATE roles SET label_uk = 'Паяльник конекторів (нічна �
 # in the same transaction. And beside her, a control row that must NOT move:
 # a senior solderer's day stamped high-rate, because «nothing repriced» is
 # only a claim until a high stamp has actually crossed the migration intact.
+#
+# Two more shapes, both about what the migration must NOT do:
+#
+#   * the merge TARGET itself, pinned at the low rate. `is_high_rate` is a
+#     switch the director owns from «Довідник посад», and the merge pours the
+#     flavours' low-rate history into this row — so the migration may set its
+#     trial flag and must leave its rate exactly as found.
+#   * a trial answered before the merge, whose answer is a Cyrillic code in
+#     `trainee_promotions.chosen_spec`. That column is a stamp like the other
+#     five, and the dossier reads it back years after the question closed.
 # --------------------------------------------------------------------------
 TRAINEE_ACROSS_FLAVOURS = """
+-- Written out rather than assumed: the check after the upgrade is about this
+-- exact value, and it has to pass because the migration left the row alone —
+-- not because the migration wrote the same answer over it.
+INSERT INTO specializations (code, is_retired, is_high_rate, is_trainee)
+VALUES ('trainee', false, false, true)
+ON CONFLICT (code) DO UPDATE SET is_high_rate = false, is_trainee = true;
+
 INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, specialization)
 SELECT 9014, 'Стажистка Наскрізна', 'D014', 'post_' || s.id, false, 'Стажер паяльщик'
 FROM specializations s WHERE s.code = 'Стажер паяльщик';
@@ -747,6 +764,21 @@ INSERT INTO paid_days (id, payout_id, worker_id, work_date, hours, spec_code, am
 
 INSERT INTO trainee_promotions (worker_id, worker_name, spec_code, qualifying_days, ended_on) VALUES
     (9014, 'Стажистка Наскрізна', 'Стажер паяльщик', 5, DATE '2026-04-05');
+
+-- A trial that ended and was answered «мотальник» before the merge. He has no
+-- attendance at all: his five days predate `attendances.spec_code`, which is
+-- what most of the plant's finished trials look like. Both his stamps are
+-- Cyrillic and each takes a different road through the migration — spec_code
+-- «Стажер зварник» merges into 'trainee', chosen_spec «мотальник» is
+-- transliterated with its dictionary row.
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, specialization) VALUES
+    (9015, 'Мотальник Випущений', 'D015', 'worker', false, 'мотальник');
+
+INSERT INTO trainee_promotions
+    (worker_id, worker_name, spec_code, qualifying_days, ended_on,
+     resolved_at, resolved_by_name, chosen_spec) VALUES
+    (9015, 'Мотальник Випущений', 'Стажер зварник', 5, DATE '2026-03-20',
+     TIMESTAMPTZ '2026-03-21 10:00+02', 'Бригадир Дубль', 'мотальник');
 """
 
 
@@ -1127,14 +1159,33 @@ def verify_downgrade(conn: psycopg.Connection) -> None:
         "the internship-date columns are gone below a6e3d9c2b571",
     )
     # The way down passed through f3b8d2c6a917 too, whose honest downgrade is
-    # schema-only: the label column goes, the one-way merge and the slugs stay.
+    # the constraints and nothing else: the one-way merge and the slugs stay,
+    # and so does every word a person reads. For a post the director typed, the
+    # code beside the label is now a latin slug, so `label_uk` holds the only
+    # copy of the Ukrainian name — dropping it and coming back up would put
+    # 'motalnyk' on the screen he reads, permanently.
     check(
         one(
             "SELECT count(*) FROM information_schema.columns "
             "WHERE table_name = 'specializations' AND column_name = 'label_uk'"
         )
-        == 0,
-        "label_uk is gone below f3b8d2c6a917",
+        == 1,
+        "label_uk survives below f3b8d2c6a917 — it is the only copy of a name a "
+        "director typed, and a rollback is not a reason to lose one",
+    )
+    check(
+        one("SELECT label_uk FROM specializations WHERE code = 'motalnyk'")
+        == "мотальник",
+        "with the name still in it, so a re-upgrade has nothing to invent",
+    )
+    check(
+        one(
+            "SELECT is_nullable FROM information_schema.columns "
+            "WHERE table_name = 'specializations' AND column_name = 'label_uk'"
+        )
+        == "YES",
+        "and only the NOT NULL came off: the revision below writes dictionary rows "
+        "without a label, and the upgrade's backfill fills those blanks",
     )
     check(
         one("SELECT count(*) FROM specializations WHERE code !~ '^[a-z0-9_]+$'") == 0,
@@ -2455,6 +2506,27 @@ def verify(conn: psycopg.Connection) -> None:
         one("SELECT spec_code FROM paid_days WHERE id = 9461") == "trainee"
         and one("SELECT amount FROM paid_days WHERE id = 9461") == 1320,
         "the paid-day receipt names the merged post and its frozen amount did not move",
+    )
+    answered = lambda column: one(  # noqa: E731
+        f"SELECT {column} FROM trainee_promotions "
+        "WHERE worker_id = 9015 AND resolved_at IS NOT NULL"
+    )
+    check(
+        answered("chosen_spec") == "motalnyk",
+        "a promotion answered before the merge names the post it ended in in English "
+        "too — `chosen_spec` is a code stamp like the other five, and the dossier "
+        "reads it back years after the question closed",
+    )
+    check(
+        answered("spec_code") == "trainee",
+        "and the flavour it ended FROM merged with every other stamp of it",
+    )
+    check(
+        one("SELECT is_high_rate FROM specializations WHERE code = 'trainee'") is False,
+        "the merged post still carries the rate it was seeded with: the migration "
+        "sets its trial flag and nothing else, because `is_high_rate` is the "
+        "director's toggle in «Довідник посад» — writing it would reprice every "
+        "attendance and paid day ever stamped 'trainee'",
     )
     check(
         one(

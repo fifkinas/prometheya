@@ -14,6 +14,7 @@ CONSTRAINT_MESSAGES, and no select-then-insert race can open two rows
 because a refusal here must be an answer, not a silent no-op).
 """
 
+import asyncio
 from datetime import date
 from typing import Any
 
@@ -27,7 +28,7 @@ from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import AdminActionLog, Worker, WorkerRequest
 from services import worker_journal
 from services.role_service import workers_with_permission
-from services.telegram_service import notify_chats
+from services.telegram_service import escape_html, notify_chats
 
 # What the buttons send. Importable so a test that invents a kind fails
 # against the same tuple the CHECK enforces.
@@ -63,6 +64,19 @@ def _row(req: WorkerRequest) -> dict[str, Any]:
     }
 
 
+def _first_day_at_the_plant(worker: Worker) -> date | None:
+    """The earliest day this person could possibly be disputing, or None.
+
+    `employed_since` is the fact and `starts_on` is the plan — the plan is
+    cleared the moment it arrives, so at most one of them is set and either
+    one answers the question. Both are nullable and much of the roster is
+    still NULL (the office fills them in from «До заповнення»), and a person
+    whose first day nobody recorded must not be refused for it: no date means
+    no bound.
+    """
+    return worker.employed_since or worker.starts_on
+
+
 async def create_request(
     db: AsyncSession,
     worker: Worker,
@@ -75,13 +89,33 @@ async def create_request(
 
     The dispute must say which day and in whose words — a bare «день не той»
     gives the office nothing to check. The day must exist already: disputing
-    tomorrow is not a dispute, it is a prediction.
+    tomorrow is not a dispute, it is a prediction. And it must be a day this
+    person was here for — see below.
     """
     if kind == "dispute":
         if work_date is None:
             raise ValidationError("Оберіть день, який оскаржуєте")
         if work_date > today_kyiv():
             raise ValidationError("Не можна оскаржити день, який ще не настав")
+        # The other end of the same rule, and the one that was missing: with a
+        # future day refused and nothing underneath, one person could open a
+        # dispute for every day since the calendar began — each of them a row
+        # on the office worklist and a Telegram message to every EXPORT_SALARY
+        # holder, because the partial unique is per (worker, day) and distinct
+        # days never collide.
+        #
+        # The bound is the person's own first day, not a number of months: a
+        # day before you worked here is not a day you can have been marked
+        # wrong on. An attendance row is deliberately NOT required, because
+        # «я був, а мене не відмітили» is the main reason this button exists.
+        started = _first_day_at_the_plant(worker)
+        if started is not None and work_date < started:
+            raise ValidationError(
+                f"Ви працюєте на заводі з {started:%d.%m.%Y} — "
+                f"оскаржити можна лише цей день або пізніший. "
+                f"Якщо дата початку роботи у вашій картці неправильна, "
+                f"скажіть про це у відділі кадрів."
+            )
         if not (message or "").strip():
             raise ValidationError("Опишіть своїми словами, що не так із цим днем")
     elif work_date is not None:
@@ -222,42 +256,101 @@ async def resolve_request(
     return _row(req)
 
 
+# Fire-and-forget tasks must be referenced until done: asyncio keeps only a
+# weak reference, so an unreferenced task can be collected mid-flight and its
+# exception lost. Same set-and-discard as `auth_bot._spawn_background`.
+_background_tasks: set[asyncio.Task] = set()
+
+
+def _spawn_fanout(chat_ids: set[str], text: str, failure: str) -> None:
+    """Send to Telegram after the answer has already gone to the phone.
+
+    The row is committed before either caller gets here, so the HTTP response
+    has nothing left to wait for — and waiting was the defect: one hanging
+    Telegram call held the worker's request past the proxy timeout and the
+    phone showed a failure for a write that had succeeded.
+
+    Everything the send needs is a plain value by now (chat ids and finished
+    text). The task must not touch the request-scoped session — that session
+    belongs to a request which is, by design, already over.
+    """
+
+    async def fan_out() -> None:
+        try:
+            await notify_chats(chat_ids, text)
+        except Exception:
+            logger.exception(failure)
+
+    task = asyncio.create_task(fan_out())
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+async def wait_for_notifications() -> None:
+    """Await whatever `_spawn_fanout` has in flight. For tests only.
+
+    Nothing in production calls it: not waiting is the entire point above. A
+    test that asserts on the outbound text has to, or it races the task it is
+    checking.
+    """
+    while _background_tasks:
+        await asyncio.gather(*tuple(_background_tasks), return_exceptions=True)
+
+
 async def _tell_the_office(db: AsyncSession, req: WorkerRequest) -> None:
     """Telegram to whoever holds EXPORT_SALARY — the right that opens the
     panel where the request lands. Best-effort, after the commit: a request
-    that could not be announced is still a request."""
-    recipients = await workers_with_permission(db, Permission.EXPORT_SALARY)
-    chat_ids = {a.tg_chat_id for a in recipients if a.tg_chat_id}
-    if not chat_ids:
-        return
-    kind_uk = KIND_LABELS.get(req.kind, req.kind)
-    text = f"<b>ЗАПИТ ПРАЦІВНИКА</b>\n\n{req.worker_name}: {kind_uk}"
-    if req.kind == "dispute" and req.work_date:
-        text += f" за {req.work_date:%d.%m.%Y}"
-    if req.message:
-        text += f"\n«{req.message}»"
-    text += "\n\nВідповісти: Панель керування → «Оплати»."
+    that could not be announced is still a request.
+
+    The recipient lookup is inside the guard for that reason. It used to sit
+    outside, so a failure there turned an ask that was already in the table
+    into a 500 on the phone — and took the office's WebSocket signal, which
+    the route sends after this, down with it.
+    """
     try:
-        await notify_chats(chat_ids, text)
+        recipients = await workers_with_permission(db, Permission.EXPORT_SALARY)
+        chat_ids = {a.tg_chat_id for a in recipients if a.tg_chat_id}
+        if not chat_ids:
+            return
+        kind_uk = KIND_LABELS.get(req.kind, req.kind)
+        # Escaped: the message is the worker's own 500 characters and the text
+        # around it carries our <b> tags, so a bare «<» would cost Telegram's
+        # unretryable 400 and the office would never hear about the request.
+        text = f"<b>ЗАПИТ ПРАЦІВНИКА</b>\n\n{escape_html(req.worker_name)}: {kind_uk}"
+        if req.kind == "dispute" and req.work_date:
+            text += f" за {req.work_date:%d.%m.%Y}"
+        if req.message:
+            text += f"\n«{escape_html(req.message)}»"
+        text += "\n\nВідповісти: Панель керування → «Оплати»."
     except Exception:
         logger.exception("[ЗАПИТИ] Could not announce the request to the office")
+        return
+    _spawn_fanout(chat_ids, text, "[ЗАПИТИ] Could not announce the request to the office")
 
 
 async def _tell_the_worker(db: AsyncSession, req: WorkerRequest) -> None:
-    """The answer, to the person who asked — only if the bot knows them."""
-    if req.worker_id is None:
-        return
-    worker = (
-        await db.execute(select(Worker).where(Worker.id == req.worker_id))
-    ).scalar_one_or_none()
-    if worker is None or not worker.tg_chat_id:
-        return
-    kind_uk = KIND_LABELS.get(req.kind, req.kind)
-    verdict = "виконано" if req.status == "resolved" else "відхилено"
-    text = f"<b>ВІДПОВІДЬ НА ЗАПИТ</b>\n\nВаш запит ({kind_uk}): {verdict}."
-    if req.resolution_comment:
-        text += f"\n«{req.resolution_comment}»"
+    """The answer, to the person who asked — only if the bot knows them.
+
+    `worker_id` is NULL once the card is deleted (the row keeps the name); the
+    verdict is then recorded and unannounceable, which is not a failure.
+    """
     try:
-        await notify_chats({worker.tg_chat_id}, text)
+        if req.worker_id is None:
+            return
+        worker = (
+            await db.execute(select(Worker).where(Worker.id == req.worker_id))
+        ).scalar_one_or_none()
+        if worker is None or not worker.tg_chat_id:
+            return
+        chat_ids = {worker.tg_chat_id}
+        kind_uk = KIND_LABELS.get(req.kind, req.kind)
+        verdict = "виконано" if req.status == "resolved" else "відхилено"
+        text = f"<b>ВІДПОВІДЬ НА ЗАПИТ</b>\n\nВаш запит ({kind_uk}): {verdict}."
+        if req.resolution_comment:
+            # The office typed this one, and it is quoted to the worker
+            # verbatim — same escaping, same reason.
+            text += f"\n«{escape_html(req.resolution_comment)}»"
     except Exception:
         logger.exception("[ЗАПИТИ] Could not send the verdict to the worker")
+        return
+    _spawn_fanout(chat_ids, text, "[ЗАПИТИ] Could not send the verdict to the worker")

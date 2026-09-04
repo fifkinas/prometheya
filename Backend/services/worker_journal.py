@@ -16,6 +16,11 @@ What deliberately does NOT land here:
 - **Attendance edits.** They already have a per-person table
   (`attendance_history`) with its own vocabulary; the read merges it rather
   than copying it, so one decision is one row.
+
+What lands here but is not handed to everybody: money, employment kind and
+contact history. Those lines ARE written — a director's tab would be missing
+its most important half otherwise — and the read drops them for a caller
+without EXPORT_SALARY. See `SENSITIVE_ACTION_TYPES` and `include_sensitive`.
 """
 
 import datetime as dt
@@ -37,6 +42,27 @@ JOURNAL_ACTION_TYPES = ("registration", "post", "rights", "archive", "payout", "
 # One screen of lines. Both tables are purged at sixty days, so this is a
 # guard against a very busy card rather than against growth (invariant 20).
 JOURNAL_READ_LIMIT = 200
+
+# The codes a reader without EXPORT_SALARY never receives. A journal line is a
+# verbatim copy of the plant-wide sentence, and these three carry what the rest
+# of the product gates: «payout» names the sum AND the plant's rate pair
+# (services/payments.py composes «(ставки …/… ₴/год)», and audit M-6 stripped
+# exactly that pair off the leaderboard), «registration» names
+# «оформлення: неофіційно/офіційно», «profile» names the old and the new
+# telephone number. VIEW_ALL_LOGS alone is «Бригадир», and since audit L-1 that
+# right no longer opens the plant-wide journal these lines are copied from.
+#
+# THE CONTRACT EVERY WRITE SITE OWES THIS LIST: the filter reads `action_type`,
+# the secret lives in `details`, so a row's code must describe the MOST
+# sensitive thing inside it — not the most interesting one. A writer whose save
+# spans both classes splits the row instead of picking a code: one row for the
+# operational half, one typed into this list for the office half. It is not a
+# hypothetical. `admin_people.update_worker_profile` saves the whole card at
+# once, and while it wrote one row typed «post if the post moved, else profile»
+# a single «Картка працівника» PATCH that moved the post AND corrected the
+# telephone number landed as «post» — readable by the very foreman the number is
+# withheld from. It now writes up to two rows, one per audience.
+SENSITIVE_ACTION_TYPES = ("payout", "registration", "profile")
 
 
 def record(
@@ -65,7 +91,9 @@ def record(
     )
 
 
-async def worker_journal(db: AsyncSession, worker_id: int) -> list[dict[str, Any]]:
+async def worker_journal(
+    db: AsyncSession, worker_id: int, *, include_sensitive: bool
+) -> list[dict[str, Any]]:
     """One person's journal, merged with their attendance history, newest first.
 
     Two tables because two vocabularies (`action_type` against `action` +
@@ -74,14 +102,25 @@ async def worker_journal(db: AsyncSession, worker_id: int) -> list[dict[str, Any
     rather than UNION'd — the shapes differ, both sides are indexed
     (worker_id, created_at) and capped, and the cap on the merged list is
     what bounds the answer.
+
+    `include_sensitive` is the caller's answer to «does this reader hold
+    EXPORT_SALARY». False drops the `SENSITIVE_ACTION_TYPES` rows above and
+    keeps everything else, attendance history included. No default on purpose:
+    a reader's rights are not a thing this module can guess, and a forgotten
+    argument must fail here rather than quietly hand a foreman the pay lines.
+    Dropped in SQL, so the limit counts the rows that will actually be shown.
     """
+    entries_query = select(WorkerJournalEntry).where(WorkerJournalEntry.worker_id == worker_id)
+    if not include_sensitive:
+        entries_query = entries_query.where(
+            WorkerJournalEntry.action_type.notin_(SENSITIVE_ACTION_TYPES)
+        )
     entries = (
         (
             await db.execute(
-                select(WorkerJournalEntry)
-                .where(WorkerJournalEntry.worker_id == worker_id)
-                .order_by(WorkerJournalEntry.created_at.desc())
-                .limit(JOURNAL_READ_LIMIT)
+                entries_query.order_by(WorkerJournalEntry.created_at.desc()).limit(
+                    JOURNAL_READ_LIMIT
+                )
             )
         )
         .scalars()

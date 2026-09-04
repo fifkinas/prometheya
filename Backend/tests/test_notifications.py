@@ -8,6 +8,8 @@ waiting at a screen for, including the evening export sent as a file when Google
 Drive is unreachable, were the ones with no second chance.
 """
 
+import json
+
 import httpx
 import pytest
 
@@ -292,6 +294,74 @@ async def test_broadcast_reaches_every_foreman_and_escapes_the_text(db, make_wor
     # parse_mode="HTML" + user text means escaping is load-bearing.
     message = next(text for chat, text in sent if chat == "chat-visible")
     assert "&lt;script&gt;" in message
+
+
+@pytest.mark.db
+async def test_a_typed_name_reaches_the_wire_escaped_and_our_own_tags_do_not(
+    telegram, db, make_worker
+):
+    """The whole class of defect, asserted on the bytes that leave the process.
+
+    `send_message` defaults to parse_mode="HTML", so every value a person typed
+    is parsed as markup. A bare «<» in a name is not an attempt at anything —
+    and Telegram answers 400 can't-parse-entities, which is the one status
+    `send_message` deliberately never retries. The conflict warning is the
+    sharpest case: it is the last thing foremen hear before 18:00 resolves the
+    disagreement against them, and it went out unescaped.
+
+    The composition is the real one — `_conflict_details` builds the per-person
+    lines and `_warn_involved_foremen` wraps and sends them — so this fails if
+    anybody puts a raw name back.
+    """
+    from services import conflict_watch
+
+    transport = telegram(200)
+    foreman = await make_worker(
+        "sub_admin", full_name="Бригадир <Тест> & Син", tg_chat_id="1000901"
+    )
+    other_id = foreman.id + 10_000
+
+    def mark(present, reason, foreman_name):
+        return {
+            "is_present": present,
+            "hours": 8 if present else 0,
+            "minutes": 0,
+            "absence_reason": reason,
+            "foreman_name": foreman_name,
+            "is_auto": False,
+            "locked_at": None,
+        }
+
+    lines, _ = conflict_watch._conflict_details(
+        {
+            1: {
+                "name": "Робітник <Іванов> & Ко",
+                "marks": {
+                    foreman.id: mark(True, None, foreman.full_name),
+                    other_id: mark(False, "sick", "Інший <Бригадир>"),
+                },
+            }
+        }
+    )
+
+    await conflict_watch._warn_involved_foremen(db, lines, {foreman.id})
+
+    assert transport.requests, "the warning has to go out at all"
+    body = json.loads(transport.requests[0].content)
+    text = body["text"]
+
+    assert body["parse_mode"] == "HTML", "escaping only matters because of this"
+    # Every character that costs a 400, in a name and in a foreman's name.
+    assert "Робітник &lt;Іванов&gt; &amp; Ко" in text
+    assert "Бригадир &lt;Тест&gt; &amp; Син" in text
+    assert "Інший &lt;Бригадир&gt;" in text
+    assert "<Іванов>" not in text, "an unescaped «<» is the 400 this test exists for"
+    # Our own markup is written outside the escaping and must survive it — the
+    # bold that makes the name findable, and the headline the foremen look for.
+    assert "<b>Робітник &lt;Іванов&gt; &amp; Ко</b>" in text
+    assert "<b>КРИТИЧНА УВАГА! РОЗБІЖНОСТІ У ЗВІТАХ!</b>" in text
+    # The hours are the server's own arithmetic and are not wrapped — noise.
+    assert "Присутній (8г 0хв)" in text
 
 
 # --------------------------------------------------------------------------

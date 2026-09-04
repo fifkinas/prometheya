@@ -24,7 +24,7 @@ import {
     monthLabel,
     shiftMonth,
 } from '@/features/control-panel/sections/payments/payments.utils';
-import { formatFullDate } from '@/lib/date';
+import { formatFullDate, todayKyivISO } from '@/lib/date';
 
 /**
  * «Скільки я заробив, скільки мені винні, і як про це спитати».
@@ -95,9 +95,23 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
     const toast = useToast();
     const queryClient = useQueryClient();
 
-    /** The day whose dispute modal is open, as an ISO date. */
+    /**
+     * The day whose dispute modal is open, as an ISO date. `null` closes the
+     * modal; `''` opens it on a day nobody has named yet.
+     */
     const [disputeDay, setDisputeDay] = useState<string | null>(null);
     const [disputeText, setDisputeText] = useState('');
+    /**
+     * Whether the modal has to ask which day this is about.
+     *
+     * A dispute opened from a row already knows its day and must not offer to
+     * change it — the row under the thumb is the day being argued. A dispute
+     * opened from «Оскаржити інший день» has no row behind it by definition,
+     * which is the whole point of that button: «мене взагалі не внесли» is a
+     * complaint about a date that is missing from the list, and until now the
+     * only way to file it was to find a row that was there.
+     */
+    const [disputeNeedsDay, setDisputeNeedsDay] = useState(false);
 
     const pay = useQuery({
         queryKey: authKeys.myPay(month),
@@ -146,7 +160,11 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
         return (
             <EmptyState
                 title="Не вдалося показати оплату"
-                description="Немає зв'язку із сервером. Спробуйте ще раз."
+                // The server's own sentence (invariant 29). The old fixed line
+                // below was a guess, and the wrong guess for every refusal that
+                // is not a dead network — a person reading it went looking at
+                // the Wi-Fi instead of at what was actually said.
+                description={pay.error?.message ?? "Немає зв'язку із сервером. Спробуйте ще раз."}
                 action={
                     <Button variant="secondary" onClick={() => void pay.refetch()}>
                         Спробувати ще раз
@@ -173,7 +191,15 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
 
     const openDispute = (date: string) => {
         setDisputeText('');
+        setDisputeNeedsDay(false);
         setDisputeDay(date);
+    };
+
+    /** The same modal, opened with no day behind it — the worker types one. */
+    const openDisputeForAnyDay = () => {
+        setDisputeText('');
+        setDisputeNeedsDay(true);
+        setDisputeDay('');
     };
 
     return (
@@ -319,8 +345,49 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
                 <CardHeader
                     title="Мої запити"
                     subtitle="Відповідь контори приходить сюди, з іменем і датою"
+                    action={
+                        // The per-row «Оскаржити день» covers the days that ARE
+                        // in the list. The commonest complaint is about one that
+                        // is not — «мене взагалі не внесли» — and a day nobody
+                        // entered has no row to press. The backend takes a
+                        // dispute for any past date, so the affordance belongs
+                        // here, beside the asks, rather than nowhere.
+                        <Button variant="secondary" size="sm" onClick={openDisputeForAnyDay}>
+                            Оскаржити інший день
+                        </Button>
+                    }
                 />
-                {requests.data && requests.data.length > 0 ? (
+                {requests.isPending ? (
+                    // A fetch still in flight is not an empty list either, and
+                    // this one is in flight for longer than it looks: the two
+                    // queries on this tab are independent, «Оплата» renders as
+                    // soon as the pay half answers, and the asks have their own
+                    // rate limit — so a 429 on this one alone runs the default
+                    // three retries with their backoff. For those seconds a
+                    // person with two open asks was being told they had never
+                    // asked for anything.
+                    <div className="flex items-center gap-2 py-4 text-ink-muted">
+                        <Loader2 size={16} aria-hidden="true" className="animate-spin" />
+                        Завантажуємо ваші запити…
+                    </div>
+                ) : requests.isError ? (
+                    // Invariant 29: a fetch that failed is not an empty list.
+                    // The old branch drew «Ви ще нічого не просили» over a dead
+                    // request, telling somebody who had asked twice that they
+                    // had never asked at all.
+                    <div className="flex flex-col items-start gap-3">
+                        <p className="text-sm font-semibold text-danger">
+                            {requests.error.message}
+                        </p>
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => void requests.refetch()}
+                        >
+                            Спробувати ще раз
+                        </Button>
+                    </div>
+                ) : requests.data && requests.data.length > 0 ? (
                     <ul className="flex flex-col gap-3">
                         {requests.data.map((request) => (
                             <li
@@ -378,7 +445,10 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
                     <Button
                         size="lg"
                         className="w-full"
-                        disabled={disputeText.trim() === ''}
+                        // The day is as required as the words: a dispute with
+                        // no date gives the office nothing to look up, and the
+                        // server refuses one for the same reason.
+                        disabled={disputeText.trim() === '' || !disputeDay}
                         isLoading={ask.isPending && ask.variables?.kind === 'dispute'}
                         onClick={() =>
                             disputeDay &&
@@ -393,6 +463,28 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
                     </Button>
                 }
             >
+                {/* Only when no row named the day. Opened from a row, the date
+                    is the row under the thumb and offering to change it would
+                    turn one gesture into two questions. `max` is today in Kyiv,
+                    not on the handset — see `todayKyivISO`; the server refuses
+                    a day that has not happened, and a picker offering one
+                    invites the refusal. */}
+                {disputeNeedsDay && (
+                    <label className="mb-4 flex flex-col gap-2">
+                        <span className="text-sm font-semibold text-ink">
+                            Який день ви оскаржуєте?
+                        </span>
+                        <input
+                            type="date"
+                            aria-label="Який день ви оскаржуєте"
+                            value={disputeDay ?? ''}
+                            max={todayKyivISO()}
+                            onChange={(e) => setDisputeDay(e.target.value)}
+                            className="w-full rounded-md border border-line bg-surface-raised p-3 text-base text-ink outline-none focus:border-accent"
+                        />
+                    </label>
+                )}
+
                 {/* Required, and the button says so by being disabled rather
                     than by a refusal after the fact: a bare «день не той»
                     gives the office nothing to check, which is why the server

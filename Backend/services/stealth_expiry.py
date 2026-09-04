@@ -20,7 +20,7 @@ from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Worker
 from services.role_service import workers_with_permission
-from services.telegram_service import notify_chats
+from services.telegram_service import escape_html, notify_chats
 
 
 async def expire_stealth() -> None:
@@ -99,7 +99,9 @@ async def expire_stealth() -> None:
             chat_ids = {a.tg_chat_id for a in recipients}
             if not chat_ids:
                 return
-            listed = "\n".join(f"• {name}" for name in sorted(names)[:20])
+            # Names are typed by whoever entered the person, and the message
+            # around them is HTML — see `escape_html`. The count below is ours.
+            listed = "\n".join(f"• {escape_html(name)}" for name in sorted(names)[:20])
             more = "" if len(names) <= 20 else f"\n<i>…та інші, всього {len(names)}</i>"
             await notify_chats(
                 chat_ids,

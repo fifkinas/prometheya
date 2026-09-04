@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import aliased
 
+from core.plural import plural
 from core.role_registry import (
     management_roles,
 )
@@ -30,7 +31,7 @@ from database.models import (
     TraineePromotion,
     Worker,
 )
-from services import worker_journal
+from services import payments, worker_journal
 from services.admin_authority import assert_can_manage, has_full_authority
 from services.employment_dates import not_yet_started
 from services.photo_service import photo_versions
@@ -127,6 +128,27 @@ async def remove_worker(
         )
         await db.commit()
         return {"mode": "archive", "full_name": name, "unique_code": code}
+
+    # Money still owed is not a card typed by mistake, which is the only thing
+    # `delete` is for. The attendance survives the delete (D-3) but pools under
+    # the DELETED bucket, and «Оплати» cannot reach it there — `month_grid`
+    # skips every non-int worker_id and `worker_payments` has no id left to be
+    # asked about — so the debt column, the totals and the dossier all lose
+    # their one actionable record that somebody is owed a fortnight. Refused in
+    # this branch only: the archive keeps the row, and settling the last
+    # fortnight of somebody who has left is the payments module's MAIN case.
+    unpaid = await payments.unpaid_worked_days(db, worker.id)
+    if unpaid:
+        days = plural(unpaid, "день", "дні", "днів")
+        worked = plural(unpaid, "відпрацьований", "відпрацьовані", "відпрацьованих")
+        unpaid_uk = plural(unpaid, "неоплачений", "неоплачені", "неоплачених")
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Не можна видалити назавжди: у {name} є {unpaid} {worked} "
+                f"{unpaid_uk} {days}. Спершу закрийте виплату на вкладці «Оплати»."
+            ),
+        )
 
     deleted = f"Видалено співробітника '{name}' (№{code}). Табельний номер {code} звільнено."
     db.add(

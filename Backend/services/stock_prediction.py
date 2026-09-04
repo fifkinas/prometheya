@@ -12,7 +12,7 @@ from sqlalchemy.future import select
 from core.logger import logger
 from database.config import AsyncSessionLocal
 from database.models import Worker
-from services.telegram_service import notify_chats
+from services.telegram_service import escape_html, notify_chats
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -54,15 +54,23 @@ async def analyze_stock_and_predict():
                 # Decimal / float is a TypeError rather than a rounding question.
                 avg_daily_usage = usage_by_material.get(mat.id, Decimal(0)) / Decimal(7)
 
+                # Both the name and the unit are typed in the warehouse panel,
+                # and this whole message goes out with parse_mode="HTML": one
+                # material called «Кабель <2.5>» would cost Telegram's 400,
+                # which is never retried, and the morning forecast would reach
+                # nobody. The quantities are Decimals the server formats.
+                name = escape_html(mat.name)
+                unit = escape_html(mat.unit)
+
                 if avg_daily_usage > 0:
                     days_left = mat.current_stock / avg_daily_usage
                     if days_left <= 3.0:
                         alerts.append(
-                            f"⚠️ <b>{mat.name}</b>: Залишок {mat.current_stock:.1f} {mat.unit}.\n"
-                            f"📉 Вистачить на <b>{days_left:.1f} днів</b> (Витрата: {avg_daily_usage:.1f} {mat.unit}/день)."
+                            f"⚠️ <b>{name}</b>: Залишок {mat.current_stock:.1f} {unit}.\n"
+                            f"📉 Вистачить на <b>{days_left:.1f} днів</b> (Витрата: {avg_daily_usage:.1f} {unit}/день)."
                         )
                 elif mat.current_stock <= 0:
-                    alerts.append(f"🚨 <b>{mat.name}</b>: ПОВНІСТЮ ЗАКІНЧИВСЯ НА СКЛАДІ!")
+                    alerts.append(f"🚨 <b>{name}</b>: ПОВНІСТЮ ЗАКІНЧИВСЯ НА СКЛАДІ!")
 
             if alerts:
                 res_dir = await db.execute(

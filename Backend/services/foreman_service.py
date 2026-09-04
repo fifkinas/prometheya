@@ -46,6 +46,7 @@ from services import telegram_service
 from services.role_service import workers_with_permission
 from services.spec_order import sort_workers
 from services.telegram_service import (
+    escape_html,
     notify_admins_about_shift,
     notify_chats,
     send_complaint_to_tg,
@@ -865,8 +866,8 @@ async def close_shift_and_notify(
             telegram_service.send_message,
             foreman.tg_chat_id,
             f"📋 <b>ВАШУ ЗМІНУ ЗДАНО</b>\n\n"
-            f"Керівництво (<b>{actor.full_name if actor else ''}</b>) здало ваш звіт за "
-            f"{shift.date.strftime('%d.%m.%Y')} замість вас.\n"
+            f"Керівництво (<b>{escape_html(actor.full_name) if actor else ''}</b>) "
+            f"здало ваш звіт за {shift.date.strftime('%d.%m.%Y')} замість вас.\n"
             "Якщо в даних є помилка — відкрийте Панель Бригадира, натисніть "
             "«Відкликати звіти», виправте та здайте повторно.",
         )
@@ -959,7 +960,7 @@ async def reopen_shift(
             background_tasks.add_task(
                 telegram_service.send_message,
                 foreman.tg_chat_id,
-                f"⚠️ <b>УВАГА!</b>\n\nКерівництво (<b>{current_user.full_name}</b>) "
+                f"⚠️ <b>УВАГА!</b>\n\nКерівництво (<b>{escape_html(current_user.full_name)}</b>) "
                 f"відкликало ваш звіт за {shift.date.strftime('%d.%m.%Y')}!\n"
                 "Він знову переведений у статус <b>Чернетка</b>. Будь ласка, "
                 "виправте дані у Панелі Бригадира та здайте звіт повторно.",
@@ -986,7 +987,7 @@ async def reopen_shift(
                 notify_chats,
                 chat_ids,
                 f"✏️ <b>ЗВІТ ВІДКЛИКАНО ПІСЛЯ ВИВАНТАЖЕННЯ</b>\n\n"
-                f"Бригадир <b>{current_user.full_name}</b> відкликав свою зміну за "
+                f"Бригадир <b>{escape_html(current_user.full_name)}</b> відкликав свою зміну за "
                 f"{shift.date.strftime('%d.%m.%Y')} — табель за цей день уже був на Google Drive.\n\n"
                 f"<i>Після виправлення натисніть «Фінальне зведення дня» — буде створено "
                 f"новий файл (корекцію), а попередній позначено застарілим.</i>",

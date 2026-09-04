@@ -16,7 +16,7 @@ The rules pinned here are the ones that cost money if they slip:
   edge one: somebody leaves and the last fortnight has to be settled.
 """
 
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -40,6 +40,7 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
 GRID = "/api/v1/director/payments"
 CARD = "/api/v1/director/payments/worker/{id}"
+MY_PAY = "/api/v1/auth/profile/pay"
 
 
 @pytest.fixture
@@ -655,3 +656,47 @@ class TestWhoMayLook:
 
         assert again.status_code == 409
         assert "вже оплачені" in again.json()["detail"]
+
+
+class TestTheMonthAsked:
+    """`?month=` is typed by whoever is holding the URL, and the calendar has
+    an end. December 9999 has no next month to step back a day from, so the
+    arithmetic used to raise ValueError and the route answered 500 — to a
+    logged-in worker, on their own phone, without touching anything else."""
+
+    async def test_the_last_representable_month_is_refused_rather_than_raising(self):
+        with pytest.raises(ValidationError) as refusal:
+            payments.month_bounds(date(9999, 12, 31))
+
+        assert "Некоректний місяць" in refusal.value.detail
+
+    async def test_the_month_before_it_still_computes(self):
+        # The guard is the one month that cannot be represented and not a step
+        # back from the end of the calendar.
+        assert payments.month_bounds(date(9999, 11, 15)) == (
+            date(9999, 11, 1),
+            date(9999, 11, 30),
+        )
+
+    async def test_the_office_card_answers_422(self, client, make_worker, auth_cookie):
+        boss = await make_worker("super_admin")
+        person = await make_worker("worker")
+
+        res = await client.get(
+            CARD.format(id=person.id),
+            params={"month": "9999-12-01"},
+            headers=auth_cookie(boss),
+        )
+
+        assert res.status_code == 422, res.text
+        assert "Некоректний місяць" in res.json()["detail"]
+
+    async def test_the_cabinet_answers_422_too(self, client, make_worker, auth_cookie):
+        # The second reader of the same function, and the one an ordinary
+        # worker can reach: one guard has to cover both.
+        person = await make_worker("worker")
+
+        res = await client.get(MY_PAY, params={"month": "9999-12-01"}, headers=auth_cookie(person))
+
+        assert res.status_code == 422, res.text
+        assert "Некоректний місяць" in res.json()["detail"]

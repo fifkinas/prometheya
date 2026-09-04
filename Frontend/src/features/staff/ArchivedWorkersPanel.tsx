@@ -140,12 +140,19 @@ export default function ArchivedWorkersPanel({
             // The card of the person just erased must not stay open over a
             // list they are no longer in.
             setOpenId(null);
+            // «Картку … видалено», not «… видалений»: half the plant is women,
+            // and the masculine participle was printed over every one of them.
+            // The neuter form agrees with «картку» and so fits any name.
             toast.success(
-                `${res.data.full_name} видалений назавжди. Номер ${res.data.unique_code} звільнено.`,
+                `Картку ${res.data.full_name} видалено назавжди. Номер ${res.data.unique_code} звільнено.`,
                 6000,
             );
             void queryClient.invalidateQueries({ queryKey: directorKeys.archivedWorkers() });
         },
+        // Invariant 29: the server's own sentence, and for this route that is
+        // the 409 naming how many unpaid days stand in the way and what closes
+        // them. A generic «не вдалося» would hide the only thing the operator
+        // needs to act on. The fallback covers a failure with no body at all.
         onError: (err: Error) => toast.error(err.message || 'Не вдалося видалити', 6000),
     });
 
@@ -155,6 +162,14 @@ export default function ArchivedWorkersPanel({
      * Restoring is the opposite of archiving and archiving is the opposite of
      * restoring; this row is the only place in the panel where a wrong tap
      * costs something that cannot be tapped back.
+     *
+     * The dialog used to promise «залишаться в журналах» of the past shifts'
+     * pay. That is true of the payroll workbook, which keeps a nameless
+     * pooled row, and false of everything to do with debt: after the
+     * delete the person's days and payouts are gone from every payments screen,
+     * so the promise read as «нічого не втратиться» to the one operator whose
+     * job is to find them again. It now says which of the two happens to which,
+     * and names the refusal that comes back when the debt is still open.
      */
     const remove = async (person: ArchivedWorker) => {
         const ok = await confirm({
@@ -162,8 +177,11 @@ export default function ArchivedWorkersPanel({
             message:
                 `Картка зникне без сліду, а табельний номер ${person.unique_code} ` +
                 `звільниться — його зможе отримати новачок. ` +
-                `Нарахування зарплати за минулі зміни залишаться в журналах, ` +
-                `але вже без імені: у них буде «Видалений працівник». ` +
+                `У зведенні зарплати за минулі зміни залишиться знеособлений рядок ` +
+                `«Видалений працівник», але сама людина зникне з екранів оплати: ` +
+                `її відпрацьовані дні та виплати там більше не знайти. ` +
+                `Якщо за нею є неоплачені дні, сервер відмовить у видаленні — ` +
+                `спершу закрийте виплату в «Оплаті». ` +
                 `Повернути цю людину з архіву після цього неможливо.`,
             requireText: surnameOf(person.full_name),
             confirmLabel: 'Видалити назавжди',

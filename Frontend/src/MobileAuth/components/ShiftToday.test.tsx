@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ShiftToday } from './ShiftToday';
 import type { WorkSummary } from '@/api/stats.api';
-import { todayLocalISO } from '@/lib/date';
+import { todayKyivISO } from '@/lib/date';
 
 /**
  * The worker cabinet's answer to «мені явку поставили?».
@@ -140,7 +140,7 @@ describe('ShiftToday', () => {
     });
 
     it('keeps the familiar wording when the day on screen is today', () => {
-        render(<ShiftToday work={summary()} date={todayLocalISO()} />);
+        render(<ShiftToday work={summary()} date={todayKyivISO()} />);
 
         expect(screen.getByText('Сьогоднішня зміна')).toBeInTheDocument();
         expect(screen.getByText('Зроблено сьогодні')).toBeInTheDocument();
@@ -158,7 +158,7 @@ describe('ShiftToday', () => {
         expect(screen.getByText(/Покажіть цей екран бригадиру/)).toBeInTheDocument();
         unmount();
 
-        render(<ShiftToday work={unmarked} date={todayLocalISO()} />);
+        render(<ShiftToday work={unmarked} date={todayKyivISO()} />);
         expect(screen.getByText(/Бригадир заповнює зміну протягом дня/)).toBeInTheDocument();
     });
 

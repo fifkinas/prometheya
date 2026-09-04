@@ -1000,10 +1000,20 @@ async def get_worker_journal(
 
     One merged list from two tables — the per-worker journal and the
     attendance-change history — because the reader asks «що з ним робили»,
-    not «у якій таблиці це лежить». Behind VIEW_ALL_LOGS, the right that
-    already opens the plant-wide journal these lines are copies of; what
-    that right must NOT see (the stealth paperwork, H-3) is never written
-    here in the first place — see services/worker_journal.
+    not «у якій таблиці це лежить». What VIEW_ALL_LOGS must NOT see at all
+    (the stealth paperwork, H-3) is never written here in the first place —
+    see services/worker_journal.
+
+    VIEW_ALL_LOGS opens the tab and nothing more. It is «Бригадир»'s right,
+    and since audit L-1 it no longer opens the plant-wide journal these lines
+    are copied from — /director/action-logs is MANAGE_SYSTEM. So the rule
+    here is: a foreman reads post, rights, archive and other entries plus the
+    whole attendance history; money, employment kind and contact history need
+    EXPORT_SALARY, the same right that gates each of them everywhere else
+    (M-6 on the leaderboard, «Офіційно/неофіційно» on the roster, the rate
+    pair popped even off the worker's own /auth/profile/pay). Read off the
+    caller's EFFECTIVE rights, so a right handed out in the dossier opens the
+    same lines a bundle row would.
 
     Works for archived people (their id survives, so their lines answer).
     A DELETED person's lines still exist but with worker_id NULL — no id
@@ -1012,7 +1022,9 @@ async def get_worker_journal(
     and a nonexistent worker look the same here, and the tab only ever opens
     from a card that exists.
     """
-    return {"status": "success", "data": await worker_journal.worker_journal(db, worker_id)}
+    include_sensitive = Permission.EXPORT_SALARY in permissions_for(current_user)
+    data = await worker_journal.worker_journal(db, worker_id, include_sensitive=include_sensitive)
+    return {"status": "success", "data": data}
 
 
 class AdminResolvePromotion(BaseModel):

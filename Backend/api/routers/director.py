@@ -930,6 +930,10 @@ async def answer_worker_request(
         comment=payload.comment,
         actor=current_user,
     )
-    # The cabinet on the worker's phone learns now; so do other open panels.
+    # Other open management panels learn now. The phone does NOT: a dashboard
+    # subscription needs VIEW_ALL_LOGS, so a worker's socket is never in that
+    # set. The person hears the verdict on Telegram when the bot knows them
+    # (`_tell_the_worker`), and the cabinet catches up on its next refetch —
+    # the query refetches when the phone regains focus.
     await manager.notify_dashboard("worker_requests")
     return {"status": "success", "request": data}

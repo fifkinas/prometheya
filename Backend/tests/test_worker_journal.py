@@ -271,7 +271,7 @@ class TestTheMergedRead:
         )
         await db.flush()
 
-        rows = await worker_journal.worker_journal(db, person.id)
+        rows = await worker_journal.worker_journal(db, person.id, include_sensitive=True)
 
         assert [row["kind"] for row in rows] == ["journal", "attendance"]
         assert rows[0]["action_type"] == "payout"
@@ -295,7 +295,7 @@ class TestTheMergedRead:
         )
         await db.flush()
 
-        assert await worker_journal.worker_journal(db, person.id) == []
+        assert await worker_journal.worker_journal(db, person.id, include_sensitive=True) == []
 
 
 # --- forgetting at sixty days ------------------------------------------------
@@ -332,7 +332,7 @@ class TestForgettingAtSixtyDays:
 
         assert removed >= 2
         assert await lines_for(db, person.id) == []
-        assert await worker_journal.worker_journal(db, person.id) == []
+        assert await worker_journal.worker_journal(db, person.id, include_sensitive=True) == []
 
     async def test_what_is_still_inside_the_two_months_stays(self, db, make_worker, job_session):
         person = await make_worker()
@@ -360,7 +360,43 @@ class TestForgettingAtSixtyDays:
 
         await purge_worker_journal()
 
-        assert len(await worker_journal.worker_journal(db, person.id)) == 2
+        assert len(await worker_journal.worker_journal(db, person.id, include_sensitive=True)) == 2
+
+    async def test_a_row_exactly_60_days_old_is_kept_and_one_second_older_is_not(
+        self, db, make_worker, job_session, monkeypatch
+    ):
+        """Where the edge actually sits, which nothing pinned before.
+
+        The comparison is `created_at < now - 60 days`, strictly, so a row
+        stamped exactly sixty days ago is the youngest thing the cutoff can
+        reach and survives the pass. The job's clock is frozen for the same
+        reason the boundary is worth a test at all: with the real one, the
+        instant the job reads is a few milliseconds later than the instant the
+        rows were stamped against, and «exactly sixty days» would land on
+        whichever side the scheduler happened to fall.
+        """
+        person = await make_worker()
+        frozen = now_kyiv()
+        monkeypatch.setattr(worker_journal, "now_kyiv", lambda: frozen)
+        exactly = frozen - timedelta(days=WORKER_JOURNAL_RETENTION_DAYS)
+        for details, stamp in (
+            ("Рівно шістдесят днів", exactly),
+            ("На секунду старше", exactly - timedelta(seconds=1)),
+        ):
+            db.add(
+                WorkerJournalEntry(
+                    worker_id=person.id,
+                    actor_name="Директор",
+                    action_type="other",
+                    details=details,
+                    created_at=stamp,
+                )
+            )
+        await db.flush()
+
+        await purge_worker_journal()
+
+        assert [row.details for row in await lines_for(db, person.id)] == ["Рівно шістдесят днів"]
 
     async def test_the_count_it_returns_is_what_it_deleted(self, db, make_worker, job_session):
         # Whatever the database arrived with goes first, so the number below
@@ -505,9 +541,12 @@ class TestSavingTheCard:
         moved = next(row for row in written if row.action_type == "post")
         assert "journal_feeder" in moved.details
 
-    async def test_an_ordinary_correction_is_journalled_as_a_profile_edit(
+    async def test_an_office_correction_is_journalled_as_a_profile_edit(
         self, client, db, make_worker, auth_cookie
     ):
+        """«оформлення» is the office half of the card, so its row takes the
+        code the read filter drops — the post the payload carries back
+        unchanged does not make it a foreman's line."""
         hr = await make_worker(role="hr")
         person = await make_worker(specialization="solderer")
         await db.commit()
@@ -522,6 +561,29 @@ class TestSavingTheCard:
         db.expunge_all()
         written = await lines_for(db, person.id)
         assert [row.action_type for row in written] == ["profile"]
+        assert "оформлення" in written[0].details
+
+    async def test_an_operational_correction_alone_is_journalled_as_other(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """The other side of the split. A corrected name is the foreman's to
+        read, and with no post move to name the row it is «other»: «profile»
+        now means «the office half of a save» and nothing else."""
+        hr = await make_worker(role="hr")
+        person = await make_worker(specialization="solderer", full_name="Коваль Петро")
+        await db.commit()
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={"specialization": "solderer", "full_name": "Коваль Петрович"},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 200, res.text
+        db.expunge_all()
+        written = await lines_for(db, person.id)
+        assert [row.action_type for row in written] == ["other"]
+        assert "Коваль Петрович" in written[0].details
 
 
 class TestWhatIsDeliberatelyNotCopiedHere:
@@ -572,7 +634,11 @@ class TestWhatIsDeliberatelyNotCopiedHere:
         assert res.status_code == 200, res.text
         db.expunge_all()
         written = await lines_for(db, person.id)
+        # The real edit here is «оформлення», the office half of the save, so
+        # it lands on the row EXPORT_SALARY gates. What this pins is that the
+        # stealth toggle rode along on no row at all.
         assert [row.action_type for row in written] == ["profile"]
+        assert "оформлення" in written[0].details
         assert "стелс" not in written[0].details
 
     async def test_a_new_photograph_writes_no_line(self, client, db, make_worker, auth_cookie):
@@ -602,12 +668,15 @@ class TestTheRoute:
     ):
         foreman = await make_worker(role="sub_admin")
         person = await make_worker(role="worker")
+        # A «post» line rather than the «registration» one this test used to
+        # write: registration is one of the three codes a foreman no longer
+        # receives, and what is pinned here is the merge, not the code.
         db.add(
             WorkerJournalEntry(
                 worker_id=person.id,
                 actor_name="Кадровик Ольга",
-                action_type="registration",
-                details="Додано працівника",
+                action_type="post",
+                details="Посада: solderer → packer",
                 created_at=now_kyiv() - timedelta(minutes=10),
             )
         )
@@ -653,6 +722,167 @@ class TestTheRoute:
 
         assert res.status_code == 200, res.text
         assert res.json()["data"] == []
+
+
+# --- who sees the money lines ------------------------------------------------
+
+
+class TestTheOfficeLinesAreNotForForemen:
+    """VIEW_ALL_LOGS opens the tab; EXPORT_SALARY opens the pay half of it.
+
+    The lines here are verbatim copies of the plant-wide sentences, and since
+    audit L-1 the plant-wide journal itself is MANAGE_SYSTEM — so «Бригадир»,
+    who holds VIEW_ALL_LOGS and neither of the other two, would have read the
+    payout sum with the plant's rate pair in it, «оформлення: неофіційно» and
+    a colleague's old telephone number off this one route.
+    """
+
+    async def _a_journal_of_every_kind(self, db, person):
+        for action_type, details in (
+            ("payout", "Оплачено 3 дн., 4320 ₴ (ставки 180/150 ₴/год)"),
+            ("registration", "Додано працівника, оформлення: неофіційно"),
+            ("profile", "Телефон: +380501112233 → +380671112233"),
+            ("post", "Посада: solderer → packer"),
+            ("archive", "Переведено в архів"),
+        ):
+            db.add(
+                WorkerJournalEntry(
+                    worker_id=person.id,
+                    actor_name="Кадровик Ольга",
+                    action_type=action_type,
+                    details=details,
+                    created_at=now_kyiv() - timedelta(minutes=10),
+                )
+            )
+        db.add(
+            AttendanceHistory(
+                worker_id=person.id,
+                work_date=today_kyiv(),
+                actor_name="Директор Іванов",
+                action="reset",
+                details="скинув явку",
+                created_at=now_kyiv() - timedelta(hours=2),
+            )
+        )
+        await db.commit()
+
+    async def test_a_foreman_gets_the_post_line_and_not_the_payout(
+        self, client, db, make_worker, auth_cookie
+    ):
+        foreman = await make_worker(role="sub_admin")
+        person = await make_worker(role="worker")
+        await self._a_journal_of_every_kind(db, person)
+
+        res = await client.get(JOURNAL.format(id=person.id), headers=auth_cookie(foreman))
+
+        assert res.status_code == 200, res.text
+        rows = res.json()["data"]
+        kinds = {row["action_type"] for row in rows}
+        assert "post" in kinds, "зміна посади мала лишитися видимою бригадиру"
+        assert kinds.isdisjoint({"payout", "registration", "profile"})
+        # Not one word of the sums, the rates or the telephone numbers.
+        every_word = " ".join(row["details"] for row in rows)
+        assert "₴" not in every_word
+        assert "неофіційно" not in every_word
+        assert "+38050" not in every_word
+
+    async def test_the_attendance_history_reaches_him_all_the_same(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """The filter is by row class, not a narrower tab: an attendance
+        correction is the foreman's own work and is never withheld."""
+        foreman = await make_worker(role="sub_admin")
+        person = await make_worker(role="worker")
+        await self._a_journal_of_every_kind(db, person)
+
+        res = await client.get(JOURNAL.format(id=person.id), headers=auth_cookie(foreman))
+
+        assert res.status_code == 200, res.text
+        rows = res.json()["data"]
+        assert [row["kind"] for row in rows].count("attendance") == 1
+
+    async def test_a_holder_of_export_salary_gets_every_line(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker(role="hr")
+        person = await make_worker(role="worker")
+        await self._a_journal_of_every_kind(db, person)
+
+        res = await client.get(JOURNAL.format(id=person.id), headers=auth_cookie(hr))
+
+        assert res.status_code == 200, res.text
+        rows = res.json()["data"]
+        assert {row["action_type"] for row in rows} >= {
+            "payout",
+            "registration",
+            "profile",
+            "post",
+            "archive",
+        }
+        assert any("₴/год" in row["details"] for row in rows)
+
+    async def test_a_granted_right_opens_them_for_a_foreman_too(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """Effective rights, not the bundle: a right handed out in the dossier
+        opens the same lines a bundle row would."""
+        foreman = await make_worker(role="sub_admin")
+        foreman.granted_permissions = ["export_salary"]
+        person = await make_worker(role="worker")
+        await self._a_journal_of_every_kind(db, person)
+
+        res = await client.get(JOURNAL.format(id=person.id), headers=auth_cookie(foreman))
+
+        assert res.status_code == 200, res.text
+        assert "payout" in {row["action_type"] for row in res.json()["data"]}
+
+    async def test_a_post_move_saved_with_a_telephone_number_splits_into_two_rows(
+        self, client, db, make_worker, make_post, auth_cookie
+    ):
+        """The half the read filter alone could not close.
+
+        `WorkerCardModal` always sends `specialization` and puts the changed
+        fields beside it, so moving somebody's post and correcting their
+        telephone number is ONE ordinary PATCH from the plant's own screen.
+        While that save wrote a single journal row, the row was typed by the
+        post — a code the filter keeps — and the number and «оформлення» rode
+        out to a foreman inside its details. Sensitivity is decided at write
+        time now: the post reaches him, the office half does not, and both
+        still reach a holder of EXPORT_SALARY.
+        """
+        await make_post("journal_split_from")
+        await make_post("journal_split_to")
+        hr = await make_worker(role="hr")
+        foreman = await make_worker(role="sub_admin")
+        person = await make_worker(
+            role="worker", specialization="journal_split_from", full_name="Коваль Петро"
+        )
+        await db.commit()
+
+        saved = await client.put(
+            CARD.format(id=person.id),
+            json={
+                "specialization": "journal_split_to",
+                "phone": "+380674455661",
+                "employment_kind": "official",
+            },
+            headers=auth_cookie(hr),
+        )
+        assert saved.status_code == 200, saved.text
+
+        seen = await client.get(JOURNAL.format(id=person.id), headers=auth_cookie(foreman))
+        assert seen.status_code == 200, seen.text
+        for_the_foreman = " ".join(row["details"] for row in seen.json()["data"])
+        assert "journal_split_to" in for_the_foreman, "зміна посади мала лишитися видимою бригадиру"
+        assert "674455661" not in for_the_foreman
+        assert "оформлення" not in for_the_foreman
+
+        seen = await client.get(JOURNAL.format(id=person.id), headers=auth_cookie(hr))
+        assert seen.status_code == 200, seen.text
+        for_the_office = " ".join(row["details"] for row in seen.json()["data"])
+        assert "journal_split_to" in for_the_office
+        assert "674455661" in for_the_office
+        assert "оформлення" in for_the_office
 
 
 # --- one day on the card, the rest in the journal ----------------------------
@@ -713,7 +943,7 @@ class TestTheAttendanceCardShowsOneDay:
         )
         await db.flush()
 
-        rows = await worker_journal.worker_journal(db, person.id)
+        rows = await worker_journal.worker_journal(db, person.id, include_sensitive=True)
 
         assert [row["kind"] for row in rows] == ["attendance"]
         assert rows[0]["details"] == "скинув явку"

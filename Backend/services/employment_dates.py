@@ -35,7 +35,7 @@ from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Attendance, Shift, Worker
 from services import worker_journal
 from services.role_service import workers_with_permission
-from services.telegram_service import notify_chats
+from services.telegram_service import escape_html, notify_chats
 
 
 def not_yet_started() -> ColumnElement[bool]:
@@ -148,7 +148,9 @@ async def unarchive_started() -> None:
             chat_ids = {a.tg_chat_id for a in recipients}
             if not chat_ids:
                 return
-            listed = "\n".join(f"• {name}" for _, name, _ in due)
+            # Escaped for the same reason as everywhere else a typed name meets
+            # parse_mode="HTML" — see `escape_html`.
+            listed = "\n".join(f"• {escape_html(name)}" for _, name, _ in due)
             await notify_chats(
                 chat_ids,
                 "🗓 <b>СЬОГОДНІ ВИХОДЯТЬ НА РОБОТУ</b>\n\n"

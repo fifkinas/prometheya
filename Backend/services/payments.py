@@ -124,8 +124,16 @@ def month_bounds(month: date) -> tuple[date, date]:
 
     Computed rather than looked up in a table of lengths: February is the
     reason, and a leap year is the reason after that.
+
+    December 9999 is the one month the step forward cannot represent, and it
+    is reachable: `?month=` is a plain query parameter on both readers — the
+    office panel and the worker's own cabinet. Refused here rather than in the
+    two routes, so both are covered by one guard and neither can be forgotten;
+    the 500 it replaces was the same ValueError either way.
     """
     first = month.replace(day=1)
+    if first.year == date.max.year and first.month == 12:
+        raise ValidationError("Некоректний місяць: оберіть місяць не пізніше грудня 9999 року")
     next_first = (
         first.replace(year=first.year + 1, month=1)
         if first.month == 12
@@ -163,6 +171,25 @@ async def default_rates(db: AsyncSession) -> dict:
 async def _paid_by_date(db: AsyncSession, worker_id: int) -> dict[date, PaidDay]:
     rows = (await db.execute(select(PaidDay).where(PaidDay.worker_id == worker_id))).scalars().all()
     return {row.work_date: row for row in rows}
+
+
+async def unpaid_worked_days(db: AsyncSession, worker_id: int) -> int:
+    """How many days this person has worked that no receipt covers.
+
+    The module's own debt definition — «a day worked with no receipt line
+    against it» — counted rather than priced, and over the whole history for
+    the same reason the debt is unbounded everywhere else here. The same two
+    reads `worker_payments` makes, so the number cannot disagree with the debt
+    column beside it.
+
+    The caller is `admin_archive.remove_worker`, which has to refuse a hard
+    delete while anything is outstanding: deleting the card pools its
+    attendance under the DELETED bucket (D-3), and from there no screen in
+    «Оплати» can name the money again.
+    """
+    days = await load_worked_days(db, worker_ids=[worker_id])
+    paid = await _paid_by_date(db, worker_id)
+    return sum(1 for day in days if day.work_date not in paid)
 
 
 def _day_view(day: WorkedDay, amount: Decimal, paid: PaidDay | None) -> dict:

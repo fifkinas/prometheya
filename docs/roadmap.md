@@ -70,4 +70,12 @@ docs/language-policy.md).
 | M2 | Full site audit (security scan, code review, Lighthouse mobile/SEO) — after Е, re-run before И ships | in progress | 03.09.2026 |
 | M2-1 | Audit fix: real robots.txt (Disallow all — internal ERP must not be indexed) | on dev | 03.09.2026 |
 | M2-2 | Audit fix: print-agent URL moved to env (`PRINT_AGENT_URL`, default unchanged) | on dev | 03.09.2026 |
+| M2-3 | Code review of dev vs main: 23 findings confirmed, 1 refuted — the fixes are M2-4…M2-10 | on dev | 04.09.2026 |
+| M2-4 | Audit fix: a card owed wages cannot be hard-deleted, and the confirm text says what the delete really does | on dev | 04.09.2026 |
+| M2-5 | Audit fix: the per-worker journal splits a card save by audience, so pay-gated facts stop reaching foremen | on dev | 04.09.2026 |
+| M2-6 | Audit fix: person-typed text escaped in every HTML Telegram message (18 sites, 8 files) | on dev | 04.09.2026 |
+| M2-7 | Audit fix: Migration A stops repricing historic days, keeps `label_uk` on downgrade, repoints `chosen_spec` | on dev | 04.09.2026 |
+| M2-8 | Audit fix: the cabinet uses Kyiv's day, repeats the server's refusal, and can dispute a day with no row | on dev | 04.09.2026 |
+| M2-9 | Audit fix: the ask limit is keyed to the person, not to the plant's one NAT address; disputes bounded by the employment start | on dev | 04.09.2026 |
+| M2-10 | Audit fix: Ukrainian counts agree with their number (`core/plural.py`) | on dev | 04.09.2026 |
 | M3 | This document | on dev | 03.09.2026 |

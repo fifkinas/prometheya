@@ -11,6 +11,7 @@ Everything else follows from one rule: a row is never deleted to end a session.
 what somebody asking about a strange login actually needs to read.
 """
 
+import contextlib
 from datetime import timedelta
 
 import pytest
@@ -87,12 +88,23 @@ async def fresh_redis_connections():
     through the rate limiter, so this file dirties the pool -- and the next
     file alphabetically opens with a `disconnect()` that then raises «Event
     loop is closed» before its first test has run.
+
+    Best-effort in both directions, exactly as `kiosk_budget` in
+    test_network_policy.py explains: dropping a connection that belongs to a
+    loop which has since closed raises from inside that dead loop, which is the
+    very mess this is here to clear. Suppressing it is not hiding a failure —
+    every connection reached is still marked disconnected and reopened on the
+    live loop. It went unnoticed until the file alphabetically before this one
+    grew tests of its own that talk to Redis; the raise was always one
+    neighbour away.
     """
     from core.redis_client import redis_client
 
-    await redis_client.connection_pool.disconnect()
+    with contextlib.suppress(RuntimeError):
+        await redis_client.connection_pool.disconnect()
     yield
-    await redis_client.connection_pool.disconnect()
+    with contextlib.suppress(RuntimeError):
+        await redis_client.connection_pool.disconnect()
 
 
 @pytest_asyncio.fixture

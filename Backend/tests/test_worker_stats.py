@@ -246,6 +246,39 @@ async def test_last_month_is_not_counted(db, make_worker, make_shift):
 
 
 @pytest.mark.asyncio
+async def test_a_picked_day_counts_its_month_up_to_it_and_no_further(db, make_worker, make_shift):
+    # «Дані за день» slides the whole card, the month block with it: the figure
+    # beside a Tuesday is that month up to and including Tuesday. Counting
+    # Wednesday into it would be today's month wearing Tuesday's label, and the
+    # only reason to open the picker is to see the day as it stood.
+    worker = await make_worker()
+    foreman = await make_worker("sub_admin")
+    # A month that has certainly ended, so both days are in the past whatever
+    # day of the month the suite runs on. The shortest month is 28 days, so the
+    # day before its last is still inside it.
+    month_end = today_kyiv().replace(day=1) - timedelta(days=1)
+    picked, after = month_end - timedelta(days=1), month_end
+
+    picked_shift = await make_shift(foreman, date=picked)
+    await mark(db, picked_shift, worker, hours=8)
+    await output(db, picked_shift, worker, 30)
+
+    after_shift = await make_shift(foreman, date=after)
+    await mark(db, after_shift, worker, hours=8)
+    await output(db, after_shift, worker, 55)
+
+    summary = await get_work_summary(worker, db, picked)
+
+    assert summary["today"]["state"] == "present"
+    assert summary["today"]["pieces"] == 30
+    # One day, not two: the day after the picked one is in the same month and
+    # must stay out of it.
+    assert summary["month"]["days"] == 1
+    assert summary["month"]["hours"] == 8
+    assert summary["month"]["pieces"] == 30
+
+
+@pytest.mark.asyncio
 async def test_this_summary_never_reports_money(db, make_worker, make_shift):
     # Money is no longer absent from the cabinet — the owner reversed the
     # 25.08.2026 decision on 03.09.2026, and a person's own pay is one tab away

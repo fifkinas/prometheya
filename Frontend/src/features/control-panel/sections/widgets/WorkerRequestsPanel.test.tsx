@@ -1,12 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import WorkerRequestsPanel from './WorkerRequestsPanel';
 import { directorApi } from '@/api/director.api';
 import type { WorkerRequest } from '@/api/payments.schema';
-import { ToastProvider } from '@/components/ui';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
 /**
  * The office's side of the phone's three buttons.
@@ -56,11 +56,26 @@ function renderPanel() {
         ...render(
             <QueryClientProvider client={queryClient}>
                 <ToastProvider>
-                    <WorkerRequestsPanel />
+                    <ConfirmProvider>
+                        <WorkerRequestsPanel />
+                    </ConfirmProvider>
                 </ToastProvider>
             </QueryClientProvider>,
         ),
     };
+}
+
+/**
+ * Press «Виконано» on the first open row and go through the dialog it opens.
+ *
+ * Resolving is irreversible and fires a Telegram message about somebody's
+ * money, so it asks first — the row's button and the dialog's carry different
+ * words on purpose, and this helper is what keeps every existing assertion
+ * about the verdict itself unchanged.
+ */
+async function resolveFirst(user: ReturnType<typeof userEvent.setup>) {
+    await user.click((await screen.findAllByText('Виконано'))[0]!);
+    await user.click(await screen.findByRole('button', { name: 'Позначити виконаним' }));
 }
 
 describe('WorkerRequestsPanel', () => {
@@ -99,7 +114,7 @@ describe('WorkerRequestsPanel', () => {
         });
         renderPanel();
 
-        await user.click((await screen.findAllByText('Виконано'))[0]!);
+        await resolveFirst(user);
 
         await waitFor(() =>
             expect(directorApi.answerWorkerRequest).toHaveBeenCalledWith(1, 'resolve', undefined),
@@ -116,7 +131,7 @@ describe('WorkerRequestsPanel', () => {
         renderPanel();
         await screen.findByText('Коваль Іван');
 
-        await user.click((await screen.findAllByText('Виконано'))[0]!);
+        await resolveFirst(user);
 
         // Twice: the mount, and again once the server had answered. A row
         // somebody else closed first comes back as closed rather than staying
@@ -124,6 +139,32 @@ describe('WorkerRequestsPanel', () => {
         await waitFor(() =>
             expect(vi.mocked(directorApi.getWorkerRequests).mock.calls.length).toBeGreaterThan(1),
         );
+    });
+
+    it('asks before closing an ask, naming who and what will reach Telegram', async () => {
+        // Resolving cannot be undone and sends the worker a message about their
+        // money the moment it lands. The decline path already has a second
+        // thought built in — the typed reason — and this one had none, on rows
+        // stacked a thumb's width apart.
+        const user = userEvent.setup();
+        renderPanel();
+
+        await user.click((await screen.findAllByText('Виконано'))[0]!);
+
+        const dialog = await screen.findByRole('dialog');
+        expect(within(dialog).getByText(/Коваль Іван/)).toBeInTheDocument();
+        expect(within(dialog).getByText(/Telegram/)).toBeInTheDocument();
+        expect(directorApi.answerWorkerRequest).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing when the question is answered «Скасувати»', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+
+        await user.click((await screen.findAllByText('Виконано'))[0]!);
+        await user.click(await screen.findByRole('button', { name: 'Скасувати' }));
+
+        expect(directorApi.answerWorkerRequest).not.toHaveBeenCalled();
     });
 
     it('will not send a refusal with no reason in it', async () => {
@@ -170,7 +211,7 @@ describe('WorkerRequestsPanel', () => {
         );
         renderPanel();
 
-        await user.click((await screen.findAllByText('Виконано'))[0]!);
+        await resolveFirst(user);
 
         expect(
             await screen.findByText('Запит уже закрито (Директор Тест, 03.09 10:12)'),
