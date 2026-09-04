@@ -115,7 +115,23 @@ services:
       - ./Backend/secrets:/app/secrets:ro
       # Bound whole and live, not device by device — see the note above.
       # The device cgroup, not this mount, is what says which nodes may open.
-      - /dev:/dev
+      #
+      # `:ro` is about the DIRECTORY, not about the printers (04.09.2026).
+      # Writing to a character device is not a filesystem write — the kernel
+      # exempts device nodes from the read-only mount check — so
+      # `open("/dev/usb/lpN", "wb")` still works and printing is untouched.
+      # What it removes is this container's ability to create, delete, rename
+      # or repoint anything in the HOST's /dev, the three godex_* symlinks it
+      # depends on included. What it does not remove: /dev/pts and /dev/shm are
+      # still there, mounted by the runtime inside the container.
+      #
+      # Narrowing the source to /dev/usb was considered and rejected: devtmpfs
+      # creates that directory with the first usblp node and removes it with
+      # the last, so all three printers off at the wall overnight destroys it,
+      # and the replug makes a NEW inode while the bind mount stays pinned to
+      # the dead one. That is the frozen-at-create-time failure the note above
+      # refuses `devices:` for, one directory up.
+      - /dev:/dev:ro
       # The host's PulseAudio/PipeWire socket: the shop-floor announcement
       # speakers are BLUETOOTH, owned by the host's audio session — a container
       # can only reach them through this socket (docs/audio-runbook.md).
