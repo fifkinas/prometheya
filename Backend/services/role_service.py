@@ -33,7 +33,7 @@ import re
 from collections.abc import Iterable
 from typing import Any, Protocol, cast
 
-from sqlalchemy import CursorResult, and_, any_, func, or_, select, update
+from sqlalchemy import ColumnElement, CursorResult, and_, any_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
@@ -519,7 +519,7 @@ async def delete_role(db: AsyncSession, code: str, current_user: Worker) -> None
     logger.info("[РОЛІ] %s видалив набір %s", current_user.full_name, code)
 
 
-def permission_predicate(permission: Permission):
+def permission_predicate(permission: Permission) -> ColumnElement[bool]:
     """The SQL for «this Worker row holds the right», overlays included.
 
     One reading of the rights question, shared by every query that filters
