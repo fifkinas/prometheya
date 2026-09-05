@@ -536,9 +536,9 @@ async def process_appeal_step(message):
             # here as nobody means either that the chat lost the right while
             # the person was typing, or that a third door was added without
             # one. What goes out is a message to every foreman in the plant
-            # over somebody's name — until 04.09.2026 over the name «Невідомий
-            # бригадир», which is what an unresolved chat used to be given
-            # (M2-19-8).
+            # over somebody's name — until 04.09.2026 that name could come out
+            # as «Невідомий бригадир», which is what an unresolved chat used to
+            # be given (M2-19-8).
             sender = await _brigade_leader(db, chat_id)
             if sender is None:
                 logger.warning(f"[BOT] Апеляція з чату {chat_id} без прав бригадира — відхилено")
