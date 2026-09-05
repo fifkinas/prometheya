@@ -35,3 +35,90 @@ It must run in the backend container — it is the client version there that mat
 docker compose cp scripts/check_backup_restore.py backend:/app/
 docker compose exec -T -w /app backend python check_backup_restore.py
 ```
+
+## Rotating the Google Drive credentials
+
+`Backend/token.json` and `Backend/credentials.json` were committed to this repository in five
+commits (the earliest is `a699fb8`). They are gitignored and out of `HEAD` now, and the remote is
+private — but a Google OAuth **refresh token does not expire**, its scope here is the whole of
+`https://www.googleapis.com/auth/drive`, and the folder it reaches holds every nightly dump of the
+plant. Anything that reached version control is rotated in full, not in half.
+
+**`BACKUP_ENCRYPTION_KEY` is not part of this and must not be touched.** It was never in a git
+tree, and changing it makes every dump already on Drive unopenable — there is no recovery path,
+by design (see the top of this document).
+
+Only `token.json` is read at runtime (`services/gdrive_service.py:41`). `credentials.json` is the
+OAuth *client* secret: you need it to mint a token, and the plant never reads it, which is why
+deploy stopped shipping it there on 05.09.2026. Keep it in the same password manager that holds
+the backup passphrase — **not only in GitHub Secrets, which cannot be read back out.**
+
+### The order matters
+
+Mint the new credential first and revoke the old one last. A new OAuth client does not invalidate
+the old client's token, so the plant keeps uploading throughout and there is never a window with
+no working credential. Revoking first would break the 04:00 and 18:10 jobs for as long as the
+rotation takes.
+
+1. **Google Cloud Console → APIs & Services → Credentials → Create credentials → OAuth client ID,
+   type «Desktop app».** Download its JSON; this is the new `credentials.json`. Do not delete the
+   old client yet.
+2. **Save that file outside the repository** — the password manager, or a folder in your own
+   profile. A client secret inside the working tree is one `git add .` from the history, which is
+   the accident this whole procedure exists to repair.
+3. **Mint and prove the new token**, from a workstation (the consent flow opens a browser; the
+   factory server has none):
+
+   ```bash
+   cd Backend
+   venv/Scripts/python ../scripts/rotate_gdrive_token.py \
+       --client-secrets ~/prometheya-secrets/credentials.json \
+       --out ~/prometheya-secrets/token.json \
+       --folder-id <GDRIVE_BACKUP_FOLDER_ID>
+   ```
+
+   It refuses to write inside the repository, and it does not report success on a token it has
+   not used: after minting it lists the backup folder with the new credential and prints how many
+   dumps it can see. A token that mints cleanly and cannot see the folder is the usual failure —
+   wrong Google account, or the folder was never shared with it.
+4. **Update the GitHub Secret `GDRIVE_TOKEN_JSON`** with the contents of the new `token.json`
+   (Settings → Secrets and variables → Actions). `GDRIVE_CREDENTIALS_JSON` is no longer written to
+   the server; update or delete it as you prefer, but do not treat it as your copy of the client
+   secret — GitHub will not give it back.
+5. **Deploy.** Any push to `main` re-writes `Backend/secrets/token.json` on the plant from the
+   secret. There is no migration and no schema change in a rotation, so this is a plain container
+   swap.
+6. **Confirm the plant is actually using the new token** — do not wait for 04:00:
+
+   ```bash
+   ssh svob@192.168.0.109
+   docker exec prometheya_backend sh -c 'md5sum /app/secrets/token.json'   # changed?
+   docker exec prometheya_backend python -c \
+     "import asyncio; from services.backup_job import auto_backup_database; asyncio.run(auto_backup_database())"
+   ```
+
+   That is the real job: dump, encrypt, upload, restore the ciphertext into
+   `prometheya_restore_check`, compare row counts, prune. It Telegrams the director on success and
+   raises on failure, so a broken token cannot pass quietly. It leaves one extra dump in the
+   folder, which the 30-day prune removes.
+7. **Now revoke the old credential**, both halves:
+   - Google Cloud Console → Credentials → delete the **old** OAuth client ID.
+   - myaccount.google.com → Data & privacy → Third-party apps & sessions → remove the old grant.
+8. **Prove the old one is dead.** Re-run step 6 once more; it must still succeed. If it now fails,
+   you revoked the client the plant is using — put the previous `token.json` back into the GitHub
+   secret and deploy, then start again from step 1.
+
+### Rollback
+
+The previous token stays valid until step 7. Until then, rollback is: restore the old value of
+`GDRIVE_TOKEN_JSON` and deploy. After step 7 there is no rollback — mint a new token again. This
+is the reason step 6 comes before step 7 and not after it.
+
+### The real fix is not a rotation
+
+A server job should not reach Drive under a *person's* OAuth token at all. This one never expires,
+cannot be scoped below full `drive`, and dies silently if the account's password or 2FA changes —
+a failure that surfaces on the day a backup is needed. The professional shape is a service account
+with a key rotated in IAM, uploading into a Shared Drive that is shared with it, and it is
+recorded as **И-7** in `docs/roadmap.md`. Rotating buys time; it does not remove the class of
+problem.

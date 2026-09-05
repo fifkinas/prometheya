@@ -354,10 +354,10 @@ jobs:
             echo "::warning::FRONTEND_URL вказує на локальну адресу — Telegram відхиляє такі кнопки (BUTTON_URL_INVALID). Пропишіть публічний домен."
           fi
 
-      - name: 🔑 Inject Google Drive Tokens (token.json & credentials.json)
+      - name: 🔑 Inject the Google Drive token
         run: |
           echo "================================================="
-          echo "Відновлюємо ключі доступу до Google Диску..."
+          echo "Відновлюємо ключ доступу до Google Диску..."
           echo "================================================="
 
           # Into Backend/secrets specifically: that folder is bind-mounted into
@@ -373,10 +373,20 @@ jobs:
           EOF
           chmod 600 ./Backend/secrets/token.json
 
-          cat << 'EOF' > ./Backend/secrets/credentials.json
-          ${{ secrets.GDRIVE_CREDENTIALS_JSON }}
-          EOF
-          chmod 600 ./Backend/secrets/credentials.json
+          # credentials.json is NOT written here any more (05.09.2026). Nothing
+          # on the plant reads it: `services/gdrive_service.py` opens exactly one
+          # file, secrets/token.json, and the OAuth *client* secret is needed
+          # only when a new token is minted -- which happens on a workstation
+          # with a browser, never on the server. A secret no runtime consumes
+          # does not travel to a production machine. The rotation procedure that
+          # does need it is «Rotating the Google Drive credentials» in
+          # docs/backups.md, and it says to keep the file in a password manager
+          # rather than in GitHub Secrets, which cannot be read back out.
+          #
+          # The runner checks out with `clean: false` onto a persistent working
+          # copy, so the copy previous deploys left behind is still on disk and
+          # has to be removed rather than merely not rewritten.
+          rm -f ./Backend/secrets/credentials.json
 
           # Remove the copies older deploys left in the Backend root.
           rm -f ./Backend/token.json ./Backend/credentials.json

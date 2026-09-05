@@ -62,6 +62,7 @@ docs/language-policy.md).
 | И-4 | Instructions KB: models, admin tab, both navigation prototypes, station embed | planned | |
 | И-5 | Vaultwarden + offboarding checklist engine | planned | |
 | И-6 | Personnel distribution canvas (rank-6 only) | planned | |
+| И-7 | Drive uploads leave the personal OAuth token for a service account + Shared Drive: a key rotated in IAM instead of a refresh token that never expires, cannot be scoped below full `drive`, and dies silently when the account's password or 2FA changes. Rotating the token (M2-17-2) buys time; this removes the class | planned | |
 
 ## Cross-cutting
 
@@ -85,7 +86,7 @@ docs/language-policy.md).
 | M2-15 | Scan fix: photo upload refuses a decompression bomb by pixel count instead of exhausting memory | deployed | 04.09.2026 |
 | M2-16 | Scan fix: Sentry no longer captures exception frame locals — the backup passphrase and PGPASSWORD were leaving with every backup failure | deployed | 04.09.2026 |
 | M2-17-1 | Scan fix: CI and pre-commit refuse a commit carrying a credential file — the guard that stops the next one | deployed | 05.09.2026 |
-| M2-17-2 | Scan finding — **owner decision, owner-run**: the Google Drive refresh token and the service-account key are still in git history (private repo, files since gitignored). Rotating them is a production action; the runbook goes to `docs/backups.md`. **`BACKUP_ENCRYPTION_KEY` is not rotated** — it was never in a git tree, and changing it makes every dump on Drive unopenable | planned | |
+| M2-17-2 | Scan finding — **owner decision, owner-run**: the Google Drive refresh token and the service-account key are still in git history (private repo, files since gitignored). Rotating them is a production action; the runbook is now written — «Rotating the Google Drive credentials» in `docs/backups.md`, with `scripts/rotate_gdrive_token.py` as its step 3, which proves a new token on a real Drive call before anything is swapped. `credentials.json` stopped being deployed to the plant (05.09.2026): nothing there reads it. **`BACKUP_ENCRYPTION_KEY` is not rotated** — it was never in a git tree, and changing it makes every dump on Drive unopenable | planned | |
 | M2-18 | Scan fix (scheme D): the first password lives in a bounded window. `workers.first_password_open_until`, stamped by the four events that leave an account passwordless and cleared when it is used; outside it `/auth/identify` answers as it answers a stranger. `POST /admin/worker/{id}/reopen-first-password` (ASSIGN_ROLES) opens another hour. `set-first-password` stops handing back the Telegram binding link | deployed | 05.09.2026 |
 | M2-19-1 | Scan fix: HR cannot promote a card she has just minted — an upward grant needs an appointee who already holds a credential and a bound Telegram | deployed | 05.09.2026 |
 | M2-19-2 | Scan fix: every payroll number reaches the bot's password step with one prompt, a `real` flag decides silently, and the empty path spends what bcrypt spends. The lockout is charged to the chat, and to the account only from the chat that owns it — so a stranger can no longer hold a manager out. **The bot stops saying «Акаунт заблоковано на 15 хвилин»** | deployed | 05.09.2026 |
