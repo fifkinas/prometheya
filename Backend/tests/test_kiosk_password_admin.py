@@ -161,7 +161,7 @@ async def test_the_emergency_reset_is_rank_six_only(client, db, make_worker, aut
         json={"new_password": "Свавілля-2026"},
     )
     assert refused.status_code == 403, refused.text
-    assert "Керівник" in refused.json()["detail"]
+    assert "Директор" in refused.json()["detail"]
     assert kiosk_password_matches("Забутий-2026")
 
     _boss, headers = director

@@ -21,9 +21,12 @@ vi.mock('@/api/admin.api', () => ({
 vi.mock('@/api/foreman.api', () => ({
     foremanApi: { deleteWorker: vi.fn() },
 }));
-vi.mock('@/api/staff.api', () => ({
-    staffApi: { getSpecializations: vi.fn() },
-}));
+// Spread rather than replaced: `postOptions` ships from this module too, and
+// the card's «Посада» dropdown is built with it.
+vi.mock('@/api/staff.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/staff.api')>();
+    return { ...actual, staffApi: { getSpecializations: vi.fn() } };
+});
 
 const worker = {
     id: 7,
@@ -86,10 +89,12 @@ async function contactsLoaded() {
 
 beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-        { value: 'solderer', label: 'Паяльник' },
-        { value: 'welder', label: 'Зварювальник' },
-    ]);
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+        posts: [
+            { value: 'solderer', label: 'Паяльник' },
+            { value: 'welder', label: 'Зварювальник' },
+        ],
+    });
     vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({
         phone: '+380501112233',
         email: 'old@example.com',
@@ -391,6 +396,54 @@ describe('WorkerCardModal post change and the rights reset that comes with it', 
 });
 
 /**
+ * «Довідник посад» has held «Директор» and «Керівник зміни» since «Ж-1b», and a
+ * post hands out a bundle of its own — so two rows of this dropdown are a
+ * promotion to rank 6 and rank 5. HR opens this card all day and stands at rank
+ * 4: without the greying she picks one, fills the card in, presses «Зберегти»
+ * and is answered 403 by `role_grant_refusal`, which is precisely the refusal
+ * this batch exists to stop.
+ */
+describe('WorkerCardModal post field and the grant ladder', () => {
+    const ORG_CHART = [
+        { value: 'solderer', label: 'Паяльник', default_role_code: 'post_1', default_role_rank: 0 },
+        { value: 'director', label: 'Директор', default_role_code: 'post_2', default_role_rank: 6 },
+        {
+            value: 'shift_supervisor',
+            label: 'Керівник зміни',
+            default_role_code: 'post_3',
+            default_role_rank: 5,
+        },
+    ];
+
+    it('greys both management posts for the HR manager, and says why', async () => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: ORG_CHART,
+            viewerRank: 4,
+        });
+        renderCard();
+
+        expect(
+            await screen.findByRole('option', { name: 'Директор (вище за ваші права)' }),
+        ).toBeDisabled();
+        expect(
+            screen.getByRole('option', { name: 'Керівник зміни (вище за ваші права)' }),
+        ).toBeDisabled();
+        expect(screen.getByRole('option', { name: 'Паяльник' })).toBeEnabled();
+    });
+
+    it('leaves them pickable for a director, who may appoint his own rank', async () => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: ORG_CHART,
+            viewerRank: 6,
+        });
+        renderCard();
+
+        expect(await screen.findByRole('option', { name: 'Директор' })).toBeEnabled();
+        expect(screen.getByRole('option', { name: 'Керівник зміни' })).toBeEnabled();
+    });
+});
+
+/**
  * The two columns the office keeps, and the name it sometimes has to correct.
  *
  * Whether they appear at all is decided by the payload, not by the card: the
@@ -534,7 +587,7 @@ describe('WorkerCardModal archives for a holder of archive_workers', () => {
         // The ladder still stands: HR archives workers, not foremen. The
         // refusal arrives as the server's own words, not as a silent close.
         vi.mocked(foremanApi.deleteWorker).mockRejectedValue(
-            new Error('Відмова: архівувати керівництво може лише «Керівник»!'),
+            new Error('Відмова: архівувати керівництво може лише «Директор»!'),
         );
         renderCard(worker, undefined, true);
         await contactsLoaded();

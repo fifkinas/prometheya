@@ -17,12 +17,15 @@ import { canManageRank, roleCodeFromLabel } from '@/lib/roles';
  * (it refuses regardless) but so the director sees WHY a row is grey instead of
  * meeting a 403 after filling the form in:
  *
- * - «Керівник» is the break-glass account: it cannot be deleted, and the two
- *   rights it repairs the system with cannot be unticked. Everything else on
- *   it is an ordinary checkbox.
+ * - The break-glass bundle — `super_admin`, labelled «Директор» since «Ж-1b» —
+ *   cannot be deleted, and the two rights it repairs the system with cannot be
+ *   unticked. Everything else on it is an ordinary checkbox.
  *   The owner, 21.08.2026: «я не могу поставить галочки».
- *   It used to be read-only in full, and so did the «Директор» bundle, which
- *   sits on the same step as the director reading it.
+ *   It used to be read-only in full, and so did the retired «Директор» bundle,
+ *   which stood on the same step as the director reading it. The warning on
+ *   screen prints `bundle.label` rather than a literal for the same reason the
+ *   rename was possible at all: the label is the one thing on this row a
+ *   director may change, and a hardcoded word would go stale the day they do.
  * - A bundle above your own level is read-only; one on your own level is
  *   editable only with full authority — the ladder `canManageRank` applies to
  *   people, applied here to their bundles.
@@ -59,7 +62,7 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
     const editable = isNew || canManageRank(payload.viewer_rank, bundle.rank);
     const usage = bundle ? bundle.holders + bundle.posts : 0;
     const locked = useMemo(() => bundle?.locked_permissions ?? [], [bundle]);
-    // A protected bundle keeps its step: dropping «Керівник» to rank 0 would
+    // A protected bundle keeps its step: dropping «Директор» to rank 0 would
     // strand the recovery account below the people it exists to outrank.
     const rankFloor = locked.length > 0 ? (bundle?.rank ?? 0) : 0;
     // The floor is added back on the way out, not merely drawn as ticked: a
@@ -191,11 +194,11 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
                     </p>
                 )}
 
-                {editable && locked.length > 0 && (
+                {editable && bundle && locked.length > 0 && (
                     <p className="rounded-md bg-warning/10 px-3 py-2 text-sm text-ink-muted">
-                        «Керівник» — аварійний доступ до системи. Набір змінюється як будь-який
-                        інший, але два права нижче з нього не знімаються і рівень не знижується:
-                        саме ними систему відновлюють, якщо решту вимкнено помилково.
+                        «{bundle.label}» — аварійний доступ до системи. Набір змінюється як
+                        будь-який інший, але два права нижче з нього не знімаються і рівень не
+                        знижується: саме ними систему відновлюють, якщо решту вимкнено помилково.
                     </p>
                 )}
 

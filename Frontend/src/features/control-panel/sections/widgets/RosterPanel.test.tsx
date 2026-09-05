@@ -40,7 +40,7 @@ beforeEach(() => {
     // from the ones the tests above it made.
     vi.clearAllMocks();
     vi.mocked(foremanApi.checkSession).mockResolvedValue({ status: 'success', permissions: [] });
-    vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: [] });
 });
 
 function makeWorker(n: number, overrides: Partial<StaffMember> = {}): StaffMember {
@@ -368,7 +368,7 @@ describe('RosterPanel names a post the director invented', () => {
 
     it('reads the Ukrainian off the dictionary rather than the slug', async () => {
         vi.mocked(foremanApi.checkSession).mockResolvedValue(permitted);
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue(dictionary);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: dictionary });
 
         renderRoster([makeWorker(1, { specialization: 'motalnyk' })]);
 
@@ -380,7 +380,7 @@ describe('RosterPanel names a post the director invented', () => {
         // The dropdown is built from the codes the roster happens to carry, so
         // it had the same hole: «Всі посади», then a line of latin.
         vi.mocked(foremanApi.checkSession).mockResolvedValue(permitted);
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue(dictionary);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: dictionary });
 
         renderRoster([makeWorker(1, { specialization: 'motalnyk' })]);
 
@@ -393,7 +393,7 @@ describe('RosterPanel names a post the director invented', () => {
         // without a dictionary row of its own. The static map still names it,
         // and the person beside them proves the dictionary really did land.
         vi.mocked(foremanApi.checkSession).mockResolvedValue(permitted);
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue(dictionary);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: dictionary });
 
         renderRoster([
             makeWorker(1, { specialization: 'motalnyk' }),
@@ -408,9 +408,9 @@ describe('RosterPanel names a post the director invented', () => {
         // The route is gated; asking would spend a 403 to learn what the
         // session answer already said. The label the dictionary WOULD have
         // supplied is stubbed here, so its absence on screen is the proof.
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'solderer', label: 'Мотальник' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'solderer', label: 'Мотальник' }],
+        });
 
         renderRoster([makeWorker(1, { specialization: 'solderer' })]);
 

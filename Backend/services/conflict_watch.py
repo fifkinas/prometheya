@@ -12,11 +12,13 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.future import select
 
 from core.logger import logger
+from core.permissions import Permission
 from core.timesheet import locked_record
 from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Attendance, Shift, Worker
 from services import defect_service
+from services.role_service import permission_predicate
 from services.telegram_service import escape_html, notify_chats
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -244,13 +246,40 @@ async def weekly_defect_report():
 
                 msg += "\n\n<i>Зверніть увагу на ці показники при нарахуванні премій.</i>"
 
+                # This message is the panel's «Якість» tab in a Telegram
+                # message — the comment above says so, and it is the reason
+                # the figure is read through defect_service — so the audience
+                # is whoever can open that tab. Two rights, because the tab
+                # takes two: ACCESS_CONTROL_PANEL opens «Панель керування» at
+                # all and VIEW_ALL_LOGS is what the section and the route
+                # behind it are gated on (`nav.ts`, `director.py`). Somebody
+                # who cannot open it would be reading named people's scrap
+                # rates in a message and unable to check a single one.
+                #
+                # It read `system_role == "super_admin"` until «Ж-1b»
+                # (05.09.2026), and that literal named two phones only because
+                # the director and the shift supervisor both wore the top
+                # bundle. Both still get it: today the pair of rights answers
+                # «Директор», «Програміст», «Керівник зміни», and any person
+                # handed the panel by name.
+                #
+                # Not VIEW_ALL_LOGS alone, which would put every brigade's
+                # scrap on every foreman's phone on a Friday evening — the
+                # same thing `_warn_involved_foremen` above refuses to do when
+                # it writes to exactly the foremen who disagree. Not
+                # EXPORT_SALARY either, although the last line is about
+                # bonuses: the subject of the message is the week's quality,
+                # and the payroll right would hand it to HR and drop the one
+                # person who runs the floor it happened on.
                 res_adm = await db.execute(
-                    select(Worker).where(
-                        Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)
+                    select(Worker.tg_chat_id).where(
+                        permission_predicate(Permission.ACCESS_CONTROL_PANEL),
+                        permission_predicate(Permission.VIEW_ALL_LOGS),
+                        Worker.tg_chat_id.isnot(None),
+                        Worker.archived_at.is_(None),
                     )
                 )
-                admins = res_adm.scalars().all()
-                chat_ids = {a.tg_chat_id for a in admins}
+                chat_ids = {row[0] for row in res_adm.all()}
                 await notify_chats(chat_ids, msg)
 
         except Exception as e:

@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import ColumnElement, and_
 
-from core.role_registry import DEFAULT_ROLE_CODE, management_roles, role_rank
+from core.role_registry import DEFAULT_ROLE_CODE, known_role, role_rank
 
 if TYPE_CHECKING:
     from database.models import Attendance
@@ -73,11 +73,6 @@ def qualifying_mark(attendance: "type[Attendance]") -> ColumnElement[bool]:
     )
 
 
-# Posts that are job titles rather than trades, and were never bundles. They
-# are management for this purpose even though no `roles` row says so.
-LEGACY_MANAGEMENT_POSTS = ("director", "shift_supervisor")
-
-
 def promotion_refusal(
     spec_code: str,
     *,
@@ -90,20 +85,50 @@ def promotion_refusal(
     Returns None when it may. Every caller is a refusal the person reads, so
     the reason is the message and there is no second wording anywhere.
 
-    `default_role_code` is the post's entry in «Довідник посад», and it is
-    the one check that reads live data rather than the code. A post is not
-    management because of its name: «Груп лідер» and «Старший паяльник»
-    are ordinary dictionary rows whose default bundle hands out rank, and
+    `default_role_code` is the post's entry in «Довідник посад», and since
+    «Ж-1b» (05.09.2026) it is what decides this on its own. A post is not
+    management because of its name: «Груп лідер» and «Старший паяльник» are
+    ordinary dictionary rows whose default bundle hands out rank, and
     registering somebody onto one is how the plant makes a foreman. A trial
     period ending on a tablet may not do that, whatever the dictionary says
     today — so the rank is read from the dictionary and refused above `worker`.
+
+    The two name checks that used to stand in front of it are gone.
+    They asked whether the post code was spelled like a bundle code, or was
+    one of «director»/«shift_supervisor» — the two job titles that predated
+    «Довідник посад». Both are now real dictionary rows with real `post_{id}`
+    bundles at rank 6 and rank 5, so the rank check below refuses them for the
+    reason that was always the true one: the post hands out authority, not
+    that somebody typed a particular word.
+
+    `spec_code` therefore decides nothing any more. It stays in the signature
+    because both callers hand it over positionally and it is what makes the
+    call read as «this post, with these flags»; taking it out would be a churn
+    of two service files to save one unused name.
     """
     if is_retired:
         return "Ця посада виведена з ужитку — оберіть чинну"
     if is_trainee_post:
         return "Стажування не може закінчитися ще одним стажуванням"
-    if spec_code in management_roles() or spec_code in LEGACY_MANAGEMENT_POSTS:
-        return "Керівну посаду так не призначають — це робиться в панелі керування"
+    if not known_role(default_role_code):
+        # Fail closed, and this is the line that makes the rank check below a
+        # guard rather than a coincidence. `role_rank` reads through
+        # `get_role`, which answers 0 for anything it cannot name: a post
+        # bundle missing from the snapshot is floored to «Працівник» on
+        # purpose (a process on the shipped fallback map must still let the
+        # plant log in), and a bundle code that is not a post code resolves to
+        # nothing and to the same zero. Either way an unrefreshed or empty
+        # registry would report rank 0 for «Директор» — the post whose bundle
+        # stands at rank 6 — and a trial period could end on it.
+        #
+        # Losing the name checks in «Ж-1b» is what made that reachable: until
+        # then «Директор» was refused by spelling as well, and the two guards
+        # covered for each other. One guard has to hold on its own, so when
+        # the bundle cannot be named this refuses instead of guessing. The
+        # cost is a minute of refusals on a process that has not loaded the
+        # registry yet (ROLE_CACHE_TTL_SECONDS), against a tablet minting a
+        # director; the refusal names the wait.
+        return "Права цієї посади зараз не прочитати — спробуйте ще раз за хвилину"
     if role_rank(default_role_code) > role_rank(DEFAULT_ROLE_CODE):
         return "Ця посада дає права керівника — призначає її панель керування"
     return None

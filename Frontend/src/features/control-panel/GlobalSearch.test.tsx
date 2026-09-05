@@ -22,16 +22,20 @@ vi.mock('@/api/director.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/director.api')>();
     return { ...actual, directorApi: { getBatteries: vi.fn() } };
 });
-vi.mock('@/api/staff.api', () => ({
-    staffApi: {
-        getSpecializationDictionary: vi.fn(),
-        getPrinters: vi.fn(),
-        // The post under a name in the results, resolved through the assignable
-        // dictionary since «Е5». Not the `manage` list above it: that one is a
-        // section of the palette and rides on manage_posts.
-        getSpecializations: vi.fn(),
-    },
-}));
+vi.mock('@/api/staff.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/staff.api')>();
+    return {
+        ...actual,
+        staffApi: {
+            getSpecializationDictionary: vi.fn(),
+            getPrinters: vi.fn(),
+            // The post under a name in the results, resolved through the
+            // assignable dictionary since «Е5». Not the `manage` list above it:
+            // that one is a section of the palette and rides on manage_posts.
+            getSpecializations: vi.fn(),
+        },
+    };
+});
 // `useSpecLabels` reads the session to decide whether it may ask for the
 // dictionary at all — the palette must not spend a 403 on a viewer who only
 // searches for surnames.
@@ -98,7 +102,7 @@ beforeEach(() => {
         status: 'success',
         permissions: [...ALL_RIGHTS, 'register_workers'],
     });
-    vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: [] });
     vi.mocked(directorApi.getBatteries).mockResolvedValue([
         {
             id: 1,
@@ -215,9 +219,9 @@ describe('GlobalSearch', () => {
      */
     it('names a director-typed post under the name, and falls back for the rest', async () => {
         const user = userEvent.setup();
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'motalnyk', label: 'Мотальник' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'motalnyk', label: 'Мотальник' }],
+        });
         renderSearch({
             workers: [
                 { ...WORKERS[0]!, specialization: 'motalnyk' },

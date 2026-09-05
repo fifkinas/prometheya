@@ -12,11 +12,10 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 from zoneinfo import ZoneInfo
 
-from sqlalchemy.future import select
-
 from core.logger import logger
+from core.permissions import Permission
 from database.config import AsyncSessionLocal
-from database.models import Worker
+from services.role_service import workers_with_permission
 from services.telegram_service import notify_chats
 
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
@@ -263,13 +262,35 @@ async def _encrypt_and_upload(
 
 
 async def _notify_backup_success(dump_size: int, link: str, verify_note: str, removed: int):
-    """Tells the super admins the copy is up, verified (or loudly not), and pruned."""
+    """Tells whoever answers for the system that the copy is up, verified (or
+    loudly not), and pruned.
+
+    Chosen by the right and not by a role code. Until «Ж-1b» (05.09.2026) this
+    query read `system_role == "super_admin"`, and that literal named two
+    phones only because two people happened to wear the top bundle — the
+    director and the shift supervisor. The batch moved the shift supervisor
+    onto «Керівник зміни», so the literal would have shrunk to one phone with
+    nothing said anywhere, and a backup report that stops arriving looks
+    exactly like a backup report that has nothing to say.
+
+    MANAGE_SYSTEM is the right this message is about: the audit log, the
+    printer registry, the system settings. The message also carries a Drive
+    link to the sealed personnel file — names, phones, hashes, rates — so the
+    audience has to be the narrowest one that can act on it. Today that is
+    «Директор» and «Програміст», and deliberately NOT «Керівник зміни»: he
+    settles the working day, he does not hold the restore.
+
+    It is also exactly who `job_guard` tells when this job CRASHES
+    (`telegram_service`, the same right and the same `skip_hidden`), and the
+    pair has to match. Whoever hears «бекап успішний» must be the one who
+    notices when it stops arriving, or the silence means nothing.
+
+    `skip_hidden=False` for that reason too: stealth keeps somebody out of the
+    plant's mailing lists, not out of the proof that its backups exist.
+    """
     async with AsyncSessionLocal() as db:
-        res_adm = await db.execute(
-            select(Worker).where(Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None))
-        )
-        admins = res_adm.scalars().all()
-        chat_ids = {a.tg_chat_id for a in admins}
+        recipients = await workers_with_permission(db, Permission.MANAGE_SYSTEM, skip_hidden=False)
+        chat_ids = {a.tg_chat_id for a in recipients}
 
         size_mb = dump_size / (1024 * 1024)
         msg = (

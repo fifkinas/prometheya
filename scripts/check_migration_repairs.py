@@ -111,6 +111,21 @@ BEFORE_INTERNSHIP_DATES = "f3b8d2c6a917"
 # success, right up to the morning a manager promoted yesterday cannot get in.
 BEFORE_FIRST_PASSWORD_WINDOW = "a4e9c1d7b528"
 
+# d1a8c5f2b703 is the last revision before b6e4d9a2c751 turns the bundle list
+# into the plant's org chart, and the last moment «Керівник» is one bundle worn
+# by two people: the director and the man who runs the shift. Everything risky
+# in that migration is a predicate with two arms — it must move the second man
+# and not the first, who wears the same bundle under the other job title, and
+# not a third who carries the shift supervisor's job title on a lower bundle
+# because somebody put him there deliberately. A predicate with one arm too
+# many moves nobody, which looks exactly like a clean deploy.
+#
+# The script comes back to this revision once in the middle of the run: the
+# migration refuses half its work when it finds a bundle it did not write under
+# `shift_lead`, and that refusal and the ordinary deploy cannot be two facts
+# about one database. See the two passes over head in main().
+BEFORE_ORG_CHART = "d1a8c5f2b703"
+
 failures: list[str] = []
 
 
@@ -936,6 +951,156 @@ INSERT INTO battery_configs (id, name, norm, weight, is_active) VALUES
 
 
 # --------------------------------------------------------------------------
+# Applied at BEFORE_ORG_CHART: the second man wearing the bundle at the top.
+#
+# Production has exactly this row and only this one. The shift supervisor's
+# stored post string has always been `shift_supervisor`, and his bundle has
+# been `super_admin` since e5b2c8a41f36 folded «Директор» into «Керівник» —
+# so the org chart has said «one boss, no supervisors» ever since. Moving him
+# onto the named bundle for the shift is the only thing b6e4d9a2c751 does that
+# changes what a live person may do, and it is the only thing in it that
+# cannot be undone by ticking a box afterwards.
+#
+# He carries a hand-made deviation in each overlay array: one right the plant
+# granted him personally, one it took away from him. Both are deviations from
+# a bundle he stops wearing, so both must be gone afterwards — a repoint that
+# left them standing would hand the payroll export back to somebody it was
+# deliberately taken from, on deploy day, silently. token_version 3 is a
+# knowable number for the same reason: it has to read 4 on the other side,
+# because a rights change that does not end the person's sessions is a rights
+# change his browser has not heard about.
+#
+# Three of the four controls need no fixture of their own and are checked where
+# they already sit. Worker 9006 carries this same job title on «Працівник»,
+# because a human put him there — the `system_role = 'super_admin'` arm of the
+# predicate is the whole of what leaves him alone. Workers 9011 (the top
+# bundle) and 9010 («Бригадир» since e5b2c8a41f36 demoted him off the retired
+# one) carry no post string at all, so the `specialization` arm is what leaves
+# them alone, and it leaves them alone on a NULL rather than on a different
+# word. The fourth control is the director himself, who did not exist in this
+# fixture at all until the row below.
+# --------------------------------------------------------------------------
+SECOND_MAN_ON_THE_TOP_BUNDLE = """
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, specialization,
+                     password_hash, granted_permissions, revoked_permissions, token_version)
+VALUES (9016, 'Керівник Зміни Другий', 'D016', 'super_admin', false, 'shift_supervisor',
+        '$2b$12$notarealhashbutthecolumnonlyneedsastring',
+        ARRAY['delete_action_logs'], ARRAY['export_salary'], 3);
+"""
+
+
+# --------------------------------------------------------------------------
+# Applied at BEFORE_ORG_CHART beside him: the director himself, the man the
+# predicate must NOT move.
+#
+# Measured on the plant on 05.09.2026: exactly two people carry either of the
+# two job titles, both of them wear `super_admin`, and those two are the only
+# wearers of that bundle anywhere. So the arm that tells the two apart is the
+# post string and nothing else — and until this row there was nobody in the
+# fixture on whom that arm could fail. 9011 wears the top bundle with no post
+# at all, which is rejected for the wrong reason (a NULL, not a different
+# word), and would go on passing if the predicate read `specialization IS
+# DISTINCT FROM 'director'` or dropped the post arm altogether.
+#
+# He also keeps the post «Директор» alive across the rollback in the middle of
+# this script, which is what lets the second pass exercise the branch that
+# finds a post already owning its own bundle. `token_version` is 5 rather than
+# the column default so the checks can say he was not touched AT ALL, instead
+# of saying he happens to look the way he started.
+# --------------------------------------------------------------------------
+THE_DIRECTOR_HIMSELF = """
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, specialization,
+                     password_hash, token_version)
+VALUES (9017, 'Директор Заводу Другий', 'D017', 'super_admin', false, 'director',
+        '$2b$12$notarealhashbutthecolumnonlyneedsastring', 5);
+"""
+
+
+# --------------------------------------------------------------------------
+# Applied BETWEEN the two passes over head: the post «Керівник зміни» in the
+# dictionary already, typed in by a director and then retired.
+#
+# It goes in there rather than with the rest of the fixture so that the first
+# pass can prove the harder thing — that a refused deploy creates NO post at
+# all — and the second can still prove what happens to one that was already
+# there. Both matter and neither is the other. The story is the plain one: the
+# refusal says in so many words that the post was not created and sends the
+# director to «Системні ролі», and a director told the deploy did not add the
+# post adds it himself from «Довідник посад», then thinks better of it and
+# retires it rather than deleting a row people might already hold.
+#
+# Two of b6e4d9a2c751's guarded branches exist for exactly that row and
+# neither of them runs against a clean database: the INSERT falls through
+# ON CONFLICT (code), and the un-retire UPDATE is the repair b4e9a1f2c703
+# already had to write once — a post that exists and refuses every assignment
+# is indistinguishable from success in a deploy log.
+#
+# `default_role_code` is 'worker' because that is what the screen gives a new
+# post: the column is NOT NULL under a RESTRICT foreign key, so the row cannot
+# have been typed in pointing at nothing. It is also what makes the clone step
+# run afterwards, and what would otherwise have gone wrong quietly — a post
+# left on «Працівник» demotes its holder to rank 0 at the first ordinary save
+# of his dossier.
+#
+# The label is deliberately the same word the migration would have written. A
+# different one would exercise the identical ON CONFLICT branch and would then
+# have to be asserted in place of the name every screen shows, which is the
+# more useful of the two things to pin. `display_order` carries the tell
+# instead: the migration writes 0 for a row it inserts, so a 7 on the other
+# side is the proof that the director's row was kept rather than rewritten.
+# --------------------------------------------------------------------------
+POST_TYPED_IN_AND_RETIRED = """
+INSERT INTO specializations (code, label_uk, display_order, is_high_rate, is_retired,
+                             default_role_code)
+VALUES ('shift_supervisor', 'Керівник зміни', 7, false, true, 'worker');
+"""
+
+
+# --------------------------------------------------------------------------
+# Applied at BEFORE_ORG_CHART and taken away again before the real run: a
+# bundle somebody else already put under the code the new one wants.
+#
+# `create_role` takes the code straight from the request body and constrains
+# only its charset, so until this deploy any director could type `shift_lead`
+# into «Системні ролі» at any rank, with any flags and any rights. This is the
+# dangerous version of that row: rank 6, so its wearer edits everybody in the
+# building, and no `long_session`, so its wearer cannot sign in or bind
+# Telegram at all. b6e4d9a2c751 clones a post's rights OUT of this row and
+# seats a live person ON it, so a migration that merely counted the row and
+# carried on would have handed the shift supervisor the director's keys and
+# then locked him out of the system holding them.
+#
+# It cannot share a run with the rest of the fixture, which is why this script
+# migrates to head twice. The refusal is all-or-nothing by design — it skips
+# the post «Керівник зміни» AND the chair move — so a database that contains
+# this row cannot also demonstrate the deploy the plant is going to get, and a
+# database that demonstrates the deploy never reaches the refusal at all. The
+# first pass proves the refusal, the row is then cleared exactly the way the
+# migration's own log tells a director to clear it, and the second pass proves
+# the deploy.
+# --------------------------------------------------------------------------
+STRANGER_UNDER_THE_NEW_CODE = """
+INSERT INTO roles (code, label_uk, rank, display_order, is_builtin, is_management,
+                   long_session, is_post_base)
+VALUES ('shift_lead', 'Нічна зміна', 6, 45, false, true, false, false);
+INSERT INTO role_permissions (role_code, permission_code) VALUES
+    ('shift_lead', 'manage_system'),
+    ('shift_lead', 'view_all_logs');
+"""
+
+
+# --------------------------------------------------------------------------
+# And what the director does after reading the refusal. The log offers him two
+# repairs, rename or delete; deleting is the shorter one and reaches the same
+# place, and fk_role_permissions_role_code is CASCADE, so the two rights go
+# with the row.
+# --------------------------------------------------------------------------
+STRANGER_CLEARED_BY_HAND = """
+DELETE FROM roles WHERE code = 'shift_lead';
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -963,7 +1128,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/17] schema at {BEFORE}")
+        print(f"[1/21] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -972,11 +1137,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/17] seeding a thoroughly broken database")
+        print("[2/21] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/17] alembic upgrade {MIDPOINT}")
+        print(f"[3/21] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -985,12 +1150,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/17] drifting the schema the way production has drifted before")
+        print("[4/21] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/17] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/21] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -1008,7 +1173,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/17] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/21] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -1027,7 +1192,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/17] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/21] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -1041,7 +1206,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/17] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/21] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -1055,7 +1220,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/17] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/21] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -1069,7 +1234,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/17] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/21] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -1084,7 +1249,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/17] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/21] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -1100,7 +1265,7 @@ def main() -> int:
             PRICING_BEFORE = pricing_census(conn)
 
         print(
-            f"[12/17] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            f"[12/21] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
             "for the internship-date backfill to read"
         )
         subprocess.run(
@@ -1114,7 +1279,7 @@ def main() -> int:
             conn.execute(INTERNSHIP_HISTORY)
 
         print(
-            f"[13/17] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
+            f"[13/21] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
             "with no password, only one of which should be handed a grace window"
         )
         subprocess.run(
@@ -1128,13 +1293,90 @@ def main() -> int:
             conn.execute(PASSWORDLESS_MANAGERS)
 
         print(
-            f"[14/17] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
+            f"[14/21] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
             "weight was typed eight different ways, three of them unreadable"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(WEIGHTS_AS_TYPED)
 
-        print("[15/17] alembic upgrade head")
+        print(
+            f"[15/21] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
+            "wearing the bundle at the top with a hand-made right in each of his two "
+            "overlay arrays, the director beside him under the other job title, and a "
+            "stranger already sitting under the code the new bundle wants"
+        )
+        subprocess.run(
+            ["alembic", "upgrade", BEFORE_ORG_CHART],
+            cwd=backend,
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(SECOND_MAN_ON_THE_TOP_BUNDLE)
+            conn.execute(THE_DIRECTOR_HIMSELF)
+            conn.execute(STRANGER_UNDER_THE_NEW_CODE)
+
+        # Head is reached twice, because the refusal and the deploy cannot both
+        # be true of one database. b6e4d9a2c751 skips the post «Керівник зміни»
+        # AND the chair move when it finds a bundle it did not write under
+        # `shift_lead`, so a run carrying that row proves nothing about what the
+        # plant gets on deploy day, and a run without it never reaches the
+        # refusal at all. Pass one is the refusal; then the database is walked
+        # back down and the stranger cleared, the way the refusal tells a human
+        # to clear it; pass two is the deploy, and it is the one verify() reads.
+        print("[16/21] alembic upgrade head, over the stranger")
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: the migration stopped at a bundle it is meant to step around.")
+            print("Refusing to touch one row is not the same as refusing to deploy.")
+            return 1
+
+        print("[17/21] checking what the refusal protected")
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            verify_refusal(conn)
+
+        print(
+            f"[18/21] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
+            "by hand and the post typed in by hand — the two things the refusal asks "
+            "a human for"
+        )
+        result = subprocess.run(
+            ["alembic", "downgrade", BEFORE_ORG_CHART],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: a deploy that refused half its work could not be rolled back.")
+            print("A migration that only goes one way is one nobody dares run twice.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            check(
+                conn.execute(
+                    "SELECT count(*) FROM roles WHERE code = 'shift_lead'"
+                ).fetchone()[0]
+                == 1,
+                "the rollback left the stranger exactly where it found it. Its DELETE "
+                "is guarded on `is_builtin`, a flag only a migration ever writes — "
+                "without that guard the upgrade would decline to touch a director's "
+                "own row and the downgrade would delete it an hour later",
+            )
+            conn.execute(STRANGER_CLEARED_BY_HAND)
+            conn.execute(POST_TYPED_IN_AND_RETIRED)
+
+        print("[19/21] alembic upgrade head")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1149,12 +1391,12 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[16/17] checking what it did")
+        print("[20/21] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
         print(
-            f"[17/17] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
+            f"[21/21] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
@@ -1183,6 +1425,117 @@ def main() -> int:
         return 1
     print("\nOK: a broken database migrates, and the repairs preserved the data.")
     return 0
+
+
+def verify_refusal(conn: psycopg.Connection) -> None:
+    """What b6e4d9a2c751 does when the code it wants is already taken.
+
+    This runs after the FIRST pass over head, the one carrying
+    STRANGER_UNDER_THE_NEW_CODE. Everything asserted here is asserted about a
+    database the deploy deliberately left half alone, and none of it survives
+    into verify(): the row is cleared and head is reached a second time.
+
+    Two things are being proved. That the refusal holds — the stranger's rank
+    and rights are untouched, no post was cut out of it, and no live person was
+    seated on it. And that the refusal is surgical rather than a bail-out: the
+    relabel and the post «Директор» stand on `super_admin`, which is protected
+    and cannot have been substituted, so they land anyway. A migration that
+    aborted the whole deploy over one unexpected row would be the same fault in
+    the other direction — the plant would come up on a map still saying it has
+    one boss and no supervisors, and nobody would know why.
+    """
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n a bundle already sitting under the code the new one wants")
+    check(
+        one("SELECT label_uk FROM roles WHERE code = 'shift_lead'") == "Нічна зміна",
+        "the row is still the one the director typed, down to its name. c8f3d1a7b264 "
+        "wrote this refusal for «Програміст» and the reason has not changed: a "
+        "migration that rewrote a bundle it did not create would silently redefine "
+        "what everybody wearing it may do",
+    )
+    check(
+        one("SELECT rank FROM roles WHERE code = 'shift_lead'") == 6
+        and one("SELECT long_session FROM roles WHERE code = 'shift_lead'") is False,
+        "with the two values that made it dangerous still on it — rank 6 and no long "
+        "session. This is the shape the read-back exists to catch: seated on it, the "
+        "shift supervisor would have held the director's authority over every card in "
+        "the building and been unable to sign in and use it",
+    )
+    check(
+        one("SELECT count(*) FROM role_permissions WHERE role_code = 'shift_lead'") == 2,
+        "and its two rights were neither counted as ours nor topped up to eleven. The "
+        "step compares the NUMBER of rights, not just the presence of the row, because "
+        "a bundle at the right rank with the wrong rights is the failure that reads as "
+        "success in every log line the deploy prints",
+    )
+    check(
+        one("SELECT is_builtin FROM roles WHERE code = 'shift_lead'") is False,
+        "and it is still not marked builtin. That flag is how the downgrade tells our "
+        "row from this one, and a migration that stamped it here would have taught the "
+        "rollback to delete a director's work",
+    )
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9016") == "super_admin",
+        "the shift supervisor was not moved. This is what the refusal is FOR: the man "
+        "stays where the plant put him rather than being seated on a bundle nobody in "
+        "this deploy can vouch for, and the log says so in the same breath",
+    )
+    check(
+        one("SELECT token_version FROM workers WHERE id = 9016") == 3,
+        "and his sessions were not ended either — 3 is still 3. A rights change that "
+        "did not happen must not log him out, or the plant reads a deploy that refused "
+        "to act as one that acted",
+    )
+    check(
+        one("SELECT granted_permissions FROM workers WHERE id = 9016")
+        == ["delete_action_logs"]
+        and one("SELECT revoked_permissions FROM workers WHERE id = 9016")
+        == ["export_salary"],
+        "with both hand-made deviations still on his row. They are only safe to wipe "
+        "as part of the move that makes them meaningless; wiped without it, they are "
+        "two decisions somebody made about one man, deleted for nothing",
+    )
+    check(
+        one("SELECT role_notice_from FROM workers WHERE id = 9016") is None,
+        "and he is told nothing at his next sign-in, because nothing happened to him. "
+        "The stamp is what the notice screen renders, so a stamp left behind by a "
+        "refused step would greet him with news of a change he cannot see anywhere",
+    )
+    check(
+        one("SELECT count(*) FROM admin_action_logs WHERE description LIKE '%D016%'")
+        == 0,
+        "and the journal has no line about him. The journal is the record a director "
+        "reads to find out what a deploy did, and a line describing a move that was "
+        "refused would send him looking for the wrong repair",
+    )
+    check(
+        one("SELECT count(*) FROM specializations WHERE code = 'shift_supervisor'") == 0,
+        "and the post «Керівник зміни» was not created either. It is skipped together "
+        "with the chair move rather than separately, and that pairing is the point: a "
+        "post's own bundle is CUT FROM the source, so a post created here would have "
+        "handed the stranger's rank and the stranger's rights to everybody registered "
+        "onto it afterwards, and no screen anywhere would have said where they came "
+        "from. No dictionary row means no clone was cut and nobody could be put on it",
+    )
+    check(
+        one("SELECT label_uk FROM roles WHERE code = 'super_admin'") == "Директор",
+        "while the other half of the deploy landed in full. The relabel stands on "
+        "`super_admin`, which is protected against deletion and rank change, so it "
+        "cannot be the row a stranger was substituted for — there is nothing here for "
+        "the refusal to be careful about",
+    )
+    check(
+        one(
+            "SELECT r.rank FROM roles r JOIN specializations s "
+            "ON r.code = s.default_role_code WHERE s.code = 'director'"
+        )
+        == 6,
+        "and so did the post «Директор» with its own clone at rank 6. Half a deploy is "
+        "the right answer here and a whole refusal is not: the plant would otherwise "
+        "come up on the same map it has been complaining about, over a row that has "
+        "nothing to do with the director",
+    )
 
 
 def verify_downgrade(conn: psycopg.Connection) -> None:
@@ -1284,6 +1637,55 @@ def verify_downgrade(conn: psycopg.Connection) -> None:
         )
         == 0,
         "and the merged trial flavours stay merged",
+    )
+
+    # And b6e4d9a2c751's own reverse leg, which is the newest and the least
+    # exercised thing in this walk. Every statement in it is guarded — on the
+    # mark the upgrade left on a person, on `is_builtin`, on nobody wearing a
+    # bundle and no post naming it — so a downgrade that reverses NOTHING exits
+    # 0 and prints a column of zeros that reads exactly like a clean rollback.
+    #
+    # The walk stops at d2f9a4c1e7b6, which is ABOVE f2a6c9b4d817: the roles
+    # table is still here, holding the seven rows it was seeded with, which is
+    # what makes these three answerable at all. What is NOT still here is
+    # `workers.role_notice_from` — c1f7b4e3d902 is above us and its downgrade
+    # drops the column — so the mark itself cannot be asserted, only the move
+    # it steered.
+    check(
+        one("SELECT count(*) FROM roles WHERE code = 'shift_lead'") == 0,
+        "«Керівник зміни» is gone from the bundle list on the way back down. That "
+        "DELETE only fires when nobody wears the bundle and no post names it as a "
+        "default, so a chair move the rollback had failed to reverse would have left a "
+        "wearer behind and this row standing — the two faults are the same fault",
+    )
+    check(
+        one("SELECT label_uk FROM roles WHERE code = 'super_admin'") == "Керівник",
+        "and the bundle at the top answers to «Керівник» again, the name f2a6c9b4d817 "
+        "seeded it with. The relabel back is guarded on «Директор», so this is also "
+        "the only place that proves the upgrade's relabel was a real UPDATE of a real "
+        "row rather than a statement that matched nothing",
+    )
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9016") == "super_admin",
+        "and the shift supervisor is back on it. He is found by the marks the upgrade "
+        "left on him — the bundle it wrote and the notice it stamped, read together — "
+        "and not by «everybody wearing the new bundle», so a person registered onto "
+        "the post since the deploy is not promoted onto the break-glass bundle by a "
+        "rollback",
+    )
+    check(
+        one("SELECT token_version FROM workers WHERE id = 9016") == 5,
+        "with his sessions ended a second time: 3 before the deploy, 4 after it, 5 on "
+        "the way back down. Going down is a rights change like any other, and a cookie "
+        "minted while he ran the shift must not survive into the hour he does not",
+    )
+    check(
+        one("SELECT count(*) FROM specializations WHERE code = 'shift_supervisor'")
+        == 1,
+        "while the job title itself stays in the dictionary, because people still carry "
+        "it in workers.specialization. Deleting a post out from under its holders "
+        "leaves their dossiers showing a title the dictionary cannot explain, so the "
+        "rollback removes only what nobody wears and nothing points at",
     )
 
 
@@ -1513,18 +1915,125 @@ def verify(conn: psycopg.Connection) -> None:
     check(
         one(
             "SELECT count(*) FROM specializations WHERE code IN "
-            "('sub_admin', 'shift_supervisor', 'director', 'super_admin', 'hr')"
+            "('sub_admin', 'super_admin', 'hr')"
         )
         == 0,
-        "management roles stayed out of the dictionary — including 'director' and "
-        "'shift_supervisor', which are nobody's bundle since e5b2c8a41f36 but are "
-        "still the post four people carry, so a dictionary row spelled the same "
-        "would be a second, unguarded way of becoming management",
+        "a BUNDLE code is still not a post code: a dictionary row spelled 'super_admin' "
+        "would be a second, unguarded way of becoming management, because since D1 the "
+        "post is what hands the bundle out. 'director' and 'shift_supervisor' left this "
+        "list in b6e4d9a2c751 — they are job titles two people already carry in "
+        "workers.specialization, and neither names a bundle any more",
     )
     check(
         one("SELECT specialization FROM workers WHERE id = 9005") == "motalnyk",
         "the worker holding the legacy post moved WITH his dictionary row when "
         "f3b8d2c6a917 slugged it — what he reads («мотальник») now lives in label_uk",
+    )
+
+    print("\n the two job titles the org chart puts back")
+    check(
+        one("SELECT count(*) FROM specializations WHERE code = 'director'") == 1
+        and one("SELECT count(*) FROM specializations WHERE code = 'shift_supervisor'")
+        == 1,
+        "«Директор» and «Керівник зміни» are dictionary rows now, exactly one each. "
+        "b6e4d9a2c751 writes those codes literally, because slugify_post_code turns the "
+        "two labels into 'dyrektor' and 'kerivnyk_zminy' — and a row under either of "
+        "those would have described nobody, since the two people already carry the "
+        "English strings in workers.specialization",
+    )
+    check(
+        one("SELECT is_retired FROM specializations WHERE code = 'director'") is False
+        and one("SELECT is_retired FROM specializations WHERE code = 'shift_supervisor'")
+        is False,
+        "and both are assignable rather than seeded out of use. «Керівник зміни» is the "
+        "one that had to be REPAIRED here: this database already held it, typed in by "
+        "hand and then retired, and the INSERT falls through ON CONFLICT (code) without "
+        "looking at the flag. A post that exists and refuses every assignment is the "
+        "shape b4e9a1f2c703 had to repair once already, and it reads as success in "
+        "every line of the deploy log",
+    )
+    check(
+        one("SELECT display_order FROM specializations WHERE code = 'shift_supervisor'")
+        == 7,
+        "and the rest of that hand-typed row was left alone: its place in the "
+        "director's drag-order is still the 7 he gave it, not the 0 the INSERT would "
+        "have written. Repair one column, then rely on the row — a migration that "
+        "rewrote the whole row to fix the retirement would silently move a post in "
+        "«Довідник посад», and nothing on any screen would connect that to a deploy",
+    )
+    check(
+        one("SELECT label_uk FROM specializations WHERE code = 'director'") == "Директор"
+        and one("SELECT label_uk FROM specializations WHERE code = 'shift_supervisor'")
+        == "Керівник зміни",
+        "each reads its Ukrainian name on screen rather than its own slug — since "
+        "f3b8d2c6a917 the code and the name are two columns, and every roster, sheet "
+        "and dropdown displays the second one",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM specializations s "
+            "WHERE s.code IN ('director', 'shift_supervisor') "
+            "AND s.default_role_code <> 'post_' || s.id::text"
+        )
+        == 0,
+        "and each owns its own hidden bundle like every post since D1. The migration "
+        "has to write the row pointing at its clone SOURCE first — the column is NOT "
+        "NULL under a RESTRICT foreign key, so there is nothing else to point at "
+        "before the clone exists — and repoint it afterwards; a row left pointing at "
+        "the source would put «Права посади» in charge of the director's real bundle",
+    )
+    # This particular clone was cut in the FIRST pass over head and only
+    # recognised in the second: worker 9017 carries the post, so the rollback in
+    # between could not delete the dictionary row, and the row kept its bundle
+    # with it. That is how the «this post already owns its own bundle» branch
+    # comes to run at all here. There is nothing separate to assert about it:
+    # the branch it skips is idempotent by construction — the roles INSERT and
+    # the rights copy are both ON CONFLICT DO NOTHING and the repoint would
+    # write the value already in the column — and that idempotence is exactly
+    # why skipping is safe. What the skip buys is the log line, and the promise
+    # that a right the director unticked in «Права посади» is not quietly
+    # copied back in from the source bundle on the next deploy.
+    check(
+        one(
+            "SELECT r.rank FROM roles r JOIN specializations s "
+            "ON r.code = s.default_role_code WHERE s.code = 'director'"
+        )
+        == 6
+        and one(
+            "SELECT count(*) FROM role_permissions rp JOIN specializations s "
+            "ON rp.role_code = s.default_role_code WHERE s.code = 'director'"
+        )
+        == 19,
+        "the director's post bundle is a clone of «Директор»: rank 6 and all nineteen "
+        "rights. The clone source is the whole safety of this — cut from «Працівник», "
+        "which is what seed_post_bundle defaults to, the first ordinary save in his "
+        "dossier would drop the director to rank 0",
+    )
+    check(
+        one(
+            "SELECT r.rank FROM roles r JOIN specializations s "
+            "ON r.code = s.default_role_code WHERE s.code = 'shift_supervisor'"
+        )
+        == 5
+        and one(
+            "SELECT count(*) FROM role_permissions rp JOIN specializations s "
+            "ON rp.role_code = s.default_role_code WHERE s.code = 'shift_supervisor'"
+        )
+        == 11,
+        "and the shift's post bundle is a clone of «Керівник зміни»: rank 5 and the "
+        "eleven rights of «Операційний день», the shape the owner chose on 05.09.2026",
+    )
+    check(
+        one(
+            "SELECT r.is_management AND r.long_session AND r.is_post_base "
+            "FROM roles r JOIN specializations s ON r.code = s.default_role_code "
+            "WHERE s.code = 'shift_supervisor'"
+        )
+        is True,
+        "with the flags carried across by the clone rather than defaulted. Without "
+        "long_session its wearer cannot sign in or bind Telegram at all; without "
+        "is_management he turns up on the foreman's own roster and in the line "
+        "broadcasts; without is_post_base «Права посади» refuses to edit him",
     )
 
     print("\n days exported before the export history existed")
@@ -1578,10 +2087,12 @@ def verify(conn: psycopg.Connection) -> None:
 
     print("\n roles became data")
     check(
-        one("SELECT count(*) FROM roles WHERE is_builtin") == 6,
-        "the bundles the code ships with are rows now — six of them: the original "
+        one("SELECT count(*) FROM roles WHERE is_builtin") == 7,
+        "the bundles the code ships with are rows now — seven of them: the original "
         "seven less the two e5b2c8a41f36 retired for naming nothing (a duplicate of "
-        "«Керівник» and a rank the plant never staffed), plus «Програміст»",
+        "«Керівник» and a rank the plant never staffed), plus «Програміст», plus the "
+        "«Керівник зміни» b6e4d9a2c751 put back — not the row that was deleted, but a "
+        "new bundle under a new code on the rank that was written for it and left empty",
     )
     # 10 rights at f2a6c9b4d817, plus print_trainee_labels from b7d1c93a0f45,
     # view_warehouse from d8b3f1c6a742, manage_posts from f7d3a2c8e061,
@@ -1600,10 +2111,12 @@ def verify(conn: psycopg.Connection) -> None:
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'")
         == 19,
-        "«Керівник» kept every right it held in the hardcoded map, and gained only the "
+        "«Директор» kept every right it held in the hardcoded map, and gained only the "
         "trainee labels, the warehouse read, the posts dictionary, the attendance "
         "correction, the payroll export, the archive door split out of it, and the "
-        "two order rights a4e9c1d7b528 seeded (writing one and approving one)",
+        "two order rights a4e9c1d7b528 seeded (writing one and approving one). "
+        "b6e4d9a2c751 changed the word over this bundle and nothing inside it — this "
+        "number is where a relabel that had quietly become a re-permission would show",
     )
     check(
         one(
@@ -1621,7 +2134,7 @@ def verify(conn: psycopg.Connection) -> None:
         )
         == 0,
         "and nothing else came with it: the audit log, the printer registry and "
-        "«скинути явку за день» stayed with «Керівник»",
+        "«скинути явку за день» stayed with «Директор»",
     )
     places = [
         row[0]
@@ -1632,14 +2145,18 @@ def verify(conn: psycopg.Connection) -> None:
     check(
         len(set(places)) == len(places),
         "no two bundles share a place in the list. The tie this column was added to "
-        "settle is gone with «Директор», but the column is not: rank is a coarse "
-        "ladder for «who may edit whom», and the plant can put two bundles on one "
-        "step any morning",
+        "settle — two bundles at rank 6 holding the same rights — went with "
+        "e5b2c8a41f36, but the column is why b6e4d9a2c751 could put a seventh bundle "
+        "between «Програміст» and «Бригадир» without renumbering a single survivor. "
+        "Rank is a coarse ladder for «who may edit whom» and cannot sort a list",
     )
     check(
         one("SELECT code FROM roles WHERE is_builtin ORDER BY display_order LIMIT 1")
         == "super_admin",
-        "and «Керівник» heads it, which rank alone cannot decide",
+        "and «Директор» still heads it, at 20, which rank alone cannot decide — two "
+        "bundles sit at 6. Place 10 is free and was the obvious slot for a new row; it "
+        "is also ABOVE this one, and a supervisor who outranks nobody must not head the "
+        "list the director reads as the org chart",
     )
     check(
         one(
@@ -1649,7 +2166,9 @@ def verify(conn: psycopg.Connection) -> None:
         == 0,
         "every post defaults to its own hidden bundle — b8e2d4a7c951 repointed the "
         "column f2a6c9b4d817 seeded with «Працівник», and the clone carries exactly "
-        "what the old default granted (checked by set below)",
+        "what the old default granted (checked by set below). The two posts "
+        "b6e4d9a2c751 adds obey the same rule, and they are the first whose clone "
+        "source is something other than «Працівник»",
     )
     check(
         one(
@@ -1825,12 +2344,13 @@ def verify(conn: psycopg.Connection) -> None:
             "ON r.code = rp.role_code WHERE rp.permission_code = "
             "'print_trainee_labels' AND r.is_post_base IS NOT TRUE"
         )
-        == 4,
+        == 5,
         "the right reached exactly the builtin bundles whose holders meet trainees: "
         "five when b7d1c93a0f45 handed it out, three after e5b2c8a41f36 retired two "
         "of the five, four since «Програміст» arrived holding everything the owner "
-        "holds — post clones (the two senior posts carry it since b8e2d4a7c951) "
-        "counted apart",
+        "holds, and five again since b6e4d9a2c751 seeded «Керівник зміни» with it — "
+        "nobody meets a trainee more often than the man running the shift. Post "
+        "clones (the two senior posts carry it since b8e2d4a7c951) counted apart",
     )
     check(
         one(
@@ -2115,12 +2635,15 @@ def verify(conn: psycopg.Connection) -> None:
     check(
         one(
             "SELECT count(*) FROM workers "
-            "WHERE role_notice_from IS NOT NULL OR role_notice_at IS NOT NULL"
+            "WHERE (role_notice_from IS NOT NULL OR role_notice_at IS NOT NULL) "
+            "AND id <> 9016"
         )
         == 0,
-        "the two notice columns are empty — the stamp is written by whoever changes a "
-        "role, so a backfilled one would greet somebody with news of a change that "
-        "never happened",
+        "the two notice columns are empty for everybody c1f7b4e3d902 found — the stamp "
+        "is written by whoever changes a role, so a backfilled one would greet somebody "
+        "with news of a change that never happened. Worker 9016 is the one exception "
+        "and is meant to be one: b6e4d9a2c751 really did move him, and this stamp is "
+        "the whole way he is told about it",
     )
 
     print("\n which kind of «no password» an account has")
@@ -2260,7 +2783,7 @@ def verify(conn: psycopg.Connection) -> None:
             "AND role_code IN ('super_admin', 'hr')"
         )
         == 2,
-        "«Керівник» through manage_system, the HR manager by name — the two bundles "
+        "«Директор» through manage_system, the HR manager by name — the two bundles "
         "c3a8f1e7d420 says it seeds, and no double insert for either",
     )
     check(
@@ -2301,7 +2824,7 @@ def verify(conn: psycopg.Connection) -> None:
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'programmer'")
         == 20,
-        "every right «Керівник» holds, plus delete_action_logs",
+        "every right «Директор» holds, plus delete_action_logs",
     )
     check(
         one(
@@ -2318,7 +2841,7 @@ def verify(conn: psycopg.Connection) -> None:
             "WHERE permission_code = 'assign_roles' AND role_code = 'super_admin'"
         )
         == 1,
-        "and «Керівник» kept it: the split follows the capability, so every bundle "
+        "and «Директор» kept it: the split follows the capability, so every bundle "
         "holding manage_system was seeded the new right and nobody lost a screen",
     )
     check(
@@ -2336,7 +2859,7 @@ def verify(conn: psycopg.Connection) -> None:
             "WHERE permission_code = 'delete_action_logs'"
         )
         == 1,
-        "and that one right went nowhere else — not to «Керівник», who is who the "
+        "and that one right went nowhere else — not to «Директор», who is who the "
         "journal is a record OF. It is data like every other right, so the owner can "
         "still tick it elsewhere from «Системні ролі»; a migration may not",
     )
@@ -3278,8 +3801,11 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT system_role FROM workers WHERE id = 9006") == "worker",
-        "«Спец Керівник» holds a post the dictionary refused to know, so there is no "
-        "bundle to land him on and nothing moved him",
+        "«Спец Керівник» held a post the dictionary refused to know when b8e2d4a7c951 "
+        "ran, so there was no bundle to land him on and nothing moved him. b6e4d9a2c751 "
+        "finally gave that job title a dictionary row and still did not move him: its "
+        "predicate names the old BUNDLE as well as the post, and a man the plant left "
+        "on «Працівник» stays on «Працівник»",
     )
     check(
         one(
@@ -3560,6 +4086,185 @@ def verify(conn: psycopg.Connection) -> None:
         )
         == ["г", "кг", "мг"],
         "the three seeded units are there for the selector to offer",
+    )
+
+    # -- b6e4d9a2c751: the list of bundles becomes the plant's org chart -----
+    print("\n the bundle list reads like the plant again")
+    check(
+        one("SELECT label_uk FROM roles WHERE code = 'super_admin'") == "Директор",
+        "the bundle at the top is «Директор» now. The relabel is guarded on the old "
+        "word, so a plant that had already renamed it from «Системні ролі» keeps its "
+        "own name — this database never touched it, so the rename had to land here",
+    )
+    check(
+        one("SELECT rank FROM roles WHERE code = 'super_admin'") == 6
+        and one("SELECT is_builtin FROM roles WHERE code = 'super_admin'") is True,
+        "and nothing under the new name moved: same code, same rank 6, still is_builtin. "
+        "Every guard in role_service.py — no delete, no rank downgrade, two rights that "
+        "cannot be unticked — reads the CODE, so a rename done by rewriting the row "
+        "would have unlocked the break-glass account instead of renaming it",
+    )
+    check(
+        one("SELECT count(*) FROM roles WHERE code = 'shift_lead'") == 1,
+        "«Керівник зміни» is a bundle again, under the code `shift_lead`. Not "
+        "`shift_supervisor`: that string is the job title two people carry and the "
+        "bundle e5b2c8a41f36 deleted, and the check above still proves no roles row "
+        "wears it. Two namespaces that share a word are kept apart by their spelling "
+        "or by nothing at all",
+    )
+    check(
+        one("SELECT rank FROM roles WHERE code = 'shift_lead'") == 5,
+        "at rank 5, which is SUPERVISOR_RANK exactly. c8f3d1a7b264 moved that threshold "
+        "to 5 so that raising the HR manager to 4 would not also hand her authority "
+        "over shifts, and the step has stood empty ever since — a bundle standing on it "
+        "joins the five behaviours supervisor_roles() gates and gains nothing else",
+    )
+    check(
+        one("SELECT display_order FROM roles WHERE code = 'shift_lead'") == 35,
+        "and at place 35, between «Програміст» (30) and «Бригадир» (40), so the list a "
+        "director opens reads down the page as rank 6, 6, 5, 3",
+    )
+    check(
+        one(
+            "SELECT is_builtin AND is_management AND long_session AND NOT is_post_base "
+            "FROM roles WHERE code = 'shift_lead'"
+        )
+        is True,
+        "with all four flags decided rather than left to a column default: is_builtin so "
+        "the panel cannot delete the row, is_management so its wearer stays off the "
+        "foreman's roster and out of the line broadcasts, long_session so he can sign in "
+        "at all, and NOT is_post_base so «Системні ролі» shows him the row",
+    )
+    check(
+        one("SELECT count(*) FROM role_permissions WHERE role_code = 'shift_lead'")
+        == 11,
+        "and it carries the eleven rights of «Операційний день», the shape the owner "
+        "picked on 05.09.2026. The number is spelled out for the same reason «Директор» "
+        "has one: a bundle that silently gains a right during a deploy is the thing "
+        "this file exists to catch",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'shift_lead' "
+            "AND permission_code IN ('assign_roles', 'manage_system', 'export_salary', "
+            "'delete_workers', 'manage_warehouse', 'manage_posts', 'manage_orders', "
+            "'approve_orders', 'delete_action_logs')"
+        )
+        == 0,
+        "and none of the director's keys came with them. The audit log, the printer "
+        "registry, «скинути явку за день», the payroll workbook, the irreversible "
+        "delete and the orders are the whole difference between running a shift and "
+        "running the plant, and a bundle handed all of them is a second director",
+    )
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9016") == "shift_lead",
+        "the shift supervisor wears «Керівник зміни» itself. No screen could have done "
+        "this: since D1 a bundle reaches a person only through a post change, his "
+        "stored post string was already `shift_supervisor`, and re-selecting the same "
+        "post is a no-op — the migration is the only path that exists",
+    )
+    check(
+        one(
+            "SELECT w.system_role <> s.default_role_code FROM workers w "
+            "JOIN specializations s ON s.code = 'shift_supervisor' WHERE w.id = 9016"
+        ),
+        "and he wears the named bundle rather than his post's `post_{id}` clone of it, "
+        "which is the whole point of the row. On the clone, «Системні ролі» would list "
+        "«Керівник зміни» with nobody on it while the man who runs the shift was "
+        "invisible on the one screen that claims to say who runs the plant, and a right "
+        "the owner ticked there would reach nobody — the confusion this batch exists to "
+        "end. It is the same shape as the director, who goes on wearing the named "
+        "`super_admin` and not `post_{director}`",
+    )
+    check(
+        one("SELECT granted_permissions FROM workers WHERE id = 9016") == []
+        and one("SELECT revoked_permissions FROM workers WHERE id = 9016") == [],
+        "and both of his hand-made deviations are gone. They were deviations from the "
+        "bundle he has stopped wearing: keeping the revocation would hold a right off a "
+        "man who no longer has it anyway, and keeping the grant would leave a shift "
+        "supervisor able to delete lines out of the journal",
+    )
+    check(
+        one("SELECT token_version FROM workers WHERE id = 9016") == 4,
+        "his sessions ended with the change — 3 became 4. Every cookie he holds carries "
+        "the old number and stops opening anything, which is the difference between a "
+        "rights change and a rights change his browser has heard about",
+    )
+    check(
+        one("SELECT role_notice_from FROM workers WHERE id = 9016") == "super_admin",
+        "and he is told once, at his next sign-in. The notice screen reads this column "
+        "as the «from» half and renders it through role_label() — which is exactly why "
+        "the bundle kept its code and changed only its label, so that the sentence it "
+        "builds says «Директор» rather than a raw latin word",
+    )
+    check(
+        one("SELECT role_notice_at IS NOT NULL FROM workers WHERE id = 9016"),
+        "with the date beside it. Both service writers stamp the pair in one breath and "
+        "the acknowledgement clears both, so a «from» with no «at» renders the modal "
+        "with an empty date line under it",
+    )
+    # Read as a row rather than as a count. `keep_forever` is GENERATED ALWAYS
+    # from `action_type`, so the three columns below are one fact and not three:
+    # an edit that moved this line to a purgeable type — «Профіль», «Паролі»,
+    # «Фото» — would erase deploy day's only record of a live rights change on
+    # the monthly pass, and a check counting descriptions would still be green
+    # the morning somebody went looking for it.
+    journal = conn.execute(
+        "SELECT admin_name, action_type, keep_forever FROM admin_action_logs "
+        "WHERE description LIKE '%D016%'"
+    ).fetchall()
+    check(
+        len(journal) == 1,
+        "the move is in the journal by name and payroll number, exactly once. The "
+        "dossier's own history is not written here on purpose — that table records what "
+        "a human did to a person, and this is a deploy signing its own name",
+    )
+    signed, kind, forever = journal[0] if len(journal) == 1 else (None, None, None)
+    check(
+        signed == "Система (міграція)",
+        "signed «Система (міграція)», the name e5b2c8a41f36 signed its rows with. The "
+        "column is free text and every other writer puts a real person in it, so a "
+        "deploy that borrowed a director's name would put a change he never made under "
+        "his own signature",
+    )
+    check(
+        kind == "Ролі",
+        "and filed under «Ролі», the action type admin_roles.py writes for a bundle "
+        "change. A director filtering the journal for role changes has to find deploy "
+        "day in the same list as every other one, or the one entry that explains why a "
+        "man's rights differ from yesterday is the one he cannot reach",
+    )
+    check(
+        forever is True,
+        "which is what puts it outside the purge. keep_forever is GENERATED ALWAYS from "
+        "the action type and can never be written by hand, so this is really a second "
+        "check on the TYPE: three cosmetic types may be swept at thirty days, and a "
+        "rights change filed under one of them would go with them a month after the "
+        "deploy — leaving no record anywhere that the plant's authority had changed",
+    )
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9017") == "super_admin"
+        and one("SELECT token_version FROM workers WHERE id = 9017") == 5,
+        "the director did not move, and nothing was done to him at all — his token "
+        "version is the 5 he was seeded with. He carries the other new job title and "
+        "wears the very bundle the predicate names, so the post string is the only "
+        "thing standing between him and a demotion on deploy day. On the plant that is "
+        "one of exactly two people; here it is the row that fails if the post arm is "
+        "ever loosened",
+    )
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9011") == "super_admin",
+        "the man wearing that same bundle with no job title at all did not move either. "
+        "He fails the post arm on a NULL rather than on a different word, which is the "
+        "other way that arm can be got wrong: `specialization <> 'shift_supervisor'` "
+        "is not true of a NULL, and a predicate written that way would sweep him up",
+    )
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9010") == "sub_admin",
+        "and the man e5b2c8a41f36 demoted to «Бригадир» is still there. He carries no "
+        "job title either, and he fails both arms — which is the point of checking him "
+        "separately: a new bundle spelled almost like the one he was moved off must not "
+        "draw him back to it",
     )
 
 

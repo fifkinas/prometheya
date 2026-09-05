@@ -57,7 +57,7 @@ beforeEach(() => {
         status: 'success',
         permissions: ['register_workers'],
     });
-    vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: [] });
 });
 
 describe('TraineeEmploymentPanel', () => {
@@ -114,9 +114,9 @@ describe('TraineeEmploymentPanel', () => {
      * this list is where a raw slug would have shown up first.
      */
     it('names a post the director typed, and falls back for a code the dictionary lacks', async () => {
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'stazher_motalnyka', label: 'Стажер мотальника' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'stazher_motalnyka', label: 'Стажер мотальника' }],
+        });
         vi.mocked(staffApi.getFinishedTrainees).mockResolvedValue([
             person({ specialization: 'stazher_motalnyka' }),
             person({

@@ -31,16 +31,20 @@ vi.mock('@/api/admin.api', () => ({
         getWorkerJournal: vi.fn(),
     },
 }));
-vi.mock('@/api/staff.api', () => ({
-    staffApi: {
-        getSpecializations: vi.fn(),
-        getSpecializationDictionary: vi.fn(),
-        getSystemRoles: vi.fn(),
-        // «Стажування закінчилось» sits above the section strip since «Е6».
-        getTraineePromotions: vi.fn(),
-        resolveTraineePromotion: vi.fn(),
-    },
-}));
+vi.mock('@/api/staff.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/staff.api')>();
+    return {
+        ...actual,
+        staffApi: {
+            getSpecializations: vi.fn(),
+            getSpecializationDictionary: vi.fn(),
+            getSystemRoles: vi.fn(),
+            // «Стажування закінчилось» sits above the section strip since «Е6».
+            getTraineePromotions: vi.fn(),
+            resolveTraineePromotion: vi.fn(),
+        },
+    };
+});
 vi.mock('@/api/foreman.api', () => ({
     foremanApi: {
         deleteWorker: vi.fn(),
@@ -148,7 +152,7 @@ beforeEach(() => {
         status: 'success',
         permissions: ['register_workers'],
     });
-    vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: [] });
     vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([]);
     vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([]);
     vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
@@ -183,9 +187,9 @@ describe('PeopleTab', () => {
      * every post the director typed. The second line of a row was printing it.
      */
     it('names a director-typed post in the list, and falls back for the rest', async () => {
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'motalnyk', label: 'Мотальник' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'motalnyk', label: 'Мотальник' }],
+        });
         renderTab({
             workers: [
                 person({ id: 1, full_name: 'Іваненко Іван', specialization: 'motalnyk' }),

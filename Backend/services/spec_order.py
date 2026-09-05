@@ -22,20 +22,24 @@ from core.schemas import ROLE_TRANSLATIONS
 from database.models import Specialization, Worker
 
 # The fixed prefix of every roster, timesheet and report, in the order the
-# plant reads it. Most of these are management codes rather than dictionary
-# posts and may never enter the dictionary at all
+# plant reads it. Three of these — 'sub_admin', 'super_admin', 'hr' — are
+# management codes that may never enter the dictionary at all
 # (admin_service.MANAGEMENT_SPECIALIZATIONS), so their rank has nowhere else to
-# come from. 'director' and 'shift_supervisor' are no longer bundles at all
-# since e5b2c8a41f36 — they survive here purely as the job titles four people
-# hold, and dropping them would sink those four to UNKNOWN_ORDER, below every
-# worker in the plant. Two entries are different, both by owner instruction of
-# 22.08.2026:
+# come from. The other three ARE ordinary dictionary posts, and they are pinned
+# here for one reason each:
 #
-# «Програміст» IS an ordinary dictionary post — seeded into `specializations`,
-# assignable like any other. Only its RANK is pinned, which is exactly what
-# «завжди на самому верху» means: the director may drag the row anywhere in the
-# dictionary and it still reads first everywhere a person is listed. The
-# setdefault below is what makes that hold.
+# «Програміст», by owner instruction of 22.08.2026. It is seeded into
+# `specializations` and assignable like any other; only its RANK is pinned,
+# which is exactly what «завжди на самому верху» means — the director may drag
+# the row anywhere in the dictionary and it still reads first everywhere a
+# person is listed. The setdefault below is what makes that hold.
+#
+# 'director' and 'shift_supervisor' joined it there in «Ж-1b» (05.09.2026),
+# which turned them from job titles nothing knew about into real rows with
+# real bundles. They keep their pin for the same reason «Програміст» has one:
+# the plant reads its top three names first, whatever the drag-order says that
+# morning, and a director who drags «Директор» down the dictionary must not
+# thereby move himself to the bottom of every timesheet.
 #
 # `hr` was simply missing. Absent here and kept out of the dictionary, it fell
 # through to UNKNOWN_ORDER and sank below every worker in the plant — the same
@@ -152,7 +156,25 @@ async def spec_priority_map(db: AsyncSession) -> dict[str, int]:
     ranks: dict[str, int] = {}
     for code, rank in _MANAGEMENT_HEAD.items():
         ranks[code] = rank
-        ranks[ROLE_TRANSLATIONS.get(code, code)] = rank
+        # setdefault, because two heads now share one label: «Ж-1b»
+        # (05.09.2026) renamed the bundle `super_admin` to «Директор», which is
+        # already the label of the post `director`. The first head to claim a
+        # label keeps it, and the dict literal above is written in the order
+        # the plant reads its people, so the label lands on the higher of the
+        # two. Nothing sits between them anyway — both are above
+        # DICT_ORDER_BASE — but a key silently written twice is a key the next
+        # reader has to work out the winner of.
+        #
+        # The rename also took «Керівник» out of this map altogether, and it is
+        # deliberately not re-added as an alias. Every label here is computed
+        # on the call, out of `ROLE_TRANSLATIONS` and the live dictionary, so
+        # there is no history to stay compatible with: no caller can hand in
+        # the old word, because nothing renders it any more. That is why
+        # `excel_service._ROLE_PRIORITY_FALLBACK` keeps BOTH words and this
+        # does not — that map is a frozen snapshot for callers with no
+        # database, so a stale row handed to it must still land in its old
+        # place rather than at the bottom of the sheet.
+        ranks.setdefault(ROLE_TRANSLATIONS.get(code, code), rank)
 
     rows = await db.execute(
         select(Specialization.code, Specialization.label_uk, Specialization.display_order)

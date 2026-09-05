@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { adminApi, type PhotoCrop, type StaffMember } from '@/api/admin.api';
 import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
-import { staffApi } from '@/api/staff.api';
+import { postOptions, staffApi } from '@/api/staff.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { useConfirm, useToast, type SelectOption } from '@/components/ui';
 import { workerPhotoSourceUrl } from '@/api/workerPhotos.api';
@@ -126,7 +126,8 @@ export function useWorkerDossier({
     // D-5), not the static list: the director adds and retires posts at
     // runtime, and the static list also carried management roles — which the
     // backend now refuses, so offering them here would only produce errors.
-    const { data: dictionary = [] } = useQuery({
+    // The payload also carries this reader's own rank; see `specOptions`.
+    const { data: directory } = useQuery({
         queryKey: staffKeys.specializations(),
         queryFn: staffApi.getSpecializations,
         staleTime: 1000 * 60 * 60,
@@ -206,8 +207,11 @@ export function useWorkerDossier({
     const employmentKnown = worker.employment_kind !== undefined;
     const nextEmployment = editData.employment_kind ?? null;
 
-    // Whether the post this person holds is a management code rather than a
-    // trade — the case the owner asked about, «що означає тут директор».
+    // Whether the post this person holds is a code the dictionary refuses —
+    // one spelled like a «набір прав» — rather than a trade. «Директор» was
+    // the owner's example («що означає тут директор») and is no longer one of
+    // these: since «Ж-1b» it is an ordinary dictionary row, and what is left on
+    // the list are the three codes that are bundle codes as well.
     const currentIsManagement = MANAGEMENT_SPECIALIZATIONS.includes(editData.specialization);
     // Read from the FORM, not from the saved worker: the reason and the
     // deadline have to appear the moment a level is picked, before any save.
@@ -216,10 +220,35 @@ export function useWorkerDossier({
     // hide a person from the plant.
     const isStealthed = Boolean(editData.is_hidden || editData.is_hidden_from_status);
 
+    /**
+     * Which posts this viewer may actually put on somebody.
+     *
+     * A post hands out a bundle of its own, so offering one IS offering that
+     * bundle, and the server puts it through the same ladder every role change
+     * goes through (`services/admin_authority.role_grant_refusal`). Until «Ж-1b»
+     * that made no difference on this screen — every dictionary post cloned
+     * «Працівник» — but «Директор» and «Керівник зміни» are dictionary rows
+     * now, standing on rank 6 and rank 5, so a foreman's dropdown carries two
+     * posts he can only learn about by filling the form in and being refused.
+     *
+     * The rule itself is `postOptions`, shared with the three other «Посада»
+     * dropdowns in the plant so that four screens cannot hold four opinions
+     * about one ladder. Both ranks it needs ride in the dictionary payload,
+     * this reader's own included, and either being unknown means «say nothing».
+     *
+     * The reader's rank is deliberately NOT derived from `viewerRole` here:
+     * that would go through the map compiled into this build, which knows no
+     * `post_17`, so a director appointed BY POST would come out rank 0 and
+     * every post in the list would grey out — on the one screen that exists to
+     * hand posts out. And deliberately not read off GET /admin/roles either,
+     * which is where this started: that query is `enabled: canAssignRoles`, so
+     * for the two readers the greying was written for it never runs at all —
+     * the new «Керівник зміни», and a foreman handed the panel by name.
+     */
     const specOptions = useMemo(() => {
         const options: SelectOption[] = [
             { value: '', label: 'Без посади' },
-            ...dictionary.map((s) => ({ value: s.value, label: s.label })),
+            ...postOptions(directory, 'assign'),
         ];
         // A worker may hold a post the dictionary does not offer. It stays in
         // the list so the field shows what he actually holds and a rates-only
@@ -242,7 +271,7 @@ export function useWorkerDossier({
             });
         }
         return options;
-    }, [dictionary, editData.specialization]);
+    }, [directory, editData.specialization]);
 
     // A SNAPSHOT, not a live view: the dashboard pushes a fresh liveAttendance
     // array every few seconds, and this modal used to reseed the correction
@@ -327,19 +356,20 @@ export function useWorkerDossier({
 
     // The one account nothing can remove, mirroring remove_worker's last guard.
     // It used to read `system_role === 'super_admin'`, which locked the delete
-    // button on EVERY «Керівник» — the backend never went that far.
+    // button on EVERY «Директор» — the backend never went that far.
     const isFounder = worker.system_role === 'super_admin' && worker.id === 1;
     // Your own dossier. The server allows exactly one move on it — sideways
     // within your own rank — so the Select must offer exactly that and nothing
     // else. It used to offer the whole ladder and let the server say no, which
-    // is how «Керівник» → «Директор», a swap between two equals, read as a
-    // flat refusal (owner report, 19.08.2026).
+    // is how a swap between two equals at the top read as a flat refusal (owner
+    // report, 19.08.2026, back when «Директор» was a second bundle of its own
+    // beside «Керівник» rather than that bundle's name).
     const isSelf = viewerCode !== null && worker.unique_code === viewerCode;
 
     // Two different acts, and the difference is whether the current password is
     // on the table. A change is consented to — the person typed their own
     // password into the same form — so their session survives it. A reset is
-    // taken without them, which is why the server keeps it to «Керівник» and
+    // taken without them, which is why the server keeps it to «Директор» and
     // «Програміст» and kills every session they hold.
     const changePasswordMutation = useMutation({
         mutationFn: (vars: { current: string; next: string }) =>

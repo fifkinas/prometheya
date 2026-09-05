@@ -11,10 +11,11 @@ from database.models import TaskType
 
 # Every code that can appear in `workers.specialization`, translated. It is a
 # post dictionary, not a role one: 'shift_supervisor' and 'director' are in it
-# because four people still carry those codes as job titles, even though
-# e5b2c8a41f36 deleted the bundles of the same name
-# (core.role_registry.LEGACY_MANAGEMENT_SPECIALIZATIONS). Removing the two
-# lines below would print raw English at those four in every roster and sheet.
+# because people carry those codes as job titles. They were free-text values
+# with no dictionary row for a long while, which is what this map was for;
+# b6e4d9a2c751 gave both a real row, so `spec_label` normally answers first and
+# these two lines are what a fresh process reads before its first refresh.
+# Removing them would print raw English in a roster or a sheet in that window.
 ROLE_TRANSLATIONS = {
     "solderer": "Паяльник",
     "welder": "Зварник",
@@ -37,7 +38,11 @@ ROLE_TRANSLATIONS = {
     "director": "Директор",
     "worker": "Різноробочий",
     "sub_admin": "Бригадир",
-    "super_admin": "Керівник",
+    # «Керівник» until «Ж-1b» renamed the bundle (05.09.2026). Kept in step with
+    # `role_registry.BUILTIN_ROLES` on purpose: the two maps answer the same
+    # question for the same person from two columns, and a card that read
+    # «Директор» beside «Керівник» would look like two different jobs.
+    "super_admin": "Директор",
     "hr": "HR-Менеджер",
 }
 

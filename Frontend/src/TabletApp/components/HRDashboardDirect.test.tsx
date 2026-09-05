@@ -136,9 +136,10 @@ vi.mock('@/api/admin.api', () => ({
         updateWorkerProfile: vi.fn().mockResolvedValue({ status: 'success' }),
     },
 }));
-vi.mock('@/api/staff.api', () => ({
+vi.mock('@/api/staff.api', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/api/staff.api')>()),
     staffApi: {
-        getSpecializations: vi.fn().mockResolvedValue([]),
+        getSpecializations: vi.fn().mockResolvedValue({ posts: [] }),
         // Behind export_salary on the screen too, so it is asked for in the
         // tests below that hold the right — and nowhere else.
         getFinishedTrainees: vi.fn().mockResolvedValue([]),
@@ -175,7 +176,7 @@ describe('HRDashboardDirect', () => {
             status: 'success',
             permissions: session.permissions,
         });
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: [] });
     });
 
     it('opens on the calendar, as it always did', () => {
@@ -202,9 +203,9 @@ describe('HRDashboardDirect', () => {
      */
     it('names a post from the dictionary in «Штат», and falls back without it', async () => {
         const user = userEvent.setup();
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'solderer', label: 'Мотальник' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'solderer', label: 'Мотальник' }],
+        });
         renderDashboard();
 
         await user.click(screen.getByRole('button', { name: 'Штат' }));

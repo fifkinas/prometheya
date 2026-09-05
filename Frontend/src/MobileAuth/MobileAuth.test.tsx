@@ -189,11 +189,13 @@ describe('MobileAuth landing', () => {
         expect(screen.getByText('Відкрити панель бригадира')).toBeInTheDocument();
     });
 
-    it('leaves a retired bundle on the worker dashboard rather than guessing', async () => {
-        // «Керівник зміни» is gone and nobody can hold it any more — the
-        // foreign key on workers.system_role refuses the value. If one ever
-        // reached this screen it must land somewhere honest, not in a panel
-        // whose every request the server would refuse.
+    it('leaves a non-bundle code on the worker dashboard rather than guessing', async () => {
+        // `shift_supervisor` is a POST code, and the foreign key on
+        // workers.system_role refuses it: «Ж-1b» brought «Керівник зміни» back
+        // as a bundle, but under the code `shift_lead`, precisely so the two
+        // namespaces stay apart. If the old string ever reached this screen it
+        // must land somewhere honest, not in a panel whose every request the
+        // server would refuse.
         renderWithRole('shift_supervisor');
         expect(await screen.findByText('worker-dashboard-stub')).toBeInTheDocument();
         expect(screen.queryByText('Відкрити панель бригадира')).not.toBeInTheDocument();

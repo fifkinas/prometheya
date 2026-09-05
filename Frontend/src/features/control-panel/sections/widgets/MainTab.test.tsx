@@ -44,7 +44,10 @@ vi.mock('@/api/director.api', () => ({
         resetWorkerAttendance: vi.fn(),
     },
 }));
-vi.mock('@/api/staff.api', () => ({ staffApi: { getSpecializations: vi.fn() } }));
+vi.mock('@/api/staff.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/staff.api')>();
+    return { ...actual, staffApi: { getSpecializations: vi.fn() } };
+});
 vi.mock('@/api/foreman.api', () => ({ foremanApi: { deleteWorker: vi.fn() } }));
 
 const FOREMAN = {
@@ -125,7 +128,7 @@ beforeEach(() => {
     // The dossier remembers its tab in localStorage, so a test that left
     // «Права» open would otherwise decide what the next one renders.
     window.localStorage.clear();
-    vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: [] });
     vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({ phone: null, email: null });
     vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
     vi.mocked(adminApi.getWorkerRights).mockResolvedValue(FOREMAN_RIGHTS);

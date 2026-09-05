@@ -188,9 +188,11 @@ export default function SpecializationsPanel({
         staleTime: 1000 * 60,
         enabled: canEditBundles,
     });
-    // By the server's display_order, not by rank: «Директор» and «Керівник» are
-    // level with each other (rank 6 both), so a rank sort is a tie the array's
-    // own order silently decided — and it decided wrong.
+    // By the server's display_order, not by rank: «Директор» and «Програміст»
+    // are level with each other (rank 6 both), so a rank sort is a tie the
+    // array's own order silently decided — and it decided wrong. Since «Ж-1b»
+    // this list is read as the plant's org chart, top to bottom, which makes
+    // the order the point rather than a detail.
     const rolesInOrder = [...(rolesPayload?.data ?? [])].sort(
         (a, b) => a.display_order - b.display_order,
     );
@@ -469,7 +471,7 @@ export default function SpecializationsPanel({
                             ) : (
                                 <p className="text-xs text-ink-muted">
                                     Посада сама несе базові права кожного, хто її обіймає. Змінює їх
-                                    «Керівник» у «Правах посади».
+                                    «Директор» у «Правах посади».
                                 </p>
                             )}
                         </div>

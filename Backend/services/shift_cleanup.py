@@ -12,6 +12,7 @@ from sqlalchemy import delete
 from sqlalchemy.future import select
 
 from core.logger import logger
+from core.role_registry import supervisor_roles
 from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Attendance, Shift, Worker, WorkLog
@@ -92,9 +93,27 @@ async def cleanup_old_shifts():
                     f"[ОЧИЩЕННЯ] Kept {len(stuck)} shift(s) older than {SHIFT_RETENTION_DAYS} "
                     f"days that were never exported: {dates}"
                 )
+                # Every bundle at or above SUPERVISOR_RANK, the same audience
+                # the recall-after-export alert and «табель розблоковано» use
+                # (`foreman_service`, `director_day_export`). This message is
+                # shift paperwork and its instruction is «закрийте зміну», so
+                # the reader has to be somebody who may close another
+                # brigade's shift — which is exactly what that threshold
+                # means, and it is the reason the number exists rather than a
+                # list of codes.
+                #
+                # It read `system_role == "super_admin"` until «Ж-1b»
+                # (05.09.2026). That literal named two phones only because two
+                # people wore the top bundle — the director and the shift
+                # supervisor — and «Ж-1b» moved the shift supervisor onto
+                # «Керівник зміни» at rank 5. He is the man this message is
+                # for, and the literal would have dropped him without a word.
+                # Today the ladder answers «Директор», «Програміст»,
+                # «Керівник зміни», plus any post bundle standing that high.
                 res_adm = await db.execute(
                     select(Worker).where(
-                        Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)
+                        Worker.system_role.in_(supervisor_roles()),
+                        Worker.tg_chat_id.isnot(None),
                     )
                 )
                 chat_ids = {a.tg_chat_id for a in res_adm.scalars().all()}

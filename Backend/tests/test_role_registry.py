@@ -246,7 +246,7 @@ async def test_a_foreman_still_cannot_build_a_bundle_at_their_own_level(
 
 
 async def test_the_break_glass_bundle_keeps_its_floor(client, make_worker, auth_cookie):
-    """«Керівник» is how the plant is recovered.
+    """«Директор» is how the plant is recovered.
 
     It stopped being read-only on 21.08.2026 — a director could not tick a box
     on it, and asked for that back. What it can never be is emptied, or
@@ -399,27 +399,26 @@ async def test_the_old_default_role_payload_is_dead(client, db, make_worker, aut
     assert stored.default_role_code == f"post_{stored.id}"
 
 
-async def test_todays_shift_supervisors_are_exactly_who_they_were(db):
+async def test_the_shift_audience_is_the_rank_and_the_step_is_staffed(db):
     """The notification audience moved off a hardcoded triple and onto the rank
-    ladder, so a bundle the director invents can supervise shifts. That is a
-    behavioural change, and this is the line it must not cross today.
+    ladder, so a bundle the director invents can supervise shifts.
 
-    Two shipped bundles stand above SUPERVISOR_RANK, and they stand at the same
-    place on the ladder: «Керівник», and «Програміст» beside it since
-    27.08.2026. The audience is unchanged in the sense that matters — nobody
-    who was told stopped being told, and nobody new is a person rather than a
-    maintenance account.
+    Three shipped bundles stand at SUPERVISOR_RANK or above: «Директор» and
+    «Програміст» at rank 6, and «Керівник зміни» standing exactly on the
+    threshold since «Ж-1b» (05.09.2026). The step used to be empty — c8f3d1a7b264
+    moved the threshold 4 → 5 so that raising the HR manager to rank 4 would not
+    also make her a supervisor of shifts, and nothing stood on 5 afterwards. This
+    test used to invent a bundle at rank 5 to prove the step could be reached at
+    all; it is staffed now, by the bundle the number was written for, and the
+    demonstration has become the shipped map.
 
-    The threshold itself moved 4 → 5 in that change, to keep HR's raise to rank
-    4 from making her a supervisor of shifts. The empty step this test proves
-    is still reachable is therefore rank 5, not 4."""
-    assert set(supervisor_roles()) == {"super_admin", "programmer"}
+    What still has to be proved is the other half: the threshold is a threshold
+    and not a list of codes, so a bundle the plant invents one step lower stays
+    outside the audience with no edit anywhere."""
+    assert set(supervisor_roles()) == {"super_admin", "programmer", "shift_lead"}
 
-    await _make_bundle(db, code="night_boss", label="Нічний керівник", rank=5)
-    assert "night_boss" in supervisor_roles()
-
-    # And one step lower is now outside it, which is the whole point of the
-    # move: rank 4 is where the HR manager stands.
+    # Rank 4 is where the HR manager stands, and the whole reason the threshold
+    # moved: authority over people and authority over shifts are different axes.
     await _make_bundle(db, code="day_boss", label="Денний керівник", rank=4)
     assert "day_boss" not in supervisor_roles()
 

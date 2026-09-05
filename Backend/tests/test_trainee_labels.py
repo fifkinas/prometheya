@@ -78,15 +78,21 @@ def test_trainee_labels_stay_cp1251():
 
 def test_the_right_belongs_to_the_people_who_meet_trainees():
     """
-    The owner's list: the two seniors, the foreman and «Керівник». Not hr, who
+    The owner's list: the two seniors, the foreman and «Директор». Not hr, who
     never stands at a printer, and not an ordinary worker — PRINT_LABELS is
     theirs for their OWN labels, while a trainee number is somebody else's,
     typed by hand.
 
+    «Керівник зміни» joined the list in «Ж-1b» (05.09.2026) by holding it in
+    shape A. It belongs there for the reason the seniors do: a trainee turns up
+    for a trial day and somebody standing on the floor has to put a number on
+    what they build, and the person running the shift is the last of them who
+    could not.
+
     This pins the map that SHIPS. The live one is data the director edits, so
     after a deploy this is the floor, not the ceiling.
     """
-    for code in ("senior", "sub_admin", "super_admin"):
+    for code in ("senior", "sub_admin", "super_admin", "shift_lead"):
         assert Permission.PRINT_TRAINEE_LABELS in BUILTIN_ROLES[code].permissions, code
     for code in ("worker", "hr"):
         assert Permission.PRINT_TRAINEE_LABELS not in BUILTIN_ROLES[code].permissions, code

@@ -63,7 +63,7 @@ async def _arm_post(db, boss, code: str = "group_leader", rank: int = 3) -> Spec
 
 def _save(spec_code: str) -> dict:
     # No is_hidden: the stealth flags are judged on PRESENCE, and sending one
-    # from an HR cookie answers «Стелс-режим може змінювати лише «Керівник»»
+    # from an HR cookie answers «Стелс-режим може змінювати лише «Директор»»
     # before the post change is even looked at.
     return {"specialization": spec_code}
 

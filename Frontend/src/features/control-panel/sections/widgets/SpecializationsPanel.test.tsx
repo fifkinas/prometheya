@@ -99,15 +99,16 @@ beforeEach(() => {
             holders: 0,
         },
     ]);
-    // Deliberately handed over out of order, and with the two top roles sharing
-    // a rank: sorting by rank alone would leave that pair to the array's own
-    // order, which is the defect display_order was added to settle.
+    // The org chart «Ж-1b» leaves behind, plus one bundle the plant invented.
+    // Deliberately handed over out of order, and with the two top bundles
+    // sharing a rank: sorting by rank alone would leave that pair to the
+    // array's own order, which is the defect display_order was added to settle.
     vi.mocked(staffApi.getSystemRoles).mockResolvedValue(
         rolesPayload([
-            bundle(),
+            bundle({ role: 'sub_admin', label: 'Бригадир', rank: 3, display_order: 40 }),
             bundle({
                 role: 'super_admin',
-                label: 'Керівник',
+                label: 'Директор',
                 rank: 6,
                 display_order: 20,
                 is_management: true,
@@ -116,15 +117,26 @@ beforeEach(() => {
                 locked_permissions: ['manage_system'],
                 permissions: [{ code: 'manage_system', label: 'Керує системою' }],
             }),
+            bundle(),
             bundle({
-                role: 'super_admin',
-                label: 'Директор',
+                role: 'shift_lead',
+                label: 'Керівник зміни',
+                rank: 5,
+                display_order: 35,
+                is_management: true,
+                long_session: true,
+            }),
+            bundle({
+                role: 'programmer',
+                label: 'Програміст',
                 rank: 6,
-                display_order: 10,
+                display_order: 30,
                 is_management: true,
                 long_session: true,
                 permissions: [{ code: 'manage_system', label: 'Керує системою' }],
             }),
+            bundle({ role: 'hr', label: 'HR-Менеджер', rank: 4, display_order: 50 }),
+            bundle({ role: 'senior', label: 'Старший (вхід без QR)', rank: 1, display_order: 60 }),
             bundle({
                 role: 'testers',
                 label: 'Контролери якості',
@@ -334,22 +346,30 @@ describe('SpecializationsPanel rights matrix', () => {
     it('lists the bundles in the server order, not by rank', async () => {
         renderPanel();
 
-        // «Директор» heads the list, «Керівник» follows, then «Працівник» —
-        // the owner's complaint in batch 10 was seeing the first two swapped.
-        const director = await screen.findByRole('button', { name: /Директор/ });
-        const keril = screen.getByRole('button', { name: /Керівник/ });
-        const worker = screen.getByRole('button', { name: /Працівник/ });
-        expect(director.compareDocumentPosition(keril)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-        expect(keril.compareDocumentPosition(worker)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        // Read top to bottom this list IS the org chart, which is the whole of
+        // what «Ж-1b» was for: «Директор», then «Програміст» level with him,
+        // then «Керівник зміни» a step down, and «Працівник» at the foot.
+        //
+        // Anchored, and never a loose match on «Керівник»: the row's
+        // accessible name is the label followed by its badges and counters, so
+        // a plain string cannot match it at all — and a loose pattern would now
+        // find «Керівник зміни» too and make getByRole throw on the pair.
+        const director = await screen.findByRole('button', { name: /^Директор/ });
+        const shiftLead = screen.getByRole('button', { name: /^Керівник зміни/ });
+        const worker = screen.getByRole('button', { name: /^Працівник/ });
+        expect(director.compareDocumentPosition(shiftLead)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        expect(shiftLead.compareDocumentPosition(worker)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     });
 
-    it('opens «Керівник» for editing but bolts down the rights it repairs with', async () => {
+    it('opens the break-glass bundle for editing but bolts down its repair kit', async () => {
         // It used to open read-only in full. The owner, 21.08.2026, wanted the
         // checkboxes; what stays fixed is the pair without which the recovery
-        // account cannot reach the screen that would put the rest back.
+        // account cannot reach the screen that would put the rest back. The
+        // bundle is `super_admin` and reads «Директор» since «Ж-1b» — the code
+        // and the protection did not move, only the word.
         renderPanel();
 
-        await userEvent.click(await screen.findByRole('button', { name: /Керівник/ }));
+        await userEvent.click(await screen.findByRole('button', { name: /^Директор/ }));
 
         expect(screen.getByText(/аварійний доступ до системи/)).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Зберегти' })).toBeInTheDocument();
@@ -357,13 +377,24 @@ describe('SpecializationsPanel rights matrix', () => {
         expect(screen.getByRole('switch', { name: /Друкує етикетки/ })).toBeEnabled();
     });
 
+    it('names the bundle it is warning about instead of a hardcoded label', async () => {
+        // The sentence used to open with the literal «Керівник», which the
+        // rename would have left standing over a row titled «Директор» — and
+        // a director may rename it again tomorrow from this very dialog.
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: /^Директор/ }));
+
+        expect(screen.getByText(/«Директор» — аварійний доступ до системи/)).toBeInTheDocument();
+    });
+
     it('lets a director edit a bundle standing on their own step', async () => {
-        // «Директор» is rank 6 and so is the director reading it. The guard
+        // «Програміст» is rank 6 and so is the director reading it. The guard
         // demanded strictly below, which is one step stricter than the ladder
         // the same system applies to people — and that is the whole complaint.
         renderPanel();
 
-        await userEvent.click(await screen.findByRole('button', { name: /Директор/ }));
+        await userEvent.click(await screen.findByRole('button', { name: /^Програміст/ }));
 
         expect(screen.getByRole('button', { name: 'Зберегти' })).toBeInTheDocument();
         expect(screen.getByRole('switch', { name: /Керує системою/ })).toBeEnabled();

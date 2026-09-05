@@ -167,6 +167,44 @@ async def test_the_admins_are_told_about_a_shift_nothing_else_holds(
     assert "СТАРІ ЗМІНИ БЕЗ ВИВАНТАЖЕННЯ" in sent[0]
 
 
+async def test_the_shift_lead_is_told_and_a_foreman_is_not(
+    db, run_cleanup, old_shift, make_worker, monkeypatch
+):
+    """The audience is the rank ladder, and «Ж-1b» is why it had to be.
+
+    The message ends «Закрийте зміну, щоб вона потрапила у звіт», which is an
+    instruction aimed at somebody who may close another brigade's day — that
+    is SUPERVISOR_RANK, and «Керівник зміни» stands exactly on it. Until
+    05.09.2026 this query read `system_role == "super_admin"`, a literal that
+    happened to name the shift supervisor only because he wore the top bundle;
+    the migration moved him onto his own, and the alarm written for his job
+    would have stopped reaching him with nothing said anywhere.
+
+    A foreman is on the other side of the line for the reason
+    `director_day_export` gives about the same threshold: another brigade's
+    unexported day is not his to close.
+    """
+    sent: list[set] = []
+
+    async def record(chat_ids, text, **kwargs):
+        sent.append(set(chat_ids))
+        return True
+
+    monkeypatch.setattr(sched, "notify_chats", record)
+    await make_worker("super_admin", tg_chat_id="chat-director")
+    await make_worker("shift_lead", tg_chat_id="chat-shift-lead")
+    await make_worker("sub_admin", tg_chat_id="chat-foreman")
+    await old_shift("draft")
+
+    await run_cleanup()
+
+    assert sent, "nobody was told"
+    told = sent[0]
+    assert "chat-director" in told
+    assert "chat-shift-lead" in told, "керівник зміни закриває зміни — отже, він і в списку"
+    assert "chat-foreman" not in told, "чужа незакрита зміна бригадира не стосується"
+
+
 async def test_the_cleanup_reports_its_own_failure(db, run_cleanup, old_shift, monkeypatch):
     """
     It used to end in `except Exception: logger.error(...)` with no re-raise, so

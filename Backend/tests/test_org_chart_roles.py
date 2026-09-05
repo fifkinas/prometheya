@@ -1,0 +1,308 @@
+"""«Ж-1b»: the list of bundles read top to bottom as the plant's org chart.
+
+The owner, 05.09.2026:
+«из главных только программист, нету бригадиров, нет директора».
+
+«Системні ролі» is the only screen on which the shape of the plant is written
+down, and it had stopped describing the plant — e5b2c8a41f36 retired «Директор»
+as a duplicate of «Керівник» and retired «Керівник зміни» because nobody wore
+it, which left a map with one boss and no supervisors at all.
+
+Three things landed together and each of them can drift back on its own, which
+is why they are pinned here rather than left to the files that implement them:
+
+1.  **The bundle for the shift stands exactly on `SUPERVISOR_RANK`.** That
+    number is not spare room. c8f3d1a7b264 moved it 4 → 5 so that raising the
+    HR manager to rank 4 would not also hand her authority over shifts, and it
+    stood empty from that day until this one. Standing on it is the whole
+    wiring: five behaviours read the threshold — editing any brigade's closed
+    shift, recalling another foreman's, the recall-after-export alert, a
+    dispute on a day without a shift of one's own, and the audience of the
+    «табель розблоковано» alert — and not one of them names a code. A bundle
+    nudged to rank 4 by a later edit would fall out of all five silently.
+
+2.  **The rights are exactly the eleven of «Операційний день».** The owner
+    picked shape A over two wider ones on 05.09.2026. The line the shape draws
+    is the point of it: everything one working day needs, and none of the
+    director's keys. A right that creeps into this list in a later edit is the
+    one failure this file exists to catch, the same way `test_permissions.py`
+    catches it for the bundles that shipped before.
+
+3.  **Being management is the bundle, and nothing else.** Until «Ж-1b» the
+    application also read the POST column, because «director» and
+    «shift_supervisor» were job titles «Довідник посад» had no row for and the
+    only trace of two people's authority was a string in
+    `workers.specialization`. Both are ordinary dictionary rows now with their
+    own `post_{id}` bundles behind them, so the second source of truth is gone
+    — and with it the shape of bug it always carried, where authority was read
+    out of free text a director may rename.
+
+The migration is checked against the shipped map in the same file on purpose.
+`b6e4d9a2c751` writes every value literally and imports nothing from `core.*`,
+which is right — a migration has to reproduce 5 September 2026 forever — and it
+is also exactly the arrangement in which the two copies drift apart without a
+word. The database wins over the code wholesale (`refresh_roles` replaces the
+snapshot), so a plant whose table says one thing and whose image says another
+behaves one way in the API and the other way in `auth_bot` before its first
+refresh, and in this entire test suite.
+"""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+from core.permissions import Permission
+from core.role_registry import (
+    BUILTIN_ROLES,
+    FULL_AUTHORITY_RANK,
+    SUPERVISOR_RANK,
+    ordered_roles,
+)
+from database.models import Worker
+from services.role_service import is_management_worker
+
+SHIFT_LEAD = "shift_lead"
+
+# Shape A, «Операційний день», in `Permission` declaration order — which is the
+# order `RoleRecord` normalises to, so the comparison below can be a tuple and
+# catch a reordering as well as an addition. Written out rather than derived
+# from anything: a list that computes itself from the code it is checking
+# cannot disagree with it.
+OPERATIONAL_DAY = (
+    Permission.PRINT_LABELS,
+    Permission.PRINT_TRAINEE_LABELS,
+    Permission.VIEW_OWN_LOGS,
+    Permission.VIEW_ALL_LOGS,
+    Permission.OVERRIDE_ATTENDANCE,
+    Permission.DOWNLOAD_EXCEL,
+    Permission.REGISTER_WORKERS,
+    Permission.ARCHIVE_WORKERS,
+    Permission.SUBMIT_REPORTS,
+    Permission.VIEW_WAREHOUSE,
+    Permission.ACCESS_CONTROL_PANEL,
+)
+
+# The keys the shift supervisor deliberately does NOT get, each named because
+# each was argued about: handing out a bundle, the audit log and the printer
+# registry and «скинути явку за день», the payroll workbook, the irreversible
+# deletion (archiving is reversible and the retired bundle of this name held no
+# DELETE_WORKERS either), the stock, the dictionary, and the two order rights.
+NOT_THE_DIRECTORS_KEYS = (
+    Permission.ASSIGN_ROLES,
+    Permission.MANAGE_SYSTEM,
+    Permission.EXPORT_SALARY,
+    Permission.DELETE_WORKERS,
+    Permission.MANAGE_WAREHOUSE,
+    Permission.MANAGE_POSTS,
+    Permission.MANAGE_ORDERS,
+    Permission.APPROVE_ORDERS,
+    Permission.DELETE_ACTION_LOGS,
+)
+
+MIGRATION = (
+    Path(__file__).resolve().parent.parent
+    / "alembic"
+    / "versions"
+    / "b6e4d9a2c751_org_chart_roles.py"
+)
+
+
+@pytest.fixture(scope="module")
+def migration():
+    """`b6e4d9a2c751` as a module, loaded from its file.
+
+    Read by path rather than imported, the way `test_staging_stack.py` reads
+    `scripts/staging_migrate.py`: `alembic/versions` is not a package, its
+    modules are found by Alembic's own loader, and two of the revision ids in
+    it start with a digit, so `import` is not a general option there at all.
+    Executing the file is safe — everything at module level is a constant, and
+    `upgrade()` does something only when Alembic hands it a bind.
+    """
+    spec = importlib.util.spec_from_file_location("b6e4d9a2c751_org_chart_roles", MIGRATION)
+    assert spec and spec.loader, MIGRATION
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# --------------------------------------------------------------------------
+# The bundle
+# --------------------------------------------------------------------------
+
+
+def test_the_shift_lead_holds_exactly_the_operational_day():
+    """Eleven rights, in order, and not a twelfth.
+
+    Equality rather than a subset check: the owner may tick another box in
+    «Системні ролі» any morning and that is the point of bundles being data,
+    but the map that SHIPS is the floor the plant falls back to when the table
+    is empty or unreadable, and a right that appears there appears for every
+    wearer of the bundle at once, without anybody deciding it.
+    """
+    assert BUILTIN_ROLES[SHIFT_LEAD].permissions == OPERATIONAL_DAY
+
+
+def test_the_shift_lead_holds_none_of_the_directors_keys():
+    """The line shape A draws, named right by right.
+
+    The equality above already implies this. It is spelled out anyway because
+    the two lists fail differently: that one reports that the shape changed,
+    this one reports WHICH key was handed over — the sentence somebody needs
+    when a diff quietly gives the shift supervisor the payroll workbook.
+    """
+    held = set(BUILTIN_ROLES[SHIFT_LEAD].permissions)
+    smuggled = [p.value for p in NOT_THE_DIRECTORS_KEYS if p in held]
+    assert not smuggled, f"«Керівник зміни» отримав директорські права: {smuggled}"
+
+
+def test_the_shift_lead_stands_exactly_on_the_supervisor_threshold():
+    """Rank 5 is the wiring, not a decoration.
+
+    `supervisor_roles()` derives its answer from this number, so the bundle
+    joins the five shift behaviours by standing here and by nothing else. It
+    also has to stay BELOW full authority: the person who settles the day may
+    not hand out a bundle or edit «Директор», and rank is the only thing
+    saying so.
+    """
+    record = BUILTIN_ROLES[SHIFT_LEAD]
+
+    assert record.rank == SUPERVISOR_RANK
+    assert record.rank < FULL_AUTHORITY_RANK
+
+
+def test_the_shift_lead_keeps_its_place_in_the_org_chart():
+    """display_order 35, between «Програміст» (30) and «Бригадир» (40).
+
+    Slot 10 was free — e5b2c8a41f36 vacated it — and it is the one number this
+    bundle may not have: 10 sits ABOVE «Директор» at 20, and the head of this
+    list is asserted precisely because a bundle that outranks nobody must not
+    head the org chart. The column exists so that a place left by a retirement
+    is filled without renumbering anybody, and 35 does that.
+    """
+    places = {code: record.display_order for code, record in BUILTIN_ROLES.items()}
+
+    assert places[SHIFT_LEAD] == 35
+    assert places["programmer"] < places[SHIFT_LEAD] < places["sub_admin"]
+    assert [record.code for record in ordered_roles()] == [
+        "super_admin",
+        "programmer",
+        SHIFT_LEAD,
+        "sub_admin",
+        "hr",
+        "senior",
+        "worker",
+    ]
+
+
+def test_the_shift_lead_signs_in_and_stays_off_the_roster():
+    """Two flags, both of which decide whether the bundle works at all.
+
+    `long_session` is the password door: without it the wearer cannot sign in
+    with a password and cannot bind Telegram, so the bundle would be a name on
+    a screen. `is_management` is the other half of the same person — no
+    «авто-явка» row written for them, off the foreman's roster as a person to
+    be marked, out of the line broadcasts. `is_builtin` is what keeps the row
+    from being deleted from the panel and what puts the code into the maps
+    `core/security.py` derives at import.
+    """
+    record = BUILTIN_ROLES[SHIFT_LEAD]
+
+    assert record.is_builtin is True
+    assert record.is_management is True
+    assert record.long_session is True
+    assert record.is_post_base is False
+
+
+def test_the_name_at_the_head_of_the_list_is_the_director():
+    """The relabel, and the fact that it was only a relabel.
+
+    «Керівник» became «Директор» because the owner reads this list as the org
+    chart and the plant has a director. The CODE did not move: it is what sits
+    in `workers.system_role`, in every token and in the break-glass protection
+    of `services/role_service.py`, which keys on the code and never on the
+    label. Nineteen rights and rank 6 are the same nineteen rights and the same
+    rank they were the day before.
+    """
+    director = BUILTIN_ROLES["super_admin"]
+
+    assert director.label_uk == "Директор"
+    assert director.rank == FULL_AUTHORITY_RANK
+    assert director.display_order == 20
+    assert len(director.permissions) == 19
+    assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
+
+
+# --------------------------------------------------------------------------
+# Who is management
+# --------------------------------------------------------------------------
+
+
+def test_management_is_decided_by_the_bundle_alone():
+    """One post string, two bundles, two answers — which is the whole rule.
+
+    The post is held constant on purpose: `is_management_worker` used to read
+    both columns, so the pair below would have come out True and True, and the
+    string would have been deciding. What the change means for rows that exist
+    today is stated where it belongs, in tests/test_marking_rules.py; what is
+    pinned here is the narrower structural fact that the function is a question
+    about `system_role` and about nothing else.
+
+    Unsaved rows: the function reads one attribute and consults the registry,
+    and building this in the database would add a transaction to a question
+    that has none.
+    """
+    on_the_bundle = Worker(system_role=SHIFT_LEAD, specialization="shift_supervisor")
+    on_the_post_only = Worker(system_role="worker", specialization="shift_supervisor")
+
+    assert is_management_worker(on_the_bundle) is True
+    assert is_management_worker(on_the_post_only) is False
+
+
+# --------------------------------------------------------------------------
+# The migration and the shipped map, which must not drift
+# --------------------------------------------------------------------------
+
+
+def test_the_migration_freezes_the_same_eleven_rights(migration):
+    """The two copies of shape A, compared as text.
+
+    `b6e4d9a2c751` spells its list out as strings and imports nothing from
+    `core.*`, which is the doctrine and is right: a migration reproduces one
+    day forever, and an import reproduces whatever the application says next
+    year. The cost of that doctrine is exactly this drift, and it is a silent
+    one — the database wins over the code wholesale, so a plant seeded with
+    twelve rights and an image shipping eleven answers differently in the API
+    and in `auth_bot` before its first refresh, and differently again in this
+    whole suite, which runs on the fallback map.
+    """
+    shipped = [permission.value for permission in BUILTIN_ROLES[SHIFT_LEAD].permissions]
+
+    assert shipped == migration.SHIFT_LEAD_PERMISSIONS
+
+
+def test_the_migration_writes_the_bundle_the_image_ships(migration):
+    """Code, label, rank and place — the row and the record, side by side."""
+    record = BUILTIN_ROLES[SHIFT_LEAD]
+
+    assert record.code == migration.SHIFT_LEAD
+    assert record.label_uk == migration.SHIFT_LEAD_LABEL
+    assert record.rank == migration.SHIFT_LEAD_RANK
+    assert record.display_order == migration.SHIFT_LEAD_DISPLAY_ORDER
+    assert BUILTIN_ROLES["super_admin"].label_uk == migration.NEW_LABEL
+
+
+def test_the_two_job_titles_are_cut_from_the_bundles_that_name_them(migration):
+    """Each new post's `post_{id}` clone comes off the bundle of the same name.
+
+    The clone source is the whole safety of step 3. `seed_post_bundle` defaults
+    to «Працівник», and a post «Директор» whose base was a worker clone would
+    demote its wearer to rank 0 on the first dossier save — which is precisely
+    the person nobody else can put back.
+    """
+    assert migration.POSTS == (
+        ("director", "Директор", "super_admin"),
+        ("shift_supervisor", "Керівник зміни", SHIFT_LEAD),
+    )
+    for _code, label, source in migration.POSTS:
+        assert BUILTIN_ROLES[source].label_uk == label

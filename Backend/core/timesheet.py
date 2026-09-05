@@ -14,7 +14,7 @@ two different numbers, each looking authoritative.
 The rule, and why it is this way:
 
 * **The smallest figure on the table wins, always** (owner decision, 18.08.2026).
-  Whoever entered it -- a foreman on a tablet or «Керівник» in the panel -- and
+  Whoever entered it -- a foreman on a tablet or «Директор» in the panel -- and
   whenever their shift happened to be submitted. Two foremen who disagree get resolved in
   the company's favour and the difference is raised with a person, rather than
   the system quietly paying the higher claim.

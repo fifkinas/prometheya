@@ -333,10 +333,11 @@ async def management_chat_ids() -> set[str]:
     async with AsyncSessionLocal() as db:
         # By the right, not by the role code. `system_role == "super_admin"`
         # was a list somebody had to maintain, and this system lets a director
-        # build a bundle at runtime — one holding every right «Керівник» holds
+        # build a bundle at runtime — one holding every right «Директор» holds
         # would have been told about nothing (audit 26.08.2026, finding M-7).
-        # MANAGE_SYSTEM is who can act on a broken job, and today that is the
-        # same one bundle, so the audience does not move.
+        # MANAGE_SYSTEM is who can act on a broken job, and «Ж-1b» did not widen
+        # it: «Керівник зміни» settles the day and does not repair the server,
+        # so the audience of this alarm is where it was.
         #
         # `skip_hidden=False`: this is an alarm, not a mailing. Stealth hides
         # somebody from the plant; it does not excuse them from being told the

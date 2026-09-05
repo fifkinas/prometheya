@@ -1199,29 +1199,191 @@ class TestAQuestionAboutSomebodyWhoIsGone:
         ).scalar_one_or_none() is None
 
 
+# The shape `specializations.default_role_code` actually holds: one `post_{id}`
+# clone per dictionary row since D1, with a CI gate asserting every post owns
+# one. The numbers are arbitrary and the SHAPE is the point — a bare bundle code
+# like «sub_admin» has not sat in that column since D1, so asking the rule about
+# one tests a question production never puts to it.
+POST_PACKER = "post_101"
+POST_GROUP_LEADER = "post_102"
+POST_DIRECTOR = "post_103"
+POST_SHIFT_SUPERVISOR = "post_104"
+
+
+@pytest.fixture
+def loaded_registry(monkeypatch):
+    """The registry as a running process holds it: the shipped bundles plus the
+    post clones.
+
+    The suite otherwise runs on BUILTIN_ROLES, where no `post_{id}` bundle can
+    ever appear — that is what `fresh_role_registry` in conftest guarantees, and
+    it is the right default for almost everything. It is the wrong default here:
+    `promotion_refusal` is asked about post bundles and nothing else, so without
+    this the class would only ever exercise the unresolvable branch.
+
+    `_ROLES` is what `refresh_roles` fills and what `roles_snapshot()` prefers,
+    so setting it is the same state the API process reaches a moment after
+    startup.
+    """
+    from core import role_registry
+    from core.role_registry import BUILTIN_ROLES, RoleRecord
+
+    def clone(code: str, source: str) -> RoleRecord:
+        base = BUILTIN_ROLES[source]
+        return RoleRecord(
+            code=code,
+            label_uk=base.label_uk,
+            rank=base.rank,
+            display_order=900 + base.display_order,
+            permissions=base.permissions,
+            is_builtin=False,
+            is_management=base.is_management,
+            long_session=base.long_session,
+            is_post_base=True,
+        )
+
+    snapshot = dict(BUILTIN_ROLES)
+    snapshot[POST_PACKER] = clone(POST_PACKER, "worker")
+    snapshot[POST_GROUP_LEADER] = clone(POST_GROUP_LEADER, "sub_admin")
+    snapshot[POST_DIRECTOR] = clone(POST_DIRECTOR, "super_admin")
+    snapshot[POST_SHIFT_SUPERVISOR] = clone(POST_SHIFT_SUPERVISOR, "shift_lead")
+    monkeypatch.setattr(role_registry, "_ROLES", snapshot)
+    return snapshot
+
+
 class TestTheRuleOnItsOwn:
     """`promotion_refusal` — the floor under both the list and the request."""
 
-    def test_an_ordinary_post_is_allowed(self):
-        assert promotion_refusal("packer", is_trainee_post=False, is_retired=False) is None
+    def test_an_ordinary_post_is_allowed(self, loaded_registry):
+        assert (
+            promotion_refusal(
+                "packer",
+                is_trainee_post=False,
+                is_retired=False,
+                default_role_code=POST_PACKER,
+            )
+            is None
+        )
 
-    def test_a_retired_post_is_not(self):
-        assert promotion_refusal("packer", is_trainee_post=False, is_retired=True)
+    def test_a_retired_post_is_not(self, loaded_registry):
+        assert promotion_refusal(
+            "packer",
+            is_trainee_post=False,
+            is_retired=True,
+            default_role_code=POST_PACKER,
+        )
 
-    def test_a_trial_post_is_not(self):
-        assert promotion_refusal("trainee", is_trainee_post=True, is_retired=False)
+    def test_a_trial_post_is_not(self, loaded_registry):
+        assert promotion_refusal(
+            "trainee",
+            is_trainee_post=True,
+            is_retired=False,
+            default_role_code=POST_PACKER,
+        )
 
-    def test_a_bundle_code_is_not(self):
-        assert promotion_refusal("sub_admin", is_trainee_post=False, is_retired=False)
-
-    def test_and_neither_are_the_two_posts_that_were_bundles_once(self):
-        for code in ("director", "shift_supervisor"):
-            assert promotion_refusal(code, is_trainee_post=False, is_retired=False)
-
-    def test_a_post_whose_dictionary_entry_grants_rank_is_not(self):
+    def test_a_post_whose_dictionary_entry_grants_rank_is_not(self, loaded_registry):
         assert promotion_refusal(
             "group_leader",
             is_trainee_post=False,
             is_retired=False,
-            default_role_code="sub_admin",
+            default_role_code=POST_GROUP_LEADER,
+        )
+
+    def test_the_two_top_job_titles_are_refused_by_what_they_grant(self, loaded_registry):
+        """«Директор» and «Керівник зміни», refused for the true reason.
+
+        Both used to be refused by NAME: they were the two job titles that
+        predated «Довідник посад», so `promotion_refusal` carried a literal
+        pair beside the check that reads bundle codes. «Ж-1b» (05.09.2026) made
+        them dictionary rows whose `post_{id}` bundles stand at rank 6 and rank
+        5, and both name checks went — a post is not management because
+        somebody spelled it a particular way, it is management because of what
+        its bundle hands out, and that is the one thing a trial period ending
+        on a tablet may never do.
+
+        Which is why the codes here are the post clones and not «super_admin»
+        and «shift_lead»: the column the rule reads has held `post_{id}` on
+        every row since D1, and a test that fed it the source bundle would have
+        been asserting the refusal on data the plant does not store.
+        """
+        for code, base in (
+            ("director", POST_DIRECTOR),
+            ("shift_supervisor", POST_SHIFT_SUPERVISOR),
+        ):
+            refusal = promotion_refusal(
+                code,
+                is_trainee_post=False,
+                is_retired=False,
+                default_role_code=base,
+            )
+            assert refusal == "Ця посада дає права керівника — призначає її панель керування", code
+
+    def test_and_a_post_that_grants_nothing_is_allowed_however_it_is_spelled(self, loaded_registry):
+        """The other half of dropping the name checks, said out loud.
+
+        A post code spelled like a bundle no longer refuses on sight. Nothing
+        opens: `admin_posts.MANAGEMENT_SPECIALIZATIONS` still refuses to CREATE
+        a dictionary row named after a live bundle, `default_role_code` is NOT
+        NULL and is always the post's own clone (a CI gate), and every caller
+        of this function reads a real dictionary row. What is gone is a second,
+        weaker guard that answered a question about authority by looking at
+        spelling — and answered it wrong in both directions the moment anybody
+        renamed anything.
+        """
+        assert (
+            promotion_refusal(
+                "sub_admin",
+                is_trainee_post=False,
+                is_retired=False,
+                default_role_code=POST_PACKER,
+            )
+            is None
+        )
+
+    def test_a_bundle_the_registry_cannot_name_refuses_instead_of_guessing(self):
+        """Fail closed — and no `loaded_registry` here, on purpose.
+
+        This is the process that has not read the database yet, which is the
+        state «Ж-1b» made dangerous. `role_rank` answers through `get_role`,
+        and `get_role` floors a `post_{id}` code it cannot find to «Працівник»
+        — deliberately, so that a process on the shipped fallback map still
+        lets the plant log in. Rank 0 is also exactly what an ordinary post
+        hands out, so the rank check alone would wave «Директор» through, and
+        the name check that used to stand beside it and would have caught that
+        is gone.
+
+        A bundle code that is not a post code takes the other road to the same
+        zero: `get_role` returns nothing and `role_rank` reports 0.
+
+        The refusal has to be the registry's and not the rank one — they are
+        different repairs. «спробуйте ще раз за хвилину» is a wait, and the
+        minute is ROLE_CACHE_TTL_SECONDS; «призначає її панель керування» is an
+        instruction to go and use another screen, and it would be a lie here.
+        """
+        for code in (POST_DIRECTOR, "a_bundle_that_was_deleted"):
+            refusal = promotion_refusal(
+                "director",
+                is_trainee_post=False,
+                is_retired=False,
+                default_role_code=code,
+            )
+            assert refusal, f"невідомий набір прав мусить відмовляти: {code}"
+            assert "за хвилину" in refusal, code
+
+    def test_a_retired_post_still_says_it_is_retired_when_the_registry_is_cold(self):
+        """The order of the checks, pinned.
+
+        The registry guard sits BELOW the two the person can act on. A post
+        somebody withdrew from the dictionary is withdrawn whether or not this
+        process has read `roles` yet, and telling that foreman to wait a minute
+        would send him back to press the same button on the same dead post.
+        """
+        assert (
+            promotion_refusal(
+                "packer",
+                is_trainee_post=False,
+                is_retired=True,
+                default_role_code=POST_PACKER,
+            )
+            == "Ця посада виведена з ужитку — оберіть чинну"
         )

@@ -35,7 +35,10 @@ vi.mock('@/api/director.api', () => ({
 vi.mock('@/api/admin.api', () => ({
     adminApi: { updateWorkerProfile: vi.fn(), getWorkerContacts: vi.fn() },
 }));
-vi.mock('@/api/staff.api', () => ({ staffApi: { getSpecializations: vi.fn() } }));
+vi.mock('@/api/staff.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/staff.api')>();
+    return { ...actual, staffApi: { getSpecializations: vi.fn() } };
+});
 // Since «Е5» the roster names a post through the dictionary, and the hook that
 // does it reads the session first to learn whether it may ask. These tests are
 // about which cards are on screen, not about what they are captioned, so the
@@ -49,11 +52,13 @@ beforeEach(() => {
     vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
     vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({ phone: null, email: null });
     vi.mocked(foremanApi.checkSession).mockResolvedValue({ status: 'success', permissions: [] });
-    vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-        { value: 'trainee', label: 'Стажер' },
-        { value: 'solderer', label: 'Пайщик' },
-        { value: 'welder', label: 'Зварювальник' },
-    ]);
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+        posts: [
+            { value: 'trainee', label: 'Стажер' },
+            { value: 'solderer', label: 'Пайщик' },
+            { value: 'welder', label: 'Зварювальник' },
+        ],
+    });
 });
 
 /**
@@ -825,7 +830,7 @@ describe('opening a worker card from the calendar', () => {
         ).not.toBeInTheDocument();
     });
 
-    it('lets «Керівник» open the card of a foreman', () => {
+    it('lets «Директор» open the card of a foreman', () => {
         const foreman = worker(31, 'Бригадир Богдан', { system_role: 'sub_admin' });
         renderHR({
             data: { ...HR_DATA, workers: [foreman], liveAttendance: [] },

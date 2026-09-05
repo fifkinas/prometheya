@@ -70,12 +70,20 @@ export const SPECIALIZATIONS = [
     // First in every list by owner instruction (22.08.2026) — the rank is
     // pinned in services/spec_order.py, not taken from the drag-order.
     { value: 'programmer', label: 'Програміст' },
-    // Posts, not bundles. 'director' and 'shift_supervisor' stopped being
-    // «набори прав» in e5b2c8a41f36 and stayed here, because four people carry
-    // them as job titles and getRoleLabel would otherwise print raw English
-    // under their names in every roster and every sheet.
+    // Posts, and since «Ж-1b» (05.09.2026) dictionary rows as well: the
+    // migration inserted «Директор» and «Керівник зміни» with these literal
+    // codes, because slugify_post_code would have produced `dyrektor` and
+    // `kerivnyk_zminy` and left the stored strings on the two people's cards
+    // orphaned. They stay in this static map all the same — it is what names a
+    // post on a screen whose viewer may not read «Довідник посад», and without
+    // them getRoleLabel prints raw English under a name on every roster.
     { value: 'director', label: 'Директор' },
-    { value: 'super_admin', label: 'Керівник' },
+    // The bundle «Керівник» was renamed «Директор» in «Ж-1b», and this row is the
+    // same job written as a post string on a handful of older cards, so it
+    // reads the same word. Two rows share the label deliberately;
+    // normalizeRoleKey resolves «Директор» to the `director` row above, which
+    // is the one «Довідник посад» actually holds.
+    { value: 'super_admin', label: 'Директор' },
     { value: 'shift_supervisor', label: 'Керівник зміни' },
     { value: 'sub_admin', label: 'Бригадир' },
     { value: 'group_leader', label: 'Груп лідер' },
@@ -240,17 +248,21 @@ export const getWorkerSpec = (w: { specialization?: string | null } | null | und
  * gate in useWorkerAuth, and the dossier before its roles query resolves — and
  * for the rule itself: below the top tier a manager may assign only bundles
  * ranked strictly BELOW their own, and only to people ranked below them. At the
- * top tier the comparison flips to «not higher than mine», so one «Керівник»
+ * top tier the comparison flips to «not higher than mine», so one «Директор»
  * can still correct another.
  *
- * Six bundles: the original seven, less the two e5b2c8a41f36 retired for
- * naming nothing («Директор» was a second name for the same rights «Керівник»
- * holds, «Керівник зміни» never had a holder), plus «Програміст».
+ * Seven bundles, and since «Ж-1b» (05.09.2026) the list IS the plant's org chart.
+ * «Керівник» became «Директор» — the word on screen only; the code, the rank
+ * and the break-glass protection are untouched — and «Керівник зміни» came back
+ * as a bundle of its own on the step that was written for it. Its code is
+ * `shift_lead`, NOT `shift_supervisor`: that one is the POST the two of them
+ * carry, and a post code and a bundle code stay two different namespaces.
  *
  * «HR-Менеджер» moved 2 → 4 on 27.08.2026 so that a foreman's card — rank 3 —
- * is hers to edit. Rank 5 is where SUPERVISOR_RANK sits on the backend now,
- * and it is deliberately empty: authority over people and authority over
- * shifts are different axes, and that number is where they part.
+ * is hers to edit. Rank 5 is SUPERVISOR_RANK on the backend: whoever stands
+ * there may edit any brigade's closed shift and recall another foreman's,
+ * which is «Керівник зміни»'s whole day and why the step stood empty until it
+ * had a holder.
  */
 const TOP_TIER = 6;
 
@@ -259,6 +271,7 @@ export const SYSTEM_ROLE_RANK: Record<string, number> = {
     senior: 1,
     sub_admin: 3,
     hr: 4,
+    shift_lead: 5,
     super_admin: TOP_TIER,
     programmer: TOP_TIER,
 };
@@ -274,45 +287,43 @@ export const SYSTEM_ROLE_RANK: Record<string, number> = {
  * (GET /admin/roles); this copy exists for the dossier's Select, which is
  * assembled from the rank ladder rather than fetched.
  *
- * «Керівник» opens at 20, not 10: the gap is where «Директор» used to sit, and
- * this column exists precisely so that nothing has to be renumbered.
+ * «Директор» opens at 20 and 10 stays free, which is what a column spaced in
+ * tens is FOR: «Керівник зміни» was slotted in at 35 — under «Програміст» (30)
+ * and over «Бригадир» (40), where rank 5 belongs — without renumbering anybody.
+ * 10 would have listed the shift lead above the director.
  */
 export const SYSTEM_ROLE_ORDER: Record<string, number> = {
     super_admin: 20,
     programmer: 30,
+    shift_lead: 35,
     sub_admin: 40,
     hr: 50,
     senior: 60,
     worker: 70,
 };
 
-/** A role nobody ordered sorts to the bottom, never above «Керівник». */
+/** A role nobody ordered sorts to the bottom, never above «Директор». */
 export const UNORDERED_ROLE = 999;
 
 /**
  * Post codes that may never enter «Довідник посад» — mirrors
  * MANAGEMENT_SPECIALIZATIONS in services/admin_service.py.
  *
- * They are management codes that some people also carry as their stored
- * `specialization`. The backend refuses to create a dictionary entry for any of
- * them, because `specialization === 'shift_supervisor'` is read as management
- * elsewhere — so a post named like one of these would be a ladder up.
+ * What is left is the three codes that are also BUNDLE codes. A dictionary post
+ * spelled `super_admin` would be a second, unguarded way of becoming
+ * management: the post hands out a bundle of its own, and two things under one
+ * name are read as one thing sooner or later.
  *
- * 'director' and 'shift_supervisor' stay on the list although e5b2c8a41f36
- * deleted both BUNDLES. Four people still carry them as job titles, and a
- * dictionary post with either code would collide with a live value.
+ * 'director' and 'shift_supervisor' left this list in «Ж-1b» (05.09.2026). They
+ * are ordinary dictionary rows now — «Директор» and «Керівник зміни», inserted
+ * by the migration with their literal codes — and leaving them here would grey
+ * out, on this screen alone, two posts the server hands out without complaint.
  *
  * The frontend needs the list only to say WHY such a post cannot be picked. It
  * used to render as «Директор (не активна)», which reads like a broken row
  * rather than like "this person is management".
  */
-export const MANAGEMENT_SPECIALIZATIONS = [
-    'sub_admin',
-    'shift_supervisor',
-    'director',
-    'super_admin',
-    'hr',
-];
+export const MANAGEMENT_SPECIALIZATIONS = ['sub_admin', 'super_admin', 'hr'];
 
 /**
  * From here up, an actor manages peers as well as subordinates and may hand
@@ -329,9 +340,23 @@ export const canAssignRank = (viewer: number, role: number): boolean =>
     viewer >= FULL_AUTHORITY_RANK ? role <= viewer : role < viewer;
 
 /**
+ * May a viewer of this rank REGISTER somebody straight onto a role of that
+ * rank? Strictly below, and the top tier is not excused — mirrors
+ * `assert_registrable_bundle` in services/admin_posts.py.
+ *
+ * The rule above bends at the top so that one director can correct another;
+ * this one does not bend at all, because there is nobody to correct yet. A card
+ * is created below its creator and promoted afterwards by a hand that holds
+ * the authority, which is also the only path that leaves a trace in the role
+ * journal. Since «Ж-1b» this is what makes «Директор» unpickable on the
+ * registration form for every reader in the plant, the director included.
+ */
+export const canRegisterRank = (viewer: number, role: number): boolean => role < viewer;
+
+/**
  * Ukrainian labels for SYSTEM roles (access), distinct from trade labels.
  *
- * Only the six that ship. A person still holding a retired code would read as
+ * Only the seven that ship. A person still holding a retired code would read as
  * that raw code here — which cannot happen, because e5b2c8a41f36 moved every
  * holder before deleting the rows, and `workers.system_role` is a foreign key
  * into `roles` that would refuse the value now.
@@ -341,7 +366,8 @@ export const SYSTEM_ROLE_LABELS: Record<string, string> = {
     senior: 'Старший (вхід без QR)',
     hr: 'HR-Менеджер',
     sub_admin: 'Бригадир',
-    super_admin: 'Керівник',
+    shift_lead: 'Керівник зміни',
+    super_admin: 'Директор',
     programmer: 'Програміст',
 };
 

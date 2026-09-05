@@ -529,14 +529,14 @@ async def test_reject_shift_requires_a_top_role(db, fake_bot, make_worker, make_
     shift = await make_shift(foreman, status="closed")
     presser_chat = _chat_id()
     # A foreman (sub_admin) is management, but sending a report back belongs to
-    # «Керівник» alone -- it undoes a submission the whole shift depends on.
+    # «Директор» alone -- it undoes a submission the whole shift depends on.
     await make_worker("sub_admin", tg_chat_id=str(presser_chat))
 
     await auth_bot.callback_reject_shift(_callback(presser_chat, f"reject_shift_{shift.id}"))
 
     await db.refresh(shift)
     assert shift.status == "closed"
-    assert any("Тільки Керівник" in (t or "") for t in fake_bot.answered)
+    assert any("Тільки Директор" in (t or "") for t in fake_bot.answered)
 
 
 async def test_reject_returns_a_closed_shift_to_draft_and_tells_the_foreman(

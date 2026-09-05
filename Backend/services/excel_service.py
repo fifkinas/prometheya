@@ -68,6 +68,13 @@ async def create_excel_response(df: pd.DataFrame, base_filename: str) -> Streami
 # Every live caller passes the dictionary-driven map from
 # services/spec_order.spec_priority_map instead — the director's drag-order
 # of «Довідник посад» decides the sheet order, not this snapshot.
+#
+# Keyed by LABEL, which is why «Ж-1b» (05.09.2026) left it alone: the top bundle
+# was relabelled «Керівник» → «Директор», and «Директор» has been the first key
+# here since the sheet existed, so the wearer keeps the place he had. The
+# «Керівник» line below now names nobody, and stays because this map is frozen
+# by definition: a caller that hands in a row still labelled the old way must
+# land on the old place, not at the bottom of the sheet with the free text.
 _ROLE_PRIORITY_FALLBACK = {
     "Директор": 1,
     "Керівник": 2,

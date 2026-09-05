@@ -399,8 +399,8 @@ def gtts_mp3(text: str) -> bytes:
 # 🔥 TELEGRAM BROADCAST
 async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession) -> int:
     """
-    Sends a management announcement to every foreman's Telegram; returns how
-    many were delivered.
+    Sends a management announcement to everyone who runs a brigade; returns
+    how many were delivered.
 
     Goes through telegram_service.send_message on purpose — this used to be its
     own single-attempt httpx call with no raise_for_status, so a refused send
@@ -410,11 +410,15 @@ async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession)
     """
     # By the right, not by the role code (audit 26.08.2026, finding M-7): the
     # hand-kept pair could not see a bundle a director builds at runtime.
-    # SUBMIT_REPORTS is «runs a brigade», which is who this message is for and
-    # is held by exactly «Керівник» and «Бригадир» today — so the audience does
-    # not move. The helper carries the same three filters this query did:
-    # a chat to send to, nobody in stealth (it promises «розсилки» among what
-    # it hides), and nobody who no longer works here.
+    # SUBMIT_REPORTS is «runs a brigade», which is who this message is for —
+    # «Директор», «Програміст», «Керівник зміни», «Бригадир» and «Старший»
+    # today, plus every post bundle cloned from one of them. The list is
+    # derived and nobody maintains it, which is why «Ж-1b» (05.09.2026) put a
+    # new bundle on the plant and this line did not have to be opened: the
+    # shift lead's phone joined the announcement because his bundle holds the
+    # right. The helper carries the same three filters this query did: a chat
+    # to send to, nobody in stealth (it promises «розсилки» among what it
+    # hides), and nobody who no longer works here.
     foremen = await workers_with_permission(db, Permission.SUBMIT_REPORTS)
 
     # Escaping is mandatory: parse_mode="HTML" plus user-supplied text.

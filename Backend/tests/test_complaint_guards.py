@@ -82,7 +82,8 @@ async def test_a_foreman_who_did_not_work_that_day_is_refused(
 async def test_a_supervisor_may_complain_about_any_day(client, make_worker, auth_cookie):
     """The one exemption: supervising the plant's shifts is the job, so the
     supervisor is not required to have worked the date themselves. Anyone at
-    SUPERVISOR_RANK or above, which today means «Керівник»."""
+    SUPERVISOR_RANK or above — «Директор» and «Програміст» at rank 6, and since
+    «Ж-1b» (05.09.2026) «Керівник зміни» standing on the threshold itself."""
     author = await make_worker("sub_admin")
     supervisor = await make_worker("super_admin", tg_chat_id="1000004")
 

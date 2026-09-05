@@ -205,15 +205,27 @@ of two people may not depend on anything that changes during the day.**
   DataFrame column by it.
 - **`spec_order` is the post's rank and comes from the server** — the director's
   drag-order of «Довідник посад», with the management head pinned above it
-  («Програміст» first). A missing rank means `UNORDERED_SPEC`, one exported
-  constant: the three call sites that each wrote `?? 9999` were sorting an
-  unranked person ABOVE a post at the end of the dictionary.
+  (`_MANAGEMENT_HEAD` in `services/spec_order.py`, «Програміст» at its head).
+  Three of the codes in that head are ordinary dictionary rows — «Програміст»
+  always was, «Директор» and «Керівник зміни» since `b6e4d9a2c751` — and what
+  is pinned for them is only their RANK, by a `setdefault` that runs after the
+  dictionary has been read. That is what «завжди на самому верху» means in
+  practice: the drag handle moves such a row inside «Довідник посад» and
+  nowhere else, while every roster, timesheet and sheet goes on reading them at
+  the top, in the order the head fixes rather than the order they were dragged
+  into. A missing rank means `UNORDERED_SPEC`, one exported constant: the three
+  call sites that each wrote `?? 9999` were sorting an unranked person ABOVE a
+  post at the end of the dictionary.
 - **«Не потребує відмітки» is decided on the server.** `is_management` ships on
-  the roster from `role_service.is_management_worker`, which reads both the
-  bundle and the post. A hardcoded list on the tablet can only ever know the
-  posts that shipped with the build, and the director invents new ones at
-  runtime. Management is drawn neutrally when unmarked — the warning treatment
-  fired on the same six rows every morning and stopped being read.
+  the roster from `role_service.is_management_worker`, which reads the bundle
+  the person wears and nothing else. It used to read a list of job-title
+  strings beside it; since 05.09.2026 the two titles on that list are posts
+  like any other, and a post makes its holder management the only way a post
+  can — by handing out a bundle marked `is_management`. A hardcoded list on the
+  tablet can only ever know the posts that shipped with the build, and the
+  director invents new ones at runtime. Management is drawn neutrally when
+  unmarked — the warning treatment fired on the same six rows every morning and
+  stopped being read.
 - **Nobody is in their own attendance list** unless `workers.can_mark_self` says
   so (the dossier switch). A foreman's presence is written when he submits the
   shift; `get_allowed_workers` is the whole guard, so a forged `worker_id` meets

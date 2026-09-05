@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { api } from '@/api/client';
 import { validate, validateList } from '@/api/validate';
+import { canAssignRank, canRegisterRank } from '@/lib/roles';
 
 /**
  * Staff registration and label printing straight from a management dashboard.
@@ -16,13 +17,115 @@ export const SpecializationSchema = z.object({
     label: z.string(),
     // No bundle label any more: since D1 the post's bundle IS the post, so a
     // line naming it would only repeat the post's own name.
+    //
+    // The two fields below describe that bundle, and they are here for one
+    // question every «Посада» dropdown has to answer before the server does:
+    // «may this reader hand this post out at all». Since «Ж-1b» the dictionary
+    // holds «Директор» and «Керівник зміни», whose bundles stand at rank 6 and
+    // rank 5, so the list a foreman is offered now contains two posts his save
+    // would be refused for (services/admin_authority.role_grant_refusal).
+    //
+    // `default_role_code` is always `post_{id}` — a CI gate says so — which is
+    // exactly why the rank has to travel with it: post bundles are filtered out
+    // of GET /admin/roles server-side (role_service: `is_post_base.isnot(True)`),
+    // so nothing on this side could look the code up. Both optional: an older
+    // backend, or a payload that loses them, must leave the option enabled and
+    // let the server keep being the authority, never grey out the whole list.
+    default_role_code: z.string().optional(),
+    default_role_rank: z.number().optional(),
 });
 export type Specialization = z.infer<typeof SpecializationSchema>;
 
 const SpecializationsResponseSchema = z.object({
     status: z.string(),
     data: z.array(SpecializationSchema),
+    // The reader's own step on the rank ladder, as the SERVER reads it off
+    // their card. Sent by this route and not by GET /admin/roles alone,
+    // because that one is behind `assign_roles` and every dropdown below opens
+    // on `access_control_panel` or `register_workers` — see the route's own
+    // comment in api/routers/admin.py. Optional for the reason the two fields
+    // above are: an answer that is missing must leave the list alone.
+    viewer_rank: z.number().optional(),
 });
+
+/**
+ * «Довідник посад» as one reader sees it: the posts, and where that reader
+ * stands relative to what the posts hand out.
+ *
+ * The rank is a property of the person asking, not of the dictionary, so it
+ * would sit oddly on the rows — but it arrives with them and it is read with
+ * them, and keeping the pair together is what lets `postOptions` below be the
+ * single place that decides whether an option is pickable.
+ */
+export interface SpecializationDirectory {
+    /** The assignable posts, already in the director's drag-order. */
+    posts: Specialization[];
+    /** Absent means «the server did not say», never «rank 0». */
+    viewerRank?: number | undefined;
+}
+
+/**
+ * Which act the dropdown is preparing — the two are judged by different rules.
+ *
+ * 'assign' is a post change on somebody who already exists: the dossier, the
+ * worker card, the foreman's phone panel. The server puts it through
+ * `role_grant_refusal`, which lets the top tier grant its own rank, so a
+ * director may appoint another director.
+ *
+ * 'register' is minting a new card. `assert_registrable_bundle`
+ * (services/admin_posts.py) refuses a bundle «рівний вашому або вищий» from
+ * anybody at all, the top tier included — an account is not created above its
+ * creator, it is promoted afterwards by somebody with the authority. So
+ * «Директор» is unpickable on the registration form for everybody, and that is
+ * the rule, not an oversight.
+ */
+export type PostGrant = 'assign' | 'register';
+
+/** Said in the option itself, because a Select has nowhere else to say it. */
+const OUT_OF_REACH = {
+    assign: '(вище за ваші права)',
+    register: '(права рівні вашим або вищі)',
+} as const;
+
+/**
+ * The dictionary as `<Select options>`, with what this reader may not hand out
+ * greyed and told why.
+ *
+ * One function for four screens on purpose. The ladder is the server's, and
+ * every copy of it written on this side is a copy that can drift from the
+ * server's answer — which is the failure this replaces: three of the four
+ * dropdowns judged nothing at all, so HR at rank 4 was offered «Директор» on
+ * the busiest people screen in the plant and answered 403 one click later.
+ *
+ * The empty «Без посади» row is NOT here. The dossier and the phone panel
+ * prepend it, the registration form has it as the field's placeholder, and the
+ * worker card must not offer it at all — that card writes the post
+ * unconditionally, so an empty value CLEARS it. That is a decision about the
+ * screen, not about the ladder.
+ *
+ * Either rank unknown means «say nothing and let the server answer». That is
+ * not defensive noise: the payload is validated in report-only mode, so a
+ * renamed field arrives as `undefined` rather than as an exception, and a
+ * dropdown that greys everything out is far worse than one that greys nothing.
+ */
+export function postOptions(
+    directory: SpecializationDirectory | undefined,
+    grant: PostGrant,
+): { value: string; label: string; disabled?: boolean }[] {
+    const viewerRank = directory?.viewerRank;
+    return (directory?.posts ?? []).map((post) => {
+        const baseRank = post.default_role_rank;
+        const reachable =
+            viewerRank === undefined ||
+            baseRank === undefined ||
+            (grant === 'register'
+                ? canRegisterRank(viewerRank, baseRank)
+                : canAssignRank(viewerRank, baseRank));
+        return reachable
+            ? { value: post.value, label: post.label }
+            : { value: post.value, label: `${post.label} ${OUT_OF_REACH[grant]}`, disabled: true };
+    });
+}
 
 /** A dictionary row as the director sees it — retired entries included. */
 export const ManagedSpecializationSchema = z.object({
@@ -62,10 +165,11 @@ export const SystemRoleSchema = z.object({
     rank: z.number(),
     /**
      * Where the role sits in the list, ascending. Sent by the server and not
-     * derived here: «Директор» and «Керівник» share rank 6, and sorting by rank
-     * left that tie to the order the backend dictionary happened to be written
-     * in — which put «Керівник» on top. Required, not optional: a default here
-     * would hide the day the server stops sending it.
+     * derived here: «Директор» and «Програміст» share rank 6, and sorting by
+     * rank left that tie to the order the backend dictionary happened to be
+     * written in. Required, not optional: a default here would hide the day the
+     * server stops sending it — and since «Ж-1b» this column is what the panel
+     * reads the plant's org chart off, top to bottom.
      */
     display_order: z.number(),
     /** Shipped with the code: its code is compared to a string literal somewhere. */
@@ -73,12 +177,12 @@ export const SystemRoleSchema = z.object({
     is_management: z.boolean(),
     /** Signs in with a password + Telegram instead of scanning the tablet's QR. */
     long_session: z.boolean(),
-    /** «Керівник» — the break-glass account; it can be edited, never deleted. */
+    /** «Директор» — the break-glass account; it can be edited, never deleted. */
     is_protected: z.boolean(),
     /**
      * Rights this bundle may not be stripped of, sent rather than hardcoded
      * so the panel and `role_service.PROTECTED_PERMISSIONS` cannot drift.
-     * Empty for every bundle but «Керівник».
+     * Empty for every bundle but «Директор».
      */
     locked_permissions: z.array(z.string()).default([]),
     /** How many people wear it, and how many posts hand it out. Both block deletion. */
@@ -414,12 +518,18 @@ export interface PrinterCreatePayload {
 export type PrinterUpdatePayload = Partial<Omit<PrinterCreatePayload, 'code'>>;
 
 export const staffApi = {
-    getSpecializations: async (): Promise<Specialization[]> => {
+    getSpecializations: async (): Promise<SpecializationDirectory> => {
         const data = await api.get<unknown>('/api/v1/admin/specializations');
         const res = validate(SpecializationsResponseSchema, data, 'admin/specializations');
         // On contract drift the raw payload passes through — `data` may then
         // genuinely be missing, and the dropdown degrades to empty.
-        return res.data || [];
+        //
+        // The rank is returned beside the rows rather than dropped: the four
+        // screens that draw a «Посада» dropdown all read it from this one
+        // cache entry, which is the only way the answer can be theirs without a
+        // second request — GET /admin/roles, where the same number also lives,
+        // is not fetched at all for a reader without `assign_roles`.
+        return { posts: res.data || [], viewerRank: res.viewer_rank };
     },
 
     // ---- The dictionary itself (director only, owner decision D-5) ----

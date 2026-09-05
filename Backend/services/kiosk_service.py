@@ -128,7 +128,7 @@ async def reset_kiosk_password(
     if role_rank(current_user.system_role) < FULL_AUTHORITY_RANK:
         raise HTTPException(
             status_code=403,
-            detail="Аварійно скидати пароль планшетів можуть лише «Керівник» і «Програміст»",
+            detail="Аварійно скидати пароль планшетів можуть лише «Директор» і «Програміст»",
         )
 
     row = await _settings_row(db)

@@ -236,7 +236,7 @@ async def set_worker_permission(
     if enabled and permission not in permissions_for(current_user):
         raise ForbiddenError(f"Не можна видати право, якого немає у вас: {label}")
     if not enabled and permission in _locked_for(worker):
-        raise ForbiddenError(f"«Керівник» — аварійний доступ, це право незнімне: {label}")
+        raise ForbiddenError(f"«Директор» — аварійний доступ, це право незнімне: {label}")
 
     effective_before = set(permissions_for(worker))
     role = get_role(worker.system_role)
@@ -468,7 +468,7 @@ async def seed_post_bundle(
             rank=source.rank,
             # Parked far below the builtins: the list in «Системні ролі»
             # filters these rows out anyway, and 900+ keeps any raw read of
-            # the table sorting them last rather than above «Керівник».
+            # the table sorting them last rather than above «Директор».
             display_order=900 + (spec.display_order or 0),
             is_builtin=False,
             is_management=source.is_management,

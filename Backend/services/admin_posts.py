@@ -37,18 +37,33 @@ from services.role_service import (
 from services import telegram_service  # isort: skip
 
 
-# Management roles may never enter the specializations dictionary: creating a
-# post named like one of these would be a privilege ladder, since
-# specialization == 'shift_supervisor' is treated as management elsewhere
-# (director_service). The assignable posts themselves live in the
-# `specializations` table (owner decision D-5), seeded by c9d5e7f3a8b2.
+# The three bundle codes that `spec_order._MANAGEMENT_HEAD` pins and that have
+# no dictionary row of their own. That map is one namespace holding both post
+# codes and bundle codes — `spec_rank` reads the post first and falls back to
+# the bundle, because a management account may carry its identity in either
+# column — so a dictionary row created with one of these codes would inherit
+# the pinned rank of the bundle it is spelled like, and «Бригадир» typed in as
+# free text would sort among the real foremen. The assignable posts themselves
+# live in the `specializations` table (owner decision D-5), seeded by
+# c9d5e7f3a8b2. Mirrored in `Frontend/src/lib/roles.ts`, which uses it to say
+# WHY such a post cannot be picked.
 #
-# 'shift_supervisor' and 'director' stay on this list although e5b2c8a41f36
-# deleted both bundles. They are still management POSTS for the four people who
-# carry them (core.role_registry.LEGACY_MANAGEMENT_SPECIALIZATIONS), so a
-# dictionary entry with either code would collide with a live value and hand
-# its holders management by the back door -- exactly the ladder above.
-MANAGEMENT_SPECIALIZATIONS = ("sub_admin", "shift_supervisor", "director", "super_admin", "hr")
+# This is NOT «every live bundle code», and it never was. `programmer` is both
+# a bundle code and an ordinary dictionary post, pinned in that same head as a
+# POST; `shift_lead`, `senior` and `worker` are live bundle codes nobody has
+# ever needed to keep out of the dictionary. The rule is the pin, not the
+# spelling: a code that is pinned as a bundle may not also arrive as a post,
+# because the map would then have two answers for one key.
+#
+# 'shift_supervisor' and 'director' came OFF this list in «Ж-1b» (05.09.2026):
+# they are neither bundle codes nor free text any more but ordinary dictionary
+# rows with their own `post_{id}` bundles, pinned in the head as posts beside
+# «Програміст» — which is how the plant's two top job titles finally became
+# posts a director can edit. They were on the list because the application used
+# to read management out of the post STRING; it does not any more
+# (`role_service.is_management_worker`), so there is no back door for the name
+# to open.
+MANAGEMENT_SPECIALIZATIONS = ("sub_admin", "super_admin", "hr")
 
 
 async def get_specializations(

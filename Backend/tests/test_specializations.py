@@ -3,11 +3,21 @@ The specializations dictionary (owner decision D-5).
 
 The assignable-posts list used to live in code, so adding a post for the
 plant meant a deploy — and the update path never validated at all, so any
-string could be written as a specialization, including 'shift_supervisor',
-which is treated as a management role elsewhere. These tests pin the rules
-that make the dictionary safe: retirement blocks NEW assignment only,
-management role codes can never enter it, and a rates-only edit of a worker
-holding a retired post still saves.
+string could be written as a specialization. These tests pin the rules that
+make the dictionary safe: retirement blocks NEW assignment only, a post code
+spelled exactly like a BUNDLE code can never enter it, and a rates-only edit
+of a worker holding a retired post still saves.
+
+«Ж-1b» (05.09.2026) changed what the second rule is about. It used to keep
+'shift_supervisor' and 'director' out as well, because the application read
+management out of the post STRING and a dictionary row spelled that way was a
+ladder up. Both are ordinary rows now with their own `post_{id}` bundles, and
+what stops a foreman handing one out is the rank ladder — a 403 about the
+bundle he may not grant, rather than a 422 about a post that does not exist.
+The refusal that remains is narrower and is about nothing but ambiguity:
+'sub_admin', 'super_admin' and 'hr' are live bundle codes, and a post spelled
+the same makes the handful of places where the two namespaces meet unable to
+say which of them they are naming.
 """
 
 import uuid
@@ -33,7 +43,15 @@ async def test_the_assignable_list_is_served_from_the_dictionary(client, make_wo
     assert res.status_code == 200, res.text
     by_value = {row["value"]: row["label"] for row in res.json()["data"]}
     assert by_value.get("solderer") == "Паяльник", "посіяні посади мають бути в списку з перекладом"
-    assert "shift_supervisor" not in by_value
+
+    # The plant's two top job titles are rows in this list since «Ж-1b»
+    # (05.09.2026). They were free-text strings two people carried and the
+    # dictionary had no word for, so the dossier's Select could only offer them
+    # as «(керівна посада)», greyed out, on the card of the person holding one.
+    # Being IN the list is not being assignable by whoever is reading it — the
+    # rank ladder decides that on save, which is what the two tests below are.
+    assert by_value.get("director") == "Директор"
+    assert by_value.get("shift_supervisor") == "Керівник зміни"
 
 
 async def test_a_new_post_becomes_assignable_and_a_duplicate_is_refused(
@@ -129,31 +147,114 @@ async def test_retirement_blocks_new_assignment_but_never_mutates_holders(
     assert allowed.status_code == 200, allowed.text
 
 
-async def test_neither_unknown_nor_management_posts_can_be_assigned(
-    client, make_worker, auth_cookie
-):
+async def test_a_post_nobody_added_still_cannot_be_assigned(client, make_worker, auth_cookie):
     """
-    The update path used to accept ANY string — including 'shift_supervisor',
-    which director_service treats as management: a self-promotion route.
+    The update path used to accept ANY string. 422 is the dictionary saying it
+    has no such row, and since «Ж-1b» that is the only thing it says
+    here: 'shift_supervisor' stood beside «космонавт» in this list until
+    05.09.2026 because the application read management out of the post string,
+    so writing that word onto a card was a self-promotion route. It is a row
+    now, and the rank ladder guards it instead — the next test.
     """
     director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
-    for value in ("космонавт", "shift_supervisor"):
-        res = await client.put(
-            f"/api/v1/admin/worker/{worker.id}/specialization",
-            json={"specialization": value, **PROFILE},
-            headers=auth_cookie(director),
+    res = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        json={"specialization": "космонавт", **PROFILE},
+        headers=auth_cookie(director),
+    )
+    assert res.status_code == 422, res.text
+
+
+async def test_the_top_of_the_ladder_hands_out_the_top_job_titles(
+    client, db, make_worker, auth_cookie
+):
+    """«Керівник зміни» is a post a director assigns, and the bundle follows it.
+
+    This is the whole shape of «Ж-1b» in one save. The post owns its rights
+    (`default_role_code = post_{id}`, a CI gate), so appointing somebody to it
+    IS giving them the bundle — no second screen, no bundle picker, which is
+    the machinery D1 put in place and this batch finally has a job title to
+    put through it.
+    """
+    director = await make_worker("super_admin")
+    worker = await make_worker("worker")
+    post_bundle = (
+        await db.execute(
+            select(Specialization.default_role_code).where(
+                Specialization.code == "shift_supervisor"
+            )
         )
-        assert res.status_code == 422, f"'{value}': {res.text}"
+    ).scalar_one()
+
+    res = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        json={"specialization": "shift_supervisor", **PROFILE},
+        headers=auth_cookie(director),
+    )
+
+    assert res.status_code == 200, res.text
+    row = (await db.execute(select(Worker).where(Worker.id == worker.id))).scalar_one()
+    assert row.specialization == "shift_supervisor"
+    assert row.system_role == post_bundle
 
 
-async def test_management_codes_never_enter_the_dictionary(client, make_worker, auth_cookie):
+async def test_a_foreman_is_refused_the_top_job_titles_by_the_ladder(
+    client, db, make_worker, auth_cookie
+):
+    """403 about the bundle, not 422 about the post.
+
+    The two answers mean different things and the difference is the point of
+    the change. Until «Ж-1b» a foreman aiming «Керівник зміни» at somebody was
+    told the post did not exist, which was true and was also the only thing
+    standing between him and a promotion he had written himself. Now the post
+    exists, he can see it in the dropdown, and what refuses him is the rule
+    that refuses every other over-reach: the post's bundle stands at rank 5 and
+    he stands at rank 3.
+
+    `refresh_roles` first, deliberately. The suite runs on BUILTIN_ROLES (see
+    `fresh_role_registry`), which holds no `post_{id}` bundle at all — every
+    post clone floors to «Працівник» there, so without this the ladder would
+    be asked about rank 0 and would let him through. Production runs the
+    registry loaded from the table, and that is the state under test.
+    """
+    from core.role_registry import refresh_roles
+
+    foreman = await make_worker("sub_admin")
+    worker = await make_worker("worker")
+    await refresh_roles(db)
+
+    res = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        json={"specialization": "shift_supervisor", **PROFILE},
+        headers=auth_cookie(foreman),
+    )
+
+    assert res.status_code == 403, res.text
+    assert "рівну вашій або вищу" in res.json()["detail"]
+    row = (await db.execute(select(Worker).where(Worker.id == worker.id))).scalar_one()
+    assert row.specialization != "shift_supervisor", "відмова все одно записала посаду"
+
+
+@pytest.mark.parametrize("code", ["sub_admin", "super_admin", "hr"])
+async def test_a_post_named_like_a_bundle_never_enters_the_dictionary(
+    client, make_worker, auth_cookie, code
+):
+    """Three codes, and they are refused for ambiguity rather than for rank.
+
+    `workers.specialization` and `workers.system_role` are different namespaces
+    that meet in a handful of places — the label maps, the pinned sort head —
+    and a post code spelled exactly like a live bundle makes those places
+    unable to say which of the two they are naming. 'director' and
+    'shift_supervisor' came off this list in «Ж-1b» because they are not bundle
+    codes: one never was, and the other stopped being one in e5b2c8a41f36.
+    """
     director = await make_worker("super_admin")
 
     res = await client.post(
         "/api/v1/admin/specializations",
-        json={"name": "shift_supervisor"},
+        json={"name": code},
         headers=auth_cookie(director),
     )
     assert res.status_code == 422, res.text
@@ -162,7 +263,13 @@ async def test_management_codes_never_enter_the_dictionary(client, make_worker, 
 # Dictionary rows whose rank is pinned in services/spec_order.py rather than
 # taken from display_order. They still occupy a slot in the drag-order, so a
 # test that computes an expected DICT_ORDER_BASE offset has to count them.
-PINNED_POSTS = ("programmer",)
+#
+# Three since «Ж-1b» (05.09.2026): «Директор» and «Керівник зміни» became rows
+# and kept the pin they already had as free-text strings, for the same reason
+# «Програміст» has one — the plant reads its top names first in every roster
+# and every sheet, and a director who drags his own row down «Довідник посад»
+# must not thereby move himself to the bottom of every timesheet.
+PINNED_POSTS = ("programmer", "director", "shift_supervisor")
 
 
 async def _manage_ids(client, headers) -> list[int]:
@@ -340,9 +447,12 @@ async def test_a_director_rewrites_another_directors_post(client, db, make_worke
 
 async def test_a_foreman_still_cannot_rewrite_a_peers_post(client, make_worker, auth_cookie):
     """
-    The reason the strictly-below rule survives below the top tier: a
-    specialization of 'shift_supervisor' is read as management elsewhere, so
-    letting foremen edit each other's post was a ladder to self-promotion.
+    The reason the strictly-below rule survives below the top tier: a post
+    hands out its own bundle since D1, so writing somebody's post is writing
+    their rights, and letting foremen edit each other's post was a ladder to
+    self-promotion. It used to be argued from the post STRING — 'shift_supervisor'
+    was read as management wherever it appeared — and that reading is gone with
+    «Ж-1b»; the rule it justified is not, because the bundle is the ladder now.
     """
     foreman = await make_worker("sub_admin")
     peer = await make_worker("sub_admin", specialization="solderer")
@@ -467,15 +577,45 @@ async def test_the_programmer_post_reads_first_and_hr_stops_sinking(db):
     assert ranks["programmer"] == 1, "«Програміст» має бути найпершим"
     assert ranks["Програміст"] == 1, "мітка й код мають ранжуватися однаково"
 
-    # Post codes, not bundles: 'director' and 'shift_supervisor' are job titles
-    # four people carry and no longer «набори прав» (e5b2c8a41f36), and
-    # spec_order still has to rank them or their holders sink to the bottom.
+    # Post codes and bundle codes in one map, on purpose: `spec_rank` reads the
+    # post first and falls back to the bundle, because a management account may
+    # carry its identity in either column. 'director' and 'shift_supervisor'
+    # are the post half — dictionary rows since «Ж-1b» (05.09.2026), free-text
+    # strings before it, and pinned here through both.
     for below in ("director", "super_admin", "shift_supervisor", "sub_admin", "hr"):
         assert ranks["programmer"] < ranks[below], f"{below} не може бути вище програміста"
 
     assert ranks["hr"] < DICT_ORDER_BASE, "HR-менеджер має стояти над посадами довідника"
     assert ranks["hr"] != UNKNOWN_ORDER, "HR-менеджер більше не падає в кінець списку"
     assert ranks["sub_admin"] < ranks["hr"], "бригадир лишається вище HR"
+
+
+async def test_one_label_for_two_heads_and_the_retired_word_is_left_unranked(db):
+    """«Ж-1b» (05.09.2026) gave the post `director` and the bundle `super_admin`
+    the same Ukrainian name, and this pins what the label space does about it.
+
+    The map is keyed by codes AND by labels, so «Директор» is now claimed
+    twice. The first head to claim it keeps it, and `_MANAGEMENT_HEAD` is
+    written in the order the plant reads its people — so the label lands on the
+    post, above the bundle, and above every dictionary row either way.
+
+    The old word is deliberately absent. Nothing renders «Керівник» any more
+    and this map is rebuilt from the live registry on every call, so there is
+    no stale caller for an alias to rescue. `excel_service._ROLE_PRIORITY_FALLBACK`
+    keeps both words for the opposite reason: it is a frozen snapshot for
+    callers that have no database, and a row labelled the old way must still
+    land in its old place rather than at the bottom of the sheet.
+    """
+    from services.spec_order import DICT_ORDER_BASE, UNKNOWN_ORDER, spec_priority_map
+
+    ranks = await spec_priority_map(db)
+
+    assert ranks["Директор"] == ranks["director"], "мітка має стояти там, де посада"
+    assert ranks["Директор"] < ranks["super_admin"], "посада читається перед набором прав"
+    assert ranks["Директор"] < DICT_ORDER_BASE
+    assert ranks.get("Керівник", UNKNOWN_ORDER) == UNKNOWN_ORDER, (
+        "стару назву навмисно не ранжуємо — її вже ніде не друкують"
+    )
 
 
 async def test_no_drag_can_move_the_programmer_post(client, db, make_worker, auth_cookie):

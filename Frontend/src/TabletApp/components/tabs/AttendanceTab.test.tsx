@@ -160,9 +160,10 @@ describe('AttendanceTab says how much of the roster it is showing', () => {
  * stopped meaning anything. They are still markable; they are just quiet.
  */
 describe('AttendanceTab and management', () => {
-    // `specialization` stays 'director': it is a job title four people carry
-    // and no longer a bundle (core/role_registry.LEGACY_MANAGEMENT_SPECIALIZATIONS).
-    // `system_role` is the surviving bundle of the same standing.
+    // `specialization` stays 'director': it is a job title, and since «Ж-1b» an
+    // ordinary row of «Довідник посад» — never a bundle. What makes this row
+    // quiet is `system_role` alone, which is the whole point of that batch:
+    // the legacy list that read a post STRING as management is gone.
     const director: WorkerInfo = {
         id: 9,
         unique_code: 'W-9',

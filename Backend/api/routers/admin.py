@@ -196,6 +196,16 @@ async def list_specializations(
     No «набір прав» label any more: since D1 the post's bundle IS the post —
     its name is the post's name — so the old line under the dropdown would
     only say every post's name twice.
+
+    The bundle's CODE and RANK ride along all the same, and neither is for
+    display. «Ж-1b» (05.09.2026) put «Директор» and «Керівник зміни» into the
+    dictionary, so every post dropdown in the plant now offers two posts that
+    hand out authority — and picking one is refused on save, by the ladder in
+    `assert_registrable_bundle` on the registration form and by
+    `role_grant_refusal` on the two people screens. A refusal after the click is
+    the worst way to say «не для вас»: the dropdown greys the option out
+    instead, and to do that it needs both ranks — the post's and the reader's —
+    before it draws the list.
     """
     rows = await admin_service.get_specializations(db)
     return {
@@ -207,9 +217,33 @@ async def list_specializations(
                 # post created a moment ago is already in this query's result
                 # while the cache may not have refreshed yet.
                 "label": row.label_uk,
+                # Read-only, for the greying-out above. The code alone cannot
+                # answer the question: since D1 it is always `post_{id}`, and
+                # GET /admin/roles filters post bundles out server-side
+                # (role_service.list_roles), so no screen can look this rank up
+                # for itself. It is sent from here or it is not available.
+                "default_role_code": row.default_role_code,
+                "default_role_rank": role_rank(row.default_role_code),
             }
             for row in rows
         ],
+        # The reader's own step on the ladder — the same number, computed the
+        # same way, that GET /admin/roles sends under this name.
+        #
+        # It has to be sent from HERE and not read off that route, which is the
+        # bug this fixes: /admin/roles is behind ASSIGN_ROLES, while the four
+        # screens that draw a «Посада» dropdown open on ACCESS_CONTROL_PANEL or
+        # on REGISTER_WORKERS. Everybody holding both rights stands at rank 6,
+        # for whom no post is ever out of reach — so a greying fed from there
+        # greyed a row for nobody, and the readers it was written for (the new
+        # «Керівник зміни», a foreman handed the panel by name) kept getting
+        # the 403 after the click.
+        #
+        # Computed rather than named: a director appointed BY POST wears
+        # `post_17`, a code no map compiled into the client knows, and asking
+        # the client to guess its rank would answer 0 — every post greyed out on
+        # the one screen that exists to hand posts out.
+        "viewer_rank": role_rank(current_user.system_role),
     }
 
 
@@ -735,9 +769,11 @@ async def update_worker_role(
     Changing your OWN role used to go the same way, and there it protects
     nothing: this request arrived signed by a live cookie a moment ago, and
     the server is the party that changed the role. The owner moved himself
-    «Керівник» to «Директор» and watched every panel empty out, because the
-    open page kept sending a cookie the bump had just killed (owner report,
-    19.08.2026). So the actor gets a replacement in the same response.
+    «Керівник» to «Директор» — two separate bundles at rank 6 in August, one
+    of them since retired and the other now wearing the surviving name — and
+    watched every panel empty out, because the open page kept sending a cookie
+    the bump had just killed (owner report, 19.08.2026). So the actor gets a
+    replacement in the same response.
 
     The other revocation path, a permission-bundle edit, could not reach the
     actor at all until 21.08.2026, because a bundle at your own rank was not
@@ -832,7 +868,7 @@ async def reset_worker_password(
     """Take the password off an account so its owner can set a new one.
 
     MANAGE_SYSTEM opens the door and the service narrows it to rank 6: the
-    permission is editable data, and «Керівник» and «Програміст» are who the
+    permission is editable data, and «Директор» and «Програміст» are who the
     owner named. A reset ends every session the account has and lets whoever
     knows its phone number set the next password, so it is the one operation
     on a card that the rank ladder alone is not enough to guard.

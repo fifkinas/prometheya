@@ -5,7 +5,7 @@ holding this endpoint lock the plant out of its own system? The rights are data
 now, and data can be deleted at four in the afternoon by somebody exploring the
 panel. So:
 
-- **«Керівник» (`super_admin`) keeps a floor, not a wall.** It is the
+- **«Директор» (`super_admin`) keeps a floor, not a wall.** It is the
   break-glass account, so it cannot be deleted and cannot lose the two rights
   that let it repair the system — but everything else about it is editable,
   because a director who cannot correct the recovery account is a director
@@ -43,7 +43,6 @@ from core.role_registry import (
     BUILTIN_ROLES,
     DEFAULT_ROLE_CODE,
     FULL_AUTHORITY_RANK,
-    LEGACY_MANAGEMENT_SPECIALIZATIONS,
     management_roles,
     refresh_roles,
     role_rank,
@@ -148,12 +147,12 @@ def _assert_grants_own_rights(actor: Worker, permissions: Iterable[Permission]) 
 def _assert_deletable(code: str) -> None:
     """Editing the recovery bundle is allowed now; removing it is not."""
     if code == PROTECTED_ROLE_CODE:
-        raise ForbiddenError("«Керівник» — аварійний доступ до системи, його не можна видалити")
+        raise ForbiddenError("«Директор» — аварійний доступ до системи, його не можна видалити")
 
 
 def _assert_protected_floor_rank(code: str, current: int, wanted: int) -> None:
     if code == PROTECTED_ROLE_CODE and wanted < current:
-        raise ForbiddenError("«Керівник» — аварійний доступ, його рівень не можна знижувати")
+        raise ForbiddenError("«Директор» — аварійний доступ, його рівень не можна знижувати")
 
 
 def _assert_protected_floor_rights(code: str, wanted: Iterable[Permission]) -> None:
@@ -163,7 +162,7 @@ def _assert_protected_floor_rights(code: str, wanted: Iterable[Permission]) -> N
     missing = [p for p in PROTECTED_PERMISSIONS if p not in kept]
     if missing:
         names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in missing)
-        raise ForbiddenError(f"«Керівник» — аварійний доступ, ці права незнімні: {names}")
+        raise ForbiddenError(f"«Директор» — аварійний доступ, ці права незнімні: {names}")
 
 
 async def _load_role(db: AsyncSession, code: str) -> Role:
@@ -630,14 +629,19 @@ async def default_role_for_specialization(db: AsyncSession, spec_code: str | Non
 
 
 def is_management_worker(worker: Worker) -> bool:
-    """Is this person management — by bundle, or by post?
+    """Is this person management? The bundle answers, and nothing else does.
 
-    Both columns, because the two drift: `specialization == 'shift_supervisor'`
-    is read as management in director_service, and get_allowed_workers already
-    checks both for exactly this reason. The post half also honours the two
-    codes that used to be bundles and are now only job titles
-    (LEGACY_MANAGEMENT_SPECIALIZATIONS) -- without them e5b2c8a41f36 would have
-    quietly demoted four people from management the day it deleted the rows.
+    It used to read the post column too, because the post could not answer:
+    «director» and «shift_supervisor» were job titles «Довідник посад» had no
+    row for, so the only trace of four people's authority was the string in
+    `workers.specialization`. «Ж-1b» (05.09.2026) gave both codes a dictionary
+    row with a real `post_{id}` bundle behind it, and since D1 every post hands
+    its holder a bundle — so the second column has stopped being a second
+    source of truth and gone back to being what it says it is, a job title.
+
+    Dropping it also closes the shape of bug the post arm always carried: a
+    post is free text a director types, and any check that reads authority out
+    of a name is one rename away from being wrong in both directions.
 
     Shipped to the client so no screen has to keep its own list. The tablet
     used to carry one, which meant a management post a director invented from
@@ -647,6 +651,4 @@ def is_management_worker(worker: Worker) -> bool:
     for these people, every day, and a warning that is always on is one nobody
     reads any more.
     """
-    mgmt = management_roles()
-    posts = set(mgmt) | set(LEGACY_MANAGEMENT_SPECIALIZATIONS)
-    return str(worker.system_role or "") in mgmt or str(worker.specialization or "") in posts
+    return str(worker.system_role or "") in management_roles()

@@ -5,10 +5,10 @@ import { LogOut, Printer, TrendingUp } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, Input, useConfirm, useToast } from '@/components/ui';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import { adminApi, type StaffMember } from '@/api/admin.api';
-import { staffApi } from '@/api/staff.api';
+import { postOptions, staffApi } from '@/api/staff.api';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { staffKeys } from '@/api/queryKeys';
-import { getRoleLabel, normalizeRoleKey } from '@/lib/roles';
+import { getRoleLabel, normalizeRoleKey, systemRoleLabel } from '@/lib/roles';
 import { todayLocalISO } from '@/lib/date';
 import StaffCard, { type EditableField } from '@/MobileAuth/components/StaffCard';
 
@@ -55,17 +55,19 @@ export function AdminDashboard({
     // list — same source the dossier uses (owner decision D-5). The static one
     // offered management roles the backend refuses, so choosing one only ever
     // produced an error.
-    const { data: dictionary = [] } = useQuery({
+    const { data: directory } = useQuery({
         queryKey: staffKeys.specializations(),
         queryFn: staffApi.getSpecializations,
         staleTime: 1000 * 60 * 60,
     });
+    // Judged by the shared rule, like the three other «Посада» dropdowns. This
+    // is the one that needed it most: the reader here is a foreman at rank 3,
+    // and since «Ж-1b» the dictionary he is offered contains «Директор» and
+    // «Керівник зміни» — a save through this panel goes through the same
+    // `role_grant_refusal` as the dossier's and would come back 403.
     const specOptions = useMemo(
-        () => [
-            { value: '', label: 'Без посади' },
-            ...dictionary.map((s) => ({ value: s.value, label: s.label })),
-        ],
-        [dictionary],
+        () => [{ value: '', label: 'Без посади' }, ...postOptions(directory, 'assign')],
+        [directory],
     );
 
     /** Current value of a field: the unsaved edit if there is one, else the server's. */
@@ -170,9 +172,16 @@ export function AdminDashboard({
                 <h1 className="text-3xl sm:text-4xl font-semibold text-ink mb-4 leading-tight break-words">
                     {workerName}
                 </h1>
-                <Badge tone="accent">
-                    {role === 'sub_admin' ? `Бригадир · ID ${workerNumber}` : 'Керівник'}
-                </Badge>
+                {/* «Бригадир», and it says so through the same map every other
+                    screen names a bundle from rather than as a literal — one
+                    place to rename a bundle, not eight.
+
+                    There is no second arm: MobileAuth draws this panel inside
+                    `role === 'sub_admin'` and hands the ordinary Dashboard to
+                    everybody else, so a caption for a director or for a
+                    «Керівник зміни» would be one nobody can reach. If the panel
+                    is ever opened to them, this line follows on its own. */}
+                <Badge tone="accent">{`${systemRoleLabel(role)} · ID ${workerNumber}`}</Badge>
             </div>
 
             {/* Search */}

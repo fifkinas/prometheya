@@ -22,12 +22,13 @@ const DICTIONARY_PERMISSION = 'register_workers';
  * somebody's name, on every roster. The dictionary is the only thing that knows
  * that word, so the dictionary answers first.
  *
- * The static map is not retired by this and must not be: it still names the
- * management job titles that live on `workers.specialization` without a
- * dictionary row («Директор», «Керівник зміни»), the legacy free-text spellings
- * `normalizeRoleKey` repairs, and every post on a screen whose viewer may not
- * read the dictionary at all. So the order is dictionary → static map → the raw
- * code, which `getRoleLabel` already returns as its own last resort.
+ * The static map is not retired by this and must not be. «Ж-1b» took away one of
+ * its three jobs — «Директор» and «Керівник зміни» are dictionary rows now, so
+ * they no longer depend on it — and left the other two: the legacy free-text
+ * spellings `normalizeRoleKey` repairs, and every post on a screen whose viewer
+ * may not read the dictionary at all, which is most of the shop floor. So the
+ * order is dictionary → static map → the raw code, which `getRoleLabel` already
+ * returns as its own last resort.
  *
  * **The request is gated, never fired blind.** `enabled` is for a caller that
  * already knows — a palette that has not been opened, a viewer whose rights are
@@ -55,7 +56,7 @@ export function useSpecLabels(options: { enabled?: boolean } = {}) {
 
     const permitted = (session?.permissions ?? []).includes(DICTIONARY_PERMISSION);
 
-    const { data: dictionary } = useQuery({
+    const { data: directory } = useQuery({
         queryKey: staffKeys.specializations(),
         queryFn: staffApi.getSpecializations,
         enabled: (options.enabled ?? true) && permitted,
@@ -72,9 +73,9 @@ export function useSpecLabels(options: { enabled?: boolean } = {}) {
             // `normalizeRoleKey`: the dictionary IS the set of live codes, and
             // folding case here would let «Стажер паяльщик» — a value that is
             // its own label — collide with a slug that transliterates to it.
-            const row = dictionary?.find((spec) => spec.value === code);
+            const row = directory?.posts.find((spec) => spec.value === code);
             return row?.label || getRoleLabel(code);
         },
-        [dictionary],
+        [directory],
     );
 }

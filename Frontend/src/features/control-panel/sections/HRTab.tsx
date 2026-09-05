@@ -62,10 +62,10 @@ interface HRTabProps {
      * The SYSTEM role of whoever is looking, so the same rank ladder the
      * backend enforces decides which cards offer «Змінити посаду».
      *
-     * An HR manager (rank 4 since 27.08.2026) may re-post anybody below a
-     * «Керівник» and nobody else; a card that offered the button and then
-     * answered 403 would be the screen telling her she has a right she does
-     * not have.
+     * An HR manager (rank 4 since 27.08.2026) may re-post anybody standing
+     * BELOW her and nobody else — the foreman yes, «Керівник зміни» at rank 5
+     * no; a card that offered the button and then answered 403 would be the
+     * screen telling her she has a right she does not have.
      */
     viewerRole: string;
     /**

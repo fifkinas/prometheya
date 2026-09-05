@@ -11,8 +11,8 @@ missing was the second — the per-person exception, `workers.can_mark_self`.
 
 The second rule is about management: nobody ticks a director in, so an empty
 attendance row for one is the normal state of every single day rather than
-something to warn about. `is_management_worker` is what the screens ask, and it
-reads BOTH the bundle and the post because the two drift apart — and it reads
+something to warn about. `is_management_worker` is what the screens ask, and
+since «Ж-1b» (05.09.2026) it reads the BUNDLE and nothing else — through
 `management_roles()` rather than a literal tuple, because a director can add a
 management bundle at runtime and its wearers must not fall out of the answer.
 """
@@ -126,15 +126,34 @@ async def test_a_payload_without_the_flag_leaves_it_alone(db, client, make_worke
 # ------------------------------------------------------------- is_management
 
 
-async def test_management_is_read_from_the_bundle_and_from_the_post(db, make_worker):
-    """The two fields drift: somebody can wear «Керівник зміни» as a post while
-    their bundle still says `worker`, and the reverse happens too."""
+async def test_management_is_read_from_the_bundle_and_from_nothing_else(db, make_worker):
+    """The post column has stopped being a second answer to the question.
+
+    It used to be one, and the reason was real: «director» and «shift_supervisor»
+    were job titles «Довідник посад» had no row for, so for two people the only
+    record of their authority was a string in `workers.specialization`. «Ж-1b»
+    (05.09.2026) made both ordinary dictionary rows with their own `post_{id}`
+    bundles, and since D1 every post hands its holder a bundle — so the second
+    reading was dropped.
+
+    The third case below is the deliberate consequence of dropping it, asserted
+    here once because it is the one thing that changed for existing data: a
+    person on the «Працівник» bundle whose post string still says
+    'shift_supervisor' is NOT management. On the plant nobody is in that state
+    — the migration is guarded on the bundle as well as the post, and the two
+    real holders wore full authority — but a row put there by hand, or a post
+    string typed before the dictionary existed, now reads as what it is: a job
+    title, not a grant. Reading authority out of free text a director may
+    rename was one rename away from being wrong in both directions.
+    """
     by_bundle = await make_worker("super_admin", specialization="solderer")
-    by_post = await make_worker("worker", specialization="shift_supervisor")
+    by_new_bundle = await make_worker("shift_lead", specialization="shift_supervisor")
+    post_string_only = await make_worker("worker", specialization="shift_supervisor")
     plain = await make_worker("worker", specialization="solderer")
 
     assert is_management_worker(by_bundle) is True
-    assert is_management_worker(by_post) is True
+    assert is_management_worker(by_new_bundle) is True
+    assert is_management_worker(post_string_only) is False
     assert is_management_worker(plain) is False
 
 

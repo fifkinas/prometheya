@@ -10,15 +10,16 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.future import select
 
 from core.logger import logger
+from core.permissions import Permission
 from database.config import AsyncSessionLocal
-from database.models import Worker
+from services.role_service import workers_with_permission
 from services.telegram_service import escape_html, notify_chats
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 
 async def analyze_stock_and_predict():
-    """🤖 AI analytics: works out how many days the materials will last and warns the director."""
+    """🤖 AI analytics: how many days the materials last, and a warning to whoever buys them."""
     from sqlalchemy import func
 
     from database.models import Material, MaterialTransaction
@@ -73,13 +74,22 @@ async def analyze_stock_and_predict():
                     alerts.append(f"🚨 <b>{name}</b>: ПОВНІСТЮ ЗАКІНЧИВСЯ НА СКЛАДІ!")
 
             if alerts:
-                res_dir = await db.execute(
-                    select(Worker).where(
-                        Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)
-                    )
-                )
-                directors = res_dir.scalars().all()
-                chat_ids = {d.tg_chat_id for d in directors}
+                # The message says «Час робити закупівлі!», so the reader has
+                # to be somebody who may act on the warehouse rather than only
+                # look at it. MANAGE_WAREHOUSE is that right — VIEW_WAREHOUSE
+                # is the reading half and would tell a foreman to go and buy
+                # cable he cannot book in. Today: «Директор» and «Програміст»,
+                # plus whatever storekeeper's bundle the director ticks it
+                # into, which is the point of deriving it.
+                #
+                # It read `system_role == "super_admin"` until «Ж-1b»
+                # (05.09.2026), a literal that named the director and the
+                # shift supervisor because both wore the top bundle. The shift
+                # supervisor is off it now and is deliberately NOT here: his
+                # eleven rights include VIEW_WAREHOUSE and stop there — he
+                # settles the working day, he does not order materials.
+                recipients = await workers_with_permission(db, Permission.MANAGE_WAREHOUSE)
+                chat_ids = {d.tg_chat_id for d in recipients}
 
                 msg = "🤖 <b>AI ПРОГНОЗ СКЛАДУ</b> 🤖\n\nЧас робити закупівлі! Наступні матеріали критично закінчуються:\n\n"
                 msg += "\n\n".join(alerts)

@@ -860,7 +860,7 @@ async def delete_action_log(
     db: AsyncSession = Depends(get_db),
     # Its own right, and not MANAGE_SYSTEM above. Reading the journal is what
     # management does; removing a line from it is what the person who
-    # maintains the system does, and «Керівник» is who the journal is a record
+    # maintains the system does, and «Директор» is who the journal is a record
     # OF. c8f3d1a7b264 seeds DELETE_ACTION_LOGS to «Програміст» and nowhere
     # else — the owner can still tick it elsewhere from «Системні ролі», which
     # is the point of rights being data.

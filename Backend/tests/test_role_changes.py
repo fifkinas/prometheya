@@ -6,8 +6,8 @@ Before this endpoint existed, NOTHING ever wrote workers.system_role: a
 the frontend trusted a stale localStorage role on top of that. The rules
 pinned here: MANAGE_SYSTEM only; below the top tier you assign roles STRICTLY
 below your own and only to people strictly below you, while full authority
-reaches its own tier too — so one «Керівник» may demote another and hand out
-«Керівник» itself; never to yourself, in either case; and every change bumps
+reaches its own tier too — so one «Директор» may demote another and hand out
+«Директор» itself; never to yourself, in either case; and every change bumps
 token_version, so the victim's live cookie answers 401 — not 403 — on its next
 request.
 
@@ -133,7 +133,7 @@ async def test_a_foreman_cannot_change_roles(client, make_worker, auth_cookie):
 
 async def test_below_the_top_tier_nobody_mints_an_equal_role(db, make_worker):
     """
-    The strictly-below rule as it still stands for everyone under «Керівник».
+    The strictly-below rule as it still stands for everyone under «Директор».
 
     Called on the service directly, not over HTTP: no bundle short of full
     authority carries MANAGE_SYSTEM today, so a foreman is stopped by the route
@@ -153,7 +153,7 @@ async def test_below_the_top_tier_nobody_mints_an_equal_role(db, make_worker):
 async def test_the_top_tier_demotes_its_own(client, db, make_worker, auth_cookie):
     """
     The complaint this batch answers: with a strictly-below ladder at the top,
-    a plant with two «Керівники» had nobody able to correct either of them.
+    a plant with two «Директори» had nobody able to correct either of them.
     """
     director = await make_worker("super_admin")
     peer = await make_worker("super_admin")
@@ -209,11 +209,11 @@ async def test_the_top_tier_moves_sideways_on_its_own(
 ):
     """Two bundles on rank 6 gain nothing from the swap, so it is allowed.
 
-    Refusing it outright left the plant's only «Керівник» unable to move to the
-    peer bundle beside him — there was nobody senior enough to do it for him,
-    because nobody is (owner report, 19.08.2026). The peer was «Директор» then;
-    it is created here, because e5b2c8a41f36 retired that duplicate and the
-    rule now serves the bundles the plant invents.
+    Refusing it outright left the plant's only full-authority holder unable to
+    move to the peer bundle beside him — there was nobody senior enough to do
+    it for him, because nobody is (owner report, 19.08.2026). The peer in that
+    report was the duplicate bundle e5b2c8a41f36 retired, so the one here is
+    created by the fixture: the rule serves the bundles the plant invents now.
     """
     boss = await make_worker("super_admin")
 
@@ -717,7 +717,7 @@ async def test_a_bundle_edit_that_reaches_the_actor_hands_back_a_cookie(
     has to carry a replacement cookie or the director watches every panel
     empty out.
 
-    The two rights left standing are the floor «Керівник» may not drop below,
+    The two rights left standing are the floor «Директор» may not drop below,
     which is why the list reads this short: everything else about the bundle
     can go, and the break-glass account still opens the panel that puts it
     back.

@@ -704,7 +704,7 @@ async def update_worker_profile(
     if requested_stealth or sent_until or sent_reason:
         if not has_full_authority(current_user):
             raise HTTPException(
-                status_code=403, detail="Стелс-режим може змінювати лише «Керівник»"
+                status_code=403, detail="Стелс-режим може змінювати лише «Директор»"
             )
 
         new_reason = (

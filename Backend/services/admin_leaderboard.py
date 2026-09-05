@@ -92,9 +92,10 @@ async def get_leaderboard_data(
     """The roster every management screen is built from.
 
     `full_authority` is not a display preference — it decides what leaves the
-    server at all. Everyone holding VIEW_ALL_LOGS reads this route: «Керівник»,
-    «Бригадир» and the HR manager alike. A field the screen does not draw is
-    still a field in the browser, and the network tab is one keystroke away.
+    server at all. Everyone holding VIEW_ALL_LOGS reads this route: «Директор»,
+    «Програміст», «Керівник зміни», «Бригадир» and the HR manager alike. A
+    field the screen does not draw is still a field in the browser, and the
+    network tab is one keystroke away.
 
     One group travels only at full authority, and it is a group rather than a
     list so that the next field added joins the right side by itself: the four
@@ -118,10 +119,11 @@ async def get_leaderboard_data(
     a line of its own, and the line the owner drew is the office against the
     shop floor: how the plant employs somebody is the plant's tax exposure, and
     a foreman marking his crew present has no part in it. `EXPORT_SALARY` is
-    the right that already draws exactly that line — «Керівник» and the HR
-    manager hold it, «Бригадир» was deliberately excluded from it (audit
-    26.08.2026, M-4) — so this rides on it rather than inventing a second
-    vocabulary for the same distinction. «Працює з» travels beside it: it is
+    the right that already draws exactly that line — «Директор», «Програміст»
+    and the HR manager hold it, «Бригадир» was deliberately excluded from it
+    (audit 26.08.2026, M-4) and «Керівник зміни» was never given it — so this
+    rides on it rather than inventing a second vocabulary for the same
+    distinction. «Працює з» travels beside it: it is
     innocuous by itself, but it is only ever drawn next to the other one, and
     two gates for one card is how a screen ends up half-populated.
 

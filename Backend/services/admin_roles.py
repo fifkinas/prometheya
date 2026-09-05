@@ -109,11 +109,12 @@ async def update_worker_role(
 
     Your OWN role is the one exception, and it is narrow: a full-authority
     actor may move sideways within their own rank and nowhere else. «Директор»
-    and «Керівник» share rank 6, so that swap gains nothing and costs nothing —
-    yet it was refused outright, leaving the only «Керівник» on the plant with
-    no way to become «Директор» at all (owner report, 19.08.2026). Downward is
-    still forbidden, and that is the point of the rule: nobody may strip their
-    own authority and leave the plant with no one able to give it back.
+    and «Програміст» share rank 6 today, so that swap gains nothing and costs
+    nothing — yet the move was refused outright in August, when the pair on
+    that step was «Директор» and «Керівник» and the one holder of the second
+    had no way to become the first at all (owner report, 19.08.2026). Downward
+    is still forbidden, and that is the point of the rule: nobody may strip
+    their own authority and leave the plant with no one able to give it back.
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
@@ -364,7 +365,7 @@ async def reset_worker_password(
     if role_rank(current_user.system_role) < FULL_AUTHORITY_RANK:
         raise HTTPException(
             status_code=403,
-            detail="Скидати пароль можуть лише «Керівник» і «Програміст»",
+            detail="Скидати пароль можуть лише «Директор» і «Програміст»",
         )
 
     # Your own is a lock you would be throwing away the key to: the reset ends

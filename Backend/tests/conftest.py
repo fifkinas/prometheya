@@ -363,13 +363,15 @@ def device_cookie(db: AsyncSession):
 
 @pytest_asyncio.fixture
 async def peer_bundle(db) -> str:
-    """A second bundle standing on rank 6, beside «Керівник».
+    """A second bundle standing on rank 6, beside «Директор».
 
-    «Директор» used to be it and was retired as a duplicate (e5b2c8a41f36), so
-    the shipped map has exactly one bundle at full authority. The rules that
-    only mean something between PEERS at the top -- the sideways move, editing
-    an equal -- need a second one, and a bundle the plant invents is what they
-    will actually be applied to from now on.
+    There were two of them once and one was retired as a duplicate
+    (e5b2c8a41f36); «Ж-1b» gave the survivor the retired one's name, so the
+    shipped map still has exactly one bundle at full authority and it is now
+    called «Директор». The rules that only mean something between PEERS at the
+    top -- the sideways move, editing an equal -- need a second one, and a
+    bundle the plant invents is what they will actually be applied to from now
+    on.
     """
     code = "deputy_director"
     db.add(
@@ -383,7 +385,7 @@ async def peer_bundle(db) -> str:
             long_session=True,
         )
     )
-    # The same rights «Керівник» carries. Rank alone decides who may edit whom,
+    # The same rights «Директор» carries. Rank alone decides who may edit whom,
     # but a peer at the top with an empty rights list is not a peer -- anyone
     # moved onto it is holding a cookie that opens nothing, and the tests that
     # follow the cookie afterwards would be measuring the empty bundle rather

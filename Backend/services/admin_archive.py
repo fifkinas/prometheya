@@ -76,7 +76,7 @@ async def remove_worker(
     if worker.system_role in management_roles() and not has_full_authority(current_user):
         verb = "архівувати" if mode == "archive" else "видаляти"
         raise HTTPException(
-            status_code=403, detail=f"Відмова: {verb} керівництво може лише «Керівник»!"
+            status_code=403, detail=f"Відмова: {verb} керівництво може лише «Директор»!"
         )
     if worker.system_role == "super_admin" and worker.id == 1:
         raise HTTPException(status_code=403, detail="Неможливо видалити найпершого Творця!")
@@ -215,7 +215,7 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
     if worker.system_role in management_roles() and not has_full_authority(current_user):
         raise HTTPException(
             status_code=403,
-            detail="Відмова: повертати керівництво з архіву може лише «Керівник»!",
+            detail="Відмова: повертати керівництво з архіву може лише «Директор»!",
         )
     if worker.archived_at is None:
         raise HTTPException(status_code=409, detail=f"{worker.full_name} не в архіві")

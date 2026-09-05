@@ -105,8 +105,18 @@ async def test_an_ordinary_foreman_still_sees_the_whole_plant(db, make_worker):
 async def test_a_senior_still_sees_management_whatever_their_trade(db, make_worker):
     """Kept from the 19.08.2026 report: whoever holds «Старший зварник» saw
     welders only, so the director was in nobody's list and nobody could mark
-    him. The trade filter narrows the trade; it does not narrow management."""
+    him. The trade filter narrows the trade; it does not narrow management.
+
+    The BUNDLE is what the arm reads, and since «Ж-1b» (05.09.2026) that is all
+    it reads: a second arm used to match «director» and «shift_supervisor» in
+    the post column as well, back when those two job titles had no dictionary
+    row and no bundle behind them. «Керівник зміни» is here as the case that
+    would have been lost with that arm and is not, because the post now hands
+    out a management bundle of its own.
+    """
     senior = await make_worker("sub_admin", specialization="senior_welder")
     director = await make_worker("super_admin", specialization="director")
+    shift_lead = await make_worker("shift_lead", specialization="shift_supervisor")
 
     assert await sees(db, senior, director)
+    assert await sees(db, senior, shift_lead)

@@ -413,8 +413,12 @@ async def _admin_chat_ids(db):
     defect: a hand-kept pair of codes cannot see a bundle a director builds at
     runtime, and it also told people who had left the plant).
 
-    SUBMIT_REPORTS is «runs a brigade», held by exactly «Керівник» and
-    «Бригадир» today, so this notice reaches the same phones it always has.
+    SUBMIT_REPORTS is «runs a brigade» — «Директор», «Програміст»,
+    «Керівник зміни», «Бригадир» and «Старший» today, plus every post bundle
+    cloned from one of them. The list is derived and not maintained, which is
+    why «Ж-1b» (05.09.2026) added a bundle to it and this file did not have to
+    be opened: the new shift lead's phone joined the notice because the bundle
+    holds the right, not because anybody remembered this line.
 
     `skip_hidden` stays at its default: the day's export landing on Drive is
     an ordinary mailing about the plant's paperwork, not an alarm somebody in

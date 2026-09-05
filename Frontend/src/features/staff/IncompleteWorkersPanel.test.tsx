@@ -56,7 +56,7 @@ beforeEach(() => {
         status: 'success',
         permissions: ['register_workers'],
     });
-    vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: [] });
 });
 
 describe('IncompleteWorkersPanel', () => {
@@ -109,9 +109,9 @@ describe('IncompleteWorkersPanel', () => {
      * on a post the director typed last week is most likely to be standing.
      */
     it('names a post the director typed, and falls back for a code the dictionary lacks', async () => {
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'motalnyk', label: 'Мотальник' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'motalnyk', label: 'Мотальник' }],
+        });
         vi.mocked(staffApi.getIncompleteWorkers).mockResolvedValue([
             person({ specialization: 'motalnyk' }),
             person({ id: 2, full_name: 'Петренко Петро', specialization: 'senior_welder' }),
@@ -130,9 +130,9 @@ describe('IncompleteWorkersPanel', () => {
             status: 'success',
             permissions: ['view_all_logs'],
         });
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'solderer', label: 'Мотальник' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'solderer', label: 'Мотальник' }],
+        });
         vi.mocked(staffApi.getIncompleteWorkers).mockResolvedValue([
             person({ specialization: 'solderer' }),
         ]);

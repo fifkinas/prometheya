@@ -232,8 +232,11 @@ async def test_reset_permissions(client, make_worker, auth_cookie):
     the HR manager may not.
 
     «HR-Менеджер» rather than a supervisor because the point is a bundle that
-    corrects the calendar WITHOUT full authority, and it is the only one left
-    since e5b2c8a41f36 retired «Керівник зміни».
+    corrects the calendar WITHOUT full authority. She was the only one of those
+    from e5b2c8a41f36 until «Ж-1b» (05.09.2026) put «Керівник зміни» back at
+    rank 5 holding the same right; who else holds it is
+    tests/test_attendance_override_rights.py, and what is pinned here is that
+    neither of them may erase the WHOLE day.
     """
     line_worker = await make_worker("worker")
     foreman = await make_worker("sub_admin")

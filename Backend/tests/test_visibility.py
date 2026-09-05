@@ -187,9 +187,10 @@ async def test_a_foreman_cannot_touch_stealth(db, client, make_worker, auth_cook
     )
 
     assert response.status_code == 403, response.text
-    # The refusal names the bundle, not a job title: «директор» stopped being
-    # one anybody holds when e5b2c8a41f36 retired it.
-    assert "«Керівник»" in response.json()["detail"]
+    # The refusal names the bundle, and since «Ж-1b» (05.09.2026) the bundle is
+    # called «Директор» — the same code, the same rank, the same break-glass
+    # protection, under the word the owner reads at the head of the org chart.
+    assert "«Директор»" in response.json()["detail"]
     await db.refresh(worker)
     assert worker.is_hidden is False, "the refused write still landed"
 
@@ -338,19 +339,33 @@ async def test_a_personal_revocation_takes_a_foreman_off_the_board(
     assert keeps_it.id in board_ids, "the revocation reached the wrong people"
 
 
-async def test_the_legacy_management_job_titles_stay_on_the_board(client, make_worker, auth_cookie):
-    """«Директор» and «Керівник зміни» are job titles four people still hold and
-    no bundle grants — e5b2c8a41f36 retired both as roles and left the strings
-    in `specialization`. The second OR arm of the audience is theirs; without it
-    the move to asking by capability would have quietly removed them."""
-    director = await make_worker("super_admin")
-    legacy_director = await make_worker("worker", specialization="director")
-    supervisor = await make_worker("worker", specialization="shift_supervisor")
+async def test_the_two_top_job_titles_are_on_the_board_through_their_bundle(
+    client, make_worker, auth_cookie
+):
+    """The audience is SUBMIT_REPORTS, and now it is that alone.
+
+    A second OR arm used to sit beside it, matching the strings «director» and
+    «shift_supervisor» in the POST column, because those two job titles
+    predated «Довідник посад» and their holders belonged on this board with no
+    bundle saying so. «Ж-1b» (05.09.2026) gave both a dictionary row and a real
+    `post_{id}` bundle cut from «Директор» and «Керівник зміни», so the right
+    the person actually holds answers the question the string was standing in
+    for — and the arm went, along with the last place in the codebase where
+    authority was read out of free text.
+
+    Both directions are asserted, because dropping the arm changes one of them:
+    a person on the «Працівник» bundle whose post string still reads
+    'shift_supervisor' is off this board now, and rightly — «Працівник» grants
+    no SUBMIT_REPORTS, so there is no shift of his for anybody to wait on."""
+    director = await make_worker("super_admin", specialization="director")
+    shift_lead = await make_worker("shift_lead", specialization="shift_supervisor")
+    post_string_only = await make_worker("worker", specialization="shift_supervisor")
 
     board_ids = await _status_board_ids(client, auth_cookie(director))
 
-    assert legacy_director.id in board_ids, "the legacy «Директор» job title fell off the board"
-    assert supervisor.id in board_ids, "the legacy «Керівник зміни» job title fell off the board"
+    assert director.id in board_ids, "the holder of the post «Директор» fell off the board"
+    assert shift_lead.id in board_ids, "the holder of the post «Керівник зміни» fell off the board"
+    assert post_string_only.id not in board_ids, "a job title alone still put him on the board"
 
 
 async def test_an_archived_foreman_is_off_the_board(client, make_worker, auth_cookie):

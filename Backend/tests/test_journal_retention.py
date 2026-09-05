@@ -92,7 +92,7 @@ class TestTheMonthlyPass:
         """The reason «Ролі» and «Доступ» are not on the cosmetic list.
 
         The owner's own list named them beside the telephone numbers, but in
-        THIS codebase «Ролі» is «Змінено роль 'Іваненко': Бригадир → Керівник»
+        THIS codebase «Ролі» is «Змінено роль 'Іваненко': Бригадир → Директор»
         and «Доступ» is «Надано доступ до Панелі керування» — the two lines the
         audit of 26.08.2026 existed to be able to read. A year is not too old
         for the question «коли ми дали цій людині панель».
@@ -265,7 +265,7 @@ class TestDeletingOneEntry:
 
     async def test_not_even_the_owner_of_the_plant(self, client, db, make_worker, auth_cookie):
         """`delete_action_logs` is the single right «Програміст» holds and
-        «Керівник» does not — the one thing the top of the ladder cannot do to
+        «Директор» does not — the one thing the top of the ladder cannot do to
         its own audit trail. It is an editable row in «Системні ролі» like
         every other, so this pins the DEFAULT, not a ceiling."""
         entry = await _write(db, "Явка", days_old=1)

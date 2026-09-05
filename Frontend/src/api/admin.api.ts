@@ -152,7 +152,7 @@ const FOREMAN_ROLES = new Set(['sub_admin']);
  * The stealth flags are optional AND the backend now treats an omitted field
  * as "leave it alone" (it used to default to `false`, so a partial payload
  * silently un-hid a worker — the mobile admin panel did exactly that). Only
- * «Керівник» may send them; anyone else gets a 403.
+ * «Директор» may send them; anyone else gets a 403.
  */
 export interface WorkerProfileUpdate {
     specialization: string;
@@ -250,7 +250,7 @@ export const WorkerRightsSchema = z.object({
     granted: z.array(z.string()),
     revoked: z.array(z.string()),
     effective: z.array(z.string()),
-    /** The break-glass pair on a «Керівник» wearer — not strippable by anybody. */
+    /** The break-glass pair on a «Директор» wearer — not strippable by anybody. */
     locked: z.array(z.string()),
     editable: z.boolean(),
     refusal: z.string().nullable(),
@@ -446,7 +446,7 @@ export const adminApi = {
     /**
      * The emergency door: takes the password away without knowing it.
      *
-     * «Керівник» and «Програміст» only — the server checks the rank, not this
+     * «Директор» and «Програміст» only — the server checks the rank, not this
      * file. Every session of theirs dies, and the next time they type their
      * number the login form asks them to think of a new password.
      */

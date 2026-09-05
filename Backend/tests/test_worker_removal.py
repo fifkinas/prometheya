@@ -140,7 +140,7 @@ async def test_a_foreman_cannot_delete_management(db, make_worker):
 
 async def test_a_director_deletes_another_director(db, make_worker):
     """
-    The top tier manages its own: «Директор» and «Керівник» are level, so
+    The top tier manages its own: «Директор» and «Програміст» are level, so
     either may remove the other. Before this, two directors could not correct
     each other at all — the strictly-below ladder blocked both directions.
     """

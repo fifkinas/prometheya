@@ -4,12 +4,14 @@ The owner, 21.08.2026: «я не могу поставить галочки». T
 were behind that one sentence.
 
 The first was the ladder. A bundle on rank 6 could only be edited from strictly
-above it, and there is nothing above rank 6 — so «Керівник» could not touch the
-bundle «Керівник», nor any peer bundle beside it. That is one step stricter
-than the ladder the same system applies to people, where full authority manages
-its own step. (The bundle in the original report was «Директор»; e5b2c8a41f36
-retired it as a duplicate of «Керівник», and the rule it exposed is unchanged —
-what the tests below stand on now is a peer bundle the director creates.)
+above it, and there is nothing above rank 6 — so the person at the top could
+not touch the bundle he was wearing, nor any peer bundle beside it. That is one
+step stricter than the ladder the same system applies to people, where full
+authority manages its own step. (There were two rank-6 bundles in the original
+report; e5b2c8a41f36 retired one of them as a duplicate, «Ж-1b» gave the
+survivor its name back — it is «Директор» now, code unchanged — and the rule
+the report exposed is unchanged too. What the tests below stand on is a peer
+bundle the director creates.)
 
 The second was a flat wall: the recovery account's rights «не змінюються».
 Removing the wall entirely would let a director untick MANAGE_SYSTEM on the
@@ -36,7 +38,7 @@ FOREMAN_RIGHTS = [p.value for p in BUILTIN_ROLES["sub_admin"].permissions]
 def _edit(**over) -> dict:
     """A whole-bundle PUT body, since the matrix has no notion of a partial row."""
     body = {
-        "label": "Керівник",
+        "label": "Директор",
         "rank": 6,
         "permissions": FULL_RIGHTS,
         "is_management": True,
@@ -78,7 +80,7 @@ async def test_the_recovery_bundle_is_editable_like_any_other_now(client, make_w
     res = await client.put(
         "/api/v1/admin/roles/super_admin",
         json=_edit(
-            label="Керівник заводу",
+            label="Директор заводу",
             permissions=[p for p in RECOVERY_RIGHTS if p != "manage_warehouse"],
         ),
         headers=auth_cookie(director),
@@ -96,7 +98,7 @@ async def test_the_recovery_bundle_keeps_the_two_rights_it_repairs_with(
     res = await client.put(
         "/api/v1/admin/roles/super_admin",
         json=_edit(
-            label="Керівник",
+            label="Директор",
             permissions=[p for p in RECOVERY_RIGHTS if p != "manage_system"],
         ),
         headers=auth_cookie(director),
@@ -104,7 +106,7 @@ async def test_the_recovery_bundle_keeps_the_two_rights_it_repairs_with(
 
     assert res.status_code == 403, res.text
     # The refusal names what it is protecting, not just «не можна».
-    assert "Керівник" in res.json()["detail"]
+    assert "Директор" in res.json()["detail"]
 
 
 async def test_the_recovery_bundle_cannot_be_walked_down_the_ladder(
@@ -116,7 +118,7 @@ async def test_the_recovery_bundle_cannot_be_walked_down_the_ladder(
 
     res = await client.put(
         "/api/v1/admin/roles/super_admin",
-        json=_edit(label="Керівник", rank=3, permissions=RECOVERY_RIGHTS),
+        json=_edit(label="Директор", rank=3, permissions=RECOVERY_RIGHTS),
         headers=auth_cookie(director),
     )
 

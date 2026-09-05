@@ -7,7 +7,7 @@ in `role_permissions`, both editable from the control panel.
 
 That trade is the dangerous half of the batch: rights that are data are rights
 that can be switched off with a click, including the click that locks the last
-«Керівник» out of the plant. Three things hold the floor up:
+«Директор» out of the plant. Three things hold the floor up:
 
 1.  **`BUILTIN_ROLES` below is a complete, working access map.** It is what
     ships in the image, what the migration seeds the table from, and what every
@@ -87,18 +87,21 @@ class RoleRecord:
 # you; at the top tier the comparison flips to «not higher than mine», so two
 # holders of full authority can still edit each other. That carve-out was
 # written for the «Директор»/«Керівник» tie of the original seven bundles and
-# outlived it: e5b2c8a41f36 retired «Директор» as a second name for the same
-# fourteen rights, and the rule now serves the ordinary case of one «Керівник»
-# having to demote another. Ranks are comparative-only and never persisted in
-# a token, so renumbering is safe.
+# has now outlived it twice: e5b2c8a41f36 retired «Директор» as a second name
+# for the same fourteen rights, and «Ж-1b» (05.09.2026) handed that name to the
+# bundle that survived. The tie it settles today is «Директор»/«Програміст» —
+# the person paying for the plant taking the maintenance bundle back off
+# whoever holds it, which is the one direction a rank rule must never block.
+# Ranks are comparative-only and never persisted in a token, so renumbering is
+# safe.
 FULL_AUTHORITY_RANK = 6
 
 # From here up a role settles the day across the whole plant: it hears about a
 # shift submitted, recalled or disputed, and it may edit any brigade's shift
 # rather than only its own. Derived from the ladder rather than from a
-# permission because no right marks the difference — a foreman holds strictly
-# MORE rights than the old «Керівник зміни» did (DELETE_WORKERS) and still must
-# not be told about every brigade's paperwork.
+# permission because no right marks the difference — a foreman holds a right
+# «Керівник зміни» does not (DELETE_WORKERS) and still must not be told about
+# every brigade's paperwork.
 #
 # Moved 4 → 5 on 27.08.2026, when «HR-Менеджер» rose to rank 4 so she could
 # edit a foreman's card. Left at 4 that raise would also have made her a
@@ -111,26 +114,15 @@ FULL_AUTHORITY_RANK = 6
 #
 # So the two things are different axes, and the number is where they part:
 # authority over PEOPLE is the rank ladder, authority over SHIFTS starts here.
-# Today only «Керівник» and «Програміст» (6) clear it, which is exactly who
-# cleared it before the move — nobody's alerts changed.
 #
-# The step stays a threshold rather than a list of codes: a bundle the plant
-# invents next month at rank 5 starts receiving the alerts without anyone
-# editing this file, which is the whole reason it is a number.
+# The step itself stood empty from that move until «Ж-1b» (05.09.2026), and it
+# does not any more: «Керівник зміни» below stands exactly on it. That is the
+# job the number was written for — the person who settles the day across every
+# brigade and still may not hand out a bundle, reset a day's attendance or open
+# the payroll workbook. The bundle joined all five behaviours by being created
+# at rank 5, with no edit here and none in the five call sites, which is the
+# whole reason this line is a threshold and not a list of codes.
 SUPERVISOR_RANK = 5
-
-# Post values that were bundle codes before «Довідник посад» existed, and
-# still sit in `workers.specialization` for four people. They are not bundles
-# any more -- e5b2c8a41f36 retired both -- and they are in no row of the
-# posts dictionary either, so nothing in the application would call their
-# holders management without this list.
-#
-# Kept rather than migrated because a post is a job title and these four hold
-# those job titles: rewriting «Директор» to «Груп лідер» in somebody's row to
-# tidy up a role table would be a lie about what they do. New ones cannot be
-# created -- admin_posts.MANAGEMENT_SPECIALIZATIONS refuses the codes -- so the
-# list is closed and will only ever shrink.
-LEGACY_MANAGEMENT_SPECIALIZATIONS = ("director", "shift_supervisor")
 
 # Every post carries its own auto-managed bundle («базові права посади»),
 # created by the D1 migration and by create_specialization, and named after
@@ -150,19 +142,32 @@ def post_role_code(spec_id: int) -> str:
 
 
 # A role nobody ordered sorts to the BOTTOM. Defaulting to 0 would park an
-# unknown role above «Керівник», which is the one place it must not be.
+# unknown role above «Директор», which is the one place it must not be.
 UNORDERED_ROLE = 999
 
 # display_order ascending, in tens, so a new bundle slots between two without
-# renumbering. The owner reads this list as the hierarchy, so the order is
-# explicit rather than inferred from `rank` — which does not distinguish the
-# bundles finely enough to sort them and was never meant to. «Керівник» opens
-# at 20 rather than 10: the gap is where «Директор» used to sit, and closing it
-# would renumber a column that exists precisely so nothing has to be renumbered.
+# renumbering. Since «Ж-1b» (05.09.2026) the owner reads this list top to bottom
+# as the plant's org chart, so the order is explicit rather than inferred from
+# `rank` — which does not distinguish the bundles finely enough to sort them
+# and was never meant to. «Директор» opens at 20 rather than 10: 10 is where
+# the retired bundle of that name used to sit and it stays free. The spacing
+# then paid for itself — «Керівник зміни» went in at 35, between «Програміст»
+# (30) and «Бригадир» (40), and not one other number moved.
 BUILTIN_ROLES: dict[str, RoleRecord] = {
+    # «Керівник» until «Ж-1b» (owner, 05.09.2026: «нету бригадиров, нет директора»
+    # — the list of bundles was not the plant's org chart and had to become it).
+    # The label moved and nothing else did: the code is what sits in
+    # `workers.system_role` and in every token, and the break-glass protection
+    # in `services/role_service.py` keys on the code, not on the name.
+    #
+    # The post «Директор» in «Довідник посад» is a different thing wearing the
+    # same word — an ordinary dictionary row with its own `post_{id}` clone,
+    # deletable and editable. This row is the protected original, and it is
+    # deliberately still worn by one person: protection on a bundle nobody
+    # wears guards nothing.
     "super_admin": RoleRecord(
         code="super_admin",
-        label_uk="Керівник",
+        label_uk="Директор",
         rank=FULL_AUTHORITY_RANK,
         display_order=20,
         is_management=True,
@@ -196,7 +201,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # whoever holds it. A rank of 7 would have made the programmer unremovable
     # by the person paying for the plant, which is the wrong way round.
     #
-    # It holds every right «Керівник» holds plus DELETE_ACTION_LOGS, and that
+    # It holds every right «Директор» holds plus DELETE_ACTION_LOGS, and that
     # one right is the reason the bundle exists at all: erasing a line of the
     # journal is maintenance, not management, and management should not be able
     # to edit the record of what management did.
@@ -228,6 +233,50 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.MANAGE_SYSTEM,
             Permission.ACCESS_CONTROL_PANEL,
             Permission.DELETE_ACTION_LOGS,
+        ],
+    ),
+    # The person who settles the working day, one step under the two who own
+    # the plant. New with «Ж-1b» (owner, 05.09.2026); the code is `shift_lead`
+    # and not `shift_supervisor` on purpose — the latter is a POST people carry
+    # in `workers.specialization`, and it is also the code of a bundle
+    # e5b2c8a41f36 deleted. Bundle codes and post codes are two namespaces that
+    # must stay visibly apart.
+    #
+    # It stands on SUPERVISOR_RANK rather than on a number of its own. That
+    # threshold was written for this job in the first place: the five shift
+    # behaviours (`assert_can_edit_shift`, recalling another foreman's shift,
+    # the recall-after-export alert, disputing a report on a day without a
+    # shift of one's own, the «табель розблоковано» audience) all read the
+    # ladder, so putting the bundle here is what joins it to them, and nothing
+    # had to be listed anywhere.
+    #
+    # The rights are «Операційний день» (owner, 05.09.2026): everything the day
+    # needs — attendance across every brigade, people in and out, the foreman
+    # panel, reading stock, the control panel — and none of the director's
+    # keys. No ASSIGN_ROLES, no MANAGE_SYSTEM (the audit log, the printers,
+    # «скинути явку за день»), no EXPORT_SALARY, no DELETE_WORKERS: archiving
+    # is reversible and deleting is not, and the retired bundle of this name
+    # did not hold it either. The owner ticks anything else in «Системні ролі»
+    # like on any other bundle — this list is only where it starts.
+    "shift_lead": RoleRecord(
+        code="shift_lead",
+        label_uk="Керівник зміни",
+        rank=SUPERVISOR_RANK,
+        display_order=35,
+        is_management=True,
+        long_session=True,
+        permissions=[
+            Permission.PRINT_LABELS,
+            Permission.PRINT_TRAINEE_LABELS,
+            Permission.VIEW_OWN_LOGS,
+            Permission.VIEW_ALL_LOGS,
+            Permission.OVERRIDE_ATTENDANCE,
+            Permission.DOWNLOAD_EXCEL,
+            Permission.REGISTER_WORKERS,
+            Permission.ARCHIVE_WORKERS,
+            Permission.SUBMIT_REPORTS,
+            Permission.VIEW_WAREHOUSE,
+            Permission.ACCESS_CONTROL_PANEL,
         ],
     ),
     "sub_admin": RoleRecord(
@@ -271,10 +320,12 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # their phone number and their post, and the refusal read as a bug on the
     # shop floor because from HR's side there is no difference between those
     # cards and any other. 4 clears rank 3 and still stops below 6, so
-    # «Керівник» and «Програміст» remain hers to look at and not to edit.
+    # «Директор» and «Програміст» remain hers to look at and not to edit.
     #
     # It deliberately does NOT make her a supervisor of shifts — see
-    # SUPERVISOR_RANK above, which moved to 5 in the same change.
+    # SUPERVISOR_RANK above, which moved to 5 in the same change and is where
+    # «Керівник зміни» has stood since «Ж-1b». Rank 4 is below it, so she is
+    # still not told about anybody's shift paperwork.
     "hr": RoleRecord(
         code="hr",
         label_uk="HR-Менеджер",

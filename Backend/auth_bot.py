@@ -20,8 +20,10 @@ from core.logger import logger
 from core.passwords import burn_verification_time, verify_and_upgrade_secret
 from core.permissions import Permission
 from core.redis_client import redis_client, redis_get_str
-from core.role_registry import ensure_roles_fresh, password_2fa_roles
+from core.role_registry import ensure_roles_fresh, password_2fa_roles, role_label
+from core.schemas import post_label
 from core.security import permissions_for
+from core.spec_registry import ensure_specs_fresh
 from database.config import AsyncSessionLocal
 from database.models import MaterialTransaction, Shift, Worker
 from services.announce_service import speak_text
@@ -111,9 +113,9 @@ async def _brigade_leader(db, chat_id) -> Worker | None:
 
     SUBMIT_REPORTS is «runs a brigade», which is who all three callers have
     always been for — the plant's loudspeaker, and both doors into an appeal
-    against a shift report. It is held by exactly «Керівник» and «Бригадир»
-    today, so no audience moves; widening or narrowing one is the owner's call,
-    not a side effect of a repair.
+    against a shift report. Who holds it is the owner's call and moves when he
+    makes one: «Ж-1b» (05.09.2026) put «Керівник зміни» on the list, and that is
+    the bundle joining the audience, not a repair quietly widening it.
 
     A separate process from the API, so it learns about new bundles through the
     cache TTL, exactly as the login handlers do.
@@ -265,8 +267,9 @@ async def _open_login_link(chat_id, ticket):
 async def callback_reject_shift(call):
     """Only somebody who may reopen a day may press 'Reject report'.
 
-    Which is «Керівник» and nobody else today, hence the alert text -- but the
-    check below asks for the right rather than for the name.
+    Which is «Директор» and «Програміст» today, and the alert names the first
+    of them because it is the one a foreman on the shop floor would go and
+    find -- but the check below asks for the right rather than for the name.
     """
     try:
         shift_id = int(call.data.split("_")[2])
@@ -277,10 +280,10 @@ async def callback_reject_shift(call):
                 # By the right (audit 26.08.2026, M-8). Rejecting a submitted
                 # report is the bot's twin of `POST /director/timesheet/{date}/
                 # reopen`, which is gated on MANAGE_SYSTEM — and MANAGE_SYSTEM
-                # is held by «Керівник» alone today, so the code this replaces
-                # named the same one person. The difference is that a bundle
-                # built next month is now included by holding the right rather
-                # than by somebody remembering to edit this line.
+                # is held by «Директор» and «Програміст» today, so the code
+                # this replaces named the same people. The difference is that
+                # a bundle built next month is now included by holding the
+                # right rather than by somebody remembering to edit this line.
                 await ensure_roles_fresh(db)
                 res_adm = await db.execute(select(Worker).where(Worker.tg_chat_id == admin_tg_id))
                 candidate = res_adm.scalar_one_or_none()
@@ -294,7 +297,7 @@ async def callback_reject_shift(call):
                 if not admin:
                     await bot.answer_callback_query(
                         call.id,
-                        "❌ Тільки Керівник може відхиляти звіт!",
+                        "❌ Тільки Директор може відхиляти звіт!",
                         show_alert=True,
                     )
                     return
@@ -793,7 +796,23 @@ async def _link_and_congratulate(db, worker, chat_id):
     worker.tg_chat_id = str(chat_id)
     await db.commit()
 
-    role_disp = worker.specialization if worker.specialization else worker.system_role
+    # Both caches through their TTL helpers, because this is a separate
+    # process from the API and never sees its writes: a post added this
+    # morning, or the bundle «Ж-1b» renamed, would otherwise be named from a
+    # snapshot taken before it.
+    await ensure_roles_fresh(db)
+    await ensure_specs_fresh(db)
+    # The post as the plant writes it, through the two helpers every other
+    # screen already answers this with. The line used to print whichever column
+    # was filled in, raw: a manager whose job title is a legacy code read
+    # «shift_supervisor» under «Посада», and somebody with no post at all read
+    # their bundle code — `hr`, `senior`, and since D1 `post_31` as well. It is
+    # the only message the bot ever sends about who the person is.
+    role_disp = (
+        post_label(worker.specialization)
+        if worker.specialization
+        else role_label(worker.system_role)
+    )
     text = (
         f"✅ <b>Успішно прив'язано!</b>\n\n"
         f"👤 <b>Користувач:</b> {html.escape(worker.full_name)}\n"

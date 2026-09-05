@@ -19,9 +19,15 @@ pytestmark = pytest.mark.asyncio
 
 # Who is trusted with the whole plant's day. «Бригадир» is deliberately absent:
 # he marks his own shift through the foreman panel, which has its own guard.
-# Two, not four, since e5b2c8a41f36 -- «Директор» was a duplicate of «Керівник»
-# and «Керівник зміни» never had a holder.
-CORRECTORS = ("super_admin", "hr")
+#
+# «Керівник зміни» joined on 05.09.2026 («Ж-1b») and is the reason the list is
+# worth parametrising rather than writing out twice: correcting attendance
+# across every brigade is the sentence `core/permissions.py` uses to describe
+# this right, and until that bundle existed nobody held it whose whole job that
+# was. «Програміст» holds it too and is left out here on purpose -- these tests
+# are about who runs the plant, and the maintenance account is exercised in
+# tests/test_hr_authority_and_programmer.py.
+CORRECTORS = ("super_admin", "hr", "shift_lead")
 
 
 async def _open_panel(client, headers):
@@ -131,7 +137,9 @@ async def test_the_split_took_nothing_a_foreman_could_read(db, client, make_work
 
 
 @pytest.mark.parametrize("role", CORRECTORS)
-async def test_the_four_who_may_correct_still_can(db, client, make_worker, auth_cookie, role):
+async def test_everyone_trusted_with_the_day_may_still_correct_it(
+    db, client, make_worker, auth_cookie, role
+):
     foreman = await make_worker("sub_admin")
     corrector = await make_worker(role)
     worker = await make_worker("worker")
@@ -143,7 +151,9 @@ async def test_the_four_who_may_correct_still_can(db, client, make_worker, auth_
 
 
 @pytest.mark.parametrize("role", CORRECTORS)
-async def test_the_four_who_may_erase_still_can(db, client, make_worker, auth_cookie, role):
+async def test_everyone_trusted_with_the_day_may_still_erase_it(
+    db, client, make_worker, auth_cookie, role
+):
     foreman = await make_worker("sub_admin")
     corrector = await make_worker(role)
     worker = await make_worker("worker")

@@ -8,7 +8,7 @@ the only writer and flips exactly one cell. The semantics under test:
   revocation instead of writing a redundant grant;
 - you may hand out only what you hold, never your own rights, and only down
   the ladder;
-- the break-glass pair on a «Керівник» wearer is not strippable by anybody;
+- the break-glass pair on a «Директор» wearer is not strippable by anybody;
 - taking a right away ends the person's sessions; handing one out does not.
 """
 
@@ -138,7 +138,7 @@ async def test_nobody_grants_a_right_they_do_not_hold(db, make_worker):
 
 
 async def test_the_break_glass_pair_is_not_strippable(db, make_worker):
-    """The wearer of «Керівник» keeps ACCESS_CONTROL_PANEL and MANAGE_SYSTEM
+    """The wearer of «Директор» keeps ACCESS_CONTROL_PANEL and MANAGE_SYSTEM
     whoever asks: an emergency account that cannot reach «Системні ролі»
     cannot put any of this back."""
     programmer = await make_worker(role="programmer")

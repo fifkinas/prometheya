@@ -18,7 +18,12 @@ import {
 import { workerPhotoSourceUrl, workerPhotoUrl } from '@/api/workerPhotos.api';
 import { ApiError } from '@/api/client';
 import { adminApi, type PhotoCrop } from '@/api/admin.api';
-import { staffApi, type CreatedWorker, type WorkerCreatePayload } from '@/api/staff.api';
+import {
+    postOptions,
+    staffApi,
+    type CreatedWorker,
+    type WorkerCreatePayload,
+} from '@/api/staff.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { useIdleValue } from '@/hooks/useIdleValue';
 import { todayLocalISO } from '@/lib/date';
@@ -241,11 +246,17 @@ export default function RegisterWorkerPanel({
         onError: (e: Error) => toast.error(e.message || "Помилка з'єднання з сервером", 6000),
     });
 
-    const { data: specs = [], isLoading: specsLoading } = useQuery({
+    const { data: directory, isLoading: specsLoading } = useQuery({
         queryKey: staffKeys.specializations(),
         queryFn: staffApi.getSpecializations,
         staleTime: 1000 * 60 * 60,
     });
+    // 'register', not 'assign': the door is narrower here than on a card that
+    // already exists. `assert_registrable_bundle` refuses a bundle equal to the
+    // registrar's own from everybody, the director included, so «Директор» is
+    // greyed for every reader of this form — a new account is created below
+    // whoever creates it and promoted afterwards, where the journal records it.
+    const specOptions = postOptions(directory, 'register');
 
     const createMut = useMutation({
         mutationFn: staffApi.createWorker,
@@ -434,7 +445,7 @@ export default function RegisterWorkerPanel({
                         placeholder={specsLoading ? 'Завантаження…' : 'Без посади'}
                         value={specialization}
                         onChange={(e) => setSpecialization(e.target.value)}
-                        options={specs.map((s) => ({ value: s.value, label: s.label }))}
+                        options={specOptions}
                         hint="Посада сама несе базові права. Можна залишити порожнім — людина отримає номер і буде без посади"
                         disabled={specsLoading}
                     />

@@ -293,7 +293,7 @@ async def test_the_roles_crud_refuses_post_bundles(db, client, make_worker, auth
 
 async def test_the_panel_list_never_shows_the_machinery(db, client, make_worker, auth_cookie):
     """«Системні ролі» is for bundles a person hands out. Nineteen auto-managed
-    post rows would bury the six that matter — and invite exactly the edits
+    post rows would bury the seven that matter — and invite exactly the edits
     the CRUD above refuses."""
     boss = await make_worker("super_admin")
 

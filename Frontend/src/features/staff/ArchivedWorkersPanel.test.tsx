@@ -140,7 +140,7 @@ describe('opening an archived person', () => {
             status: 'success',
             permissions: ['register_workers'],
         });
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: [] });
     });
 
     it('opens the whole card from the row', async () => {
@@ -181,9 +181,9 @@ describe('opening an archived person', () => {
      * the only place their post is ever read again.
      */
     it('names a post the director typed rather than printing its slug', async () => {
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'motalnyk', label: 'Мотальник' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'motalnyk', label: 'Мотальник' }],
+        });
         vi.mocked(adminApi.getArchivedCard).mockResolvedValue({
             ...CARD,
             specialization: 'motalnyk',
@@ -202,9 +202,9 @@ describe('opening an archived person', () => {
         // /admin/specializations lists the ASSIGNABLE posts, so a leaver whose
         // post has since been retired is not in it. The static map answers, and
         // the person beside them proves the dictionary really did land.
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'motalnyk', label: 'Мотальник' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'motalnyk', label: 'Мотальник' }],
+        });
         renderPanel();
 
         await userEvent.click(await screen.findByRole('button', { name: /Пішов Петро/ }));

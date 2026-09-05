@@ -30,12 +30,20 @@ vi.mock('@/api/admin.api', () => ({
         deleteWorkerPhoto: vi.fn(),
     },
 }));
-vi.mock('@/api/staff.api', () => ({
-    staffApi: {
-        getSpecializations: vi.fn(),
-        getSystemRoles: vi.fn(),
-    },
-}));
+// The module's own exports are kept: `postOptions` — the shared rule that
+// decides which posts this reader may hand out — lives beside the client here,
+// and a factory that replaced the whole module would leave the dossier calling
+// undefined.
+vi.mock('@/api/staff.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/staff.api')>();
+    return {
+        ...actual,
+        staffApi: {
+            getSpecializations: vi.fn(),
+            getSystemRoles: vi.fn(),
+        },
+    };
+});
 vi.mock('@/api/foreman.api', () => ({
     foremanApi: { deleteWorker: vi.fn() },
 }));
@@ -160,12 +168,20 @@ const SERVER_ROLES: SystemRolesPayload = {
     data: [
         bundle({
             role: 'super_admin',
-            label: 'Керівник',
+            label: 'Директор',
             rank: 6,
             display_order: 20,
             is_management: true,
             long_session: true,
             permissions: [{ code: 'access_control_panel', label: 'Доступ до панелі' }],
+        }),
+        bundle({
+            role: 'shift_lead',
+            label: 'Керівник зміни',
+            rank: 5,
+            display_order: 35,
+            is_management: true,
+            long_session: true,
         }),
         bundle({
             role: 'sub_admin',
@@ -209,7 +225,7 @@ function rights(over: Partial<WorkerRights> = {}): WorkerRights {
 beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
-    vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: [] });
     vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({ phone: null, email: null });
     vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValue({
         version: 1,
@@ -267,12 +283,18 @@ describe('WorkerDossierModal change log', () => {
  *
  * The suffix was computed, not stored: any post missing from «Довідник посад»
  * got it. Two unrelated situations shared the wording — a post the director
- * retired, and a management code the dictionary refuses to hold at all — and
- * both read as a broken row.
+ * retired, and a code the dictionary refuses to hold at all — and both read as
+ * a broken row.
+ *
+ * The subject here is `super_admin` rather than `director`, which was the
+ * owner's own example: «Ж-1b» put «Директор» into the dictionary as an ordinary
+ * post, and what is left refused are the three codes that are also BUNDLE
+ * codes. Both still read «Директор» on screen, which is the point of the
+ * refusal — one name, two meanings, and only one of them assignable.
  */
 describe('WorkerDossierModal post field', () => {
-    it('names a management post as one, and refuses to hand it out', async () => {
-        renderDossier({ worker: { ...worker, specialization: 'director' } });
+    it('names a management code as one, and refuses to hand it out', async () => {
+        renderDossier({ worker: { ...worker, specialization: 'super_admin' } });
 
         expect(
             await screen.findByRole('option', { name: 'Директор (керівна посада)' }),
@@ -295,6 +317,93 @@ describe('WorkerDossierModal post field', () => {
 });
 
 /**
+ * Since «Ж-1b» «Довідник посад» carries «Директор» and «Керівник зміни», and a
+ * post hands out a bundle of its own — so two rows of an ordinary dropdown are
+ * now a promotion to rank 6 and rank 5. The server refuses a grant the actor
+ * may not make (`services/admin_authority.role_grant_refusal`); what the
+ * dossier owes is saying so BEFORE the form is filled in, the same debt the
+ * rights matrix pays by greying a switch instead of answering 403.
+ */
+describe('WorkerDossierModal post field and the grant ladder', () => {
+    /** The dictionary as it reads after the migration: two posts with rank. */
+    const ORG_CHART = [
+        { value: 'solderer', label: 'Паяльщик', default_role_code: 'post_1', default_role_rank: 0 },
+        { value: 'director', label: 'Директор', default_role_code: 'post_2', default_role_rank: 6 },
+        {
+            value: 'shift_supervisor',
+            label: 'Керівник зміни',
+            default_role_code: 'post_3',
+            default_role_rank: 5,
+        },
+    ];
+
+    /**
+     * The dictionary answer as one reader gets it. The rank rides in THIS
+     * payload and not in GET /admin/roles on purpose, and the fixtures below
+     * are the reason: that route is behind `assign_roles`, which nobody who
+     * needs the greying holds. A test that fed the rank from there had to
+     * invent a foreman who may assign bundles — a person the plant cannot
+     * produce — and passed while the screen stayed broken for the two readers
+     * it was written for.
+     */
+    const directoryFor = (viewerRank?: number) => ({
+        posts: ORG_CHART,
+        ...(viewerRank === undefined ? {} : { viewerRank }),
+    });
+
+    it('offers both management posts to a director, who may grant his own rank', async () => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue(directoryFor(6));
+        renderDossier({ canAssignRoles: true });
+
+        expect(await screen.findByRole('option', { name: 'Директор' })).toBeEnabled();
+        expect(screen.getByRole('option', { name: 'Керівник зміни' })).toBeEnabled();
+    });
+
+    it('greys what a «Керівник зміни» may not hand out, and says why', async () => {
+        // The reader this exists for, exactly as the plant produces him: the
+        // panel is his (`access_control_panel`), the bundle list is not
+        // (`assign_roles`), so `canAssignRoles` is false and GET /admin/roles
+        // is never requested. His own post goes too — rank 5 may grant only
+        // strictly below itself — which is the ladder, not an oversight.
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue(directoryFor(5));
+        renderDossier({ canAssignRoles: false, viewerRole: 'shift_lead' });
+
+        expect(
+            await screen.findByRole('option', { name: 'Директор (вище за ваші права)' }),
+        ).toBeDisabled();
+        expect(
+            screen.getByRole('option', { name: 'Керівник зміни (вище за ваші права)' }),
+        ).toBeDisabled();
+        // The trade he moves people between every week is untouched.
+        expect(screen.getByRole('option', { name: 'Паяльщик' })).toBeEnabled();
+    });
+
+    it('greys them for a foreman handed the panel by name', async () => {
+        // The second reader: rank 3, no `assign_roles`, and the panel granted
+        // to him personally rather than through his bundle.
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue(directoryFor(3));
+        renderDossier({ canAssignRoles: false, viewerRole: 'sub_admin' });
+
+        expect(
+            await screen.findByRole('option', { name: 'Директор (вище за ваші права)' }),
+        ).toBeDisabled();
+        expect(screen.getByRole('option', { name: 'Паяльщик' })).toBeEnabled();
+    });
+
+    it('decides nothing when the server sent no rank', async () => {
+        // An older backend, or a payload that lost the field: unknown must mean
+        // «leave the list alone» — the server is still the authority — and
+        // never «grey out every post», which is what a rank defaulted to 0
+        // would produce for a director who wears a post bundle.
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue(directoryFor(undefined));
+        renderDossier({ canAssignRoles: false });
+
+        expect(await screen.findByRole('option', { name: 'Директор' })).toBeEnabled();
+        expect(screen.getByRole('option', { name: 'Керівник зміни' })).toBeEnabled();
+    });
+});
+
+/**
  * Since D1 the post carries the base rights, so moving somebody to another
  * post is a rights event: the server wipes the personal checkboxes and ends
  * the person's sessions («Сбрасываются на базовые» — the owner, 29.08.2026).
@@ -303,10 +412,12 @@ describe('WorkerDossierModal post field', () => {
  */
 describe('WorkerDossierModal post change resets rights', () => {
     beforeEach(() => {
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'solderer', label: 'Паяльщик' },
-            { value: 'welder', label: 'Зварювальник' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [
+                { value: 'solderer', label: 'Паяльщик' },
+                { value: 'welder', label: 'Зварювальник' },
+            ],
+        });
     });
 
     async function pickWelder() {
@@ -471,7 +582,7 @@ describe('WorkerDossierModal rights matrix', () => {
         expect(adminApi.setWorkerPermission).toHaveBeenCalledTimes(1);
     });
 
-    it('greys the break-glass pair on a «Керівник» wearer, with the reason', async () => {
+    it('greys the break-glass pair on a «Директор» wearer, with the reason', async () => {
         vi.mocked(adminApi.getWorkerRights).mockResolvedValue(
             rights({
                 base: ['access_control_panel'],
@@ -486,7 +597,7 @@ describe('WorkerDossierModal rights matrix', () => {
             await screen.findByRole('switch', { name: /Доступ до панелі керування/ }),
         ).toBeDisabled();
         expect(
-            screen.getByText('«Керівник» — аварійний доступ, це право незнімне'),
+            screen.getByText('«Директор» — аварійний доступ, це право незнімне'),
         ).toBeInTheDocument();
     });
 
@@ -918,7 +1029,7 @@ describe('WorkerDossierModal taking somebody off the roster', () => {
 });
 
 describe('WorkerDossierModal personal finances', () => {
-    it('offers no rate inputs, not even to «Керівник»', () => {
+    it('offers no rate inputs, not even to «Директор»', () => {
         // «Персональні фінанси (грн)» took four numbers per person on three
         // screens and priced nothing: payroll pays by post, and the one live
         // value in the plant was a monthly salary typed into an hourly field.

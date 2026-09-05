@@ -28,6 +28,7 @@ docs/language-policy.md).
 | Item | What | Status | Date |
 |---|---|---|---|
 | Ж-0 | Permissions `manage_orders` / `approve_orders` + seed | deployed | 05.09.2026 |
+| Ж-1b | System roles = org chart: «Керівник» → «Директор», new bundle `shift_lead` «Керівник зміни» (rank 5) with the shift supervisor moved onto it, posts «Директор»/«Керівник зміни» in the dictionary, legacy management list removed | in progress | |
 | Ж-1 | Battery constructor: article compose/parse, cells + components directories, config fields, bonus rates | planned | |
 | Ж-2 | Photos/3D: `catalog_media` (bytea + version), model-viewer wrapper (plain GLB) | planned | |
 | Ж-3 | Generic xlsx importer with dry-run diff report | planned | |

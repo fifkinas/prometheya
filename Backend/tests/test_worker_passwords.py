@@ -10,7 +10,7 @@ a workshop. It is gone, and two narrower acts replaced it.
   change   the person's current password goes in the form, so they are standing
            there. Their devices survive it, exactly as `change_own_pin` leaves
            them alone.
-  reset    «Керівник» and «Програміст» only. The password is taken without
+  reset    «Директор» and «Програміст» only. The password is taken without
            knowing it, so everything goes with it — the hash, the legacy pin,
            every session, the lockout — and the account lands back in the state
            a promotion leaves it in, to be repaired at the login screen.
@@ -256,7 +256,7 @@ class TestResettingAPasswordNobodyRemembers:
     async def test_the_permission_opens_the_route_and_the_rank_decides_the_act(
         self, db, make_worker, deputy_with_manage_system
     ):
-        """Today only «Керівник» and «Програміст» hold MANAGE_SYSTEM, and both
+        """Today only «Директор» and «Програміст» hold MANAGE_SYSTEM, and both
         already stand at rank 6 — so this guard means nothing until a director
         invents a bundle, which is a thing he can do from «Системні ролі» any
         morning. That is the case: the permission is editable data and the
@@ -487,7 +487,7 @@ class TestReopeningTheWindow:
         self, client, db, make_worker, auth_cookie
     ):
         """The pin for the decision, and it is a decision somebody will want to
-        undo. A reset takes a credential away and only «Керівник» and
+        undo. A reset takes a credential away and only «Директор» and
         «Програміст» may do it; this opens an hour on an account with none, and
         the person who made a promotion is the one who should be able to finish
         it. Requiring rank 6 here would mean a director could appoint an HR

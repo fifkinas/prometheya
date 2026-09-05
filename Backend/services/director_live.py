@@ -12,7 +12,6 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import Permission
-from core.role_registry import LEGACY_MANAGEMENT_SPECIALIZATIONS
 from core.schemas import post_label
 from core.timesheet import (
     locked_record,
@@ -44,17 +43,22 @@ async def get_live_shifts_status(db: AsyncSession, target_date: date | None = No
     # bundles, a senior welder with tablet rights stopped matching and fell
     # off the board while her shifts kept landing (the Ulinets bug,
     # 03.09.2026). permission_predicate is the same overlay-aware SQL the
-    # Telegram audiences use. The second OR arm keeps the four people whose
-    # «director»/«shift_supervisor» job titles predate the posts dictionary.
+    # Telegram audiences use.
+    #
+    # It is the whole test now. A second arm used to sit beside it, matching
+    # the job titles «director» and «shift_supervisor» in the post column,
+    # because those two codes predated «Довідник посад» and their holders
+    # belonged on this board with no bundle saying so. «Ж-1b» (05.09.2026) made
+    # both real dictionary rows, and since D1 a post always hands out a bundle
+    # — so the right the person actually holds now answers the question that
+    # the post string was standing in for.
+    #
     # is_hidden.isnot(True) rather than == False: in SQL `NULL = false` yields NULL,
     # so rows with is_hidden unset (the column is in no migration, and old rows leave
     # it empty) silently dropped out of the foreman list.
     res_admins = await db.execute(
         select(Worker).where(
-            or_(
-                permission_predicate(Permission.SUBMIT_REPORTS),
-                Worker.specialization.in_(LEGACY_MANAGEMENT_SPECIALIZATIONS),
-            ),
+            permission_predicate(Permission.SUBMIT_REPORTS),
             # Stealth level 2 is the single carve-out from is_hidden: hidden
             # everywhere else, but still on THIS board. `.is_(True)` on the new
             # flag is deliberate — only an explicit True un-hides.

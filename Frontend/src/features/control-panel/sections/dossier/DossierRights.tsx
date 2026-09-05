@@ -12,7 +12,7 @@ interface DossierRightsProps {
     isSelf: boolean;
     /** Opens the form that asks for the person's current password first. */
     onChangePassword: () => void;
-    /** Whether the viewer is «Керівник» or «Програміст» — the server checks too. */
+    /** Whether the viewer is «Директор» or «Програміст» — the server checks too. */
     canResetPassword: boolean;
     onResetPassword: () => void;
     isResettingPassword: boolean;
@@ -143,7 +143,7 @@ export default function DossierRights({
                                 ...(isLocked
                                     ? {
                                           description:
-                                              '«Керівник» — аварійний доступ, це право незнімне',
+                                              '«Директор» — аварійний доступ, це право незнімне',
                                       }
                                     : unreachable
                                       ? { description: 'Цього права немає у вас' }

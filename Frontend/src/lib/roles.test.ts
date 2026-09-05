@@ -17,6 +17,7 @@ import {
     UNORDERED_ROLE,
     UNORDERED_SPEC,
     canAssignRank,
+    canRegisterRank,
     compareWorkers,
     canManageRank,
     getRoleLabel,
@@ -65,24 +66,28 @@ describe('system role ladder', () => {
             // Above the foreman since 27.08.2026: she could not open his card,
             // and «her people» is everybody. 2 is now an empty step.
             hr: 4,
+            // SUPERVISOR_RANK, staffed by «Ж-1b» (05.09.2026): whoever stands
+            // here edits any brigade's closed shift and recalls another
+            // foreman's, and that step existed for years with nobody on it.
+            shift_lead: 5,
             super_admin: 6,
-            // Level with «Керівник» on purpose — a bundle nobody can demote is
+            // Level with «Директор» on purpose — a bundle nobody can demote is
             // a bundle the person paying for the plant cannot remove.
             programmer: 6,
         });
         expect(FULL_AUTHORITY_RANK).toBe(6);
     });
 
-    it('has no bundle left under the two retired names', () => {
-        // «Керівник зміни» sat at 4 and «Директор» at 6 alongside «Керівник».
-        // Both are gone (e5b2c8a41f36); a CODE reappearing here means the two
-        // ladders have drifted apart again.
-        //
-        // The step is not retired with the name: rank 4 is the HR manager's
-        // since c8f3d1a7b264, and SUPERVISOR_RANK moved to 5 to keep her out
-        // of the shift powers that used to sit at that number.
+    it('keeps the two management POST codes out of the bundle ladder', () => {
+        // `director` and `shift_supervisor` are post codes — since «Ж-1b» rows
+        // of «Довідник посад», carried as bare job titles before that. They were
+        // bundle codes once and were retired as such (e5b2c8a41f36); either of
+        // them reappearing HERE means somebody has confused the two
+        // namespaces, which is exactly why the new bundle is `shift_lead` and
+        // not `shift_supervisor`.
         expect(SYSTEM_ROLE_RANK.shift_supervisor).toBeUndefined();
         expect(SYSTEM_ROLE_RANK.director).toBeUndefined();
+        expect(SYSTEM_ROLE_RANK.shift_lead).toBe(5);
         expect(SYSTEM_ROLE_RANK.hr).toBe(4);
     });
 
@@ -93,14 +98,17 @@ describe('system role ladder', () => {
     });
 
     it('the top tier manages its equals, everyone below manages only inferiors', () => {
-        // Two «Керівники» sit at 6, and either may correct the other — a plant
-        // whose top tier cannot touch itself has nobody able to fix a mistake
-        // at the top.
+        // «Директор» and «Програміст» both sit at 6, and either may correct
+        // the other — a plant whose top tier cannot touch itself has nobody
+        // able to fix a mistake at the top.
         expect(canManageRank(6, 6)).toBe(true);
         expect(canManageRank(6, 4)).toBe(true);
-        // The rule below the top tier is unchanged and is still stated at rank
-        // 4, the step «Керівник зміни» used to occupy: it is a threshold, not a
-        // role, and a bundle invented there tomorrow must obey it.
+        // Below the top tier the rule is unchanged, and rank 5 is now a real
+        // holder rather than a threshold: «Керівник зміни» may not edit
+        // another rank-5 card, and the HR manager at 4 may not edit his.
+        expect(canManageRank(5, 5)).toBe(false);
+        expect(canManageRank(5, 4)).toBe(true);
+        expect(canManageRank(4, 5)).toBe(false);
         expect(canManageRank(4, 4)).toBe(false);
         expect(canManageRank(4, 3)).toBe(true);
         expect(canManageRank(3, 6)).toBe(false);
@@ -112,20 +120,35 @@ describe('system role ladder', () => {
         expect(canAssignRank(4, 4)).toBe(false);
         expect(canAssignRank(4, 3)).toBe(true);
     });
+
+    it('registration bends for nobody, the top tier included', () => {
+        // `assert_registrable_bundle` refuses an equal rank from every
+        // registrar. Since «Ж-1b» the post «Директор» stands at rank 6 in the
+        // dictionary, so it is unpickable on the registration form for the
+        // director himself: a card is created below its creator.
+        expect(canRegisterRank(6, 6)).toBe(false);
+        expect(canRegisterRank(6, 5)).toBe(true);
+        expect(canRegisterRank(3, 5)).toBe(false);
+        expect(canRegisterRank(3, 0)).toBe(true);
+    });
 });
 
 /**
  * Order is a column of its own because rank cannot sort: two bundles may share
  * a step, and a list built from the ladder then came out in whatever order the
- * keys were typed in. That tie was «Директор»/«Керівник» and is settled the
- * only way it could be — one of the two is gone (e5b2c8a41f36) — but the column
- * stays, because the plant can invent two bundles at one rank any morning.
+ * keys were typed in. That tie was «Директор»/«Керівник» when both names stood
+ * for one set of rights; it is «Директор»/«Програміст» now, two bundles at rank
+ * 6 that are genuinely different, so the column has stopped being a workaround
+ * and become what the panel reads the org chart off.
  */
 describe('system role display order', () => {
     it('mirrors the display_order column of BUILTIN_ROLES', () => {
         expect(SYSTEM_ROLE_ORDER).toEqual({
             super_admin: 20,
             programmer: 30,
+            // «Ж-1b», and the reason this column is spaced in tens: rank 5 slots
+            // in between «Програміст» and «Бригадир» without moving anybody.
+            shift_lead: 35,
             sub_admin: 40,
             hr: 50,
             senior: 60,
@@ -133,14 +156,14 @@ describe('system role display order', () => {
         });
     });
 
-    it('fills a retired place rather than renumbering the survivors', () => {
-        // 10 and 30 are where «Директор» and «Керівник зміни» used to sit.
-        // «Програміст» took 30, which is what a column spaced in tens is FOR:
-        // it belongs between «Керівник» and «Бригадир», and putting it there
-        // cost nothing. Renumbering the survivors to make room would have been
-        // the mistake — 10 is still free and every other place is unmoved.
+    it('slots a new bundle into a gap rather than renumbering the others', () => {
+        // 10 is where «Директор» sat when it was a bundle of its own, and it is
+        // still free — «Керівник зміни» went in at 35 instead, because 10 would
+        // have listed the shift lead above the director. That is what a column
+        // spaced in tens is FOR, and it is also how «Програміст» got 30.
         expect(Object.values(SYSTEM_ROLE_ORDER)).not.toContain(10);
         expect(SYSTEM_ROLE_ORDER.programmer).toBe(30);
+        expect(SYSTEM_ROLE_ORDER.shift_lead).toBe(35);
         expect(Math.min(...Object.values(SYSTEM_ROLE_ORDER))).toBe(20);
     });
 
@@ -151,7 +174,7 @@ describe('system role display order', () => {
         expect(new Set(places).size).toBe(places.length);
     });
 
-    it('sorts an unknown role to the bottom, never above «Керівник»', () => {
+    it('sorts an unknown role to the bottom, never above «Директор»', () => {
         expect(UNORDERED_ROLE).toBeGreaterThan(Math.max(...Object.values(SYSTEM_ROLE_ORDER)));
     });
 });
@@ -161,6 +184,15 @@ describe('normalizeRoleKey', () => {
         expect(normalizeRoleKey('solderer')).toBe('solderer');
         expect(normalizeRoleKey('Паяльник')).toBe('solderer');
         expect(normalizeRoleKey('  SOLDERER ')).toBe('solderer');
+    });
+
+    it('resolves the label two post codes share to the dictionary row', () => {
+        // «Ж-1b» renamed the `super_admin` bundle «Директор», and the post
+        // string of the same name reads the same word — so two rows of
+        // SPECIALIZATIONS carry that label. `director` is the one that
+        // «Довідник посад» actually holds, so a lookup by label lands there.
+        expect(normalizeRoleKey('Директор')).toBe('director');
+        expect(normalizeRoleKey('super_admin')).toBe('super_admin');
     });
 
     it('still resolves the spelling the post carried before it was corrected', () => {
@@ -314,7 +346,11 @@ describe('systemRoleLabel keeps the post-bundle machinery off the screen', () =>
     });
 
     it('still names the bundles that ship', () => {
-        expect(systemRoleLabel('super_admin')).toBe('Керівник');
+        // «Керівник» until «Ж-1b». The code did not move — only the word the
+        // plant reads, which is the whole of what that batch did to this
+        // bundle, protection and rank included.
+        expect(systemRoleLabel('super_admin')).toBe('Директор');
+        expect(systemRoleLabel('shift_lead')).toBe('Керівник зміни');
         expect(systemRoleLabel('hr')).toBe('HR-Менеджер');
     });
 

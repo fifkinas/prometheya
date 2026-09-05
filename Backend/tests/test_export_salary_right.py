@@ -6,7 +6,7 @@ Two gates the audit of 26.08.2026 tightened:
   its file: one notch below the attendance sheet beside it, and held by every
   foreman. So every foreman could download what every colleague earns.
   DOWNLOAD_EXCEL would not have fixed it — «Бригадир» holds that too — so the
-  workbook got its own right, `export_salary`, granted to «Керівник» and the
+  workbook got its own right, `export_salary`, granted to «Директор» and the
   HR manager. The right is an ordinary editable row in «Системні ролі»: the
   owner can hand it to a foreman without a deploy, which is exactly why these
   tests pin the DEFAULT and not a ceiling.

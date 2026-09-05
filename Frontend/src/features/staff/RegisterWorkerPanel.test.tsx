@@ -67,10 +67,12 @@ async function typeName(user: ReturnType<typeof userEvent.setup>, name: string) 
 
 describe('RegisterWorkerPanel and the namesake', () => {
     beforeEach(() => {
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'solderer', label: 'Паяльщик' },
-            { value: 'shift_lead', label: 'Керівник зміни' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [
+                { value: 'solderer', label: 'Паяльщик' },
+                { value: 'shift_lead', label: 'Керівник зміни' },
+            ],
+        });
         vi.mocked(staffApi.createWorker).mockReset();
     });
 
@@ -146,10 +148,12 @@ describe('RegisterWorkerPanel and the namesake', () => {
 
 describe('RegisterWorkerPanel says what the form is about to do', () => {
     beforeEach(() => {
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'solderer', label: 'Паяльщик' },
-            { value: 'shift_lead', label: 'Керівник зміни' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [
+                { value: 'solderer', label: 'Паяльщик' },
+                { value: 'shift_lead', label: 'Керівник зміни' },
+            ],
+        });
         vi.mocked(staffApi.createWorker).mockReset();
     });
 
@@ -186,9 +190,9 @@ describe('RegisterWorkerPanel says what the form is about to do', () => {
  */
 describe('RegisterWorkerPanel and the photograph', () => {
     beforeEach(() => {
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'solderer', label: 'Паяльщик' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'solderer', label: 'Паяльщик' }],
+        });
         vi.mocked(staffApi.createWorker).mockReset();
         vi.mocked(adminApi.uploadWorkerPhoto).mockReset();
         // jsdom implements neither, and the preview is an object URL.
@@ -423,9 +427,9 @@ describe('RegisterWorkerPanel and the photograph', () => {
  */
 describe('RegisterWorkerPanel and how the plant employs somebody', () => {
     beforeEach(() => {
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'solderer', label: 'Паяльщик' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'solderer', label: 'Паяльщик' }],
+        });
         vi.mocked(staffApi.createWorker).mockReset();
         vi.mocked(staffApi.createWorker).mockResolvedValue(created);
     });
@@ -503,9 +507,9 @@ describe('RegisterWorkerPanel and the preview circle', () => {
         // real timers, so a frozen clock hangs the render before a single
         // keystroke. The pause under test is still driven explicitly below.
         vi.useFakeTimers({ shouldAdvanceTime: true });
-        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
-            { value: 'solderer', label: 'Паяльщик' },
-        ]);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'solderer', label: 'Паяльщик' }],
+        });
     });
     afterEach(() => vi.useRealTimers());
 
@@ -547,5 +551,61 @@ describe('RegisterWorkerPanel and the preview circle', () => {
         // right after a save, and holding the last person's initials over a
         // blank form is the very thing the pause was added to prevent.
         expect(screen.getByText('?')).toBeInTheDocument();
+    });
+});
+
+/**
+ * Registration is judged one step more strictly than a post change on somebody
+ * who already exists, and the form has to show it.
+ *
+ * `assert_registrable_bundle` (services/admin_posts.py) refuses a bundle
+ * «рівний вашому або вищий» from ANY registrar, the top tier included: a card
+ * is created below whoever creates it and promoted afterwards, where the role
+ * journal records the promotion. Since «Ж-1b» «Довідник посад» carries
+ * «Директор», so this dropdown offers a post nobody in the plant may register
+ * straight onto — and said nothing about it until the option was picked and the
+ * form answered 403.
+ */
+describe('RegisterWorkerPanel and the registration ladder', () => {
+    const ORG_CHART = [
+        { value: 'solderer', label: 'Паяльщик', default_role_code: 'post_1', default_role_rank: 0 },
+        { value: 'director', label: 'Директор', default_role_code: 'post_2', default_role_rank: 6 },
+        {
+            value: 'shift_supervisor',
+            label: 'Керівник зміни',
+            default_role_code: 'post_3',
+            default_role_rank: 5,
+        },
+    ];
+
+    it("greys the post equal to the registrar's own rank, the director included", async () => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: ORG_CHART,
+            viewerRank: 6,
+        });
+        renderPanel();
+
+        expect(
+            await screen.findByRole('option', { name: 'Директор (права рівні вашим або вищі)' }),
+        ).toBeDisabled();
+        // Rank 5 is strictly below him, so it stays a real choice — the form is
+        // how a new «Керівник зміни» is put on the roster in the first place.
+        expect(screen.getByRole('option', { name: 'Керівник зміни' })).toBeEnabled();
+    });
+
+    it('greys both of them for the HR manager', async () => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: ORG_CHART,
+            viewerRank: 4,
+        });
+        renderPanel();
+
+        expect(
+            await screen.findByRole('option', { name: 'Директор (права рівні вашим або вищі)' }),
+        ).toBeDisabled();
+        expect(
+            screen.getByRole('option', { name: 'Керівник зміни (права рівні вашим або вищі)' }),
+        ).toBeDisabled();
+        expect(screen.getByRole('option', { name: 'Паяльщик' })).toBeEnabled();
     });
 });

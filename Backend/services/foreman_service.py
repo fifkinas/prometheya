@@ -19,7 +19,6 @@ from core.passwords import hash_secret, verify_and_upgrade_secret
 from core.permissions import Permission
 from core.redis_client import redis_client, redis_get_str
 from core.role_registry import (
-    LEGACY_MANAGEMENT_SPECIALIZATIONS,
     management_roles,
     password_2fa_roles,
     supervisor_roles,
@@ -204,25 +203,26 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
         # «Старший зварник» saw welders only, so the director was in nobody's
         # list and nobody could mark him (owner report, 19.08.2026).
         #
-        # Both columns, because `specialization == 'shift_supervisor'` is read
-        # as management elsewhere too (director_service.get_live_shifts_status)
-        # and the two fields do drift apart. management_roles() rather than a
+        # The bundle, and only the bundle. management_roles() rather than a
         # literal tuple: a director can add a management bundle at runtime from
-        # «Системні ролі», and its wearers must not vanish from here. The post
-        # side adds the two codes that are job titles and no longer bundles
-        # (LEGACY_MANAGEMENT_SPECIALIZATIONS), or the four people carrying them
-        # would drop off the senior's roster the day those rows were deleted.
+        # «Системні ролі», and its wearers must not vanish from here.
+        #
+        # A second arm used to read the POST column as well — the codes that
+        # are also bundle codes, plus «director» and «shift_supervisor», which
+        # were job titles that «Довідник посад» had no row for. «Ж-1b»
+        # (05.09.2026) gave both a row, and since D1 a post always hands its
+        # holder a bundle, so «is this person management» has exactly one
+        # answer again and it is `system_role`. Reading both columns was never
+        # a second opinion; it was a stand-in for a post that could not speak.
         mgmt = management_roles()
-        posts = set(mgmt) | set(LEGACY_MANAGEMENT_SPECIALIZATIONS)
         stmt = stmt.where(
             or_(
                 Worker.specialization.in_(own_posts),
                 Worker.system_role.in_(mgmt),
-                Worker.specialization.in_(posts),
                 # And himself, whom this filter was quietly deleting.
                 #
                 # «Старший зварник» is not a welder and is not management, so
-                # none of the three arms above matched his own row: the switch
+                # neither of the arms above matched his own row: the switch
                 # said he was in his own list and the trade filter took him
                 # straight back out. Harmless while the panel wrote his hours
                 # for him -- and a dead end from 28.08.2026, when the submit

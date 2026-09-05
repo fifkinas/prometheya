@@ -1,12 +1,11 @@
 """Who may edit whose card: the rank ladder, in one place.
 
 Two questions, asked by every writer in the panel. Without them a foreman
-could rewrite anybody's post, the director's included — and since a
-specialization of 'shift_supervisor' is read as a management role elsewhere,
-that was a direct route to self-promotion.
+could rewrite anybody's post, the director's included — and a post has handed
+out a bundle since D1, so writing somebody's post is writing their rights.
 
-The top tier is exempt by owner decision: a plant with two «Керівники» had
-nobody able to correct either of them.
+The top tier is exempt by owner decision: a plant with two people at full
+authority had nobody able to correct either of them.
 """
 
 from fastapi import HTTPException
@@ -23,7 +22,7 @@ from database.models import (
 # core/role_registry.py in batch 10, because they became rows a director edits
 # rather than dictionaries a deploy edits. Read them through the registry —
 # role_rank(), ordered_roles() — so a bundle created this morning is on the
-# ladder too. FULL_AUTHORITY_RANK is what it always was: «Керівник» and above
+# ladder too. FULL_AUTHORITY_RANK is what it always was: «Директор» and above
 # manage peers as well as subordinates and may hand out any role up to their
 # own, while below that line the strictly-below rule still stands, which is
 # what stops one foreman from rewriting another's post and walking himself up.
@@ -70,7 +69,7 @@ def has_full_authority(actor: Worker) -> bool:
 def self_role_change_refusal(actor: Worker, target: Worker, new_role: str) -> str | None:
     """Why the actor may not move their OWN role there — None when they may.
 
-    Sideways within your own rank, and nothing else: «Директор» and «Керівник»
+    Sideways within your own rank, and nothing else: «Директор» and «Програміст»
     share rank 6, so that swap gains nothing and costs nothing, while downward
     would let the last full-authority holder strip the plant of anyone able to
     give the authority back.
@@ -154,10 +153,10 @@ def assert_can_manage(actor: Worker, target: Worker) -> None:
     Forbids editing superiors, and peers for everyone below the top tier.
 
     Without this check a foreman (sub_admin) could rewrite anyone's specialization,
-    including his own boss's. And since specialization == 'shift_supervisor' is
-    treated as a management role, that was a direct route to self-promotion.
+    including his own boss's. And a post hands out its own bundle since D1, so
+    writing somebody's post is writing their rights — including his own.
 
-    The top tier is exempt by owner decision: one «Керівник» could not touch
+    The top tier is exempt by owner decision: one «Директор» could not touch
     another at all — not the post, not the role, not deletion — so a plant with
     two of them had no one able to correct either. Full-authority
     actors therefore manage equals too; the guards against editing your OWN role

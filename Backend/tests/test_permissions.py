@@ -38,7 +38,7 @@ def make_worker_obj():
 
 def test_every_management_bundle_has_permissions():
     """
-    «Керівник» and hr lived in the data and in query filters but had no entry
+    «Директор» and hr lived in the data and in query filters but had no entry
     in ROLE_PERMISSIONS. `.get(role, [])` quietly returned an empty list, so
     such a user got a 403 on every protected route -- including the very panel
     the role was created for. Written as a loop over the whole map rather than
@@ -59,7 +59,7 @@ def test_worker_cannot_see_other_peoples_data():
     assert Permission.MANAGE_SYSTEM not in perms
 
 
-@pytest.mark.parametrize("role", ["worker", "sub_admin", "hr"])
+@pytest.mark.parametrize("role", ["worker", "sub_admin", "hr", "shift_lead"])
 def test_warehouse_writes_are_not_granted_by_a_read_permission(role):
     """
     Warehouse writes were once protected by a READ permission (VIEW_ALL_LOGS),
@@ -144,9 +144,14 @@ def test_correcting_the_calendar_is_not_granted_by_reading_it():
     «Бригадир» is the one bundle meant to lose it: he marks his own shift
     through the foreman panel, which has its own guard, while these routes
     reach across every foreman's shift at once.
+
+    «Керівник зміни» joined the holders in «Ж-1b» (05.09.2026) and is the only
+    one of them that is neither full authority nor the office: correcting
+    attendance across every brigade is what `core/permissions.py` calls this
+    right's own job description, and it is the bundle that job belongs to.
     """
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.OVERRIDE_ATTENDANCE in p}
-    assert holders == {"super_admin", "hr", "programmer"}
+    assert holders == {"super_admin", "hr", "programmer", "shift_lead"}
     assert Permission.VIEW_ALL_LOGS in ROLE_PERMISSIONS["sub_admin"]
     assert Permission.OVERRIDE_ATTENDANCE not in ROLE_PERMISSIONS["sub_admin"]
 
@@ -167,15 +172,28 @@ def test_writing_the_warehouse_implies_reading_it():
 
 def test_only_top_roles_manage_the_system():
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.MANAGE_SYSTEM in p}
-    # «Програміст» joined «Керівник» at the top on 27.08.2026 and holds the
+    # «Програміст» joined «Директор» at the top on 27.08.2026 and holds the
     # same rights plus the journal key. Both are FULL_AUTHORITY_RANK, which is
     # what «top» means here.
+    #
+    # «Керівник зміни» is deliberately not among them, and it is the case that
+    # makes this test worth keeping: the bundle added on 05.09.2026 runs the
+    # working day and stops short of the audit log, the printer registry and
+    # «скинути явку за день», all three of which live behind this one right.
     assert holders == {"super_admin", "programmer"}
 
 
 def test_access_control_panel_holders():
+    """The panel is the screen; MANAGE_SYSTEM is the dangerous half inside it.
+
+    «Керівник зміни» holds this and not that. The panel itself is open to any
+    signed-in manager by design (D-2) and every tab in it is gated on its own
+    right, so reaching it grants nothing on its own — which is why the shift
+    supervisor can be given the door without being given the audit log behind
+    the third tab.
+    """
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.ACCESS_CONTROL_PANEL in p}
-    assert holders == {"super_admin", "programmer"}
+    assert holders == {"super_admin", "programmer", "shift_lead"}
 
 
 def test_choosing_a_bundle_is_a_narrower_right_than_editing_one():
@@ -211,8 +229,10 @@ def test_writing_an_order_and_approving_one_are_two_separate_rights():
     assert holders_of_approval == {"super_admin", "programmer"}
 
     # Nobody below the top tier picked either up by accident. A foreman decides
-    # what his shift builds today, not what the plant is contracted to build.
-    for role in ("worker", "senior", "sub_admin", "hr"):
+    # what his shift builds today, not what the plant is contracted to build —
+    # and neither does the person who settles the whole day across every
+    # brigade, which is why «Керівник зміни» is on this list too.
+    for role in ("worker", "senior", "sub_admin", "hr", "shift_lead"):
         assert Permission.MANAGE_ORDERS not in ROLE_PERMISSIONS[role]
         assert Permission.APPROVE_ORDERS not in ROLE_PERMISSIONS[role]
 
@@ -251,13 +271,19 @@ def test_the_list_is_ordered_by_its_own_column_and_not_by_rank():
     """
     «Какого хуя Директор ниже керивника» — the owner, batch 10.
 
-    «Директор» and «Керівник» shared rank 6, so no sort by rank could ever
-    separate them and the order fell out of however ROLE_PERMISSIONS happened
-    to be written. That is what display order exists to say out loud. The tie
-    itself is settled — e5b2c8a41f36 retired «Директор» as a duplicate name for
-    the same fourteen rights — but the column stays: rank is a coarse ladder
-    for «who may edit whom», and the plant can put two bundles on one step any
-    morning.
+    Two bundles shared rank 6, so no sort by rank could ever separate them and
+    the order fell out of however ROLE_PERMISSIONS happened to be written. That
+    is what display order exists to say out loud. The tie itself is settled —
+    e5b2c8a41f36 retired one of the two as a duplicate name for the same
+    fourteen rights, and «Ж-1b» gave the surviving code that name — but the
+    column stays: rank is a coarse ladder for «who may edit whom», and the
+    plant can put two bundles on one step any morning.
+
+    The column then paid for itself a second time. «Керівник зміни» went in at
+    35, between «Програміст» (30) and «Бригадир» (40), and not one other place
+    moved — which is also why the head of the list is asserted below rather
+    than assumed: 10 is still free and is the one number a new bundle may not
+    take, because it sits above «Директор».
     """
     orders = [role_display_order(code) for code in ROLE_PERMISSIONS]
     assert len(set(orders)) == len(orders), "два набори прав на одному місці"

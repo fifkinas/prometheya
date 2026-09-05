@@ -112,19 +112,20 @@ class Permission(str, Enum):
     # The right is a door, not a licence: everything behind it still goes
     # through the rank ladder in `services/admin_authority.py`, so HR may hand
     # out bundles strictly below rank 4 and no other. What she can do with it
-    # that «Керівник» could not is nothing at all.
+    # that «Директор» could not is nothing at all.
     ASSIGN_ROLES = "assign_roles"
     MANAGE_SYSTEM = "manage_system"
     # Opens the Control Panel («Панель керування») route. Granted by bundle to
-    # super_admin/programmer and per-person as an ordinary row in
-    # workers.granted_permissions (which is where the old is_elite switch
-    # retired to). Deliberately NOT bundled into MANAGE_SYSTEM: a foreman
-    # given the panel may open it yet still cannot touch the audit log or
-    # system settings.
+    # super_admin, programmer and — since «Ж-1b» (05.09.2026) — shift_lead, and
+    # per-person as an ordinary row in workers.granted_permissions (which is
+    # where the old is_elite switch retired to). Deliberately NOT bundled into
+    # MANAGE_SYSTEM: a foreman given the panel may open it yet still cannot
+    # touch the audit log or system settings, and that is also the whole shape
+    # of «Керівник зміни» — the panel without the system behind it.
     ACCESS_CONTROL_PANEL = "access_control_panel"
     # Erasing one row of the audit journal, and nothing else in it.
     #
-    # Deliberately not part of MANAGE_SYSTEM, which every «Керівник» holds: the
+    # Deliberately not part of MANAGE_SYSTEM, which «Директор» holds: the
     # journal is the record of what management did, and a record its subjects
     # can edit is not a record. It is seeded to «Програміст» alone — the one
     # bundle whose job is the system rather than the plant — and the deletion

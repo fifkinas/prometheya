@@ -10,7 +10,7 @@ import {
     type WorkerProfileUpdate,
 } from '@/api/admin.api';
 import { foremanApi } from '@/api/foreman.api';
-import { staffApi } from '@/api/staff.api';
+import { postOptions, staffApi } from '@/api/staff.api';
 import { workerPhotoSourceUrl, workerPhotoUrl } from '@/api/workerPhotos.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { getRoleLabel, normalizeRoleKey } from '@/lib/roles';
@@ -113,11 +113,18 @@ export default function WorkerCardModal({
     /** Set by an upload, cleared by «Так» — see AvatarPicker's `crop` prop. */
     const [cropUnchecked, setCropUnchecked] = useState(false);
 
-    const { data: specs = [] } = useQuery({
+    const { data: directory } = useQuery({
         queryKey: staffKeys.specializations(),
         queryFn: staffApi.getSpecializations,
         staleTime: 1000 * 60 * 60,
     });
+    // A post change here goes through the same ladder the dossier's does — this
+    // card writes `specialization` and the server re-points the bundle behind
+    // it — so the list is judged by the same shared rule. HR stands at rank 4
+    // and «Довідник посад» has held «Директор» and «Керівник зміни» since
+    // «Ж-1b»: without this she picks one, fills the card in, and is answered
+    // 403 on the screen she spends her day on.
+    const specOptions = postOptions(directory, 'assign');
 
     // The contacts are fetched when the card opens rather than read from the
     // roster: `/admin/leaderboard` is refetched every two minutes on every
@@ -448,7 +455,7 @@ export default function WorkerCardModal({
                     placeholder="Оберіть посаду"
                     value={specialization}
                     onChange={(e) => setSpecialization(e.target.value)}
-                    options={specs.map((s) => ({ value: s.value, label: s.label }))}
+                    options={specOptions}
                 />
 
                 <Input

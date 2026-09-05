@@ -76,7 +76,7 @@ class TestWhoseCardIsHersNow:
         assert refused(hr, owner)
 
     async def test_and_neither_is_another_hr_manager(self, make_worker):
-        # Equal rank below the top tier: the carve-out that lets one «Керівник»
+        # Equal rank below the top tier: the carve-out that lets one «Директор»
         # correct another is for full authority only, and two HR managers
         # rewriting each other's rights is not what it was written for.
         one = await make_worker(role="hr")
@@ -113,7 +113,7 @@ class TestTheProgrammerAtTheTop:
             if Permission.DELETE_ACTION_LOGS in permissions_for_role(code)
         ]
 
-        # Not «Керівник», deliberately: the journal is the record of what
+        # Not «Директор», deliberately: the journal is the record of what
         # management did, and a record its subjects can edit is not a record.
         assert holders == ["programmer"]
 
@@ -141,11 +141,16 @@ class TestSupervisionDidNotMoveWithHer:
     async def test_so_she_hears_nothing_about_shifts(self):
         assert "hr" not in supervisor_roles()
 
-    async def test_and_the_audience_is_the_one_it_always_was(self):
-        # Before the move: every bundle at rank >= 4, which was «Керівник»
-        # alone. After: every bundle at rank >= 5, which is «Керівник» and the
-        # bundle added beside it. Nobody started or stopped being told.
-        assert set(supervisor_roles()) == {"super_admin", "programmer"}
+    async def test_and_the_audience_never_picked_her_up(self):
+        # Before the move: every bundle at rank >= 4, which was «Директор»
+        # alone. After: every bundle at rank >= 5 — «Директор», «Програміст»
+        # beside it, and since «Ж-1b» (05.09.2026) «Керівник зміни» standing on
+        # the threshold itself, which is the job the number was written for.
+        #
+        # What the move was ABOUT is unchanged and is the point of this class:
+        # rank 4 is hers, rank 4 is below the line, and she has never been in
+        # this audience for one day of it.
+        assert set(supervisor_roles()) == {"super_admin", "programmer", "shift_lead"}
 
 
 class TestHandingOutABundle:

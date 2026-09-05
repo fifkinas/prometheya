@@ -593,13 +593,40 @@ async def test_the_management_broadcast_reaches_a_bundle_that_runs_a_brigade(
 def test_no_recipient_list_is_kept_by_hand_any_more():
     """Structural, and the reason is the same one as for the shift notice: a
     stale audience looks exactly like a correct one from outside. Nothing but
-    reading the source catches the next literal being typed in."""
+    reading the source catches the next literal being typed in.
+
+    The four background jobs joined this list in «Ж-1b» (05.09.2026), and they
+    are the proof that the rule needed a test rather than a habit. All four
+    still read `system_role == "super_admin"`, which named two phones — the
+    director and the shift supervisor — for as long as those two wore the same
+    bundle. «Ж-1b» moved the shift supervisor onto «Керівник зміни», and the
+    literal would then have quietly become one phone. The alarm it would have
+    taken from him is «СТАРІ ЗМІНИ БЕЗ ВИВАНТАЖЕННЯ», whose own text asks the
+    reader to go and close the shift — his job, by the bundle he now wears.
+    """
     import inspect
 
-    from services import broadcast_service, export_job, stealth_expiry
+    from services import (
+        backup_job,
+        broadcast_service,
+        conflict_watch,
+        export_job,
+        shift_cleanup,
+        stealth_expiry,
+        stock_prediction,
+    )
     from services import telegram_service as telegram_module
 
-    for module in (telegram_module, stealth_expiry, broadcast_service, export_job):
+    for module in (
+        telegram_module,
+        stealth_expiry,
+        broadcast_service,
+        export_job,
+        backup_job,
+        conflict_watch,
+        shift_cleanup,
+        stock_prediction,
+    ):
         source = inspect.getsource(module)
         assert 'Worker.system_role.in_(["' not in source, module.__name__
         assert 'Worker.system_role == "' not in source, module.__name__

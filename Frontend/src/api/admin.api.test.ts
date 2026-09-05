@@ -84,9 +84,12 @@ describe('selectForemen', () => {
         const ids = selectForemen(roster).map((f) => f.id);
 
         // Material is issued to the foreman -- whoever physically takes
-        // delivery of it in the shop. «Керівник зміни» used to belong here too
-        // and no longer exists (e5b2c8a41f36); an ordinary worker, the HR
-        // manager and «Керівник» have no place in this list.
+        // delivery of it in the shop. «Керівник зміни» used to belong here and
+        // was taken off when the bundle was retired (e5b2c8a41f36); «Ж-1b»
+        // brought the bundle back as `shift_lead` and deliberately did NOT put
+        // it back on this list, because who signs for a pallet is a question
+        // about the shop floor and not about rank. An ordinary worker, the HR
+        // manager and the director have no place here either.
         expect(ids).toEqual([2]);
     });
 
