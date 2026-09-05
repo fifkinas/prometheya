@@ -5,11 +5,20 @@ outside of the machine. Until now the way to learn one was to read the source,
 which meant a third printer could not be configured by the person who installed
 it. Run this on the factory server after plugging one in:
 
+    python scripts/list_printers.py
+
+from the repo root -- the runner's checkout is at
+/home/svob/actions-runner/_work/prometheya/prometheya, and reading /sys needs no
+container. To run it inside the backend instead, copy it in first: `scripts/` is
+outside the image's build context (which is `Backend/`), so there is no
+/app/list_printers.py to execute, and
+
     docker compose exec backend python /app/list_printers.py
 
-or, from the repo root on the host:
+answers «No such file or directory». The two-step form is:
 
-    python scripts/list_printers.py
+    docker compose cp scripts/list_printers.py backend:/app/
+    docker compose exec backend python /app/list_printers.py
 
 It reads `/sys/class/usbmisc/lp*/device/../serial` — the same files
 `printer_service.get_printer_port_by_serial` probes — so what it prints is
@@ -90,7 +99,9 @@ def main() -> int:
 
     if not found:
         print("Жодного USB-принтера не знайдено.")
-        print("Перевірте кабель, живлення і те, що контейнер запущено з privileged: true.")
+        print("Перевірте кабель і живлення. Якщо запускаєте в контейнері — у")
+        print("docker-compose.yml мають бути `- /dev:/dev:ro` і правило")
+        print("device_cgroup_rules «c 180:* rmw»; privileged: true не потрібен.")
         return 1
 
     print(f"Знайдено пристроїв: {found}")

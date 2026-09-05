@@ -67,8 +67,13 @@ The card is deliberately not labelled with a make. The scan reads a serial out o
 To read the serials off a machine nobody has configured yet, the panel is also the primary way (batch «Г6»): «Знайти новий принтер» in the new-card form calls `GET /api/v1/admin/printers/discover` (`MANAGE_SYSTEM`), which scans `lp0..lp9` and answers only with serials no `printers` row claims — one hit is written into the field, several become a choice, an empty list is said out loud. The shell alternative still works:
 
 ```bash
-docker compose exec backend python /app/list_printers.py
+python scripts/list_printers.py
 ```
+
+from the repo root on the server. `scripts/` is outside the backend image's build context
+(`Backend/`), so there is no `/app/list_printers.py` — `docker compose exec backend python
+/app/list_printers.py` answers «No such file or directory». Copy it in first if you want it
+inside the container: `docker compose cp scripts/list_printers.py backend:/app/`.
 
 It reports every slot, its serial, and whether a printer card already claims it. The known serials come from `BUILTIN_PRINTERS`, never from a copy pasted into the script.
 
