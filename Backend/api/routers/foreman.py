@@ -32,7 +32,9 @@ from core.security import (
 from core.sessions import open_session, session_still_open
 from database.config import get_db
 from database.models import (
+    BatteryCell,
     BatteryConfig,
+    CellManufacturer,
     ProductionOrder,
     Worker,
 )
@@ -444,11 +446,47 @@ async def get_active_batteries(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
 ):
+    """What a foreman may record output against, as a bare array.
+
+    A bare array and not `{"status": ..., "data": ...}`, which is the one thing
+    about this route that may not change: `foreman.api.ts` hands the body
+    straight to `validateList`, and the tablet has read it that way since it
+    existed. «Ж-1» adds two nullable fields inside the rows and nothing around
+    them — the maker of the cell the card is built on, and the cell's own code.
+
+    The maker is why they are here. `BatteryPicker` filtered this list with
+    three string literals compiled into the frontend, one of which matched no
+    card at all, so a chip that looked like a filter emptied the picker instead;
+    the chips are now derived from the cards the plant actually has. Null is a
+    real value in both fields — a card named by hand has no cell, and a cell can
+    have no maker (the three prismatic cards, whose factory nobody here has
+    written down, and every code the migration captured out of a legacy
+    article) — and the tablet draws «Інші» for exactly that group rather than
+    inventing a name for it.
+
+    **`outerjoin`, never `join`** — invariant 3, in a smaller table. An inner
+    join would silently drop every card whose article the constructor cannot
+    take apart and every card whose cell has no maker, which is to say it would
+    take those batteries off the picker and out of the shift being recorded.
+    """
     res = await db.execute(
-        select(BatteryConfig).where(BatteryConfig.is_active.is_(True)).order_by(BatteryConfig.name)
+        select(BatteryConfig, CellManufacturer.name)
+        .outerjoin(BatteryCell, BatteryCell.code == BatteryConfig.cell_code)
+        .outerjoin(CellManufacturer, CellManufacturer.code == BatteryCell.manufacturer_code)
+        .where(BatteryConfig.is_active.is_(True))
+        .order_by(BatteryConfig.name)
     )
-    bats = res.scalars().all()
-    return [{"id": str(b.id), "name": b.name, "norm": b.norm, "weight": b.weight} for b in bats]
+    return [
+        {
+            "id": str(bat.id),
+            "name": bat.name,
+            "norm": bat.norm,
+            "weight": bat.weight,
+            "manufacturer": manufacturer,
+            "cell_code": bat.cell_code,
+        }
+        for bat, manufacturer in res.all()
+    ]
 
 
 @router.get("/defect-reasons")

@@ -198,6 +198,60 @@ CONSTRAINT_MESSAGES = {
     "uq_battery_label_lines_battery_position": "Два рядки наклейки не можуть стояти "
     "на одному місці",
     "ck_battery_label_lines_no_newlines": "Рядок наклейки не може містити переносу рядка",
+    # The battery constructor («Ж-1»). The article is the join key of every
+    # report, so most of these refuse a value that would make one card into
+    # two — and each sentence names the field the director has to go back to,
+    # because the card form has three sections and «неправильне значення»
+    # would leave him hunting through all of them.
+    "ck_battery_configs_weight_gross": "Вага брутто — число, до трьох знаків після коми",
+    "ck_battery_configs_weight_box": "Вага коробки — число, до трьох знаків після коми",
+    "ck_battery_configs_cells_series": "Кількість послідовних груп (S) — від 1 до 99",
+    "ck_battery_configs_cells_parallel": "Кількість паралельних елементів (P) — від 1 до 99",
+    "ck_battery_configs_form_factor": "Форм-фактор у картці — 3–8 великих латинських літер "
+    "і цифр, наприклад «21700» або «SHP320»",
+    "ck_battery_configs_revision": "Ревізія — від 01 до 99",
+    "ck_battery_configs_norm_weld": "Норма зварювання має бути більшою за нуль або порожньою",
+    "ck_battery_configs_text_no_newlines": "Опис картки не може містити перенос рядка",
+    # Unreachable from a form that saves the whole card at once: the server
+    # derives the parts from the name it is about to store. It is here for the
+    # write that skips that step — a script, a psql session, or a card saved
+    # by two people in the same second.
+    "ck_battery_configs_article_parts": "Артикул не збігається з його частинами "
+    "(S, P, форм-фактор, елемент, ревізія) — оновіть сторінку і спробуйте ще раз",
+    "fk_battery_configs_cell": "Такого елемента немає в довіднику",
+    # A unique INDEX rather than a named constraint, like ix_materials_name
+    # above: the effect for the director is identical and the index is already
+    # there.
+    "ix_battery_configs_name": "Батарея з таким артикулом уже є",
+    "uq_cell_manufacturers_code": "Виробник елементів із таким кодом уже є",
+    "uq_cell_manufacturers_name": "Такий виробник елементів уже є в довіднику",
+    "ck_cell_manufacturers_code_slug": "Код виробника має бути латиницею "
+    "(a-z, цифри, підкреслення)",
+    "ck_cell_manufacturers_name_not_blank": "Назва виробника не може бути порожньою "
+    "або містити перенос рядка",
+    "uq_battery_cells_code": "Елемент із таким кодом уже є в довіднику",
+    "ck_battery_cells_code": "Код елемента — до 7 великих латинських літер і цифр, "
+    "наприклад «EVE50E»",
+    "ck_battery_cells_form_factor": "Форм-фактор — 3–8 великих латинських літер і цифр, "
+    "наприклад «21700» або «SHP320»",
+    "ck_battery_cells_capacity": "Ємність елемента — ціле число мАг, більше за нуль",
+    "ck_battery_cells_voltage": "Напруга елемента — ціле число мВ, більше за нуль",
+    "ck_battery_cells_discharge": "Струмовіддача елемента — ціле число мА, більше за нуль",
+    "fk_battery_cells_manufacturer": "Такого виробника елементів немає в довіднику",
+    "fk_battery_cells_material": "Такого матеріалу немає на складі",
+    "uq_material_kinds_code": "Вид комплектуючих із таким кодом уже є",
+    "ck_material_kinds_code_slug": "Код виду комплектуючих має бути латиницею "
+    "(a-z, цифри, підкреслення)",
+    "fk_materials_kind": "Такого виду комплектуючих немає в довіднику",
+    "fk_battery_specs_battery": "Картки батареї для цієї специфікації не існує",
+    "uq_battery_specs_battery_material": "Ця комплектуюча вже є в картці батареї",
+    "fk_battery_role_bonuses_battery": "Картки батареї для цієї надбавки не існує",
+    "fk_battery_role_bonuses_specialization": "Такої посади немає в довіднику",
+    "uq_battery_role_bonuses_battery_role": "Надбавка для цієї посади в цій картці вже задана",
+    "ck_battery_role_bonuses_amount": "Надбавка за одиницю понад норму має бути більшою за нуль",
+    "fk_battery_renames_battery": "Такої батареї немає в каталозі",
+    "fk_battery_renames_worker": "Такого працівника немає",
+    "ck_battery_renames_differ": "Нова назва збігається зі старою",
     "uq_radio_stations_name": "Станція з такою назвою вже є у списку",
     # Nobody can reach this from the panel — there is one settings row and
     # the service upserts id=1. It is here because a constraint without a

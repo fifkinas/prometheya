@@ -193,6 +193,18 @@ class SyncShiftRequest(BaseModel):
 class MaterialCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     unit: str = Field(min_length=1, max_length=20)
+    # What kind of part this is — a `material_kinds.code`, not the Ukrainian
+    # label beside it («Ж-1»). The battery card's components picker groups one
+    # flat run of names into `<optgroup>`s by this column, which is the whole
+    # reason the dictionary exists.
+    #
+    # Optional, and None is a real answer meaning «вид не вказано» rather than a
+    # field somebody forgot: every material the plant already holds predates the
+    # dictionary, and there is deliberately no «інше» row for them to be swept
+    # into. A code that is not in the dictionary is refused by `fk_materials_kind`
+    # with its own sentence — the shape is checked here, the membership there,
+    # because only the database can answer the second question without a race.
+    kind: str | None = Field(default=None, max_length=40)
     initial_stock: Decimal = Field(default=Decimal(0), ge=0, allow_inf_nan=False)
 
 

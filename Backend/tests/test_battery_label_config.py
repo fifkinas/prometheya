@@ -43,16 +43,36 @@ class Line:
 
 
 class Payload:
+    # «Ж-1» widened the card without changing one line of what is checked below:
+    # a welding norm beside the soldering one, two more weights under the same
+    # unit, and the six description fields a director types by hand. They are
+    # here as keywords defaulting to None because the service reads the whole
+    # card off the payload on every write -- a stub missing one of them raises
+    # AttributeError in the middle of a test about label lines, which names the
+    # wrong thing to whoever reads the failure. None is also what the panel
+    # sends for a field nobody has filled in, and nobody has filled in any of
+    # these: the six description columns ship empty (owner, 05.09.2026), and a
+    # welding norm the plant has not timed is «не задана», never a number.
     def __init__(self, name="PRO-6S3P", norm=10, weight="1,32", is_active=True, **kw):
         self.name = name
         self.norm = norm
+        self.norm_weld = kw.get("norm_weld")
         self.weight = weight
+        self.weight_gross = kw.get("weight_gross")
+        self.weight_box = kw.get("weight_box")
         # A weight always arrives with its unit -- ck_battery_configs_weight_unit
         # refuses the pair the other way round, and the router's own validator
-        # refuses it before that.
+        # refuses it before that. One unit serves all three weights, so it is
+        # dropped only when net, gross and box are all empty.
         self.weight_unit = kw.get("weight_unit", "кг")
         self.is_active = is_active
         self.units_per_box = kw.get("units_per_box")
+        self.display_name = kw.get("display_name")
+        self.modification = kw.get("modification")
+        self.options = kw.get("options")
+        self.geometry = kw.get("geometry")
+        self.cell_layout = kw.get("cell_layout")
+        self.video_url = kw.get("video_url")
         self.label_lines = kw.get("label_lines", [])
 
 

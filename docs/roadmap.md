@@ -28,14 +28,62 @@ docs/language-policy.md).
 | Item | What | Status | Date |
 |---|---|---|---|
 | Ж-0 | Permissions `manage_orders` / `approve_orders` + seed | deployed | 05.09.2026 |
-| Ж-1b | System roles = org chart: «Керівник» → «Директор», new bundle `shift_lead` «Керівник зміни» (rank 5) with the shift supervisor moved onto it, posts «Директор»/«Керівник зміни» in the dictionary, legacy management list removed | in progress | |
-| Ж-1 | Battery constructor: article compose/parse, cells + components directories, config fields, bonus rates | planned | |
-| Ж-2 | Photos/3D: `catalog_media` (bytea + version), model-viewer wrapper (plain GLB) | planned | |
+| Ж-1b | System roles = org chart: «Керівник» → «Директор», new bundle `shift_lead` «Керівник зміни» (rank 5) with the shift supervisor moved onto it, posts «Директор»/«Керівник зміни» in the dictionary, legacy management list removed | deployed | 05.09.2026 |
+| Ж-1 | Battery constructor: article compose/parse, cells + components directories, config fields, bonus rates | in progress | |
+| Ж-1c | Currency code in payroll settings + per-user «показувати копійки» toggle — deferred by the owner to ship with З-7 | planned | |
+| Ж-2 | Photos/3D per battery, cell and material: `catalog_media`, an upload validator and a hand-written three.js viewer with per-part checkboxes — see the note below | planned | |
 | Ж-3 | Generic xlsx importer with dry-run diff report | planned | |
 | Ж-4 | Multi-warehouse: warehouses, per-warehouse stocks, RETURN/TRANSFER, history, export, URL fetch | planned | |
 | Ж-5 | Orders: state machine, external `/orders` page, control-panel approval tab | planned | |
 | Ж-6 | Period exports + per-person export behind `export_salary` | planned | |
 | Ж-7 | Remarks journal + Excel export | planned | |
+
+### Ж-2 — what the measurements of 05.09.2026 changed
+
+The Ж-2 line as first written said «`catalog_media` (bytea + version), model-viewer wrapper
+(plain GLB)». Both halves are wrong, and the owner's own export — `6S3P_50S_STR.glb`, 145,808,700 B
+— is what disproved them. Recorded here so the item is not built from the old sentence.
+
+- **Not `<model-viewer>`.** Ruled out on capability, not on bytes: its public API reaches
+  materials but never nodes, so «сховати силовий провід» is unreachable without a private
+  `Symbol('scene')` handle, and its material `Nickel` spans eleven distinct parts. It also
+  defaults its decoders to gstatic/jsdelivr, which `connect-src 'self'` blocks. The viewer is
+  hand-written three.js 0.185.x in a lazy chunk, ~158 KB gzip.
+- **Not «plain GLB».** Plain is 139 MB and **874.6 MiB of texture VRAM** — undisplayable on a
+  shop-floor phone at any download speed. The pipeline
+  `metalrough → dedup → prune → resize 512 → webp q80 → weld → quantize` measured 4,605,292 B on
+  disk, 1,972,050 B gzipped, 45.3 MiB VRAM, with all 245 mesh nodes and all 19 CAD part names
+  intact. Never bare `optimize` (113 MB), and never `instance` — it deletes the node names the
+  checkboxes stand on to save 17 KB.
+- **No Draco, meshopt or KTX2.** Their decoders are WebAssembly; `nginx-ssl.conf:34` is
+  `script-src 'self'` with no `wasm-unsafe-eval` (Draco additionally needs `worker-src blob:`).
+  The trap: `nginx.conf` on port 80 — what the wall tablets are bookmarked to — carries no CSP at
+  all, so such a model works on the tablet and is silently blank on svarog.net.ua.
+  `client_max_body_size 15m` needs no change; 4.6 MB fits.
+- **`catalog_media` needs more than bytea + version**: `content_encoding` (store the gzipped
+  bytes, serve `Content-Encoding: gzip` — 57 % saved, no nginx change, no per-request CPU),
+  `byte_size`, `sha256` (goes in the URL so the response can be `immutable`), `layers` jsonb (the
+  checkbox manifest) and `frame_box` jsonb — the owner's file contains the flat preparation
+  layout beside the pack, so the scene bbox is 13× the battery's width and naive auto-framing
+  draws the battery at a third of its size.
+- **Upload validator, seven Ukrainian refusals**, each naming cause and repair: over 6 MB; an
+  extension the browser will not load (this is the CSP guard — it rejects Draco/meshopt/KTX2
+  before they can blank the panel); textures over 512; over 300k triangles; still on
+  `KHR_materials_pbrSpecularGlossiness`, dropped by three.js in r147, which renders every metal
+  flat matte with no error anywhere; a part the classifier cannot place; a flattened export with
+  no named group. ~60 lines of stdlib Python over the glTF JSON chunk — no Node in the backend
+  image — plus a model-budget gate in CI.
+- **The checkboxes need no CAD rename.** Walking up from each mesh to the first ancestor not
+  named `Geom3D*` resolves 286/286 nodes, on the source and on every optimised output. Seven
+  layers over the pack: `cells` Комірки 21700 (162 nodes), `weld_strip` Нікелева стрічка (14),
+  `balancer` Балансир (24), `holder` Холдер (6, CAD name `Difference`), `power` Силовий провід
+  (14), `insulation` Ізоляційні кільця (18), `solder` Точки пайки (7). The layer code is written
+  into glTF `extras` at upload and read back from `object.userData`; matching on the CAD name in
+  the browser silently does nothing, because `GLTFLoader` sanitises `JST XH2.54 7P` into
+  `JST_XH254_7P`.
+- **The picture half is the larger job**: 31 instruction workbooks, 179 photos, 186.5 MB,
+  filenames that are WhatsApp timestamps and Windows GUIDs, five spellings of the same inner
+  folder, seven empty folders, and no machine-readable article key except the folder name.
 
 ## Batch З — QR production pilot
 
@@ -87,7 +135,7 @@ docs/language-policy.md).
 | M2-15 | Scan fix: photo upload refuses a decompression bomb by pixel count instead of exhausting memory | deployed | 04.09.2026 |
 | M2-16 | Scan fix: Sentry no longer captures exception frame locals — the backup passphrase and PGPASSWORD were leaving with every backup failure | deployed | 04.09.2026 |
 | M2-17-1 | Scan fix: CI and pre-commit refuse a commit carrying a credential file — the guard that stops the next one | deployed | 05.09.2026 |
-| M2-17-2 | Scan finding — **owner decision, owner-run**: the Google Drive refresh token and the service-account key are still in git history (private repo, files since gitignored). Rotating them is a production action; the runbook is now written — «Rotating the Google Drive credentials» in `docs/backups.md`, with `scripts/rotate_gdrive_token.py` as its step 3, which proves a new token on a real Drive call before anything is swapped. `credentials.json` stopped being deployed to the plant (05.09.2026): nothing there reads it. **`BACKUP_ENCRYPTION_KEY` is not rotated** — it was never in a git tree, and changing it makes every dump on Drive unopenable | planned | |
+| M2-17-2 | Scan finding — **owner decision, owner-run**: the Google Drive refresh token and the service-account key are still in git history (private repo, files since gitignored). Rotating them is a production action; the runbook is now written — «Rotating the Google Drive credentials» in `docs/backups.md`, with `scripts/rotate_gdrive_token.py` as its step 3, which proves a new token on a real Drive call before anything is swapped. `credentials.json` stopped being deployed to the plant (05.09.2026): nothing there reads it. **`BACKUP_ENCRYPTION_KEY` is not rotated** — it was never in a git tree, and changing it makes every dump on Drive unopenable. **Done 05.09.2026**, all eight runbook steps: new client `prometheya-drive-2026-09`, `GDRIVE_TOKEN_JSON` replaced, deployed, the real backup job proven twice on the plant (40 tables / 7848 rows restored from the ciphertext) — once before revoking the old client and once after | deployed | 05.09.2026 |
 | M2-18 | Scan fix (scheme D): the first password lives in a bounded window. `workers.first_password_open_until`, stamped by the four events that leave an account passwordless and cleared when it is used; outside it `/auth/identify` answers as it answers a stranger. `POST /admin/worker/{id}/reopen-first-password` (ASSIGN_ROLES) opens another hour. `set-first-password` stops handing back the Telegram binding link | deployed | 05.09.2026 |
 | M2-19-1 | Scan fix: HR cannot promote a card she has just minted — an upward grant needs an appointee who already holds a credential and a bound Telegram | deployed | 05.09.2026 |
 | M2-19-2 | Scan fix: every payroll number reaches the bot's password step with one prompt, a `real` flag decides silently, and the empty path spends what bcrypt spends. The lockout is charged to the chat, and to the account only from the chat that owns it — so a stranger can no longer hold a manager out. **The bot stops saying «Акаунт заблоковано на 15 хвилин»** | deployed | 05.09.2026 |

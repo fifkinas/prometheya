@@ -7,10 +7,11 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from core.battery_article import SPEC_TITLE_MAX, compose, resolve
 from core.logger import logger
 from core.ratelimit import RateLimit
 from core.security import Permission, RequirePermission
@@ -20,6 +21,8 @@ from database.models import Shift, Worker
 from services import (
     admin_service,
     defect_service,
+    director_batteries,
+    director_cells,
     director_service,
     export_job,
     export_settings,
@@ -80,36 +83,118 @@ class WeightUnitPayload(BaseModel):
     code: str = Field(min_length=1, max_length=12, pattern=r"^\S{1,12}$")
 
 
+# Which of the three weights a refusal is about. A card carries a net, a gross
+# and a box weight under ONE unit («Ж-1», B5), so a message that always said
+# «Вага» would send a director to the first field of a row of three.
+_WEIGHT_TITLES = {
+    "weight": "Вага",
+    "weight_gross": "Вага брутто",
+    "weight_box": "Вага коробки",
+}
+
+
 class BatteryConfigPayload(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    """One battery card, whole, on both the create and the edit route.
+
+    The whole card every time, and no field means «leave this alone»: an
+    omitted label line is a deleted label line and there is exactly one reading
+    of a missing value anywhere on this payload. The two things edited as their
+    own lists — the components and the role bonuses — are NOT here. They became
+    sub-resources with their own full-replacement PUTs («Ж-1», A1), because one
+    payload carrying two different omission rules cannot be read correctly from
+    the client side, and the card PUT keeps the contract it had before.
+    """
+
+    # The article, and the whole of the card's identity: the edit route refuses
+    # a name that differs from the stored one, and a typo is «Перейменувати».
+    #
+    # Twenty-seven characters is `core.battery_article.SPEC_TITLE_MAX` — what
+    # `plan_label` accepts as the title of the 58x40 spec label, measured off
+    # the printer card rather than chosen. It bounds a COMPOSED article too and
+    # not only a typed one: the form factor widened to `[A-Z0-9]{3,8}` on
+    # 05.09.2026, so the longest article the grammar now allows is
+    # «PRO-99S99P-ABCDEFGH-ABCDEFG-99» at thirty characters. The builder shows
+    # «24 з 27» beside the article and will not send a longer one, and
+    # `create_battery_config` refuses one in a sentence naming the roll; this is
+    # the floor under both, for whatever writes without going through either.
+    name: str = Field(min_length=1, max_length=SPEC_TITLE_MAX)
     norm: int = Field(default=1, gt=0)
+    # The welding norm, beside `norm`, which is the soldering one. Deliberately
+    # NOT defaulted to 1: `norm` reads 1 on all twelve live cards because that
+    # is what the form shipped with, not because anybody timed a shift, and the
+    # owner's own measured figures are nothing like it. None is «не задана», and
+    # the journal line prints those words instead of a number nobody stands
+    # behind.
+    norm_weld: int | None = Field(default=None, gt=0)
     # The number alone. Until 04.09.2026 this was unconstrained free text, and
     # two cards filled in «1,95 кг» printed «Вага: 1,95 кг кг» on every sticker
     # for a month -- the renderer appends the unit itself. It is refused here
     # rather than stripped: the panel now has a selector for the unit, and a
     # server that quietly rewrites what was typed teaches nobody where it went.
     weight: str | None = None
+    # «вага брутто» and «вага короб» from the plant's own catalogue, under a copy
+    # of the same rule. Neither prints on a sticker today — only the net weight
+    # does — so they are card data a director reads, and no label test moves.
+    weight_gross: str | None = None
+    weight_box: str | None = None
+    # ONE unit for all three, which is a decision and not an omission. Three
+    # unit selectors on one card is an invitation to save «1,95 кг» beside
+    # «2100 г» and print both from the same row — the «кг кг» defect again, in a
+    # shape where every individual field looks right.
     weight_unit: str | None = Field(default=None, max_length=12)
     is_active: bool = True
     # NULL means «nobody has said», and the box form asks. Zero is refused here
     # as well as by ck_battery_configs_units_per_box.
     units_per_box: int | None = Field(default=None, gt=0)
+    # The six catalogue fields a director types by hand, at their columns'
+    # lengths. `^[^\r\n]*$` for the reason the label lines carry it: any of the
+    # six can end up in an EZPL field, where a newline starts a new command to
+    # the printer. They ship empty and nothing prefills them — the workbook they
+    # were specified against never arrived (owner, 05.09.2026), so there is
+    # nothing to import and a payload may not invent.
+    display_name: str | None = Field(default=None, max_length=120, pattern=r"^[^\r\n]*$")
+    modification: str | None = Field(default=None, max_length=120, pattern=r"^[^\r\n]*$")
+    options: str | None = Field(default=None, max_length=200, pattern=r"^[^\r\n]*$")
+    geometry: str | None = Field(default=None, max_length=120, pattern=r"^[^\r\n]*$")
+    cell_layout: str | None = Field(default=None, max_length=120, pattern=r"^[^\r\n]*$")
+    video_url: str | None = Field(default=None, max_length=500, pattern=r"^[^\r\n]*$")
     # The whole list, every time: the screen edits a card as one thing, and a
     # wholesale replace is the only shape that cannot leave a reorder half done.
     # 20 lines is far past anything that fits on a 58x40 sticker.
     label_lines: list[BatteryLabelLinePayload] = Field(default_factory=list, max_length=20)
 
-    @field_validator("weight")
+    @field_validator("name")
     @classmethod
-    def _weight_is_a_number(cls, value: str | None) -> str | None:
+    def _an_article_is_one_token(cls, value: str) -> str:
+        """No whitespace anywhere in an article — not trimmed, refused.
+
+        Trimming would be the wrong repair twice over. This string is the join
+        key every report matches output on (`work_logs.battery_name` is free
+        text with no foreign key behind it), so a name pasted out of a
+        spreadsheet with a trailing space and silently trimmed is a card the
+        director believes he typed character for character — right up to the day
+        something else writes it untrimmed and the plant has two products. And a
+        space in the MIDDLE cannot be trimmed at all; it can only be refused.
+        """
+        if any(character.isspace() for character in value):
+            raise ValueError("Артикул пишеться без пробілів, наприклад «PRO-6S3P-21700-EVE50E-01»")
+        return value
+
+    @field_validator("weight", "weight_gross", "weight_box")
+    @classmethod
+    def _weight_is_a_number(cls, value: str | None, info: ValidationInfo) -> str | None:
         if value is None:
             return None
         cleaned = value.strip()
         if not cleaned:
             return None
         if not re.fullmatch(r"\d+([.,]\d{1,3})?", cleaned):
+            # `field_name` is optional only in the stubs — a field validator
+            # always has one — and «Вага» is the honest fallback if that stops
+            # being true, because the net weight is the field people fill in.
+            title = _WEIGHT_TITLES.get(info.field_name or "", "Вага")
             raise ValueError(
-                "Вага — саме число, наприклад «1,95». Одиницю виміру виберіть у списку поруч"
+                f"{title} — саме число, наприклад «1,95». Одиницю виміру виберіть у списку поруч"
             )
         # The plant writes a decimal comma and the sticker prints what is
         # stored, so a dot typed out of habit is settled here rather than
@@ -118,9 +203,149 @@ class BatteryConfigPayload(BaseModel):
 
     @model_validator(mode="after")
     def _a_weight_carries_its_unit(self) -> "BatteryConfigPayload":
-        if self.weight and not self.weight_unit:
+        # Any of the three, because the unit belongs to all three:
+        # `ck_battery_configs_weight_unit` says the same thing in the schema, and
+        # `_weight_unit_for` clears the unit only when all three are empty.
+        if (self.weight or self.weight_gross or self.weight_box) and not self.weight_unit:
             raise ValueError("Разом із вагою виберіть одиницю виміру")
         return self
+
+
+class BatteryComponentPayload(BaseModel):
+    """One line of a battery's bill of material: a shelf and how much of it."""
+
+    material_id: int
+    # Decimal all the way in, never float (invariant 5), and `gt=0` rather than
+    # `ge=0` for the reason `BatterySpecCreate` gives: a line saying a battery
+    # consumes nothing of a material is a slip of the finger, and it silently
+    # stops that material ever being charged against production.
+    quantity_per_unit: Decimal = Field(gt=0, allow_inf_nan=False)
+
+
+class BatteryComponentsPayload(BaseModel):
+    """The card's whole bill of material, every time (A1).
+
+    A line left out of the list is a line deleted. That is the same contract the
+    label lines have had since they existed, and it is the only one under which
+    «я прибрав конектор» is expressible at all without a second call the screen
+    has no reason to make.
+    """
+
+    # A request bound and not a business rule, the way `PayDaysRequest` bounds
+    # its dates: a battery is a handful of parts, and a hundred is far past
+    # anything the plant's own preparation workbooks list on one product.
+    components: list[BatteryComponentPayload] = Field(default_factory=list, max_length=100)
+
+
+class BatteryBonusPayload(BaseModel):
+    """What one post earns per unit above the norm on this battery."""
+
+    # The column is an unbounded String and the dictionary decides what is in
+    # it: an unknown post is refused by `fk_battery_role_bonuses_specialization`
+    # with its own sentence, because only the database can answer that without a
+    # race. The length here is the request bound.
+    specialization_code: str = Field(min_length=1, max_length=100)
+    # Kopecks and an integer, like every other money column here: the owner's
+    # own example was «20,50», and two decimal places of a currency carried as a
+    # float is how a fortnight's total ends a kopeck away from the sum of its
+    # days. The form takes hryvnia with a comma and converts before sending.
+    #
+    # `gt=0` is `ck_battery_role_bonuses_amount` said at the door — a zero
+    # premium is «no premium», which deleting the row says unambiguously. The
+    # ceiling is the column and not a business rule: `bonus_kopecks` is a 32-bit
+    # Integer, and a number past it raises a DataError, which reaches the browser
+    # as a 500 with no sentence in it instead of a refusal anybody can act on.
+    bonus_kopecks: int = Field(gt=0, le=2_147_483_647)
+
+
+class BatteryBonusesPayload(BaseModel):
+    """Every post's premium on this card, every time. Same contract as above."""
+
+    # One row per active post is the shape; fifty is past every post the
+    # dictionary has ever held at once.
+    bonuses: list[BatteryBonusPayload] = Field(default_factory=list, max_length=50)
+
+
+class BatteryRenamePayload(BaseModel):
+    """A typo in an article, and the retype that proves it was meant."""
+
+    new_name: str = Field(min_length=1, max_length=SPEC_TITLE_MAX)
+    # NOT bounded by SPEC_TITLE_MAX, unlike the name it replaces. This field
+    # carries the article the card is called RIGHT NOW, which the director
+    # copies out of the dialog — and a card named before the constructor existed
+    # can be longer than the label allows. Capping it at twenty-seven would make
+    # exactly the cards most likely to need renaming impossible to rename.
+    #
+    # Required only when there is output to lose; `rename_battery_config` is
+    # what decides that, because it is what counted the shifts (A12).
+    confirm_name: str | None = Field(default=None, max_length=120)
+
+    @field_validator("new_name")
+    @classmethod
+    def _an_article_is_one_token(cls, value: str) -> str:
+        """The same rule as the card's own name, and for the same reason."""
+        if any(character.isspace() for character in value):
+            raise ValueError("Артикул пишеться без пробілів, наприклад «PRO-6S3P-21700-EVE50E-01»")
+        return value
+
+
+class BatteryCellPayload(BaseModel):
+    """One row of the cell directory, as the create and edit forms send it.
+
+    Every length here is a REQUEST bound and not the rule. `services/director_cells`
+    checks the code and the form factor by composing an article out of them and
+    asking `parse()` whether it reads back — so a bad one is refused with the
+    grammar's own sentence instead of a fifth copy of the character classes —
+    and every other refusal there names the field it is about, in words:
+    «Модель елемента — не більше 60 символів». Bounds tighter than the
+    service's would take those sentences away and answer in pydantic's English.
+    """
+
+    code: str = Field(max_length=64)
+    manufacturer_code: str | None = Field(default=None, max_length=64)
+    model: str | None = Field(default=None, max_length=200)
+    form_factor: str = Field(max_length=64)
+    chemistry: str | None = Field(default=None, max_length=100)
+    # The ceiling is the column: all three are 32-bit Integers, and a number
+    # past that raises a DataError — a 500 with nothing in it a director could
+    # act on. Zero and negatives are refused by the service, which says which of
+    # the three is wrong; `ck_battery_cells_capacity` and its two siblings are
+    # the floor under that.
+    capacity_mah: int | None = Field(default=None, le=2_147_483_647)
+    nominal_voltage_mv: int | None = Field(default=None, le=2_147_483_647)
+    max_discharge_ma: int | None = Field(default=None, le=2_147_483_647)
+    datasheet_url: str | None = Field(default=None, max_length=1000)
+
+
+class CellActivePayload(BaseModel):
+    """«Вивести з ужитку» / «Повернути в ужиток», the same shape the defect
+    reasons use. A switch of its own and not a field on the cell form: a cell is
+    retired for reasons that have nothing to do with its capacity, and an edit
+    payload carrying it would let a checkbox nobody noticed take a cell out of
+    the constructor while somebody was correcting a datasheet link."""
+
+    is_active: bool
+
+
+class CellManufacturerPayload(BaseModel):
+    """A maker typed into the cell form, «Molicel» being the one that prompted it.
+
+    The name only: the code is transliterated from it by the service, the way
+    the posts dictionary derives one, because the database stores no Cyrillic
+    codes. The 60-character limit and the sentence that names it live there.
+    """
+
+    name: str = Field(min_length=1, max_length=200)
+
+
+class MaterialKindPayload(BaseModel):
+    """A kind of part, added from the warehouse screen or from a battery card.
+
+    Same shape as the manufacturer above and for the same reason — `label_uk` is
+    what a person reads and `code` is derived from it.
+    """
+
+    label_uk: str = Field(min_length=1, max_length=200)
 
 
 # ==========================================
@@ -755,6 +980,12 @@ async def test_audio(
 # ==========================================
 # BATTERY CATALOGUE
 # ==========================================
+# Everything below calls `services/director_batteries` by name rather than
+# through the `director_service` table of contents. That module re-exports the
+# six functions this block used to call, so every existing test keeps its
+# import; it does not carry «Ж-1»'s new ones, and half a block reached through a
+# re-export while the other half is not would make a reader look for a
+# difference that does not exist.
 
 
 @router.get("/batteries")
@@ -762,7 +993,99 @@ async def list_batteries(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
 ):
-    data = await director_service.list_battery_configs(db)
+    # One service call and no second one, ever: `list_battery_configs` reads the
+    # whole catalogue in exactly two queries — the cards, then every card's label
+    # lines at once — and a query per battery is how the print screen got slow.
+    # `test_the_catalogue_is_read_in_two_queries_however_many_cards_there_are`
+    # counts them. Anything a card needs beyond this list is `/details`.
+    data = await director_batteries.list_battery_configs(db)
+    return {"status": "success", "data": data}
+
+
+@router.get("/batteries/parse")
+async def parse_battery_article(
+    name: str = Query(max_length=120),
+    db: AsyncSession = Depends(get_db),
+    # The same right as reading the catalogue: this answers «яка це картка», and
+    # whoever may see the card may ask which one an article names. Composing a
+    # new one is still MANAGE_SYSTEM at the route that saves it.
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    """Take an article somebody typed apart, and say which card it is.
+
+    **The one caller of `resolve()` in this file, and the distinction matters.**
+    Everything that WRITES uses `parse()`, which is strict: exactly two revision
+    digits, and a name links to parts only when `compose()` spells them back
+    byte for byte. What is stored is canonical or it has no parts at all.
+
+    This route is the forgiving side of that, because it is what the paste field
+    and «Ж-3»'s importer call. The plant's own delivery writes the same three
+    batteries both ways — three article codes and five folder names carry
+    `-001`, while all twelve live cards and «Довідка акумулятори.xlsx» carry
+    `-01` — and the three-digit form is what sits inside the instruction
+    workbooks a shop-floor sheet is printed from. `resolve()` reads «-001» as
+    revision 1, so an article copied off that sheet lands on the card that
+    already exists instead of offering to create a second one beside it: one
+    battery, one row, one norm, one output total.
+
+    `name` comes back as `compose()` spelled it, which is the canonical two-digit
+    form — so what the builder shows and then saves is what `parse()` will read
+    back, and the round-trip law is never bent by this being lenient.
+    """
+    parts = resolve(name.strip())
+    if parts is None:
+        # Not by the scheme at all, which is a legal answer and not an error:
+        # twelve of the plant's cards were named before any scheme existed, and
+        # the builder says so rather than refusing the paste. The keys are all
+        # present so the panel validates one response shape either way.
+        return {
+            "status": "success",
+            "data": {
+                "name": None,
+                "cells_series": None,
+                "cells_parallel": None,
+                "form_factor": None,
+                "cell_code": None,
+                "revision": None,
+                "battery_id": None,
+            },
+        }
+    canonical = compose(parts)
+    return {
+        "status": "success",
+        "data": {
+            "name": canonical,
+            "cells_series": parts.cells_series,
+            "cells_parallel": parts.cells_parallel,
+            "form_factor": parts.form_factor,
+            "cell_code": parts.cell_code,
+            "revision": parts.revision,
+            # The whole reason this is a route and not only the browser's mirror
+            # of the grammar: the card an article names is a question only the
+            # database can answer. None means «такої картки ще немає».
+            "battery_id": await director_batteries.battery_id_for_name(db, canonical),
+        },
+    }
+
+
+@router.get("/batteries/{battery_id}/details")
+async def get_battery_details(
+    battery_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    """The bill of material, the bonuses, the old names and what refers to this card.
+
+    One route and not two (A11). The modal opens on a card and needs all four
+    at once — the rename and delete dialogs quote `usage` back at the director
+    in words — and four round trips on open is the shape that made the print
+    screen slow before the catalogue list was rewritten.
+
+    No `response_model`, like every route in this file that carries a quantity:
+    `quantity_per_unit` is a Decimal, and a declared model would serialise it as
+    a string and break the zod schema on the other end (invariant 5).
+    """
+    data = await director_batteries.get_battery_details(db, battery_id)
     return {"status": "success", "data": data}
 
 
@@ -773,7 +1096,7 @@ async def list_weight_units(
 ):
     # The same right the catalogue itself asks for: this list is read inside the
     # battery card, and whoever may see the card may see the units on it.
-    data = await director_service.list_weight_units(db)
+    data = await director_batteries.list_weight_units(db)
     return {"status": "success", "data": data}
 
 
@@ -785,7 +1108,7 @@ async def create_weight_unit(
 ):
     # MANAGE_SYSTEM, like editing a battery card: adding a unit is editing the
     # vocabulary the stickers print in.
-    data = await director_service.create_weight_unit(db, payload.code, current_user)
+    data = await director_batteries.create_weight_unit(db, payload.code, current_user)
     return {"status": "success", "data": data}
 
 
@@ -795,7 +1118,7 @@ async def create_battery(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
-    data = await director_service.create_battery_config(db, payload, current_user)
+    data = await director_batteries.create_battery_config(db, payload, current_user)
     return {"status": "success", "data": data}
 
 
@@ -806,8 +1129,89 @@ async def update_battery(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
-    await director_service.update_battery_config(db, battery_id, payload, current_user)
+    """Save the card. The article is not editable here and the service says so.
+
+    Exactly the contract it had before «Ж-1»: the whole card, nothing optional
+    meaning «unchanged», and `{"status": "success"}` back. A name that differs
+    from the stored one is refused with `code="article_immutable"` and the two
+    ways out named — «Перейменувати» for a typo, «Нова ревізія» for a variant.
+    """
+    await director_batteries.update_battery_config(db, battery_id, payload, current_user)
     return {"status": "success"}
+
+
+@router.put("/batteries/{battery_id}/components")
+async def replace_battery_components(
+    battery_id: int,
+    payload: BatteryComponentsPayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Rewrite this card's bill of material from the list the editor sent.
+
+    Its own resource rather than a field on the card's PUT (A1): the card
+    payload has one meaning for an omitted value, and the only way to keep that
+    true while «a line left out is a line deleted» is also true was to give the
+    list a door of its own. The panel PUTs this only when the components section
+    was opened and is dirty, and keeps the modal open on a refusal.
+
+    No `response_model` — the answer carries `quantity_per_unit`, a Decimal.
+    """
+    data = await director_batteries.replace_components(
+        db, battery_id, payload.components, current_user
+    )
+    return {"status": "success", "data": data}
+
+
+@router.put("/batteries/{battery_id}/bonuses")
+async def replace_battery_bonuses(
+    battery_id: int,
+    payload: BatteryBonusesPayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Rewrite what each post earns per unit above the norm on this battery.
+
+    Full replacement, the same contract as the components beside it. **Nothing
+    computes with these rows yet** — the payroll that reads them is «З-7» — and
+    the editor says so in as many words, because a field that looks like it
+    changes pay and does not is worse than no field at all.
+    """
+    data = await director_batteries.replace_bonuses(db, battery_id, payload.bonuses, current_user)
+    return {"status": "success", "data": data}
+
+
+@router.post("/batteries/{battery_id}/rename")
+async def rename_battery(
+    battery_id: int,
+    payload: BatteryRenamePayload,
+    db: AsyncSession = Depends(get_db),
+    # MANAGE_SYSTEM today, and the plan's own routes table says so. The owner's
+    # second-round decision of 05.09.2026 gives this route a narrower right of
+    # its own instead — `manage_battery_articles`, because a free-text article
+    # is a join key for every report and the right to type one is therefore
+    # narrower than the right to edit a card — seeded from the `manage_system`
+    # holders. That enum member does not exist in `core/permissions.py` yet, and
+    # the set it would be seeded to is exactly the set this guard admits today,
+    # so the door is in the right place and only its name is still to come.
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Correct a typo in an article, and say out loud what that costs.
+
+    The article is immutable inside the card, so this is the one door out of
+    that rule. **`work_logs` is not touched**: output already recorded stays
+    under the old name, because it is what the foreman submitted and what
+    payroll was computed from. What moves is the card's name with its five
+    parts, and the bill of material, which describes the next one built.
+
+    `confirm_name` — the current article, retyped — is demanded only when there
+    is output to lose (A12). The service counts the shifts and decides, because
+    it is the same count the dialog quoted to the director.
+    """
+    data = await director_batteries.rename_battery_config(
+        db, battery_id, payload.new_name, payload.confirm_name, current_user
+    )
+    return {"status": "success", "data": data}
 
 
 @router.delete("/batteries/{battery_id}")
@@ -823,7 +1227,156 @@ async def delete_battery(
     delete he asked for on 20.08.2026. Output already recorded is untouched:
     shifts store the battery's NAME, not a reference to this row.
     """
-    data = await director_service.delete_battery_config(db, battery_id, current_user)
+    data = await director_batteries.delete_battery_config(db, battery_id, current_user)
+    return {"status": "success", "data": data}
+
+
+# ==========================================
+# THE DICTIONARIES AN ARTICLE IS BUILT FROM
+# ==========================================
+# The cells, their manufacturers and the kinds of part a warehouse material can
+# be («Ж-1»). Two of the five fields of `PRO-6S3P-21700-EVE50E-01` are rows in
+# these tables rather than characters somebody typed, which is the point: a cell
+# code spelled two ways is two batteries in every report.
+
+
+@router.get("/cells")
+async def list_battery_cells(
+    include_retired: bool = False,
+    db: AsyncSession = Depends(get_db),
+    # VIEW_ALL_LOGS, like the catalogue: this list is read inside the battery
+    # card's cell picker as well as on the directory screen.
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    """The cell directory. Retired cells only when the screen asks for them.
+
+    The constructor's picker reads this same list, and a cell the plant stopped
+    buying is a wrong article waiting in a dropdown — so it is left out by
+    default. «Довідник елементів» asks for them explicitly, because retirement
+    is reversible and the row has to be reachable to be reversed.
+    """
+    data = await director_cells.list_cells(db, include_retired=include_retired)
+    return {"status": "success", "data": data}
+
+
+@router.post("/cells", status_code=201)
+async def create_battery_cell(
+    payload: BatteryCellPayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Add a cell the constructor may build articles on."""
+    data = await director_cells.create_cell(db, payload, current_user)
+    return {"status": "success", "data": data}
+
+
+@router.put("/cells/{cell_id}")
+async def update_battery_cell(
+    cell_id: int,
+    payload: BatteryCellPayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Edit a cell — everything except its code, which is part of every article.
+
+    A changed code is refused rather than ignored — the service answers
+    «Код елемента не змінюється: він є частиною артикулів». A director who typed
+    a new code is trying to do something, and saving the rest of the form
+    silently would leave them believing it worked.
+    """
+    data = await director_cells.update_cell(db, cell_id, payload, current_user)
+    return {"status": "success", "data": data}
+
+
+@router.put("/cells/{cell_id}/active")
+async def set_battery_cell_active(
+    cell_id: int,
+    payload: CellActivePayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Take a cell out of the constructor, or put it back.
+
+    Nothing that already exists moves: cards built on this cell keep their
+    article, keep printing and keep counting, because the code is inside their
+    name. That is what makes retirement — and not deletion — the answer for a
+    cell the plant has stopped buying.
+    """
+    data = await director_cells.set_cell_active(db, cell_id, payload.is_active, current_user)
+    return {"status": "success", "data": data}
+
+
+@router.delete("/cells/{cell_id}")
+async def delete_battery_cell(
+    cell_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Drop a cell out of the dictionary outright.
+
+    For a code typed wrong on Monday and noticed on Tuesday, and for nothing
+    else. A cell any card is built on is refused with a 409 naming the way out
+    («виведіть його з ужитку»); `fk_battery_configs_cell` is RESTRICT and would
+    refuse it anyway, so what the route adds is the sentence rather than the rule.
+    """
+    data = await director_cells.delete_cell(db, cell_id, current_user)
+    return {"status": "success", "data": data}
+
+
+@router.get("/cell-manufacturers")
+async def list_cell_manufacturers(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    """Whose cells the plant buys — the list the cell form's dropdown holds."""
+    data = await director_cells.list_cell_manufacturers(db)
+    return {"status": "success", "data": data}
+
+
+@router.post("/cell-manufacturers", status_code=201)
+async def create_cell_manufacturer(
+    payload: CellManufacturerPayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Add a maker from inside the cell form, without leaving it.
+
+    Not behind a dictionary screen of its own, for the reason a weight unit is
+    not: the moment somebody needs a maker is the moment they are typing a cell.
+    A retired one typed again is revived rather than refused, like
+    `create_weight_unit` — telling a director that a maker «already exists»
+    while it is nowhere in the list they are looking at helps nobody.
+    """
+    data = await director_cells.create_cell_manufacturer(db, payload.name, current_user)
+    return {"status": "success", "data": data}
+
+
+@router.get("/material-kinds")
+async def list_material_kinds(
+    db: AsyncSession = Depends(get_db),
+    # VIEW_WAREHOUSE and not VIEW_ALL_LOGS (A4): this is the same object class as
+    # the materials it classifies, and it is read by the warehouse form as well
+    # as by the battery card's components picker. A director without the
+    # warehouse right does not see the components section at all.
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_WAREHOUSE)),
+):
+    """The kinds a warehouse material can be, in the warehouse's own order."""
+    data = await director_cells.list_material_kinds(db)
+    return {"status": "success", "data": data}
+
+
+@router.post("/material-kinds", status_code=201)
+async def create_material_kind(
+    payload: MaterialKindPayload,
+    db: AsyncSession = Depends(get_db),
+    # MANAGE_WAREHOUSE, the right that writes a material, rather than
+    # MANAGE_SYSTEM (A4). Seven kinds ship with the migration and they are what
+    # the plant's own preparation workbooks and its 3D model name between them;
+    # the eighth arrives the day somebody fits a part nobody here has seen, and
+    # this is the route that lets a storekeeper add it without a deploy.
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE)),
+):
+    data = await director_cells.create_material_kind(db, payload.label_uk, current_user)
     return {"status": "success", "data": data}
 
 

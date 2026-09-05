@@ -1131,6 +1131,30 @@ class Material(Base):
         String, unique=True, index=True, nullable=False
     )  # "18650 cells"
     unit: Mapped[str] = mapped_column(String, nullable=False)  # "pcs", "metres", "kg"
+    # What kind of part this is — «Конектор», «Балансир», «Провід» («Ж-1»). One
+    # item master, not two: the owner's decision of 05.09.2026 was that a
+    # battery's components ARE warehouse materials, so a battery card's bill of
+    # material points at these rows and a second «Комплектуючі» directory never
+    # gets to disagree with the shelf about how much of something there is.
+    #
+    # Nullable, and NULL is a real answer meaning «вид не вказано»: every
+    # material on the plant today predates the dictionary, and a migration that
+    # guessed a kind for them would be inventing a fact about the warehouse.
+    #
+    # RESTRICT so a kind some shelf still carries cannot be deleted out from
+    # under it, CASCADE on update so renaming a kind's code reaches every
+    # material at once — the shape `fk_battery_configs_weight_unit` already
+    # uses for exactly the same reason.
+    kind: Mapped[str | None] = mapped_column(
+        String(40),
+        ForeignKey(
+            "material_kinds.code",
+            name="fk_materials_kind",
+            ondelete="RESTRICT",
+            onupdate="CASCADE",
+        ),
+        nullable=True,
+    )
     # NOT NULL is not cosmetic here: a NULL reached `material.current_stock -= delta`
     # as `None - Decimal`, a TypeError inside the request that closes a shift.
     current_stock: Mapped[Decimal] = mapped_column(
@@ -1143,6 +1167,47 @@ class Material(Base):
         # by the time it committed, so two concurrent issues could both pass the
         # check and still leave the shelf overdrawn.
         CheckConstraint("current_stock >= 0", name="ck_materials_stock_non_negative"),
+    )
+
+
+# 🔥 ENTITY 1b: what kind of part a material is
+class MaterialKind(Base):
+    """The dictionary behind `materials.kind`, built like Specialization (D-5).
+
+    The warehouse list is one flat run of names in which a connector, a metre
+    of wire and a roll of heat shrink look exactly alike, and the battery
+    card's components picker has to group them into `<optgroup>`s to be usable
+    at all. That grouping is the whole job of this table.
+
+    A dictionary rather than a CHECK for the same reason posts and defect
+    reasons are dictionaries: the seven seeded kinds are what the plant's own
+    preparation workbooks and the 3D model between them name today, and the
+    eighth arrives the day somebody starts fitting a part nobody here has seen.
+    A CHECK would make that a deploy.
+
+    `code` is an English slug and `label_uk` is what a person reads — the split
+    f3b8d2c6a917 made for posts, for the same reason: the database stores no
+    Cyrillic codes.
+    """
+
+    __tablename__ = "material_kinds"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    label_uk: Mapped[str] = mapped_column(String(60), nullable=False)
+    # The warehouse screen's own order, the way «Довідник посад» has one.
+    # 9999 = «end of the list», which is what a raw SQL insert lands on.
+    display_order: Mapped[int] = mapped_column(Integer, server_default="9999", nullable=False)
+    # Retired rather than deleted, like a weight unit: fk_materials_kind is
+    # RESTRICT, so a kind something still carries cannot be removed at all —
+    # this is the way out that does not need to be.
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_text("true"), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("code", name="uq_material_kinds_code"),
+        CheckConstraint("code ~ '^[a-z0-9_]+$'", name="ck_material_kinds_code_slug"),
     )
 
 
@@ -1211,6 +1276,21 @@ class BatterySpec(Base):
     battery_name: Mapped[str] = mapped_column(
         String, index=True, nullable=False
     )  # Battery name from the frontend (e.g. "🔋 Battery 6s3p")
+    # Which card this line belongs to («Ж-1»). Nullable, and it stays
+    # nullable until «Ж-4»: `battery_name` is free text that has never been a foreign key,
+    # and rows naming a card that was renamed or never existed are exactly the
+    # rows the constructor's migration could not link and deliberately did not
+    # delete. The service keeps the two columns equal on every write; the join
+    # key readers should use is this one.
+    #
+    # CASCADE: deleting a battery card deletes its bill of material — that is
+    # already what `delete_battery_config` does by name, and the constraint is
+    # what makes it true for anything else that ever writes here.
+    battery_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("battery_configs.id", name="fk_battery_specs_battery", ondelete="CASCADE"),
+        nullable=True,
+    )
     # CASCADE: a bill of material without its material is meaningless.
     material_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("materials.id", ondelete="CASCADE")
@@ -1230,8 +1310,18 @@ class BatterySpec(Base):
         # charged against every shift that builds that battery, for as long as
         # the duplicate exists.
         UniqueConstraint("battery_name", "material_id", name="uq_battery_specs_name_material"),
+        # The same rule said over the id, because the id is what the card's
+        # components editor writes and the name is what the warehouse screen
+        # still writes. Both constraints stand until «Ж-4» drops `battery_name`;
+        # a card renamed between the two writes would otherwise let the same
+        # material in twice under two spellings of one battery.
+        UniqueConstraint("battery_id", "material_id", name="uq_battery_specs_battery_material"),
         # A negative quantity would mean building a battery *produces* material.
         CheckConstraint("quantity_per_unit >= 0", name="ck_battery_specs_quantity_non_negative"),
+        # «What is in this card» — the components editor's only read, and the
+        # delete path's. Every other reader of this table still comes in by
+        # name and is served by ix_battery_specs_battery_name.
+        Index("ix_battery_specs_battery_id", "battery_id"),
     )
 
 
@@ -1266,6 +1356,148 @@ class WeightUnit(Base):
     )
 
 
+# 🔥 ENTITY 3e: whose cells these are
+class CellManufacturer(Base):
+    """«EVE», «Samsung», «Molicel» — the makers of the cells the plant buys.
+
+    A dictionary and not a string on `battery_cells` because the foreman's
+    tablet filters the battery list by manufacturer, and until «Ж-1» those filter
+    chips were three literals in `BatteryPicker.tsx` — one of which matched no
+    card at all. Chips built from a table cannot go stale that way.
+
+    `Li-ion` is NOT a row here and must never become one (owner, 05.09.2026).
+    Every cell this plant uses is lithium-ion, so a «manufacturer» spelled that
+    way would give every battery two manufacturers at once and the directory
+    would stop answering the one question it exists for — whose cells are
+    these. Chemistry is `battery_cells.chemistry`, a column of its own.
+    """
+
+    __tablename__ = "cell_manufacturers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    # An English slug, transliterated from what was typed the way
+    # `core/spec_registry.py` does it for posts: the database stores no
+    # Cyrillic codes, and this one is a foreign key target besides.
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    # The name as it is written on the datasheet and on the chip — «EVE», not
+    # «еве». Unique in its own right: two rows spelled the same are how a
+    # filter chip silently splits one manufacturer's cards into two piles.
+    name: Mapped[str] = mapped_column(String(60), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_text("true"), nullable=False
+    )
+    display_order: Mapped[int] = mapped_column(Integer, server_default="9999", nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("code", name="uq_cell_manufacturers_code"),
+        UniqueConstraint("name", name="uq_cell_manufacturers_name"),
+        CheckConstraint("code ~ '^[a-z0-9_]+$'", name="ck_cell_manufacturers_code_slug"),
+        # A blank name would draw an empty filter chip on the tablet, and a
+        # newline is a command to a label printer wherever this ends up being
+        # printed. Both are cheaper to refuse here than to find later.
+        CheckConstraint(
+            r"btrim(name) <> '' AND name !~ '[\r\n]'",
+            name="ck_cell_manufacturers_name_not_blank",
+        ),
+    )
+
+
+# 🔥 ENTITY 3f: the cell an article is built from
+class BatteryCell(Base):
+    """One kind of cell — «EVE50E», «50S», «P42A» — and what it can do.
+
+    `code` is the third field of every battery article
+    (`PRO-6S3P-21700-EVE50E-01`), which is what makes this table the directory
+    the constructor picks from rather than free text on the card: a cell code
+    typed twice two ways is two batteries in every report.
+
+    The four electrical columns are nullable and ship empty. They are what the
+    label lines «Ємність», «Напруга», «Струмовіддача» are computed from in the
+    card editor, so a cell without them offers no «Підставити з конструктора»
+    at all — the panel says which cell is missing which value instead of
+    printing a number nobody measured.
+    """
+
+    __tablename__ = "battery_cells"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    # Seven characters, because the article has to fit a 58x40 sticker and
+    # `SPEC_TITLE_MAX` is 27 measured against `plan_label`. The longest code
+    # the plant buys today is «EVE50E» at six.
+    code: Mapped[str] = mapped_column(String(7), nullable=False)
+    # NULLABLE, and the reason is two different real cases rather than
+    # laziness. The prismatic cards the plant already builds
+    # («PRO-6S1P-SHP320-35AH-01» and its two siblings) carry cells whose maker
+    # nobody here has written down — the workbook bands them by chemistry — and
+    # the migration's capture path lifts an unknown code out of a legacy
+    # article with no manufacturer to attach to it either. Both render as
+    # «Виробник не вказано» and are named later by a row typed into the panel,
+    # not by a guess made in SQL.
+    manufacturer_code: Mapped[str | None] = mapped_column(
+        String(40),
+        ForeignKey(
+            "cell_manufacturers.code",
+            name="fk_battery_cells_manufacturer",
+            ondelete="RESTRICT",
+            onupdate="CASCADE",
+        ),
+        nullable=True,
+    )
+    # The maker's own part number, e.g. «INR21700-50E». Long form, next to the
+    # short `code` the article uses; the two are not derivable from each other.
+    model: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    # «21700», «18650» — and, since 05.09.2026, «SHP320» and «SY330» as well.
+    # Letters and up to eight characters because three of the plant's own cards
+    # are the prismatic band, whose form factor is not a diameter and a height.
+    form_factor: Mapped[str] = mapped_column(String(8), nullable=False)
+    # «Li-ion», «LiFePO4». What the workbook was banding rows by; a column and
+    # not a manufacturer, see CellManufacturer above.
+    chemistry: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    capacity_mah: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    nominal_voltage_mv: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_discharge_ma: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    datasheet_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # The shelf this cell is bought onto. Nothing in «Ж-1» reads it: it is
+    # the declared attach point for «Ж-4», which adds S x P of it to a battery's bill
+    # of material automatically, and it is here now because a link between a
+    # cell and stock has nowhere else it could honestly live. SET NULL — the
+    # cell is still a cell after the warehouse row is deleted.
+    material_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("materials.id", name="fk_battery_cells_material", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # Retired rather than deleted, like a weight unit and a post: cards already
+    # built on this cell must keep their article, they simply stop being
+    # offered in the constructor. The migration's capture path writes rows
+    # false on purpose — a code lifted out of a legacy name is evidence that
+    # such a cell existed, never permission to build new cards on it.
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_text("true"), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("code", name="uq_battery_cells_code"),
+        # The same character class the article grammar uses for this field, so
+        # a cell that cannot appear in an article cannot be entered at all.
+        CheckConstraint("code ~ '^[A-Z0-9]{1,7}$'", name="ck_battery_cells_code"),
+        CheckConstraint("form_factor ~ '^[A-Z0-9]{3,8}$'", name="ck_battery_cells_form_factor"),
+        # Zero capacity is not a cell and a negative one is not a number. NULL
+        # is the honest «nobody has typed it in yet» and is what the seeds are.
+        CheckConstraint(
+            "capacity_mah IS NULL OR capacity_mah > 0", name="ck_battery_cells_capacity"
+        ),
+        CheckConstraint(
+            "nominal_voltage_mv IS NULL OR nominal_voltage_mv > 0",
+            name="ck_battery_cells_voltage",
+        ),
+        CheckConstraint(
+            "max_discharge_ma IS NULL OR max_discharge_ma > 0",
+            name="ck_battery_cells_discharge",
+        ),
+    )
+
+
 # 🔥 ENTITY 4: battery configuration (master data)
 class BatteryConfig(Base):
     __tablename__ = "battery_configs"
@@ -1274,6 +1506,65 @@ class BatteryConfig(Base):
         String, unique=True, index=True, nullable=False
     )  # e.g. PRO-6S3P-21700-EVE50E-01
     norm: Mapped[int] = mapped_column(Integer, nullable=False, default=1)  # Target per shift
+
+    # --- The article, taken apart («Ж-1») ---------------------------------
+    # `name` is the identity and stays the identity: every work log, print row
+    # and report joins on that string, and no migration may rewrite it. These
+    # five columns are the same string in parts, derived by the server from the
+    # name on every save — the browser never sends them, so a tab left open
+    # across the deploy goes on saving cards that come out correctly parsed.
+    #
+    # All five NULL together is a legal state and means «this card was named by
+    # hand and does not follow the scheme». It has to be legal: the twelve
+    # cards the plant already had were typed before any scheme existed, and a
+    # card the constructor cannot take apart must still print and still count.
+    # `ck_battery_configs_article_parts` is what stops the third state — parts
+    # that disagree with the name they were supposedly derived from.
+    cells_series: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cells_parallel: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Widened to eight characters and to letters on 05.09.2026: three of the
+    # plant's own cards are the prismatic band («PRO-6S1P-SHP320-35AH-01» and
+    # its two siblings), whose form factor is not four or five digits. The
+    # consequence is that the parts CHECKs no longer bound a composed article
+    # to 27 characters — the worst case is 30 — so `title_fits()` in
+    # `core/battery_article.py` is the guard on every create path, and the
+    # builder says «30 з 27» before the save button is ever pressed.
+    form_factor: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # No ON UPDATE, deliberately, and this is the one FK in the file that says
+    # so out loud. A cascade here would silently move `cell_code` while `name`
+    # stayed as it was, which is precisely the disagreement
+    # `ck_battery_configs_article_parts` exists to make impossible — the write
+    # would fail at the far end of a rename nobody could explain. The cell
+    # editor refuses a code change instead, because a cell's code is part of
+    # every article built on it.
+    cell_code: Mapped[str | None] = mapped_column(
+        String(7),
+        ForeignKey("battery_cells.code", name="fk_battery_configs_cell", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # The welding norm, beside `norm`, which is the soldering one. Nullable and
+    # deliberately NOT defaulted to 1: `norm` reads 1 on all twelve live cards
+    # because that is what the form shipped with, not because anybody timed a
+    # shift, and the measured figures in the owner's workbook are nothing like
+    # it. NULL means «не задана», and the journal sentence says that rather
+    # than printing a number nobody stands behind.
+    norm_weld: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # The six catalogue fields a director types by hand. They ship empty and
+    # stay empty: the workbook they were specified against never arrived
+    # (owner, 05.09.2026 — the delivery that did arrive shares exactly one of
+    # its twenty column names), so there is nothing to import and a migration
+    # may not invent. `ck_battery_configs_text_no_newlines` covers all six at
+    # once, because any of them can end up in an EZPL field.
+    display_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    modification: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    options: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    geometry: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    cell_layout: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    video_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
     # The NUMBER only. It used to be the whole phrase, and on 04.09.2026 the
     # plant printed «Вага: 1,95 кг кг» for a month: two cards had been filled in
     # «1,95 кг» by hand and the sticker appends the unit itself. Nothing here
@@ -1283,11 +1574,25 @@ class BatteryConfig(Base):
     # RESTRICT: a unit a card still carries may not be deleted out from under
     # it, or the sticker loses the half that gives the number meaning. CASCADE
     # on update so renaming the unit reaches every card at once.
+    #
+    # ONE unit column for all three weights below, and that is a decision
+    # rather than an omission. Three unit dropdowns on one card are an
+    # invitation to save «1,95 кг» beside «2100 г» and print both on the same
+    # sticker — the same class of defect as the «кг кг» month this column was
+    # created to end, only harder to spot because each field would be
+    # internally consistent. One card, one unit; the form shows it once, beside
+    # the net weight. `ck_battery_configs_weight_unit` is what enforces it.
     weight_unit: Mapped[str | None] = mapped_column(
         String(12),
         ForeignKey("weight_units.code", ondelete="RESTRICT", onupdate="CASCADE"),
         nullable=True,
     )
+    # «вага брутто» and «вага короб» from the plant's own catalogue, under
+    # copies of the rule above: the number and nothing else. Neither prints on
+    # a sticker today — only the net weight does — so they are card data a
+    # director reads, and the label tests must not move because of them.
+    weight_gross: Mapped[str | None] = mapped_column(String, nullable=True)
+    weight_box: Mapped[str | None] = mapped_column(String, nullable=True)
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=sa_text("true"), nullable=False
     )  # If False, foremen do not see it
@@ -1321,11 +1626,78 @@ class BatteryConfig(Base):
             r"weight IS NULL OR weight ~ '^[0-9]+([.,][0-9]{1,3})?$'",
             name="ck_battery_configs_weight",
         ),
-        # A number with no unit is not a weight, it is a rumour. The sticker
-        # would have to guess, and guessing is what printed «кг кг».
+        # The same rule for the other two weights, written out rather than
+        # folded into one constraint over three columns: a card refused for its
+        # gross weight must say «Вага брутто», not «one of your three weights».
         CheckConstraint(
-            "weight IS NULL OR weight_unit IS NOT NULL",
+            r"weight_gross IS NULL OR weight_gross ~ '^[0-9]+([.,][0-9]{1,3})?$'",
+            name="ck_battery_configs_weight_gross",
+        ),
+        CheckConstraint(
+            r"weight_box IS NULL OR weight_box ~ '^[0-9]+([.,][0-9]{1,3})?$'",
+            name="ck_battery_configs_weight_box",
+        ),
+        # A number with no unit is not a weight, it is a rumour. The sticker
+        # would have to guess, and guessing is what printed «кг кг». Widened
+        # rather than duplicated when the other two weights arrived: one unit
+        # serves all three (see `weight_unit` above), so the demand is that a
+        # card carrying ANY weight has named the unit it is in.
+        CheckConstraint(
+            "(weight IS NULL AND weight_gross IS NULL AND weight_box IS NULL) "
+            "OR weight_unit IS NOT NULL",
             name="ck_battery_configs_weight_unit",
+        ),
+        # S and P are counts of real objects, and the article grammar spells
+        # them without a leading zero, so 1..99 is both the physical range and
+        # exactly what `^[1-9][0-9]?$` can produce. NULL is the hand-named card.
+        CheckConstraint(
+            "cells_series IS NULL OR (cells_series BETWEEN 1 AND 99)",
+            name="ck_battery_configs_cells_series",
+        ),
+        CheckConstraint(
+            "cells_parallel IS NULL OR (cells_parallel BETWEEN 1 AND 99)",
+            name="ck_battery_configs_cells_parallel",
+        ),
+        CheckConstraint(
+            "form_factor IS NULL OR form_factor ~ '^[A-Z0-9]{3,8}$'",
+            name="ck_battery_configs_form_factor",
+        ),
+        # 01..99, printed with two digits. Zero is not a revision and 100 does
+        # not fit the two the article spells.
+        CheckConstraint(
+            "revision IS NULL OR (revision BETWEEN 1 AND 99)",
+            name="ck_battery_configs_revision",
+        ),
+        CheckConstraint("norm_weld IS NULL OR norm_weld > 0", name="ck_battery_configs_norm_weld"),
+        # EZPL is a line protocol and every one of these six can reach a label
+        # field, so the rule belongs here and not only in the payload model —
+        # the same argument as `ck_battery_label_lines_no_newlines`. A NULL
+        # column makes the conjunction NULL, which satisfies a CHECK; a newline
+        # in any one of them makes it false outright.
+        CheckConstraint(
+            "display_name !~ '[\\r\\n]' AND modification !~ '[\\r\\n]' "
+            "AND options !~ '[\\r\\n]' AND geometry !~ '[\\r\\n]' "
+            "AND cell_layout !~ '[\\r\\n]' AND video_url !~ '[\\r\\n]'",
+            name="ck_battery_configs_text_no_newlines",
+        ),
+        # The name and its parts are one fact written twice, and this is what
+        # keeps the second copy honest. Either the card was named by hand and
+        # has no parts at all, or it has all five and they compose back into
+        # exactly the stored name, byte for byte — the same round-trip law
+        # `parse()` applies in `core/battery_article.py` and the migration
+        # applied to the twelve cards that were already here. «PRO» is spelled
+        # into the constraint because it is the only prefix (owner, 05.09.2026)
+        # and `lpad(...)` is here because the revision prints on two digits
+        # while the column stores a number.
+        CheckConstraint(
+            "(cells_series IS NULL AND cells_parallel IS NULL AND form_factor IS NULL "
+            "AND cell_code IS NULL AND revision IS NULL) "
+            "OR (cells_series IS NOT NULL AND cells_parallel IS NOT NULL "
+            "AND form_factor IS NOT NULL AND cell_code IS NOT NULL AND revision IS NOT NULL "
+            "AND name = 'PRO-' || cells_series::text || 'S' || cells_parallel::text "
+            "|| 'P-' || form_factor || '-' || cell_code || '-' "
+            "|| lpad(revision::text, 2, '0'))",
+            name="ck_battery_configs_article_parts",
         ),
     )
 
@@ -1369,6 +1741,118 @@ class BatteryLabelLine(Base):
             "label !~ '[\\r\\n]' AND value !~ '[\\r\\n]'",
             name="ck_battery_label_lines_no_newlines",
         ),
+    )
+
+
+# 🔥 ENTITY 4c: what a post earns per unit above the norm on this battery
+class BatteryRoleBonus(Base):
+    """One «посада → надбавка» row on a battery card.
+
+    A hard battery is worth more per unit than an easy one, and how much more
+    depends on which post built it — the welder's premium on a 6S3P is not the
+    solderer's. Until now that was a number in somebody's head at the end of
+    the fortnight.
+
+    **Nothing computes with these rows yet.** They are stored, shown on the
+    card and journalled; the payroll that reads them is «З-7». The editor says so
+    in as many words, because a field that looks like it changes pay and does
+    not is worse than no field.
+
+    Kopecks, not hryvnia, and integer like every other money column here: the
+    owner's own example was «20,50», and two decimal places of a currency in a
+    float is how a fortnight's total ends in 1 kopeck of disagreement with the
+    sum of its days. The form takes hryvnia with a comma and converts.
+    """
+
+    __tablename__ = "battery_role_bonuses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    # CASCADE: a bonus without its battery prices nothing.
+    battery_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey(
+            "battery_configs.id", name="fk_battery_role_bonuses_battery", ondelete="CASCADE"
+        ),
+        nullable=False,
+    )
+    # RESTRICT on delete, CASCADE on update — the house rule for a foreign key
+    # into `specializations.code` (e5b2c8a41f36). A post somebody is still
+    # being paid a premium for may not vanish silently; renaming its code has
+    # to reach every card at once, because the code IS the join.
+    specialization_code: Mapped[str] = mapped_column(
+        String,
+        ForeignKey(
+            "specializations.code",
+            name="fk_battery_role_bonuses_specialization",
+            ondelete="RESTRICT",
+            onupdate="CASCADE",
+        ),
+        nullable=False,
+    )
+    bonus_kopecks: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    __table_args__ = (
+        # One premium per post per battery. Two rows would be two answers to
+        # one question, and «З-7» would have to pick one of them by accident.
+        UniqueConstraint(
+            "battery_id", "specialization_code", name="uq_battery_role_bonuses_battery_role"
+        ),
+        # A zero premium is «no premium», which is what deleting the row says
+        # unambiguously; a negative one is a fine, and nobody asked for fines.
+        CheckConstraint("bonus_kopecks > 0", name="ck_battery_role_bonuses_amount"),
+    )
+
+
+# 🔥 ENTITY 4d: what a card used to be called
+class BatteryRename(Base):
+    """Every time an article was corrected, and by whom.
+
+    The article is immutable in the card (owner, 05.09.2026): a different
+    battery is a new revision, and a typo is an explicit «Перейменувати» that
+    repoints the bill of material and leaves past output under the old name.
+    Which means the plant's reports legitimately carry two names for one
+    product, and nothing in the database could say they were the same product.
+    This table is the only thing that can.
+
+    Its reader today is the card editor, which shows «Раніше: …» above the
+    article. The by-name fold in the reports is deferred, but the record has to
+    start accumulating now — it cannot be reconstructed later from anything.
+
+    `battery_id` is SET NULL and both names are stored in full, the shape every
+    tombstone in this schema uses: deleting the card must not delete the fact
+    that it was once called something else.
+    """
+
+    __tablename__ = "battery_renames"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    battery_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("battery_configs.id", name="fk_battery_renames_battery", ondelete="SET NULL"),
+        nullable=True,
+    )
+    old_name: Mapped[str] = mapped_column(String, nullable=False)
+    new_name: Mapped[str] = mapped_column(String, nullable=False)
+    renamed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # SET NULL with the name beside it, like the payouts and the worker
+    # requests: who signed the rename outlives their card.
+    renamed_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_battery_renames_worker", ondelete="SET NULL"),
+        nullable=True,
+    )
+    renamed_by_name: Mapped[str] = mapped_column(String, nullable=False)
+
+    __table_args__ = (
+        # A rename that renames nothing is a mis-click that would put a
+        # meaningless line in the card's history and a line in the journal.
+        CheckConstraint("old_name <> new_name", name="ck_battery_renames_differ"),
+        # The lookup this table exists for: «what is this old name now». Not
+        # unique — one article can be corrected twice, and a name freed by a
+        # rename can legitimately be given to a later card.
+        Index("ix_battery_renames_old_name", "old_name"),
     )
 
 

@@ -126,6 +126,18 @@ BEFORE_FIRST_PASSWORD_WINDOW = "a4e9c1d7b528"
 # about one database. See the two passes over head in main().
 BEFORE_ORG_CHART = "d1a8c5f2b703"
 
+# b6e4d9a2c751 is the last revision before e8b3d5f2a7c4 turns a battery's name
+# from a typed string into five derived columns. The damage that belongs here is
+# nine names, because `battery_configs.name` has never had a rule: it is the
+# join key of every work log, print row and payroll line, so the migration reads
+# it, derives from it and may not write it — and the whole risk is a repair step
+# that "corrects" a spelling and detaches a card from its own output.
+#
+# The cards go in at this revision rather than lower down on purpose. They cross
+# the constructor exactly once, so a captured cell is captured once and the
+# counts the migration prints are the counts a director would read on the plant.
+BEFORE_BATTERY_CONSTRUCTOR = "b6e4d9a2c751"
+
 failures: list[str] = []
 
 
@@ -143,10 +155,18 @@ def refused(conn: psycopg.Connection, sql: str) -> bool:
     NOT VALID, or written against the wrong column, sits in pg_constraint
     looking exactly like one that works. The connection is autocommit, so a
     rejected statement leaves nothing to roll back.
+
+    DataError is caught beside IntegrityError because some limits are carried by
+    the column type instead of by a constraint: `battery_cells.code` is
+    VARCHAR(7), so an eighth character is thrown out with 22001 before
+    ck_battery_cells_code is ever consulted. Both are the database refusing the
+    write, which is the question this function asks — catching only the
+    constraint would end the whole run in a traceback on the one statement the
+    schema refuses hardest.
     """
     try:
         conn.execute(sql)
-    except psycopg.errors.IntegrityError:
+    except (psycopg.errors.IntegrityError, psycopg.errors.DataError):
         return True
     return False
 
@@ -1101,6 +1121,89 @@ DELETE FROM roles WHERE code = 'shift_lead';
 
 
 # --------------------------------------------------------------------------
+# Applied at BEFORE_BATTERY_CONSTRUCTOR: nine battery cards, named the nine
+# ways a free-text field labelled «Назва» actually gets filled in.
+#
+# e8b3d5f2a7c4 derives five columns out of that string and then constrains
+# them, so every row here asks the same question in a different spelling: what
+# happens to a name the migration cannot take apart. The promised answer is
+# «nothing at all» — the name is what every work log, print row and bill of
+# material joins on, and a repair that tidied one would silently detach a card
+# from its own output. Only the five new columns may be written.
+#
+#   9750  the house spelling, and what all twelve live cards look like;
+#   9751  two digits in S and a revision that is not «01» — a grammar written
+#         for `6S3P-…-01` alone would refuse the plant's own second card;
+#   9752  by the scheme, naming a cell nobody has entered. This is the capture
+#         path: the code lands in `battery_cells` retired and without a
+#         manufacturer, and the card keeps a structured article instead of
+#         being left with five NULLs forever;
+#   9753  the same name in lower case. Not the scheme, and deliberately not
+#         repairable either: upper-casing it would be writing `name`;
+#   9754  what this file's own older battery fixtures are called;
+#   9755  somebody else's prefix, which is what a card copied in from another
+#         plant's paperwork looks like;
+#   9756  a zero group, which is not a battery;
+#   9757  a leading zero. The plan expected this one to parse and then fail the
+#         round trip; against the frozen regex it matches nothing at all,
+#         because `[1-9][0-9]?` refuses the `0` before the round trip is ever
+#         computed. The row is kept for the outcome rather than the route —
+#         five NULLs and an untouched name are what a director cares about,
+#         and the two arms are indistinguishable from the card's side;
+#   9758  the prismatic band, and the row the FIRST grammar would have thrown
+#         out: its form factor is «SHP320», six characters of letters and
+#         digits, where the rule said four or five digits until 05.09.2026.
+#         Its cell «35AH» is unknown too, so it proves the widening and the
+#         capture path in one row — under the old shape neither would have
+#         happened and three of the plant's own cards would have stayed
+#         unparsed for good.
+#
+# `norm` is named in every INSERT because it is NOT NULL with no server default
+# (A3: this migration deliberately does not add one), so a raw INSERT that
+# leaves it out fails on the column rather than on anything being tested.
+#
+# The two specification lines are the other half. One names a card by the exact
+# article it will be linked to; the other names a card that does not exist and
+# must come out the far side unlinked, undeleted and named on the deploy log.
+# Both point at the same material on purpose: afterwards one row is
+# (9750, 9605) and the other (NULL, 9605), which is what proves
+# uq_battery_specs_battery_material does not collapse an orphan onto a card.
+# --------------------------------------------------------------------------
+ARTICLES_AS_TYPED = """
+INSERT INTO battery_configs (id, name, norm, is_active) VALUES
+    (9750, 'PRO-6S3P-21700-EVE50E-01',  1, true),
+    (9751, 'PRO-12S2P-21700-50S-02',    1, true),
+    (9752, 'PRO-6S3P-21700-P42A-01',    1, true),
+    (9753, 'pro-6s3p-21700-eve50e-01',  1, true),
+    (9754, 'PRO-6S3P',                  1, true),
+    (9755, 'EPS-3S2P-18650-50S-01',     1, true),
+    (9756, 'PRO-0S3P-21700-50S-01',     1, true),
+    (9757, 'PRO-06S3P-21700-50S-01',    1, true),
+    (9758, 'PRO-6S1P-SHP320-35AH-01',   1, true);
+
+INSERT INTO battery_specs (id, battery_name, material_id, quantity_per_unit) VALUES
+    (9810, 'PRO-6S3P-21700-EVE50E-01', 9605, 2),
+    (9811, 'PRO-ЗНИКЛА-КАРТКА',        9605, 1);
+"""
+
+# The nine names exactly as they were typed above, so that «the migration never
+# writes `name`» is one equality instead of nine — and so the same equality can
+# be asked again after the rollback, where it is the whole of what the
+# downgrade promises about these rows.
+ARTICLE_NAMES = {
+    9750: "PRO-6S3P-21700-EVE50E-01",
+    9751: "PRO-12S2P-21700-50S-02",
+    9752: "PRO-6S3P-21700-P42A-01",
+    9753: "pro-6s3p-21700-eve50e-01",
+    9754: "PRO-6S3P",
+    9755: "EPS-3S2P-18650-50S-01",
+    9756: "PRO-0S3P-21700-50S-01",
+    9757: "PRO-06S3P-21700-50S-01",
+    9758: "PRO-6S1P-SHP320-35AH-01",
+}
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -1128,7 +1231,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/21] schema at {BEFORE}")
+        print(f"[1/22] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -1137,11 +1240,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/21] seeding a thoroughly broken database")
+        print("[2/22] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/21] alembic upgrade {MIDPOINT}")
+        print(f"[3/22] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -1150,12 +1253,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/21] drifting the schema the way production has drifted before")
+        print("[4/22] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/21] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/22] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -1173,7 +1276,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/21] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/22] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -1192,7 +1295,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/21] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/22] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -1206,7 +1309,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/21] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/22] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -1220,7 +1323,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/21] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/22] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -1234,7 +1337,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/21] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/22] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -1249,7 +1352,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/21] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/22] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -1265,7 +1368,7 @@ def main() -> int:
             PRICING_BEFORE = pricing_census(conn)
 
         print(
-            f"[12/21] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            f"[12/22] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
             "for the internship-date backfill to read"
         )
         subprocess.run(
@@ -1279,7 +1382,7 @@ def main() -> int:
             conn.execute(INTERNSHIP_HISTORY)
 
         print(
-            f"[13/21] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
+            f"[13/22] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
             "with no password, only one of which should be handed a grace window"
         )
         subprocess.run(
@@ -1293,14 +1396,14 @@ def main() -> int:
             conn.execute(PASSWORDLESS_MANAGERS)
 
         print(
-            f"[14/21] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
+            f"[14/22] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
             "weight was typed eight different ways, three of them unreadable"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(WEIGHTS_AS_TYPED)
 
         print(
-            f"[15/21] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
+            f"[15/22] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
             "wearing the bundle at the top with a hand-made right in each of his two "
             "overlay arrays, the director beside him under the other job title, and a "
             "stranger already sitting under the code the new bundle wants"
@@ -1325,7 +1428,7 @@ def main() -> int:
         # refusal at all. Pass one is the refusal; then the database is walked
         # back down and the stranger cleared, the way the refusal tells a human
         # to clear it; pass two is the deploy, and it is the one verify() reads.
-        print("[16/21] alembic upgrade head, over the stranger")
+        print("[16/22] alembic upgrade head, over the stranger")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1340,12 +1443,12 @@ def main() -> int:
             print("Refusing to touch one row is not the same as refusing to deploy.")
             return 1
 
-        print("[17/21] checking what the refusal protected")
+        print("[17/22] checking what the refusal protected")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_refusal(conn)
 
         print(
-            f"[18/21] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
+            f"[18/22] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
             "by hand and the post typed in by hand — the two things the refusal asks "
             "a human for"
         )
@@ -1376,7 +1479,36 @@ def main() -> int:
             conn.execute(STRANGER_CLEARED_BY_HAND)
             conn.execute(POST_TYPED_IN_AND_RETIRED)
 
-        print("[19/21] alembic upgrade head")
+        # The org chart is walked separately from the constructor above it, and
+        # not folded into one `upgrade head`, for two reasons. The nine cards
+        # have to be in the table BEFORE e8b3d5f2a7c4 reads it, or the run
+        # proves only that the migration survives an empty catalogue. And with
+        # the two runs apart, the «[МІГРАЦІЯ]» lines printed below are the
+        # constructor's own — «розібрано на частини», «не вдалося розібрати»,
+        # the captured cells — which is the log a director compares against the
+        # staging rehearsal before the push to `main`.
+        print(
+            f"[19/22] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
+            "cards named nine different ways and two specification lines, one of them "
+            "naming a card that does not exist"
+        )
+        result = subprocess.run(
+            ["alembic", "upgrade", BEFORE_BATTERY_CONSTRUCTOR],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: the org chart could not be reached a second time.")
+            print("The battery cards go in on top of it, so nothing after it can run.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(ARTICLES_AS_TYPED)
+
+        print("[20/22] alembic upgrade head")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1391,12 +1523,12 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[20/21] checking what it did")
+        print("[21/22] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
         print(
-            f"[21/21] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
+            f"[22/22] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
@@ -1686,6 +1818,70 @@ def verify_downgrade(conn: psycopg.Connection) -> None:
         "it in workers.specialization. Deleting a post out from under its holders "
         "leaves their dossiers showing a title the dictionary cannot explain, so the "
         "rollback removes only what nobody wears and nothing points at",
+    )
+
+    # And e8b3d5f2a7c4's reverse leg, which the walk down passes through first.
+    # Its downgrade is sixteen DROP COLUMNs written IF EXISTS and then five
+    # DROP TABLEs, and IF EXISTS is what makes a column that was never added
+    # look exactly like one that has just been removed: a reversal that
+    # reversed nothing exits 0 and reads as a clean rollback. The three checks
+    # below are the difference between the two. The fourth is the promise the
+    # migration's own docstring makes about coming back down — the repair is
+    # not undone, because nothing in `name` was ever written, so there is no
+    # damage to put back and the nine cards must read as they were typed.
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.tables WHERE table_name IN "
+            "('cell_manufacturers', 'battery_cells', 'material_kinds', "
+            "'battery_role_bonuses', 'battery_renames')"
+        )
+        == 0,
+        "all five constructor tables are gone below e8b3d5f2a7c4. They go in the right "
+        "order or not at all — `battery_cells` cannot be dropped while "
+        "`battery_configs.cell_code` still points at it — so a count of five here is "
+        "also a check that the constraints came off before the columns did",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_name = 'battery_configs' AND column_name IN "
+            "('cells_series', 'cells_parallel', 'form_factor', 'cell_code', 'revision', "
+            "'norm_weld', 'display_name', 'modification', 'options', 'geometry', "
+            "'cell_layout', 'video_url', 'weight_gross', 'weight_box')"
+        )
+        == 0,
+        "and all fourteen columns came off the battery card. `weight_gross` and "
+        "`weight_box` are the two with a tail on them: `ck_battery_configs_weight_unit` "
+        "spans all three weights, so the rollback has to take it off and put it back in "
+        "its single-weight form. One that only dropped the columns would leave the plant "
+        "with no rule at all about a weight that never named its unit — the defect that "
+        "printed «Вага: 1,95 кг кг» for a month",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE (table_name = 'battery_specs' AND column_name = 'battery_id') "
+            "OR (table_name = 'materials' AND column_name = 'kind')"
+        )
+        == 0,
+        "with the two columns it added to tables that already existed. Those are the "
+        "ones a downgrade forgets, because they do not go with a table it drops — and a "
+        "`battery_specs.battery_id` left standing is worse than an unfinished rollback: "
+        "the next upgrade adds that column IF NOT EXISTS and only fills the NULL rows, "
+        "so every stale id in it would survive into the deploy that follows",
+    )
+    check(
+        dict(
+            conn.execute(
+                "SELECT id, name FROM battery_configs WHERE id BETWEEN 9750 AND 9758"
+            ).fetchall()
+        )
+        == ARTICLE_NAMES,
+        "and every one of the nine cards still reads exactly as it was typed, down the "
+        "ladder as well as up it. The parts went with the columns that held them and a "
+        "re-upgrade derives them again from these strings; a captured cell went with its "
+        "table and is recomputable from the same strings. Nothing else was ever the "
+        "migration's to lose",
     )
 
 
@@ -3946,6 +4142,40 @@ def verify(conn: psycopg.Connection) -> None:
         "ck_payroll_settings_rate_low",
         "ck_workers_permission_overlap",
         "ck_export_settings_singleton",
+        # e8b3d5f2a7c4, the battery constructor. Every one of these refuses
+        # something a director can type, so each also has its Ukrainian sentence
+        # in CONSTRAINT_MESSAGES — a constraint listed here and missing there is
+        # a 500 with a PostgreSQL error string in front of the person who typed.
+        "uq_cell_manufacturers_code",
+        "uq_cell_manufacturers_name",
+        "ck_cell_manufacturers_code_slug",
+        "ck_cell_manufacturers_name_not_blank",
+        "uq_battery_cells_code",
+        "ck_battery_cells_code",
+        "ck_battery_cells_form_factor",
+        "ck_battery_cells_capacity",
+        "ck_battery_cells_voltage",
+        "ck_battery_cells_discharge",
+        "uq_material_kinds_code",
+        "ck_material_kinds_code_slug",
+        "uq_battery_role_bonuses_battery_role",
+        "ck_battery_role_bonuses_amount",
+        "ck_battery_renames_differ",
+        "ck_battery_configs_cells_series",
+        "ck_battery_configs_cells_parallel",
+        "ck_battery_configs_form_factor",
+        "ck_battery_configs_revision",
+        "ck_battery_configs_norm_weld",
+        "ck_battery_configs_text_no_newlines",
+        "ck_battery_configs_weight_gross",
+        "ck_battery_configs_weight_box",
+        "ck_battery_configs_article_parts",
+        "uq_battery_specs_battery_material",
+        # Older than this batch, and listed only now because the batch DROPS and
+        # re-creates it to widen it over three weights. A migration that dropped
+        # it and never put it back would leave every weight on the plant free of
+        # its unit again, and nothing else in this file would notice.
+        "ck_battery_configs_weight_unit",
         # ck_workers_stealth_reason is deliberately absent: a4e7c2b9f513 drops
         # it. Its going is checked by name above, in «stealth that predates the
         # paperwork» — leaving it listed here would fail this check instead.
@@ -4266,6 +4496,293 @@ def verify(conn: psycopg.Connection) -> None:
         "separately: a new bundle spelled almost like the one he was moved off must not "
         "draw him back to it",
     )
+
+    # -- e8b3d5f2a7c4: the article stops being a typed string ----------------
+    print("\n what a battery's name is made of")
+
+    def parts_of(
+        battery_id: int,
+    ) -> tuple[int | None, int | None, str | None, str | None, int | None]:
+        row = conn.execute(
+            "SELECT cells_series, cells_parallel, form_factor, cell_code, revision "
+            "FROM battery_configs WHERE id = %s",
+            (battery_id,),
+        ).fetchone()
+        assert row is not None
+        return row[0], row[1], row[2], row[3], row[4]
+
+    check(
+        parts_of(9750) == (6, 3, "21700", "EVE50E", 1),
+        "the house spelling came apart into six groups in series, three cells in "
+        "parallel, a 21700 EVE50E and revision one. This one row is the whole batch: "
+        "until it, «скільки ми зібрали на елементах Samsung» had no query behind it at "
+        "all, because what the name MEANT was written down nowhere in this database",
+    )
+    check(
+        parts_of(9751) == (12, 2, "21700", "50S", 2),
+        "and so did a card with two digits in S and a revision that is not «01». A "
+        "grammar written against `6S3P-…-01` alone takes the common card apart and "
+        "silently refuses the plant's own catalogue — and a card left unparsed stays "
+        "unparsed, because nothing outside a migration ever reads a legacy name again",
+    )
+    check(
+        parts_of(9752) == (6, 3, "21700", "P42A", 1),
+        "a card naming a cell nobody had entered was taken apart anyway. The alternative "
+        "was five NULLs on a card that follows the scheme in every other respect, which "
+        "would have left the article grammar useless in exactly the place a catalogue "
+        "of hand-typed names needs it most",
+    )
+    check(
+        conn.execute(
+            "SELECT is_active, manufacturer_code, form_factor FROM battery_cells "
+            "WHERE code = 'P42A'"
+        ).fetchone()
+        == (False, None, "21700"),
+        "because «P42A» was captured into the directory so that there was a row to link "
+        "to. Retired, so the constructor never offers a cell nobody has measured; and "
+        "with no manufacturer, because the name does not carry one. Guessing Molicel "
+        "here would have put a brand nobody confirmed onto the tablet's filter chips, "
+        "which is the defect this batch exists to end rather than to repeat",
+    )
+    check(
+        parts_of(9758) == (6, 1, "SHP320", "35AH", 1),
+        "the prismatic card came apart too, and it is the row that proves the form "
+        "factor was widened where the value is STORED and not only where it is matched: "
+        "«SHP320» is six characters of letters and digits, and the rule this batch was "
+        "planned with said four or five digits. Under that rule this card, its two "
+        "siblings on the plant and the cells «29AH» and «35AH» would never have reached "
+        "the directory at all",
+    )
+    check(
+        conn.execute(
+            "SELECT is_active, manufacturer_code, form_factor FROM battery_cells "
+            "WHERE code = '35AH'"
+        ).fetchone()
+        == (False, None, "SHP320"),
+        "and its cell was captured with the form factor read out of the name rather than "
+        "out of a seed — «SHP320», in a column that had to grow to eight characters to "
+        "hold it",
+    )
+    for battery_id, why in (
+        (9753, "the house spelling typed in lower case"),
+        (9754, "«PRO-6S3P», which is how this file's own older battery fixtures are named"),
+        (9755, "a card carrying another plant's prefix"),
+        (9756, "a card claiming zero groups in series"),
+        (9757, "a card whose series group is spelled with a leading zero"),
+    ):
+        check(
+            parts_of(battery_id) == (None, None, None, None, None),
+            f"{why} kept all five parts empty. That is a legal state and it has to be: "
+            "the twelve cards the plant already had were typed before any scheme "
+            "existed, and a card the constructor cannot read must still print and still "
+            "count",
+        )
+    check(
+        dict(
+            conn.execute(
+                "SELECT id, name FROM battery_configs WHERE id BETWEEN 9750 AND 9758"
+            ).fetchall()
+        )
+        == ARTICLE_NAMES,
+        "and not one of the nine names moved a byte — not the lower-case one, not the "
+        "leading zero, not the foreign prefix. `name` is what every work log, print row "
+        "and payroll line joins on, so a migration that «corrected» a spelling would "
+        "detach a card from its own output and say nothing while it did",
+    )
+    check(
+        sorted(
+            row[0]
+            for row in conn.execute("SELECT code FROM cell_manufacturers").fetchall()
+        )
+        == ["eve", "molicel", "samsung"],
+        "three manufacturers are in the directory and no fourth. Molicel is there with "
+        "no cell attached to it, which is right rather than unfinished: the P42A "
+        "captured above carries no manufacturer, because a captured code proves the cell "
+        "existed and says nothing about who made it. Naming its maker is a row a "
+        "director types, not a guess a migration makes",
+    )
+    check(
+        one("SELECT count(*) FROM battery_cells WHERE is_active") == 2,
+        "and exactly two cells are assignable: EVE50E and 50S, the two all twelve live "
+        "cards are built on. The two lifted out of legacy names sit beside them retired "
+        "— capturing a code records that it existed, and offering it in the constructor "
+        "would hand a director a cell with no manufacturer and no electrical values, "
+        "which is how a label line comes to be computed from a guess",
+    )
+    check(
+        one("SELECT count(*) FROM material_kinds") == 7,
+        "seven kinds of component are seeded, not the four this batch was planned with. "
+        "«Ізоляція», «Термоусадка» and «Холдер» each have their own sheet in all "
+        "seventeen preparation workbooks and their own geometry in the 3D model, so they "
+        "are parts the plant fits rather than categories somebody imagined",
+    )
+    check(
+        one("SELECT battery_id FROM battery_specs WHERE id = 9810") == 9750,
+        "the bill-of-material line that named its card by article now points at the "
+        "card's id as well. `battery_name` stays beside it until «Ж-4» drops it and the "
+        "service keeps the two equal on every write — this UPDATE is the only thing that "
+        "ever converts the lines the plant already had from the one to the other",
+    )
+    check(
+        one("SELECT battery_id FROM battery_specs WHERE id = 9811") is None
+        and one("SELECT battery_name FROM battery_specs WHERE id = 9811")
+        == "PRO-ЗНИКЛА-КАРТКА",
+        "and the line naming a card that does not exist is still here, unlinked, "
+        "undeleted and spelled the way it was typed. It is printed on the deploy log by "
+        "name instead: a row nobody can explain is a question for a director, and "
+        "deleting it would destroy the only evidence that the question exists",
+    )
+    check(
+        one(
+            "SELECT confupdtype FROM pg_constraint "
+            "WHERE conname = 'fk_battery_configs_cell'"
+        )
+        == "a",
+        "the card's foreign key into the cell directory carries no ON UPDATE at all, "
+        "alone among the keys this batch adds. A cascade would move `cell_code` while "
+        "`name` stayed as it was — precisely the disagreement "
+        "ck_battery_configs_article_parts exists to forbid — and the write would fail at "
+        "the far end of a rename nobody could explain. The cell editor refuses a code "
+        "change instead",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO battery_configs (name, norm, cells_series, cells_parallel, "
+            "form_factor, cell_code, revision, is_active) VALUES "
+            "('PRO-8S3P-21700-EVE50E-01', 1, 6, 3, '21700', 'EVE50E', 1, true)",
+        ),
+        "a card whose name says eight groups in series while its parts say six is "
+        "refused. The round-trip law is written twice on purpose — once in the "
+        "migration's repair and once in the schema — so that nothing outside this "
+        "application can leave the two copies of one fact disagreeing",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO battery_configs (name, norm, cells_series, is_active) "
+            "VALUES ('PRO-ОДНА-ЧАСТИНА', 1, 6, true)",
+        ),
+        "and so is a card carrying one part out of five. That is the arm a CHECK written "
+        "as the equality alone would get wrong: with four columns NULL the comparison is "
+        "NULL, and a NULL satisfies a CHECK — the card would be stored half-derived and "
+        "every reader of its parts would see a battery with no cell at all",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO battery_configs (name, norm, cells_series, cells_parallel, "
+            "form_factor, cell_code, revision, is_active) VALUES "
+            "('PRO-0S9P-21700-EVE50E-01', 1, 0, 9, '21700', 'EVE50E', 1, true)",
+        ),
+        "zero groups in series is refused even though this name and these parts agree "
+        "perfectly — «PRO-0S9P-…» composes back into itself byte for byte. It is what "
+        "shows the range CHECKs doing work the article CHECK cannot do: a battery with "
+        "nothing in series is arithmetically consistent and physically not a battery",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO battery_cells (code, form_factor, is_active) "
+            "VALUES ('eve50e', '21700', true)",
+        ),
+        "a cell code in lower case is refused. Case is not cosmetic here: the code is "
+        "spelled into every article built on it and the article CHECK compares strings, "
+        "so «eve50e» beside «EVE50E» is two cells to the directory and one cell to the "
+        "shop floor",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO battery_cells (code, form_factor, is_active) "
+            "VALUES ('EVE50EXX', '21700', true)",
+        ),
+        "and an eighth character is refused by the column type, before the CHECK is even "
+        "consulted. Seven is what fits: the code is part of the article, and the article "
+        "has to fit the title line of the 58×40 sticker",
+    )
+    check(
+        refused(conn, "DELETE FROM battery_cells WHERE code = 'EVE50E'"),
+        "the cell card 9750 is built on cannot be deleted out from under it. RESTRICT "
+        "rather than SET NULL: clearing `cell_code` would leave four parts standing "
+        "against a fifth that is empty and break the article CHECK on a row nobody "
+        "touched, so «Елементи» offers «вивести з ужитку» and the delete is refused",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO battery_role_bonuses (battery_id, specialization_code, "
+            "bonus_kopecks) VALUES (9750, 'connector_solderer', 0)",
+        ),
+        "a premium of zero kopecks is refused. The row means «this post is paid extra "
+        "for every unit over the norm», and a zero says that in a way no screen can "
+        "show: an empty section reads as «надбавок немає», while a zero row reads as "
+        "«надбавка є» and pays nothing",
+    )
+    check(
+        refused(conn, "UPDATE materials SET kind = 'glue' WHERE id = 9605"),
+        "a material cannot be filed under a kind that is not in the dictionary. The "
+        "card's components picker groups the warehouse list by exactly these codes, so a "
+        "kind typed straight into the database would be a shelf that appears under no "
+        "group and is invisible to the person building the bill of material",
+    )
+    check(
+        refused(
+            conn,
+            "UPDATE battery_configs SET modification = 'X' || chr(10) || '^Q100,3,0' "
+            "WHERE id = 9750",
+        ),
+        "a newline inside one of the six catalogue fields is refused — and refused with "
+        "the other five NULL, which is the half of that CHECK worth proving, because "
+        "false wins over NULL in the conjunction. EZPL is a line protocol: a value "
+        "carrying a newline hands the printer to whoever can edit a battery card",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO battery_renames (battery_id, old_name, new_name, "
+            "renamed_by_name) VALUES (9750, 'PRO-6S3P-21700-EVE50E-01', "
+            "'PRO-6S3P-21700-EVE50E-01', 'Директор Заводу Другий')",
+        ),
+        "and a rename from a name to itself is refused. That table is the only place "
+        "this database will ever be able to answer «як ця картка називалася раніше», so "
+        "a row claiming a card was renamed to what it is already called answers the "
+        "question wrongly rather than leaving it unanswered",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO battery_configs (name, norm, weight_gross, is_active) "
+            "VALUES ('PRO-БРУТТО-БЕЗ-ОДИНИЦІ', 1, '2,40', true)",
+        ),
+        "a GROSS weight with no unit is refused too. «PRO-БЕЗ-ОДИНИЦІ» above proves the "
+        "net half still bites; this is the half a copy of the old single-weight CHECK "
+        "would have missed, and it is the one that matters now, because a single "
+        "`weight_unit` serves all three weights",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO battery_configs (name, norm, weight_box, is_active) "
+            "VALUES ('PRO-КОРОБКА-БЕЗ-ОДИНИЦІ', 1, '9,00', true)",
+        ),
+        "and so is a box weight with no unit, by the same widened CHECK rather than by a "
+        "third copy of it — three unit columns on one card is how «1,95 кг» comes to "
+        "stand beside «2100 г» on one sticker",
+    )
+    check(
+        not refused(
+            conn,
+            "INSERT INTO battery_configs (id, name, norm, weight, weight_gross, "
+            "weight_box, weight_unit, is_active) VALUES "
+            "(9759, 'PRO-ТРИ-ВАГИ-ОДНА-ОДИНИЦЯ', 1, '1,95', '2,40', '9,00', 'кг', true)",
+        ),
+        "while all three weights under ONE «кг» is accepted, which is the direction no "
+        "refusal above can prove. A widened CHECK written with AND where it needed OR "
+        "refuses every gross weight anybody ever types, and every refusal in this block "
+        "would still pass over it",
+    )
+    conn.execute("DELETE FROM battery_configs WHERE id = 9759")
 
 
 if __name__ == "__main__":
