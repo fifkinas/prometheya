@@ -31,6 +31,10 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
     const [createModalOpen, setCreateModalOpen] = useState(false);
     const [editName, setEditName] = useState('');
     const [editUnit, setEditUnit] = useState('шт');
+    // What kind of part this is, or null for «вид не вказано» — the state every
+    // material on the plant is in today, because the dictionary arrived after
+    // them and nothing guessed a kind on their behalf.
+    const [editKind, setEditKind] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     // Shared with the standalone warehouse screen: one roster request serves
@@ -50,12 +54,14 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
         setSelectedMaterial(material);
         setEditName(material.name);
         setEditUnit(material.unit);
+        setEditKind(material.kind);
         setEditModalOpen(true);
     };
 
     const openCreateModal = () => {
         setEditName('');
         setEditUnit('шт');
+        setEditKind(null);
         setCreateModalOpen(true);
     };
 
@@ -94,7 +100,7 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
         if (!selectedMaterial) return;
         setIsSubmitting(true);
         try {
-            await directorApi.updateMaterial(selectedMaterial.id, editName, editUnit);
+            await directorApi.updateMaterial(selectedMaterial.id, editName, editUnit, editKind);
             setEditModalOpen(false);
             loadData();
         } catch (error) {
@@ -111,7 +117,7 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
         }
         setIsSubmitting(true);
         try {
-            await directorApi.createMaterial(editName, editUnit, 0);
+            await directorApi.createMaterial(editName, editUnit, 0, editKind);
             setCreateModalOpen(false);
             loadData();
         } catch {
@@ -146,6 +152,8 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                 setEditName={setEditName}
                 editUnit={editUnit}
                 setEditUnit={setEditUnit}
+                editKind={editKind}
+                setEditKind={setEditKind}
                 isSubmitting={isSubmitting}
                 onClose={() => {
                     setEditModalOpen(false);

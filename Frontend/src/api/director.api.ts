@@ -1221,11 +1221,36 @@ export const directorApi = {
         return validateList(MaterialSchema, rawData, 'director/materials');
     },
 
-    createMaterial: (name: string, unit: string, initialStock: number) =>
-        api.post('/api/v1/director/materials', { name, unit, initial_stock: initialStock }),
+    /**
+     * Add a material to the shelf.
+     *
+     * `kind` is a `material_kinds.code` or null for «вид не вказано», which is
+     * what every material the plant already holds is: the dictionary arrived
+     * with «Ж-1» and nothing guessed a kind for the rows that predate it.
+     */
+    createMaterial: (name: string, unit: string, initialStock: number, kind: string | null) =>
+        api.post('/api/v1/director/materials', {
+            name,
+            unit,
+            initial_stock: initialStock,
+            kind,
+        }),
 
-    updateMaterial: (materialId: number, name: string, unit: string) =>
-        api.put<{ status: string }>(`/api/v1/director/materials/${materialId}`, { name, unit }),
+    /**
+     * Rename a material, change its unit, or change what kind of part it is.
+     *
+     * `kind` is sent on every call, null included, and has no default: the
+     * route reads an ABSENT field as «leave it alone» and an explicit null as
+     * «clear it», so a default of null here would erase the kind from any
+     * caller that had not been updated, and a default that omitted the key
+     * would make «Без виду» impossible to choose. Every caller decides.
+     */
+    updateMaterial: (materialId: number, name: string, unit: string, kind: string | null) =>
+        api.put<{ status: string }>(`/api/v1/director/materials/${materialId}`, {
+            name,
+            unit,
+            kind,
+        }),
 
     addTransaction: (
         materialId: number,
