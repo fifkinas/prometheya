@@ -216,6 +216,14 @@ async def upload_catalog_media(
             "thumb_v": row.thumb_sha256[:16] if row.thumb_sha256 else None,
             "byte_size": row.byte_size,
             "report": row.report,
+            # The manifest, so the panel can list «Комірки 21700 — 162» the
+            # moment the upload is accepted. It is also inside the stored file
+            # as root extras, which is where the viewer reads it from; the two
+            # are the same list, written once by the classifier. Unwrapped from
+            # the object the jsonb column holds it in, so the answer carries the
+            # bare array the file does. Null for a photograph, and for a model
+            # on a cell or a material, where the layer rules do not run.
+            "layers": (row.layers or {}).get("layers"),
         },
     }
 

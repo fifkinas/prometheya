@@ -753,10 +753,17 @@ class TestStoring:
             prepared=media.prepare_model(a_pack(), owner_kind="battery"),
             actor_name="Іваненко І.",
         )
+        # Scoped to this actor, not counted across the whole table: the journal
+        # is never emptied, so a database that has had a catalogue card touched
+        # by anything else — a manual check against the running stack — would
+        # fail a global count while the code under test was correct.
         entries = (
             (
                 await db.execute(
-                    select(AdminActionLog).where(AdminActionLog.action_type == "Каталог")
+                    select(AdminActionLog).where(
+                        AdminActionLog.action_type == "Каталог",
+                        AdminActionLog.admin_name == "Іваненко І.",
+                    )
                 )
             )
             .scalars()
@@ -925,6 +932,38 @@ class TestTheRoutes:
         body = response.json()
         assert body["data"]["kind"] == "model3d"
         assert body["data"]["report"]["mesh_nodes"] == 3
+
+    @pytest.mark.asyncio
+    async def test_the_answer_carries_the_manifest(self, client, db, make_worker, auth_cookie):
+        # The panel lists «Комірки 21700 — 162» from this, and it has nowhere
+        # else to read it: the copy of the manifest inside the stored file is
+        # for the viewer, which does not exist yet.
+        battery = await _a_battery(db)
+        boss = await make_worker("super_admin")
+        response = await client.post(
+            f"/api/v1/catalog/battery/{battery.id}/model3d",
+            headers=auth_cookie(boss),
+            files={"file": ("pack.glb", a_pack(), media.MODEL_CONTENT_TYPE)},
+        )
+        layers = response.json()["data"]["layers"]
+        assert [layer["code"] for layer in layers] == ["cells", "weld_strip", "holder"]
+        assert layers[0]["label_uk"] == "Комірки 21700"
+        assert [layer["node_count"] for layer in layers] == [1, 1, 1]
+
+    @pytest.mark.asyncio
+    async def test_a_photograph_answers_no_manifest_rather_than_an_empty_one(
+        self, client, db, make_worker, auth_cookie
+    ):
+        # An empty list would draw an empty «Шари» heading under every photo.
+        battery = await _a_battery(db)
+        boss = await make_worker("super_admin")
+        response = await client.post(
+            f"/api/v1/catalog/battery/{battery.id}/photo",
+            headers=auth_cookie(boss),
+            files={"file": ("bench.png", _png(64), "image/png")},
+        )
+        assert response.status_code == 200
+        assert response.json()["data"]["layers"] is None
 
     @pytest.mark.asyncio
     async def test_a_refused_model_answers_the_ukrainian_sentence(
