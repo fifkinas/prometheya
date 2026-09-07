@@ -3,6 +3,8 @@ import { Cpu, Plus, Trash2 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { Badge, Button, Card, CardHeader, EmptyState, useConfirm, useToast } from '@/components/ui';
+import { CatalogThumb } from '@/components/ui/CatalogThumb';
+import { catalogThumbUrl } from '@/api/catalog.api';
 import { directorApi, type BatteryCell } from '@/api/director.api';
 import { directorKeys, foremanKeys } from '@/api/queryKeys';
 import CellFormModal from '@/features/control-panel/sections/batteries/CellFormModal';
@@ -172,7 +174,17 @@ export default function CellsPanel({ canManage }: CellsPanelProps) {
                                 key={cell.id}
                                 className="flex flex-col gap-3 rounded-md border border-line bg-canvas px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
                             >
-                                <div className="min-w-0">
+                                {/* A cell is a thing a person holds: two 21700s
+                                    from different makers differ by a code in
+                                    this list and by the print on the wrapper in
+                                    the hand. */}
+                                <CatalogThumb
+                                    src={catalogThumbUrl('cell', cell.id, cell.media)}
+                                    label={cell.code}
+                                    size="sm"
+                                    className="hidden sm:block"
+                                />
+                                <div className="min-w-0 sm:flex-1">
                                     <div className="flex flex-wrap items-center gap-2">
                                         <span
                                             className={`font-semibold ${

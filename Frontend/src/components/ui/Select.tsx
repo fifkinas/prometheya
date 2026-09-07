@@ -4,6 +4,44 @@ export interface SelectOption {
     value: string | number;
     label: string;
     disabled?: boolean;
+    /**
+     * The heading this option is filed under, drawn as an `<optgroup>`.
+     *
+     * Optional, and absent on nearly every list here: a dropdown of eight
+     * weight units is a list, not a filing cabinet. It exists for the battery
+     * card's components picker, where the warehouse is one flat run of names —
+     * conectors, wire, heat shrink, holders — and «Конектор» over the four
+     * connectors is the difference between choosing and hunting.
+     *
+     * Consecutive options sharing a heading form one group, so the caller
+     * decides the order of both the groups and the rows inside them; an option
+     * with none is drawn on its own, which is what keeps a sentinel like
+     * «Нова комплектуюча…» out of the last group.
+     */
+    group?: string;
+}
+
+/** One `<optgroup>`, or a run of options that belong under no heading. */
+interface OptionRun {
+    group: string | null;
+    options: SelectOption[];
+}
+
+/**
+ * Fold the flat list into the runs the markup needs.
+ *
+ * Consecutive and not sorted: sorting here would quietly reorder every list in
+ * the application that does not use groups at all.
+ */
+function optionRuns(options: SelectOption[]): OptionRun[] {
+    const runs: OptionRun[] = [];
+    for (const option of options) {
+        const group = option.group ?? null;
+        const last = runs[runs.length - 1];
+        if (last?.group === group) last.options.push(option);
+        else runs.push({ group, options: [option] });
+    }
+    return runs;
 }
 
 // ComponentPropsWithRef: since React 19 `ref` is a regular prop, so the
@@ -80,11 +118,23 @@ export function Select({
                             {placeholder}
                         </option>
                     )}
-                    {options.map((o) => (
-                        <option key={o.value} value={o.value} disabled={o.disabled}>
-                            {o.label}
-                        </option>
-                    ))}
+                    {optionRuns(options).map((run, index) => {
+                        const rows = run.options.map((o) => (
+                            <option key={o.value} value={o.value} disabled={o.disabled}>
+                                {o.label}
+                            </option>
+                        ));
+                        // The run's position is its identity: a group is named
+                        // by the caller and an ungrouped run has no name at all.
+                        const key = `run-${index}`;
+                        return run.group === null ? (
+                            <React.Fragment key={key}>{rows}</React.Fragment>
+                        ) : (
+                            <optgroup key={key} label={run.group}>
+                                {rows}
+                            </optgroup>
+                        );
+                    })}
                 </select>
 
                 {/* A custom arrow: the native one stays light in the dark theme

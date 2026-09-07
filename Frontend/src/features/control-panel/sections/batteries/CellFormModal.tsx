@@ -4,14 +4,29 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { directorApi, type BatteryCell, type BatteryCellPayload } from '@/api/director.api';
 import { Button, Input, Modal, Select, useToast } from '@/components/ui';
+import { MediaPanel } from '@/features/catalog-media/MediaPanel';
 import { directorKeys } from '@/api/queryKeys';
 
 interface CellFormModalProps {
     /** The row being edited, or null for «Новий елемент». */
     cell: BatteryCell | null;
+    /**
+     * What a NEW row starts on, when the caller already knows part of it.
+     *
+     * The battery card opens this form from two places that both know which
+     * element they are adding: «Додати елемент P42A» beside an article somebody
+     * typed, whose code and form factor are inside that article. Retyping what
+     * is already on screen is how the two come to disagree by one character —
+     * and one cell code spelled two ways is two products in every report.
+     * Ignored when `cell` is given: an existing row's code is immutable.
+     */
+    prefill?: { code: string; form_factor: string };
     onClose: () => void;
-    /** Called after the server has accepted the write, so the caller refetches. */
-    onSaved: () => void;
+    /**
+     * Called with the row the server wrote, so the caller refetches — and, where
+     * it opened this form to fill a field of its own, selects it straight away.
+     */
+    onSaved: (cell: BatteryCell) => void;
 }
 
 /** The manufacturer slot's two answers that are not a maker in the dictionary. */
@@ -55,11 +70,14 @@ const numberText = (value: number | null | undefined): string =>
     value === null || value === undefined ? '' : String(value);
 
 /** The three numbers carried as typed text, so a half-typed one is never NaN. */
-const draftOf = (cell: BatteryCell | null): CellForm => ({
-    code: cell?.code ?? '',
+const draftOf = (
+    cell: BatteryCell | null,
+    prefill?: { code: string; form_factor: string },
+): CellForm => ({
+    code: cell?.code ?? prefill?.code ?? '',
     manufacturer_code: cell?.manufacturer_code ?? NO_MAKER,
     model: cell?.model ?? '',
-    form_factor: cell?.form_factor ?? '',
+    form_factor: cell?.form_factor ?? prefill?.form_factor ?? '',
     chemistry: cell?.chemistry ?? '',
     capacity_mah: numberText(cell?.capacity_mah),
     nominal_voltage_mv: numberText(cell?.nominal_voltage_mv),
@@ -81,11 +99,11 @@ const draftOf = (cell: BatteryCell | null): CellForm => ({
  * are initialised from the row once and one cell's half-typed capacity cannot
  * carry over to the next.
  */
-export default function CellFormModal({ cell, onClose, onSaved }: CellFormModalProps) {
+export default function CellFormModal({ cell, prefill, onClose, onSaved }: CellFormModalProps) {
     const toast = useToast();
     const queryClient = useQueryClient();
 
-    const [form, setForm] = useState<CellForm>(() => draftOf(cell));
+    const [form, setForm] = useState<CellForm>(() => draftOf(cell, prefill));
     const [makerModalOpen, setMakerModalOpen] = useState(false);
     const [newMaker, setNewMaker] = useState('');
 
@@ -153,7 +171,7 @@ export default function CellFormModal({ cell, onClose, onSaved }: CellFormModalP
             toast.success(
                 cell ? `Елемент «${res.data.code}» збережено` : `Елемент «${res.data.code}» додано`,
             );
-            onSaved();
+            onSaved(res.data);
             onClose();
         },
         // Every refusal on this form is a sentence the server wrote — which of
@@ -301,6 +319,34 @@ export default function CellFormModal({ cell, onClose, onSaved }: CellFormModalP
                         onChange={(e) => set({ datasheet_url: e.target.value })}
                         hint="Має починатися з «http://» або «https://»"
                     />
+
+                    {/* Edit mode only: a row being created has no id yet, and an
+                        upload needs somewhere to go. A cell may carry a model as
+                        well as a photograph — one element is one part, so the
+                        layer rules do not run on it and the viewer shows no
+                        switches.
+                        `canManage` is not a prop because the only door into
+                        edit mode is `CellsPanel`'s «Змінити», which is itself
+                        behind `manage_system` — the same right the upload route
+                        asks for. The create door — the article builder's
+                        «Інший елемент…» — arrives with `cell` null and so never
+                        reaches this block. */}
+                    {cell !== null && (
+                        <div className="border-t border-line pt-4">
+                            <MediaPanel
+                                ownerKind="cell"
+                                ownerId={cell.id}
+                                label={cell.code}
+                                media={cell.media ?? null}
+                                canManage
+                                onChanged={() => {
+                                    void queryClient.invalidateQueries({
+                                        queryKey: directorKeys.cells(),
+                                    });
+                                }}
+                            />
+                        </div>
+                    )}
                 </div>
             </Modal>
 

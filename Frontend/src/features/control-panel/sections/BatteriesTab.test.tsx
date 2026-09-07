@@ -16,10 +16,18 @@ vi.mock('@/api/director.api', () => ({
         updateBattery: vi.fn(),
         deleteBattery: vi.fn(),
         getCells: vi.fn(),
+        getBatteryDetails: vi.fn(),
+        getWeightUnits: vi.fn(),
+        getMaterials: vi.fn(),
+        getMaterialKinds: vi.fn(),
+        replaceBatteryComponents: vi.fn(),
+        replaceBatteryBonuses: vi.fn(),
     },
 }));
 
-vi.mock('@/api/staff.api', () => ({ staffApi: { previewLabel: vi.fn() } }));
+vi.mock('@/api/staff.api', () => ({
+    staffApi: { previewLabel: vi.fn(), getSpecializations: vi.fn() },
+}));
 
 /**
  * Two complaints from 20.08.2026, both about this one screen:
@@ -88,13 +96,23 @@ beforeEach(() => {
     window.localStorage.clear();
     vi.mocked(directorApi.getBatteries).mockResolvedValue([BATTERY]);
     vi.mocked(directorApi.getCells).mockResolvedValue([CELL]);
-    vi.mocked(directorApi.createBattery).mockResolvedValue({ status: 'success' });
+    vi.mocked(directorApi.createBattery).mockResolvedValue({ status: 'success', data: { id: 9 } });
     vi.mocked(directorApi.updateBattery).mockResolvedValue({ status: 'success' });
     vi.mocked(directorApi.deleteBattery).mockResolvedValue({
         status: 'success',
         data: { name: 'PRO-6S3P', label_lines: 1, specs: 3 },
     });
     vi.mocked(staffApi.previewLabel).mockResolvedValue(new Blob(['png'], { type: 'image/png' }));
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: [] });
+    vi.mocked(directorApi.getBatteryDetails).mockResolvedValue({
+        components: [],
+        bonuses: [],
+        renames: [],
+        usage: { work_log_shifts: 0, work_log_units: 0, specs: 3, label_lines: 1 },
+    });
+    vi.mocked(directorApi.getWeightUnits).mockResolvedValue([{ id: 1, code: 'кг' }]);
+    vi.mocked(directorApi.getMaterials).mockResolvedValue([]);
+    vi.mocked(directorApi.getMaterialKinds).mockResolvedValue([]);
 });
 
 function renderTab() {
@@ -108,7 +126,27 @@ function renderTab() {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<BatteriesTab canManage />, { wrapper });
+    return render(<BatteriesTab canManage canViewWarehouse canManageWarehouse />, {
+        wrapper,
+    });
+}
+
+/** The same screen as seen by a holder of `view_all_logs` and nothing else. */
+function renderTabReadOnly() {
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <ConfirmProvider>{children}</ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>
+    );
+    return render(
+        <BatteriesTab canManage={false} canViewWarehouse={false} canManageWarehouse={false} />,
+        { wrapper },
+    );
 }
 
 /** Renders the screen and opens the card of the one battery on the list. */
@@ -148,22 +186,27 @@ describe('the two sections of «Батареї»', () => {
 });
 
 describe('BatteriesTab', () => {
-    it('draws the preview from a name alone, while the card is still being typed', async () => {
-        // The old condition also demanded a filled-in value on some line, so a
-        // card with its name in showed «Заповніть назву і хоча б один рядок»
-        // — the one box on the screen whose whole job is showing what prints.
+    it('draws the preview from the article alone, as the constructor spells it', async () => {
+        // Two conditions in one. The preview asks for nothing but a title — it
+        // demanded a filled-in line as well until 04.09.2026, so a card with
+        // its name in showed «Заповніть назву і хоча б один рядок» in the one
+        // box on the screen whose whole job is showing what prints. And the
+        // title it draws is now composed rather than typed: S, P and the cell
+        // spell the article, and this is the assertion that the box is reading
+        // the same string the save would send.
         renderTab();
         const user = userEvent.setup();
 
         await user.click(await screen.findByRole('button', { name: /Нова батарея/ }));
-        await user.clear(screen.getByLabelText(/Назва/));
-        await user.type(screen.getByLabelText(/Назва/), 'PRO-НОВА');
+        await user.type(screen.getByLabelText(/Послідовних груп/), '6');
+        await user.type(screen.getByLabelText(/Паралельних елементів/), '3');
+        await user.selectOptions(screen.getByLabelText(/^Елемент$/), 'EVE50E');
 
         await waitFor(
             () =>
                 expect(staffApi.previewLabel).toHaveBeenLastCalledWith({
                     kind: 'battery_spec',
-                    title: 'PRO-НОВА',
+                    title: 'PRO-6S3P-21700-EVE50E-01',
                     lines: [],
                 }),
             // The preview is debounced by 350 ms on purpose: every keystroke
@@ -210,6 +253,43 @@ describe('BatteriesTab', () => {
         await waitFor(() => expect(directorApi.deleteBattery).toHaveBeenCalledWith(7));
     });
 
+    /**
+     * Every column the card owns travels on every save.
+     *
+     * The payload type carried five fields until 07.09.2026, so saving any card
+     * — an archive shortcut included — wrote NULL over the welding norm, both
+     * extra weights and all six description columns. The card in this fixture
+     * has all nine unset, which is what the twelve live cards look like, and
+     * the assertion is that they are SENT rather than omitted: an absent key is
+     * what the server writes as NULL.
+     */
+    it('sends every column of the card, not the five the old form had', async () => {
+        const user = await openCard();
+
+        await user.click(screen.getByRole('button', { name: /Зберегти/ }));
+
+        await waitFor(() =>
+            expect(directorApi.updateBattery).toHaveBeenCalledWith(7, {
+                name: 'PRO-6S3P',
+                norm: 10,
+                norm_weld: null,
+                weight: '1,32',
+                weight_gross: null,
+                weight_box: null,
+                weight_unit: 'кг',
+                is_active: true,
+                units_per_box: 9,
+                display_name: null,
+                modification: null,
+                options: null,
+                geometry: null,
+                cell_layout: null,
+                video_url: null,
+                label_lines: [{ label: 'Ємність', value: '15 Ah' }],
+            }),
+        );
+    });
+
     it('deletes nothing when the confirmation is declined', async () => {
         const user = await openCard();
 
@@ -217,5 +297,36 @@ describe('BatteriesTab', () => {
         await user.click(await screen.findByRole('button', { name: 'Скасувати' }));
 
         await waitFor(() => expect(directorApi.deleteBattery).not.toHaveBeenCalled());
+    });
+});
+
+/**
+ * «Батареї» opens on `view_all_logs` and every route behind a card asks for
+ * `manage_system`, so the two rights are not the same door.
+ *
+ * A screen that offers a button the server answers 403 to teaches the person
+ * who pressed it that the system is broken — and it does so after they have
+ * filled the card in.
+ */
+describe('what the catalogue offers without the right to write it', () => {
+    it('does not offer to create a battery', async () => {
+        renderTabReadOnly();
+
+        expect(await screen.findByText('База батарей')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Нова батарея/ })).not.toBeInTheDocument();
+    });
+
+    it('opens a card to be read, with nothing on it that writes', async () => {
+        renderTabReadOnly();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /PRO-6S3P/ }));
+
+        // Read, and said so in the words of the right that would change it.
+        expect(await screen.findByText(/Перегляд без змін/)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Зберегти/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /В архів/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /^Видалити$/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Перейменувати/ })).not.toBeInTheDocument();
     });
 });

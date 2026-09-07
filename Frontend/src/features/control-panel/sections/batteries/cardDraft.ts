@@ -1,0 +1,267 @@
+/**
+ * Everything a battery card holds while it is being edited, and the payload it
+ * turns into.
+ *
+ * A module rather than more exports out of `BatteryCardModal.tsx`, for the
+ * reason `lib/plural.ts` is one: a file that exports anything but components
+ * loses fast refresh. It also puts the one rule that matters here in a place a
+ * test can reach — **there is exactly one payload builder**, and «Зберегти» and
+ * «В архів» differ by the single boolean they pass it. Two builders is how the
+ * archive shortcut came to write `weight_unit` one way and the save button
+ * another.
+ *
+ * Every number a person types is carried as TEXT. A field cleared to retype it
+ * is empty for a keystroke, and `Number('')` is 0 — which is how a norm of 155
+ * became a norm of 0 on the way past an emptied field.
+ */
+
+import type {
+    BatteryComponentInput,
+    BatteryConfig,
+    BatteryConfigPayload,
+    BatteryLabelLine,
+    BatteryRoleBonusInput,
+} from '@/api/director.api';
+
+/** What the plant weighs batteries in, and what an empty card starts on. */
+export const DEFAULT_UNIT = 'кг';
+
+/** The card's own fields, minus the article — the identity has its own draft. */
+export interface CardDraft {
+    norm: string;
+    norm_weld: string;
+    weight: string;
+    weight_gross: string;
+    weight_box: string;
+    weight_unit: string;
+    units_per_box: string;
+    is_active: boolean;
+    display_name: string;
+    modification: string;
+    options: string;
+    geometry: string;
+    cell_layout: string;
+    video_url: string;
+    label_lines: BatteryLabelLine[];
+}
+
+/**
+ * Keep the digits and at most one decimal comma, drop everything else.
+ *
+ * The hard limiter the owner asked for on 04.09.2026, after the plant's
+ * stickers spent a month reading «Вага: 1,95 кг кг»: the unit was typed into
+ * this field and the sticker appends its own. Typing «кг» here now simply does
+ * not appear — there is nowhere for it to land, and the selector beside the
+ * field is where it goes. A dot becomes the comma the sticker prints, so two
+ * cards cannot end up writing the same quantity two ways.
+ */
+export const parseWeight = (raw: string): string => {
+    const [whole = '', ...fraction] = raw
+        .replace(/[^\d.,]/g, '')
+        .replace(/\./g, ',')
+        .split(',');
+    if (!fraction.length) return whole;
+    return `${whole},${fraction.join('').slice(0, 3)}`;
+};
+
+/** «9» becomes 9, and an emptied field becomes «нікому не відомо», not zero. */
+export const parseCount = (raw: string): number | null => {
+    const digits = raw.replace(/\D/g, '').replace(/^0+/, '');
+    if (!digits) return null;
+    return parseInt(digits, 10);
+};
+
+/** Digits and at most two decimals — hryvnia as the owner writes them, «20,50». */
+export const parseMoney = (raw: string): string => {
+    const [whole = '', ...fraction] = raw
+        .replace(/[^\d.,]/g, '')
+        .replace(/\./g, ',')
+        .split(',');
+    if (!fraction.length) return whole;
+    return `${whole},${fraction.join('').slice(0, 2)}`;
+};
+
+/**
+ * «20,50» as the 2050 kopecks the column holds.
+ *
+ * Whole and fraction added as integers rather than multiplied as a float:
+ * `0.07 * 100` is 7.000000000000001 in this language, and a currency that
+ * rounds on the way in is how a fortnight's total ends a kopeck away from the
+ * sum of its days.
+ */
+export const moneyToKopecks = (raw: string): number | null => {
+    const text = parseMoney(raw);
+    if (text === '' || text === ',') return null;
+    const [whole = '', fraction = ''] = text.split(',');
+    return Number(whole || '0') * 100 + Number(fraction.padEnd(2, '0'));
+};
+
+/** 2050 back as «20,50», and 1200 as «12» — kopecks only when there are any. */
+export const kopecksToMoney = (kopecks: number): string =>
+    kopecks % 100 === 0
+        ? String(Math.trunc(kopecks / 100))
+        : `${Math.trunc(kopecks / 100)},${String(kopecks % 100).padStart(2, '0')}`;
+
+/** One typed line, or null — the shape the six description columns read. */
+const orNull = (raw: string): string | null => raw.trim() || null;
+
+/** A stored value as its field shows it, and an empty box for «не вказано». */
+const numberText = (value: number | null): string => (value === null ? '' : String(value));
+
+/** The card fields of an existing row, as the form holds them. */
+export const draftFromCard = (card: BatteryConfig): CardDraft => ({
+    norm: String(card.norm),
+    norm_weld: numberText(card.norm_weld),
+    weight: card.weight ?? '',
+    weight_gross: card.weight_gross ?? '',
+    weight_box: card.weight_box ?? '',
+    // A card written before the unit column carries none. «кг» is what its
+    // sticker has been printing all along, so that is what the field shows
+    // rather than an empty box the director must guess at.
+    weight_unit: card.weight_unit ?? DEFAULT_UNIT,
+    units_per_box: numberText(card.units_per_box),
+    is_active: card.is_active,
+    display_name: card.display_name ?? '',
+    modification: card.modification ?? '',
+    options: card.options ?? '',
+    geometry: card.geometry ?? '',
+    cell_layout: card.cell_layout ?? '',
+    video_url: card.video_url ?? '',
+    // Copied, not aliased: the editor rewrites this list on every keystroke, and
+    // the cached query result must not move under it.
+    label_lines: card.label_lines.map((line) => ({ ...line })),
+});
+
+/** A blank card: norm 1, weighed in kilograms, shown to foremen. */
+export const emptyCardDraft = (): CardDraft => ({
+    norm: '1',
+    norm_weld: '',
+    weight: '',
+    weight_gross: '',
+    weight_box: '',
+    weight_unit: DEFAULT_UNIT,
+    units_per_box: '',
+    is_active: true,
+    display_name: '',
+    modification: '',
+    options: '',
+    geometry: '',
+    cell_layout: '',
+    video_url: '',
+    label_lines: [],
+});
+
+/**
+ * The one payload builder, for «Зберегти» and for «В архів» alike.
+ *
+ * `isActive` is the only thing the two differ by (A1). The archive shortcut
+ * used to assemble a second literal of its own, which is how it came to omit
+ * `label_lines` filtering in one place and keep it in the other.
+ */
+export function buildPayload(
+    draft: CardDraft,
+    name: string,
+    isActive: boolean,
+): BatteryConfigPayload {
+    // One unit serves all three weights, so it is cleared only when net, gross
+    // and box are all empty — `ck_battery_configs_weight_unit` says the same
+    // thing from the other side. A unit standing alone is a leftover the next
+    // person to fill a weight in would inherit silently.
+    const weighed = Boolean(
+        draft.weight.trim() || draft.weight_gross.trim() || draft.weight_box.trim(),
+    );
+
+    return {
+        name,
+        // The save button is disabled while this field is empty, so the fallback
+        // is unreachable; it is here because a payload may not carry NaN, and
+        // `norm` is NOT NULL with a `> 0` CHECK behind it.
+        norm: parseCount(draft.norm) ?? 1,
+        norm_weld: parseCount(draft.norm_weld),
+        weight: draft.weight.trim() || null,
+        weight_gross: draft.weight_gross.trim() || null,
+        weight_box: draft.weight_box.trim() || null,
+        weight_unit: weighed ? draft.weight_unit || null : null,
+        is_active: isActive,
+        units_per_box: parseCount(draft.units_per_box),
+        display_name: orNull(draft.display_name),
+        modification: orNull(draft.modification),
+        options: orNull(draft.options),
+        geometry: orNull(draft.geometry),
+        cell_layout: orNull(draft.cell_layout),
+        video_url: orNull(draft.video_url),
+        // A line with no wording is a row somebody added and left blank; it
+        // would print as «: значення». The value may be empty — that is how a
+        // line is switched off.
+        label_lines: draft.label_lines.filter((line) => line.label.trim()),
+    };
+}
+
+/** One bill-of-material line while it is being edited: the quantity is text. */
+export interface ComponentRow {
+    material_id: number;
+    quantity: string;
+}
+
+/** One post's premium while it is being edited, in hryvnia as typed. */
+export interface BonusRow {
+    specialization_code: string;
+    amount: string;
+}
+
+/**
+ * The rows the server will accept, and nothing else.
+ *
+ * A row with no material chosen yet, and one whose quantity is still empty, are
+ * both half-typed rather than wrong — the editor keeps them on screen and they
+ * simply do not travel. `quantity_per_unit` has `gt=0` behind it, so a zero is
+ * refused at the door rather than stored as «this battery consumes nothing of
+ * this material», which would silently stop it ever being charged.
+ */
+export const toComponentInputs = (rows: ComponentRow[]): BatteryComponentInput[] =>
+    rows
+        .filter((row) => row.material_id > 0 && Number(row.quantity.replace(',', '.')) > 0)
+        .map((row) => ({
+            material_id: row.material_id,
+            quantity_per_unit: Number(row.quantity.replace(',', '.')),
+        }));
+
+/** The same rule for the premiums: an empty amount is «no premium on this post». */
+export const toBonusInputs = (rows: BonusRow[]): BatteryRoleBonusInput[] =>
+    rows
+        .map((row) => ({
+            specialization_code: row.specialization_code,
+            bonus_kopecks: moneyToKopecks(row.amount) ?? 0,
+        }))
+        .filter((row) => row.bonus_kopecks > 0);
+
+/**
+ * Whether two full-replacement lists say the same thing.
+ *
+ * Sorted by their natural key first, because the ORDER of a replacement list
+ * carries no meaning to the server — a director who dragged nothing and only
+ * reopened the section must not cost the card a write, and a write nobody asked
+ * for is a journal line nobody can explain.
+ */
+export const sameComponents = (a: BatteryComponentInput[], b: BatteryComponentInput[]): boolean => {
+    if (a.length !== b.length) return false;
+    const key = (row: BatteryComponentInput) => row.material_id;
+    const left = [...a].sort((x, y) => key(x) - key(y));
+    const right = [...b].sort((x, y) => key(x) - key(y));
+    return left.every(
+        (row, index) =>
+            row.material_id === right[index]?.material_id &&
+            row.quantity_per_unit === right[index]?.quantity_per_unit,
+    );
+};
+
+export const sameBonuses = (a: BatteryRoleBonusInput[], b: BatteryRoleBonusInput[]): boolean => {
+    if (a.length !== b.length) return false;
+    const left = [...a].sort((x, y) => x.specialization_code.localeCompare(y.specialization_code));
+    const right = [...b].sort((x, y) => x.specialization_code.localeCompare(y.specialization_code));
+    return left.every(
+        (row, index) =>
+            row.specialization_code === right[index]?.specialization_code &&
+            row.bonus_kopecks === right[index]?.bonus_kopecks,
+    );
+};

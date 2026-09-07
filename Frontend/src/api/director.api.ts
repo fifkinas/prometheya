@@ -633,18 +633,48 @@ export const WeightUnitSchema = z.object({
 });
 export type WeightUnit = z.infer<typeof WeightUnitSchema>;
 
+/**
+ * One battery card, whole, on both the create and the edit route.
+ *
+ * Every column the card owns, and no field means «leave this alone»: the server
+ * writes the payload as it stands, so an omitted key lands as NULL. That is why
+ * the nine fields below `units_per_box` are not optional — until 07.09.2026 this
+ * type carried only the five the form of 20.08.2026 had, and saving any card
+ * wrote NULL over `norm_weld`, both extra weights and all six description
+ * columns. The two lists edited as lists of their own — the components and the
+ * role bonuses — are NOT here: they became sub-resources with their own
+ * full-replacement PUTs (A1), because one payload carrying two different
+ * omission rules cannot be read correctly from the client side.
+ */
 export interface BatteryConfigPayload {
     // The article, and the whole of the card's identity. The edit route refuses
     // a name that differs from the stored one with `code="article_immutable"`:
     // a typo is «Перейменувати», a variant is «Нова ревізія».
     name: string;
     norm: number;
+    // «не задана» is a real answer and the only honest default: `norm` reads 1
+    // on all twelve live cards because that is what the form shipped with, not
+    // because anybody timed a shift.
+    norm_weld: number | null;
     // Digits and at most one separator. The server refuses anything else rather
     // than tidying it, so what is sent here is what the sticker will say.
     weight: string | null;
+    weight_gross: string | null;
+    weight_box: string | null;
+    // One unit for all three weights (`ck_battery_configs_weight_unit`), and the
+    // server clears it itself once net, gross and box are all empty.
     weight_unit: string | null;
     is_active: boolean;
     units_per_box: number | null;
+    // The six catalogue fields a director types by hand. Empty is the ordinary
+    // state — the workbook they were specified against never arrived — so they
+    // travel as null rather than as an empty string.
+    display_name: string | null;
+    modification: string | null;
+    options: string | null;
+    geometry: string | null;
+    cell_layout: string | null;
+    video_url: string | null;
     // The whole list every time: the server replaces it wholesale, so a line
     // left out here is a line deleted.
     label_lines: BatteryLabelLine[];
@@ -1038,8 +1068,18 @@ export const directorApi = {
             { code },
         ),
 
+    /**
+     * Create a card, and answer with the row that was written.
+     *
+     * The id is the half the editor needs: a card created with a bill of
+     * material — which is every card «Нова ревізія» opens — has to address the
+     * two sub-resource PUTs at something, and the answer to this call is the
+     * only place that number exists. Narrowed to `id` on purpose; the rest of
+     * the row reaches the screen through the catalogue query, which is the one
+     * copy every other component is already reading.
+     */
     createBattery: (payload: BatteryConfigPayload) =>
-        api.post<{ status: string }>('/api/v1/director/batteries', payload),
+        api.post<{ status: string; data: { id: number } }>('/api/v1/director/batteries', payload),
 
     updateBattery: (batteryId: number, payload: BatteryConfigPayload) =>
         api.put<{ status: string }>(`/api/v1/director/batteries/${batteryId}`, payload),

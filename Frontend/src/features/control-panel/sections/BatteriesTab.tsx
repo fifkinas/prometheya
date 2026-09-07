@@ -13,6 +13,17 @@ type BatterySectionId = 'models' | 'cells';
 interface BatteriesTabProps {
     /** manage_system: what every write behind both sections asks for. */
     canManage: boolean;
+    /**
+     * view_warehouse / manage_warehouse — the card's «Комплектуючі» fold.
+     *
+     * A separate pair from `canManage` because a bill of material points at the
+     * warehouse's own rows: the section names the right it needs rather than
+     * showing an empty list to somebody the materials route would refuse, and
+     * «Нова комплектуюча…» is behind the write right that actually creates one
+     * (A4 — the same object class as the materials it classifies).
+     */
+    canViewWarehouse: boolean;
+    canManageWarehouse: boolean;
 }
 
 /**
@@ -31,7 +42,11 @@ interface BatteriesTabProps {
  * source for the same figure. The counts are absent until the answer arrives
  * rather than reading zero while it is in flight.
  */
-export default function BatteriesTab({ canManage }: BatteriesTabProps) {
+export default function BatteriesTab({
+    canManage,
+    canViewWarehouse,
+    canManageWarehouse,
+}: BatteriesTabProps) {
     const { data: batteries = [], isLoading } = useQuery({
         queryKey: directorKeys.batteries(),
         queryFn: () => directorApi.getBatteries(),
@@ -91,7 +106,14 @@ export default function BatteriesTab({ canManage }: BatteriesTabProps) {
             />
 
             <TabPanel id="models" active={section}>
-                <ModelsPanel batteries={batteries} isLoading={isLoading} cells={cells} />
+                <ModelsPanel
+                    batteries={batteries}
+                    isLoading={isLoading}
+                    cells={cells}
+                    canManage={canManage}
+                    canViewWarehouse={canViewWarehouse}
+                    canManageWarehouse={canManageWarehouse}
+                />
             </TabPanel>
 
             <TabPanel id="cells" active={section}>

@@ -29,7 +29,7 @@ docs/language-policy.md).
 |---|---|---|---|
 | Ж-0 | Permissions `manage_orders` / `approve_orders` + seed | deployed | 05.09.2026 |
 | Ж-1b | System roles = org chart: «Керівник» → «Директор», new bundle `shift_lead` «Керівник зміни» (rank 5) with the shift supervisor moved onto it, posts «Директор»/«Керівник зміни» in the dictionary, legacy management list removed | deployed | 05.09.2026 |
-| Ж-1 | Battery constructor: article compose/parse, cells + components directories, config fields, bonus rates | in progress | |
+| Ж-1 | Battery constructor: article compose/parse, cells + components directories, config fields, bonus rates | on dev | 07.09.2026 |
 | Ж-1c | Currency code in payroll settings + per-user «показувати копійки» toggle — deferred by the owner to ship with З-7 | planned | |
 | Ж-2 | Photos/3D per battery, cell and material: `catalog_media`, an upload validator and a hand-written three.js viewer with per-part checkboxes — see the note below | in progress | 05.09.2026 |
 | Ж-3 | Generic xlsx importer with dry-run diff report | planned | |
