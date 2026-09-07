@@ -65,7 +65,9 @@ const WORKERS: StaffMember[] = [
 ];
 
 const MATERIALS: Material[] = [
-    { id: 3, name: 'Нікелева стрічка 0.15', current_stock: 120, unit: 'м' },
+    // `kind` null is «вид не вказано»: every material the plant already holds
+    // predates the kinds dictionary, and there is no «інше» row to sweep them into.
+    { id: 3, name: 'Нікелева стрічка 0.15', current_stock: 120, unit: 'м', kind: null },
 ];
 
 const ALL_RIGHTS = ['view_all_logs', 'view_warehouse', 'manage_posts', 'manage_system'];
@@ -108,10 +110,26 @@ beforeEach(() => {
             id: 1,
             name: 'PRO-6S3P-EVE50E',
             norm: 40,
+            norm_weld: null,
             weight: null,
+            weight_gross: null,
+            weight_box: null,
             weight_unit: null,
             is_active: true,
             units_per_box: null,
+            // Not an article by the scheme — no form factor and no revision —
+            // so the five identity columns are null, as they are on the card.
+            cells_series: null,
+            cells_parallel: null,
+            form_factor: null,
+            cell_code: null,
+            revision: null,
+            display_name: null,
+            modification: null,
+            options: null,
+            geometry: null,
+            cell_layout: null,
+            video_url: null,
             label_lines: [],
         },
     ]);

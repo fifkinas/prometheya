@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { CatalogMediaSchema } from '@/api/catalog.api';
 import { api } from '@/api/client';
 import { PayDaySchema, WorkerRequestSchema } from '@/api/payments.schema';
 import { validate, validateList } from '@/api/validate';
@@ -23,6 +24,21 @@ export const MaterialSchema = z.object({
     name: z.string(),
     current_stock: z.number(),
     unit: z.string(),
+    // What kind of part this is — a `material_kinds.code`, never the Ukrainian
+    // label beside it. The battery card's components picker groups one flat run
+    // of names into `<optgroup>`s by this column, which is why the dictionary
+    // exists at all. `null` is a real answer meaning «вид не вказано»: every
+    // material the plant already holds predates the dictionary, and there is
+    // deliberately no «інше» row for them to be swept into.
+    kind: z.string().nullable(),
+    // Optional here and on the two schemas below, unlike every other new field.
+    // The block is written by «Ж-2», which ships on its own track, and the
+    // cheapest way for a card list assembled before it — a test fixture, a
+    // cached answer from a backend still on the previous image — to keep
+    // parsing is for its absence to be legal. What it is NOT is nullable: the
+    // server answers three nulls rather than omitting the key, so a screen has
+    // one way to ask «is there a photograph» instead of two.
+    media: CatalogMediaSchema.optional(),
 });
 export type Material = z.infer<typeof MaterialSchema>;
 
@@ -46,18 +62,210 @@ export const BatteryConfigSchema = z.object({
     id: z.number(),
     name: z.string(),
     norm: z.number(),
+    // The welding norm beside the soldering one, and deliberately NOT defaulted
+    // to 1: `norm` reads 1 on all twelve live cards because that is what the
+    // form shipped with, not because anybody timed a shift. null is «не задана»
+    // and the card says those words instead of a number nobody stands behind.
+    norm_weld: z.number().nullable(),
     // The number alone. Until 04.09.2026 it was the whole phrase, and two cards
     // filled in «1,95 кг» printed «Вага: 1,95 кг кг» -- the sticker appends the
     // unit itself.
     weight: z.string().nullable(),
+    // «вага брутто» and «вага короб» out of the plant's own catalogue, under a
+    // copy of the same rule. Neither prints on a sticker — only the net weight
+    // does — so they are card data a director reads, and no label test moves.
+    weight_gross: z.string().nullable(),
+    weight_box: z.string().nullable(),
+    // ONE unit for all three weights, which is a decision and not an omission:
+    // three unit selectors on one card invite «1,95 кг» beside «2100 г» on the
+    // same sticker, which is the «кг кг» defect again in a shape where every
+    // individual field looks right.
     weight_unit: z.string().nullable(),
     is_active: z.boolean(),
     // null means nobody has said yet, which is not the same as zero: the box
     // form asks rather than dividing an order into infinitely many boxes.
     units_per_box: z.number().nullable(),
+    // The article taken apart: series groups, cells per group, the form factor
+    // of the cell, the cell's code out of the directory, and the revision.
+    //
+    // **All five are null together or all five are set**, which the schema
+    // cannot state and `ck_battery_configs_article_parts` does. Five nulls is a
+    // legal and frequent answer — the card was named by hand, or it names a
+    // cell the directory has never heard of — and the panel says so rather than
+    // drawing a builder over five empty fields. Such a card prints, counts and
+    // pays exactly as it always did; what it does not do is offer the label
+    // lines the constructor derives from a cell's electrical values.
+    cells_series: z.number().nullable(),
+    cells_parallel: z.number().nullable(),
+    form_factor: z.string().nullable(),
+    cell_code: z.string().nullable(),
+    // The integer the column holds, never the «01» that `compose()` prints it
+    // as: that spelling belongs to the article and to nothing else, which is
+    // what makes «-001» and «-01» the same revision rather than two strings
+    // that merely look alike.
+    revision: z.number().nullable(),
+    // The six catalogue fields a director types by hand. They ship empty and
+    // nothing prefills them — the workbook they were specified against never
+    // arrived (owner, 05.09.2026) — so an empty card here is the ordinary
+    // state and not a load that failed.
+    display_name: z.string().nullable(),
+    modification: z.string().nullable(),
+    options: z.string().nullable(),
+    geometry: z.string().nullable(),
+    cell_layout: z.string().nullable(),
+    video_url: z.string().nullable(),
     label_lines: z.array(BatteryLabelLineSchema),
+    // See `MaterialSchema.media` for why this one key is optional.
+    media: CatalogMediaSchema.optional(),
 });
 export type BatteryConfig = z.infer<typeof BatteryConfigSchema>;
+
+/** One line of a card's bill of material, with the shelf it points at. */
+export const BatteryComponentSchema = z.object({
+    material_id: z.number(),
+    material_name: z.string(),
+    unit: z.string(),
+    /** The material's `kind`, so the editor can group the list it draws. */
+    kind: z.string().nullable(),
+    quantity_per_unit: z.number(),
+});
+export type BatteryComponent = z.infer<typeof BatteryComponentSchema>;
+
+/**
+ * What one post earns per unit built above the norm on this battery.
+ *
+ * Kopecks and an integer, like every other money column here: the owner's own
+ * example was «20,50», and two decimal places of a currency carried as a float
+ * is how a fortnight's total ends a kopeck away from the sum of its days. The
+ * form takes hryvnia with a comma and converts before sending.
+ *
+ * **Nothing computes with these rows yet** — the payroll that reads them is
+ * «З-7» — and the card says so in as many words, because a field that looks
+ * like it changes pay and does not is worse than no field at all.
+ */
+export const BatteryRoleBonusSchema = z.object({
+    specialization_code: z.string(),
+    bonus_kopecks: z.number(),
+});
+export type BatteryRoleBonus = z.infer<typeof BatteryRoleBonusSchema>;
+
+/**
+ * What this card used to be called, newest first.
+ *
+ * Nothing else in the database can answer «як ця картка називалася раніше», and
+ * the question is asked the moment a report carries two names for one product:
+ * a rename leaves past output under the old name on purpose, because that is
+ * what the foreman submitted and what payroll was computed from.
+ */
+export const BatteryRenameSchema = z.object({
+    old_name: z.string(),
+    new_name: z.string(),
+    renamed_at: z.string(),
+    renamed_by_name: z.string(),
+});
+export type BatteryRename = z.infer<typeof BatteryRenameSchema>;
+
+/**
+ * What already refers to this card, in the four numbers the dialogs quote.
+ *
+ * Output is counted in SHIFTS rather than in rows — «виробіток за 12 змін» is
+ * what the person deciding recognises — and by name, which is the only key
+ * `work_logs` has ever had. The rename and delete dialogs both quote these
+ * back: a confirmation that does not name the real figures is a confirmation
+ * nobody reads twice.
+ */
+export const BatteryUsageSchema = z.object({
+    work_log_shifts: z.number(),
+    work_log_units: z.number(),
+    specs: z.number(),
+    label_lines: z.number(),
+});
+export type BatteryUsage = z.infer<typeof BatteryUsageSchema>;
+
+/**
+ * Everything the card editor needs that the catalogue list does not carry.
+ *
+ * One route and not four (A11). The modal opens on a card and needs its bill of
+ * material, its bonuses, its old names and what refers to it all at once, and
+ * four round trips on open is the shape that made the print screen slow before
+ * the catalogue list was rewritten into two queries.
+ */
+export const BatteryDetailsSchema = z.object({
+    components: z.array(BatteryComponentSchema),
+    bonuses: z.array(BatteryRoleBonusSchema),
+    renames: z.array(BatteryRenameSchema),
+    usage: BatteryUsageSchema,
+});
+export type BatteryDetails = z.infer<typeof BatteryDetailsSchema>;
+
+/**
+ * One kind of cell — «EVE50E», «50S», «P42A» — and what it can do.
+ *
+ * `code` is the fourth field of every article, which is what makes this a
+ * directory the constructor picks from rather than free text on the card: a
+ * cell code spelled two ways is two batteries in every report.
+ *
+ * `manufacturer_code` is the raw column, which is what the form edits and what
+ * the dropdown preselects; `manufacturer` is what gets printed and is never
+ * null — a cell with no maker is a state the plant is really in (the three
+ * prismatic cards, and every code the migration lifted out of a legacy name),
+ * not a gap for a renderer to guess at.
+ *
+ * The three electrical values are nullable and ship empty. They are what the
+ * «Ємність», «Напруга» and «Струмовіддача» label lines are derived from, so a
+ * cell missing any of them offers no derived lines at all and the card names
+ * which cell is short of what.
+ */
+export const BatteryCellSchema = z.object({
+    id: z.number(),
+    code: z.string(),
+    manufacturer_code: z.string().nullable(),
+    manufacturer: z.string(),
+    model: z.string().nullable(),
+    form_factor: z.string(),
+    chemistry: z.string().nullable(),
+    capacity_mah: z.number().nullable(),
+    nominal_voltage_mv: z.number().nullable(),
+    max_discharge_ma: z.number().nullable(),
+    datasheet_url: z.string().nullable(),
+    is_active: z.boolean(),
+    // See `MaterialSchema.media` for why this one key is optional.
+    media: CatalogMediaSchema.optional(),
+});
+export type BatteryCell = z.infer<typeof BatteryCellSchema>;
+
+/**
+ * Whose cells the plant buys — the list the cell form's dropdown holds.
+ *
+ * Retired makers are left out by the server for the reason retired weight units
+ * are: this list is read inside a form choosing the maker of a NEW cell, and
+ * one the plant stopped buying from is a wrong answer waiting in a dropdown.
+ * `code` is transliterated from the name on the server, never typed.
+ */
+export const CellManufacturerSchema = z.object({
+    id: z.number(),
+    code: z.string(),
+    name: z.string(),
+    display_order: z.number(),
+    is_active: z.boolean(),
+});
+export type CellManufacturer = z.infer<typeof CellManufacturerSchema>;
+
+/**
+ * What kind of part a warehouse material is, in the warehouse's own order.
+ *
+ * `label_uk` is what a person reads and `code` is derived from it — the same
+ * arrangement the posts dictionary has, because the database stores no
+ * Cyrillic codes.
+ */
+export const MaterialKindSchema = z.object({
+    id: z.number(),
+    code: z.string(),
+    label_uk: z.string(),
+    display_order: z.number(),
+    is_active: z.boolean(),
+});
+export type MaterialKind = z.infer<typeof MaterialKindSchema>;
 
 /**
  * One line of the shop-floor sound self-check.
@@ -426,6 +634,9 @@ export const WeightUnitSchema = z.object({
 export type WeightUnit = z.infer<typeof WeightUnitSchema>;
 
 export interface BatteryConfigPayload {
+    // The article, and the whole of the card's identity. The edit route refuses
+    // a name that differs from the stored one with `code="article_immutable"`:
+    // a typo is «Перейменувати», a variant is «Нова ревізія».
     name: string;
     norm: number;
     // Digits and at most one separator. The server refuses anything else rather
@@ -437,6 +648,43 @@ export interface BatteryConfigPayload {
     // The whole list every time: the server replaces it wholesale, so a line
     // left out here is a line deleted.
     label_lines: BatteryLabelLine[];
+}
+
+/**
+ * One line of a bill of material as the editor sends it.
+ *
+ * Only the two columns the card decides. The name, the unit and the kind come
+ * back off the material it points at, and a payload that carried them would be
+ * a screen naming a fact about the warehouse it does not own.
+ */
+export interface BatteryComponentInput {
+    material_id: number;
+    quantity_per_unit: number;
+}
+
+/** One post's premium per unit above the norm, in kopecks. */
+export interface BatteryRoleBonusInput {
+    specialization_code: string;
+    bonus_kopecks: number;
+}
+
+/**
+ * One row of the cell directory, as the create and edit forms send it.
+ *
+ * `code` is refused on the edit route rather than ignored — it is part of every
+ * article built on this cell — so the form shows it as read-only once the row
+ * exists and still sends it, which keeps one payload type for both doors.
+ */
+export interface BatteryCellPayload {
+    code: string;
+    manufacturer_code: string | null;
+    model: string | null;
+    form_factor: string;
+    chemistry: string | null;
+    capacity_mah: number | null;
+    nominal_voltage_mv: number | null;
+    max_discharge_ma: number | null;
+    datasheet_url: string | null;
 }
 
 // ==========================================
@@ -760,6 +1008,21 @@ export const directorApi = {
         return validateList(BatteryConfigSchema, res.data ?? [], 'director/batteries');
     },
 
+    /**
+     * One card's bill of material, bonuses, old names and usage counts.
+     *
+     * Not part of `getBatteries`: the catalogue list is read on the print screen
+     * and on every foreman's picker, and four more joins per card is what made
+     * that list slow before it was rewritten into two queries. This is the
+     * per-card answer, fetched when a modal opens.
+     */
+    getBatteryDetails: async (batteryId: number): Promise<BatteryDetails> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/director/batteries/${batteryId}/details`,
+        );
+        return validate(BatteryDetailsSchema, res.data, 'director/battery-details');
+    },
+
     /** The units a weight may be given in, for the selector beside the number. */
     getWeightUnits: async (): Promise<WeightUnit[]> => {
         const res = await api.get<{ status: string; data: unknown }>(
@@ -794,6 +1057,162 @@ export const directorApi = {
             status: string;
             data: { name: string; label_lines: number; specs: number };
         }>(`/api/v1/director/batteries/${batteryId}`),
+
+    /**
+     * Rewrite this card's bill of material from the list the editor holds.
+     *
+     * Its own door rather than a field on the card's PUT (A1). The card payload
+     * has one meaning for an omitted value; this list has the opposite one — a
+     * line left out here is a line deleted — and one payload carrying both
+     * rules cannot be read correctly from the client side.
+     *
+     * **Nothing is deducted from the warehouse by any of this.** The rows are
+     * stored and shown; the per-warehouse write-off is «Ж-4», and the editor
+     * says so rather than letting a director assume the stock is moving.
+     */
+    replaceBatteryComponents: async (
+        batteryId: number,
+        components: BatteryComponentInput[],
+    ): Promise<BatteryComponent[]> => {
+        const res = await api.put<{ status: string; data: unknown }>(
+            `/api/v1/director/batteries/${batteryId}/components`,
+            { components },
+        );
+        return validateList(BatteryComponentSchema, res.data ?? [], 'director/battery-components');
+    },
+
+    /** The same full-replacement contract for what each post earns per unit. */
+    replaceBatteryBonuses: async (
+        batteryId: number,
+        bonuses: BatteryRoleBonusInput[],
+    ): Promise<BatteryRoleBonus[]> => {
+        const res = await api.put<{ status: string; data: unknown }>(
+            `/api/v1/director/batteries/${batteryId}/bonuses`,
+            { bonuses },
+        );
+        return validateList(BatteryRoleBonusSchema, res.data ?? [], 'director/battery-bonuses');
+    },
+
+    /**
+     * Correct a typo in an article — the one door out of its immutability.
+     *
+     * `confirmName` is the CURRENT article retyped, and the server demands it
+     * only when there is output to lose (A12): making somebody copy 24
+     * characters to fix a typo on a card nothing was ever built under is
+     * heavier than the typo, and a confirmation people learn to click through
+     * is not a confirmation. The dialog decides from the same `usage` counts
+     * this answer's `work_log_shifts` carries back.
+     *
+     * **Past output does not move.** It stays under the old name, because that
+     * is what the foreman submitted and what payroll was computed from — so the
+     * reports legitimately carry two names for one product for a while, and
+     * `renames` in `/details` is what can say they are the same product.
+     */
+    renameBattery: (batteryId: number, newName: string, confirmName: string | null) =>
+        api.post<{
+            status: string;
+            data: {
+                old_name: string;
+                new_name: string;
+                specs_repointed: number;
+                work_log_shifts: number;
+            };
+        }>(`/api/v1/director/batteries/${batteryId}/rename`, {
+            new_name: newName,
+            confirm_name: confirmName,
+        }),
+
+    // --- THE DICTIONARIES AN ARTICLE IS BUILT FROM ---
+    // Two of the five fields of «PRO-6S3P-21700-EVE50E-01» are rows in these
+    // tables rather than characters somebody typed, which is the point of them.
+
+    /**
+     * The cell directory. Retired cells only when the screen asks for them.
+     *
+     * The constructor's picker reads this same list, and a cell the plant
+     * stopped buying is a wrong article waiting in a dropdown — so it is left
+     * out by default. «Довідник елементів» asks for them explicitly, because
+     * retirement is reversible and the row has to be reachable to be reversed.
+     */
+    getCells: async (includeRetired = false): Promise<BatteryCell[]> => {
+        const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/cells', {
+            params: { include_retired: includeRetired },
+        });
+        return validateList(BatteryCellSchema, res.data ?? [], 'director/cells');
+    },
+
+    createCell: (payload: BatteryCellPayload) =>
+        api.post<{ status: string; data: BatteryCell }>('/api/v1/director/cells', payload),
+
+    /**
+     * Edit a cell — everything except its code, which is inside every article
+     * built on it. A changed code is refused with a sentence rather than
+     * ignored: a director who typed a new one is trying to do something.
+     */
+    updateCell: (cellId: number, payload: BatteryCellPayload) =>
+        api.put<{ status: string; data: BatteryCell }>(`/api/v1/director/cells/${cellId}`, payload),
+
+    /**
+     * Take a cell out of the constructor, or put it back.
+     *
+     * Nothing that already exists moves: cards built on this cell keep their
+     * article, keep printing and keep counting, because the code is inside
+     * their name. That is what makes retirement — and not deletion — the answer
+     * for a cell the plant has stopped buying.
+     */
+    setCellActive: (cellId: number, isActive: boolean) =>
+        api.put<{ status: string; data: BatteryCell }>(`/api/v1/director/cells/${cellId}/active`, {
+            is_active: isActive,
+        }),
+
+    /**
+     * Drop a cell out of the dictionary outright — for a code typed wrong on
+     * Monday and noticed on Tuesday, and for nothing else. A cell any card is
+     * built on comes back 409 naming the way out («виведіть його з ужитку»).
+     */
+    deleteCell: (cellId: number) =>
+        api.delete<{ status: string; data: { id: number; code: string } }>(
+            `/api/v1/director/cells/${cellId}`,
+        ),
+
+    getCellManufacturers: async (): Promise<CellManufacturer[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/cell-manufacturers',
+        );
+        return validateList(CellManufacturerSchema, res.data ?? [], 'director/cell-manufacturers');
+    },
+
+    /**
+     * Add a maker from inside the cell form, without leaving it — «Molicel» is
+     * the one that prompted it. The name only: the code is transliterated on
+     * the server. A retired maker typed again is revived rather than refused,
+     * like `createWeightUnit`.
+     */
+    createCellManufacturer: (name: string) =>
+        api.post<{ status: string; data: CellManufacturer }>(
+            '/api/v1/director/cell-manufacturers',
+            { name },
+        ),
+
+    /** The kinds a warehouse material can be, in the warehouse's own order. */
+    getMaterialKinds: async (): Promise<MaterialKind[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/material-kinds',
+        );
+        return validateList(MaterialKindSchema, res.data ?? [], 'director/material-kinds');
+    },
+
+    /**
+     * An eighth kind, the day somebody fits a part nobody here has seen.
+     *
+     * Behind MANAGE_WAREHOUSE rather than MANAGE_SYSTEM (A4): this is the same
+     * object class as the materials it classifies, so the storekeeper who
+     * writes a material may name what kind it is without a deploy.
+     */
+    createMaterialKind: (labelUk: string) =>
+        api.post<{ status: string; data: MaterialKind }>('/api/v1/director/material-kinds', {
+            label_uk: labelUk,
+        }),
 
     // --- WAREHOUSE 2.0 AND BILLS OF MATERIAL (WMS) ---
 

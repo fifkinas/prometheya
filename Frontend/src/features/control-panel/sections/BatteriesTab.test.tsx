@@ -30,14 +30,31 @@ vi.mock('@/api/staff.api', () => ({ staffApi: { previewLabel: vi.fn() } }));
  * the owner asked for one: «или удалить полностью, или поместить в архив».
  */
 
+// «PRO-6S3P» is not an article by the scheme — it is the short name the older
+// label fixtures use — so all five identity columns are null, which is the
+// state a card named before the constructor existed is really in.
 const BATTERY: BatteryConfig = {
     id: 7,
     name: 'PRO-6S3P',
     norm: 10,
+    norm_weld: null,
     weight: '1,32',
+    weight_gross: null,
+    weight_box: null,
     weight_unit: 'кг',
     is_active: true,
     units_per_box: 9,
+    cells_series: null,
+    cells_parallel: null,
+    form_factor: null,
+    cell_code: null,
+    revision: null,
+    display_name: null,
+    modification: null,
+    options: null,
+    geometry: null,
+    cell_layout: null,
+    video_url: null,
     label_lines: [{ label: 'Ємність', value: '15 Ah' }],
 };
 

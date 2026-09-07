@@ -1,0 +1,389 @@
+{
+    "note": [
+        "The article grammar as cases, run by both implementations of it.",
+        "This file is the drift gate. core/battery_article.py and the frontend article module",
+        "spell the same names, refuse the same names and normalise the same revisions, and the",
+        "only thing that can keep two hand-written copies of one grammar in step is a fixture",
+        "they both execute. A pytest asserts this file and its frontend mirror are byte-identical,",
+        "so a case added on one side has to be copied to the other before either suite is green.",
+        "",
+        "Editing rules: add a case, never rewrite one. Each entry carries an English reason that",
+        "says what it proves, and that reason is what a failing run prints. parts keys are the",
+        "battery_configs columns the five identity fields land in; revision is the integer the",
+        "column holds, never the two-digit string compose() prints it as."
+    ],
+    "constants": {
+        "article_prefix": "PRO",
+        "spec_title_max": 27,
+        "small_label_max": 30,
+        "article_pattern": "^PRO-([1-9][0-9]?)S([1-9][0-9]?)P-([A-Z0-9]{3,8})-([A-Z0-9]{1,7})-((?!00)[0-9]{2})$",
+        "article_any_revision_pattern": "^PRO-([1-9][0-9]?)S([1-9][0-9]?)P-([A-Z0-9]{3,8})-([A-Z0-9]{1,7})-([0-9]{2,3})$"
+    },
+    "compose": [
+        {
+            "reason": "the clean case, and the spelling all twelve live cards use",
+            "parts": {
+                "cells_series": 6,
+                "cells_parallel": 3,
+                "form_factor": "21700",
+                "cell_code": "EVE50E",
+                "revision": 1
+            },
+            "name": "PRO-6S3P-21700-EVE50E-01",
+            "title_fits": true
+        },
+        {
+            "reason": "revision 1 is written 01 on every path, never 1",
+            "parts": {
+                "cells_series": 3,
+                "cells_parallel": 9,
+                "form_factor": "21700",
+                "cell_code": "EVE50E",
+                "revision": 1
+            },
+            "name": "PRO-3S9P-21700-EVE50E-01",
+            "title_fits": true
+        },
+        {
+            "reason": "a two-digit S and a two-digit revision",
+            "parts": {
+                "cells_series": 12,
+                "cells_parallel": 2,
+                "form_factor": "21700",
+                "cell_code": "50S",
+                "revision": 2
+            },
+            "name": "PRO-12S2P-21700-50S-02",
+            "title_fits": true
+        },
+        {
+            "reason": "a two-digit P, and revision 99, the largest the column takes",
+            "parts": {
+                "cells_series": 12,
+                "cells_parallel": 10,
+                "form_factor": "21700",
+                "cell_code": "50S",
+                "revision": 99
+            },
+            "name": "PRO-12S10P-21700-50S-99",
+            "title_fits": true
+        },
+        {
+            "reason": "a three-character form factor: the prismatic band of the catalog",
+            "parts": {
+                "cells_series": 6,
+                "cells_parallel": 1,
+                "form_factor": "330",
+                "cell_code": "29AH",
+                "revision": 1
+            },
+            "name": "PRO-6S1P-330-29AH-01",
+            "title_fits": true
+        },
+        {
+            "reason": "a six-character form factor with letters in it, from the same band",
+            "parts": {
+                "cells_series": 6,
+                "cells_parallel": 1,
+                "form_factor": "SHP320",
+                "cell_code": "35AH",
+                "revision": 1
+            },
+            "name": "PRO-6S1P-SHP320-35AH-01",
+            "title_fits": true
+        },
+        {
+            "reason": "the third prismatic card, letters and digits mixed in the form factor",
+            "parts": {
+                "cells_series": 6,
+                "cells_parallel": 1,
+                "form_factor": "SY330",
+                "cell_code": "29AH",
+                "revision": 1
+            },
+            "name": "PRO-6S1P-SY330-29AH-01",
+            "title_fits": true
+        },
+        {
+            "reason": "the worst case the grammar allows: 30 characters, three past the spec title",
+            "parts": {
+                "cells_series": 99,
+                "cells_parallel": 99,
+                "form_factor": "ABCDEFGH",
+                "cell_code": "ABCDEFG",
+                "revision": 99
+            },
+            "name": "PRO-99S99P-ABCDEFGH-ABCDEFG-99",
+            "title_fits": false
+        },
+        {
+            "reason": "exactly 27 characters: the longest composed article the spec title still takes",
+            "parts": {
+                "cells_series": 12,
+                "cells_parallel": 10,
+                "form_factor": "SHP320",
+                "cell_code": "EVE50E",
+                "revision": 1
+            },
+            "name": "PRO-12S10P-SHP320-EVE50E-01",
+            "title_fits": true
+        }
+    ],
+    "parse": [
+        {
+            "reason": "the clean case, and the spelling all twelve live cards use",
+            "name": "PRO-6S3P-21700-EVE50E-01",
+            "parts": {
+                "cells_series": 6,
+                "cells_parallel": 3,
+                "form_factor": "21700",
+                "cell_code": "EVE50E",
+                "revision": 1
+            }
+        },
+        {
+            "reason": "a two-digit S and a two-digit revision",
+            "name": "PRO-12S2P-21700-50S-02",
+            "parts": {
+                "cells_series": 12,
+                "cells_parallel": 2,
+                "form_factor": "21700",
+                "cell_code": "50S",
+                "revision": 2
+            }
+        },
+        {
+            "reason": "a two-digit P",
+            "name": "PRO-12S10P-21700-50S-99",
+            "parts": {
+                "cells_series": 12,
+                "cells_parallel": 10,
+                "form_factor": "21700",
+                "cell_code": "50S",
+                "revision": 99
+            }
+        },
+        {
+            "reason": "a three-character form factor: PRO-6S1P-330-29AH-01 is a real card",
+            "name": "PRO-6S1P-330-29AH-01",
+            "parts": {
+                "cells_series": 6,
+                "cells_parallel": 1,
+                "form_factor": "330",
+                "cell_code": "29AH",
+                "revision": 1
+            }
+        },
+        {
+            "reason": "a six-character form factor: PRO-6S1P-SHP320-35AH-01 is a real card",
+            "name": "PRO-6S1P-SHP320-35AH-01",
+            "parts": {
+                "cells_series": 6,
+                "cells_parallel": 1,
+                "form_factor": "SHP320",
+                "cell_code": "35AH",
+                "revision": 1
+            }
+        },
+        {
+            "reason": "the third real prismatic card",
+            "name": "PRO-6S1P-SY330-29AH-01",
+            "parts": {
+                "cells_series": 6,
+                "cells_parallel": 1,
+                "form_factor": "SY330",
+                "cell_code": "29AH",
+                "revision": 1
+            }
+        },
+        {
+            "reason": "an eight-character form factor: parseable at 30 characters, and still refused by title_fits",
+            "name": "PRO-99S99P-ABCDEFGH-ABCDEFG-99",
+            "parts": {
+                "cells_series": 99,
+                "cells_parallel": 99,
+                "form_factor": "ABCDEFGH",
+                "cell_code": "ABCDEFG",
+                "revision": 99
+            }
+        },
+        {
+            "reason": "lowercase: the grammar is upper-case only, and this would open a second card beside the first",
+            "name": "pro-6s3p-21700-eve50e-01",
+            "parts": null
+        },
+        {
+            "reason": "zero series groups: there is no such battery",
+            "name": "PRO-0S3P-21700-50S-01",
+            "parts": null
+        },
+        {
+            "reason": "zero cells in parallel: same",
+            "name": "PRO-6S0P-21700-50S-01",
+            "parts": null
+        },
+        {
+            "reason": "a leading zero on S: compose() spells these parts PRO-6S3P-..., so this is a second spelling of an article that exists",
+            "name": "PRO-06S3P-21700-50S-01",
+            "parts": null
+        },
+        {
+            "reason": "a foreign prefix: PRO is the only one",
+            "name": "EPS-3S2P-18650-50S-01",
+            "parts": null
+        },
+        {
+            "reason": "revision 00: revisions start at 01",
+            "name": "PRO-6S3P-21700-50S-00",
+            "parts": null
+        },
+        {
+            "reason": "a revision above 99 is a failure and never a truncation",
+            "name": "PRO-6S3P-21700-50S-100",
+            "parts": null
+        },
+        {
+            "reason": "the three-digit spelling of revision 1: strict parse refuses it, resolve() normalises it",
+            "name": "PRO-6S3P-21700-EVE50E-001",
+            "parts": null
+        },
+        {
+            "reason": "the short name the older label fixtures use for a battery",
+            "name": "PRO-6S3P",
+            "parts": null
+        },
+        {
+            "reason": "a two-character form factor: the shape is 3 to 8",
+            "name": "PRO-6S1P-33-29AH-01",
+            "parts": null
+        },
+        {
+            "reason": "a nine-character form factor: the same shape from the other side",
+            "name": "PRO-6S1P-ABCDEFGHI-29AH-01",
+            "parts": null
+        },
+        {
+            "reason": "an eight-character cell code: battery_cells.code holds seven",
+            "name": "PRO-6S3P-21700-EVE50EXX-01",
+            "parts": null
+        },
+        {
+            "reason": "a trailing newline: a bare end-of-line anchor lets one through, and a newline in a name is a free hand over an EZPL printer",
+            "name": "PRO-6S3P-21700-EVE50E-01\n",
+            "parts": null
+        },
+        {
+            "reason": "a trailing space, which is what a paste out of a spreadsheet cell carries",
+            "name": "PRO-6S3P-21700-EVE50E-01 ",
+            "parts": null
+        },
+        {
+            "reason": "an empty name",
+            "name": "",
+            "parts": null
+        }
+    ],
+    "resolve": [
+        {
+            "reason": "the delivery's three-digit spelling of a card that already exists: 001 is revision 1",
+            "name": "PRO-6S3P-21700-EVE50E-001",
+            "parts": {
+                "cells_series": 6,
+                "cells_parallel": 3,
+                "form_factor": "21700",
+                "cell_code": "EVE50E",
+                "revision": 1
+            }
+        },
+        {
+            "reason": "the second article code the delivery writes with three digits",
+            "name": "PRO-3S9P-21700-EVE50E-001",
+            "parts": {
+                "cells_series": 3,
+                "cells_parallel": 9,
+                "form_factor": "21700",
+                "cell_code": "EVE50E",
+                "revision": 1
+            }
+        },
+        {
+            "reason": "the third one",
+            "name": "PRO-6S3P-21700-50S-001",
+            "parts": {
+                "cells_series": 6,
+                "cells_parallel": 3,
+                "form_factor": "21700",
+                "cell_code": "50S",
+                "revision": 1
+            }
+        },
+        {
+            "reason": "the canonical spelling resolves to the same parts: resolve widens parse at the revision and nowhere else",
+            "name": "PRO-6S3P-21700-EVE50E-01",
+            "parts": {
+                "cells_series": 6,
+                "cells_parallel": 3,
+                "form_factor": "21700",
+                "cell_code": "EVE50E",
+                "revision": 1
+            }
+        },
+        {
+            "reason": "099 is 99, the last revision the column takes",
+            "name": "PRO-6S3P-21700-50S-099",
+            "parts": {
+                "cells_series": 6,
+                "cells_parallel": 3,
+                "form_factor": "21700",
+                "cell_code": "50S",
+                "revision": 99
+            }
+        },
+        {
+            "reason": "the prismatic band typed with three digits off a printed sheet",
+            "name": "PRO-6S1P-SHP320-35AH-001",
+            "parts": {
+                "cells_series": 6,
+                "cells_parallel": 1,
+                "form_factor": "SHP320",
+                "cell_code": "35AH",
+                "revision": 1
+            }
+        },
+        {
+            "reason": "revision 0 exists in neither spelling",
+            "name": "PRO-6S3P-21700-50S-000",
+            "parts": null
+        },
+        {
+            "reason": "and neither does the two-digit 00",
+            "name": "PRO-6S3P-21700-50S-00",
+            "parts": null
+        },
+        {
+            "reason": "above 99 is a failure, not a truncation: 100 does not become 10",
+            "name": "PRO-6S3P-21700-50S-100",
+            "parts": null
+        },
+        {
+            "reason": "four digits are not a revision at any width",
+            "name": "PRO-6S3P-21700-50S-0001",
+            "parts": null
+        },
+        {
+            "reason": "lowercase is refused by both functions",
+            "name": "pro-6s3p-21700-eve50e-001",
+            "parts": null
+        },
+        {
+            "reason": "a leading zero on S is refused by both functions",
+            "name": "PRO-06S3P-21700-50S-001",
+            "parts": null
+        },
+        {
+            "reason": "a foreign prefix is refused by both functions",
+            "name": "EPS-3S2P-18650-50S-001",
+            "parts": null
+        }
+    ]
+}

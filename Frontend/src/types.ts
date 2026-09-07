@@ -181,4 +181,18 @@ export interface BatteryOption {
     name: string;
     norm: number;
     weight?: string | null;
+    /**
+     * The maker of the cell this card is built on, and the cell's own code.
+     *
+     * What the picker's brand chips are derived from: they used to be three
+     * string literals in the tablet, one matching no card at all. Null is the
+     * ordinary state for a card named by hand or a cell whose factory nobody
+     * has written down — that group is «Інші» and nothing invents a name for it.
+     *
+     * Optional here and required-nullable in `BatteryOptionSchema`, the same
+     * split `weight` already has: the schema states what the server sends, the
+     * interface states what a caller must supply.
+     */
+    manufacturer?: string | null;
+    cell_code?: string | null;
 }

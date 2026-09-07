@@ -54,11 +54,28 @@ export const OrderInfoSchema = z.object({
     description: z.string().nullable(),
 });
 
+/**
+ * One battery a foreman may record output against.
+ *
+ * `manufacturer` and `cell_code` are «Ж-1». The picker used to filter this list
+ * with three brand strings compiled into the tablet, one of which matched no
+ * card at all — so a chip that looked like a filter emptied the list instead.
+ * The maker now travels with the row and the chips are derived from the cards
+ * the plant actually has.
+ *
+ * **Null is a real value in both**, not a load that failed: a card named by
+ * hand has no cell, and a cell can have no maker — the three prismatic cards,
+ * whose factory nobody here has written down, and every code the migration
+ * lifted out of a legacy article. Those rows are one group and the tablet names
+ * it «Інші» rather than inventing a manufacturer for them.
+ */
 export const BatteryOptionSchema = z.object({
     id: z.string(),
     name: z.string(),
     norm: z.number(),
     weight: z.string().nullable(),
+    manufacturer: z.string().nullable(),
+    cell_code: z.string().nullable(),
 });
 
 /**

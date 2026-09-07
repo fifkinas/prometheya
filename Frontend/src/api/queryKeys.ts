@@ -190,8 +190,32 @@ export const directorKeys = {
     /** The four preconditions for a spoken announcement, probed on the server. */
     audioStatus: () => ['director', 'audio-status'] as const,
     batteries: () => ['director', 'batteries'] as const,
+    /**
+     * One card's bill of material, bonuses, old names and usage counts.
+     *
+     * Nested UNDER `batteries()` on purpose: renaming a card, replacing its
+     * components or deleting it all change the catalogue row and this answer at
+     * once, and a screen that invalidated the list alone would go on quoting a
+     * usage count from before the write it just made. One prefix moves both.
+     */
+    batteryDetails: (batteryId: number) => ['director', 'batteries', batteryId, 'details'] as const,
     /** The units a battery's weight may be given in. */
     weightUnits: () => ['director', 'weight-units'] as const,
+    /**
+     * The cell directory — read by «Довідник елементів» and by the article
+     * builder's picker.
+     *
+     * Deliberately NOT keyed by `include_retired`, which means both readers
+     * fetch the whole directory and filter in the browser. The builder has to
+     * be able to show a retired cell a card already names — the same guard the
+     * weight-unit selector carries — so it needs those rows anyway, and two
+     * keys over one table would be two lists to keep in step after every edit.
+     */
+    cells: () => ['director', 'cells'] as const,
+    /** Whose cells the plant buys, for the cell form's dropdown. */
+    cellManufacturers: () => ['director', 'cell-manufacturers'] as const,
+    /** What kind of part a warehouse material is, for the components picker. */
+    materialKinds: () => ['director', 'material-kinds'] as const,
     materials: () => ['director', 'materials'] as const,
     /** The dossier's «Історія змін явки» for one worker. */
     attendanceHistory: (workerId: number) => ['director', 'attendance-history', workerId] as const,
