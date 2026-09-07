@@ -1,5 +1,5 @@
 from fastapi import APIRouter, BackgroundTasks, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.schemas import BatterySpecCreate, MaterialCreate, MaterialTxCreate
@@ -15,6 +15,15 @@ router = APIRouter(tags=["Warehouse"])
 class MaterialUpdate(BaseModel):
     name: str
     unit: str
+    # Absent means «leave the kind alone», null means «clear it», and the two
+    # are told apart by `model_fields_set` rather than by the value. That
+    # distinction is load-bearing for exactly one release: the warehouse modal
+    # on the plant today sends name and unit only, and a plain
+    # `kind: str | None = None` would make every edit of an existing material
+    # erase the kind somebody had just chosen for it. When every writer sends
+    # the field the distinction stops mattering; until then it is the whole
+    # reason the field is not a simple default.
+    kind: str | None = Field(default=None, max_length=40)
 
 
 @router.get("/materials")

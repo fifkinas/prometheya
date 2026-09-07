@@ -78,7 +78,11 @@ The Ж-2 line as first written said «`catalog_media` (bytea + version), model-v
   preparation-layout guard the owner chose on 05.09.2026, because the flat pre-assembly layout
   lying beside the pack is exactly what `frame_box` exists to survive, and a file where it
   dominates the scene is a file that was exported by mistake. ~60 lines of stdlib Python over
-  the glTF JSON chunk — no Node in the backend image — plus a model-budget gate in CI.
+  the glTF JSON chunk — no Node in the backend image. There is no «model-budget gate in CI», as
+  this note first said: no model is committed to the repository, so CI has nothing to weigh. The
+  budget is pinned by `tests/test_catalog_media.py::TestTheBudget`, which runs on every push, and
+  by `scripts/check_model.py`, which is the same validator run from a shell on the engineer's PC
+  before a file is ever uploaded.
 - **The triangle ceiling is 500 000, not 300 000.** An 8S4P pack — the next article the owner
   intends to put on a card — is about 400 000 triangles, so a 300 000 ceiling would refuse the
   owner's own next model on the day it is uploaded, and the refusal a validator gets wrong is

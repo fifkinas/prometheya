@@ -11,14 +11,20 @@ import uuid
 from decimal import Decimal
 
 import pytest
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, HTTPException
 from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
 
+from api.routers.warehouse import MaterialUpdate
 from core.errors import InsufficientStockError
 from core.errors import ValidationError as DomainValidationError
-from core.schemas import MaterialTxCreate
+from core.schemas import MaterialCreate, MaterialTxCreate
 from database.models import Material
-from services.warehouse_service import process_transaction
+from services.warehouse_service import (
+    create_new_material,
+    process_transaction,
+    update_material_info,
+)
 
 pytestmark = pytest.mark.db
 
@@ -133,3 +139,77 @@ async def test_the_ledger_is_exact(db, material):
     await db.refresh(material)
     assert material.current_stock == Decimal("99.7")
     assert str(material.current_stock) == "99.7000", "the stored value is not exactly 99.7"
+
+
+class TestTheKindOfMaterial:
+    """The «Ж-1» dictionary column, which was readable and unwritable for a week.
+
+    `MaterialCreate` has carried `kind` since the dictionary was added and the
+    constructor never passed it on, so the API accepted the field, answered 200
+    and stored NULL. Nothing in the tests noticed, because nothing asked what
+    was stored — which is what these do.
+    """
+
+    async def test_a_new_material_keeps_the_kind_it_was_given(self, db):
+        made = await create_new_material(
+            db,
+            MaterialCreate(name=f"Конектор {uuid.uuid4().hex[:6]}", unit="шт", kind="connector"),
+        )
+        assert made.kind == "connector"
+
+    async def test_a_new_material_without_one_is_stored_as_no_kind(self, db):
+        # NULL is a real answer here: every material the plant already holds
+        # predates the dictionary.
+        made = await create_new_material(
+            db, MaterialCreate(name=f"Нікель {uuid.uuid4().hex[:6]}", unit="м")
+        )
+        assert made.kind is None
+
+    async def test_a_kind_that_is_not_in_the_dictionary_is_refused_as_such(self, db):
+        # And NOT as «такий матеріал вже існує», which is what the blanket
+        # `except IntegrityError` used to answer: the operator would go looking
+        # for a duplicate that does not exist.
+        with pytest.raises(IntegrityError) as excinfo:
+            await create_new_material(
+                db,
+                MaterialCreate(name=f"Дріт {uuid.uuid4().hex[:6]}", unit="м", kind="не_існує"),
+            )
+        assert "fk_materials_kind" in str(excinfo.value)
+
+    async def test_a_duplicate_name_still_answers_that_it_is_a_duplicate(self, db, material):
+        with pytest.raises(HTTPException) as excinfo:
+            await create_new_material(db, MaterialCreate(name=material.name, unit="м"))
+        assert excinfo.value.status_code == 400
+        assert excinfo.value.detail == "Такий матеріал вже існує"
+
+    async def test_an_edit_that_says_nothing_about_the_kind_leaves_it_alone(self, db, material):
+        # The modal on the plant today sends name and unit only. Treating the
+        # missing field as «clear it» would wipe the column on every rename.
+        material.kind = "connector"
+        await db.flush()
+
+        await update_material_info(db, material.id, MaterialUpdate(name="Конектор XT60", unit="шт"))
+
+        await db.refresh(material)
+        assert material.name == "Конектор XT60"
+        assert material.kind == "connector"
+
+    async def test_an_edit_that_sends_a_kind_writes_it(self, db, material):
+        await update_material_info(
+            db, material.id, MaterialUpdate(name=material.name, unit="м", kind="wire")
+        )
+        await db.refresh(material)
+        assert material.kind == "wire"
+
+    async def test_an_edit_that_sends_null_clears_it(self, db, material):
+        # «Вид не вказано» has to be reachable: a material given the wrong kind
+        # by mistake must be able to go back to having none.
+        material.kind = "connector"
+        await db.flush()
+
+        await update_material_info(
+            db, material.id, MaterialUpdate(name=material.name, unit="м", kind=None)
+        )
+
+        await db.refresh(material)
+        assert material.kind is None

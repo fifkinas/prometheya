@@ -53,17 +53,47 @@ async def create_new_material(db: AsyncSession, data: MaterialCreate):
     if res.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Такий матеріал вже існує")
 
-    new_mat = Material(name=data.name, unit=data.unit, current_stock=data.initial_stock)
+    new_mat = Material(
+        name=data.name,
+        unit=data.unit,
+        # `MaterialCreate` has carried this field since «Ж-1» and nothing ever
+        # wrote it: the constructor was left as it was when the column was
+        # added, so the API accepted a kind, answered 200 and stored NULL. A
+        # write path that silently drops a field is worse than one that refuses
+        # it — the operator is told the material was saved and it still has no
+        # kind at all on the next screen.
+        kind=data.kind,
+        current_stock=data.initial_stock,
+    )
     db.add(new_mat)
     try:
         await db.commit()
-    except IntegrityError:
+    except IntegrityError as error:
+        await db.rollback()
         # Two people adding the same material at once. The check above lost the
         # race; the unique index did not. Same answer either way.
-        await db.rollback()
-        raise HTTPException(status_code=400, detail="Такий матеріал вже існує")
+        #
+        # Only for THAT constraint, though. A kind that is not in the dictionary
+        # trips `fk_materials_kind`, and answering it «такий матеріал вже існує»
+        # sends the operator looking for a duplicate that does not exist. Every
+        # other constraint goes back up to the handler in `main.py`, which reads
+        # the name psycopg reports and answers with that constraint's own
+        # sentence.
+        if _constraint_of(error) == "ix_materials_name":
+            raise HTTPException(status_code=400, detail="Такий матеріал вже існує")
+        raise
     await db.refresh(new_mat)
     return new_mat
+
+
+def _constraint_of(error: IntegrityError) -> str:
+    """Which constraint the database refused on, or the empty string.
+
+    Same reading as `main.py`'s handler — psycopg puts the name in `diag`, and
+    SQLAlchemy keeps the driver error on `.orig` — kept here rather than
+    imported so a service does not depend on the application module.
+    """
+    return getattr(getattr(error.orig, "diag", None), "constraint_name", None) or ""
 
 
 async def process_transaction(
@@ -204,4 +234,9 @@ async def update_material_info(db: AsyncSession, material_id: int, data):
 
     mat.name = data.name
     mat.unit = data.unit
+    # Only if the caller actually said something about it. See `MaterialUpdate`:
+    # the modal on the plant today sends two fields, and treating a missing
+    # `kind` as «clear it» would wipe the column on every ordinary rename.
+    if "kind" in data.model_fields_set:
+        mat.kind = data.kind
     await db.commit()
