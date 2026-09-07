@@ -233,7 +233,7 @@ export default function ControlPanel() {
                 )}
             </TabPanel>
             <TabPanel id="batteries" active={activeTab}>
-                <BatteriesTab />
+                <BatteriesTab canManage={permissions.includes('manage_system')} />
             </TabPanel>
             <TabPanel id="people" active={activeTab}>
                 {dashboardData && (

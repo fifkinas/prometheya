@@ -6,7 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import BatteriesTab from './BatteriesTab';
-import { directorApi, type BatteryConfig } from '@/api/director.api';
+import { directorApi, type BatteryCell, type BatteryConfig } from '@/api/director.api';
 import { staffApi } from '@/api/staff.api';
 
 vi.mock('@/api/director.api', () => ({
@@ -15,6 +15,7 @@ vi.mock('@/api/director.api', () => ({
         createBattery: vi.fn(),
         updateBattery: vi.fn(),
         deleteBattery: vi.fn(),
+        getCells: vi.fn(),
     },
 }));
 
@@ -58,6 +59,22 @@ const BATTERY: BatteryConfig = {
     label_lines: [{ label: 'Ємність', value: '15 Ah' }],
 };
 
+/** One row of the directory the second section maintains. */
+const CELL: BatteryCell = {
+    id: 3,
+    code: 'EVE50E',
+    manufacturer_code: 'eve',
+    manufacturer: 'EVE',
+    model: null,
+    form_factor: '21700',
+    chemistry: null,
+    capacity_mah: null,
+    nominal_voltage_mv: null,
+    max_discharge_ma: null,
+    datasheet_url: null,
+    is_active: true,
+};
+
 beforeAll(() => {
     URL.createObjectURL = vi.fn(() => 'blob:label');
     URL.revokeObjectURL = vi.fn();
@@ -65,7 +82,12 @@ beforeAll(() => {
 
 beforeEach(() => {
     vi.clearAllMocks();
+    // The section the host opens on is remembered per browser, and this store
+    // outlives one test: without the reset a test that opened «Елементи» would
+    // decide where the next one starts.
+    window.localStorage.clear();
     vi.mocked(directorApi.getBatteries).mockResolvedValue([BATTERY]);
+    vi.mocked(directorApi.getCells).mockResolvedValue([CELL]);
     vi.mocked(directorApi.createBattery).mockResolvedValue({ status: 'success' });
     vi.mocked(directorApi.updateBattery).mockResolvedValue({ status: 'success' });
     vi.mocked(directorApi.deleteBattery).mockResolvedValue({
@@ -86,7 +108,7 @@ function renderTab() {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<BatteriesTab />, { wrapper });
+    return render(<BatteriesTab canManage />, { wrapper });
 }
 
 /** Renders the screen and opens the card of the one battery on the list. */
@@ -96,6 +118,34 @@ async function openCard() {
     await user.click(await screen.findByRole('button', { name: /PRO-6S3P/ }));
     return user;
 }
+
+/**
+ * The tab became a host of two sections when the cell directory landed: the
+ * catalogue is «Моделі», and «Елементи» is the dictionary the fourth field of
+ * every article is picked out of.
+ */
+describe('the two sections of «Батареї»', () => {
+    it('counts the catalogue and the cells the constructor may still build on', async () => {
+        renderTab();
+
+        await waitFor(() =>
+            expect(screen.getByRole('tab', { name: /Моделі/ })).toHaveTextContent(/Моделі\s*1/),
+        );
+        expect(screen.getByRole('tab', { name: /Елементи/ })).toHaveTextContent(/Елементи\s*1/);
+    });
+
+    it('draws the cell directory instead of the grid once it is chosen', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('tab', { name: /Елементи/ }));
+
+        expect(await screen.findByText('Довідник елементів')).toBeInTheDocument();
+        expect(screen.getByText('EVE50E')).toBeInTheDocument();
+        // A section, not a longer page: the catalogue is not below it.
+        expect(screen.queryByRole('button', { name: /Нова батарея/ })).not.toBeInTheDocument();
+    });
+});
 
 describe('BatteriesTab', () => {
     it('draws the preview from a name alone, while the card is still being typed', async () => {
