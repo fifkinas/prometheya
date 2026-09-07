@@ -118,6 +118,19 @@ They were drawn once and sent as a `GW` bitmap. On 21.08.2026 the plant ran the 
 
 That search is settled by **width**: on the 58 mm roll the extended label's longest row runs about twenty-five characters, 400 of the 432 dots it leaves, and the next multiplier up would need 800. So a big label cannot be made larger — and at the tight leading it came out as three lines stacked in the middle of a roll two thirds empty. Vertical is the only room left, so once the size is settled `_leading` pushes the rows apart to `MAX_LINE_PITCH` or as far as the roll allows, whichever comes first, and the block is centred on where the ink actually ends rather than on the reserved height. The whole row step under the last line stays reserved: the preview's DejaVu is matched to the cell's *width* and comes out taller than the cell, and that step is the slack its descenders need.
 
+**Eight rows fit the 58 x 40 spec label, and the ninth does not.** That is the vertical search run
+to its end rather than a chosen number, and it is a constant: at multiplier 1 the roll leaves 288
+dots between its margins, the title reserves 30 with 12 of air under it, and every row costs 30,
+so 246 / 30 = 8 with six dots to spare. The title's own length does not move it -- a one-character
+name and the longest article the grammar allows (`PRO-99S99P-ABCDEFGH-ABCDEFG-99`, 27 characters,
+the `SPEC_TITLE_MAX` ceiling) both stop at eight -- because the title fits on one line either way
+and the width search settles the size before the height search runs. The ninth row raises
+`LabelOverflowError`, which is a refusal after the card has been filled in, so the card editor
+counts the rows that will actually print (a row with an empty caption or an empty value is dropped
+by `rows_from_pairs` and does not count) and says «Друкуються N рядків, вміщується 8» while
+somebody is still typing. `LINES_FIT` in `LabelLinesEditor.tsx` is that 8; if this measurement ever
+moves, it moves with it.
+
 The title is set **flush with the rows**, not centred over them. The longest row is usually wider than the model name, so centring started the name a few millimetres right of every caption under it — «почему у меня артикул по центру центруется, а не по левой стороне, как характеристики» (owner, 21.08.2026). A heading that lines up with nothing below it reads as a slip, not as a heading.
 
 `render_label` draws the same plan for the browser preview, in **DejaVu Sans Mono** at a point size searched to match the printer's cell, so the preview is the character grid the head will burn rather than a nicer drawing of it. `fonts-dejavu-core` is installed in the `Dockerfile` for this; a missing font raises rather than printing boxes.
