@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 
-import { directorApi } from '@/api/director.api';
+import { directorApi, type Material } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import { Button, Input, Modal, Select } from '@/components/ui';
+import { MediaPanel } from '@/features/catalog-media/MediaPanel';
 
 /**
  * «Вид не вказано» — the state every material the plant already holds is in.
@@ -33,6 +34,19 @@ interface WarehouseMaterialModalProps {
      */
     editKind?: string | null;
     setEditKind?: (val: string | null) => void;
+    /**
+     * The row being edited, for the photograph and the model hanging off it.
+     *
+     * Only in edit mode, and only when the caller has it: a material being
+     * created has no id yet, and an upload needs somewhere to go. Absent means
+     * «no media slots on this door» — the battery card opens this same modal as
+     * «Нова комплектуюча…», where there is nothing to hang a file on.
+     */
+    material?: Material | null;
+    /** Refetch the shelf, so the new `?v=` reaches the card behind the modal. */
+    onMediaChanged?: () => void;
+    /** May this person replace the files? `manage_warehouse`, as the route asks. */
+    canManageMedia?: boolean;
     isSubmitting: boolean;
     onClose: () => void;
     onSubmit: () => void;
@@ -47,6 +61,9 @@ export default function WarehouseMaterialModal({
     setEditUnit,
     editKind,
     setEditKind,
+    material,
+    onMediaChanged,
+    canManageMedia = false,
     isSubmitting,
     onClose,
     onSubmit,
@@ -127,6 +144,22 @@ export default function WarehouseMaterialModal({
                         }
                         hint="За видом комплектуючі згруповані в картці батареї"
                     />
+                )}
+                {/* A photograph of the reel or the connector, and a 3D model of
+                    it where one exists. Below the fields rather than beside
+                    them: this modal is 400px wide and opens on a tablet, where
+                    a second column would put both halves under a thumb. */}
+                {!isCreate && material && onMediaChanged && (
+                    <div className="border-t border-line pt-4">
+                        <MediaPanel
+                            ownerKind="material"
+                            ownerId={material.id}
+                            label={material.name}
+                            media={material.media ?? null}
+                            canManage={canManageMedia}
+                            onChanged={onMediaChanged}
+                        />
+                    </div>
                 )}
             </div>
         </Modal>

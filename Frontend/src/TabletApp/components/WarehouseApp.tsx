@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowDownToLine, ArrowUpFromLine, Package } from 'lucide-react';
+import { catalogThumbUrl } from '@/api/catalog.api';
 import { directorApi } from '@/api/director.api';
 import type { Material } from '@/api/director.api';
 import { useLogout } from '@/features/auth/hooks/useLogout';
@@ -10,6 +11,7 @@ import { useForemenQuery } from '@/features/staff/api/staffQueries';
 import { directorKeys } from '@/api/queryKeys';
 import { systemRoleLabel } from '@/lib/roles';
 import { EmptyState, FullScreenLoader, useToast } from '@/components/ui';
+import { CatalogThumb } from '@/components/ui/CatalogThumb';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
 import WarehouseTxModal from '@/TabletApp/components/modals/WarehouseTxModal';
@@ -149,7 +151,20 @@ export default function WarehouseApp() {
                             key={mat.id}
                             className={`flex flex-col gap-4 p-6 rounded-lg border transition-colors ${isOut ? 'bg-danger/15 border-danger/30' : 'bg-canvas border-surface-hover'}`}
                         >
-                            <h3 className="m-0 text-lg text-ink font-semibold">{mat.name}</h3>
+                            {/* The picture beside the name, for the same
+                                reason the shelf itself has labels: on a tablet
+                                held at arm's length a reel of nickel and a reel
+                                of copper are two words that look alike. */}
+                            <div className="flex items-start gap-3">
+                                <CatalogThumb
+                                    src={catalogThumbUrl('material', mat.id, mat.media)}
+                                    label={mat.name}
+                                    size="sm"
+                                />
+                                <h3 className="m-0 min-w-0 flex-1 break-words text-lg text-ink font-semibold">
+                                    {mat.name}
+                                </h3>
+                            </div>
                             <div className="flex items-baseline gap-2">
                                 <span
                                     className={`text-5xl font-semibold ${isOut ? 'text-danger' : 'text-ink'}`}

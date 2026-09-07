@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowDownToLine, ArrowUpFromLine, Pencil } from 'lucide-react';
+import { catalogThumbUrl } from '@/api/catalog.api';
 import { directorApi, type Material } from '@/api/director.api';
 import { useForemenQuery } from '@/features/staff/api/staffQueries';
 import { Button, useToast } from '@/components/ui';
+import { CatalogThumb } from '@/components/ui/CatalogThumb';
 
 import WarehouseTxModal from '@/TabletApp/components/modals/WarehouseTxModal';
 import WarehouseMaterialModal from '@/TabletApp/components/modals/WarehouseMaterialModal';
@@ -154,6 +156,9 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                 setEditUnit={setEditUnit}
                 editKind={editKind}
                 setEditKind={setEditKind}
+                material={selectedMaterial}
+                onMediaChanged={loadData}
+                canManageMedia={canWrite}
                 isSubmitting={isSubmitting}
                 onClose={() => {
                     setEditModalOpen(false);
@@ -205,11 +210,20 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                                 className="bg-canvas border border-line rounded-lg p-5 flex flex-col gap-4 transition-colors"
                             >
                                 <div className="flex justify-between items-start gap-2">
+                                    {/* The picture the operator recognises the
+                                        thing by. A nickel strip and a copper
+                                        one differ by a word in the name and by
+                                        colour on the shelf. */}
+                                    <CatalogThumb
+                                        src={catalogThumbUrl('material', mat.id, mat.media)}
+                                        label={mat.name}
+                                        size="sm"
+                                    />
                                     {/* break-words, not truncate: a material
                                         name is what the card is about, and
                                         «Електроліт сірчанокислий» has to be
                                         readable in full even in one column. */}
-                                    <h3 className="m-0 min-w-0 break-words text-base text-ink font-semibold">
+                                    <h3 className="m-0 min-w-0 flex-1 break-words text-base text-ink font-semibold">
                                         {mat.name}
                                     </h3>
                                     {canWrite && (
