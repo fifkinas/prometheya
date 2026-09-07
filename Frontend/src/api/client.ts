@@ -383,6 +383,17 @@ export type UploadOptions = FetchOptions & {
      * three different sentences about it.
      */
     tooLarge?: string;
+    /**
+     * A stricter ceiling than `MAX_UPLOAD_BYTES` for one kind of upload.
+     *
+     * A 3D model is capped at 6 MB rather than 10: that is the number
+     * `catalog_media` refuses at, and it is not a guess about bandwidth but a
+     * measurement — the plant's optimised pack is 4.6 MB, and anything much
+     * over it means the export skipped the resize step. Passing the route's
+     * own limit here is what stops a director watching an 8 MB upload finish
+     * and only then being told it was never going to be accepted.
+     */
+    maxBytes?: number;
 };
 
 /**
@@ -408,6 +419,7 @@ async function upload<T>(endpoint: string, file: File, options: UploadOptions = 
     const {
         field = 'file',
         tooLarge = TOO_LARGE,
+        maxBytes = MAX_UPLOAD_BYTES,
         method = 'POST',
         headers,
         timeoutMs,
@@ -416,7 +428,7 @@ async function upload<T>(endpoint: string, file: File, options: UploadOptions = 
     } = options;
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
 
-    if (file.size > MAX_UPLOAD_BYTES) {
+    if (file.size > maxBytes) {
         throw new ApiError(413, { detail: tooLarge });
     }
 

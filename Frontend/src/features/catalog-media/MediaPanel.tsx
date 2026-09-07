@@ -1,0 +1,314 @@
+import React, { useRef, useState } from 'react';
+
+import {
+    catalogApi,
+    catalogMediaUrl,
+    MODEL_ACCEPT,
+    PHOTO_ACCEPT,
+    type CatalogLayer,
+    type CatalogMedia,
+    type CatalogOwnerKind,
+    type UploadReport,
+} from '../../api/catalog.api';
+import { ApiError } from '../../api/client';
+import { Button, Collapsible, useConfirm, useToast } from '../../components/ui';
+import { CatalogThumb } from '../../components/ui/CatalogThumb';
+
+export interface MediaPanelProps {
+    ownerKind: CatalogOwnerKind;
+    /**
+     * The card the files hang on. A card being created has no id yet, and the
+     * panel must not be mounted for one: an upload needs somewhere to go, and
+     * a picker that quietly does nothing is worse than no picker.
+     */
+    ownerId: number;
+    /** What the card is called, for the empty tile and the delete question. */
+    label: string;
+    /** The three cache keys off the list row, or null while they load. */
+    media: CatalogMedia | null | undefined;
+    /** May this person replace the files? Reading is open to everyone signed in. */
+    canManage: boolean;
+    /** Refetch the row so the new `?v=` reaches every screen showing this card. */
+    onChanged: () => void;
+}
+
+/** How the numbers in the report are spelled on a Ukrainian screen. */
+const grouped = (value: number): string => value.toLocaleString('uk-UA');
+
+/**
+ * The rows of the accepted report, in the order an engineer reads them.
+ *
+ * Only what was actually measured: a field the validator did not fill is left
+ * out rather than shown as a dash, because a dash in a table of measurements
+ * reads as «нуль» and this one would mean «не міряли».
+ */
+function reportRows(report: UploadReport): [string, string][] {
+    const rows: [string, string][] = [];
+    if (report.triangles != null) rows.push(['Трикутників', grouped(report.triangles)]);
+    if (report.mesh_nodes != null) rows.push(['Деталей', grouped(report.mesh_nodes)]);
+    if (report.images != null) rows.push(['Текстур', grouped(report.images)]);
+    if (report.max_texture) {
+        rows.push(['Найбільша текстура', `${report.max_texture[0]}×${report.max_texture[1]}`]);
+    }
+    if (report.extensions?.length) rows.push(['Розширення', report.extensions.join(', ')]);
+    if (report.materials_corrected != null && report.materials_corrected > 0) {
+        rows.push(['Металів виправлено', grouped(report.materials_corrected)]);
+    }
+    return rows;
+}
+
+/**
+ * The six steps that turn a CAD export into a file this plant will accept.
+ *
+ * Written out on the screen rather than linked, because the person who needs
+ * them is standing at the machine that made the file and the alternative is a
+ * refusal sentence they cannot act on. Kept identical to
+ * `scripts/model-pipeline/prepare.sh`, which is the same six in a row.
+ */
+const PIPELINE_STEPS = [
+    'gltf-transform metalrough in.glb a.glb',
+    'gltf-transform dedup a.glb b.glb',
+    'gltf-transform prune b.glb c.glb',
+    'gltf-transform resize c.glb d.glb --width 512 --height 512',
+    'gltf-transform webp d.glb e.glb --quality 80',
+    'gltf-transform weld e.glb f.glb && gltf-transform quantize f.glb out.glb',
+];
+
+/**
+ * The photograph and the 3D model of one catalogue card.
+ *
+ * Mounted in the battery constructor, in the cell editor and in the warehouse
+ * material modal — the same panel each time, because the three cards differ
+ * only in which permission opens them and the person using it is often the
+ * same person on the same afternoon.
+ *
+ * A refusal is shown as the server's own sentence and nothing else. The
+ * validator's whole design is that each refusal names the measurement that
+ * caused it and the command that repairs it, and a panel that replaced that
+ * with «Помилка завантаження» would throw away the only useful half.
+ */
+export function MediaPanel({
+    ownerKind,
+    ownerId,
+    label,
+    media,
+    canManage,
+    onChanged,
+}: MediaPanelProps) {
+    const toast = useToast();
+    const confirm = useConfirm();
+    const photoInput = useRef<HTMLInputElement>(null);
+    const modelInput = useRef<HTMLInputElement>(null);
+    const [busy, setBusy] = useState<'photo' | 'model3d' | null>(null);
+    const [report, setReport] = useState<UploadReport | null>(null);
+    const [layers, setLayers] = useState<CatalogLayer[] | null>(null);
+
+    const photoSrc = catalogMediaUrl(ownerKind, ownerId, 'photo', media?.photo, 'thumb');
+    const modelSrc = catalogMediaUrl(ownerKind, ownerId, 'model3d', media?.model3d_thumb, 'thumb');
+
+    /**
+     * One handler for both slots.
+     *
+     * `ApiError.message` already carries the server's Ukrainian sentence, and
+     * the six-second toast is longer than the default because a refusal here
+     * is an instruction to go and run something, not a notification.
+     */
+    const send = async (kind: 'photo' | 'model3d', file: File) => {
+        setBusy(kind);
+        try {
+            const answer =
+                kind === 'photo'
+                    ? await catalogApi.uploadPhoto(ownerKind, ownerId, file)
+                    : await catalogApi.uploadModel(ownerKind, ownerId, file);
+            if (kind === 'model3d') {
+                setReport(answer.data.report);
+                setLayers(answer.data.layers ?? null);
+            }
+            toast.success(kind === 'photo' ? 'Фото збережено' : 'Модель збережено');
+            onChanged();
+        } catch (error) {
+            const message =
+                error instanceof ApiError ? error.message : 'Не вдалося завантажити файл';
+            toast.error(message, 6000);
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    const remove = async (kind: 'photo' | 'model3d') => {
+        const what = kind === 'photo' ? 'фото' : '3D-модель';
+        const agreed = await confirm({
+            title: `Видалити ${what}?`,
+            message: `${what[0]?.toUpperCase()}${what.slice(1)} картки «${label}» буде видалено. Файл не зберігається ніде більше — щоб повернути його, доведеться завантажити експорт наново.`,
+            confirmLabel: 'Видалити',
+            danger: true,
+        });
+        if (!agreed) return;
+
+        setBusy(kind);
+        try {
+            await catalogApi.deleteMedia(ownerKind, ownerId, kind);
+            if (kind === 'model3d') {
+                setReport(null);
+                setLayers(null);
+            }
+            toast.success(kind === 'photo' ? 'Фото видалено' : 'Модель видалено');
+            onChanged();
+        } catch (error) {
+            const message = error instanceof ApiError ? error.message : 'Не вдалося видалити файл';
+            toast.error(message, 6000);
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    return (
+        <div className="flex flex-col gap-4">
+            <section className="flex flex-col gap-2">
+                <h4 className="text-sm font-semibold text-ink">Фото</h4>
+                <div className="flex items-start gap-3">
+                    <CatalogThumb src={photoSrc} label={label} size="lg" />
+                    {canManage && (
+                        <div className="flex min-w-0 flex-col gap-2">
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={busy !== null}
+                                onClick={() => photoInput.current?.click()}
+                            >
+                                {media?.photo ? 'Замінити фото' : 'Завантажити фото'}
+                            </Button>
+                            {media?.photo && (
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={busy !== null}
+                                    onClick={() => void remove('photo')}
+                                >
+                                    Видалити фото
+                                </Button>
+                            )}
+                        </div>
+                    )}
+                </div>
+            </section>
+
+            <section className="flex flex-col gap-2">
+                <h4 className="text-sm font-semibold text-ink">3D-модель</h4>
+                <div className="flex items-start gap-3">
+                    <CatalogThumb src={modelSrc} label={label} size="lg" />
+                    <div className="flex min-w-0 flex-col gap-2">
+                        {media?.model3d && (
+                            <p className="text-xs text-ink-muted">
+                                Модель завантажено — перегляд у наступному оновленні
+                            </p>
+                        )}
+                        {canManage && (
+                            <>
+                                <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    disabled={busy !== null}
+                                    onClick={() => modelInput.current?.click()}
+                                >
+                                    {media?.model3d ? 'Замінити модель' : 'Завантажити модель'}
+                                </Button>
+                                {media?.model3d && (
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        disabled={busy !== null}
+                                        onClick={() => void remove('model3d')}
+                                    >
+                                        Видалити модель
+                                    </Button>
+                                )}
+                            </>
+                        )}
+                    </div>
+                </div>
+
+                {report && (
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+                        {reportRows(report).map(([name, value]) => (
+                            <React.Fragment key={name}>
+                                <dt className="text-ink-muted">{name}</dt>
+                                <dd className="tabular-nums text-ink">{value}</dd>
+                            </React.Fragment>
+                        ))}
+                    </dl>
+                )}
+
+                {layers && layers.length > 0 && (
+                    <ul className="flex flex-col gap-1 text-xs text-ink">
+                        {layers.map((layer) => (
+                            <li key={layer.code} className="flex justify-between gap-4">
+                                <span>{layer.label_uk}</span>
+                                <span className="tabular-nums text-ink-muted">
+                                    {grouped(layer.node_count)}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+
+                {canManage && (
+                    <Collapsible
+                        title="Як підготувати модель"
+                        storageKey="catalog_media_pipeline_help"
+                    >
+                        <div className="flex flex-col gap-2 text-xs text-ink-muted">
+                            <p>
+                                Експортуйте лише зібраний пакет у .glb з вбудованими текстурами,
+                                потім проженіть його через шість кроків:
+                            </p>
+                            <ol className="flex flex-col gap-1">
+                                {PIPELINE_STEPS.map((step) => (
+                                    <li key={step}>
+                                        <code className="break-all">{step}</code>
+                                    </li>
+                                ))}
+                            </ol>
+                            <p>
+                                Перевірити файл до завантаження:{' '}
+                                <code className="break-all">
+                                    python scripts/check_model.py out.glb --owner battery
+                                </code>
+                            </p>
+                        </div>
+                    </Collapsible>
+                )}
+            </section>
+
+            {/* Hidden, and driven by the buttons above: a bare file input draws
+                an unstyled OS control with an English «No file chosen» beside
+                it, on a screen that is Ukrainian everywhere else. The value is
+                cleared after every pick, or choosing the same file again after
+                a refusal fires no change event and the button looks broken. */}
+            <input
+                ref={photoInput}
+                type="file"
+                accept={PHOTO_ACCEPT}
+                aria-label="Фото картки каталогу"
+                className="hidden"
+                onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    if (file) void send('photo', file);
+                }}
+            />
+            <input
+                ref={modelInput}
+                type="file"
+                accept={MODEL_ACCEPT}
+                aria-label="3D-модель картки каталогу"
+                className="hidden"
+                onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    if (file) void send('model3d', file);
+                }}
+            />
+        </div>
+    );
+}
