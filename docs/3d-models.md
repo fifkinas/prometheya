@@ -109,6 +109,54 @@ If a model is blank, check in this order:
 4. **Is every layer unticked?** Seven checkboxes off is an empty canvas and it looks exactly like a broken viewer.
 5. **Does the browser support WebGL2 at all?** An old Android on the floor is the remaining case, and it is the one this document cannot fix by re-exporting.
 
+## When the model renders white
+
+A blank canvas and a white model are different faults. A white model means the
+geometry arrived and every picture inside it was refused: `GLTFLoader` answers a
+refused image with a material that has no `map`, and `loadTextureImage` swallows
+that with `.catch(() => null)`, so the pack draws in its bare `baseColorFactor`
+and nothing anywhere says a word.
+
+**The cause is `URL.createObjectURL`.** For a texture packed into the `.glb` —
+which is every texture we store — stock three.js wraps the bytes in a `Blob`,
+takes a `blob:` address for it, and then *fetches that address*. To the
+Content-Security-Policy that is an ordinary network request, so `connect-src`
+decides it. Ours is `connect-src 'self' wss: https://*.sentry.io`
+(`Frontend/nginx-ssl.conf` line 34) and lists no `blob:`.
+
+Measured on 07.09.2026 against the stored 6S3P pack (four decoded materials,
+34 WebP images) in a page carrying `img-src 'self'; connect-src 'self'`: 34
+`Fetch API cannot load blob:…` violations, no error on screen, and a pack drawn
+entirely white — holder, cells, wires and strips all one colour. With `data:`
+allowed as well the result is identical; the probe passes and the textures still
+do not. `img-src` matters separately and earlier: `EXT_texture_webp` decides
+whether the browser can do WebP by loading a one-pixel `data:` URI into an
+`<img>`, and a CSP without `data:` turns that into «this browser cannot do
+WebP» — which, because the file lists `EXT_texture_webp` as required, throws and
+the viewer shows «Модель не відкрилася» instead.
+
+**So `useModelScene.ts` must not let the loader take that path.** Decode a packed
+image straight from its bytes —
+
+```js
+const bitmap = await createImageBitmap(new Blob([bufferView], { type: mimeType }), {
+    premultiplyAlpha: 'none',
+});
+const texture = new THREE.Texture(bitmap);
+texture.needsUpdate = true;
+```
+
+— and no URL exists for a policy to have an opinion about. The same two lines
+also retire the WebP probe: `createImageBitmap` on a WebP `Blob` answers the same
+question without an `<img>` and without `data:`. Widening the CSP instead would
+work and is the wrong trade: `blob:` in `connect-src` is a permission the whole
+application then carries so that one viewer can talk to itself.
+
+The viewer says so out loud as well. A pack in which not one material carries a
+`map` is a page that failed, and the status line reads «Текстури не
+завантажилися — колір деталей несправжній.» rather than letting somebody judge
+the lighting of a blank body.
+
 ## The seven layers
 
 | Code | Ukrainian label | Reference node count |
@@ -126,6 +174,121 @@ The counts are what the reference pack produced and what the test suite asserts.
 **The layer code is written into the file at upload and read back in the browser from `object.userData`. It is never matched by CAD name in the browser.** `GLTFLoader` sanitises every node name it loads — `JST XH2.54 7P` arrives as `JST_XH254_7P` — so a viewer matching on the CAD name would not throw, would not log, and would tick a checkbox and hide nothing. The classification happens once, on the server, in `core/battery_layers.py`, and the result goes into the glTF `extras` of each mesh node and into `catalog_media.layers` for the checkbox list.
 
 The corollary for whoever changes the CAD: the layer is decided by the ancestor's name, so a rename in CAD needs the matching entry in `PART_LAYERS`, and grouping by material instead is not an option — the material named `Nickel` spans eleven distinct parts, and the holder is painted with a material called `Connector cover1`.
+
+## What the metals look like, and how the viewer is lit
+
+These two belong in one section because they were twice mistaken for each other.
+The owner reported an over-lit pack, the lights were turned down, and the pack
+was still wrong — because the fault was in the materials. Then the lights were
+too low and the picture went dead. The rule that came out of it: **the materials
+are repaired in the stored file, the lighting is fixed constants in the viewer,
+and neither is ever used to compensate for the other.**
+
+### The materials, repaired at upload
+
+The CAD exporter writes every metal as spec/gloss. `gltf-transform metalrough`
+turns that into `metallicFactor` 0 with no roughness written — glTF's default of
+1.0, which is paper — and leaves `KHR_materials_ior` at 1000 (a perfect mirror;
+glass is 1.5) together with near-white specular textures, over base textures
+whose mean brightness measures 219 to 232 out of 255. Four materials arrive in
+that state, and they are exactly the four a person needs to tell apart:
+
+| Material | Base colour multiplier | Metallic | Roughness | Specular |
+|---|---|---|---|---|
+| `Nickel` | 0.70, 0.71, 0.73 | 0.90 | 0.48 | 0.5 |
+| `Aluminum1` | 0.72, 0.73, 0.75 | 0.90 | 0.55 | 0.5 |
+| `solder` | 0.46, 0.47, 0.49 | 0.70 | 0.60 | 0.4 |
+| `Welding point` | 0.18, 0.14, 0.12 | 0.30 | 0.90 | 0.3 |
+
+The base colour TEXTURE is kept and multiplied, never replaced: it carries the
+brushed grain of the strip and the burn rings around each weld. What is thrown
+away is the sheen — `KHR_materials_specular` is replaced whole, because its two
+textures are the near-white maps that caused this and a factor alone cannot
+outvote them. Any material not in the table comes out byte-identical.
+
+This runs on the server (`Backend/core/material_looks.py`) rather than in the
+browser because the stored file is the single truth for three readers that share
+no code: the panel's viewer, the automatic snapshot that becomes the card
+thumbnail, and the instruction pages of batch `И`. A fix applied in the viewer
+would leave the other two showing the white sheet.
+
+### One material is not one part
+
+`Nickel` is a single material worn by 62 nodes of the reference pack: 54 are the
+plated caps and rims of the cells, 7 are the weld strip, 1 is the balancer. So
+the numbers that make the strip read as rolled nickel darken the tops of the
+cells by the same amount, and the two go on touching each other in the picture —
+which is what the owner saw on 07.09.2026.
+
+`split_by_layer` answers it with a second table keyed by **(layer, material)**,
+applied in the stamp step after the layer codes are written and before the plain
+table above:
+
+| Layer | Material | Base colour | Metallic | Roughness | Specular |
+|---|---|---|---|---|---|
+| `weld_strip` | `Nickel` | 0.34, 0.32, 0.29 | 0.85 | 0.65 | 0.4 |
+
+The material is cloned once per (layer, material) pair, named `Nickel
+(weld_strip)`, and only the primitives of that layer's nodes are repointed at
+it; every other wearer keeps the original. The clone is counted in
+`materials_corrected`, so a stamped 6S3P reports 5 rather than 4.
+
+Where a mesh is worn by nodes of two different layers, the MESH is cloned as
+well — a new primitive list over the same accessors, so no vertex is copied — and
+only the split-off nodes are moved onto it. No mesh in the 6S3P is shared that
+way (63 meshes across 245 nodes, each inside one layer), but a mesh is an
+addressable thing in glTF and an exporter is free to instance one; repainting in
+place would repaint the cell cap that shares it.
+
+A second row in that table is a real decision and not a tweak: it means two
+parts made of one material have to be told apart in the picture, and the person
+who decides that is the owner, looking at his own screen.
+
+### The lighting, fixed in the viewer
+
+| Setting | Value |
+|---|---|
+| Environment | `RoomEnvironment` through PMREM, and nothing else |
+| `envMapIntensity` | 1.0, one global value |
+| Key light | one `DirectionalLight` at 0.5 — no hemisphere light |
+| Tone mapping | Khronos PBR Neutral (`THREE.NeutralToneMapping`) |
+| `toneMappingExposure` | 1.2 |
+| Background | the `--color-surface` token, read from CSS |
+
+ACES is what was there before, and it is a film curve: at the exposure that kept
+the metals honest it pulled the green heat-shrink (texture mean 81, 188, 75)
+towards olive. PBR Neutral is the Khronos curve written for product viewing —
+hue-preserving, with its shoulder starting at 0.76, which is what makes a high
+exposure safe on the metals.
+
+### The numbers the look was accepted on
+
+Taste was not the instrument. Each material class is rendered on its own with
+everything else hidden, `gl.readPixels` is read immediately after `render()`,
+and the Rec. 709 luminance percentiles are taken over the pixels that are not
+background. Measured 07.09.2026, drawing buffer 1960×1394:
+
+| What | Window | Measured at exposure 1.2 |
+|---|---|---|
+| Lit face of the green wrap, p75, side view | 175–205 | 193 |
+| Top view p50: cap ≥ 1.15 × holder | ≥ 1.15 | 1.17 (234 / 200) |
+| Top view p50: holder ≥ 1.15 × strip | ≥ 1.15 | 1.21 (200 / 165) |
+| Top view p50: strip ≥ 1.35 × weld | ≥ 1.35 | 1.68 (165 / 98) |
+| Model pixels at 255 in any channel | < 0.5 % | 0 % |
+| Median model pixel, home view | 0.35–0.72 | 0.65 |
+
+The wrap window is deliberately 12 % to 30 % ABOVE the texture's own luminance
+of 157. Matching the albedo exactly was tried first and the owner called it dark
+twice, on his own screen, and he was right: a bench under daylight is seen by an
+eye that adapts and blooms, and a monitor reproduces neither, so a product
+render is exposed above the albedo and the highlights are handed to the tone
+curve's shoulder. That is what the shoulder is for.
+
+**1.2 is the ceiling, not a starting point.** At that exposure the Neutral
+shoulder is already compressing the caps towards the holder — 1.17 against a
+floor of 1.15 — so the next brighter picture has to come from the stage, not
+from the exposure. Raising it further flattens the ladder that makes the strip
+countable, which is the fault this section began with.
 
 ## What we have not measured
 

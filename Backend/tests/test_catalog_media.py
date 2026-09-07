@@ -518,13 +518,20 @@ class TestTheMaterialLooks:
         assert prepared.report["materials_corrected"] == 1
 
     def test_the_weld_point_becomes_dark(self):
-        """The spots are their own 51k-triangle geometry, and they were beige."""
+        """The spots are their own 51k-triangle geometry, and they were beige.
+
+        Darkened again on 07.09.2026 from (0.30, 0.25, 0.22): the strip they sit
+        on went dark in the same pass, and a weld the colour of the strip is a
+        weld nobody can count.
+        """
         prepared = media.prepare_model(
             a_model([a_part(CELL_NAME), a_part(HOLDER_NAME)], materials=["Welding point"]),
             owner_kind="battery",
         )
         pbr = _stamped_gltf(prepared)["materials"][0]["pbrMetallicRoughness"]
-        assert pbr["baseColorFactor"][:3] == pytest.approx([0.30, 0.25, 0.22])
+        assert pbr["baseColorFactor"][:3] == pytest.approx([0.18, 0.14, 0.12])
+        assert pbr["metallicFactor"] == pytest.approx(0.30)
+        assert pbr["roughnessFactor"] == pytest.approx(0.90)
 
     def test_the_absurd_ior_is_brought_back_to_glass(self):
         """The exporter writes 1000, which is what makes the sheet mirror-white."""
@@ -555,6 +562,152 @@ class TestTheMaterialLooks:
         prepared = media.prepare_model(raw, owner_kind="battery")
         pbr = _stamped_gltf(prepared)["materials"][0]["pbrMetallicRoughness"]
         assert pbr["baseColorTexture"] == {"index": 0}
+
+
+class TestTheStripIsNotTheCellCaps:
+    """One material, two parts: the layer decides which copy each node wears.
+
+    The owner on 07.09.2026, and he is describing it exactly:
+    «лента от верхушки ячеек там одна текстурка, и она сливается некрасиво».
+    It IS one texture -- `Nickel` is worn by 62 nodes of his pack, 54 of them
+    the plated caps and rims of the cells and 7 the weld strip -- so no single
+    set of numbers can make the strip read as a strip without taking the tops
+    of the cells with it.
+    """
+
+    def _split(self, **kwargs) -> dict:
+        """A pack whose cells and strip are both `Nickel`, as his export has it."""
+        raw = a_model(
+            [
+                a_part(CELL_NAME, material=0),
+                a_part(STRIP_NAME, material=0),
+                a_part(HOLDER_NAME),
+            ],
+            materials=["Nickel"],
+            **kwargs,
+        )
+        return _stamped_gltf(media.prepare_model(raw, owner_kind="battery"))
+
+    def _material_of(self, gltf: dict, part_name: str) -> dict:
+        """The material the part called `part_name` ends up drawing with."""
+        node = next(n for n in gltf["nodes"] if n.get("name") == part_name)
+        wrapper = gltf["nodes"][node["children"][0]]
+        primitive = gltf["meshes"][wrapper["mesh"]]["primitives"][0]
+        return gltf["materials"][primitive["material"]]
+
+    def test_the_strip_gets_a_nickel_of_its_own(self):
+        gltf = self._split()
+        assert self._material_of(gltf, STRIP_NAME)["name"] == "Nickel (weld_strip)"
+
+    def test_the_cells_keep_the_bright_one(self):
+        """The point of scoping by layer: the caps must not follow the strip down."""
+        gltf = self._split()
+        cap = self._material_of(gltf, CELL_NAME)
+        assert cap["name"] == "Nickel"
+        assert cap["pbrMetallicRoughness"]["baseColorFactor"][:3] == pytest.approx(
+            [0.70, 0.71, 0.73]
+        )
+        assert cap["pbrMetallicRoughness"]["roughnessFactor"] == pytest.approx(0.48)
+
+    def test_the_strip_wears_the_measured_look(self):
+        """Measured on his screen at exposure 1.2, not derived: darker and rougher."""
+        strip = self._material_of(self._split(), STRIP_NAME)
+        pbr = strip["pbrMetallicRoughness"]
+        assert pbr["baseColorFactor"][:3] == pytest.approx([0.34, 0.32, 0.29])
+        assert pbr["metallicFactor"] == pytest.approx(0.85)
+        assert pbr["roughnessFactor"] == pytest.approx(0.65)
+
+    def test_the_two_nickels_share_no_dictionary(self):
+        """The copy is deep: the exporter's sheen object is replaced on each separately.
+
+        A shallow copy would put the strip's specular on the cell caps through
+        the shared `extensions` dict -- which is the exact fault this function
+        exists to undo, arriving by the back door.
+        """
+        gltf = json.loads(
+            _json_of(
+                a_model(
+                    [
+                        a_part(CELL_NAME, material=0),
+                        a_part(STRIP_NAME, material=0),
+                        a_part(HOLDER_NAME),
+                    ],
+                    materials=["Nickel"],
+                )
+            )
+        )
+        gltf["materials"] = [
+            {
+                "name": "Nickel",
+                "extensions": {
+                    "KHR_materials_ior": {"ior": 1000},
+                    "KHR_materials_specular": {
+                        "specularColorFactor": [0.5, 0.5, 0.5],
+                        "specularTexture": {"index": 32},
+                    },
+                },
+            }
+        ]
+        stored = _stamped_gltf(media.prepare_model(make_glb(gltf), owner_kind="battery"))
+
+        strip = self._material_of(stored, STRIP_NAME)["extensions"]
+        cap = self._material_of(stored, CELL_NAME)["extensions"]
+        assert strip["KHR_materials_specular"] == {"specularFactor": 0.4}
+        assert cap["KHR_materials_specular"] == {"specularFactor": 0.5}
+        assert strip["KHR_materials_ior"]["ior"] == pytest.approx(1.5)
+        assert cap["KHR_materials_ior"]["ior"] == pytest.approx(1.5)
+
+    def test_the_clone_is_counted_as_a_correction(self):
+        """One clone plus the one `Nickel` the plain table rewrote."""
+        raw = a_model(
+            [a_part(CELL_NAME, material=0), a_part(STRIP_NAME, material=0), a_part(HOLDER_NAME)],
+            materials=["Nickel"],
+        )
+        assert media.prepare_model(raw, owner_kind="battery").report["materials_corrected"] == 2
+
+    def test_a_layer_with_no_entry_of_its_own_is_left_alone(self):
+        """The balancer wears `Nickel` too, and it is not the strip."""
+        raw = a_model(
+            [a_part(CELL_NAME, material=0), a_part("JST XH2.54 7P", material=0)],
+            materials=["Nickel"],
+        )
+        gltf = _stamped_gltf(media.prepare_model(raw, owner_kind="battery"))
+        assert [material["name"] for material in gltf["materials"]] == ["Nickel"]
+
+    def test_a_mesh_two_layers_share_is_copied_not_repointed(self):
+        """An exporter may instance one mesh under two groups; glTF allows it.
+
+        Nothing in the 6S3P does -- 63 meshes across 245 nodes, each inside one
+        layer -- but repainting in place would repaint the cell cap that shares
+        it. The copy is a new primitive list over the SAME accessors, so no
+        vertex is duplicated.
+        """
+        gltf = json.loads(
+            _json_of(
+                a_model(
+                    [
+                        a_part(CELL_NAME, material=0),
+                        a_part(STRIP_NAME, material=0),
+                        a_part(HOLDER_NAME),
+                    ],
+                    materials=["Nickel"],
+                )
+            )
+        )
+        strip_wrapper = gltf["nodes"][3]["children"][0]
+        cell_wrapper = gltf["nodes"][1]["children"][0]
+        gltf["nodes"][strip_wrapper]["mesh"] = gltf["nodes"][cell_wrapper]["mesh"]
+
+        stored = _stamped_gltf(media.prepare_model(make_glb(gltf), owner_kind="battery"))
+        strip_mesh = stored["meshes"][stored["nodes"][strip_wrapper]["mesh"]]
+        cell_mesh = stored["meshes"][stored["nodes"][cell_wrapper]["mesh"]]
+
+        assert stored["nodes"][strip_wrapper]["mesh"] != stored["nodes"][cell_wrapper]["mesh"]
+        assert stored["materials"][strip_mesh["primitives"][0]["material"]]["name"] == (
+            "Nickel (weld_strip)"
+        )
+        assert stored["materials"][cell_mesh["primitives"][0]["material"]]["name"] == "Nickel"
+        assert strip_mesh["primitives"][0]["attributes"] == cell_mesh["primitives"][0]["attributes"]
 
 
 class TestWhatIsStored:

@@ -73,7 +73,7 @@ from core.glb import (
     read_glb,
     write_glb,
 )
-from core.material_looks import apply_looks
+from core.material_looks import apply_looks, split_by_layer
 from database.models import AdminActionLog, BatteryCell, BatteryConfig, CatalogMedia, Material
 from services import photo_service
 
@@ -580,13 +580,19 @@ def prepare_model(raw: bytes, *, owner_kind: str) -> PreparedModel:
             frame_box = box_union(_mesh_boxes(glb, mesh_node_indices(glb.gltf)).values())
 
         layers = classification.manifest if classification is not None else None
+        corrected = 0
         if classification is not None:
             _stamp(glb.gltf, classification.assignments)
+            # Before `apply_looks`, and only for a battery: it is the layer
+            # codes that were just stamped which say which of the 62 nodes
+            # wearing `Nickel` are the strip and which are the cell caps. A
+            # cell or a material model has no layers, so nothing to scope by.
+            corrected += split_by_layer(glb.gltf, classification.assignments)
         # Run for every owner, not only for a battery. The look table is keyed
         # on four material names measured on the pack; a cell's model carries
         # none of them and comes out byte-identical, so one code path is
         # cheaper than a branch that would have to be kept true.
-        corrected = apply_looks(glb.gltf)
+        corrected += apply_looks(glb.gltf)
 
         json_box = _as_json_box(frame_box)
         _stamp_root(glb.gltf, layers, json_box)
