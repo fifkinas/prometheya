@@ -444,9 +444,14 @@ async def test_retired_cards_stay_in_the_list_and_say_so(db, make_worker):
 
 
 @pytest.mark.asyncio
-async def test_the_catalogue_is_read_in_two_queries_however_many_cards_there_are(db, make_worker):
-    """One query for the cards and one for every card's lines. The print screen
-    loads this on open, and a query per battery is how that page got slow."""
+async def test_the_catalogue_is_read_in_three_queries_however_many_cards_there_are(db, make_worker):
+    """One query for the cards, one for every card's lines, one for their media.
+
+    The number that matters is that it does not grow with the catalogue: the
+    print screen loads this on open, and a query per battery is how that page
+    got slow. «Ж-2» added the third -- `catalog_media.versions_for`, which
+    fetches the `?v=` of each card's photo and model and never their bytes.
+    Read it as «constant, whatever the catalogue holds», not as «three»."""
     director = await make_worker(role="super_admin")
     for n in range(4):
         await director_service.create_battery_config(
@@ -467,7 +472,7 @@ async def test_the_catalogue_is_read_in_two_queries_however_many_cards_there_are
         db.execute = original
 
     assert len(rows) >= 4
-    assert len(seen) == 2, f"expected two queries, ran {len(seen)}"
+    assert len(seen) == 3, f"expected three queries, ran {len(seen)}"
 
 
 # ---------------------------------------------------------------------------

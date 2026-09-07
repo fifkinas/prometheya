@@ -43,9 +43,14 @@ from database.models import (
     Worker,
     WorkLog,
 )
+from services import catalog_media_service
 
 
-def _battery_dict(bat: BatteryConfig, lines: list[BatteryLabelLine]) -> dict:
+def _battery_dict(
+    bat: BatteryConfig,
+    lines: list[BatteryLabelLine],
+    media: dict[str, str | None] | None = None,
+) -> dict:
     return {
         "id": bat.id,
         "name": bat.name,
@@ -72,6 +77,14 @@ def _battery_dict(bat: BatteryConfig, lines: list[BatteryLabelLine]) -> dict:
         "cell_layout": bat.cell_layout,
         "video_url": bat.video_url,
         "label_lines": [{"label": ln.label, "value": ln.value} for ln in lines],
+        # Cache keys, never bytes («Ж-2»). Sixteen hex characters of each
+        # file's own digest, which the panel appends as `?v=` to the URL it
+        # draws the picture from; None means there is no such file on this
+        # card and the panel shows the article instead of a broken frame. The
+        # whole reason `catalog_media` is a table of its own is that this list
+        # runs on the print screen and on every foreman's battery picker, and
+        # the optimised model is 4.6 MB per card.
+        "media": media or {"photo": None, "model3d": None, "model3d_thumb": None},
     }
 
 
@@ -247,16 +260,29 @@ async def list_battery_configs(db: AsyncSession) -> list[dict]:
     # One query for every battery's lines rather than one per battery: the print
     # screen loads this list on open, and the catalogue is not small.
     grouped: dict[int, list[BatteryLabelLine]] = {}
+    media: dict[int, dict[str, str | None]] = {}
     if batteries:
+        battery_ids = [b.id for b in batteries]
         lines = await db.execute(
             select(BatteryLabelLine)
-            .where(BatteryLabelLine.battery_id.in_([b.id for b in batteries]))
+            .where(BatteryLabelLine.battery_id.in_(battery_ids))
             .order_by(BatteryLabelLine.battery_id, BatteryLabelLine.position)
         )
         for line in lines.scalars().all():
             grouped.setdefault(line.battery_id, []).append(line)
+        # A THIRD query, and it is a third query on purpose («Ж-2»). The rule
+        # this list is held to is "not one query per battery", and that is what
+        # the two above are about; the alternative here was three correlated
+        # subqueries hung off the first SELECT, which reads worse and measures
+        # the same. What must never happen is fetching the files — this reads
+        # `sha256` and `thumb_sha256` and nothing else, so a card's 4.6 MB
+        # model stays where it is.
+        media = await catalog_media_service.versions_for(db, "battery", battery_ids)
 
-    return [_battery_dict(b, grouped.get(b.id, [])) for b in batteries]
+    return [
+        _battery_dict(b, grouped.get(b.id, []), catalog_media_service.media_block(media, b.id))
+        for b in batteries
+    ]
 
 
 def _weight_unit_for(data) -> str | None:

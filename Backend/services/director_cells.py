@@ -58,6 +58,7 @@ from database.models import (
     MaterialKind,
     Worker,
 )
+from services import catalog_media_service
 
 # What the panel prints in the manufacturer slot of a cell that has none, and
 # the reason that key is never null on the wire. Two real groups of rows are in
@@ -192,13 +193,23 @@ def _electrical_note(cell: BatteryCell) -> str:
     )
 
 
-def _cell_dict(cell: BatteryCell, manufacturer_name: str | None) -> dict:
+def _cell_dict(
+    cell: BatteryCell,
+    manufacturer_name: str | None,
+    media: dict[str, str | None] | None = None,
+) -> dict:
     """One row as both screens that read it need it.
 
     `manufacturer_code` is the raw column — what the form edits and what the
     dropdown preselects — while `manufacturer` is what gets printed, and is
     never null: a cell with no maker is a state the plant is really in, not a
     gap for a renderer to guess at.
+
+    `media` is the «Ж-2» cache keys — sixteen hex characters of each stored
+    file's digest, never the file. Absent means «this caller did not ask», and
+    it answers with three nulls rather than omitting the key: a panel that has
+    to test whether the field exists before testing whether the picture does
+    is a panel with two ways of saying the same thing.
     """
     return {
         "id": cell.id,
@@ -213,6 +224,7 @@ def _cell_dict(cell: BatteryCell, manufacturer_name: str | None) -> dict:
         "max_discharge_ma": cell.max_discharge_ma,
         "datasheet_url": cell.datasheet_url,
         "is_active": cell.is_active,
+        "media": media or {"photo": None, "model3d": None, "model3d_thumb": None},
     }
 
 
@@ -274,10 +286,22 @@ async def _cards_using(db: AsyncSession, code: str) -> int:
     return int(found.scalar_one() or 0)
 
 
+async def _cell_media(db: AsyncSession, cell_id: int) -> dict[str, str | None]:
+    """The «Ж-2» cache keys of one cell, for the answers a write route returns.
+
+    One indexed lookup on a path that has just committed a row, and it is worth
+    it: the panel replaces the row it holds with what the write answered, so a
+    saved edit that came back with three nulls would blank the photograph of a
+    cell nobody touched the photograph of.
+    """
+    versions = await catalog_media_service.versions_for(db, "cell", [cell_id])
+    return catalog_media_service.media_block(versions, cell_id)
+
+
 async def _cell_answer(db: AsyncSession, cell: BatteryCell) -> dict:
     """One saved row, with the maker's name resolved for the panel."""
     maker = await _manufacturer(db, cell.manufacturer_code)
-    return _cell_dict(cell, maker.name if maker else None)
+    return _cell_dict(cell, maker.name if maker else None, await _cell_media(db, cell.id))
 
 
 def _apply_cell_fields(cell: BatteryCell, data: CellDraft) -> None:
@@ -335,7 +359,14 @@ async def list_cells(db: AsyncSession, include_retired: bool = False) -> list[di
     if not include_retired:
         stmt = stmt.where(BatteryCell.is_active.isnot(False))
     rows = (await db.execute(stmt)).all()
-    return [_cell_dict(cell, maker_name) for cell, maker_name in rows]
+    # One query for the whole page's media, never one per cell and never the
+    # bytes: this list is what the constructor's picker reads, and a cell's
+    # photograph is a file, not a column («Ж-2»).
+    versions = await catalog_media_service.versions_for(db, "cell", [cell.id for cell, _ in rows])
+    return [
+        _cell_dict(cell, maker_name, catalog_media_service.media_block(versions, cell.id))
+        for cell, maker_name in rows
+    ]
 
 
 async def create_cell(db: AsyncSession, data: CellDraft, director: Worker) -> dict:
@@ -383,6 +414,9 @@ async def create_cell(db: AsyncSession, data: CellDraft, director: Worker) -> di
     # central IntegrityError handler answers in Ukrainian (invariant 9).
     await db.commit()
     await db.refresh(cell)
+    # No media lookup here and nowhere else in this function: the row was
+    # created a line ago, so nothing can be hanging on it yet, and `_cell_dict`
+    # answers with the three nulls a card with no picture has.
     return _cell_dict(cell, maker.name if maker else None)
 
 
@@ -433,7 +467,7 @@ async def update_cell(db: AsyncSession, cell_id: int, data: CellDraft, director:
     )
     await db.commit()
     await db.refresh(cell)
-    return _cell_dict(cell, maker.name if maker else None)
+    return _cell_dict(cell, maker.name if maker else None, await _cell_media(db, cell.id))
 
 
 async def set_cell_active(db: AsyncSession, cell_id: int, active: bool, director: Worker) -> dict:

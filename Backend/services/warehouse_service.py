@@ -10,12 +10,42 @@ from sqlalchemy.future import select
 from core.errors import InsufficientStockError, NotFoundError, ValidationError
 from core.schemas import BatterySpecCreate, MaterialCreate, MaterialTxCreate
 from database.models import BatterySpec, Material, MaterialTransaction, Worker
+from services import catalog_media_service
 from services.telegram_service import send_warehouse_confirmation
 
 
 async def get_all_materials(db: AsyncSession):
+    """The shelf, with the «Ж-2» cache keys of each material's picture.
+
+    Dicts and no longer ORM rows, and the shape on the wire is unchanged: what
+    FastAPI's encoder made of a `Material` was these five columns, `current_stock`
+    among them as a JSON NUMBER (test_schema_contract's
+    `test_warehouse_quantities_stay_json_numbers` is what pins that, and it is
+    still what happens — `float()` here is the same conversion the encoder was
+    doing, made explicit). The sixth key is new.
+
+    Two queries and not one per material. `media` carries sixteen hex characters
+    per file and never a byte of one: this route is read by every warehouse
+    screen, and the whole reason `catalog_media` is a table of its own is that a
+    list like this one must not drag a connector's photograph across the wire
+    a hundred times.
+    """
     res = await db.execute(select(Material))
-    return res.scalars().all()
+    materials = list(res.scalars().all())
+    versions = await catalog_media_service.versions_for(
+        db, "material", [material.id for material in materials]
+    )
+    return [
+        {
+            "id": material.id,
+            "name": material.name,
+            "unit": material.unit,
+            "kind": material.kind,
+            "current_stock": float(material.current_stock),
+            "media": catalog_media_service.media_block(versions, material.id),
+        }
+        for material in materials
+    ]
 
 
 async def create_new_material(db: AsyncSession, data: MaterialCreate):

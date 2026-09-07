@@ -9,3 +9,8 @@ __pycache__/
 .claude/settings.local.json
 # Stray root-level node_modules (vitest once ran from the repo root)
 node_modules/
+
+# `scripts/check_model.py` runs from the repo root with PYTHONPATH=Backend, and
+# `core/logger.py` opens its rotating file at Path("logs") -- relative to the
+# working directory, which inside the container is /app and here is the root.
+/logs/

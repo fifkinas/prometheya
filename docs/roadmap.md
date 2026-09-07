@@ -31,7 +31,7 @@ docs/language-policy.md).
 | Ж-1b | System roles = org chart: «Керівник» → «Директор», new bundle `shift_lead` «Керівник зміни» (rank 5) with the shift supervisor moved onto it, posts «Директор»/«Керівник зміни» in the dictionary, legacy management list removed | deployed | 05.09.2026 |
 | Ж-1 | Battery constructor: article compose/parse, cells + components directories, config fields, bonus rates | in progress | |
 | Ж-1c | Currency code in payroll settings + per-user «показувати копійки» toggle — deferred by the owner to ship with З-7 | planned | |
-| Ж-2 | Photos/3D per battery, cell and material: `catalog_media`, an upload validator and a hand-written three.js viewer with per-part checkboxes — see the note below | planned | |
+| Ж-2 | Photos/3D per battery, cell and material: `catalog_media`, an upload validator and a hand-written three.js viewer with per-part checkboxes — see the note below | in progress | 05.09.2026 |
 | Ж-3 | Generic xlsx importer with dry-run diff report | planned | |
 | Ж-4 | Multi-warehouse: warehouses, per-warehouse stocks, RETURN/TRANSFER, history, export, URL fetch | planned | |
 | Ж-5 | Orders: state machine, external `/orders` page, control-panel approval tab | planned | |
@@ -66,13 +66,33 @@ The Ж-2 line as first written said «`catalog_media` (bytea + version), model-v
   checkbox manifest) and `frame_box` jsonb — the owner's file contains the flat preparation
   layout beside the pack, so the scene bbox is 13× the battery's width and naive auto-framing
   draws the battery at a third of its size.
-- **Upload validator, seven Ukrainian refusals**, each naming cause and repair: over 6 MB; an
-  extension the browser will not load (this is the CSP guard — it rejects Draco/meshopt/KTX2
-  before they can blank the panel); textures over 512; over 300k triangles; still on
+- **Upload validator, eleven Ukrainian refusals**, each naming cause and repair — among them:
+  over 6 MB; an extension the browser will not load (this is the CSP guard — it rejects
+  Draco/meshopt/KTX2 before they can blank the panel); textures over 512; over 500k triangles;
+  still on
   `KHR_materials_pbrSpecularGlossiness`, dropped by three.js in r147, which renders every metal
   flat matte with no error anywhere; a part the classifier cannot place; a flattened export with
-  no named group. ~60 lines of stdlib Python over the glTF JSON chunk — no Node in the backend
-  image — plus a model-budget gate in CI.
+  no named group; a buffer or an image that points at an external file, which arrives as a model
+  the viewer cannot complete; more mesh nodes than the classifier and the checkbox manifest are
+  built for; and a scene whose bounding box is more than four times the box of the cells — the
+  preparation-layout guard the owner chose on 05.09.2026, because the flat pre-assembly layout
+  lying beside the pack is exactly what `frame_box` exists to survive, and a file where it
+  dominates the scene is a file that was exported by mistake. ~60 lines of stdlib Python over
+  the glTF JSON chunk — no Node in the backend image — plus a model-budget gate in CI.
+- **The triangle ceiling is 500 000, not 300 000.** An 8S4P pack — the next article the owner
+  intends to put on a card — is about 400 000 triangles, so a 300 000 ceiling would refuse the
+  owner's own next model on the day it is uploaded, and the refusal a validator gets wrong is
+  worse than the file it was written to stop. The headroom costs nothing on the wire, because
+  `gltf-transform simplify` is what brings a heavy export under the ceiling and it keeps the node
+  names the checkboxes stand on.
+- **The exporter's metals are corrected server-side**, by a look table keyed on the material
+  name. The owner reported it twice: the nickel strip blazes white and the weld and the solder
+  points disappear into it. Measured cause — those materials leave the exporter with
+  `metallicFactor` 0 and `ior` 1000 over near-white textures, which is a mirror of the
+  environment rather than metal, and no lighting change in the viewer can separate the strip from
+  the points it carries. The correction is written into the stored glTF at upload beside the
+  layer codes, so what the browser loads is already right and the viewer has no material rules
+  of its own.
 - **The checkboxes need no CAD rename.** Walking up from each mesh to the first ancestor not
   named `Geom3D*` resolves 286/286 nodes, on the source and on every optimised output. Seven
   layers over the pack: `cells` Комірки 21700 (162 nodes), `weld_strip` Нікелева стрічка (14),

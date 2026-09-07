@@ -1204,6 +1204,48 @@ ARTICLE_NAMES = {
 
 
 # --------------------------------------------------------------------------
+# Applied at head, for c4d7e9a2f318. The three owners a media row can name, one
+# of each, created here rather than borrowed from the fixtures above: the
+# CASCADE proof deletes its battery card, and the nine cards at 9750-9758 are
+# the subject of an equality this file asks twice -- once at head and once after
+# the rollback -- so deleting one of those would quietly move a check that is
+# about something else. The name below does not follow the article scheme on
+# purpose: all five parts stay NULL, which `ck_battery_configs_article_parts`
+# allows and which is exactly what a hand-named card looks like.
+# --------------------------------------------------------------------------
+CATALOG_MEDIA_OWNERS = """
+INSERT INTO battery_configs (id, name, norm, is_active) VALUES
+    (9770, 'PRO-КАРТКА-З-ФОТО', 1, true);
+
+INSERT INTO battery_cells (id, code, form_factor, is_active) VALUES
+    (9771, 'MED50E', '21700', true);
+
+INSERT INTO materials (id, name, unit, current_stock) VALUES
+    (9772, 'Тримач для 3D-моделі', 'шт', 6);
+"""
+
+# The column list every media insert shares, written out once. All six NOT NULL
+# columns have to be in it -- only `content_encoding` carries a server default --
+# because a shorter INSERT would fail on a missing column rather than on the
+# constraint the statement was written to provoke, and `refused()` cannot tell
+# those two apart: both are the database throwing the write out.
+MEDIA_INSERT = (
+    "INSERT INTO catalog_media (battery_id, cell_id, material_id, kind, content, "
+    "content_type, content_encoding, byte_size, sha256, uploaded_by_name) VALUES "
+)
+
+# Four real digests, so the four rows differ from one another the way four
+# uploads would. What `ck_catalog_media_sha256` checks is the SHAPE -- 64
+# lower-case hex characters -- and these are `sha256(b"photo")` and its three
+# siblings rather than a run of 'a's, so nobody reading this later has to wonder
+# whether the constraint would accept anything at all.
+MEDIA_SHA_PHOTO = "55c64d0fcd6f9d5f7c828093857e3fdfda68478bb4e9bd24d481ef391c7804e8"
+MEDIA_SHA_MODEL = "9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4"
+MEDIA_SHA_CELL = "39d02b42938b2b75d027ebeb25c9d1fd0b71b6e0453e217a2e85cedc7e4637b4"
+MEDIA_SHA_MATERIAL = "40b30b4e8f0d137056ac497e859ea198c1a00db4267d1ade9c458d04024e2981"
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -1231,7 +1273,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/22] schema at {BEFORE}")
+        print(f"[1/23] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -1240,11 +1282,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/22] seeding a thoroughly broken database")
+        print("[2/23] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/22] alembic upgrade {MIDPOINT}")
+        print(f"[3/23] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -1253,12 +1295,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/22] drifting the schema the way production has drifted before")
+        print("[4/23] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/22] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/23] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -1276,7 +1318,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/22] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/23] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -1295,7 +1337,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/22] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/23] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -1309,7 +1351,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/22] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/23] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -1323,7 +1365,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/22] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/23] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -1337,7 +1379,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/22] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/23] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -1352,7 +1394,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/22] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/23] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -1368,7 +1410,7 @@ def main() -> int:
             PRICING_BEFORE = pricing_census(conn)
 
         print(
-            f"[12/22] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            f"[12/23] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
             "for the internship-date backfill to read"
         )
         subprocess.run(
@@ -1382,7 +1424,7 @@ def main() -> int:
             conn.execute(INTERNSHIP_HISTORY)
 
         print(
-            f"[13/22] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
+            f"[13/23] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
             "with no password, only one of which should be handed a grace window"
         )
         subprocess.run(
@@ -1396,14 +1438,14 @@ def main() -> int:
             conn.execute(PASSWORDLESS_MANAGERS)
 
         print(
-            f"[14/22] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
+            f"[14/23] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
             "weight was typed eight different ways, three of them unreadable"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(WEIGHTS_AS_TYPED)
 
         print(
-            f"[15/22] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
+            f"[15/23] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
             "wearing the bundle at the top with a hand-made right in each of his two "
             "overlay arrays, the director beside him under the other job title, and a "
             "stranger already sitting under the code the new bundle wants"
@@ -1428,7 +1470,7 @@ def main() -> int:
         # refusal at all. Pass one is the refusal; then the database is walked
         # back down and the stranger cleared, the way the refusal tells a human
         # to clear it; pass two is the deploy, and it is the one verify() reads.
-        print("[16/22] alembic upgrade head, over the stranger")
+        print("[16/23] alembic upgrade head, over the stranger")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1443,12 +1485,12 @@ def main() -> int:
             print("Refusing to touch one row is not the same as refusing to deploy.")
             return 1
 
-        print("[17/22] checking what the refusal protected")
+        print("[17/23] checking what the refusal protected")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_refusal(conn)
 
         print(
-            f"[18/22] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
+            f"[18/23] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
             "by hand and the post typed in by hand — the two things the refusal asks "
             "a human for"
         )
@@ -1488,7 +1530,7 @@ def main() -> int:
         # the captured cells — which is the log a director compares against the
         # staging rehearsal before the push to `main`.
         print(
-            f"[19/22] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
+            f"[19/23] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
             "cards named nine different ways and two specification lines, one of them "
             "naming a card that does not exist"
         )
@@ -1508,7 +1550,7 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(ARTICLES_AS_TYPED)
 
-        print("[20/22] alembic upgrade head")
+        print("[20/23] alembic upgrade head")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1523,12 +1565,24 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[21/22] checking what it did")
+        print("[21/23] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
+        # Still at head. c4d7e9a2f318 adds a table and nothing else, so there
+        # is no repair to rehearse and no earlier revision to damage -- what
+        # there is instead is eight rules that have never met a row. They meet
+        # eleven here.
         print(
-            f"[22/22] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
+            "[22/23] a battery card, a cell and a material at head, then every media "
+            "row the catalogue must refuse and the four it must accept"
+        )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(CATALOG_MEDIA_OWNERS)
+            verify_catalog_media(conn)
+
+        print(
+            f"[23/23] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
@@ -1667,6 +1721,158 @@ def verify_refusal(conn: psycopg.Connection) -> None:
         "the right answer here and a whole refusal is not: the plant would otherwise "
         "come up on the same map it has been complaining about, over a row that has "
         "nothing to do with the director",
+    )
+
+
+def verify_catalog_media(conn: psycopg.Connection) -> None:
+    """What c4d7e9a2f318's brand-new table refuses, and what it lets through.
+
+    `catalog_media` cannot pre-exist -- `create_all()` left prestart long ago --
+    so there is nothing in it to repair, and the whole of what a migration check
+    can ask is whether the schema it built enforces its contract from the first
+    insert. That is the same question the per-worker journal block above asks,
+    and it is worth asking harder here: this table is the only place a 4.6 MB
+    file lives, five of its eight rules are what keep a row reachable from a
+    screen at all, and a CHECK created NOT VALID or written against the wrong
+    column sits in `pg_constraint` looking exactly like one that bites.
+
+    The three unique constraints get the longest proof, because they are the
+    ones that look wrong. They are PLAIN and not partial, and the row that shows
+    why is the pair at the end: the cell's model and the material's model both
+    carry a NULL `battery_id` and the identical `kind`, and they coexist,
+    because Postgres treats NULLs as distinct. One photo and one model per real
+    card, any number of rows that belong to something else -- with no
+    `WHERE battery_id IS NOT NULL` anywhere, and with a constraint the
+    schema-contract test can see.
+    """
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n the catalogue's pictures and models")
+    check(
+        not refused(
+            conn,
+            MEDIA_INSERT + "(9770, NULL, NULL, 'photo', decode('52494646', 'hex'), "
+            "'image/webp', 'identity', 4, '" + MEDIA_SHA_PHOTO + "', 'Директор Заводу')",
+        ),
+        "a photograph attaches to a battery card and lands",
+    )
+    check(
+        refused(
+            conn,
+            MEDIA_INSERT + "(9770, 9771, NULL, 'photo', decode('52494646', 'hex'), "
+            "'image/webp', 'identity', 4, '" + MEDIA_SHA_CELL + "', 'Директор Заводу')",
+        ),
+        "a row naming a battery AND a cell is refused — it would be shown twice, under "
+        "two different things, and neither screen could say which one owns the file",
+    )
+    check(
+        refused(
+            conn,
+            MEDIA_INSERT + "(NULL, NULL, NULL, 'photo', decode('52494646', 'hex'), "
+            "'image/webp', 'identity', 4, '" + MEDIA_SHA_CELL + "', 'Директор Заводу')",
+        ),
+        "and a row naming no owner at all is refused — nothing could reach it, nothing "
+        "could delete it, and the nightly dump would carry it forever",
+    )
+    check(
+        refused(
+            conn,
+            MEDIA_INSERT + "(NULL, 9771, NULL, 'video', decode('52494646', 'hex'), "
+            "'video/mp4', 'identity', 4, '" + MEDIA_SHA_CELL + "', 'Директор Заводу')",
+        ),
+        "an unknown kind is refused: the panel has a viewer for a photograph and a "
+        "viewer for a model, and a third word here is a card that renders nothing",
+    )
+    check(
+        refused(
+            conn,
+            MEDIA_INSERT + "(NULL, 9771, NULL, 'model3d', decode('1f8b08', 'hex'), "
+            "'model/gltf-binary', 'br', 3, '" + MEDIA_SHA_CELL + "', 'Директор Заводу')",
+        ),
+        "an unknown content_encoding is refused. This column IS the response header, so "
+        "a third value would be sent to the browser verbatim and the file would arrive "
+        "as bytes nothing can decode",
+    )
+    check(
+        refused(
+            conn,
+            MEDIA_INSERT + "(NULL, 9771, NULL, 'photo', decode('52494646', 'hex'), "
+            "'image/webp', 'identity', 4, '55C64D0FCD6F9D5F7C828093857E3FDF', "
+            "'Директор Заводу')",
+        ),
+        "a sha256 that is not 64 lower-case hex characters is refused — sixteen of them "
+        "go into the URL the file is cached under, and a short or upper-case digest "
+        "would put a cache key there that no second upload could ever match",
+    )
+    check(
+        refused(
+            conn,
+            MEDIA_INSERT + "(NULL, 9771, NULL, 'photo', decode('52494646', 'hex'), "
+            "'image/webp', 'identity', 0, '" + MEDIA_SHA_CELL + "', 'Директор Заводу')",
+        ),
+        "a zero-byte file is refused — it is what a cut upload leaves behind, and it "
+        "would be stored, hashed and served as a picture that renders as nothing",
+    )
+    check(
+        refused(
+            conn,
+            MEDIA_INSERT + "(9770, NULL, NULL, 'photo', decode('52494646', 'hex'), "
+            "'image/webp', 'identity', 9, '" + MEDIA_SHA_MODEL + "', 'Директор Заводу')",
+        ),
+        "and a SECOND photograph for the same battery card is refused. That is the "
+        "browser sending the upload twice, not a director asking for two pictures — "
+        "replacing a file is an UPDATE of the row that is already there",
+    )
+    check(
+        not refused(
+            conn,
+            MEDIA_INSERT + "(9770, NULL, NULL, 'model3d', decode('1f8b08', 'hex'), "
+            "'model/gltf-binary', 'gzip', 4605292, '" + MEDIA_SHA_MODEL + "', "
+            "'Директор Заводу')",
+        ),
+        "while a MODEL on the same card lands beside the photograph: the rule is one of "
+        "each, and the unique constraint spans `kind` for exactly that reason",
+    )
+    check(
+        not refused(
+            conn,
+            MEDIA_INSERT + "(NULL, 9771, NULL, 'model3d', decode('1f8b08', 'hex'), "
+            "'model/gltf-binary', 'gzip', 118904, '" + MEDIA_SHA_CELL + "', "
+            "'Директор Заводу')",
+        ),
+        "a model attaches to a cell",
+    )
+    check(
+        not refused(
+            conn,
+            MEDIA_INSERT + "(NULL, NULL, 9772, 'model3d', decode('1f8b08', 'hex'), "
+            "'model/gltf-binary', 'gzip', 41208, '" + MEDIA_SHA_MATERIAL + "', "
+            "'Директор Заводу')",
+        ),
+        "and a model attaches to a material. Both of these carry a NULL `battery_id` "
+        "and the identical `kind`, and they coexist — which is the whole argument for "
+        "the plain unique constraints: Postgres treats NULLs as distinct, so the rule "
+        "binds one photo and one model to each real card and says nothing at all about "
+        "rows that belong to something else",
+    )
+    check(
+        one("SELECT count(*) FROM catalog_media") == 4,
+        "four files in the table: two on the battery card, one on the cell, one on the "
+        "material",
+    )
+
+    conn.execute("DELETE FROM battery_configs WHERE id = 9770")
+    check(
+        one("SELECT count(*) FROM catalog_media WHERE battery_id = 9770") == 0,
+        "deleting the battery card took both of its files with it. ON DELETE CASCADE is "
+        "the half of this design the `(owner_kind, owner_id)` pair in docs/database.md "
+        "could not have had — a polymorphic id names three tables from one column and "
+        "cannot be a foreign key, so the blobs would have outlived the card, "
+        "unreachable from every screen and dumped every night",
+    )
+    check(
+        one("SELECT count(*) FROM catalog_media") == 2,
+        "and took nothing else: the cell's model and the material's model are untouched",
     )
 
 
@@ -1882,6 +2088,41 @@ def verify_downgrade(conn: psycopg.Connection) -> None:
         "re-upgrade derives them again from these strings; a captured cell went with its "
         "table and is recomputable from the same strings. Nothing else was ever the "
         "migration's to lose",
+    )
+
+    # And c4d7e9a2f318's reverse leg, which the walk down passes through before
+    # any of the above: it is the newest revision in the file. Its downgrade is
+    # one DROP TABLE, so the only way it can go wrong is by not happening -- and
+    # `catalog_media` left standing below its own revision is a table with three
+    # foreign keys into `battery_configs`, `battery_cells` and `materials`, every
+    # one of which the revisions below it are about to take apart.
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_name = 'catalog_media'"
+        )
+        == 0,
+        "the catalogue-media table is gone below c4d7e9a2f318, and the two files that "
+        "were still in it went with it. That is a real loss rather than a clean "
+        "rollback, which is why the downgrade counts the rows before it drops them and "
+        "prints the number: nothing in this database can reconstruct a model whose "
+        "source export lives on somebody's own machine",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM pg_constraint WHERE conname IN ("
+            "'ck_catalog_media_one_owner', 'ck_catalog_media_kind', "
+            "'ck_catalog_media_encoding', 'ck_catalog_media_byte_size', "
+            "'ck_catalog_media_sha256', 'uq_catalog_media_battery_kind', "
+            "'uq_catalog_media_cell_kind', 'uq_catalog_media_material_kind', "
+            "'fk_catalog_media_battery', 'fk_catalog_media_cell', "
+            "'fk_catalog_media_material')"
+        )
+        == 0,
+        "with all eleven of its constraints. `pg_constraint` is asked by name because "
+        "these are the rows a re-upgrade would collide with — `create_table` names "
+        "every one of them — and one left behind would make the next deploy fail on a "
+        "duplicate constraint name rather than on anything a person could act on",
     )
 
 

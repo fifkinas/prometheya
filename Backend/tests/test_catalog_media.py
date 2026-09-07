@@ -1,0 +1,1007 @@
+"""Catalog media: what an upload is allowed to be, and what it becomes once stored.
+
+Every model that reaches this code was exported by one person on one PC with a
+CAD tool nobody here maintains, and the failure it produces on the shop floor is
+silent -- a card that opens to a blank grey box, on a wall tablet, with no
+console anybody will read. So the validator refuses early and in Ukrainian, and
+each refusal names the measurement that caused it and the command that repairs
+it. This file is one class per refusal, because a refusal whose sentence drifts
+is worse than no refusal at all: the director follows the instruction, the file
+is refused again, and the feature is abandoned.
+
+Models are built here rather than committed as a fixture. A 4.6 MB .glb in the
+repository would be an unreadable diff for the rest of the project's life, it
+would slow every clone, and it would pin the tests to one export of one article
+-- while `make_glb` below pins them to the one thing that actually matters,
+which is the shape of the JSON the reader walks.
+
+Two facts the numbers here stand on, both measured on the owner's own
+`6S3P_50S_STR.glb` on 05.09.2026:
+
+- The optimised pack is 271,088 triangles across 245 mesh nodes. The ceiling is
+  500,000, not the 300,000 the roadmap first carried, because an 8S4P pack is
+  about 400,000 and the lower number would have refused the owner's next
+  article on the day he sent it.
+- The delivered file contains the assembled pack AND the flat preparation
+  layout beside it, which stretches the scene box to 13x the width of the block
+  of cells. That is refusal 11, and the ratio it trips on is 4.0.
+"""
+
+import gzip
+import json
+import struct
+
+import pytest
+from sqlalchemy import select
+
+from core.errors import ValidationError
+from database.models import BatteryCell, BatteryConfig, CatalogMedia, Material
+from services import catalog_media_service as media
+
+pytestmark = pytest.mark.db
+
+GLB_MAGIC = 0x46546C67
+CHUNK_JSON = 0x4E4F534A
+CHUNK_BIN = 0x004E4942
+
+# The seven layers, in the order the checkboxes are drawn, and the CAD name that
+# resolves to each. Taken from the owner's export, not invented: `Difference` is
+# the holder (his decision of 05.09.2026 -- that IS the checkbox label), and
+# `kvadrat_` is a prefix rather than a name because the strip is cut per pack.
+CELL_NAME = "Cell_21700 _Sams_50S"
+HOLDER_NAME = "Difference"
+STRIP_NAME = "kvadrat_1"
+
+
+def _padded(payload: bytes, filler: bytes) -> bytes:
+    return payload + filler * ((4 - len(payload) % 4) % 4)
+
+
+def make_glb(gltf: dict, bin_chunk: bytes = b"") -> bytes:
+    """A binary glTF container around this JSON. Not validated on the way out.
+
+    Deliberately dumb: the tests need to produce containers the validator
+    REFUSES, so anything that corrected the JSON here would quietly disarm half
+    the file.
+    """
+    body = _padded(json.dumps(gltf, ensure_ascii=False).encode("utf-8"), b" ")
+    chunks = struct.pack("<II", len(body), CHUNK_JSON) + body
+    if bin_chunk:
+        blob = _padded(bin_chunk, b"\x00")
+        chunks += struct.pack("<II", len(blob), CHUNK_BIN) + blob
+    return struct.pack("<III", GLB_MAGIC, 2, 12 + len(chunks)) + chunks
+
+
+def a_part(name: str, *, material: int | None = None, triangles: int = 4) -> dict:
+    """One CAD part: the named group, a `Geom3D` wrapper, and the mesh under it.
+
+    The wrapper is the whole reason the classifier walks UP rather than reading
+    the mesh node's own name: in the real export every mesh node is called
+    `Geom3D` or `Geom3D_12`, and the name that means something is the parent's.
+    """
+    return {"name": name, "material": material, "triangles": triangles}
+
+
+def a_model(
+    parts: list[dict],
+    *,
+    materials: list[str] | None = None,
+    extensions_used: list[str] | None = None,
+    extensions_required: list[str] | None = None,
+    texture_side: int | None = None,
+    box: tuple[list[float], list[float]] | None = None,
+    boxes: dict[str, tuple[list[float], list[float]]] | None = None,
+) -> bytes:
+    """A container holding one node per part, each with its own accessor.
+
+    `boxes` overrides the bounds per part NAME, which is how the layout refusal
+    is reproduced without building a second scene: give the cells a small box
+    and one other part a huge one, and the scene is a pack with a layout beside
+    it exactly as the exporter writes it.
+    """
+    default_box = box or ([-0.1, -0.1, -0.1], [0.1, 0.1, 0.1])
+    nodes: list[dict] = []
+    meshes: list[dict] = []
+    accessors: list[dict] = []
+    roots: list[int] = []
+
+    for part in parts:
+        low, high = (boxes or {}).get(part["name"], default_box)
+        accessors.append(
+            {
+                "componentType": 5126,
+                "count": 3 * part["triangles"],
+                "type": "VEC3",
+                "min": list(low),
+                "max": list(high),
+            }
+        )
+        primitive: dict = {
+            "attributes": {"POSITION": len(accessors) - 1},
+            "mode": 4,
+        }
+        if part["material"] is not None:
+            primitive["material"] = part["material"]
+        meshes.append({"primitives": [primitive]})
+
+        mesh_index = len(meshes) - 1
+        nodes.append({"name": "Geom3D", "mesh": mesh_index})
+        nodes.append({"name": part["name"], "children": [len(nodes) - 1]})
+        roots.append(len(nodes) - 1)
+
+    gltf: dict = {
+        "asset": {"version": "2.0"},
+        "scenes": [{"nodes": roots}],
+        "scene": 0,
+        "nodes": nodes,
+        "meshes": meshes,
+        "accessors": accessors,
+    }
+    if materials:
+        gltf["materials"] = [{"name": name} for name in materials]
+    if extensions_used:
+        gltf["extensionsUsed"] = extensions_used
+    if extensions_required:
+        gltf["extensionsRequired"] = extensions_required
+    if texture_side:
+        # A real PNG header is enough: the reader reads the size and never decodes.
+        png = _png(texture_side)
+        gltf["images"] = [{"bufferView": 0, "mimeType": "image/png"}]
+        gltf["bufferViews"] = [{"buffer": 0, "byteOffset": 0, "byteLength": len(png)}]
+        gltf["buffers"] = [{"byteLength": len(png)}]
+        return make_glb(gltf, png)
+    return make_glb(gltf)
+
+
+def _png(side: int) -> bytes:
+    """A PNG of the given square size, produced by Pillow, header and all."""
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (side, side), (128, 128, 128)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def a_pack(**kwargs) -> bytes:
+    """The smallest thing the validator calls a battery: cells, strip, holder."""
+    return a_model(
+        [a_part(CELL_NAME), a_part(STRIP_NAME), a_part(HOLDER_NAME)],
+        **kwargs,
+    )
+
+
+def message_of(excinfo) -> str:
+    return str(excinfo.value)
+
+
+class TestTheContainer:
+    """What is not a binary glTF 2.0 file is refused before anything is measured."""
+
+    def test_a_gltf_folder_export_is_refused(self):
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(b'{"asset": {"version": "2.0"}}', owner_kind="battery")
+        assert ".glb" in message_of(excinfo)
+
+    def test_an_obj_is_refused(self):
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(b"v 0.0 0.0 0.0\nf 1 1 1\n", owner_kind="battery")
+        assert ".glb" in message_of(excinfo)
+
+    def test_a_truncated_file_is_refused(self):
+        raw = a_pack()
+        with pytest.raises(ValidationError):
+            media.prepare_model(raw[:20], owner_kind="battery")
+
+    def test_the_size_refusal_names_the_pipeline(self):
+        """413 is raised by the router; the sentence is this module's."""
+        sentence = media.too_large_refusal(9 * 1024 * 1024)
+        assert "6 МБ" in sentence
+        assert "9,0 МБ" in sentence
+
+
+class TestExternalFiles:
+    """A .glb that is not self-contained renders blank and reports nothing."""
+
+    def test_an_external_image_is_refused(self):
+        gltf = json.loads(_json_of(a_pack()))
+        gltf["images"] = [{"uri": "texture.png"}]
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(make_glb(gltf), owner_kind="battery")
+        assert "texture.png" in message_of(excinfo)
+
+    def test_an_external_buffer_is_refused(self):
+        gltf = json.loads(_json_of(a_pack()))
+        gltf["buffers"] = [{"uri": "scene.bin", "byteLength": 4}]
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(make_glb(gltf), owner_kind="battery")
+        assert "scene.bin" in message_of(excinfo)
+
+
+class TestExtensions:
+    """The CSP guard: a decoder the browser may not load is refused at upload.
+
+    This is the refusal with the least obvious cause and the worst symptom.
+    `nginx-ssl.conf` sets `script-src 'self'` with no `wasm-unsafe-eval`, so a
+    Draco or meshopt decoder cannot start on svarog.net.ua -- while `nginx.conf`
+    on port 80, which is what the wall tablets are bookmarked to, has no CSP at
+    all. A Draco model therefore works on the tablet the engineer tests on and
+    is blank on the domain the director opens.
+    """
+
+    @pytest.mark.parametrize(
+        "extension",
+        ["KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_texture_basisu"],
+    )
+    def test_a_wasm_decoder_is_refused(self, extension: str):
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(
+                a_pack(extensions_required=[extension]),
+                owner_kind="battery",
+            )
+        assert extension in message_of(excinfo)
+
+    def test_the_pipeline_extensions_are_allowed(self):
+        prepared = media.prepare_model(
+            a_pack(
+                extensions_used=["KHR_mesh_quantization", "EXT_texture_webp"],
+                extensions_required=["KHR_mesh_quantization", "EXT_texture_webp"],
+            ),
+            owner_kind="battery",
+        )
+        assert "KHR_mesh_quantization" in prepared.report["extensions"]
+
+    def test_spec_gloss_is_refused_by_name(self):
+        """three.js dropped it in r147: it renders matte, and raises nothing."""
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(
+                a_pack(extensions_used=[media.SPEC_GLOSS_EXTENSION]),
+                owner_kind="battery",
+            )
+        assert "metalrough" in message_of(excinfo)
+
+
+class TestTheBudget:
+    """The three numbers a wall tablet's memory actually depends on."""
+
+    def test_a_texture_above_512_is_refused(self):
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(a_pack(texture_side=1024), owner_kind="battery")
+        sentence = message_of(excinfo)
+        assert "1024" in sentence
+        assert "resize" in sentence
+
+    def test_512_is_accepted(self):
+        prepared = media.prepare_model(a_pack(texture_side=512), owner_kind="battery")
+        assert prepared.report["max_texture"] == [512, 512]
+
+    def test_too_many_triangles_is_refused(self):
+        over = media.MAX_TRIANGLES + 1
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(
+                a_model(
+                    [
+                        a_part(CELL_NAME, triangles=over),
+                        a_part(STRIP_NAME),
+                        a_part(HOLDER_NAME),
+                    ]
+                ),
+                owner_kind="battery",
+            )
+        assert "simplify" in message_of(excinfo)
+
+    def test_the_ceiling_admits_an_8s4p(self):
+        """400,000 is the measured size of the owner's next article."""
+        assert media.MAX_TRIANGLES >= 400_000
+
+    def test_too_many_mesh_nodes_is_refused(self):
+        parts = [a_part(CELL_NAME) for _ in range(media.MAX_MESH_NODES + 1)]
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(a_model(parts), owner_kind="battery")
+        assert str(media.MAX_MESH_NODES) in message_of(excinfo).replace(" ", " ").replace(
+            " ", " "
+        ) or "1 500" in message_of(excinfo)
+
+
+class TestTheClassifier:
+    """Every mesh node must land on a checkbox, or the file is refused."""
+
+    def test_the_seven_layers_are_counted(self):
+        prepared = media.prepare_model(
+            a_model(
+                [a_part(CELL_NAME) for _ in range(3)] + [a_part(STRIP_NAME), a_part(HOLDER_NAME)]
+            ),
+            owner_kind="battery",
+        )
+        counts = {layer["code"]: layer["node_count"] for layer in prepared.layers or []}
+        assert counts["cells"] == 3
+        assert counts["weld_strip"] == 1
+        assert counts["holder"] == 1
+
+    def test_a_layer_the_pack_does_not_have_is_absent(self):
+        """A battery without a balancer is a real product, not a zero row."""
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        codes = {layer["code"] for layer in prepared.layers or []}
+        assert "balancer" not in codes
+
+    def test_the_walk_goes_up_past_every_geom3d(self):
+        """Three wrappers deep is still the same part -- the real export nests."""
+        gltf = {
+            "asset": {"version": "2.0"},
+            "scenes": [{"nodes": [3]}],
+            "nodes": [
+                {"name": "Geom3D", "mesh": 0},
+                {"name": "Geom3D_2", "children": [0]},
+                {"name": "Geom3D_7", "children": [1]},
+                {"name": CELL_NAME, "children": [2]},
+            ],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "mode": 4}]}],
+            "accessors": [
+                {
+                    "componentType": 5126,
+                    "count": 3,
+                    "type": "VEC3",
+                    "min": [0.0, 0.0, 0.0],
+                    "max": [0.1, 0.1, 0.1],
+                }
+            ],
+        }
+        prepared = media.prepare_model(make_glb(gltf), owner_kind="battery")
+        assert (prepared.layers or [])[0]["code"] == "cells"
+
+    def test_a_trailing_number_does_not_make_a_new_part(self):
+        prepared = media.prepare_model(
+            a_model([a_part(f"{CELL_NAME}_17"), a_part(STRIP_NAME), a_part(HOLDER_NAME)]),
+            owner_kind="battery",
+        )
+        counts = {layer["code"]: layer["node_count"] for layer in prepared.layers or []}
+        assert counts["cells"] == 1
+
+    def test_the_material_fallback_catches_the_weld_strip(self):
+        """A strip whose group name nobody set is still nickel, and nickel is a layer."""
+        prepared = media.prepare_model(
+            a_model(
+                [a_part(CELL_NAME), a_part(HOLDER_NAME), a_part("Bracket 4", material=0)],
+                materials=["Nickel"],
+            ),
+            owner_kind="battery",
+        )
+        counts = {layer["code"]: layer["node_count"] for layer in prepared.layers or []}
+        assert counts["weld_strip"] == 1
+        assert prepared.report["layers_resolved_by_material"] == 1
+
+    def test_an_unknown_part_is_refused_by_name(self):
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(
+                a_model([a_part(CELL_NAME), a_part(HOLDER_NAME), a_part("Кронштейн 5")]),
+                owner_kind="battery",
+            )
+        assert "Кронштейн 5" in message_of(excinfo)
+
+    def test_a_flattened_export_is_refused(self):
+        """No named group anywhere: explode/flatten was used, and nothing can resolve."""
+        gltf = {
+            "asset": {"version": "2.0"},
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": "Geom3D", "mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "mode": 4}]}],
+            "accessors": [
+                {
+                    "componentType": 5126,
+                    "count": 3,
+                    "type": "VEC3",
+                    "min": [0.0, 0.0, 0.0],
+                    "max": [0.1, 0.1, 0.1],
+                }
+            ],
+        }
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(make_glb(gltf), owner_kind="battery")
+        assert "групи" in message_of(excinfo)
+
+    def test_a_cell_model_needs_no_layers_at_all(self):
+        """A connector is one part: the CSP and size gates run, the layer rules do not."""
+        prepared = media.prepare_model(
+            a_model([a_part("Whatever the CAD called it")]),
+            owner_kind="cell",
+        )
+        assert prepared.layers is None
+
+    def test_a_material_model_needs_no_layers_at_all(self):
+        prepared = media.prepare_model(
+            a_model([a_part("Roll of something")]),
+            owner_kind="material",
+        )
+        assert prepared.layers is None
+
+
+class TestTheLayoutRefusal:
+    """Refusal 11: the pack was exported with the flat preparation layout beside it."""
+
+    def test_a_layout_beside_the_pack_is_refused(self):
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(
+                a_model(
+                    [a_part(CELL_NAME), a_part(STRIP_NAME), a_part(HOLDER_NAME)],
+                    boxes={
+                        CELL_NAME: ([0.0, 0.0, 0.0], [0.1, 0.1, 0.1]),
+                        STRIP_NAME: ([0.0, 0.0, 0.0], [5.0, 0.1, 0.1]),
+                    },
+                ),
+                owner_kind="battery",
+            )
+        assert "розкладку" in message_of(excinfo)
+
+    def test_a_pack_with_long_leads_is_accepted(self):
+        """About 2x is a real pack; the threshold is 4, and it has to stay above it."""
+        prepared = media.prepare_model(
+            a_model(
+                [a_part(CELL_NAME), a_part(STRIP_NAME), a_part(HOLDER_NAME)],
+                boxes={
+                    CELL_NAME: ([0.0, 0.0, 0.0], [0.1, 0.1, 0.1]),
+                    STRIP_NAME: ([0.0, 0.0, 0.0], [0.2, 0.1, 0.1]),
+                },
+            ),
+            owner_kind="battery",
+        )
+        assert prepared.frame_box is not None
+
+    def test_the_frame_box_is_the_cells_and_not_the_scene(self):
+        """The camera frames the block of cells; leads must not shrink the pack."""
+        prepared = media.prepare_model(
+            a_model(
+                [a_part(CELL_NAME), a_part(STRIP_NAME), a_part(HOLDER_NAME)],
+                boxes={
+                    CELL_NAME: ([0.0, 0.0, 0.0], [0.1, 0.1, 0.1]),
+                    STRIP_NAME: ([0.0, 0.0, 0.0], [0.3, 0.1, 0.1]),
+                },
+            ),
+            owner_kind="battery",
+        )
+        assert prepared.frame_box == {"min": [0.0, 0.0, 0.0], "max": [0.1, 0.1, 0.1]}
+
+
+class TestTheStamp:
+    """What the browser reads is what the server wrote, and nothing else."""
+
+    def test_every_mesh_node_carries_its_layer(self):
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        gltf = _stamped_gltf(prepared)
+        stamped = [n for n in gltf["nodes"] if "mesh" in n]
+        assert all(node.get("extras", {}).get("layer") for node in stamped)
+
+    def test_the_manifest_counts_equal_the_assignments(self):
+        prepared = media.prepare_model(
+            a_model([a_part(CELL_NAME) for _ in range(5)] + [a_part(HOLDER_NAME)]),
+            owner_kind="battery",
+        )
+        gltf = _stamped_gltf(prepared)
+        placed: dict[str, int] = {}
+        for node in gltf["nodes"]:
+            code = node.get("extras", {}).get("layer")
+            if code:
+                placed[code] = placed.get(code, 0) + 1
+        assert {layer["code"]: layer["node_count"] for layer in prepared.layers or []} == placed
+
+    def test_the_root_carries_the_manifest_and_the_frame_box(self):
+        """GLTFLoader copies root extras into userData, so the viewer needs no second request."""
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        extras = _stamped_gltf(prepared)["extras"]
+        assert extras["layers"] == prepared.layers
+        assert extras["frame_box"] == prepared.frame_box
+
+    def test_the_labels_are_ukrainian(self):
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        labels = {layer["code"]: layer["label_uk"] for layer in prepared.layers or []}
+        assert labels["cells"] == "Комірки 21700"
+        assert labels["holder"] == "Холдер"
+
+
+class TestTheMaterialLooks:
+    """The owner's second report: the nickel strip washes out and hides the weld spots.
+
+    Applied on the server rather than in the browser (his decision of
+    05.09.2026), so the stored file is the single truth for the panel viewer,
+    the snapshot thumbnail and the instruction pages the next batch adds.
+    """
+
+    def test_nickel_is_rewritten(self):
+        prepared = media.prepare_model(
+            a_model([a_part(CELL_NAME), a_part(HOLDER_NAME)], materials=["Nickel"]),
+            owner_kind="battery",
+        )
+        material = _stamped_gltf(prepared)["materials"][0]
+        pbr = material["pbrMetallicRoughness"]
+        assert pbr["metallicFactor"] == pytest.approx(0.9)
+        assert pbr["roughnessFactor"] == pytest.approx(0.48)
+        assert prepared.report["materials_corrected"] == 1
+
+    def test_the_weld_point_becomes_dark(self):
+        """The spots are their own 51k-triangle geometry, and they were beige."""
+        prepared = media.prepare_model(
+            a_model([a_part(CELL_NAME), a_part(HOLDER_NAME)], materials=["Welding point"]),
+            owner_kind="battery",
+        )
+        pbr = _stamped_gltf(prepared)["materials"][0]["pbrMetallicRoughness"]
+        assert pbr["baseColorFactor"][:3] == pytest.approx([0.30, 0.25, 0.22])
+
+    def test_the_absurd_ior_is_brought_back_to_glass(self):
+        """The exporter writes 1000, which is what makes the sheet mirror-white."""
+        gltf = json.loads(_json_of(a_pack()))
+        gltf["materials"] = [{"name": "Nickel", "extensions": {"KHR_materials_ior": {"ior": 1000}}}]
+        prepared = media.prepare_model(make_glb(gltf), owner_kind="battery")
+        material = _stamped_gltf(prepared)["materials"][0]
+        assert material["extensions"]["KHR_materials_ior"]["ior"] == pytest.approx(1.5)
+
+    def test_an_unknown_material_is_left_exactly_as_it_was(self):
+        gltf = json.loads(_json_of(a_pack()))
+        gltf["materials"] = [{"name": "Plastic housing", "pbrMetallicRoughness": {}}]
+        prepared = media.prepare_model(make_glb(gltf), owner_kind="battery")
+        assert _stamped_gltf(prepared)["materials"][0] == gltf["materials"][0]
+        assert prepared.report["materials_corrected"] == 0
+
+    def test_textures_are_not_touched(self):
+        """The look is a multiplier over the exported texture, never a replacement."""
+        gltf = json.loads(_json_of(a_pack(texture_side=512)))
+        gltf["materials"] = [
+            {
+                "name": "Nickel",
+                "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}},
+            }
+        ]
+        gltf["textures"] = [{"source": 0}]
+        raw = make_glb(gltf, _png(512))
+        prepared = media.prepare_model(raw, owner_kind="battery")
+        pbr = _stamped_gltf(prepared)["materials"][0]["pbrMetallicRoughness"]
+        assert pbr["baseColorTexture"] == {"index": 0}
+
+
+class TestWhatIsStored:
+    """The row is gzip, a length and a hash -- and each means one specific thing."""
+
+    def test_the_content_is_gzip_of_the_stamped_file(self):
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        assert gzip.decompress(prepared.content)[:4] == b"glTF"
+
+    def test_the_byte_size_is_the_decompressed_length(self):
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        assert prepared.byte_size == len(gzip.decompress(prepared.content))
+        assert prepared.byte_size != len(prepared.content)
+
+    def test_the_hash_is_of_the_decompressed_bytes(self):
+        import hashlib
+
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        assert prepared.sha256 == hashlib.sha256(gzip.decompress(prepared.content)).hexdigest()
+
+    def test_the_same_file_twice_gives_the_same_hash(self):
+        """`?v=` is the first sixteen characters: a re-upload of one file must not bust caches."""
+        first = media.prepare_model(a_pack(), owner_kind="battery")
+        second = media.prepare_model(a_pack(), owner_kind="battery")
+        assert first.sha256 == second.sha256
+
+
+class TestPhotos:
+    """A photograph is re-encoded, never stored as it arrived."""
+
+    def test_a_jpeg_becomes_webp_with_a_thumb(self):
+        import io
+
+        from PIL import Image
+
+        buffer = io.BytesIO()
+        Image.new("RGB", (2400, 1200), (10, 120, 200)).save(buffer, format="JPEG")
+        prepared = media.prepare_photo(buffer.getvalue())
+
+        assert prepared.content[:4] == b"RIFF"
+        assert prepared.thumb[:4] == b"RIFF"
+        assert max(Image.open(io.BytesIO(prepared.content)).size) == media.PHOTO_LONG_SIDE
+        assert max(Image.open(io.BytesIO(prepared.thumb)).size) == media.THUMB_SIDE
+
+    def test_a_file_that_is_not_an_image_is_refused(self):
+        with pytest.raises(ValidationError):
+            media.prepare_photo(b"this is not a picture")
+
+    def test_a_snapshot_is_normalised_to_webp_512(self):
+        import io
+
+        from PIL import Image
+
+        buffer = io.BytesIO()
+        Image.new("RGB", (900, 900), (30, 30, 30)).save(buffer, format="PNG")
+        thumb, _hash = media.prepare_snapshot(buffer.getvalue())
+        assert max(Image.open(io.BytesIO(thumb)).size) == media.THUMB_SIDE
+
+
+# --------------------------------------------------------------------------
+# The database and the routes
+# --------------------------------------------------------------------------
+
+
+async def _a_battery(db) -> BatteryConfig:
+    row = BatteryConfig(name="PRO-6S3P-21700-50S-01")
+    db.add(row)
+    await db.flush()
+    return row
+
+
+async def _a_cell(db) -> BatteryCell:
+    row = BatteryCell(code="TEST50S", form_factor="21700")
+    db.add(row)
+    await db.flush()
+    return row
+
+
+async def _a_material(db) -> Material:
+    row = Material(name="Нікелева стрічка 0,15", unit="м")
+    db.add(row)
+    await db.flush()
+    return row
+
+
+class TestStoring:
+    """One photo and one model per owner; replacing overwrites and keeps no history."""
+
+    @pytest.mark.asyncio
+    async def test_a_model_is_stored_against_its_battery(self, db):
+        battery = await _a_battery(db)
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        await media.store(
+            db,
+            owner_kind="battery",
+            owner_id=battery.id,
+            kind="model3d",
+            prepared=prepared,
+            actor_name="Тест",
+        )
+        row = (
+            await db.execute(select(CatalogMedia).where(CatalogMedia.battery_id == battery.id))
+        ).scalar_one()
+        assert row.kind == "model3d"
+        assert row.content_encoding == "gzip"
+        assert row.cell_id is None and row.material_id is None
+
+    @pytest.mark.asyncio
+    async def test_a_second_model_replaces_the_first(self, db):
+        battery = await _a_battery(db)
+        for triangles in (4, 8):
+            prepared = media.prepare_model(
+                a_model(
+                    [
+                        a_part(CELL_NAME, triangles=triangles),
+                        a_part(STRIP_NAME),
+                        a_part(HOLDER_NAME),
+                    ]
+                ),
+                owner_kind="battery",
+            )
+            await media.store(
+                db,
+                owner_kind="battery",
+                owner_id=battery.id,
+                kind="model3d",
+                prepared=prepared,
+                actor_name="Тест",
+            )
+        rows = (
+            (await db.execute(select(CatalogMedia).where(CatalogMedia.battery_id == battery.id)))
+            .scalars()
+            .all()
+        )
+        assert len(rows) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_photo_and_a_model_live_side_by_side(self, db):
+        import io
+
+        from PIL import Image
+
+        battery = await _a_battery(db)
+        await media.store(
+            db,
+            owner_kind="battery",
+            owner_id=battery.id,
+            kind="model3d",
+            prepared=media.prepare_model(a_pack(), owner_kind="battery"),
+            actor_name="Тест",
+        )
+        buffer = io.BytesIO()
+        Image.new("RGB", (400, 400), (200, 10, 10)).save(buffer, format="PNG")
+        await media.store(
+            db,
+            owner_kind="battery",
+            owner_id=battery.id,
+            kind="photo",
+            prepared=media.prepare_photo(buffer.getvalue()),
+            actor_name="Тест",
+        )
+        rows = (
+            (await db.execute(select(CatalogMedia).where(CatalogMedia.battery_id == battery.id)))
+            .scalars()
+            .all()
+        )
+        assert {row.kind for row in rows} == {"photo", "model3d"}
+
+    @pytest.mark.asyncio
+    async def test_deleting_the_card_takes_the_media_with_it(self, db):
+        """ON DELETE CASCADE, so a deleted article cannot leave a 4 MB orphan."""
+        battery = await _a_battery(db)
+        await media.store(
+            db,
+            owner_kind="battery",
+            owner_id=battery.id,
+            kind="model3d",
+            prepared=media.prepare_model(a_pack(), owner_kind="battery"),
+            actor_name="Тест",
+        )
+        await db.delete(battery)
+        await db.flush()
+        rows = (await db.execute(select(CatalogMedia))).scalars().all()
+        assert rows == []
+
+    @pytest.mark.asyncio
+    async def test_the_journal_line_is_written(self, db):
+        from database.models import AdminActionLog
+
+        battery = await _a_battery(db)
+        await media.store(
+            db,
+            owner_kind="battery",
+            owner_id=battery.id,
+            kind="model3d",
+            prepared=media.prepare_model(a_pack(), owner_kind="battery"),
+            actor_name="Іваненко І.",
+        )
+        entries = (
+            (
+                await db.execute(
+                    select(AdminActionLog).where(AdminActionLog.action_type == "Каталог")
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(entries) == 1
+        assert "PRO-6S3P-21700-50S-01" in entries[0].description
+
+    @pytest.mark.asyncio
+    async def test_an_owner_that_does_not_exist_is_refused(self, db):
+        from core.errors import NotFoundError
+
+        with pytest.raises(NotFoundError):
+            await media.store(
+                db,
+                owner_kind="battery",
+                owner_id=987654,
+                kind="model3d",
+                prepared=media.prepare_model(a_pack(), owner_kind="battery"),
+                actor_name="Тест",
+            )
+
+
+class TestVersionsForLists:
+    """A list row carries versions, never bytes: one query, no 4 MB per card."""
+
+    @pytest.mark.asyncio
+    async def test_a_card_with_no_media_is_absent_from_the_query(self, db):
+        """Absent, not three nulls: the caller handles a missing key anyway."""
+        battery = await _a_battery(db)
+        assert await media.versions_for(db, "battery", [battery.id]) == {}
+
+    @pytest.mark.asyncio
+    async def test_the_row_helper_still_produces_all_three_keys(self, db):
+        """A row that lacked `model3d_thumb` would be a thumbnail that never
+        appears on one screen out of three, with nothing saying why."""
+        battery = await _a_battery(db)
+        versions = await media.versions_for(db, "battery", [battery.id])
+        block = media.media_block(versions, battery.id)
+        assert set(block) == {"photo", "model3d", "model3d_thumb"}
+        assert all(value is None for value in block.values())
+
+    @pytest.mark.asyncio
+    async def test_a_stored_model_shows_a_version(self, db):
+        battery = await _a_battery(db)
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        await media.store(
+            db,
+            owner_kind="battery",
+            owner_id=battery.id,
+            kind="model3d",
+            prepared=prepared,
+            actor_name="Тест",
+        )
+        versions = await media.versions_for(db, "battery", [battery.id])
+        assert versions[battery.id]["model3d"] == prepared.sha256[:16]
+        assert versions[battery.id]["model3d_thumb"] is None
+
+    @pytest.mark.asyncio
+    async def test_cells_and_materials_answer_the_same_shape(self, db):
+        cell = await _a_cell(db)
+        material = await _a_material(db)
+        for kind, row in (("cell", cell), ("material", material)):
+            versions = await media.versions_for(db, kind, [row.id])
+            assert set(media.media_block(versions, row.id)) == {
+                "photo",
+                "model3d",
+                "model3d_thumb",
+            }
+
+
+class TestTheRoutes:
+    """Who may read, who may write, and what comes back over the wire."""
+
+    @pytest.mark.asyncio
+    async def test_a_stranger_may_not_read(self, client, db):
+        battery = await _a_battery(db)
+        response = await client.get(f"/api/v1/catalog/battery/{battery.id}/model3d")
+        assert response.status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_any_signed_in_worker_may_read(self, client, db, make_worker, auth_cookie):
+        """The worker-photo rule of 25.08.2026: a model is not a secret."""
+        battery = await _a_battery(db)
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        await media.store(
+            db,
+            owner_kind="battery",
+            owner_id=battery.id,
+            kind="model3d",
+            prepared=prepared,
+            actor_name="Тест",
+        )
+        worker = await make_worker("worker")
+        response = await client.get(
+            f"/api/v1/catalog/battery/{battery.id}/model3d",
+            headers={**auth_cookie(worker), "Accept-Encoding": "gzip"},
+        )
+        assert response.status_code == 200
+        assert response.headers["content-type"] == media.MODEL_CONTENT_TYPE
+        assert "immutable" in response.headers["cache-control"]
+        assert response.headers["vary"] == "Accept-Encoding"
+
+    @pytest.mark.asyncio
+    async def test_a_client_that_cannot_take_gzip_gets_it_decompressed(
+        self, client, db, make_worker, auth_cookie
+    ):
+        battery = await _a_battery(db)
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        await media.store(
+            db,
+            owner_kind="battery",
+            owner_id=battery.id,
+            kind="model3d",
+            prepared=prepared,
+            actor_name="Тест",
+        )
+        worker = await make_worker("worker")
+        response = await client.get(
+            f"/api/v1/catalog/battery/{battery.id}/model3d",
+            headers={**auth_cookie(worker), "Accept-Encoding": "identity"},
+        )
+        assert response.status_code == 200
+        assert response.content[:4] == b"glTF"
+
+    @pytest.mark.asyncio
+    async def test_a_missing_model_is_a_404(self, client, db, make_worker, auth_cookie):
+        battery = await _a_battery(db)
+        worker = await make_worker("worker")
+        response = await client.get(
+            f"/api/v1/catalog/battery/{battery.id}/model3d",
+            headers=auth_cookie(worker),
+        )
+        assert response.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_an_unknown_owner_kind_is_a_422(self, client, db, make_worker, auth_cookie):
+        """`Literal` in the signature, so FastAPI answers before the service runs."""
+        worker = await make_worker("worker")
+        response = await client.get(
+            "/api/v1/catalog/printer/1/model3d", headers=auth_cookie(worker)
+        )
+        assert response.status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_an_ordinary_worker_may_not_upload(self, client, db, make_worker, auth_cookie):
+        battery = await _a_battery(db)
+        worker = await make_worker("worker")
+        response = await client.post(
+            f"/api/v1/catalog/battery/{battery.id}/model3d",
+            headers=auth_cookie(worker),
+            files={"file": ("pack.glb", a_pack(), media.MODEL_CONTENT_TYPE)},
+        )
+        assert response.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_a_super_admin_may_upload(self, client, db, make_worker, auth_cookie):
+        battery = await _a_battery(db)
+        boss = await make_worker("super_admin")
+        response = await client.post(
+            f"/api/v1/catalog/battery/{battery.id}/model3d",
+            headers=auth_cookie(boss),
+            files={"file": ("pack.glb", a_pack(), media.MODEL_CONTENT_TYPE)},
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["data"]["kind"] == "model3d"
+        assert body["data"]["report"]["mesh_nodes"] == 3
+
+    @pytest.mark.asyncio
+    async def test_a_refused_model_answers_the_ukrainian_sentence(
+        self, client, db, make_worker, auth_cookie
+    ):
+        battery = await _a_battery(db)
+        boss = await make_worker("super_admin")
+        response = await client.post(
+            f"/api/v1/catalog/battery/{battery.id}/model3d",
+            headers=auth_cookie(boss),
+            files={
+                "file": (
+                    "pack.glb",
+                    a_pack(extensions_required=["KHR_draco_mesh_compression"]),
+                    media.MODEL_CONTENT_TYPE,
+                )
+            },
+        )
+        assert response.status_code == 422
+        assert "Draco" in response.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_a_file_over_six_megabytes_is_refused_before_it_is_read(
+        self, client, db, make_worker, auth_cookie
+    ):
+        battery = await _a_battery(db)
+        boss = await make_worker("super_admin")
+        response = await client.post(
+            f"/api/v1/catalog/battery/{battery.id}/model3d",
+            headers=auth_cookie(boss),
+            files={
+                "file": (
+                    "pack.glb",
+                    b"\x00" * (media.MAX_MODEL_BYTES + 1024),
+                    media.MODEL_CONTENT_TYPE,
+                )
+            },
+        )
+        assert response.status_code == 413
+        assert "6 МБ" in response.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_deleting_needs_the_write_right(self, client, db, make_worker, auth_cookie):
+        battery = await _a_battery(db)
+        await media.store(
+            db,
+            owner_kind="battery",
+            owner_id=battery.id,
+            kind="model3d",
+            prepared=media.prepare_model(a_pack(), owner_kind="battery"),
+            actor_name="Тест",
+        )
+        worker = await make_worker("worker")
+        refused = await client.delete(
+            f"/api/v1/catalog/battery/{battery.id}/model3d", headers=auth_cookie(worker)
+        )
+        assert refused.status_code == 403
+
+        boss = await make_worker("super_admin")
+        accepted = await client.delete(
+            f"/api/v1/catalog/battery/{battery.id}/model3d", headers=auth_cookie(boss)
+        )
+        assert accepted.status_code == 200
+        assert (await db.execute(select(CatalogMedia))).scalars().all() == []
+
+
+# --------------------------------------------------------------------------
+# Helpers that read what the service produced
+# --------------------------------------------------------------------------
+
+
+def _json_of(raw: bytes) -> bytes:
+    """The JSON chunk of a container, so a test can edit it and rebuild."""
+    length = struct.unpack_from("<I", raw, 12)[0]
+    return raw[20 : 20 + length]
+
+
+def _stamped_gltf(prepared: media.PreparedModel) -> dict:
+    """The JSON of what was actually stored, decompressed."""
+    return json.loads(_json_of(gzip.decompress(prepared.content)).decode("utf-8"))

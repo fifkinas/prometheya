@@ -6,6 +6,12 @@ The 04:00 job uploads `prometheya_db_backup_<date>.sql.enc`, not `.sql`. The dum
 - **Store the passphrase somewhere other than the Drive account holding the backups.** Losing it loses every copy — there is no recovery path, by design.
 - The format is chunked and each chunk authenticates its own index plus an end-of-file flag, so a truncated or reordered file fails to open rather than restoring as a plausible partial database. `tests/test_backup_crypto.py` proves that.
 
+## What the dump weighs, once the catalogue holds models
+
+Until Ж-2 the dump was text and small. A `catalog_media` row is not: an optimised battery model is about 4.6 MB raw and about 2.0 MB gzipped as it is stored, a photograph a few hundred kilobytes. Eighteen articles with a model each is roughly 36 MB added to the dump, and that figure is paid three times every night rather than once — pg_dump reads it, the AES pass encrypts and uploads it, and the restore-verification writes it into `prometheya_restore_check` and reads it back to compare row counts.
+
+There is no size threshold anywhere in the job: nothing warns, nothing refuses, nothing prunes by size, and inventing one here would describe code that does not exist. What there is, is the dump size already printed in the nightly Telegram report — that line is the warning. A night where it jumps by more than the models uploaded that day account for is the signal to look, and a night where the 04:00 window stops finishing is what growth looks like before anything fails.
+
 ## Restore
 
 ```bash

@@ -280,10 +280,67 @@ These columns and tables have readers in later batches and none in Ж-1. They ar
 
 | Batch | attaches by | to |
 |---|---|---|
-| Ж-2 — media | `(owner_kind, owner_id)` on `catalog_media` | `battery_configs.id`, `battery_cells.id`, `materials.id` |
+| Ж-2 — media | three nullable FK columns on `catalog_media` — `battery_id`, `cell_id`, `material_id` — one of them set per row; the `(owner_kind, owner_id)` shape promised here landed as real foreign keys, and the API still speaks `owner_kind`/`owner_id` | `battery_configs.id`, `battery_cells.id`, `materials.id` |
 | Ж-3 — importer | `battery_cells.code` and `material_kinds.code` | matches a workbook row to a card without a name to guess at |
 | Ж-4 — warehouses | drops `battery_specs.battery_name` and deducts per warehouse | `battery_specs.battery_id` is the half that survives; `battery_cells.material_id` is what puts the S×P cells into the BOM |
 | З-7 — percent norm | reads `norm_weld` and `battery_role_bonuses` | the two columns nothing computes with today |
+
+## A picture and a model, owned by exactly one card (`catalog_media`)
+
+A photograph of a finished battery and an optimised `.glb` of the same battery are the same
+thing to this table: bytes that belong to one row of one catalogue, answered to a browser and
+read by nothing else in the database. They live in `bytea` for the reason `worker_photos` does —
+a file on disk is a second thing to back up, a second thing to restore in the right order, and a
+second way for a card to point at something that is no longer there, while a column is covered by
+the nightly dump and by the restore-verification that proves it. What that costs is in
+`docs/backups.md`, and it is not nothing.
+
+- **Three owner columns, not a polymorphic pair.** `battery_id`, `cell_id` and `material_id` are
+  each nullable, each a real FK (to `battery_configs.id`, `battery_cells.id` and `materials.id`)
+  and each `ON DELETE CASCADE` — deleting a card deletes its pictures, which is the only
+  behaviour that is not a lie, because a media row whose owner is gone is unreachable from every
+  screen and would sit in the dump forever. `ck_catalog_media_one_owner` requires that exactly
+  one of the three is NOT NULL. The alternative — an `owner_kind` string beside an `owner_id`
+  integer — cannot be a foreign key at all, so a typo in the kind, or a card deleted in `psql`,
+  leaves rows the database has no way to notice. The API keeps speaking `owner_kind`/`owner_id`,
+  because one upload route and one image route for three catalogues is the right shape for a
+  client; the translation to a column happens in the service, once.
+- **The three unique constraints are plain, not partial**, and that is a fact about Postgres
+  rather than a shortcut. The instinct is a partial unique index with `WHERE battery_id IS NOT
+  NULL`, on the grounds that every cell's media row and every material's media row would
+  otherwise collide on a shared NULL. They do not: in a unique index NULL is distinct from every
+  other NULL, so rows that leave a column empty never conflict in the constraint that carries it.
+  A partial index would buy nothing and would have to be written three times, each one a chance
+  to spell the predicate differently.
+- **The model bytes are stored gzipped**, with `content_encoding` recording it, and the route
+  answers them with `Content-Encoding: gzip` and no decompression on the server. 4.6 MB becomes
+  about 2.0 MB in the row, on the wire and in the dump, and the per-request CPU is zero because
+  nothing is compressed at request time. **This needs no nginx change**, which is the part worth
+  writing down: neither `nginx.conf` nor `nginx-ssl.conf` turns `gzip` on, so nginx has no reason
+  to re-encode or to strip what it did not produce, and neither of them touches `Accept-Encoding`
+  on the proxied request, so the header the browser sent is the header the backend reads. Every
+  browser that can run the viewer sends `gzip`; a client that does not is the one case the route
+  has to decompress for, and it is not a case that exists on this plant.
+- **`sha256` is the cache key and it stands in the URL.** The image and model routes are
+  addressed by the digest of the stored bytes, so the response can be `immutable` with a long
+  max-age and a re-upload changes the URL rather than needing a purge — the versioned-sound-URL
+  lesson of Е1, applied to a 2 MB file that a phone on the shop floor must not fetch twice.
+  `byte_size` is the pre-compression length, kept so a list of media can be totalled without
+  reading a single blob out of the table.
+- **`layers` and `frame_box` are jsonb and they are viewer instructions, not metadata.** `layers`
+  is the checkbox manifest — the seven layer codes with their Ukrainian labels and their node
+  counts, written at upload from the classification that also puts each layer code into the glTF
+  `extras`, because matching a CAD name in the browser silently does nothing (`GLTFLoader`
+  sanitises it). `frame_box` is the box the camera must frame: the owner's export carries the
+  flat preparation layout beside the pack, so the scene's own bounding box is 13× the battery's
+  width and a naive auto-frame draws the battery at a third of its size. Both are computed once,
+  on a machine with time, rather than on every phone that opens the card.
+- **`downgrade()` drops the table, and that is not a rollback.** Every picture and every model a
+  director uploaded is in it and in nothing else — there is no file on disk to re-import from, and
+  the source `.glb` that produced the stored one is on somebody's workstation, not on the server.
+  Going down past this revision is a decision to lose the catalogue's pictures, and it must be
+  taken as one: dump the table first, or accept that the uploads are gone. A downgrade that costs
+  data is written down here rather than discovered at six in the morning.
 
 ## The two office columns (`workers.employment_kind`, `workers.employed_since`, `a3d7f1c9e582`)
 

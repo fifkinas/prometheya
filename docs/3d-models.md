@@ -1,0 +1,138 @@
+# 3D models
+
+Read this before exporting a battery out of CAD, before running `scripts/model-pipeline/prepare.sh` or `prepare.cmd`, and before touching `services/catalog_media_service.py`, `core/glb.py`, `core/battery_layers.py`, `core/material_looks.py` or the `catalog_media` table. Photographs go onto the same cards through the same upload and need none of what follows: a JPEG off a phone is handed over unprepared and the server does the rest.
+
+Everything measured below was measured on 05.09.2026, on the owner's own export `6S3P_50S_STR.glb`. No model is committed to this repository, so those numbers are the only reference there is.
+
+## What to export from CAD: the assembled pack, and nothing beside it
+
+Export **the assembled pack only**. Not the drawing, not the exploded view, and above all not the flat preparation layout that lies beside the pack in the CAD scene.
+
+That layout is what the owner's first export carried, and it is not a cosmetic problem. It stretched the scene bounding box to thirteen times the battery's own width, so a viewer that framed the scene — which is what every viewer does by default — drew the battery at about a third of its size in the middle of an empty field. The server now measures it and refuses: a scene whose box is more than four times the box of the cells is an export somebody made by mistake, and it is refused rather than framed around, because `catalog_media.frame_box` exists to survive a *little* of this and not to rescue a file where the layout dominates.
+
+If the exporter can export a selection, select the pack and export that. If it cannot, go through Blender:
+
+1. Import the `.glb`.
+2. Delete the layout objects. What is left in the outliner must be the pack and nothing else.
+3. Export glTF 2.0 with **Limit to Selected Objects** on, **Custom Properties** on, **+Y Up** on, and **Draco compression off**.
+
+Custom Properties matters more than it looks: it is what carries `extras` through, and `extras` is where the server writes the layer code that the checkboxes read. Draco off matters for a reason that has nothing to do with size — see «When the model renders blank» below.
+
+## Keep every part a named group
+
+Do not explode the assembly, do not flatten the hierarchy, and do not let the exporter merge parts into one mesh to save a draw call.
+
+The seven checkboxes in the panel are not built by guessing at geometry. `core/battery_layers.py` walks up from each mesh to the first ancestor whose name is not the exporter's own `Geom3D` wrapper, and looks that name up in a table of the CAD's part names. On the owner's export that resolved 286 of 286 mesh nodes on the source and all 245 on the optimised pack, and nothing else was needed. A flattened export has no such ancestor, and the upload refuses it by name rather than shipping a panel of checkboxes that tick and hide nothing.
+
+Renaming a part in CAD is therefore a change to the server: a name that is not in `PART_LAYERS` and does not start with `Kvadrat_` is an unplaced node and a refused upload. That is deliberate. A missing checkbox is a gap the director can see; a checkbox that does nothing is a lie.
+
+## The pipeline
+
+```
+scripts/model-pipeline/prepare.sh  6S3P_50S_STR.glb 6s3p.glb
+scripts\model-pipeline\prepare.cmd 6S3P_50S_STR.glb 6s3p.glb
+```
+
+Seven passes, in this order, through `npx -y @gltf-transform/cli@4.5.0`, which installs nothing permanently:
+
+```
+metalrough -> dedup -> prune -> resize --width 512 --height 512 -> webp --quality 80 -> weld -> quantize
+```
+
+What it does to the owner's export:
+
+| | Before | After |
+|---|---|---|
+| On disk | 145,808,700 bytes | 4,605,292 bytes |
+| Over the wire (gzip) | — | 1,972,050 bytes |
+| Texture VRAM | 874.6 MiB | 45.3 MiB |
+| Mesh nodes | 245 | 245 |
+| CAD part names | 19 | 19 |
+
+The VRAM row is the one that decides whether the model opens on a shop-floor phone at all; 874.6 MiB is not a budget any phone has. The two rows that do not move are the point of doing this by hand: every shortcut in the tooling that gets the first three rows also takes the last two.
+
+**512 versus 1024 textures measured 66.09 dB PSNR** — two differing pixels in 662,400. The picture is the same picture, and it costs a quarter of the memory.
+
+**Never run `optimize` bare.** Measured 113 MB against the 4.6 MB the chain above produces from the same input. It is not a faster way to the same file.
+
+**Never run `instance`, `join`, `flatten` or `palette`.** `instance` deletes the node names the checkboxes stand on, and it does so to save 17 KB. `join` and `flatten` lose the same names on a larger scale. `palette` merges the materials, which takes `Nickel`, `Welding point` and `solder` with it and leaves `core/material_looks.py` nothing to key the metal correction on.
+
+**The order is not a preference.** `metalrough` is first because every later pass then works on the material set the browser will actually see. `dedup` precedes the texture work so a map several parts share is re-encoded once rather than once per copy. And `resize` resizes PNG and JPEG textures — that is what the tool documents — so it must run before `webp`: reversed, it finds nothing it recognises, reports success, and ships 1024s.
+
+`quantize` is kept and is safe on both sides. `KHR_mesh_quantization` moves the dequantisation scale into the node transform, and both readers compose transforms: `core/glb.py` gets the real per-node bounding boxes back, and three.js gets the right geometry. It is a transform, not a decoder, which is what separates it from Draco.
+
+## Checking a file before uploading it
+
+```
+python scripts/check_model.py 6s3p.glb --owner battery
+```
+
+This runs the same validator the upload runs, on your own machine, and prints either the Ukrainian sentence the panel would show or the accepted report — sizes, triangles, mesh nodes, textures, extensions, how many materials the metal correction rewrote, and the layer manifest with a node count per layer. Exit code 0 accepted, 2 refused, 1 the file could not be read.
+
+It is also the closest thing to a model-budget gate this repository has. No model is committed here, so CI cannot check one; the thresholds are pinned by the pytest suite over synthetic files, and this script is what a person runs by hand against a real one.
+
+## Every refusal
+
+Eleven, in the order `services/catalog_media_service.py` applies them. The first eight are asked of every model; the last three only of a battery, because only a battery has layers — a cell is one object and a material is a connector or a reel of wire, and classifying those against a table of battery part names would refuse every one of them.
+
+The sentence in the first column is what the director reads, word for word. `…` is where the file's own names or numbers go.
+
+| The refusal | What was measured | What to do |
+|---|---|---|
+| «Файл більший за 6 МБ (… МБ). Пропустіть модель через конвеєр: resize 512 → webp → weld → quantize» | The uploaded byte count against 6 MiB. The optimised pack is 4,605,292 bytes, so the ceiling is not tight — a file over it has not been through the pipeline at all. | Run `prepare.sh`. If the result is still over, the export carries more than the pack. |
+| «Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb — не .gltf з папкою і не .obj» | The container header, and anything the parser hits later — an accessor index past the end of its array, a `children` entry that is a string. One sentence for all of them, because the repair is the same one. | Export binary glTF 2.0. A `.gltf` with a folder of `.bin` and `.png` beside it is not this. |
+| «Модель посилається на зовнішні файли: … . Експортуйте .glb із вбудованими текстурами» | Buffer and image URIs that point outside the container. | The same repair as above, and it is worth knowing they are different faults: this file parses, and would arrive in the browser as a model that never finishes loading. |
+| «Модель потребує розширення, яке браузер не завантажить: … . Вимкніть стиснення Draco, meshopt і KTX2 при експорті» | `extensionsRequired` against the list the viewer's `GLTFLoader` reads with no decoder of its own. | Re-export with compression off, then `prepare.sh`. This is the CSP guard — see «When the model renders blank». |
+| «Модель ще використовує KHR_materials_pbrSpecularGlossiness — увесь метал буде матовим. Виконайте gltf-transform metalrough» | The extension is declared. three.js dropped spec/gloss in r147: the model loads, logs nothing, and draws every metal flat matte. | It is the pipeline's first pass. Told «вимкніть Draco» instead, a person would go looking for a compression setting that is already off, which is why this has its own sentence. |
+| «Текстури більші за 512×512: … шт., найбільша …×… . Виконайте gltf-transform resize --width 512 --height 512» | Every image decoded from the container, by dimension. 512 is what buys 45.3 MiB of VRAM against the plain export's 874.6 MiB. | `prepare.sh` — but check the order if you are running the passes by hand: `resize` handles PNG and JPEG, so it must run before `webp`. |
+| «Забагато трикутників: … , дозволено 500 000. Виконайте gltf-transform simplify --ratio 0.7» | The triangle count over every mesh node. The ceiling is 500 000 and not 300 000 because an 8S4P pack is about 400 000, and a limit that refuses the owner's next battery is worse than the file it was written to stop. | `gltf-transform simplify`. It is the one reduction that keeps the node names the checkboxes stand on. |
+| «Забагато деталей: … вузлів, дозволено 1 500» | The mesh node count. 1 500 is six times the 245 the reference pack carries; past that the file is not a battery, it is a scene. | Export the pack alone. Nothing in the pipeline reduces node count, and nothing should. |
+| «У файлі немає жодної названої групи — експорт «розплющений». Не використовуйте explode або flatten» | Whether any node carries a name that is not the exporter's own `Geom3D` wrapper. | Re-export from CAD without exploding or flattening, and do not add `flatten` or `join` to the pipeline. |
+| «Не вдалося визначити групу для … деталей: … . Назвіть їх у CAD одним із відомих імен або надішліть файл програмісту» | Mesh nodes the classifier could place in none of the seven layers, named by their CAD ancestor. Up to eight names are printed and the rest counted. | Rename the part in CAD to a name already in `PART_LAYERS`, or send the file to a programmer to add it. Nothing is ever guessed: a checkbox that does nothing is worse than a missing one. |
+| «Сцена в … разів ширша за блок комірок — поруч експортовано розкладку. Експортуйте лише зібраний пакет» | The scene's longest edge over the cell block's, against 4. The owner's first export measured 13; a legitimate pack whose power leads run off to one side is about 2. | Delete the flat preparation layout and export the pack alone — the Blender path at the top of this document. |
+
+`python scripts/check_model.py` prints exactly these sentences, so a file can be argued with before a director ever sees it.
+
+## When the model renders blank
+
+The trap first, because it is the one that costs a full day.
+
+**`Frontend/nginx.conf` listens on port 80 and carries no `Content-Security-Policy` header at all. `Frontend/nginx-ssl.conf` line 34 does.** The wall tablets are bookmarked to the port-80 host. So a model that needs a WebAssembly decoder — Draco, meshopt, KTX2 — loads and renders perfectly on the tablet the engineer tests on, and is silently blank on the public host, with no error message anywhere a person would think to look. The console entry, if anyone opens a console on a phone, is a CSP violation on a script the page never appeared to request.
+
+That is why the pipeline stops at `quantize` and why the upload refuses those three extensions outright: `script-src 'self'` with no `wasm-unsafe-eval` is what the plant runs on HTTPS, and Draco additionally wants `worker-src blob:`.
+
+If a model is blank, check in this order:
+
+1. **Which host is it blank on?** Working on the tablet and blank on `svarog.net.ua` is the CSP split above and nothing else. Re-run the pipeline; the file is carrying a decoder.
+2. **Does `python scripts/check_model.py` accept the file that is actually stored?** Not the file on the engineer's disk — download it from the card and run the check on that. A replaced model is a new URL, so a stale one being served is visible as a digest that does not match.
+3. **Is the camera outside the model?** A model whose `frame_box` covers the whole scene rather than the pack draws the battery small, not blank, but a strongly asymmetric export can put it off screen. Re-export the pack alone.
+4. **Is every layer unticked?** Seven checkboxes off is an empty canvas and it looks exactly like a broken viewer.
+5. **Does the browser support WebGL2 at all?** An old Android on the floor is the remaining case, and it is the one this document cannot fix by re-exporting.
+
+## The seven layers
+
+| Code | Ukrainian label | Reference node count |
+|---|---|---|
+| `cells` | Комірки 21700 | 162 |
+| `weld_strip` | Нікелева стрічка | 14 |
+| `balancer` | Балансир | 24 |
+| `holder` | Холдер | 6 |
+| `power` | Силовий провід | 14 |
+| `insulation` | Ізоляційні кільця | 18 |
+| `solder` | Точки пайки | 7 |
+
+The counts are what the reference pack produced and what the test suite asserts. They are not a rule about other batteries: a layer no part of a given model has is dropped from the manifest rather than shown as a disabled checkbox, because a battery without a balancer is a real product and not a fault.
+
+**The layer code is written into the file at upload and read back in the browser from `object.userData`. It is never matched by CAD name in the browser.** `GLTFLoader` sanitises every node name it loads — `JST XH2.54 7P` arrives as `JST_XH254_7P` — so a viewer matching on the CAD name would not throw, would not log, and would tick a checkbox and hide nothing. The classification happens once, on the server, in `core/battery_layers.py`, and the result goes into the glTF `extras` of each mesh node and into `catalog_media.layers` for the checkbox list.
+
+The corollary for whoever changes the CAD: the layer is decided by the ancestor's name, so a rename in CAD needs the matching entry in `PART_LAYERS`, and grouping by material instead is not an option — the material named `Nickel` spans eleven distinct parts, and the holder is painted with a material called `Connector cover1`.
+
+## What we have not measured
+
+This section is here so that the numbers above are not read as more than they are.
+
+- **Every render figure comes from headless Chromium on a developer desktop.** The 45.3 MiB VRAM figure, the 66.09 dB comparison and the judgement that this opens on a phone were all taken there. Nothing in this document was measured on a wall tablet or on a shop-floor phone.
+- **The plant Wi-Fi has not been measured for this.** 1,972,050 bytes over the wire is a fact about the file, not about how long a director waits for it beside the line. Nobody has timed a first load from the floor.
+- **`KHR_mesh_quantization` on the actual tablet GPUs is unmeasured.** three.js reads it and the extension is a node transform rather than a decoder, which is the argument for keeping it — but that is an argument, not a measurement. A GPU that handles quantised attributes badly would show as geometry that is subtly wrong, with no error anywhere.
+
+The first deploy is when to measure all three: open one battery card on a wall tablet and one on a phone from the floor, time the first load, and look at the pack against the picture this document describes.

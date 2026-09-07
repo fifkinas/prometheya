@@ -14,6 +14,7 @@ from api.routers import (
     admin,
     audio,
     auth,
+    catalog_media,
     director,
     foreman,
     public,
@@ -252,6 +253,20 @@ CONSTRAINT_MESSAGES = {
     "fk_battery_renames_battery": "Такої батареї немає в каталозі",
     "fk_battery_renames_worker": "Такого працівника немає",
     "ck_battery_renames_differ": "Нова назва збігається зі старою",
+    # The catalogue's pictures and 3D models («Ж-2»). Only a director reaches
+    # this table, and he reaches it by dropping a file on a card, so each
+    # sentence names the card he has to go back to rather than the column.
+    "ck_catalog_media_one_owner": "Файл належить одній картці: батареї, елементу або матеріалу",
+    "ck_catalog_media_kind": "Сюди завантажують або фото, або 3D-модель",
+    "ck_catalog_media_encoding": "Невідомий спосіб стиснення файлу",
+    "ck_catalog_media_byte_size": "Файл порожній — завантаження обірвалося, спробуйте ще раз",
+    "ck_catalog_media_sha256": "Контрольна сума файлу пошкоджена — завантажте файл заново",
+    # A second photo for the same card is not an error the director made twice:
+    # it is the browser sending the upload again, so the sentence points at the
+    # replace button rather than telling him he already has one.
+    "uq_catalog_media_battery_kind": "У цієї батареї такий файл уже є — натисніть «Замінити»",
+    "uq_catalog_media_cell_kind": "У цього елемента такий файл уже є — натисніть «Замінити»",
+    "uq_catalog_media_material_kind": "У цього матеріалу такий файл уже є — натисніть «Замінити»",
     "uq_radio_stations_name": "Станція з такою назвою вже є у списку",
     # Nobody can reach this from the panel — there is one settings row and
     # the service upserts id=1. It is here because a constraint without a
@@ -416,6 +431,7 @@ app.include_router(public.router)
 app.include_router(workers.router)
 app.include_router(audio.router)
 app.include_router(warehouse.router, prefix="/api/v1/director")
+app.include_router(catalog_media.router)
 
 
 @app.get("/")

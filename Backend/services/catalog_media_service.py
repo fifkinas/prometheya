@@ -1,0 +1,1063 @@
+"""One photograph or one optimised `.glb`, hung on a battery card, a cell or a material.
+
+Two jobs live here and they are not the same job.
+
+**The photograph** is the pipeline `photo_service` already runs, minus the
+segmentation: decode what a director picked off their disk, refuse what is not
+an image, re-encode to WebP. It is deliberately the same decode — the same
+`verify()`-then-reopen, the same EXIF transpose, the same two Ukrainian
+refusals — because a director who is told one thing about a worker's face and
+another about a battery's photograph is being told the rules are arbitrary.
+
+**The model** is the whole of «Ж-2». A director exports a pack out of CAD, runs
+it through `metalrough → dedup → prune → resize 512 → webp → weld → quantize`,
+and uploads the result. Eleven things can be wrong with what arrives, and every
+one of them is a file that would LOAD — three.js reports none of them as an
+error — and then be blank, or white, or eight hundred megabytes of texture on a
+shop-floor phone. So the file is measured before it is kept, and each refusal
+names what was measured and the exact command that repairs it. They are recorded
+in docs/roadmap.md, under the heading
+«Ж-2 — what the measurements of 05.09.2026 changed»;
+nothing below was chosen without one of them.
+
+What is stored is not what was uploaded. An accepted model is re-emitted with
+three things written into it that the browser cannot work out for itself:
+
+- a layer code in every classified mesh node's `extras`, because `GLTFLoader`
+  sanitises node names («JST XH2.54 7P» arrives as `JST_XH254_7P`) and a viewer
+  matching on the CAD name ticks a checkbox and hides nothing;
+- the four metals corrected by `core.material_looks`, because the exporter
+  leaves them as mirrors and the nickel strip swallows the weld points;
+- `extras.layers` and `extras.frame_box` at the root, which `GLTFLoader` copies
+  into `gltf.userData`, so the viewer draws its checkboxes and frames its
+  camera out of the file it already downloaded and asks for nothing else.
+
+Then it is gzipped and the DECOMPRESSED bytes are hashed. Both halves of that
+are deliberate and both are explained where they happen.
+
+Everything in this module that costs CPU is synchronous, and every caller runs
+it through `asyncio.to_thread` — invariant 21, the rule `photo_service` states:
+a 4.6 MB glTF chunk parsed, classified and re-serialised on the event loop is
+the whole backend doing nothing else for the duration.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import hashlib
+import io
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from PIL import Image
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
+
+from core import battery_layers
+from core.errors import NotFoundError, ValidationError
+from core.glb import (
+    Box,
+    Glb,
+    GlbError,
+    box_union,
+    external_uris,
+    image_sizes,
+    mesh_node_box,
+    mesh_node_indices,
+    mesh_triangles,
+    node_world_matrices,
+    read_glb,
+    write_glb,
+)
+from core.material_looks import apply_looks
+from database.models import AdminActionLog, BatteryCell, BatteryConfig, CatalogMedia, Material
+from services import photo_service
+
+# The upload ceilings. Six megabytes is not a guess: the owner's own export is
+# 145,808,700 B and the pipeline brings it to 4,605,292 B, so 6 MB is the
+# measured file plus a third of headroom — enough for the 8S4P pack that is
+# next, and low enough that a file which skipped the pipeline is refused rather
+# than stored. `client_max_body_size 15m` in nginx already covers both this and
+# the photograph plus their multipart envelopes, so neither needs a deploy.
+MAX_MODEL_BYTES = 6 * 1024 * 1024
+MAX_PHOTO_BYTES = 10 * 1024 * 1024
+
+# 500 000 and not 300 000, and the reason is a refusal that would have been
+# wrong: an 8S4P pack — the next article the owner intends to put on a card —
+# is about 400 000 triangles, so a 300 000 ceiling would turn away the owner's
+# own next model on the day he uploaded it. The headroom costs nothing on the
+# wire, because it is `gltf-transform simplify` that brings a heavy export
+# under the ceiling and it keeps the node names the checkboxes stand on.
+MAX_TRIANGLES = 500_000
+
+# The classifier walks one ancestor chain per mesh node and the manifest is one
+# checkbox per layer; 1 500 is six times the 245 nodes the reference pack
+# carries. Past that the file is not a battery, it is a scene.
+MAX_MESH_NODES = 1_500
+
+# The plain export's textures measure 874.6 MiB of VRAM and no shop-floor phone
+# displays that. 512 is what the pipeline's `resize` step produces and what
+# 45.3 MiB of VRAM buys.
+MAX_TEXTURE_SIDE = 512
+
+OWNER_KINDS = ("battery", "cell", "material")
+MEDIA_KINDS = ("photo", "model3d")
+
+# The longest edge a stored photograph keeps. A phone writes 4000 px; a card in
+# the panel is never shown wider than a laptop screen, and 1600 is the same
+# ceiling `photo_service` shrinks a portrait to before segmenting it.
+PHOTO_LONG_SIDE = 1600
+
+# The thumbnail every list draws, and the size the browser's own snapshot of a
+# framed model arrives at. One number for both, because they end up in the same
+# column and on the same card.
+THUMB_SIDE = 512
+
+# WebP at 85 is the quality/size knee for photographs; below it the flat
+# surfaces of a battery case start to band.
+WEBP_QUALITY = 85
+
+# What the browser is told the bytes are. `model/gltf-binary` is the registered
+# type for a `.glb`; getting it wrong is invisible in a fetch() and fatal in an
+# <img>, and every answer this server sends carries `X-Content-Type-Options:
+# nosniff`, so a wrong type is never guessed around.
+MODEL_CONTENT_TYPE = "model/gltf-binary"
+PHOTO_CONTENT_TYPE = "image/webp"
+
+# The extensions a three.js `GLTFLoader` built from `three/examples/jsm` loads
+# with no decoder of its own, plus the `KHR_materials_*` family it reads
+# straight out of the material definition.
+#
+# This list IS the Content-Security-Policy guard, wearing another hat. Draco,
+# meshopt and KTX2 all decode in WebAssembly, and `nginx-ssl.conf` line 34 is
+# `script-src 'self'` with no `wasm-unsafe-eval` and `worker-src 'self'` with
+# no `blob:` — so their decoders cannot run at all on the public host. The trap
+# that makes this a validator rule rather than a note in a document: the port-80
+# `nginx.conf`, which is what the wall tablets are bookmarked to, carries no CSP
+# at all. A Draco-compressed model would therefore work perfectly on the tablet
+# the director tests it on and be silently blank on svarog.net.ua, with no error
+# in any console anybody would think to open.
+ALLOWED_EXTENSIONS = frozenset(
+    {
+        "KHR_mesh_quantization",
+        "EXT_texture_webp",
+        "KHR_texture_transform",
+        "KHR_materials_ior",
+        "KHR_materials_specular",
+        "KHR_materials_clearcoat",
+        "KHR_materials_sheen",
+        "KHR_materials_transmission",
+        "KHR_materials_volume",
+        "KHR_materials_emissive_strength",
+        "KHR_materials_unlit",
+        "KHR_materials_iridescence",
+        "KHR_materials_anisotropy",
+        "KHR_materials_dispersion",
+    }
+)
+
+# Its own name and its own refusal, and deliberately not in the list above and
+# deliberately not counted as an ordinary blocked extension either. three.js
+# dropped spec/gloss in r147: a model still carrying it loads, reports nothing,
+# and draws every metal flat matte. Told «вимкніть Draco» a director would go
+# looking for a compression setting that is already off; the repair is one
+# pipeline step and the message names it.
+SPEC_GLOSS_EXTENSION = "KHR_materials_pbrSpecularGlossiness"
+
+# Above this the scene is not the pack. Measured: the owner's first export is
+# 13x, because the flat cutting layout for the nickel strips lies beside the
+# assembled battery; a legitimate pack whose power leads run off to one side is
+# about 2x. Four is the gap between those two, and it is the reason `frame_box`
+# exists at all — a scene where the layout dominates is a scene where naive
+# auto-framing draws the battery at a third of its size.
+MAX_SCENE_TO_CELLS_RATIO = 4.0
+
+# How many names a refusal prints before it stops. Eight is a sentence a person
+# reads; a hundred and forty is a wall that hides the instruction after it.
+MAX_NAMES_IN_REFUSAL = 8
+
+
+@dataclass(frozen=True)
+class PreparedModel:
+    """An accepted model, stamped and compressed, ready to be stored verbatim."""
+
+    #: The gzipped, stamped GLB — exactly the bytes the `content` column holds.
+    content: bytes
+    #: The DECOMPRESSED length. Every number outside this module means this one.
+    byte_size: int
+    #: Of the DECOMPRESSED bytes. First sixteen characters go into the URL.
+    sha256: str
+    #: What the validator measured, kept so a refusal can be argued with later.
+    report: dict[str, Any]
+    #: The checkbox manifest, or None for a cell's or a material's model.
+    layers: list[dict[str, Any]] | None
+    #: {"min": [x, y, z], "max": [x, y, z]} — the box the camera frames.
+    frame_box: dict[str, list[float]] | None
+
+
+@dataclass(frozen=True)
+class PreparedPhoto:
+    """An accepted photograph, in the two sizes a card and a list ask for."""
+
+    content: bytes
+    thumb: bytes
+    byte_size: int
+    sha256: str
+    thumb_sha256: str
+    report: dict[str, Any]
+
+
+# --- Ukrainian number shapes ----------------------------------------------
+
+
+def _grouped(value: int) -> str:
+    """245 000 with a space between the thousands, the way a Ukrainian reads it.
+
+    An ordinary space and not U+00A0. A non-breaking space is the typographer's
+    answer and the wrong one here: these numbers are compared in tests and
+    pasted into messages to the programmer, and a character that looks like a
+    space and is not is how «expected 500 000, got 500 000» happens.
+    """
+    return f"{value:,}".replace(",", " ")
+
+
+def _decimal(value: float, places: int = 1) -> str:
+    """4.4 -> «4,4». The decimal separator in Ukrainian is a comma."""
+    return f"{value:.{places}f}".replace(".", ",")
+
+
+def _megabytes(byte_count: int) -> str:
+    return _decimal(byte_count / (1024 * 1024))
+
+
+def _names(names: Sequence[str]) -> str:
+    """The first few names, comma-separated, with the tail counted rather than printed."""
+    head = list(names[:MAX_NAMES_IN_REFUSAL])
+    rest = len(names) - len(head)
+    joined = ", ".join(head)
+    return f"{joined} та ще {rest}" if rest > 0 else joined
+
+
+def too_large_refusal(byte_count: int) -> str:
+    """The 413 the router answers with, composed here so the number is one rule.
+
+    In this module rather than in the router because the ceiling and its
+    sentence belong together: a day the limit moves, it moves in one place.
+    """
+    return (
+        f"Файл більший за {MAX_MODEL_BYTES // (1024 * 1024)} МБ "
+        f"({_megabytes(byte_count)} МБ). "
+        "Пропустіть модель через конвеєр: resize 512 → webp → weld → quantize"
+    )
+
+
+# --- the model pipeline ---------------------------------------------------
+
+
+def _strings(gltf: dict[str, Any], key: str) -> list[str]:
+    """`extensionsUsed` / `extensionsRequired`, tolerating what an exporter wrote.
+
+    Absent, not an array, or holding something that is not a string all mean
+    the same thing to the checks below: there is no extension named there. A
+    file that malformed is refused a few lines later by `read_glb`'s own
+    guards, and refusing it HERE would answer with a sentence about Draco.
+    """
+    value = gltf.get(key)
+    if not isinstance(value, list):
+        return []
+    return [entry for entry in value if isinstance(entry, str)]
+
+
+def _texture_report(sizes: Sequence[tuple[str, int, int]]) -> tuple[int, tuple[int, int] | None]:
+    """How many textures exceed 512 on a side, and the largest of them all."""
+    oversized = sum(
+        1 for _, width, height in sizes if width > MAX_TEXTURE_SIDE or height > MAX_TEXTURE_SIDE
+    )
+    largest: tuple[int, int] | None = None
+    for _, width, height in sizes:
+        if largest is None or width * height > largest[0] * largest[1]:
+            largest = (width, height)
+    return oversized, largest
+
+
+def _count_triangles(gltf: dict[str, Any], mesh_nodes: Sequence[int]) -> int:
+    """Triangles as the GPU will actually draw them: summed over NODES.
+
+    Not over `meshes`. A mesh referenced by two nodes is drawn twice, and the
+    budget this number is measured against is a budget on what a phone renders
+    per frame, not on what the file stores once. On every file the pipeline
+    produces the two are the same — `gltf-transform instance` is never run,
+    because it deletes the node names the checkboxes stand on to save 17 KB —
+    so the distinction only ever shows up on a file that came another way, and
+    on that file the larger number is the true one.
+    """
+    nodes = gltf.get("nodes")
+    if not isinstance(nodes, list):
+        return 0
+    total = 0
+    for index in mesh_nodes:
+        mesh_index = nodes[index].get("mesh")
+        if isinstance(mesh_index, bool) or not isinstance(mesh_index, int):
+            continue
+        total += mesh_triangles(gltf, mesh_index)
+    return total
+
+
+def _has_a_named_group(gltf: dict[str, Any]) -> bool:
+    """Whether any node in the file carries a name a person gave it.
+
+    `Geom3D` is the exporter's own wrapper around every single mesh, so a file
+    in which every named node is one of those is a file with no part names at
+    all — an «explode» or a «flatten» export. The prefix is read out of
+    `battery_layers` rather than spelled again here: the two checks have to
+    agree about what an exporter wrapper is called, and two copies of the
+    string is exactly how they would stop agreeing.
+    """
+    nodes = gltf.get("nodes")
+    if not isinstance(nodes, list):
+        return False
+    for node in nodes:
+        name = node.get("name")
+        if not isinstance(name, str):
+            continue
+        stripped = name.strip()
+        if stripped and not stripped.lower().startswith(battery_layers._EXPORTER_LEAF_PREFIX):
+            return True
+    return False
+
+
+def _longest_side(box: Box) -> float:
+    low, high = box
+    return max(high[axis] - low[axis] for axis in range(3))
+
+
+def _as_json_box(box: Box | None) -> dict[str, list[float]] | None:
+    if box is None:
+        return None
+    low, high = box
+    return {"min": [low[0], low[1], low[2]], "max": [high[0], high[1], high[2]]}
+
+
+def _mesh_boxes(glb: Glb, mesh_nodes: Sequence[int]) -> dict[int, Box]:
+    """The world box of every mesh node a scene actually reaches.
+
+    A node no scene reaches gets no world matrix and is skipped rather than
+    placed at the origin: the owner's export carries orphans from the CAD tree,
+    and geometry nobody renders must not enlarge the box the camera frames.
+    """
+    world = node_world_matrices(glb.gltf)
+    boxes: dict[int, Box] = {}
+    for index in mesh_nodes:
+        matrix = world.get(index)
+        if matrix is None:
+            continue
+        box = mesh_node_box(glb, index, matrix)
+        if box is not None:
+            boxes[index] = box
+    return boxes
+
+
+def _refuse_container(raw: bytes) -> Glb:
+    """Parse, or say the one thing a director can act on: this is not a .glb.
+
+    Every `GlbError` becomes this same sentence, not only the ones raised by
+    the header check. A `children` array holding a string, an accessor index
+    past the end of the array — those are files that no reader will open, and
+    the honest instruction for all of them is the same: export a binary glTF 2.0
+    again. A 500 here would tell the director nothing and would put a file they
+    chose off their own disk into the error log as a crash.
+    """
+    try:
+        return read_glb(raw)
+    except GlbError as exc:
+        raise ValidationError(
+            "Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb — не .gltf з папкою і не .obj"
+        ) from exc
+
+
+def _refuse_by_measurement(glb: Glb) -> dict[str, Any]:
+    """Refusals 3 to 8 — the ones every model faces, battery or not.
+
+    Returns what was measured, which is stored beside the file. The question
+    «ця модель була в нормі у вересні» has an answer only if the numbers that
+    accepted the file were kept beside it.
+    """
+    gltf = glb.gltf
+
+    external = external_uris(gltf)
+    if external:
+        raise ValidationError(
+            f"Модель посилається на зовнішні файли: {_names(external)}. "
+            "Експортуйте .glb із вбудованими текстурами"
+        )
+
+    required = _strings(gltf, "extensionsRequired")
+    used = _strings(gltf, "extensionsUsed")
+
+    # Spec/gloss is excluded here so that a file requiring it lands on its own
+    # sentence below instead of on this one. The order of the eleven refusals
+    # puts this check first, and a file that trips both would otherwise be told
+    # to turn off a compressor it never turned on.
+    blocked = [
+        name for name in required if name not in ALLOWED_EXTENSIONS and name != SPEC_GLOSS_EXTENSION
+    ]
+    if blocked:
+        raise ValidationError(
+            f"Модель потребує розширення, яке браузер не завантажить: {_names(blocked)}. "
+            "Вимкніть стиснення Draco, meshopt і KTX2 при експорті"
+        )
+
+    if SPEC_GLOSS_EXTENSION in required or SPEC_GLOSS_EXTENSION in used:
+        raise ValidationError(
+            f"Модель ще використовує {SPEC_GLOSS_EXTENSION} — увесь метал буде матовим. "
+            "Виконайте gltf-transform metalrough"
+        )
+
+    sizes = image_sizes(glb)
+    oversized, largest = _texture_report(sizes)
+    if oversized and largest is not None:
+        raise ValidationError(
+            f"Текстури більші за {MAX_TEXTURE_SIDE}×{MAX_TEXTURE_SIDE}: {oversized} шт., "
+            f"найбільша {largest[0]}×{largest[1]}. "
+            f"Виконайте gltf-transform resize --width {MAX_TEXTURE_SIDE} "
+            f"--height {MAX_TEXTURE_SIDE}"
+        )
+
+    mesh_nodes = mesh_node_indices(gltf)
+    triangles = _count_triangles(gltf, mesh_nodes)
+    if triangles > MAX_TRIANGLES:
+        raise ValidationError(
+            f"Забагато трикутників: {_grouped(triangles)}, "
+            f"дозволено {_grouped(MAX_TRIANGLES)}. "
+            "Виконайте gltf-transform simplify --ratio 0.7"
+        )
+
+    if len(mesh_nodes) > MAX_MESH_NODES:
+        raise ValidationError(
+            f"Забагато деталей: {_grouped(len(mesh_nodes))} вузлів, "
+            f"дозволено {_grouped(MAX_MESH_NODES)}"
+        )
+
+    return {
+        "triangles": triangles,
+        "mesh_nodes": len(mesh_nodes),
+        "images": len(sizes),
+        "max_texture": list(largest) if largest is not None else None,
+        "extensions": sorted(set(used) | set(required)),
+    }
+
+
+def _refuse_a_scene_that_is_not_a_pack(
+    glb: Glb, classification: battery_layers.Classification
+) -> tuple[Box | None, Box | None]:
+    """Refusals 9 to 11, and the box the viewer's camera will frame.
+
+    Returns (frame box, scene box). The frame box is the box of the CELLS,
+    because that is what the battery is; the scene box is what the file
+    happens to contain, which on the owner's own export is thirteen times
+    wider, because the flat preparation layout for the nickel strips was
+    exported lying beside the assembled pack.
+    """
+    if not _has_a_named_group(glb.gltf):
+        raise ValidationError(
+            "У файлі немає жодної названої групи — експорт «розплющений». "
+            "Не використовуйте explode або flatten"
+        )
+
+    if classification.unresolved:
+        raise ValidationError(
+            f"Не вдалося визначити групу для {len(classification.unresolved)} деталей: "
+            f"{_names(classification.unresolved)}. "
+            "Назвіть їх у CAD одним із відомих імен або надішліть файл програмісту"
+        )
+
+    boxes = _mesh_boxes(glb, mesh_node_indices(glb.gltf))
+    scene_box = box_union(boxes.values())
+    cells_box = box_union(
+        box for index, box in boxes.items() if classification.assignments.get(index) == "cells"
+    )
+
+    if scene_box is not None and cells_box is not None:
+        cells_side = _longest_side(cells_box)
+        if cells_side > 0:
+            ratio = _longest_side(scene_box) / cells_side
+            if ratio > MAX_SCENE_TO_CELLS_RATIO:
+                raise ValidationError(
+                    f"Сцена в {_decimal(ratio)} разів ширша за блок комірок — "
+                    "поруч експортовано розкладку. Експортуйте лише зібраний пакет"
+                )
+
+    return cells_box or scene_box, scene_box
+
+
+def _stamp(gltf: dict[str, Any], assignments: dict[int, str]) -> None:
+    """Write the layer code into every classified mesh node's `extras`.
+
+    This is the whole reason the classification happens on the server. three.js
+    hands `extras` back verbatim as `object.userData`, while it SANITISES the
+    node name — «JST XH2.54 7P» arrives as `JST_XH254_7P` — so a viewer that
+    matched on the CAD name would tick «сховати силовий провід» and hide
+    nothing, reporting no error at all. A missing checkbox is a gap a director
+    can see; a checkbox that does nothing is a lie about the model.
+
+    An `extras` that is not an object is replaced rather than merged into. It
+    is not a shape any exporter in this chain writes, and the alternative is a
+    TypeError inside the upload of a file whose only fault is cosmetic.
+    """
+    nodes = gltf.get("nodes")
+    if not isinstance(nodes, list):
+        return
+    for index, code in assignments.items():
+        extras = nodes[index].get("extras")
+        if not isinstance(extras, dict):
+            extras = {}
+            nodes[index]["extras"] = extras
+        extras["layer"] = code
+
+
+def _stamp_root(
+    gltf: dict[str, Any],
+    layers: list[dict[str, Any]] | None,
+    frame_box: dict[str, list[float]] | None,
+) -> None:
+    """Put the manifest and the camera box into the glTF's own root `extras`.
+
+    `GLTFLoader` copies root extras straight into `gltf.userData`, so the
+    viewer has both the moment the file finishes parsing and never makes a
+    second request for them. That matters more than it looks: the checkbox
+    column and the camera framing would otherwise arrive after the model is
+    already on screen, and the panel would draw the battery once at the wrong
+    size and then jump.
+
+    They are stored in the database as well, in `catalog_media.layers` and
+    `catalog_media.frame_box`, and the two are written by this same pass from
+    the same values — which is what stops a list screen and a viewer from ever
+    disagreeing about how many layers a model has.
+    """
+    extras = gltf.get("extras")
+    if not isinstance(extras, dict):
+        extras = {}
+        gltf["extras"] = extras
+    if layers is not None:
+        extras["layers"] = layers
+    if frame_box is not None:
+        extras["frame_box"] = frame_box
+
+
+def prepare_model(raw: bytes, *, owner_kind: str) -> PreparedModel:
+    """Measure, refuse, stamp, compress. Synchronous and slow — call it in a thread.
+
+    The size check is here as well as in the router, and they answer with
+    different statuses on purpose: the router refuses the REQUEST with 413
+    before a byte is decoded, this refuses the VALUE with 422 for every other
+    caller — the CI model-budget gate, and whatever imports a catalogue next.
+    Both say the same sentence, because a director must not learn two different
+    limits from two paths into the same table.
+    """
+    if owner_kind not in OWNER_KINDS:
+        raise ValueError(f"unknown owner kind {owner_kind!r}")
+    if len(raw) > MAX_MODEL_BYTES:
+        raise ValidationError(too_large_refusal(len(raw)))
+
+    glb = _refuse_container(raw)
+    try:
+        report = _refuse_by_measurement(glb)
+
+        classification: battery_layers.Classification | None = None
+        frame_box: Box | None
+        if owner_kind == "battery":
+            # Only a battery has layers. A cell is one object and a material is
+            # a connector or a reel of wire: classifying those against a table
+            # of battery part names would refuse every one of them for a
+            # «невідома деталь» that is the whole model.
+            classification = battery_layers.classify(glb.gltf)
+            frame_box, _scene = _refuse_a_scene_that_is_not_a_pack(glb, classification)
+        else:
+            frame_box = box_union(_mesh_boxes(glb, mesh_node_indices(glb.gltf)).values())
+
+        layers = classification.manifest if classification is not None else None
+        if classification is not None:
+            _stamp(glb.gltf, classification.assignments)
+        # Run for every owner, not only for a battery. The look table is keyed
+        # on four material names measured on the pack; a cell's model carries
+        # none of them and comes out byte-identical, so one code path is
+        # cheaper than a branch that would have to be kept true.
+        corrected = apply_looks(glb.gltf)
+
+        json_box = _as_json_box(frame_box)
+        _stamp_root(glb.gltf, layers, json_box)
+        stamped = write_glb(glb)
+    except GlbError as exc:
+        # Everything the parser can still discover while the file is being
+        # walked — an index past the end of an array, a matrix that is not
+        # sixteen numbers. Same sentence as a bad header, because the repair is
+        # the same one and a 500 would tell the director nothing.
+        raise ValidationError(
+            "Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb — не .gltf з папкою і не .obj"
+        ) from exc
+
+    report["materials_corrected"] = corrected
+    report["layers_resolved_by_material"] = (
+        classification.by_material if classification is not None else None
+    )
+
+    return PreparedModel(
+        # `mtime=0` so that re-compressing the same model twice produces the
+        # same bytes. gzip stamps the current time into its header by default,
+        # which would make two identical uploads two different blobs and turn
+        # any byte-level comparison in a test or a backup diff into noise.
+        content=gzip.compress(stamped, compresslevel=9, mtime=0),
+        byte_size=len(stamped),
+        # Of the DECOMPRESSED bytes, and that is the whole point: gzip is a
+        # transport detail, and re-compressing an unchanged model at a
+        # different level must not read as a new file behind an `immutable`
+        # Cache-Control that is a month long.
+        sha256=hashlib.sha256(stamped).hexdigest(),
+        report=report,
+        layers=layers,
+        frame_box=json_box,
+    )
+
+
+# --- the photograph pipeline ----------------------------------------------
+
+
+def _fit(image: Image.Image, side: int) -> Image.Image:
+    """The picture with its longest edge at `side`, or untouched if already smaller."""
+    if max(image.size) <= side:
+        return image
+    ratio = side / max(image.size)
+    target = (max(1, round(image.width * ratio)), max(1, round(image.height * ratio)))
+    return image.resize(target, Image.Resampling.LANCZOS)
+
+
+def _webp(image: Image.Image) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, format="WEBP", quality=WEBP_QUALITY, method=4)
+    return buffer.getvalue()
+
+
+def prepare_photo(raw: bytes) -> PreparedPhoto:
+    """Uploaded bytes in, two WebP images out. Synchronous and slow.
+
+    The decode is `photo_service._decode`, called by name across the module
+    boundary rather than copied. That is deliberate and it is about the two
+    Ukrainian refusals it raises: «Зображення завелике» and the one that opens
+    «Файл не є зображенням», which name a megapixel ceiling and a list of
+    formats. Copied here they would drift the first time either was corrected,
+    and the plant would then be told two different things about what a
+    photograph may be, depending on whether it is going onto a person or onto
+    a battery.
+
+    WebP and not JPEG, unlike a worker's portrait: these pictures are of dark
+    cases and bright metal against a workshop bench, and WebP at the same
+    quality is roughly a third smaller on exactly that material. Nothing on the
+    shop floor still runs a browser that cannot read it.
+    """
+    image = photo_service._decode(raw)
+    full = _fit(image, PHOTO_LONG_SIDE)
+    thumb = _fit(full, THUMB_SIDE)
+
+    content = _webp(full)
+    thumb_bytes = _webp(thumb)
+    return PreparedPhoto(
+        content=content,
+        thumb=thumb_bytes,
+        byte_size=len(content),
+        sha256=hashlib.sha256(content).hexdigest(),
+        thumb_sha256=hashlib.sha256(thumb_bytes).hexdigest(),
+        report={
+            "width": full.width,
+            "height": full.height,
+            "source_bytes": len(raw),
+            "thumb_bytes": len(thumb_bytes),
+        },
+    )
+
+
+def prepare_snapshot(raw: bytes) -> tuple[bytes, str]:
+    """The browser's snapshot of a framed model, normalised into a stored thumbnail.
+
+    Re-encoded rather than trusted, even though the panel is what produced it.
+    What arrives is whatever `canvas.toBlob` was asked for by a frontend this
+    module does not version with: a PNG four times the size, or a picture at
+    the device pixel ratio of somebody's phone. Re-encoding costs milliseconds
+    and makes every thumbnail in the catalogue the same thing.
+    """
+    image = photo_service._decode(raw)
+    thumb = _webp(_fit(image, THUMB_SIDE))
+    return thumb, hashlib.sha256(thumb).hexdigest()
+
+
+# --- the owners -----------------------------------------------------------
+
+# Which column of the discriminated union each owner kind fills. The table
+# carries three real foreign keys with CASCADE rather than a `(kind, id)` pair,
+# so that a battery card deleted from the panel takes its model with it instead
+# of leaving a blob nothing points at in every nightly dump — see the model.
+_OWNER_COLUMNS: dict[str, InstrumentedAttribute[int | None]] = {
+    "battery": CatalogMedia.battery_id,
+    "cell": CatalogMedia.cell_id,
+    "material": CatalogMedia.material_id,
+}
+
+# The unique constraint the upsert resolves against, one per owner column. By
+# name rather than by column list, because these are plain UNIQUE constraints
+# and naming them is what makes the ON CONFLICT clause say out loud which rule
+# it expects to collide with.
+_OWNER_CONSTRAINTS = {
+    "battery": "uq_catalog_media_battery_kind",
+    "cell": "uq_catalog_media_cell_kind",
+    "material": "uq_catalog_media_material_kind",
+}
+
+_OWNER_MISSING = {
+    "battery": "Батарею не знайдено",
+    "cell": "Елемент не знайдено",
+    "material": "Матеріал не знайдено",
+}
+
+# Genitive, because every sentence they appear in reads «... для батареї «X»».
+_OWNER_GENITIVE = {"battery": "батареї", "cell": "елемента", "material": "матеріалу"}
+
+_KIND_WORD = {"photo": "фото", "model3d": "3D-модель"}
+
+_MEDIA_MISSING = {
+    "photo": "Фото не знайдено",
+    "model3d": "3D-модель не знайдено",
+}
+
+
+def _owner_column(owner_kind: str) -> InstrumentedAttribute[int | None]:
+    column = _OWNER_COLUMNS.get(owner_kind)
+    if column is None:
+        raise ValueError(f"unknown owner kind {owner_kind!r}")
+    return column
+
+
+async def _require_owner(db: AsyncSession, owner_kind: str, owner_id: int) -> str:
+    """The owner's own name, or a Ukrainian 404 saying which kind was not found.
+
+    Checked before anything is written, and the name is what the journal line
+    prints: «Оновлено 3D-модель для батареї «PRO-6S3P-21700-EVE50E-01»» is a
+    record somebody can read a year later, and an id is not.
+
+    One narrow column is selected and never the row. `Material` carries a
+    Decimal stock the caller has no use for and `BatteryConfig` carries thirty
+    columns; this question is «does it exist and what is it called».
+    """
+    if owner_kind == "battery":
+        stmt = select(BatteryConfig.name).where(BatteryConfig.id == owner_id)
+    elif owner_kind == "cell":
+        stmt = select(BatteryCell.code).where(BatteryCell.id == owner_id)
+    elif owner_kind == "material":
+        stmt = select(Material.name).where(Material.id == owner_id)
+    else:
+        raise ValueError(f"unknown owner kind {owner_kind!r}")
+
+    name = (await db.execute(stmt)).scalar_one_or_none()
+    if name is None:
+        raise NotFoundError(_OWNER_MISSING[owner_kind])
+    return str(name)
+
+
+# --- storage --------------------------------------------------------------
+
+
+def _values(kind: str, prepared: PreparedModel | PreparedPhoto) -> dict[str, Any]:
+    """The columns one accepted file writes, whichever kind of file it is."""
+    if isinstance(prepared, PreparedModel):
+        return {
+            "kind": kind,
+            "content": prepared.content,
+            "content_type": MODEL_CONTENT_TYPE,
+            # The gzipped bytes ARE what is stored, and the response hands them
+            # to the browser with this exact string in `Content-Encoding`. 57 %
+            # off the wire, no nginx change, and no per-request CPU — the file
+            # is compressed once, at upload, at level 9.
+            "content_encoding": "gzip",
+            "byte_size": prepared.byte_size,
+            "sha256": prepared.sha256,
+            # A replaced model invalidates the snapshot taken of the old one.
+            # Left in place it would be a thumbnail of a different battery, and
+            # that is worse than the file name the card falls back to.
+            "thumb": None,
+            "thumb_sha256": None,
+            "report": prepared.report,
+            # Wrapped in an object rather than stored as the bare array, because
+            # the column is `Mapped[dict[str, Any] | None]`. The viewer never
+            # reads this column — it reads the same manifest out of the file's
+            # own root `extras`, which IS a bare array.
+            "layers": {"layers": prepared.layers} if prepared.layers is not None else None,
+            "frame_box": prepared.frame_box,
+        }
+    return {
+        "kind": kind,
+        "content": prepared.content,
+        "content_type": PHOTO_CONTENT_TYPE,
+        # WebP is already compressed; gzip over it buys nothing but CPU.
+        "content_encoding": "identity",
+        "byte_size": prepared.byte_size,
+        "sha256": prepared.sha256,
+        "thumb": prepared.thumb,
+        "thumb_sha256": prepared.thumb_sha256,
+        "report": prepared.report,
+        "layers": None,
+        "frame_box": None,
+    }
+
+
+async def store(
+    db: AsyncSession,
+    *,
+    owner_kind: str,
+    owner_id: int,
+    kind: str,
+    prepared: PreparedModel | PreparedPhoto,
+    actor_name: str,
+) -> CatalogMedia:
+    """Put a file on a card, replacing whatever was there. Returns the stored row.
+
+    An upsert against the natural key rather than select-then-insert
+    (invariant 8, the shape `save_worker_photo` uses): two directors on one card
+    would otherwise race between the read and the write, and the loser would get
+    an IntegrityError where a replaced file was meant.
+    """
+    if kind not in MEDIA_KINDS:
+        raise ValueError(f"unknown media kind {kind!r}")
+    owner_name = await _require_owner(db, owner_kind, owner_id)
+
+    values = _values(kind, prepared)
+    values[_owner_column(owner_kind).key] = owner_id
+    values["uploaded_by_name"] = actor_name
+
+    # Everything except the owner, the kind and who first uploaded it: the
+    # original uploader is a tombstone and a replacement is not a new file's
+    # birth. `updated_at` moves on its own — the column carries `onupdate`.
+    replaced = {
+        column: value
+        for column, value in values.items()
+        if column not in ("kind", "uploaded_by_name", _owner_column(owner_kind).key)
+    }
+    stmt = (
+        pg_insert(CatalogMedia)
+        .values(**values)
+        .on_conflict_do_update(
+            constraint=_OWNER_CONSTRAINTS[owner_kind],
+            set_=replaced,
+        )
+        .returning(CatalogMedia)
+    )
+    row = (await db.scalars(stmt)).one()
+
+    size = (
+        f"{_megabytes(prepared.byte_size)} МБ"
+        if isinstance(prepared, PreparedModel)
+        else f"{prepared.byte_size // 1024} КБ"
+    )
+    db.add(
+        AdminActionLog(
+            admin_name=actor_name,
+            # «Каталог» and deliberately not «Фото»: core/journal_policy.py
+            # purges «Фото» after thirty days because a roster portrait is
+            # personal data with a retention rule, while a catalogue change is
+            # a change to what the plant builds and is kept forever. Being a
+            # value outside KEEP_FOREVER_SQL's exclusion list, it needs no
+            # migration to be kept.
+            action_type="Каталог",
+            description=(
+                f"Оновлено {_KIND_WORD[kind]} для "
+                f"{_OWNER_GENITIVE[owner_kind]} «{owner_name}» ({size})"
+            ),
+        )
+    )
+    await db.commit()
+    return row
+
+
+async def store_snapshot(
+    db: AsyncSession,
+    *,
+    owner_kind: str,
+    owner_id: int,
+    thumb: bytes,
+    thumb_sha256: str,
+) -> None:
+    """Attach the snapshot the browser took of a model's first framed view.
+
+    There is no renderer in the backend image and there is deliberately no glTF
+    library to add one, so this is the only way a model gets a thumbnail at all.
+    It is not journalled: it is not a decision anybody made, it is the panel
+    finishing the upload it was already told about a second earlier, and a
+    second «Каталог» line per model would make the journal harder to read for
+    no fact it does not already carry.
+    """
+    await _require_owner(db, owner_kind, owner_id)
+    column = _owner_column(owner_kind)
+    result = await db.execute(
+        select(CatalogMedia).where(column == owner_id, CatalogMedia.kind == "model3d")
+    )
+    row = result.scalar_one_or_none()
+    if row is None:
+        raise NotFoundError(_MEDIA_MISSING["model3d"])
+
+    row.thumb = thumb
+    row.thumb_sha256 = thumb_sha256
+    await db.commit()
+
+
+async def load(db: AsyncSession, *, owner_kind: str, owner_id: int, kind: str) -> CatalogMedia:
+    """The stored row, bytes and all. The one place that reads `content`."""
+    if kind not in MEDIA_KINDS:
+        raise ValueError(f"unknown media kind {kind!r}")
+    column = _owner_column(owner_kind)
+    result = await db.execute(
+        select(CatalogMedia).where(column == owner_id, CatalogMedia.kind == kind)
+    )
+    row = result.scalar_one_or_none()
+    if row is None:
+        raise NotFoundError(_MEDIA_MISSING[kind])
+    return row
+
+
+async def load_thumb(
+    db: AsyncSession, *, owner_kind: str, owner_id: int, kind: str
+) -> tuple[bytes, str]:
+    """The 512-pixel thumbnail and its digest, without reading the file itself.
+
+    A separate query and not `load(...).thumb`, and the whole table exists for
+    this reason: the model is 4.6 MB and the thumbnail is a few tens of
+    kilobytes, and a catalogue screen drawing thirty cards would otherwise pull
+    a hundred and forty megabytes out of Postgres to show thirty small pictures.
+
+    A model whose snapshot has not come back yet has no thumbnail, and the
+    refusal says what to do about it rather than 404-ing on the whole card.
+    """
+    if kind not in MEDIA_KINDS:
+        raise ValueError(f"unknown media kind {kind!r}")
+    column = _owner_column(owner_kind)
+    result = await db.execute(
+        select(CatalogMedia.thumb, CatalogMedia.thumb_sha256).where(
+            column == owner_id, CatalogMedia.kind == kind
+        )
+    )
+    row = result.first()
+    if row is None:
+        raise NotFoundError(_MEDIA_MISSING[kind])
+    if row.thumb is None or row.thumb_sha256 is None:
+        raise NotFoundError(
+            "Мініатюру ще не збережено — відкрийте модель у переглядачі, щоб панель зробила знімок"
+        )
+    return row.thumb, row.thumb_sha256
+
+
+async def remove(
+    db: AsyncSession, *, owner_kind: str, owner_id: int, kind: str, actor_name: str
+) -> None:
+    """Take a file off a card. The card falls back to its name and its numbers."""
+    if kind not in MEDIA_KINDS:
+        raise ValueError(f"unknown media kind {kind!r}")
+    owner_name = await _require_owner(db, owner_kind, owner_id)
+    column = _owner_column(owner_kind)
+    result = await db.execute(
+        select(CatalogMedia).where(column == owner_id, CatalogMedia.kind == kind)
+    )
+    row = result.scalar_one_or_none()
+    if row is None:
+        raise NotFoundError(_MEDIA_MISSING[kind])
+
+    await db.delete(row)
+    db.add(
+        AdminActionLog(
+            admin_name=actor_name,
+            action_type="Каталог",
+            description=(
+                f"Видалено {_KIND_WORD[kind]} з {_OWNER_GENITIVE[owner_kind]} «{owner_name}»"
+            ),
+        )
+    )
+    await db.commit()
+
+
+async def versions_for(
+    db: AsyncSession, owner_kind: str, owner_ids: Sequence[int]
+) -> dict[int, dict[str, str | None]]:
+    """Which of these cards carry media, and the cache key of each file.
+
+    Versions only — never the bytes, and this is the promise the whole table
+    was split out to keep. `list_battery_configs` runs when the print screen
+    opens and `get_materials` runs on every warehouse screen; a model dragged
+    into either of those by accident is 4.6 MB per card.
+
+    The value is the first sixteen characters of the digest, which is what goes
+    into the `?v=` of the URL. Sixteen hex characters is sixty-four bits — a
+    collision between two files in one plant's catalogue is not a thing that
+    happens — and the whole digest in every row of a list is bytes nobody reads.
+
+    Owners with no media at all are simply absent, rather than present with
+    three nulls: the caller already has to handle the missing key for a card
+    created after the query ran.
+    """
+    if not owner_ids:
+        return {}
+    column = _owner_column(owner_kind)
+    result = await db.execute(
+        select(column, CatalogMedia.kind, CatalogMedia.sha256, CatalogMedia.thumb_sha256).where(
+            column.in_(owner_ids)
+        )
+    )
+
+    versions: dict[int, dict[str, str | None]] = {}
+    for owner_id, kind, digest, thumb_digest in result.all():
+        if owner_id is None:
+            continue
+        entry = versions.setdefault(
+            owner_id, {"photo": None, "model3d": None, "model3d_thumb": None}
+        )
+        entry[kind] = digest[:16]
+        if kind == "model3d":
+            entry["model3d_thumb"] = thumb_digest[:16] if thumb_digest else None
+    return versions
+
+
+def media_block(versions: dict[int, dict[str, str | None]], owner_id: int) -> dict[str, str | None]:
+    """The `media` key of one list row, with every field present.
+
+    A helper and not an inline `.get`, because three separate list builders —
+    batteries, cells, materials — have to produce the SAME three keys. A row
+    that silently lacked `model3d_thumb` would be a card whose thumbnail never
+    appears, on one screen out of three, with nothing anywhere saying why.
+    """
+    found = versions.get(owner_id)
+    return {
+        "photo": found["photo"] if found else None,
+        "model3d": found["model3d"] if found else None,
+        "model3d_thumb": found["model3d_thumb"] if found else None,
+    }
+
+
+# --- the async wrappers ---------------------------------------------------
+#
+# Every CPU step above runs in a thread here and nowhere else, which is the
+# rule `photo_service` states and the reason its `process_photo` is
+# synchronous: the functions stay callable from a test and from the CI budget
+# gate with no event loop in sight, and the one place that has a loop is the
+# one place that has to hand the work to a thread. A 4.6 MB glTF chunk parsed,
+# classified, stamped and re-serialised on the loop is every tablet in the
+# plant waiting for one director's upload.
+
+
+async def prepare_model_async(raw: bytes, *, owner_kind: str) -> PreparedModel:
+    return await asyncio.to_thread(prepare_model, raw, owner_kind=owner_kind)
+
+
+async def prepare_photo_async(raw: bytes) -> PreparedPhoto:
+    return await asyncio.to_thread(prepare_photo, raw)
+
+
+async def prepare_snapshot_async(raw: bytes) -> tuple[bytes, str]:
+    return await asyncio.to_thread(prepare_snapshot, raw)

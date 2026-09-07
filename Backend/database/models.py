@@ -1,6 +1,7 @@
 import enum
 from datetime import date, datetime, time
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
     Boolean,
@@ -17,7 +18,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy import text as sa_text
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 from sqlalchemy.types import Numeric
@@ -1853,6 +1854,178 @@ class BatteryRename(Base):
         # unique — one article can be corrected twice, and a name freed by a
         # rename can legitimately be given to a later card.
         Index("ix_battery_renames_old_name", "old_name"),
+    )
+
+
+# 🔥 ENTITY 4e: the picture or the 3D model a catalogue card carries
+class CatalogMedia(Base):
+    """One photograph or one 3D model, hung on a battery card, a cell or a material.
+
+    A table of its own rather than a pair of columns on each of the three
+    cards, and the reason is the one `WorkerPhoto` gives about the roster:
+    `select(BatteryConfig)` runs on every foreman tablet when the battery
+    picker opens, `select(Material)` runs on every warehouse screen, and a blob
+    column would be dragged across the wire by every one of those queries
+    whether or not anybody wanted to look at a picture. The optimised model
+    measured on 05.09.2026 is 4,605,292 B; a list query that fetched it by
+    accident would move four and a half megabytes per card. Nothing in this
+    table is read unless a browser asks for the file itself.
+
+    In Postgres rather than on a disk, which is the other half of the same
+    decision. The only writable mount the backend has is `./Backend/logs`, and
+    a file written there is lost the next time the image is rebuilt; the
+    database has a nightly encrypted backup whose restore is verified in CI
+    (docs/backups.md). A model a director uploaded once and cannot upload again
+    -- the source export is 145,808,700 B and lives on his own machine -- is
+    worth more than the bytes it costs to back it up.
+
+    `sha256` is what makes the URL cacheable, the job `worker_photos.version`
+    does for a face. The file is served with a long `Cache-Control` and
+    `immutable`, so a replacement would otherwise stay invisible behind a
+    browser cache for as long as the header says; the first sixteen hex
+    characters of this digest are in the path, and replacing the model changes
+    the digest, which is a different URL. The digest is of the DECOMPRESSED
+    bytes on purpose: gzip is a transport detail, and re-compressing the same
+    model at a different level must not read as a new file.
+
+    `content_encoding` is why a 4.6 MB model costs 1.9 MB on the wire without
+    touching nginx. The gzipped bytes are what is stored, and the response
+    carries `Content-Encoding: gzip` verbatim -- so the saving costs no CPU per
+    request, and `byte_size` below stays the number a person would see if they
+    saved the file, not the number the column happens to hold.
+    """
+
+    __tablename__ = "catalog_media"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    # Three nullable owners with exactly one of them filled, rather than the
+    # `(owner_kind, owner_id)` pair docs/database.md line 283 records as the
+    # attach point. That pair cannot be a foreign key at all: it names three
+    # tables from one column, so a battery card deleted from the panel would
+    # leave a blob behind that nothing points at and no screen can reach, and
+    # the nightly dump would carry it forever. Three real foreign keys with
+    # CASCADE mean the media dies with the thing it describes, and
+    # `ck_catalog_media_one_owner` is what keeps the shape a discriminated
+    # union rather than three independent columns.
+    battery_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("battery_configs.id", name="fk_catalog_media_battery", ondelete="CASCADE"),
+        nullable=True,
+    )
+    cell_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("battery_cells.id", name="fk_catalog_media_cell", ondelete="CASCADE"),
+        nullable=True,
+    )
+    material_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("materials.id", name="fk_catalog_media_material", ondelete="CASCADE"),
+        nullable=True,
+    )
+    # «photo» or «model3d». A CHECK and not a PostgreSQL enum type, the house
+    # rule stated at the top of this file: a CHECK is one statement to change
+    # the day a datasheet or a video wants to live here too.
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    # A photo is WebP. A model is the GZIPPED stamped GLB -- stamped, because
+    # the layer code the viewer's checkboxes read is written into the glTF
+    # `extras` by the server at upload and is never matched in the browser:
+    # `GLTFLoader` sanitises node names, turning «JST XH2.54 7P» into
+    # `JST_XH254_7P`, so a browser matching on the CAD name hides nothing and
+    # reports no error at all.
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    content_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    # «identity» or «gzip», stored as the value of the response header rather
+    # than as a flag, so the serving path has nothing to translate and cannot
+    # translate it wrongly. Photos are `identity`: WebP is already compressed
+    # and gzip over it buys nothing but CPU.
+    content_encoding: Mapped[str] = mapped_column(
+        String(10), nullable=False, server_default=sa_text("'identity'")
+    )
+    # The DECOMPRESSED length, which is the only length anybody outside this
+    # table asks about: the 6 MB upload limit is measured against it, the panel
+    # prints it beside the file name, and the model-budget gate in CI reads it.
+    # `octet_length(content)` would answer with the compressed size for a model
+    # and the real size for a photo, which is two different questions wearing
+    # one name.
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    # WebP 512. For a photo it is the same picture made small enough to put a
+    # hundred of on one screen; for a model it is a snapshot the browser takes
+    # of the first framed view, because there is no renderer in the backend
+    # image and there is deliberately no glTF library to add one. NULL means
+    # the snapshot has not come back yet, and the card then shows the file name
+    # rather than a broken frame.
+    thumb: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    thumb_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # What the validator measured, kept because a refusal a director argues
+    # with is unanswerable otherwise: the triangle count, the largest texture,
+    # the extensions the file declares, the parts the classifier could not
+    # place. A file that was accepted carries the same measurements, which is
+    # what makes «ця модель була в нормі у вересні» a question with an answer.
+    report: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # The checkbox manifest, battery models only: the seven layers, the
+    # Ukrainian label of each and how many nodes it claimed. It is written once
+    # at upload, by the same pass that stamps the `extras`, so the panel draws
+    # its checkboxes from the database and never from a second classification
+    # that could disagree with the file it is showing.
+    layers: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # {"min": [x, y, z], "max": [x, y, z]} of the battery itself, so the viewer
+    # never guesses the camera. Guessing was measured and is wrong here: the
+    # owner's export carries the flat preparation layout beside the assembled
+    # pack, so the scene bounding box is thirteen times the battery's width and
+    # naive auto-framing draws the battery at a third of its size on a phone.
+    frame_box: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # The name and not the id, the shape every tombstone in this schema uses:
+    # who put a picture on a card outlives their account.
+    uploaded_by_name: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # Replacing a file is an UPDATE of this row and not a second row, so this
+    # stamp answers «коли замінили» and the panel prints it beside the digest.
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        # Exactly one owner. `num_nonnulls` counts the filled columns in one
+        # expression, so a fourth owner one day is one word here rather than a
+        # rewritten tangle of booleans -- and both failures it catches are
+        # real: a row naming a battery AND a cell would be shown twice under
+        # two different things, and a row naming none would be a blob no screen
+        # can reach and no CASCADE can collect.
+        CheckConstraint(
+            "num_nonnulls(battery_id, cell_id, material_id) = 1",
+            name="ck_catalog_media_one_owner",
+        ),
+        CheckConstraint("kind IN ('photo', 'model3d')", name="ck_catalog_media_kind"),
+        # The two values the serving path knows how to put in the header. A
+        # third one stored here would be sent to the browser verbatim, and the
+        # file would arrive as bytes nothing can decode.
+        CheckConstraint(
+            "content_encoding IN ('identity', 'gzip')", name="ck_catalog_media_encoding"
+        ),
+        # A zero-byte file is not a file. It is what a cut upload leaves
+        # behind, and it would be stored, hashed and served as a picture that
+        # renders as nothing at all.
+        CheckConstraint("byte_size > 0", name="ck_catalog_media_byte_size"),
+        # Lower-case hex and exactly 64 of it, because the first sixteen
+        # characters go into a URL path. `hexdigest()` produces exactly this
+        # shape; anything else in this column is not a digest, and the cache
+        # key would then be sixteen characters of whatever it is.
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="ck_catalog_media_sha256"),
+        # One photo and one model per card, per cell, per material -- and these
+        # three are PLAIN unique constraints rather than partial indexes on
+        # purpose. Postgres treats NULLs as distinct, so UNIQUE(battery_id,
+        # kind) permits any number of rows whose `battery_id` is NULL, which is
+        # every cell's and every material's media, while permitting exactly one
+        # row per real battery id and kind. That is precisely the rule wanted,
+        # it needs no `WHERE battery_id IS NOT NULL`, and unlike a partial
+        # index it is a constraint the schema-contract test can see in
+        # `pg_constraint` beside the CHECKs above.
+        UniqueConstraint("battery_id", "kind", name="uq_catalog_media_battery_kind"),
+        UniqueConstraint("cell_id", "kind", name="uq_catalog_media_cell_kind"),
+        UniqueConstraint("material_id", "kind", name="uq_catalog_media_material_kind"),
     )
 
 
