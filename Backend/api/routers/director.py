@@ -5,9 +5,10 @@ from decimal import Decimal
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic import ValidationError as PayloadInvalid
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -20,6 +21,7 @@ from database.config import get_db
 from database.models import Shift, Worker
 from services import (
     admin_service,
+    battery_import,
     defect_service,
     director_batteries,
     director_cells,
@@ -158,6 +160,15 @@ class BatteryConfigPayload(BaseModel):
     geometry: str | None = Field(default=None, max_length=120, pattern=r"^[^\r\n]*$")
     cell_layout: str | None = Field(default=None, max_length=120, pattern=r"^[^\r\n]*$")
     video_url: str | None = Field(default=None, max_length=500, pattern=r"^[^\r\n]*$")
+    # Three bench facts of the pack («Ж-3»). Lengths travel in MILLIMETRES,
+    # which is what the column stores; the panel shows centimetres and converts
+    # at its own edge, so there is exactly one unit on the wire and in the
+    # database. The catalogue this came from spells the same column «15 см»,
+    # «7,5 см» and «10см», and picking a unit here is what stops that
+    # disagreement travelling any further.
+    wire_length_mm: int | None = Field(default=None, gt=0)
+    balancer_length_mm: int | None = Field(default=None, gt=0)
+    weld_strip: str | None = Field(default=None, max_length=120, pattern=r"^[^\r\n]*$")
     # The whole list, every time: the screen edits a card as one thing, and a
     # wholesale replace is the only shape that cannot leave a reorder half done.
     # 20 lines is far past anything that fits on a 58x40 sticker.
@@ -1229,6 +1240,94 @@ async def delete_battery(
     """
     data = await director_batteries.delete_battery_config(db, battery_id, current_user)
     return {"status": "success", "data": data}
+
+
+# The ceiling on an uploaded workbook. An .xlsx of two thousand catalogue rows
+# is under a megabyte; ten leaves room for a book somebody has pasted a logo
+# and a decade of formatting into, and stops a 200 MB export from being read.
+MAX_WORKBOOK_BYTES = 10 * 1024 * 1024
+
+
+def _validate_merged_card(values: dict) -> None:
+    """A whole battery card, judged by the payload the editing modal posts.
+
+    Handed to the importer so that one model decides what a card may hold. The
+    alternative — a second copy of those rules inside `battery_import` — is the
+    shape in which a weight without a unit passes the importer, fails
+    `ck_battery_configs_weight_unit` at COMMIT, and takes down every other row
+    in the file with a sentence about a constraint.
+
+    The first message is the one raised. A row that is wrong in two ways is
+    still one row to fix, and pydantic orders its errors by field, so the
+    sentence a person reads is about the first field the card declares.
+    """
+    try:
+        BatteryConfigPayload(**values)
+    except PayloadInvalid as refused:
+        first = refused.errors()[0]
+        message = str(first.get("msg", ""))
+        # pydantic prefixes what a validator raised with «Value error, ». The
+        # sentence behind it is the Ukrainian one written for the modal, and
+        # that is what has to reach the import report.
+        raise ValueError(message.removeprefix("Value error, ")) from refused
+
+
+@router.post(
+    "/batteries/import",
+    dependencies=[Depends(RateLimit("battery_import", limit=30, window=600))],
+)
+async def import_batteries(
+    dry_run: bool = Query(default=True),
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Read a catalogue workbook onto the battery cards («Ж-3»).
+
+    Two calls with the same file: `dry_run=true` says what would happen and
+    writes nothing, `dry_run=false` does it. The preview is not advisory — the
+    panel will not offer «Застосувати» until it has one — because this route
+    can create hundreds of cards in a transaction and «I did not know it would
+    do that» is not a state the plant's catalogue should be reachable from.
+
+    The apply plans the file again rather than replaying a report the browser
+    sends back. Between the two calls somebody may have created one of these
+    cards by hand, and a create replayed blindly against it is a unique
+    violation that costs the other rows their import.
+
+    Rate-limited at thirty per ten minutes: each call parses a workbook and
+    reads every battery card, and that is not work a screen should be able to
+    ask for in a loop. The size ceiling answers 413 before a byte is parsed —
+    a fact about the request, not about the spreadsheet inside it.
+    """
+    raw = await file.read(MAX_WORKBOOK_BYTES + 1)
+    if len(raw) > MAX_WORKBOOK_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Файл більший за 10 МБ. Видаліть із книги зайві аркуші й картинки "
+            "або розділіть її на кілька",
+        )
+    if not raw:
+        raise HTTPException(status_code=422, detail="Файл порожній")
+
+    # openpyxl parses XML and this is the slow half of the whole feature —
+    # off the event loop, or one import stalls every other request on the
+    # worker (invariant 21). A file-level refusal is a `ValidationError` and
+    # travels to the 422 handler in main.py untouched; the row-level ones are
+    # not exceptions at all, they are rows of the report below.
+    sheet = await asyncio.to_thread(battery_import.read_sheet, raw)
+
+    if dry_run:
+        report = await battery_import.preview(db, sheet, _validate_merged_card)
+    else:
+        report = await battery_import.apply(
+            db,
+            sheet,
+            filename=file.filename or "без назви",
+            director=current_user,
+            validate=_validate_merged_card,
+        )
+    return {"status": "success", "data": report}
 
 
 # ==========================================

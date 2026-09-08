@@ -73,6 +73,13 @@ class Payload:
         self.geometry = kw.get("geometry")
         self.cell_layout = kw.get("cell_layout")
         self.video_url = kw.get("video_url")
+        # And «Ж-3» widened it again, for the same reason and with the same
+        # answer: three bench facts of the pack that nothing derives -- the two
+        # lead lengths in millimetres and the weld strip -- default to None
+        # here because a card nobody has put a tape measure to has not got them.
+        self.wire_length_mm = kw.get("wire_length_mm")
+        self.balancer_length_mm = kw.get("balancer_length_mm")
+        self.weld_strip = kw.get("weld_strip")
         self.label_lines = kw.get("label_lines", [])
 
 

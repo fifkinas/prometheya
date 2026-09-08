@@ -62,6 +62,8 @@ The deep rules live in `docs/`; each records defects that actually shipped. Read
 | Shift close/export/merge, timesheets, scheduler jobs, reports | `docs/shifts-and-exports.md` |
 | Warehouse, stock, `BatterySpec`, material transactions | `docs/warehouse.md` |
 | Printers, EZPL, label layouts, the print queue | `docs/printing.md` |
+| Catalogue photos and 3D models, the GLB validator, the viewer | `docs/3d-models.md` |
+| Reading a catalogue spreadsheet onto the battery cards | `docs/battery-import.md` |
 | The radio, announcements, ducking, TTS, the «Звук» tab | `docs/audio-runbook.md` |
 | Frontend styling, state, API layer, dashboards, PWA | `docs/frontend.md` |
 | CI, tsconfigs, Node version, `deploy.yml`, Dockerfiles, secrets | `docs/ci.md` |

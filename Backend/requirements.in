@@ -54,6 +54,15 @@ Pillow>=10.0.0
 # the app does not merely reject the upload, it raises on import of the route.
 python-multipart>=0.0.9
 
+# --- Reading a catalogue spreadsheet («Ж-3») ---------------------------------
+# xlsxwriter above WRITES workbooks and cannot read one; pandas.read_excel would
+# need this same package underneath and would hand back a frame that has already
+# guessed at types and dropped the two-row header the plant's catalogue uses.
+# openpyxl is read with `read_only=True, data_only=True`: rows stream instead of
+# building a full object tree, and a formula cell yields the value Excel last
+# calculated rather than «=B4*3».
+openpyxl>=3.1.0
+
 # The background cut-out, run locally on the CPU. MIT, no API key, no network
 # at runtime: the u2net_human_seg weights are baked into the image at build
 # time (see the Dockerfile), so a worker's photograph never leaves the plant.

@@ -213,6 +213,10 @@ CONSTRAINT_MESSAGES = {
     "ck_battery_configs_revision": "Ревізія — від 01 до 99",
     "ck_battery_configs_norm_weld": "Норма зварювання має бути більшою за нуль або порожньою",
     "ck_battery_configs_text_no_newlines": "Опис картки не може містити перенос рядка",
+    "ck_battery_configs_wire_length": "Довжина силового проводу має бути більшою за нуль "
+    "або порожньою",
+    "ck_battery_configs_balancer_length": "Довжина балансира має бути більшою за нуль "
+    "або порожньою",
     # Unreachable from a form that saves the whole card at once: the server
     # derives the parts from the name it is about to store. It is here for the
     # write that skips that step — a script, a psql session, or a card saved

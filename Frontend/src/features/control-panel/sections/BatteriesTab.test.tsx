@@ -64,6 +64,9 @@ const BATTERY: BatteryConfig = {
     geometry: null,
     cell_layout: null,
     video_url: null,
+    wire_length_mm: null,
+    balancer_length_mm: null,
+    weld_strip: null,
     label_lines: [{ label: 'Ємність', value: '15 Ah' }],
 };
 
@@ -285,6 +288,9 @@ describe('BatteriesTab', () => {
                 geometry: null,
                 cell_layout: null,
                 video_url: null,
+                wire_length_mm: null,
+                balancer_length_mm: null,
+                weld_strip: null,
                 label_lines: [{ label: 'Ємність', value: '15 Ah' }],
             }),
         );

@@ -42,6 +42,16 @@ export interface CardDraft {
     geometry: string;
     cell_layout: string;
     video_url: string;
+    /**
+     * The two lead lengths, in CENTIMETRES, which is the only place in the
+     * system that unit exists («Ж-3»). The column stores millimetres and the
+     * payload carries millimetres; a person measuring a lead against a bench
+     * says «сім із половиною сантиметрів», so that is what the field asks for
+     * and `cmToMm` is the one place the two meet.
+     */
+    wire_length_cm: string;
+    balancer_length_cm: string;
+    weld_strip: string;
     label_lines: BatteryLabelLine[];
 }
 
@@ -62,6 +72,43 @@ export const parseWeight = (raw: string): string => {
         .split(',');
     if (!fraction.length) return whole;
     return `${whole},${fraction.join('').slice(0, 3)}`;
+};
+
+/**
+ * A length in centimetres: digits, one comma, ONE decimal place.
+ *
+ * One decimal and not two, because a tenth of a centimetre is exactly one
+ * millimetre and the column stores whole millimetres. Allowing «7,55» would
+ * mean the field accepted a number the card then rounded, and a measurement
+ * that changes between typing it and reading it back is worse than one the
+ * field refused to take.
+ *
+ * A typed «0» clears the field, the way `parseCount` clears a count: zero
+ * centimetres of lead is not a battery anybody ships, `ck_battery_configs_
+ * wire_length` refuses it, and the honest reading of it is «not measured».
+ */
+export const parseLengthCm = (raw: string): string => {
+    const [whole = '', ...fraction] = raw
+        .replace(/[^\d.,]/g, '')
+        .replace(/\./g, ',')
+        .split(',');
+    if (!fraction.length) return whole.replace(/^0+/, '');
+    return `${whole.replace(/^0+(?=\d)/, '') || '0'},${fraction.join('').slice(0, 1)}`;
+};
+
+/** «7,5» as the 75 millimetres the column holds; empty, «0» and «0,0» as null. */
+export const cmToMm = (raw: string): number | null => {
+    const text = parseLengthCm(raw);
+    if (!text || text === ',') return null;
+    const [whole = '', fraction = ''] = text.split(',');
+    const millimetres = Number(whole || '0') * 10 + Number(fraction || '0');
+    return millimetres > 0 ? millimetres : null;
+};
+
+/** 75 back as «7,5», and 150 as «15» — tenths only when there are any. */
+export const mmToCm = (value: number | null): string => {
+    if (value === null) return '';
+    return value % 10 === 0 ? String(value / 10) : `${Math.trunc(value / 10)},${value % 10}`;
 };
 
 /** «9» becomes 9, and an emptied field becomes «нікому не відомо», not zero. */
@@ -127,6 +174,9 @@ export const draftFromCard = (card: BatteryConfig): CardDraft => ({
     geometry: card.geometry ?? '',
     cell_layout: card.cell_layout ?? '',
     video_url: card.video_url ?? '',
+    wire_length_cm: mmToCm(card.wire_length_mm),
+    balancer_length_cm: mmToCm(card.balancer_length_mm),
+    weld_strip: card.weld_strip ?? '',
     // Copied, not aliased: the editor rewrites this list on every keystroke, and
     // the cached query result must not move under it.
     label_lines: card.label_lines.map((line) => ({ ...line })),
@@ -148,6 +198,9 @@ export const emptyCardDraft = (): CardDraft => ({
     geometry: '',
     cell_layout: '',
     video_url: '',
+    wire_length_cm: '',
+    balancer_length_cm: '',
+    weld_strip: '',
     label_lines: [],
 });
 
@@ -190,6 +243,9 @@ export function buildPayload(
         geometry: orNull(draft.geometry),
         cell_layout: orNull(draft.cell_layout),
         video_url: orNull(draft.video_url),
+        wire_length_mm: cmToMm(draft.wire_length_cm),
+        balancer_length_mm: cmToMm(draft.balancer_length_cm),
+        weld_strip: orNull(draft.weld_strip),
         // A line with no wording is a row somebody added and left blank; it
         // would print as «: значення». The value may be empty — that is how a
         // line is switched off.

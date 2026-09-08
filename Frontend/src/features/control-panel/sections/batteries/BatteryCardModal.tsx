@@ -47,6 +47,7 @@ import {
     emptyCardDraft,
     kopecksToMoney,
     parseCount,
+    parseLengthCm,
     parseWeight,
     sameBonuses,
     sameComponents,
@@ -476,6 +477,13 @@ export default function BatteryCardModal({
           }
         : null;
 
+    // Three facts measured against a bench rather than derived from anything:
+    // how far the power leads and the balancer lead stick out of the pack, and
+    // what strip the cells are welded with.
+    const filledBench = [draft.wire_length_cm, draft.balancer_length_cm, draft.weld_strip].filter(
+        (value) => value.trim(),
+    ).length;
+
     const filledDescription = [
         draft.display_name,
         draft.modification,
@@ -889,6 +897,56 @@ export default function BatteryCardModal({
                                     value={draft.video_url}
                                     onChange={(e) =>
                                         setDraft({ ...draft, video_url: e.target.value })
+                                    }
+                                />
+                            </div>
+                        </Collapsible>
+
+                        <Collapsible
+                            key={`bench-${foldNonce}`}
+                            storageKey="battery_card_bench"
+                            title="Заміри пакета"
+                            badge={
+                                <span className="text-sm text-ink-muted">
+                                    · {filledBench ? `${filledBench} з 3` : 'не заміряно'}
+                                </span>
+                            }
+                        >
+                            <div className="flex flex-col gap-3">
+                                <div className="grid grid-cols-2 gap-3">
+                                    <Input
+                                        label="Довжина силового проводу, см"
+                                        inputSize="sm"
+                                        inputMode="decimal"
+                                        value={draft.wire_length_cm}
+                                        onChange={(e) =>
+                                            setDraft({
+                                                ...draft,
+                                                wire_length_cm: parseLengthCm(e.target.value),
+                                            })
+                                        }
+                                    />
+                                    <Input
+                                        label="Довжина балансира, см"
+                                        inputSize="sm"
+                                        inputMode="decimal"
+                                        value={draft.balancer_length_cm}
+                                        onChange={(e) =>
+                                            setDraft({
+                                                ...draft,
+                                                balancer_length_cm: parseLengthCm(e.target.value),
+                                            })
+                                        }
+                                    />
+                                </div>
+                                <Input
+                                    label="Стрічка для зварювання"
+                                    inputSize="sm"
+                                    maxLength={120}
+                                    placeholder="Никелированная, 0.20x10 2 слоя"
+                                    value={draft.weld_strip}
+                                    onChange={(e) =>
+                                        setDraft({ ...draft, weld_strip: e.target.value })
                                     }
                                 />
                             </div>

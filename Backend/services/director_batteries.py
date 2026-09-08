@@ -76,6 +76,12 @@ def _battery_dict(
         "geometry": bat.geometry,
         "cell_layout": bat.cell_layout,
         "video_url": bat.video_url,
+        # Millimetres, as stored. The panel divides by ten and the importer
+        # multiplies -- one unit crosses the wire, and «7,5 см» is 75 with
+        # nothing to round.
+        "wire_length_mm": bat.wire_length_mm,
+        "balancer_length_mm": bat.balancer_length_mm,
+        "weld_strip": bat.weld_strip,
         "label_lines": [{"label": ln.label, "value": ln.value} for ln in lines],
         # Cache keys, never bytes («Ж-2»). Sixteen hex characters of each
         # file's own digest, which the panel appends as `?v=` to the URL it
@@ -338,6 +344,9 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
         geometry=data.geometry,
         cell_layout=data.cell_layout,
         video_url=data.video_url,
+        wire_length_mm=data.wire_length_mm,
+        balancer_length_mm=data.balancer_length_mm,
+        weld_strip=data.weld_strip,
     )
     # Before the row is added to the session, so a form factor that contradicts
     # the cell is refused with a sentence instead of leaving a half-built card
@@ -409,6 +418,9 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
     bat.geometry = data.geometry
     bat.cell_layout = data.cell_layout
     bat.video_url = data.video_url
+    bat.wire_length_mm = data.wire_length_mm
+    bat.balancer_length_mm = data.balancer_length_mm
+    bat.weld_strip = data.weld_strip
     # Re-derived even though the name cannot have moved: a card named by hand
     # before its cell existed in the directory becomes structured on its next
     # save, without anybody being told to retype anything.

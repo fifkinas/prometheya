@@ -5,7 +5,10 @@ import {
     emptyCardDraft,
     kopecksToMoney,
     moneyToKopecks,
+    cmToMm,
+    mmToCm,
     parseCount,
+    parseLengthCm,
     parseWeight,
     sameBonuses,
     sameComponents,
@@ -24,7 +27,7 @@ import {
  * «Зберегти» on a card he had just filled in and the fields came back empty.
  */
 describe('the payload a card is saved as', () => {
-    it('carries every column the card owns, including the nine that used to be dropped', () => {
+    it('carries every column the card owns, including the twelve that used to be dropped', () => {
         const draft = {
             ...emptyCardDraft(),
             norm: '90',
@@ -40,6 +43,9 @@ describe('the payload a card is saved as', () => {
             geometry: 'прямокутна',
             cell_layout: '3 ряди по 6',
             video_url: 'https://example.org/test',
+            wire_length_cm: '15',
+            balancer_length_cm: '7,5',
+            weld_strip: 'Никелированная, 0.20x10 2 слоя',
         };
 
         expect(buildPayload(draft, 'PRO-6S3P-21700-EVE50E-01', true)).toEqual({
@@ -58,6 +64,9 @@ describe('the payload a card is saved as', () => {
             geometry: 'прямокутна',
             cell_layout: '3 ряди по 6',
             video_url: 'https://example.org/test',
+            wire_length_mm: 150,
+            balancer_length_mm: 75,
+            weld_strip: 'Никелированная, 0.20x10 2 слоя',
             label_lines: [],
         });
     });
@@ -194,5 +203,70 @@ describe('the rows a full-replacement list sends', () => {
                 [{ specialization_code: 'welder', bonus_kopecks: 200 }],
             ),
         ).toBe(false);
+    });
+});
+
+/**
+ * The card asks for centimetres and the column stores millimetres («Ж-3»).
+ *
+ * The catalogue this came from spells one column three ways — «15 см», «7,5 см»
+ * and «10см» — and the whole reason the schema holds millimetres is that the
+ * disagreement stops here instead of travelling to every reader downstream.
+ * These two functions are the only place the two units meet, on this side.
+ */
+describe('a lead length between the bench and the column', () => {
+    it('turns the centimetres a person types into whole millimetres', () => {
+        expect(cmToMm('15')).toBe(150);
+        expect(cmToMm('7,5')).toBe(75);
+        expect(cmToMm('0,5')).toBe(5);
+    });
+
+    it('reads an empty field as «not measured» rather than as zero', () => {
+        // Zero centimetres of lead is not a battery anybody ships, and
+        // `ck_battery_configs_wire_length` refuses it — so a cleared field has
+        // to travel as null, not as a 0 the server would throw out.
+        expect(cmToMm('')).toBeNull();
+        expect(cmToMm('0')).toBeNull();
+        expect(cmToMm('0,0')).toBeNull();
+    });
+
+    it('shows the stored millimetres back as centimetres, tenths only when there are any', () => {
+        expect(mmToCm(150)).toBe('15');
+        expect(mmToCm(75)).toBe('7,5');
+        expect(mmToCm(5)).toBe('0,5');
+        expect(mmToCm(null)).toBe('');
+    });
+
+    it('survives the round trip both ways', () => {
+        for (const millimetres of [5, 75, 100, 150, 1200]) {
+            expect(cmToMm(mmToCm(millimetres))).toBe(millimetres);
+        }
+    });
+
+    it('keeps one decimal place and no more', () => {
+        // A tenth of a centimetre IS one millimetre. Accepting «7,55» would be
+        // a field taking a number the card then rounded, and a measurement that
+        // changes between typing it and reading it back is worse than one the
+        // field refused.
+        expect(parseLengthCm('7,55')).toBe('7,5');
+        expect(parseLengthCm('7.5')).toBe('7,5');
+        expect(parseLengthCm('15 см')).toBe('15');
+        expect(parseLengthCm('07')).toBe('7');
+    });
+
+    it('carries the three bench facts into the payload', () => {
+        const payload = buildPayload(
+            {
+                ...emptyCardDraft(),
+                wire_length_cm: '15',
+                balancer_length_cm: '7,5',
+                weld_strip: 'Никелированная, 0.20x10 2 слоя',
+            },
+            'PRO-6S3P-21700-EVE50E-01',
+            true,
+        );
+        expect(payload.wire_length_mm).toBe(150);
+        expect(payload.balancer_length_mm).toBe(75);
+        expect(payload.weld_strip).toBe('Никелированная, 0.20x10 2 слоя');
     });
 });

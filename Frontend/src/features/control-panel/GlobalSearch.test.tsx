@@ -130,6 +130,9 @@ beforeEach(() => {
             geometry: null,
             cell_layout: null,
             video_url: null,
+            wire_length_mm: null,
+            balancer_length_mm: null,
+            weld_strip: null,
             label_lines: [],
         },
     ]);

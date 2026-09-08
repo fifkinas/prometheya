@@ -281,7 +281,7 @@ These columns and tables have readers in later batches and none in Ж-1. They ar
 | Batch | attaches by | to |
 |---|---|---|
 | Ж-2 — media | three nullable FK columns on `catalog_media` — `battery_id`, `cell_id`, `material_id` — one of them set per row; the `(owner_kind, owner_id)` shape promised here landed as real foreign keys, and the API still speaks `owner_kind`/`owner_id` | `battery_configs.id`, `battery_cells.id`, `materials.id` |
-| Ж-3 — importer | `battery_cells.code` and `material_kinds.code` | matches a workbook row to a card without a name to guess at |
+| Ж-3 — importer (landed 08.09.2026) | `battery_cells.code` and `material_kinds.code` | matches a workbook row to a card without a name to guess at; the three columns it added are below, and `material_kinds` stayed a report line rather than a write — a flat sheet cannot fill a BOM |
 | Ж-4 — warehouses | drops `battery_specs.battery_name` and deducts per warehouse | `battery_specs.battery_id` is the half that survives; `battery_cells.material_id` is what puts the S×P cells into the BOM |
 | З-7 — percent norm | reads `norm_weld` and `battery_role_bonuses` | the two columns nothing computes with today |
 
@@ -766,6 +766,44 @@ owner asked to have taken away.
 `check_migration_repairs.py` asserts all four claims on a broken database, and
 carries an HR fixture (`9012`) for the purpose: without a row for the `UPDATE`
 to bite, «no HR manager marks themselves» passes over an empty table.
+
+## Three facts measured against a bench (`battery_configs`, `d5c9b3e7a142`)
+
+`wire_length_mm`, `balancer_length_mm` and `weld_strip` — how far the power leads stick out of the
+pack, how far the balancer lead does, and what strip the cells are welded with. All three
+nullable, all three purely additive.
+
+**Only these three, and that is a decision rather than a shortfall.** The catalogue spreadsheet
+«Ж-3» reads also carries chemistry, capacity, current, voltage and a datasheet link, and every one
+of those is a fact about the CELL, which `battery_cells` already stores: the sheet's «Емкость (mA)»
+is the cell's capacity multiplied by P and its «Токоотдача» is the cell's discharge multiplied by
+P, on every row of the reference workbook. Copying them onto the card would create a second place
+for the same number to be wrong in, so the importer compares them and warns. The connector, the
+balancer model and the wire gauge are bill-of-material lines (`battery_specs`), which a flat sheet
+naming a part with no quantity cannot write.
+
+**Lengths are stored in MILLIMETRES as integers, and the panel shows centimetres.** The sheet
+writes «15 см», «7,5 см» and «10см» — three spellings of two units in one column — so a text column
+would hand the same disagreement to every reader downstream, and a float would invite arithmetic on
+a figure measured with a tape against a bench. Millimetres make 7,5 см exactly 75 and leave nothing
+to round. `ck_battery_configs_wire_length` and `ck_battery_configs_balancer_length` are both
+`… IS NULL OR … > 0`: zero would mean the lead does not leave the case, and NULL is «nobody has
+measured it», which is what every existing card carries the moment the migration runs.
+
+`ck_battery_configs_text_no_newlines` is **dropped and recreated** to cover `weld_strip` beside the
+six description columns, for the same reason it covers them (invariant 9): any of these can reach
+an EZPL field, where a newline starts a new command to the printer. There is nothing to repair
+before it goes back on — the six have been under it since `e8b3d5f2a7c4` and `weld_strip` is empty
+one statement after it is created — and the migration says so rather than leaving a reader to
+wonder why a repair-then-constrain migration has no repair. A recreate is exactly the operation
+that can silently come back covering the wrong set of columns, so `check_migration_repairs.py`
+stage `[23/24]` writes a newline into `weld_strip` at head and asserts the refusal.
+
+What the plant's database prints: three columns added and no value invented. Every card comes out
+of this migration exactly as it went in.
+
+Reading a workbook onto those columns — the alias table, the two-row header, the refusals — is
+`docs/battery-import.md`.
 
 ## Indexes and performance
 

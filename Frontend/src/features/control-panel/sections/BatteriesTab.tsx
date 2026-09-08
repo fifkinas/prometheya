@@ -1,4 +1,4 @@
-import { BatteryCharging, Cpu } from 'lucide-react';
+import { BatteryCharging, Cpu, FileSpreadsheet } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 
 import { directorApi } from '@/api/director.api';
@@ -6,9 +6,10 @@ import { directorKeys } from '@/api/queryKeys';
 import { TabPanel, Tabs, type TabItem } from '@/components/ui';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import CellsPanel from '@/features/control-panel/sections/batteries/CellsPanel';
+import ImportPanel from '@/features/control-panel/sections/batteries/ImportPanel';
 import ModelsPanel from '@/features/control-panel/sections/batteries/ModelsPanel';
 
-type BatterySectionId = 'models' | 'cells';
+type BatterySectionId = 'models' | 'cells' | 'import';
 
 interface BatteriesTabProps {
     /** manage_system: what every write behind both sections asks for. */
@@ -29,12 +30,15 @@ interface BatteriesTabProps {
 /**
  * «Батареї» — the catalogue and the directory its articles are built from.
  *
- * Two sections rather than one screen, because the two answer different
- * questions and are edited by the same person at different moments: «Моделі» is
+ * Three sections rather than one screen, because they answer different
+ * questions and are opened by the same person at different moments: «Моделі» is
  * the plant's product list, «Елементи» is the cell dictionary the fourth field
  * of every article is picked out of. A cell is added once and then named by
  * every card built on it, so it is not a field on the card — it is a row
- * somewhere, and this is where that row is typed.
+ * somewhere, and this is where that row is typed. «Імпорт» («Ж-3») is the same
+ * catalogue arriving as a spreadsheet instead of as typing, and it is a section
+ * of its own rather than a button on «Моделі» because it is a two-step
+ * operation with a table of its own between the steps.
  *
  * Both lists are fetched here and not in the panels, because the section strip
  * carries their counts: a tab that says «Елементи» with no number gives no
@@ -84,6 +88,18 @@ export default function BatteriesTab({
             // retired cell is not one of the choices this dictionary offers.
             badge: cellsLoading ? undefined : cells.filter((cell) => cell.is_active).length,
         },
+        {
+            id: 'import',
+            label: (
+                <>
+                    <FileSpreadsheet size={16} aria-hidden="true" />
+                    Імпорт
+                </>
+            ),
+            // No badge: nothing is counted until a file is chosen, and a zero
+            // beside this tab would read as «no articles» rather than «nothing
+            // has been imported yet».
+        },
     ];
 
     const [storedSection, setSection] = usePersistentState<BatterySectionId>(
@@ -118,6 +134,10 @@ export default function BatteriesTab({
 
             <TabPanel id="cells" active={section}>
                 <CellsPanel canManage={canManage} />
+            </TabPanel>
+
+            <TabPanel id="import" active={section}>
+                <ImportPanel canManage={canManage} />
             </TabPanel>
         </div>
     );

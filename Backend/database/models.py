@@ -1566,6 +1566,25 @@ class BatteryConfig(Base):
     cell_layout: Mapped[str | None] = mapped_column(String(120), nullable=True)
     video_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
+    # Three bench facts of the physical pack («Ж-3»): how far the power leads
+    # stick out, how far the balancer lead does, and what strip the cells are
+    # welded with. Nothing in the schema derives any of them.
+    #
+    # MILLIMETRES, as integers, while the panel shows centimetres. The
+    # catalogue the importer reads writes «15 см», «7,5 см» and «10см» in one
+    # column -- three spellings of two units -- so text would hand that
+    # disagreement to every reader downstream, and a float would invite
+    # arithmetic on a figure somebody took with a tape. In millimetres
+    # «7,5 см» is exactly 75 and there is nothing left to round.
+    wire_length_mm: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    balancer_length_mm: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Free text on purpose: «Никелированная, 0.20x10 2 слоя»,
+    # «Никелевый кв. 0,2х21,5х30,5 мм» and «(без сварки)» are all real values
+    # from the plant's own catalogue, and no dictionary anybody could seed
+    # today would hold the third. It joins `ck_battery_configs_text_no_newlines` because it can
+    # reach a label field like the six above it.
+    weld_strip: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
     # The NUMBER only. It used to be the whole phrase, and on 04.09.2026 the
     # plant printed «Вага: 1,95 кг кг» for a month: two cards had been filled in
     # «1,95 кг» by hand and the sticker appends the unit itself. Nothing here
@@ -1678,8 +1697,21 @@ class BatteryConfig(Base):
         CheckConstraint(
             "display_name !~ '[\\r\\n]' AND modification !~ '[\\r\\n]' "
             "AND options !~ '[\\r\\n]' AND geometry !~ '[\\r\\n]' "
-            "AND cell_layout !~ '[\\r\\n]' AND video_url !~ '[\\r\\n]'",
+            "AND cell_layout !~ '[\\r\\n]' AND video_url !~ '[\\r\\n]' "
+            "AND weld_strip !~ '[\\r\\n]'",
             name="ck_battery_configs_text_no_newlines",
+        ),
+        # A lead length is a distance out of the case. Zero would say the lead
+        # never leaves it and negative is not a thing; NULL is
+        # «нікого не питали», which is what every card carries until
+        # somebody measures.
+        CheckConstraint(
+            "wire_length_mm IS NULL OR wire_length_mm > 0",
+            name="ck_battery_configs_wire_length",
+        ),
+        CheckConstraint(
+            "balancer_length_mm IS NULL OR balancer_length_mm > 0",
+            name="ck_battery_configs_balancer_length",
         ),
         # The name and its parts are one fact written twice, and this is what
         # keeps the second copy honest. Either the card was named by hand and

@@ -1245,6 +1245,15 @@ MEDIA_SHA_CELL = "39d02b42938b2b75d027ebeb25c9d1fd0b71b6e0453e217a2e85cedc7e4637
 MEDIA_SHA_MATERIAL = "40b30b4e8f0d137056ac497e859ea198c1a00db4267d1ade9c458d04024e2981"
 
 
+# One card at head, for the three bench facts d5c9b3e7a142 added. A card and
+# not a fixture set: every rule below is a per-row CHECK, so one row is the
+# whole of what they can be tested against.
+BENCH_FACT_CARD = """
+INSERT INTO battery_configs (id, name, norm, is_active) VALUES
+    (9780, 'PRO-КАРТКА-З-ПРОВОДОМ', 1, true);
+"""
+
+
 # --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
@@ -1273,7 +1282,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/23] schema at {BEFORE}")
+        print(f"[1/24] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -1282,11 +1291,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/23] seeding a thoroughly broken database")
+        print("[2/24] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/23] alembic upgrade {MIDPOINT}")
+        print(f"[3/24] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -1295,12 +1304,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/23] drifting the schema the way production has drifted before")
+        print("[4/24] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/23] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/24] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -1318,7 +1327,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/23] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/24] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -1337,7 +1346,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/23] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/24] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -1351,7 +1360,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/23] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/24] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -1365,7 +1374,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/23] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/24] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -1379,7 +1388,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/23] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/24] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -1394,7 +1403,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/23] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/24] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -1410,7 +1419,7 @@ def main() -> int:
             PRICING_BEFORE = pricing_census(conn)
 
         print(
-            f"[12/23] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            f"[12/24] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
             "for the internship-date backfill to read"
         )
         subprocess.run(
@@ -1424,7 +1433,7 @@ def main() -> int:
             conn.execute(INTERNSHIP_HISTORY)
 
         print(
-            f"[13/23] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
+            f"[13/24] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
             "with no password, only one of which should be handed a grace window"
         )
         subprocess.run(
@@ -1438,14 +1447,14 @@ def main() -> int:
             conn.execute(PASSWORDLESS_MANAGERS)
 
         print(
-            f"[14/23] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
+            f"[14/24] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
             "weight was typed eight different ways, three of them unreadable"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(WEIGHTS_AS_TYPED)
 
         print(
-            f"[15/23] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
+            f"[15/24] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
             "wearing the bundle at the top with a hand-made right in each of his two "
             "overlay arrays, the director beside him under the other job title, and a "
             "stranger already sitting under the code the new bundle wants"
@@ -1470,7 +1479,7 @@ def main() -> int:
         # refusal at all. Pass one is the refusal; then the database is walked
         # back down and the stranger cleared, the way the refusal tells a human
         # to clear it; pass two is the deploy, and it is the one verify() reads.
-        print("[16/23] alembic upgrade head, over the stranger")
+        print("[16/24] alembic upgrade head, over the stranger")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1485,12 +1494,12 @@ def main() -> int:
             print("Refusing to touch one row is not the same as refusing to deploy.")
             return 1
 
-        print("[17/23] checking what the refusal protected")
+        print("[17/24] checking what the refusal protected")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_refusal(conn)
 
         print(
-            f"[18/23] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
+            f"[18/24] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
             "by hand and the post typed in by hand — the two things the refusal asks "
             "a human for"
         )
@@ -1530,7 +1539,7 @@ def main() -> int:
         # the captured cells — which is the log a director compares against the
         # staging rehearsal before the push to `main`.
         print(
-            f"[19/23] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
+            f"[19/24] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
             "cards named nine different ways and two specification lines, one of them "
             "naming a card that does not exist"
         )
@@ -1550,7 +1559,7 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(ARTICLES_AS_TYPED)
 
-        print("[20/23] alembic upgrade head")
+        print("[20/24] alembic upgrade head")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1565,7 +1574,7 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[21/23] checking what it did")
+        print("[21/24] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
@@ -1574,15 +1583,29 @@ def main() -> int:
         # there is instead is eight rules that have never met a row. They meet
         # eleven here.
         print(
-            "[22/23] a battery card, a cell and a material at head, then every media "
+            "[22/24] a battery card, a cell and a material at head, then every media "
             "row the catalogue must refuse and the four it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(CATALOG_MEDIA_OWNERS)
             verify_catalog_media(conn)
 
+        # Still at head, and the same shape of stage as [22/24] above:
+        # d5c9b3e7a142 adds three columns to a table that already exists, so
+        # there is no earlier revision to damage and no repair to rehearse.
+        # What there is instead is three rules that have never met a row, and
+        # a fourth that was rewritten to cover a seventh column -- the one
+        # thing in this migration that can silently stop biting.
         print(
-            f"[23/23] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
+            "[23/24] a battery card at head, then every bench fact the card must "
+            "refuse and the three it must accept"
+        )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(BENCH_FACT_CARD)
+            verify_bench_facts(conn)
+
+        print(
+            f"[24/24] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
@@ -1873,6 +1896,60 @@ def verify_catalog_media(conn: psycopg.Connection) -> None:
     check(
         one("SELECT count(*) FROM catalog_media") == 2,
         "and took nothing else: the cell's model and the material's model are untouched",
+    )
+
+
+def verify_bench_facts(conn: psycopg.Connection) -> None:
+    """The three columns d5c9b3e7a142 added, and the rule it rewrote around them.
+
+    A length is a distance from the pack to the end of a lead. Zero would mean
+    the lead does not leave the case, which is not a battery anybody ships, and
+    a negative one is not a thing — so NULL is the only «nobody has measured it»
+    the column has, and both refusals below exist to keep it the only one.
+
+    The seventh check is the one worth having a stage for. `weld_strip` is free
+    text a director types, and it can reach an EZPL field, where a newline
+    starts a new command to the printer. The migration DROPS the six-column
+    no-newline rule and recreates it over seven, and a recreate is exactly the
+    operation that can silently come back covering the wrong set: the SQL is
+    built from a tuple, it is valid either way, and nothing but a row would
+    ever notice. That is what the last check here is.
+    """
+    print("\n the bench facts of a battery card")
+    check(
+        refused(conn, "UPDATE battery_configs SET wire_length_mm = 0 WHERE id = 9780"),
+        "a power lead 0 mm long is refused: ck_battery_configs_wire_length",
+    )
+    check(
+        refused(conn, "UPDATE battery_configs SET balancer_length_mm = -5 WHERE id = 9780"),
+        "a balancer lead of -5 mm is refused: ck_battery_configs_balancer_length",
+    )
+    check(
+        refused(
+            conn,
+            "UPDATE battery_configs SET weld_strip = E'Нікель 0,15\\nдва шари' WHERE id = 9780",
+        ),
+        "a newline in the weld strip is refused — the recreated "
+        "ck_battery_configs_text_no_newlines really does cover the seventh column, "
+        "and an EZPL field cannot be handed a second command",
+    )
+    check(
+        not refused(
+            conn,
+            "UPDATE battery_configs SET wire_length_mm = 150, balancer_length_mm = 75, "
+            "weld_strip = 'Никелированная, 0.20x10 2 слоя' WHERE id = 9780",
+        ),
+        "and 15 cm of power lead, 7,5 cm of balancer and a strip note are accepted "
+        "— stored in millimetres, shown in centimetres",
+    )
+    check(
+        not refused(
+            conn,
+            "UPDATE battery_configs SET wire_length_mm = NULL, balancer_length_mm = NULL, "
+            "weld_strip = NULL WHERE id = 9780",
+        ),
+        "NULL stays legal on all three: every card the plant already has came out of "
+        "this migration with exactly that, and no value was invented for any of them",
     )
 
 

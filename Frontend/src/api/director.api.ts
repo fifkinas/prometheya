@@ -104,21 +104,87 @@ export const BatteryConfigSchema = z.object({
     // what makes «-001» and «-01» the same revision rather than two strings
     // that merely look alike.
     revision: z.number().nullable(),
-    // The six catalogue fields a director types by hand. They ship empty and
-    // nothing prefills them — the workbook they were specified against never
-    // arrived (owner, 05.09.2026) — so an empty card here is the ordinary
-    // state and not a load that failed.
+    // The six catalogue fields a director types by hand, and since «Ж-3» the
+    // importer can fill from a spreadsheet as well. Empty is still the ordinary
+    // state of a card nobody has described, not a load that failed.
     display_name: z.string().nullable(),
     modification: z.string().nullable(),
     options: z.string().nullable(),
     geometry: z.string().nullable(),
     cell_layout: z.string().nullable(),
     video_url: z.string().nullable(),
+    // The three bench facts («Ж-3»). MILLIMETRES on the wire and in the column;
+    // the card shows centimetres and converts at its own edge (`cardDraft.ts`),
+    // so there is exactly one unit anywhere but on the screen.
+    wire_length_mm: z.number().nullable(),
+    balancer_length_mm: z.number().nullable(),
+    weld_strip: z.string().nullable(),
     label_lines: z.array(BatteryLabelLineSchema),
     // See `MaterialSchema.media` for why this one key is optional.
     media: CatalogMediaSchema.optional(),
 });
 export type BatteryConfig = z.infer<typeof BatteryConfigSchema>;
+
+/**
+ * What the importer says a workbook would do, or has just done («Ж-3»).
+ *
+ * The same shape for both calls on purpose. A preview and an apply differ by
+ * one query parameter and by nothing a reader can see, so the panel draws one
+ * table and the totals sentence above it tells the person which of the two
+ * they are looking at.
+ *
+ * `old` and `new` are typed loosely because a change carries whatever the
+ * column holds — a number for a norm, a string for a weight, a boolean for
+ * «активна» — and a union that spelled all three would have to be widened
+ * every time a column joins the importer.
+ */
+export const ImportChangeSchema = z.object({
+    field: z.string(),
+    /** What the field is called on the card, so the row reads as the screen does. */
+    label_uk: z.string(),
+    old: z.unknown(),
+    new: z.unknown(),
+});
+
+export const ImportRowSchema = z.object({
+    /** The row number in the workbook, so a person can go and look at it. */
+    row: z.number(),
+    article: z.string(),
+    action: z.enum(['create', 'update', 'skip', 'error']),
+    changes: z.array(ImportChangeSchema),
+    /** Read and not written: a cross-check that disagrees, an option truncated. */
+    warnings: z.array(z.string()),
+    error: z.string().nullable(),
+});
+export type ImportRow = z.infer<typeof ImportRowSchema>;
+
+export const ImportReportSchema = z.object({
+    sheet: z.string(),
+    header_row: z.number(),
+    columns: z.array(
+        z.object({
+            column: z.string(),
+            header: z.string(),
+            /** null = the importer does not know this column. */
+            field: z.string().nullable(),
+            label_uk: z.string().nullable(),
+            /** Recognised, deliberately not written, and why. */
+            ignored_reason: z.string().nullable(),
+        }),
+    ),
+    rows: z.array(ImportRowSchema),
+    totals: z.object({
+        create: z.number(),
+        update: z.number(),
+        skip: z.number(),
+        error: z.number(),
+    }),
+    unknown_columns: z.array(z.string()),
+    ignored_columns: z.array(z.object({ header: z.string(), reason: z.string() })),
+    /** Cell codes the article named and `battery_cells` does not hold. */
+    unresolved_cells: z.array(z.string()),
+});
+export type ImportReport = z.infer<typeof ImportReportSchema>;
 
 /** One line of a card's bill of material, with the shelf it points at. */
 export const BatteryComponentSchema = z.object({
@@ -675,6 +741,10 @@ export interface BatteryConfigPayload {
     geometry: string | null;
     cell_layout: string | null;
     video_url: string | null;
+    // Millimetres, converted from the centimetres the card asks for.
+    wire_length_mm: number | null;
+    balancer_length_mm: number | null;
+    weld_strip: string | null;
     // The whole list every time: the server replaces it wholesale, so a line
     // left out here is a line deleted.
     label_lines: BatteryLabelLine[];
@@ -1078,6 +1148,33 @@ export const directorApi = {
      * the row reaches the screen through the catalogue query, which is the one
      * copy every other component is already reading.
      */
+    /**
+     * Read a catalogue workbook onto the cards, or say what it would do («Ж-3»).
+     *
+     * `dryRun` is the whole safety of this feature and defaults to true on the
+     * server as well: the panel will not offer «Застосувати» until it has a
+     * preview, because one call here can create hundreds of cards and «I did
+     * not know it would do that» is not a state the catalogue should be
+     * reachable from.
+     *
+     * 10 MB rather than `MAX_UPLOAD_BYTES`'s photo sentence: the route refuses
+     * at exactly this size, and a person should learn that before the file
+     * crosses factory Wi-Fi rather than after.
+     */
+    importBatteries: async (file: File, dryRun: boolean): Promise<ImportReport> => {
+        const res = await api.upload<{ status: string; data: unknown }>(
+            `/api/v1/director/batteries/import?dry_run=${dryRun ? 'true' : 'false'}`,
+            file,
+            {
+                field: 'file',
+                maxBytes: 10 * 1024 * 1024,
+                tooLarge:
+                    'Файл більший за 10 МБ. Видаліть із книги зайві аркуші й картинки або розділіть її на кілька',
+            },
+        );
+        return validate(ImportReportSchema, res.data, 'director/batteries-import');
+    },
+
     createBattery: (payload: BatteryConfigPayload) =>
         api.post<{ status: string; data: { id: number } }>('/api/v1/director/batteries', payload),
 

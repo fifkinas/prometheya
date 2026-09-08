@@ -33,7 +33,7 @@ docs/language-policy.md).
 | Ж-1c | Currency code in payroll settings + per-user «показувати копійки» toggle — deferred by the owner to ship with З-7 | planned | |
 | Ж-2a | Backend for photos/3D: `catalog_media`, the upload validator with its eleven refusals, layer stamping, the material repair — see the note below | on dev | 07.09.2026 |
 | Ж-2b | The viewer on the card: lazy three.js chunk, layer switches, automatic thumbnail | on dev | 08.09.2026 |
-| Ж-3 | Generic xlsx importer with dry-run diff report | planned | |
+| Ж-3 | Generic xlsx importer with dry-run diff report, three bench-fact columns on the card | on dev | 08.09.2026 |
 | Ж-4 | Multi-warehouse: warehouses, per-warehouse stocks, RETURN/TRANSFER, history, export, URL fetch | planned | |
 | Ж-5 | Orders: state machine, external `/orders` page, control-panel approval tab | planned | |
 | Ж-6 | Period exports + per-person export behind `export_salary` | planned | |
@@ -120,6 +120,37 @@ The Ж-2 line as first written said «`catalog_media` (bytea + version), model-v
 - **The picture half is the larger job**: 31 instruction workbooks, 179 photos, 186.5 MB,
   filenames that are WhatsApp timestamps and Windows GUIDs, five spellings of the same inner
   folder, seven empty folders, and no machine-readable article key except the folder name.
+
+### Ж-3 — what the reference workbook turned out to be
+
+The item was planned as «add the sheet's columns to the model and import them». Reading the
+plant's own «Справочник аккумуляторов "ПРОМЕТЕЯ"» against the schema Ж-1 actually built changed
+what it writes.
+
+- **Most of the sheet is already in the database, one table over.** Chemistry, capacity, current
+  and voltage are `battery_cells` facts arriving a second time: capacity is the cell's capacity ×
+  P and current is its discharge × P on every row of the book. Copying them onto the card would
+  make a second place for the same number to be wrong in, so the importer compares them and warns.
+  Six of the eighteen recognised columns are read and never written for that reason.
+- **The directory is in milliamps and the sheet is in amps.** `battery_cells.max_discharge_ma`
+  holds 45 000 where the sheet writes «135» for the same 3P pack. The cross-check divides by
+  1 000 and compares within half a percent — without the division it would have warned on every
+  correct row, which is a report nobody reads twice.
+- **Three columns were genuinely missing**, and they are bench facts nothing derives: the length
+  of the power lead, the length of the balancer lead and the weld strip. Migration
+  `d5c9b3e7a142` adds them, in millimetres, and the card shows centimetres — the sheet spells one
+  unit three ways («15 см», «7,5 см», «10см»).
+- **The connector, the balancer model and the wire gauge stay out.** They are BOM lines
+  (`battery_specs`), and a flat sheet that names a part without a quantity cannot write one. The
+  importer reports them as recognised-and-ignored with that sentence, so «my connector column did
+  nothing» is answered on the screen.
+- **`update_battery_config` is a full replace**, so «fill only the empty cells» could not ride on
+  it: the importer overlays the cells the file names onto the card as it stands and validates the
+  merged card through `BatteryConfigPayload` — the same model the editing modal posts, which is
+  what stops the two drifting apart.
+- **A bad row does not stop the file.** One weight typed without a unit in a book of two thousand
+  articles is one listed error and 1 999 imports. The rules, the alias table and every refusal
+  sentence are in `docs/battery-import.md`.
 
 ## Batch З — QR production pilot
 
