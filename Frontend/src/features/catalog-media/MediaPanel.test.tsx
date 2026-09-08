@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import { useEffect } from 'react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,6 +21,23 @@ vi.mock('@/api/catalog.api', async () => {
     };
 });
 
+/**
+ * jsdom has no WebGL, so the real viewer cannot run in a test at all.
+ *
+ * The stand-in exposes exactly what the panel is responsible for: the URL it
+ * hands over, and whether it asked for a card picture. Everything the viewer
+ * itself does is tested against `useModelScene` in `ModelViewer.test.tsx`.
+ */
+vi.mock('./ModelViewer', () => {
+    function ViewerStub({ url, onSnapshot }: { url: string; onSnapshot?: (file: File) => void }) {
+        useEffect(() => {
+            onSnapshot?.(new File(['webp'], 'model.webp', { type: 'image/webp' }));
+        }, [onSnapshot]);
+        return <div data-testid="viewer">{url}</div>;
+    }
+    return { default: ViewerStub };
+});
+
 const { catalogApi } = await import('@/api/catalog.api');
 
 const ACCEPTED = {
@@ -35,7 +53,7 @@ const ACCEPTED = {
             images: 34,
             max_texture: [512, 512] as [number, number],
             extensions: ['EXT_texture_webp'],
-            materials_corrected: 4,
+            materials_corrected: 5,
         },
         layers: [
             { code: 'cells', label_uk: 'Комірки 21700', node_count: 162 },
@@ -45,6 +63,12 @@ const ACCEPTED = {
 };
 
 const NO_MEDIA = { photo: null, model3d: null, model3d_thumb: null };
+
+/** What the PUT answers once the card picture is stored. */
+const THUMB_STORED = {
+    status: 'ok',
+    data: { kind: 'model3d', v: 'bbb', thumb_v: 'ccc', byte_size: 4612768, report: {} },
+};
 
 function show(props: Partial<React.ComponentProps<typeof MediaPanel>> = {}) {
     const onChanged = vi.fn();
@@ -153,12 +177,43 @@ describe('MediaPanel', () => {
         expect(onChanged).toHaveBeenCalled();
     });
 
-    it('says the viewer is still coming rather than pretending there is one', () => {
-        // Push 2 mounts this panel before the viewer exists. An empty slot
-        // would read as a failed upload.
-        show({ media: { photo: null, model3d: 'bbb', model3d_thumb: null } });
-        expect(
-            screen.getByText('Модель завантажено — перегляд у наступному оновленні'),
-        ).toBeInTheDocument();
+    it('opens the model only when asked, because three.js is 160 KB', async () => {
+        // A director editing a label line must not download a 3D engine to do
+        // it, so the viewer is mounted by the button and not by the card.
+        show({ media: { photo: null, model3d: 'bbb', model3d_thumb: 'ccc' } });
+        expect(screen.queryByTestId('viewer')).toBeNull();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Переглянути в 3D' }));
+
+        expect(await screen.findByTestId('viewer')).toHaveTextContent(
+            '/api/v1/catalog/battery/12/model3d?v=bbb',
+        );
+    });
+
+    it('sends the card picture the first time somebody looks at a model', async () => {
+        vi.mocked(catalogApi.uploadModelThumb).mockResolvedValueOnce(THUMB_STORED);
+        const { onChanged } = show({
+            media: { photo: null, model3d: 'bbb', model3d_thumb: null },
+        });
+
+        await userEvent.click(screen.getByRole('button', { name: 'Переглянути в 3D' }));
+
+        await waitFor(() =>
+            expect(catalogApi.uploadModelThumb).toHaveBeenCalledWith(
+                'battery',
+                12,
+                expect.any(File),
+            ),
+        );
+        expect(onChanged).toHaveBeenCalled();
+    });
+
+    it('does not re-upload a picture the card already has', async () => {
+        show({ media: { photo: null, model3d: 'bbb', model3d_thumb: 'ccc' } });
+
+        await userEvent.click(screen.getByRole('button', { name: 'Переглянути в 3D' }));
+        await screen.findByTestId('viewer');
+
+        expect(catalogApi.uploadModelThumb).not.toHaveBeenCalled();
     });
 });

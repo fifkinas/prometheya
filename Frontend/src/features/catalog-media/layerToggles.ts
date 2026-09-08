@@ -1,0 +1,143 @@
+/**
+ * Turning the seven layers of a battery model into seven checkboxes.
+ *
+ * Every decision here rests on one fact: the layer a part belongs to is
+ * decided ON THE SERVER, at upload, and travels in the file as glTF `extras`.
+ * `GLTFLoader` hands those back verbatim as `object.userData`, while it
+ * SANITISES the node name — the connector the CAD calls «JST XH2.54 7P»
+ * arrives as `JST_XH254_7P`. So this module reads `userData.layer` and never
+ * looks at a name. A viewer that matched on names would not throw and would
+ * not log; it would tick a checkbox and hide nothing, and the director would
+ * believe the model.
+ *
+ * See `Backend/core/battery_layers.py`, which writes what is read here.
+ */
+
+import type { Object3D } from 'three';
+
+import type { CatalogLayer } from '@/api/catalog.api';
+
+/** One checkbox: what it is called, and the objects it turns off. */
+export interface LayerGroup {
+    code: string;
+    label: string;
+    /**
+     * The scene objects the switch acts on — one per mesh node of the layer.
+     *
+     * The object is the layer's own node, not its meshes: a CAD part exported
+     * with several primitives becomes a `Group` of `Mesh`es, and hiding the
+     * group is one assignment instead of three.
+     */
+    objects: Object3D[];
+}
+
+export interface LayerModel {
+    groups: LayerGroup[];
+    /** Parts governed by some checkbox — the M in «Показано N із M». */
+    total: number;
+    /**
+     * Mesh nodes no checkbox governs.
+     *
+     * Zero for anything this server stamped, because an unplaced part is a
+     * refused upload. It is counted rather than assumed so that a file which
+     * somehow arrives without layers is reported as incomplete instead of
+     * quietly leaving parts on screen that «Сховати всі» cannot touch.
+     */
+    unplaced: number;
+}
+
+/**
+ * The nearest object at or above this one that carries a layer code.
+ *
+ * The walk starts at the mesh itself: a single-primitive part is loaded as a
+ * `Mesh` that carries the `extras` directly, a multi-primitive part as a
+ * `Group` one level up.
+ */
+function layerCodeOf(object: Object3D): string | null {
+    const code = (object.userData as Record<string, unknown> | undefined)?.layer;
+    return typeof code === 'string' && code ? code : null;
+}
+
+function carrierOf(object: Object3D): Object3D | null {
+    let current: Object3D | null = object;
+    while (current) {
+        if (layerCodeOf(current)) return current;
+        current = current.parent;
+    }
+    return null;
+}
+
+/**
+ * Build the checkbox list for a loaded scene.
+ *
+ * Ordered by the manifest, which is the same list the server stored in
+ * `catalog_media.layers`, so the column does not reshuffle between two models.
+ * A manifest entry with nothing in the scene is dropped — an empty checkbox is
+ * the lie this whole design is written to avoid — and a layer in the scene that
+ * the manifest does not name is appended under its own code rather than
+ * hidden, because that combination means the file and its manifest disagree
+ * and somebody has to see it.
+ */
+export function buildLayerModel(
+    root: Object3D,
+    manifest: CatalogLayer[] | null | undefined,
+): LayerModel {
+    const byCode = new Map<string, Object3D[]>();
+    const seen = new Set<Object3D>();
+    let unplaced = 0;
+
+    root.traverse((object) => {
+        if (!(object as { isMesh?: boolean }).isMesh) return;
+        const carrier = carrierOf(object);
+        if (!carrier) {
+            unplaced += 1;
+            return;
+        }
+        if (seen.has(carrier)) return;
+        seen.add(carrier);
+        const code = layerCodeOf(carrier);
+        if (!code) return;
+        const bucket = byCode.get(code);
+        if (bucket) bucket.push(carrier);
+        else byCode.set(code, [carrier]);
+    });
+
+    const groups: LayerGroup[] = [];
+    for (const layer of manifest ?? []) {
+        const objects = byCode.get(layer.code);
+        if (!objects) continue;
+        groups.push({ code: layer.code, label: layer.label_uk, objects });
+        byCode.delete(layer.code);
+    }
+    for (const [code, objects] of byCode) {
+        groups.push({ code, label: code, objects });
+    }
+
+    return {
+        groups,
+        total: groups.reduce((sum, group) => sum + group.objects.length, 0),
+        unplaced,
+    };
+}
+
+/** How many parts are on screen, given the set of layers switched off. */
+export function shownParts(groups: LayerGroup[], hidden: ReadonlySet<string>): number {
+    return groups.reduce(
+        (sum, group) => (hidden.has(group.code) ? sum : sum + group.objects.length),
+        0,
+    );
+}
+
+/**
+ * Push the checkbox state onto the scene.
+ *
+ * Visibility lives in React and is applied here in one pass rather than being
+ * read back off the objects: the scene is redrawn on demand, and a picture
+ * that disagrees with its own checkboxes is the failure this replaces.
+ */
+export function applyVisibility(groups: LayerGroup[], hidden: ReadonlySet<string>): void {
+    for (const group of groups) {
+        const visible = !hidden.has(group.code);
+        for (const object of group.objects) object.visible = visible;
+    }
+}

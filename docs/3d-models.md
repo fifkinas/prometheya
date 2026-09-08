@@ -152,10 +152,15 @@ question without an `<img>` and without `data:`. Widening the CSP instead would
 work and is the wrong trade: `blob:` in `connect-src` is a permission the whole
 application then carries so that one viewer can talk to itself.
 
-The viewer says so out loud as well. A pack in which not one material carries a
-`map` is a page that failed, and the status line reads «Текстури не
-завантажилися — колір деталей несправжній.» rather than letting somebody judge
-the lighting of a blank body.
+The viewer says so out loud as well, because a fault this quiet deserves a
+second check that does not depend on the first one working. `texturesAreMissing`
+in `useModelScene.ts` counts the textures the file declares and then walks the
+loaded tree for a material carrying a `map`: pictures declared and not one of
+them arrived is a page that failed, and the line under the canvas reads
+«Текстури не завантажилися — колір деталей несправжній. Оновіть сторінку; якщо
+колір не повернувся, покажіть цю картку програмісту.» The model stays on screen
+beneath it — the shape and the part count are still true, and only the colour is
+not.
 
 ## The seven layers
 
@@ -289,6 +294,51 @@ shoulder is already compressing the caps towards the holder — 1.17 against a
 floor of 1.15 — so the next brighter picture has to come from the stage, not
 from the exposure. Raising it further flattens the ladder that makes the strip
 countable, which is the fault this section began with.
+
+## The viewer on the card
+
+`Frontend/src/features/catalog-media/` holds it: `ModelViewer.tsx` is the box,
+the overlay and the column of switches, `useModelScene.ts` is every line that
+touches the GPU, and `layerToggles.ts` is the pure part — grouping the loaded
+tree by layer code — that can be tested without a WebGL context, which jsdom
+does not have.
+
+**three.js is never loaded until somebody asks to look.** `ModelViewer` is
+imported with `lazy()`, the panel mounts it only after «Переглянути в 3D», and
+`vite.config.ts` puts the library in its own chunk: 622 KB raw, 156 KB gzipped,
+measured on the build of 08.09.2026. The same config keeps that chunk out of the
+service worker's precache — without the `globIgnores` line the PWA downloads all
+622 KB on first visit and the laziness buys nothing, which is exactly what
+happened on the first attempt (precache 2,633 KiB against 2,026 KiB now).
+
+Four rules the viewer is built on, each of them a thing that went wrong first:
+
+- **Nothing is drawn unless something changed.** There is no animation loop. A
+  frame is scheduled by the controls, by a resize or by a switch, and
+  `controls.update()` stops asking for the next one as soon as the damping
+  settles — so a card left open on a wall tablet costs no frames a second.
+- **`renderer.setSize(width, height)` updates the element's style, and must.**
+  Passing `false` as the third argument sizes the drawing buffer and leaves the
+  canvas element laid out at its own pixel width — 3592 px wide inside a 898 px
+  box — and the model renders outside the visible corner. The symptom is an
+  empty canvas with no error, a WebGL context that reports itself healthy, and
+  a `toDataURL` that shows the pack drawn correctly. `false` is right in exactly
+  one place: the 512×512 buffer the snapshot is taken into, which is restored by
+  calling `resize()` afterwards.
+- **The snapshot is taken in the same task as a render.** `preserveDrawingBuffer`
+  is off, so the buffer is gone by the next task; `takeSnapshot` sets the pixel
+  ratio to 1, sizes the buffer to 512², frames, renders and calls `toBlob` before
+  yielding. It runs once, only when the card has no `model3d_thumb` yet, and a
+  failure to upload is swallowed — a viewer that could not send a thumbnail must
+  still show the model.
+- **Every layer switch is React's state, and the scene is told.** The visibility
+  effect runs off `hidden` and `groups`, never the other way round; a picture
+  that disagrees with its own switches is the fault this layer exists to prevent.
+
+Verified in Chromium against the stored 6S3P on 08.09.2026: 245 of 245 parts in
+seven groups with the reference counts, `URL.createObjectURL` called zero times
+during a full load with textures, a 12,616-byte WebP snapshot, one switch hiding
+its six holder parts and «Сховати всі» reaching 0 із 245, and no console error.
 
 ## What we have not measured
 

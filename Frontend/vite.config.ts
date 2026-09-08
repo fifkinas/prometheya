@@ -28,6 +28,13 @@ export default defineConfig({
             injectRegister: 'auto',
             workbox: {
                 globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json}'],
+                // three.js is 622 KB raw / 156 KB gzipped and is asked for
+                // only by somebody who opened a 3D model. Precaching it would
+                // put it on every phone that installs the app, including the
+                // director's over 4G, for a picture most sessions never open.
+                // Left out of the precache, it is fetched from the server the
+                // first time the viewer is mounted and cached by the browser.
+                globIgnores: ['**/three-*.js'],
                 cleanupOutdatedCaches: true,
                 // NetworkOnly, and no cache name: /api used to be NetworkFirst
                 // with a 7-day cache, which kept payroll numbers and rosters
@@ -92,6 +99,10 @@ export default defineConfig({
                 manualChunks(id) {
                     if (id.includes('node_modules')) {
                         if (id.includes('@sentry')) return 'sentry';
+                        // Its own chunk, and asked for only when somebody
+                        // opens a model: about 160 KB gzipped that a director
+                        // editing a label line must not be made to download.
+                        if (id.includes('node_modules/three/')) return 'three';
                         if (
                             id.includes('react') ||
                             id.includes('react-dom') ||

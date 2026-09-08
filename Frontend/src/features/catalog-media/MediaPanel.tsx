@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useRef, useState } from 'react';
 
 import {
     catalogApi,
@@ -13,6 +13,10 @@ import {
 import { ApiError } from '../../api/client';
 import { Button, Collapsible, useConfirm, useToast } from '../../components/ui';
 import { CatalogThumb } from '../../components/ui/CatalogThumb';
+
+// three.js is about 160 KB gzipped and none of it is needed to edit a label
+// line, so it arrives when somebody asks to look at the model and not before.
+const ModelViewer = lazy(() => import('./ModelViewer'));
 
 export interface MediaPanelProps {
     ownerKind: CatalogOwnerKind;
@@ -102,9 +106,28 @@ export function MediaPanel({
     const [busy, setBusy] = useState<'photo' | 'model3d' | null>(null);
     const [report, setReport] = useState<UploadReport | null>(null);
     const [layers, setLayers] = useState<CatalogLayer[] | null>(null);
+    const [viewing, setViewing] = useState(false);
 
     const photoSrc = catalogMediaUrl(ownerKind, ownerId, 'photo', media?.photo, 'thumb');
     const modelSrc = catalogMediaUrl(ownerKind, ownerId, 'model3d', media?.model3d_thumb, 'thumb');
+    const modelUrl = catalogMediaUrl(ownerKind, ownerId, 'model3d', media?.model3d);
+
+    /**
+     * The card picture, taken by the viewer after its first render.
+     *
+     * Passed only while the card has none, so opening a model a second time
+     * does not re-upload the same picture. A failure is swallowed on purpose:
+     * the model is on screen, which is what the person came for, and the next
+     * time anybody opens the viewer the card heals itself.
+     */
+    const sendSnapshot = useCallback(
+        (snapshot: File) => {
+            void catalogApi
+                .uploadModelThumb(ownerKind, ownerId, snapshot)
+                .then(onChanged, () => undefined);
+        },
+        [ownerKind, ownerId, onChanged],
+    );
 
     /**
      * One handler for both slots.
@@ -123,6 +146,10 @@ export function MediaPanel({
             if (kind === 'model3d') {
                 setReport(answer.data.report);
                 setLayers(answer.data.layers ?? null);
+                // The person who just uploaded a model wants to see it, and
+                // this is also what produces the card picture for a file that
+                // has none yet.
+                setViewing(true);
             }
             toast.success(kind === 'photo' ? 'Фото збережено' : 'Модель збережено');
             onChanged();
@@ -151,6 +178,7 @@ export function MediaPanel({
             if (kind === 'model3d') {
                 setReport(null);
                 setLayers(null);
+                setViewing(false);
             }
             toast.success(kind === 'photo' ? 'Фото видалено' : 'Модель видалено');
             onChanged();
@@ -199,9 +227,13 @@ export function MediaPanel({
                     <CatalogThumb src={modelSrc} label={label} size="lg" />
                     <div className="flex min-w-0 flex-col gap-2">
                         {media?.model3d && (
-                            <p className="text-xs text-ink-muted">
-                                Модель завантажено — перегляд у наступному оновленні
-                            </p>
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setViewing((open) => !open)}
+                            >
+                                {viewing ? 'Згорнути перегляд' : 'Переглянути в 3D'}
+                            </Button>
                         )}
                         {canManage && (
                             <>
@@ -227,6 +259,21 @@ export function MediaPanel({
                         )}
                     </div>
                 </div>
+
+                {viewing && modelUrl && (
+                    /* Fixed height, so the lazily-loaded viewer lands in a box
+                       that already exists and the panel below it does not jump. */
+                    <Suspense
+                        fallback={
+                            <div className="h-72 w-full animate-pulse rounded-lg bg-surface-hover" />
+                        }
+                    >
+                        <ModelViewer
+                            url={modelUrl}
+                            onSnapshot={media?.model3d_thumb ? undefined : sendSnapshot}
+                        />
+                    </Suspense>
+                )}
 
                 {report && (
                     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">

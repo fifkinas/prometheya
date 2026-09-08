@@ -31,7 +31,8 @@ docs/language-policy.md).
 | Ж-1b | System roles = org chart: «Керівник» → «Директор», new bundle `shift_lead` «Керівник зміни» (rank 5) with the shift supervisor moved onto it, posts «Директор»/«Керівник зміни» in the dictionary, legacy management list removed | deployed | 05.09.2026 |
 | Ж-1 | Battery constructor: article compose/parse, cells + components directories, config fields, bonus rates | on dev | 07.09.2026 |
 | Ж-1c | Currency code in payroll settings + per-user «показувати копійки» toggle — deferred by the owner to ship with З-7 | planned | |
-| Ж-2 | Photos/3D per battery, cell and material: `catalog_media`, an upload validator and a hand-written three.js viewer with per-part checkboxes — see the note below | in progress | 05.09.2026 |
+| Ж-2a | Backend for photos/3D: `catalog_media`, the upload validator with its eleven refusals, layer stamping, the material repair — see the note below | on dev | 07.09.2026 |
+| Ж-2b | The viewer on the card: lazy three.js chunk, layer switches, automatic thumbnail | on dev | 08.09.2026 |
 | Ж-3 | Generic xlsx importer with dry-run diff report | planned | |
 | Ж-4 | Multi-warehouse: warehouses, per-warehouse stocks, RETURN/TRANSFER, history, export, URL fetch | planned | |
 | Ж-5 | Orders: state machine, external `/orders` page, control-panel approval tab | planned | |
@@ -105,6 +106,17 @@ The Ж-2 line as first written said «`catalog_media` (bytea + version), model-v
   into glTF `extras` at upload and read back from `object.userData`; matching on the CAD name in
   the browser silently does nothing, because `GLTFLoader` sanitises `JST XH2.54 7P` into
   `JST_XH254_7P`.
+- **The viewer is not lazy unless the service worker agrees.** three.js is its own 622 KB chunk
+  and `ModelViewer` is behind `lazy()`, but the PWA precache swallowed the chunk whole on the
+  first build — 2,633 KiB downloaded on a first visit for a viewer nobody had opened. One
+  `globIgnores` line in `vite.config.ts` puts it back to 2,026 KiB. The other trap is
+  `renderer.setSize(w, h, false)`: the buffer resizes, the element does not, and the model renders
+  outside the visible corner of a canvas that reports itself healthy. Both are in
+  `docs/3d-models.md` («The viewer on the card»).
+- **Still owed on Ж-2**: the owner's 8S4P export through `scripts/check_model.py`, which is what
+  tells us whether the layer rule table has to grow; and the plant-hardware measurements — first
+  load on a phone from the floor and on a wall tablet — since every render number so far comes
+  from headless Chromium on a developer desktop.
 - **The picture half is the larger job**: 31 instruction workbooks, 179 photos, 186.5 MB,
   filenames that are WhatsApp timestamps and Windows GUIDs, five spellings of the same inner
   folder, seven empty folders, and no machine-readable article key except the folder name.
