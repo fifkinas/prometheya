@@ -67,11 +67,13 @@ from database.models import (
     TaskType,
     Worker,
     WorkerPhoto,
+    WorkerSession,
     Workplace,
     WorkplaceBinding,
 )
 from services import unit_labels
 from services.defect_service import get_defect_reasons
+from services.station_pin import STATION_SESSION_LABEL
 from services.workplace_qr import render_qr_sheet
 from services.ws_manager import manager
 
@@ -464,6 +466,37 @@ async def _credited_worker(db: AsyncSession, workplace_id: int) -> Worker | None
 def _release(binding: WorkplaceBinding, reason: str, at: datetime) -> None:
     binding.released_at = at
     binding.release_reason = reason
+
+
+# What «Пристрої» says ended a table PIN's device (below).
+STATION_SESSION_ENDED = "Автоматично (стіл звільнено)"
+
+
+async def _end_station_sessions(db: AsyncSession, seats: Iterable[tuple[int | None, str]]) -> None:
+    """Revoke the device a PIN login opened at a table, once its person no longer holds it.
+
+    `POST /auth/station-login` leaves a 12-hour cookie in the station PC's
+    browser, on a `worker_sessions` row labelled «Стіл {code}». The seat can end
+    long before that — «Звільнити стіл» on the phone, a colleague taking the
+    table, the move to another one, the 23:50 close — and the cookie would stay
+    live on a shared PC for somebody who has walked away, with the own-PIN page
+    (which asks for no old PIN) one address away. So the device ends with the
+    seat (wave 3 review, 11.09.2026). The caller commits.
+    """
+    now = now_kyiv()
+    for worker_id, code in seats:
+        if worker_id is None:
+            continue
+        await db.execute(
+            update(WorkerSession)
+            .where(
+                WorkerSession.worker_id == worker_id,
+                WorkerSession.device_label == STATION_SESSION_LABEL.format(code=code),
+                WorkerSession.revoked_at.is_(None),
+            )
+            .values(revoked_at=now, revoked_reason=STATION_SESSION_ENDED)
+            .execution_options(synchronize_session=False)
+        )
 
 
 def _journal(db: AsyncSession, actor: Worker, description: str) -> None:
@@ -1074,10 +1107,12 @@ async def bind_worker(
 
     now = now_kyiv()
     touched = [workplace.code]
+    ended: list[tuple[int | None, str]] = []
     # An open binding whose card was deleted names nobody; it is cleared
     # without asking, or the table would stay occupied by no one for good.
     if occupant is not None:
         _release(occupant, "displaced", now)
+        ended.append((occupant.worker_id, workplace.code))
     moved_from: dict[str, str] | None = None
     if own is not None:
         previous = await db.get(Workplace, own.workplace_id)
@@ -1085,9 +1120,11 @@ async def bind_worker(
         if previous is not None:
             moved_from = _workplace_ref(previous)
             touched.append(previous.code)
+            ended.append((worker.id, previous.code))
     # Releases first: the partial uniques must see the old rows closed before
     # the new one arrives.
     await db.flush()
+    await _end_station_sessions(db, ended)
 
     binding = WorkplaceBinding(workplace_id=workplace.id, worker_id=worker.id, bound_at=now)
     db.add(binding)
@@ -1112,6 +1149,8 @@ async def release_binding(db: AsyncSession, worker: Worker, reason: str = "left"
         return {"released": False, "workplace": None}
     workplace = await db.get(Workplace, own.workplace_id)
     _release(own, reason, now_kyiv())
+    if workplace is not None:
+        await _end_station_sessions(db, [(worker.id, workplace.code)])
     await db.commit()
 
     if workplace is None:
@@ -1132,28 +1171,39 @@ async def close_open_bindings(db: AsyncSession | None = None) -> int:
             return await close_open_bindings(session)
 
     released = (
-        (
-            await db.execute(
-                update(WorkplaceBinding)
-                .where(WorkplaceBinding.released_at.is_(None))
-                .values(released_at=now_kyiv(), release_reason="shift_end")
-                .returning(WorkplaceBinding.workplace_id)
-            )
+        await db.execute(
+            update(WorkplaceBinding)
+            .where(WorkplaceBinding.released_at.is_(None))
+            .values(released_at=now_kyiv(), release_reason="shift_end")
+            .returning(WorkplaceBinding.workplace_id, WorkplaceBinding.worker_id)
         )
-        .scalars()
-        .all()
-    )
-    await db.commit()
+    ).all()
     if not released:
+        await db.commit()
         return 0
 
-    codes = (
-        (await db.execute(select(Workplace.code).where(Workplace.id.in_(set(released)))))
-        .scalars()
+    code_of = dict(
+        (
+            await db.execute(
+                select(Workplace.id, Workplace.code).where(
+                    Workplace.id.in_({row.workplace_id for row in released})
+                )
+            )
+        )
+        .tuples()
         .all()
     )
+    await _end_station_sessions(
+        db,
+        [
+            (row.worker_id, code_of[row.workplace_id])
+            for row in released
+            if row.workplace_id in code_of
+        ],
+    )
+    await db.commit()
     logger.info("[PRODUCTION] Shift end: released %s table bindings", len(released))
-    await _notify([*(_station_topic(c) for c in codes), "production"], "binding")
+    await _notify([*(_station_topic(c) for c in code_of.values()), "production"], "binding")
     return len(released)
 
 

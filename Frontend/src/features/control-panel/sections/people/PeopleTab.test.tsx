@@ -29,6 +29,9 @@ vi.mock('@/api/admin.api', () => ({
         // «Журнал» is one request per person since «Е7»; it used to filter the
         // plant-wide action log in the browser.
         getWorkerJournal: vi.fn(),
+        // The card's table-PIN block.
+        getWorkerStationPin: vi.fn(),
+        setWorkerStationPin: vi.fn(),
     },
 }));
 vi.mock('@/api/staff.api', async (importOriginal) => {
@@ -104,6 +107,7 @@ const baseProps = (over: Overrides = {}) => ({
     canArchive: over.canArchive ?? true,
     canDelete: over.canDelete ?? true,
     canSetEmployment: false,
+    canViewProduction: false,
     viewerCode: null,
     viewerRole: 'super_admin',
     attDate: '2026-08-14',
@@ -158,6 +162,11 @@ beforeEach(() => {
     vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
     vi.mocked(directorApi.getWorkerOutput).mockResolvedValue([]);
     vi.mocked(adminApi.getWorkerJournal).mockResolvedValue([]);
+    vi.mocked(adminApi.getWorkerStationPin).mockResolvedValue({
+        is_set: false,
+        set_at: null,
+        editable: true,
+    });
 });
 
 describe('PeopleTab', () => {

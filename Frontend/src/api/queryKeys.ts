@@ -65,6 +65,8 @@ export const authKeys = {
     myPay: (month: string) => ['auth', 'my-pay', month] as const,
     /** The caller's own asks and the office's answers (GET /auth/profile/requests). */
     myRequests: () => ['auth', 'my-requests'] as const,
+    /** Whether the caller has a table PIN, and since when (GET /auth/station-pin). */
+    myStationPin: () => ['auth', 'my-station-pin'] as const,
 };
 
 export const foremanKeys = {
@@ -150,6 +152,8 @@ export const staffKeys = {
      * same reason the contacts are — nothing else needs the full matrix.
      */
     workerRights: (workerId: number) => ['staff', 'worker-rights', workerId] as const,
+    /** One person's table PIN state (GET /admin/worker/:id/station-pin), per worker like the rights. */
+    workerStationPin: (workerId: number) => ['staff', 'worker-station-pin', workerId] as const,
     /** «Права посади»: one post's own bundle (GET /admin/specializations/:id/permissions). */
     postRights: (specId: number) => ['staff', 'post-rights', specId] as const,
     /**
@@ -325,7 +329,26 @@ export const productionKeys = {
     reconciliation: (date: string) => ['production', 'reconciliation', date] as const,
     workerScans: (workerId: number, date: string) =>
         ['production', 'worker-scans', workerId, date] as const,
+    /** The foreman's raw work_logs lines for one person and day — «Звірка»'s drilldown. */
+    foremanLines: (workerId: number, date: string) =>
+        ['production', 'foreman-lines', workerId, date] as const,
     norms: (workerId: number, date: string) => ['production', 'norms', workerId, date] as const,
+};
+
+/**
+ * The instructions knowledge base («З-11»).
+ *
+ * One `instructions` prefix, so a save in the editor invalidates the list, the
+ * open instruction and every filtered list a station or a phone is holding in
+ * one call. The filters are part of the list key: the server applies them, so
+ * a post's list and an article's list are two answers, never one filtered
+ * twice. `list()` with no filters is the whole list the viewers group from.
+ */
+export const instructionKeys = {
+    all: ['instructions'] as const,
+    list: (filters: { spec_code?: string; battery_id?: number; kind?: string } = {}) =>
+        ['instructions', 'list', filters] as const,
+    one: (id: number) => ['instructions', 'one', id] as const,
 };
 
 export const statsKeys = {

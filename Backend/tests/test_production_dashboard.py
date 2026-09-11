@@ -239,6 +239,42 @@ async def test_a_defect_marked_at_the_panel_names_its_finder_but_puts_him_on_no_
     assert day["counts"] == {"welded": 0, "soldered": 0, "tested_ok": 0, "tested_defect": 0}
 
 
+async def test_a_serial_typed_in_at_a_table_counts_like_a_scan(
+    db, client, make_worker, auth_cookie, make_card, make_unit, make_event
+):
+    """The station's «Ввести серійний номер вручну» is `manual` too, but a table did the work.
+
+    Only a desk decision — manual with no table — stays off the board. A serial
+    typed in at a table is credited, counted and in the bind rate like the scan
+    it replaces; wave 3's review found it credited and then missing.
+    """
+    welder = await make_worker()
+    table = Workplace(code=f"t_{uuid.uuid4().hex[:8]}", station_kind="welding", label_uk="Зварка")
+    db.add(table)
+    await db.flush()
+    card = await make_card(norm_weld=2)
+    for worker, minute in ((welder, 3), (None, 4)):
+        await make_event(
+            await make_unit(card, "welded"),
+            "welded",
+            worker,
+            at(minute),
+            source="manual",
+            workplace_id=table.id,
+        )
+    headers = auth_cookie(await make_worker(role="sub_admin"))
+
+    board = (await read(client, headers, "/dashboard")).json()["data"]
+    day = (await read(client, headers, f"/worker/{welder.id}")).json()["data"]
+    totals = (await read(client, headers, "/reconcile")).json()["data"]["totals"]
+
+    [person] = [p for p in board["people"] if p["worker_id"] == welder.id]
+    assert person["counts"]["welded"] == 1
+    assert day["counts"]["welded"] == 1
+    assert board["unattributed"] == 1
+    assert totals["bind_rate"] == 0.5
+
+
 async def test_a_person_holding_a_table_is_on_todays_board_only(
     db, client, make_worker, auth_cookie
 ):

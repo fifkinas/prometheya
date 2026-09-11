@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import type { TaskType, TimePeriod, WorkerInfo } from '@/types';
-import { TASK_TYPES } from '@/types';
+import { TASK_TYPES, TIME_PERIODS } from '@/types';
 import { tradeGroupOf } from '@/lib/roles';
 import { useAuthStore } from '@/store/useAuthStore';
 import {
@@ -18,12 +18,6 @@ import WorkerPicker from '@/TabletApp/components/tabs/worklogs/WorkerPicker';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
 import HistoryList, { type AggregatedLog } from '@/TabletApp/components/tabs/worklogs/HistoryList';
 import { Button, useToast } from '@/components/ui';
-
-const PERIODS = [
-    { id: 'MORNING', label: 'Ранок' },
-    { id: 'AFTERNOON', label: 'День' },
-    { id: 'EVENING', label: 'Вечір' },
-] as const;
 
 export default function WorkLogsTab() {
     const toast = useToast();
@@ -295,7 +289,7 @@ export default function WorkLogsTab() {
 
             {/* TIME SWITCH */}
             <div className="grid grid-cols-3 gap-2 bg-surface p-1.5 rounded-lg border border-surface-hover">
-                {PERIODS.map((p) => (
+                {TIME_PERIODS.map((p) => (
                     <Button
                         key={p.id}
                         variant={activePeriod === p.id ? 'primary' : 'ghost'}

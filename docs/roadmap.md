@@ -176,13 +176,13 @@ what it writes.
 | З-3 | WS topics (signal-only, 2 s coalescing, ack frames) + `useStationChannel` | on dev | 11.09.2026 |
 | З-4 | Production router/service: units, scan, test result, defect at any stage, rework, scrap, bind/release, 23:50 binding close, dashboard, reconciliation, public `/tv` counts | on dev | 11.09.2026 |
 | З-5 | Phone binding `/w/:code`: occupant shown before displacing, move notice, off-LAN sentence | on dev (phones reach the app through the router: split DNS owed before the pilot) | 11.09.2026 |
-| З-5b | Station PIN login (phase 2, after the pilot starts) | planned | |
+| З-5b | Station PIN login: migration `e7b3c9d5a216`, `POST /auth/station-login` (per-address and per-number limits), PIN set in «Мій профіль» and the dossier, the table's device ends with the seat | on dev (switched on for phase 2, after the pilot starts) | 11.09.2026 |
 | З-6 | Station pages `/station/:code`: document-level wedge scanner, assembly / weld-solder / testing layouts | on dev (instructions drawer in the З-11 frontend) | 11.09.2026 |
 | З-7 | Percent-of-norm engine: NULL norm is «не задана», mixed-article rule, rework never paid twice, bonus computed but off until reconciliation | on dev | 11.09.2026 |
-| З-8 | «Виробництво» panel replaces «Виробіток»: flow, people, reconciliation joined on `worker_id`; PersonCard «Сканування»; `/tv` count tiles | planned | |
-| З-9 | Pilot hardware: one scanner per station, kiosk unit with `--user-data-dir`, `docs/stations.md`, assembly printer on the server's USB (udev line only) | planned | |
-| З-10 | Dual-run rollout; exit = bind rate ≥ 95 % and ≤ 2 % per-person-per-article delta for five working days | planned | |
-| З-11 | Instructions KB (was И-4): by product and by post, photos/video/3D, admin tab, station drawer | in progress (backend and migration `c6e2a8d4f175` on dev; screens next) | 11.09.2026 |
+| З-8 | «Виробництво» panel replaces «Виробіток»: flow, people, reconciliation joined on `worker_id` with the foreman's own lines in the drilldown, «Столи» for tables and the current article; PersonCard «Сканування»; `/tv` count tiles | on dev | 11.09.2026 |
+| З-9 | Pilot hardware: one scanner per station, kiosk unit with `--user-data-dir`, `docs/stations.md`, assembly printer on the server's USB (udev line only) | in progress (kiosk unit and `docs/stations.md` on dev; purchases, the USB distance and the udev line owed) | 11.09.2026 |
+| З-10 | Dual-run rollout; exit = bind rate ≥ 95 % and ≤ 2 % per-person-per-article delta for five working days | planned (week-0 checklist in `docs/stations.md`; split DNS owed before the pilot) | 11.09.2026 |
+| З-11 | Instructions KB (was И-4): by product and by post, photos/video/3D, admin tab, station drawer | on dev | 11.09.2026 |
 
 ## Batch К — the owner's items of 11.09.2026 (after З)
 

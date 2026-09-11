@@ -5,11 +5,14 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi } from '@/api/authService';
+import { ApiError } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
 import { ToastProvider } from '@/components/ui';
 import SettingsPanel from './SettingsPanel';
 
-vi.mock('@/api/authService', () => ({ authApi: { updateUiSettings: vi.fn() } }));
+vi.mock('@/api/authService', () => ({
+    authApi: { updateUiSettings: vi.fn(), getMyStationPin: vi.fn(), setMyStationPin: vi.fn() },
+}));
 vi.mock('@/api/foreman.api', () => ({ foremanApi: { checkSession: vi.fn() } }));
 
 function renderPanel() {
@@ -39,6 +42,11 @@ beforeEach(() => {
     localStorage.clear();
     vi.mocked(foremanApi.checkSession).mockResolvedValue(session(true));
     vi.mocked(authApi.updateUiSettings).mockResolvedValue({ show_employment_tint: false });
+    vi.mocked(authApi.getMyStationPin).mockResolvedValue({ is_set: false, set_at: null });
+    vi.mocked(authApi.setMyStationPin).mockResolvedValue({
+        is_set: true,
+        set_at: '2026-09-11T06:00:00Z',
+    });
 });
 
 /**
@@ -113,5 +121,62 @@ describe('the settings tab', () => {
                 "Зберігається для вашого акаунта — так само на будь-якому комп'ютері.",
             ),
         ).toBeInTheDocument();
+    });
+});
+
+/** «З-5b»: the digits this person types at a station, set on their own account. */
+describe('the table PIN', () => {
+    it('sets it, names what was saved, and never shows the digits back', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+
+        expect(await screen.findByText('Пароль для столу не задано.')).toBeInTheDocument();
+        await user.type(screen.getByLabelText('Пароль для столу'), '4821');
+        await user.click(screen.getByRole('button', { name: 'Задати пароль для столу' }));
+
+        await waitFor(() => expect(authApi.setMyStationPin).toHaveBeenCalledWith('4821'));
+        expect(await screen.findByText('Пароль для входу за столом збережено')).toBeInTheDocument();
+        expect(screen.getByText('Пароль для столу задано 11.09.2026.')).toBeInTheDocument();
+        expect(screen.getByLabelText('Новий пароль для столу')).toHaveValue('');
+    });
+
+    it('keeps the save shut until there are 4 to 6 digits, and takes digits only', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+
+        const field = await screen.findByLabelText('Пароль для столу');
+        await user.type(field, '12a');
+
+        expect(field).toHaveValue('12');
+        expect(field).toHaveAttribute('inputmode', 'numeric');
+        expect(screen.getByRole('button', { name: 'Задати пароль для столу' })).toBeDisabled();
+    });
+
+    it('clears it', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getMyStationPin).mockResolvedValue({
+            is_set: true,
+            set_at: '2026-09-03T07:00:00Z',
+        });
+        vi.mocked(authApi.setMyStationPin).mockResolvedValue({ is_set: false, set_at: null });
+        renderPanel();
+
+        await user.click(await screen.findByRole('button', { name: 'Прибрати пароль для столу' }));
+
+        await waitFor(() => expect(authApi.setMyStationPin).toHaveBeenCalledWith(null));
+        expect(await screen.findByText('Пароль для входу за столом прибрано')).toBeInTheDocument();
+    });
+
+    it('shows the server sentence when a save is refused', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.setMyStationPin).mockRejectedValue(
+            new ApiError(422, { detail: 'Пароль для столу — від 4 до 6 цифр.' }),
+        );
+        renderPanel();
+
+        await user.type(await screen.findByLabelText('Пароль для столу'), '4821');
+        await user.click(screen.getByRole('button', { name: 'Задати пароль для столу' }));
+
+        expect(await screen.findByText('Пароль для столу — від 4 до 6 цифр.')).toBeInTheDocument();
     });
 });

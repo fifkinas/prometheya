@@ -1,6 +1,8 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { lazy, Suspense } from 'react';
 
+import { InstructionsPageUnavailable } from '@/features/instructions/ChunkUnavailable';
+
 import { PasswordChangeGate } from './PasswordChangeGate';
 import { RoleChangeNotice } from './RoleChangeNotice';
 import { SessionExpiredGate } from './SessionExpiredGate';
@@ -34,6 +36,16 @@ const ShopDashboard = lazy(() => import('@/TabletApp/components/ShopDashboard'))
 const HRDashboardDirect = lazy(() => import('@/TabletApp/components/HRDashboardDirect'));
 const WorkplaceBindScreen = lazy(() => import('@/features/workplace/WorkplaceBindScreen.tsx'));
 const StationApp = lazy(() => import('@/features/stations/StationApp.tsx'));
+// The one route whose chunk the service worker does NOT precache
+// (vite.config.ts, «З-11»): the wall tablet and the TV install the precache
+// and never open an instruction. So it is also the one route whose import can
+// fail on a device that has the app: an offline phone opening a link to an
+// instruction gets a sentence and a reload, not the root error screen.
+const InstructionsViewer = lazy(() =>
+    import('@/features/instructions/InstructionsViewer.tsx').catch(() => ({
+        default: InstructionsPageUnavailable,
+    })),
+);
 
 /**
  * Deliberately blank, and deliberately the same shape as what replaces it.
@@ -105,6 +117,10 @@ export default function App() {
                         <Route path="/w/:code" element={<WorkplaceBindScreen />} />
                         {/* The wall PC at a table (batch «З», «З-6»). */}
                         <Route path="/station/:code" element={<StationApp />} />
+                        {/* The instructions knowledge base (batch «З», «З-11»):
+                            any signed-in reader, the lists and one instruction. */}
+                        <Route path="/instructions" element={<InstructionsViewer />} />
+                        <Route path="/instructions/:id" element={<InstructionsViewer />} />
                     </Routes>
                 </Suspense>
             </main>

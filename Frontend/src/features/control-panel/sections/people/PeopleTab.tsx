@@ -27,6 +27,8 @@ interface PeopleTabProps {
     canDelete: boolean;
     /** Whether «Оформлення» is asked for on the registration form (export_salary). */
     canSetEmployment: boolean;
+    /** view_production — the person's «Сканування» tab («З-8»). */
+    canViewProduction: boolean;
     viewerCode: string | null;
     viewerRole: string;
     attDate: string;
@@ -74,6 +76,7 @@ export default function PeopleTab({
     canArchive,
     canDelete,
     canSetEmployment,
+    canViewProduction,
     viewerCode,
     viewerRole,
     attDate,
@@ -198,6 +201,7 @@ export default function PeopleTab({
                             // The same right the payroll workbook is behind;
                             // «Оплати» in the panel reads the same rows.
                             canSeePay={canSetEmployment}
+                            canViewProduction={canViewProduction}
                             canArchive={canArchive}
                             canDelete={canDelete}
                             viewerCode={viewerCode}

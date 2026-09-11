@@ -1,13 +1,15 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { CalendarDays, Printer, SlidersHorizontal, TrendingDown, TrendingUp } from 'lucide-react';
 
 import { useLogout } from '@/features/auth/hooks/useLogout';
+import { ChunkUnavailable } from '@/features/instructions/ChunkUnavailable';
 import MyProfileModal from '@/features/profile/MyProfileModal';
 import type { WorkerStats } from '@/api/stats.api';
 import {
     Badge,
     Button,
     Card,
+    Skeleton,
     StatCard,
     TabPanel,
     Tabs,
@@ -97,10 +99,24 @@ const trendBadge = (value: number | null | undefined) =>
 const displayCount = (value: number | string | undefined): number | string =>
     value === undefined || value === '-' ? '—' : value;
 
+// Lazy: react-markdown and the viewer arrive the first time the tab is opened,
+// not with the cabinet every worker loads to print a label. The instructions
+// chunk is the one the service worker does not precache (`vite.config.ts`,
+// «З-11»), so on a phone that has lost its network the import fails — and a
+// failed lazy import thrown up the tree would take the whole cabinet with it,
+// pay and print included, for one tab nobody could open anyway.
+const EmbeddedInstructions = lazy(() =>
+    import('@/features/instructions/InstructionsViewer.tsx')
+        .then((m) => ({ default: m.EmbeddedInstructions }))
+        .catch(() => ({ default: ChunkUnavailable })),
+);
+
 const TABS: TabItem[] = [
     { id: 'overview', label: 'Огляд' },
     { id: 'pay', label: 'Оплата' },
     { id: 'print', label: 'Друк' },
+    // «З-11»: the knowledge base, opened on the worker's own post.
+    { id: 'instructions', label: 'Інструкції' },
 ];
 
 export function Dashboard({
@@ -271,6 +287,14 @@ export function Dashboard({
                             {traineePrintAction.label}
                         </Button>
                     )}
+                </div>
+            </TabPanel>
+
+            <TabPanel id="instructions" active={tab}>
+                <div className="pt-5">
+                    <Suspense fallback={<Skeleton lines={5} />}>
+                        <EmbeddedInstructions />
+                    </Suspense>
                 </div>
             </TabPanel>
 

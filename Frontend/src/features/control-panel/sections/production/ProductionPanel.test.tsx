@@ -1,0 +1,99 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { productionApi } from '@/api/production.api';
+import { productionKeys } from '@/api/queryKeys';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import { UNIT_STAGE_LABELS } from '@/features/production/stageLabels';
+import { useStationChannel } from '@/hooks/useStationChannel';
+import ProductionPanel from './ProductionPanel';
+import { DAY, emptyDashboard } from './productionFixtures';
+
+vi.mock('@/api/production.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/production.api')>();
+    return {
+        ...actual,
+        productionApi: { ...actual.productionApi, getDashboard: vi.fn() },
+    };
+});
+// The socket is the hook's own test; here it only has to be asked for.
+vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: vi.fn(() => false) }));
+
+function renderPanel() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>
+            <ToastProvider>
+                <ConfirmProvider>{children}</ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>
+    );
+    return render(<ProductionPanel attDate={DAY} canManage={false} />, { wrapper });
+}
+
+beforeEach(() => {
+    vi.clearAllMocks();
+});
+
+describe('ProductionPanel', () => {
+    it('draws a stage column for every pilot stage, for the day on screen', async () => {
+        vi.mocked(productionApi.getDashboard).mockResolvedValue(
+            emptyDashboard({
+                wip: [
+                    {
+                        battery_id: 3,
+                        battery_name: 'ПА-48',
+                        assembled: 4,
+                        welded: 2,
+                        soldered: 1,
+                        ready: 5,
+                        defect: 1,
+                    },
+                ],
+            }),
+        );
+        renderPanel();
+
+        expect(await screen.findByText('ПА-48')).toBeInTheDocument();
+        for (const stage of ['assembled', 'welded', 'soldered', 'ready', 'defect'] as const) {
+            expect(
+                screen.getByRole('columnheader', { name: UNIT_STAGE_LABELS[stage] }),
+            ).toBeInTheDocument();
+        }
+        expect(productionApi.getDashboard).toHaveBeenCalledWith(DAY);
+
+        // A scan anywhere moves this day's board and its reconciliation.
+        const [topic, keys, enabled] = vi.mocked(useStationChannel).mock.calls.at(-1)!;
+        expect(topic).toBe('production');
+        expect(enabled).toBe(true);
+        expect(keys).toEqual(
+            expect.arrayContaining([
+                productionKeys.dashboard(DAY),
+                productionKeys.reconciliation(DAY),
+            ]),
+        );
+    });
+
+    it('says the shop has not scanned yet on an empty day, not a table of zeros', async () => {
+        vi.mocked(productionApi.getDashboard).mockResolvedValue(emptyDashboard());
+        renderPanel();
+
+        expect(await screen.findByText('Цех ще не сканував за цей день')).toBeInTheDocument();
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
+        expect(screen.queryByText('0')).not.toBeInTheDocument();
+    });
+
+    it('offers no «Столи» tab without manage_production', async () => {
+        vi.mocked(productionApi.getDashboard).mockResolvedValue(emptyDashboard());
+        renderPanel();
+
+        await waitFor(() => expect(productionApi.getDashboard).toHaveBeenCalled());
+        expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+            'Потік',
+            'Люди',
+            'Звірка',
+        ]);
+    });
+});

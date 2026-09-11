@@ -19,16 +19,20 @@ of event are left out, each for its own reason:
   the table, so it could be bound; but «unattributed» asks how much WORK
   nobody is credited with, and an unbound reprint costs nobody anything.
   Counting it would let a day of scuffed labels move the rate.
-* A `manual` event is a decision made at a desk: the panel writes it as
-  `tested_defect` under the name of whoever marked it (`mark_defect`), and no
-  table was involved. Counting it would lift `bind_rate` with events no
-  table produced. For the same reason it gives nobody a place on the people
-  board, and it is left out of a person's day `counts`. The defect shelf
-  still names him: «who found it» is exactly what that event records.
+* A desk event — source `manual` with no table — is a decision made at a
+  desk: the panel writes it as `tested_defect` under the name of whoever
+  marked it (`mark_defect`). Counting it would lift `bind_rate` with events
+  no table produced. For the same reason it gives nobody a place on the
+  people board, and it is left out of a person's day `counts`. The defect
+  shelf still names him: «who found it» is exactly what that event records.
 
-This narrows the contract's «all events» (decided 11.09.2026, awaiting the
-coordinator's sign-off). The one filter feeds the board's tile, the people
-board and the reconciliation's `bind_rate`, so the three agree.
+`manual` alone is not the test: a serial typed into a station's manual field
+(«Ввести серійний номер вручну») is also `manual`, and it is work done at a
+table by whoever holds it — the same fact as a scan, credited and counted like one
+(coordinator, 11.09.2026, after wave 3's review found typed packs credited but
+missing from the board). So `_AT_A_TABLE` keeps every event that has a table
+or is not manual, and the one filter feeds the board's tile, the people board
+and the reconciliation's `bind_rate`, so the three agree.
 """
 
 from __future__ import annotations
@@ -37,8 +41,9 @@ from collections import defaultdict
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from core.schemas import post_label
 from core.timeutils import today_kyiv
@@ -46,9 +51,11 @@ from database.models import (
     BatteryConfig,
     BatteryUnit,
     ProductionSettings,
+    Shift,
     StageEvent,
     Worker,
     WorkerPhoto,
+    WorkLog,
     Workplace,
     WorkplaceBinding,
 )
@@ -71,6 +78,10 @@ WIP_STAGES: tuple[str, ...] = ("assembled", "welded", "soldered", "ready", "defe
 
 # The name a reconciliation row carries once SET NULL has erased whose it was.
 DELETED_CARD = "картку видалено"
+
+# Every event but a desk decision (the module docstring): a table was involved,
+# or the event did not come from the panel at all.
+_AT_A_TABLE = or_(StageEvent.source != "manual", StageEvent.workplace_id.isnot(None))
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -115,7 +126,7 @@ async def _binding_totals(db: AsyncSession, start: datetime, end: datetime) -> t
                 StageEvent.stage.in_(WORK_STAGES),
                 StageEvent.scanned_at >= start,
                 StageEvent.scanned_at < end,
-                StageEvent.source != "manual",
+                _AT_A_TABLE,
             )
         )
     ).one()
@@ -273,7 +284,7 @@ async def _people(
                 StageEvent.scanned_at >= start,
                 StageEvent.scanned_at < end,
                 StageEvent.worker_id.isnot(None),
-                StageEvent.source != "manual",
+                _AT_A_TABLE,
             )
             .group_by(StageEvent.worker_id, StageEvent.stage)
         )
@@ -443,7 +454,7 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
 
     Every event of theirs is listed, reprints and panel defects included,
     because it is their history. `counts` covers the four work stages, every
-    pass, and leaves `manual` events out: a defect marked at a desk is not a
+    pass, and leaves desk decisions out: a defect marked at a desk is not a
     scan, and the number agrees with the same person's row on the board.
     """
     worker = (
@@ -464,6 +475,7 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
                 StageEvent.stage,
                 StageEvent.pass_no,
                 StageEvent.worker_id,
+                StageEvent.workplace_id,
                 Workplace.code,
                 StageEvent.scanned_at,
                 StageEvent.source,
@@ -481,7 +493,9 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
             .order_by(StageEvent.scanned_at.desc(), StageEvent.id.desc())
         )
     ).all():
-        if row.stage in counts and row.source != "manual":
+        # A desk decision is listed but not counted (the module docstring); a
+        # serial typed in at a table is counted like the scan it stands for.
+        if row.stage in counts and (row.source != "manual" or row.workplace_id is not None):
             counts[row.stage] += 1
         events.append(
             {
@@ -510,6 +524,57 @@ async def worker_exists(db: AsyncSession, worker_id: int) -> bool:
     return (
         await db.execute(select(Worker.id).where(Worker.id == worker_id))
     ).scalar_one_or_none() is not None
+
+
+async def foreman_lines(db: AsyncSession, worker_id: int, day: date) -> list[dict[str, Any]]:
+    """The foreman's own lines for one person and day, as written — the drilldown's other half.
+
+    `reconcile` compares scans against `foreman_net`, which is these rows after
+    `consolidate_output`: summed per shift, the smaller of two foremen's
+    figures, defects subtracted. When a delta needs explaining, the brigadier
+    has to see what each foreman actually wrote — both books' lines, the
+    shift's half of the day, the scrap — so this returns the raw rows, welding
+    and soldering only (the two tasks a scan can stand for), dated by their
+    shift, in the order they were written. Nothing here is summed.
+    """
+    foreman = aliased(Worker, name="foreman")
+    rows = (
+        await db.execute(
+            select(
+                WorkLog.id,
+                WorkLog.shift_id,
+                foreman.full_name.label("foreman_name"),
+                WorkLog.battery_name,
+                WorkLog.task_type,
+                WorkLog.amount,
+                WorkLog.time_period,
+                WorkLog.is_defect,
+                WorkLog.defect_reason,
+            )
+            .join(Shift, Shift.id == WorkLog.shift_id)
+            .outerjoin(foreman, foreman.id == Shift.foreman_id)
+            .where(
+                Shift.date == day,
+                WorkLog.worker_id == worker_id,
+                WorkLog.task_type.in_(tuple(norms_service.LEGACY_TASK)),
+            )
+            .order_by(WorkLog.shift_id, WorkLog.id)
+        )
+    ).all()
+    return [
+        {
+            "id": row.id,
+            "shift_id": row.shift_id,
+            "foreman_name": row.foreman_name,
+            "battery_name": row.battery_name,
+            "task": norms_service.LEGACY_TASK[row.task_type],
+            "amount": row.amount,
+            "time_period": row.time_period,
+            "is_defect": row.is_defect,
+            "defect_reason": row.defect_reason,
+        }
+        for row in rows
+    ]
 
 
 async def production_today(db: AsyncSession) -> dict[str, int]:

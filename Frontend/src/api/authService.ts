@@ -8,6 +8,7 @@ import {
     type WorkerRequest,
     type WorkerRequestKind,
 } from '@/api/payments.schema';
+import { BindResultSchema, type BindResult } from '@/api/production.api';
 import { validate } from '@/api/validate';
 import { UiSettingsSchema, type UiSettings } from '@/api/uiSettings.schema';
 
@@ -206,6 +207,30 @@ const DevicesEnvelope = z.object({ status: z.string(), sessions: z.array(DeviceS
 // save answers with and the switch the panel started from cannot disagree.
 const UiSettingsEnvelope = z.object({ status: z.string(), ui_settings: UiSettingsSchema });
 
+/**
+ * The table PIN as a screen may know it («З-5b»): whether there is one and
+ * since when. Never the digits, and never the hash — the server has neither
+ * to give.
+ */
+export const StationPinStateSchema = z.object({
+    is_set: z.boolean(),
+    set_at: z.string().nullable(),
+});
+export type StationPinState = z.infer<typeof StationPinStateSchema>;
+const StationPinEnvelope = z.object({ status: z.string(), data: StationPinStateSchema });
+// The login answers with /production/bind's own result, so the station reads
+// «bound» and «occupied» exactly as the phone does.
+const StationLoginEnvelope = z.object({ status: z.string(), data: BindResultSchema });
+
+export interface StationLoginPayload {
+    payroll_number: string;
+    pin: string;
+    workplace_code: string;
+    /** Sent only after the person was shown who holds the table, with that person's id. */
+    displace?: boolean;
+    expected_occupant_id?: number;
+}
+
 export const authApi = {
     checkSession: async (sessionId: string | null): Promise<AuthResponse> => {
         // Encoded even though today's session ids are uuid-safe: this value
@@ -401,5 +426,28 @@ export const authApi = {
      */
     unlockKiosk: async (password: string) => {
         return api.post<{ status: string }>('/api/v1/auth/kiosk-unlock', { password });
+    },
+
+    /**
+     * «Увійти паролем» at a station: a payroll number and the table PIN take
+     * this table. `occupied` is an answer, not a refusal — nothing was taken
+     * and no session opened, and the caller shows who holds the table before
+     * sending the same credentials again with `displace`.
+     */
+    stationLogin: async (payload: StationLoginPayload): Promise<BindResult> => {
+        const data = await api.post<unknown>('/api/v1/auth/station-login', payload);
+        return validate(StationLoginEnvelope, data, 'auth/station-login').data;
+    },
+
+    /** Whether this account has a table PIN, and since when. */
+    getMyStationPin: async (): Promise<StationPinState> => {
+        const data = await api.get<unknown>('/api/v1/auth/station-pin');
+        return validate(StationPinEnvelope, data, 'auth/station-pin').data;
+    },
+
+    /** Set this account's own table PIN, or clear it with `null`. */
+    setMyStationPin: async (pin: string | null): Promise<StationPinState> => {
+        const data = await api.put<unknown>('/api/v1/auth/station-pin', { pin });
+        return validate(StationPinEnvelope, data, 'auth/station-pin PUT').data;
     },
 };

@@ -323,6 +323,18 @@ export const PhotoRecropResultSchema = z.object({
 });
 export type PhotoRecropResult = z.infer<typeof PhotoRecropResultSchema>;
 
+/**
+ * One person's table PIN as the dossier sees it («З-5b»): whether there is one,
+ * since when, and whether this reader may change it — the rank ladder, decided
+ * by the server so the card never offers a button the PUT would refuse.
+ */
+export const WorkerStationPinSchema = z.object({
+    is_set: z.boolean(),
+    set_at: z.string().nullable(),
+    editable: z.boolean(),
+});
+export type WorkerStationPin = z.infer<typeof WorkerStationPinSchema>;
+
 export const adminApi = {
     getStaff: async (): Promise<StaffMember[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/admin/leaderboard');
@@ -452,6 +464,26 @@ export const adminApi = {
      */
     resetWorkerPassword: (workerId: number) =>
         api.post<{ status: string }>(`/api/v1/admin/worker/${workerId}/reset-password`, {}),
+
+    /** Whether this person has a table PIN, and whether the reader may change it. */
+    getWorkerStationPin: async (workerId: number): Promise<WorkerStationPin> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/admin/worker/${workerId}/station-pin`,
+        );
+        return validate(WorkerStationPinSchema, res.data, 'admin/worker/station-pin');
+    },
+
+    /** Set this person's table PIN, or clear it with `null`. Journalled without the digits. */
+    setWorkerStationPin: async (
+        workerId: number,
+        pin: string | null,
+    ): Promise<WorkerStationPin> => {
+        const res = await api.put<{ status: string; data: unknown }>(
+            `/api/v1/admin/worker/${workerId}/station-pin`,
+            { pin },
+        );
+        return validate(WorkerStationPinSchema, res.data, 'admin/worker/station-pin PUT');
+    },
 
     /**
      * Another hour for somebody who missed the one their promotion opened.

@@ -9,9 +9,11 @@ import DossierContacts from '@/features/control-panel/sections/dossier/DossierCo
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
 import DossierPasswordForm from '@/features/control-panel/sections/dossier/DossierPasswordForm';
 import DossierRights from '@/features/control-panel/sections/dossier/DossierRights';
+import DossierStationPin from '@/features/control-panel/sections/dossier/DossierStationPin';
 import DossierVisibility from '@/features/control-panel/sections/dossier/DossierVisibility';
 import { useWorkerDossier } from '@/features/control-panel/sections/dossier/useWorkerDossier';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
+import PersonScans from '@/features/control-panel/sections/people/PersonScans';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { EMPLOYMENT_OPTIONS, type EmploymentKind } from '@/lib/employment';
 import { digitsOnly } from '@/lib/validators';
@@ -39,6 +41,11 @@ interface WorkerDossierModalProps {
      */
     canSeePay: boolean;
     /**
+     * Whether the viewer holds `view_production` — the «Сканування» tab,
+     * mirrored from «Люди» («З-8»).
+     */
+    canViewProduction: boolean;
+    /**
      * Whether the viewer holds `archive_workers` — «В архів» only. Both
      * buttons used to be drawn for everyone who could open the dossier and
      * let the server 403 — a control that only teases a refusal is not a
@@ -60,7 +67,7 @@ interface WorkerDossierModalProps {
     attDate: string;
 }
 
-type DossierTabId = 'data' | 'attendance' | 'pay' | 'rights';
+type DossierTabId = 'data' | 'attendance' | 'scans' | 'pay' | 'rights';
 
 /**
  * One person, over a full-screen blur.
@@ -82,6 +89,7 @@ export default function WorkerDossierModal({
     canEditContacts,
     canOverrideAttendance,
     canSeePay,
+    canViewProduction,
     canArchive,
     canDelete,
     viewerCode,
@@ -112,6 +120,8 @@ export default function WorkerDossierModal({
     const tabs: TabItem[] = [
         { id: 'data', label: 'Дані' },
         { id: 'attendance', label: 'Явка' },
+        // The stations' record of the day, as on «Люди» («З-8»).
+        ...(canViewProduction ? [{ id: 'scans', label: 'Сканування' }] : []),
         // «Оплати» sits next to «Явка» because it is the same days read for
         // money instead of for hours, and because the question it answers —
         // «скільки ми йому винні» — is asked with the card already open.
@@ -275,6 +285,7 @@ export default function WorkerDossierModal({
                     )}
 
                     {canEditContacts && <DossierContacts {...d.contacts} />}
+                    {canEditContacts && <DossierStationPin workerId={d.worker.id} />}
 
                     {canManageSystem && (
                         <DossierVisibility form={d.editData} onChange={d.patchEdit} />
@@ -299,6 +310,12 @@ export default function WorkerDossierModal({
                     isSubmitting={d.isOverriding}
                 />
             </TabPanel>
+
+            {canViewProduction && (
+                <TabPanel id="scans" active={activeTab}>
+                    <PersonScans workerId={d.worker.id} attDate={attDate} />
+                </TabPanel>
+            )}
 
             {canSeePay && (
                 <TabPanel id="pay" active={activeTab}>

@@ -59,6 +59,17 @@ async def get_worker_day(
     return {"status": "success", "data": data}
 
 
+@router.get("/worker/{worker_id}/foreman-lines", dependencies=[_logs])
+async def get_worker_foreman_lines(
+    worker_id: int, day: date | None = _day, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    """What the foreman wrote for this person on the day, line by line — «Звірка»'s drilldown."""
+    if not await production_reads.worker_exists(db, worker_id):
+        raise HTTPException(status_code=404, detail=WORKER_NOT_FOUND)
+    data = await production_reads.foreman_lines(db, worker_id, day or today_kyiv())
+    return {"status": "success", "data": data}
+
+
 @router.get("/norms/{worker_id}", dependencies=[_logs])
 async def get_worker_norms(
     worker_id: int, day: date | None = _day, db: AsyncSession = Depends(get_db)

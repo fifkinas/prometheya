@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import DomainError, NotFoundError, ValidationError
 from core.logger import logger
+from core.schemas import post_label
 from database.models import (
     AdminActionLog,
     BatteryConfig,
@@ -388,13 +389,24 @@ def _media_dict(row: Any) -> dict[str, Any]:
     }
 
 
-def _instruction_dict(row: Any, media: list[dict[str, Any]]) -> dict[str, Any]:
+def _instruction_dict(
+    row: Any, media: list[dict[str, Any]], battery_name: str | None
+) -> dict[str, Any]:
+    """One instruction's list fields, with the names its two scopes read by.
+
+    `spec_label` and `battery_name` ride along because a worker's phone has no
+    other route to them: no read lists battery cards to an ordinary worker, and
+    without the names «За виробом» could only say «Виріб №12» (wave 3 review,
+    11.09.2026).
+    """
     return {
         "id": row.id,
         "title": row.title,
         "kind": row.kind,
         "spec_code": row.spec_code,
+        "spec_label": post_label(row.spec_code) if row.spec_code is not None else None,
         "battery_id": row.battery_id,
+        "battery_name": battery_name,
         "display_order": row.display_order,
         "is_published": row.is_published,
         "created_at": row.created_at.isoformat(),
@@ -437,7 +449,9 @@ async def list_instructions(
     """The instructions a reader may see, in the director's order, with their files' metadata."""
     if kind is not None and kind not in KINDS:
         raise ValidationError(KIND_UNKNOWN)
-    stmt = select(*_LIST_COLUMNS)
+    stmt = select(*_LIST_COLUMNS, BatteryConfig.name.label("battery_name")).outerjoin(
+        BatteryConfig, BatteryConfig.id == Instruction.battery_id
+    )
     if not include_drafts:
         stmt = stmt.where(Instruction.is_published.is_(True))
     if spec_code is not None:
@@ -448,7 +462,7 @@ async def list_instructions(
         stmt = stmt.where(Instruction.kind == kind)
     rows = (await db.execute(stmt.order_by(Instruction.display_order, Instruction.id))).all()
     media = await _media_for(db, [row.id for row in rows])
-    return [_instruction_dict(row, media[row.id]) for row in rows]
+    return [_instruction_dict(row, media[row.id], row.battery_name) for row in rows]
 
 
 async def _visible_instruction(
@@ -470,7 +484,12 @@ async def get_instruction(
     """One instruction with its body and its files' metadata."""
     row = await _visible_instruction(db, instruction_id, include_drafts=include_drafts)
     media = await _media_for(db, [row.id])
-    return {**_instruction_dict(row, media[row.id]), "body_md": row.body_md}
+    battery_name = None
+    if row.battery_id is not None:
+        battery_name = await db.scalar(
+            select(BatteryConfig.name).where(BatteryConfig.id == row.battery_id)
+        )
+    return {**_instruction_dict(row, media[row.id], battery_name), "body_md": row.body_md}
 
 
 def _visibility(include_drafts: bool) -> list[Any]:

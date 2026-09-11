@@ -40,6 +40,21 @@ const STATUS = {
 const STATUS_LABELS = Object.values(STATUS).map((s) => s.label);
 
 /**
+ * The scanned day in four figures («З-8»), in the order a pack meets the stages.
+ *
+ * Aggregates only, on purpose: who scanned what is the foreman's board,
+ * behind a right, and a percent league of named people on a wall is the one
+ * thing this screen must not become. The public route carries no names, so
+ * the tile row could not show one if it tried.
+ */
+const PRODUCTION_TILES = [
+    { key: 'assembled', label: 'Зібрано' },
+    { key: 'welded', label: 'Зварено' },
+    { key: 'soldered', label: 'Спаяно' },
+    { key: 'ready', label: 'Готово сьогодні' },
+] as const;
+
+/**
  * Renders one label but reserves the width of the longest.
  *
  * All candidates occupy the same grid cell, so the cell is as wide as the widest
@@ -221,6 +236,15 @@ export default function ShopDashboard() {
         refetchInterval: 60000,
     });
 
+    // Between the two above: the counts move with every scan, but the route
+    // is public and rate-limited, and half a minute is still «now» from
+    // across the shop.
+    const { data: production } = useQuery({
+        queryKey: publicKeys.productionToday(),
+        queryFn: () => publicApi.getProductionToday(),
+        refetchInterval: 30000,
+    });
+
     // Sorted inside useMemo and on a copy: .sort() mutates the array in place,
     // and this is the very object sitting in the React Query cache.
     const topWorkers = useMemo(
@@ -278,6 +302,27 @@ export default function ShopDashboard() {
                     </h1>
                 </div>
             </header>
+
+            {/* TODAY'S SCANS — one row, four counts, no names. shrink-0 and a
+                fixed type size, so the row costs the leaderboard the same
+                height loaded or not; «—» until the first answer, never a
+                zero the plant did not produce. */}
+            <section
+                aria-label="Виробництво сьогодні"
+                className="mb-8 grid shrink-0 grid-cols-4 gap-6"
+            >
+                {PRODUCTION_TILES.map((tile) => (
+                    <div
+                        key={tile.key}
+                        className="flex items-baseline justify-between gap-4 rounded-2xl border border-line-strong bg-surface px-6 py-4"
+                    >
+                        <span className="text-xl font-semibold text-ink-subtle">{tile.label}</span>
+                        <span className="text-5xl font-semibold tnum text-ink">
+                            {production ? production[tile.key] : '—'}
+                        </span>
+                    </div>
+                ))}
+            </section>
 
             <div className="flex min-h-0 flex-1 gap-8">
                 {/* LEFT COLUMN: leaderboard */}

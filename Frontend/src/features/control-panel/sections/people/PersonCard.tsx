@@ -8,10 +8,12 @@ import DossierContacts from '@/features/control-panel/sections/dossier/DossierCo
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
 import DossierPasswordForm from '@/features/control-panel/sections/dossier/DossierPasswordForm';
 import DossierRights from '@/features/control-panel/sections/dossier/DossierRights';
+import DossierStationPin from '@/features/control-panel/sections/dossier/DossierStationPin';
 import DossierVisibility from '@/features/control-panel/sections/dossier/DossierVisibility';
 import { useWorkerDossier } from '@/features/control-panel/sections/dossier/useWorkerDossier';
 import PersonJournal from '@/features/control-panel/sections/people/PersonJournal';
 import PersonOutput from '@/features/control-panel/sections/people/PersonOutput';
+import PersonScans from '@/features/control-panel/sections/people/PersonScans';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { formatFullDate, todayLocalISO } from '@/lib/date';
@@ -35,6 +37,12 @@ interface PersonCardProps {
     /** export_salary — whether «Оплати» is one of this card's tabs. */
     canSeePay: boolean;
     /**
+     * view_production — whether «Сканування» is one of this card's tabs («З-8»).
+     * Required like `canSeePay`: PeopleTab is the only caller, and a caller
+     * that forgot it would hide the tab without a type error.
+     */
+    canViewProduction: boolean;
+    /**
      * archive_workers — whether «В архів» is drawn. Without the right the
      * button only teased a 403 from the server. Split from `canDelete` in
      * batch «Г5»: HR archives leavers but may not delete a row.
@@ -51,7 +59,7 @@ interface PersonCardProps {
     onClosed: () => void;
 }
 
-type PersonTabId = 'data' | 'attendance' | 'output' | 'pay' | 'rights' | 'journal';
+type PersonTabId = 'data' | 'attendance' | 'output' | 'scans' | 'pay' | 'rights' | 'journal';
 
 /**
  * «Стажування: з 12.08.2026, триває» — the trainee POST, dated («Е6»).
@@ -93,6 +101,7 @@ export default function PersonCard({
     canOverrideAttendance,
     canEditContacts,
     canSeePay,
+    canViewProduction,
     canArchive,
     canDelete,
     viewerCode,
@@ -133,6 +142,10 @@ export default function PersonCard({
         { id: 'data', label: 'Дані' },
         { id: 'attendance', label: 'Явка' },
         { id: 'output', label: 'Виробіток' },
+        // Beside «Виробіток» because it is the other book of the same day:
+        // what the stations recorded, where that one is what the foreman
+        // wrote. Behind view_production, the right the production panel is.
+        ...(canViewProduction ? [{ id: 'scans', label: 'Сканування' }] : []),
         // The same days as «Явка», read for money. Behind export_salary, like
         // the payroll workbook and the «Оплати» section of the panel.
         ...(canSeePay ? [{ id: 'pay', label: 'Оплати' }] : []),
@@ -285,6 +298,7 @@ export default function PersonCard({
                     )}
 
                     {canEditContacts && <DossierContacts {...d.contacts} />}
+                    {canEditContacts && <DossierStationPin workerId={d.worker.id} />}
                     {canManageSystem && (
                         <DossierVisibility form={d.editData} onChange={d.patchEdit} />
                     )}
@@ -360,6 +374,12 @@ export default function PersonCard({
                     isToday={attDate === todayLocalISO()}
                 />
             </TabPanel>
+
+            {canViewProduction && (
+                <TabPanel id="scans" active={activeTab}>
+                    <PersonScans workerId={d.worker.id} attDate={attDate} />
+                </TabPanel>
+            )}
 
             {canSeePay && (
                 <TabPanel id="pay" active={activeTab}>

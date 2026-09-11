@@ -1,0 +1,117 @@
+import type { DashboardPerson } from '@/api/production.api';
+import { EVENT_STAGE_LABELS } from '@/features/production/stageLabels';
+import NormBar from './NormBar';
+import { kyivClock } from './kyivClock';
+
+/** The four scans a person's row counts, in the order a pack meets them. */
+const COUNTED = ['welded', 'soldered', 'tested_ok', 'tested_defect'] as const;
+
+interface PeopleBoardProps {
+    people: DashboardPerson[];
+    /** Scans on the day that nobody was bound for — credited to no one. */
+    unattributed: number;
+}
+
+/**
+ * Who scanned what on the chosen day («З-8»).
+ *
+ * One row per person with the counts of their own scans and one norm bar.
+ * The bar is the server's single figure for the day, welding and soldering
+ * blended: whether it should be one bar per task is an open owner question,
+ * and the board draws what the API gives rather than splitting it here.
+ *
+ * Manual events are not in these counts (a defect marked at a desk belongs to
+ * the desk's user, not to a table), so a row agrees with the person's own
+ * «Сканування» tab.
+ */
+export default function PeopleBoard({ people, unattributed }: PeopleBoardProps) {
+    return (
+        <div className="flex flex-col gap-3">
+            {people.length === 0 ? (
+                <p className="text-sm text-ink-muted">
+                    За цей день жоден працівник не закріпився за столом.
+                </p>
+            ) : (
+                <div className="max-h-[480px] overflow-auto rounded-md border border-line">
+                    <table className="w-full min-w-[720px] border-collapse text-sm">
+                        <thead className="sticky top-0 z-10 bg-surface-raised">
+                            <tr className="text-left text-xs uppercase tracking-wide text-ink-muted">
+                                <th scope="col" className="px-3 py-2 font-semibold">
+                                    Працівник
+                                </th>
+                                {COUNTED.map((stage) => (
+                                    <th
+                                        key={stage}
+                                        scope="col"
+                                        className="px-3 py-2 text-right font-semibold"
+                                    >
+                                        {EVENT_STAGE_LABELS[stage]}
+                                    </th>
+                                ))}
+                                <th scope="col" className="px-3 py-2 font-semibold">
+                                    Норма
+                                </th>
+                                <th scope="col" className="px-3 py-2 text-right font-semibold">
+                                    Останній скан
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {people.map((person) => (
+                                <tr key={person.worker_id} className="border-t border-line">
+                                    <th scope="row" className="px-3 py-2 text-left font-normal">
+                                        <span className="flex min-w-0 flex-col">
+                                            <span className="truncate font-semibold text-ink">
+                                                {person.full_name}
+                                            </span>
+                                            <span className="truncate text-xs text-ink-muted">
+                                                {[person.post_label, person.workplace_code]
+                                                    .filter(Boolean)
+                                                    .join(', ') || 'Без посади'}
+                                            </span>
+                                        </span>
+                                    </th>
+                                    {COUNTED.map((stage) => (
+                                        <td
+                                            key={stage}
+                                            className={`tnum px-3 py-2 text-right ${
+                                                stage === 'tested_defect' &&
+                                                person.counts[stage] > 0
+                                                    ? 'font-semibold text-danger'
+                                                    : 'text-ink'
+                                            }`}
+                                        >
+                                            {person.counts[stage] > 0 ? (
+                                                person.counts[stage]
+                                            ) : (
+                                                <span className="text-ink-subtle">—</span>
+                                            )}
+                                        </td>
+                                    ))}
+                                    <td className="px-3 py-2">
+                                        <NormBar
+                                            percent={person.norm.percent}
+                                            withoutNorm={person.norm.without_norm}
+                                        />
+                                    </td>
+                                    <td className="tnum px-3 py-2 text-right text-ink-muted">
+                                        {kyivClock(person.last_scan_at)}
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+
+            {/* The share of the day that went to nobody. It is the number the
+                pilot is judged on — a table nobody bound is output nobody is
+                paid for — so it sits under the board, not in a tooltip. */}
+            {unattributed > 0 && (
+                <p className="text-sm text-warning">
+                    Не зараховано нікому: {unattributed} — на столі ніхто не був закріплений.
+                </p>
+            )}
+        </div>
+    );
+}

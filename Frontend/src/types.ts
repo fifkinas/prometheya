@@ -69,6 +69,23 @@ export interface OrderInfo {
 
 export type TimePeriod = 'MORNING' | 'AFTERNOON' | 'EVENING';
 
+/**
+ * The three halves of a shift as the foreman's tablet names them, in the
+ * tablet's order. One list for every screen that shows a `time_period`, so
+ * the tablet's switch and the control panel's drilldown cannot name a half
+ * two ways.
+ */
+export const TIME_PERIODS = [
+    { id: 'MORNING', label: 'Ранок' },
+    { id: 'AFTERNOON', label: 'День' },
+    { id: 'EVENING', label: 'Вечір' },
+] as const satisfies readonly { id: TimePeriod; label: string }[];
+
+/** The word for a `time_period` code; an unknown code comes back as itself. */
+export function timePeriodLabel(code: string): string {
+    return TIME_PERIODS.find((period) => period.id === code)?.label ?? code;
+}
+
 export interface WorkLogItem {
     id?: number; // May be absent until synchronisation
     worker_id: number;

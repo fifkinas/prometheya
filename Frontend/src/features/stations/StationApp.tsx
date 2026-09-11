@@ -10,6 +10,7 @@ import KioskUnlockScreen from '@/TabletApp/screens/KioskUnlockScreen';
 import AssemblyStation from './AssemblyStation';
 import { stationErrorText } from './stationErrors';
 import StationHeader from './StationHeader';
+import StationInstructions from './StationInstructions';
 import {
     STATE_SCREEN,
     STATE_TEXT,
@@ -119,10 +120,9 @@ export default function StationApp() {
                     <div className={STATION_WORK}>
                         <StationWork code={code} view={station.data} />
                     </div>
-                    {/* Slot: StationInstructions («З-11») mounts here, beside
-                        the work area — the instructions for the current
-                        article and this table's trade. Nothing is drawn until
-                        that component exists. */}
+                    {/* «З-11»: the instructions for the current article and
+                        this table's trade, beside the work area. */}
+                    <StationInstructions code={code} view={station.data} />
                 </div>
             </div>
         );

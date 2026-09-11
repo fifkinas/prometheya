@@ -35,6 +35,9 @@ vi.mock('@/api/admin.api', () => ({
         setWorkerPermission: vi.fn(),
         updateWorkerProfile: vi.fn(),
         getWorkerContacts: vi.fn(),
+        // The dossier's table-PIN block, drawn for a reader with canEditContacts.
+        getWorkerStationPin: vi.fn(),
+        setWorkerStationPin: vi.fn(),
     },
 }));
 vi.mock('@/api/director.api', () => ({
@@ -107,6 +110,10 @@ function renderMainTab(data: DashboardData) {
             canOverrideAttendance
             canEditContacts
             canSeePay
+            // Off: the production panel runs its own queries, and none of
+            // them is what this file is about.
+            canViewProduction={false}
+            canManageProduction={false}
             canArchive
             canDelete
             viewerCode={null}
@@ -132,6 +139,11 @@ beforeEach(() => {
     vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({ phone: null, email: null });
     vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
     vi.mocked(adminApi.getWorkerRights).mockResolvedValue(FOREMAN_RIGHTS);
+    vi.mocked(adminApi.getWorkerStationPin).mockResolvedValue({
+        is_set: false,
+        set_at: null,
+        editable: true,
+    });
 });
 
 describe('the sections of «Огляд»', () => {
@@ -141,7 +153,7 @@ describe('the sections of «Огляд»', () => {
         expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
             'Огляд',
             'Вивантаження й табель',
-            'Виробіток',
+            'Виробництво',
             'Посади',
             'Друк',
         ]);

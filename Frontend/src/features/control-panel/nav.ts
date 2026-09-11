@@ -1,6 +1,7 @@
 import {
     AlertTriangle,
     BatteryCharging,
+    BookOpen,
     Headphones,
     LayoutDashboard,
     Package,
@@ -37,6 +38,9 @@ export const NAV = [
     // from «Системні ролі».
     { id: 'payments', label: 'Оплати', icon: Wallet, permission: 'export_salary' },
     { id: 'print', label: 'Друк', icon: Printer, permission: 'print_labels' },
+    // The instructions knowledge base («З-11»): writing it is MANAGE_SYSTEM's,
+    // the same right every write route under /api/v1/instructions checks.
+    { id: 'instructions', label: 'Інструкції', icon: BookOpen, permission: 'manage_system' },
     { id: 'printers', label: 'Принтери', icon: Settings, permission: 'manage_system' },
     { id: 'audio', label: 'Звук', icon: Headphones, permission: 'manage_system' },
     { id: 'audit', label: 'Журнал', icon: ShieldCheck, permission: 'manage_system' },

@@ -18,6 +18,9 @@ vi.mock('@/api/authService', () => ({
         endDevice: vi.fn(),
         endOtherDevices: vi.fn(),
         logout: vi.fn(),
+        // «Налаштування» carries the table-PIN block since batch «З».
+        getMyStationPin: vi.fn(),
+        setMyStationPin: vi.fn(),
     },
 }));
 // «Налаштування» reads the session answer for the switches it draws. Mocked
@@ -89,6 +92,7 @@ beforeEach(() => {
     localStorage.clear();
     vi.mocked(authApi.getProfile).mockResolvedValue(PROFILE);
     vi.mocked(authApi.getDevices).mockResolvedValue([]);
+    vi.mocked(authApi.getMyStationPin).mockResolvedValue({ is_set: false, set_at: null });
     vi.mocked(foremanApi.checkSession).mockResolvedValue({
         status: 'success',
         worker_id: '027',

@@ -25,3 +25,14 @@ Seven checks are structural rather than behavioural, because the properties they
 5. `scheduler_service` must not contain a Telegram URL — that would mean notifications without retries again.
 6. Every named constraint must have a Ukrainian message in `CONSTRAINT_MESSAGES`.
 7. Warehouse quantities must arrive on the wire as JSON numbers (no `response_model` with a Decimal field).
+
+## Browser flows run on their own stack
+
+**Every browser flow runs against the dedicated `docker-compose.e2e.yml` stack — its own compose project, its own database volume, `down -v` after — and never against the local dev database.** Two reasons, one old and one that batch «З» made permanent:
+
+- **The backend suite shares the local dev database.** `tests/conftest.py` takes `engine` from `database.config`, and the isolation is one rolled-back transaction per test, so every row already in the database is visible to every test. Opening the foreman panel in a browser writes today's `shifts` row, and a presence toggle writes an `attendances` row; five date-sensitive attendance tests then failed and looked like a regression in whatever had just been edited (28.08.2026).
+- **A station writes `stage_events`, and that table is append-only by design** (`a3f7d1c5e982`): one row per scan, a fact about a physical pack, RESTRICT on the pack so that deleting the pack cannot erase it, and no route that deletes a scan. Rows a Playwright run scanned into the dev database cannot be taken back by the application, and the dashboard, «Звірка» and the norms read them as the day's work from then on.
+
+A throwaway stack has neither problem: bring it up, run the flow, `down -v`. It needs its own `name:` line for the reason `docker-compose.staging.yml` has one (`docs/staging.md`): without it both files land in the compose project named after the directory and share its volumes. It needs two settings the dev stack does not. **Printers on `MOCK`**, because no browser flow may print on a real roll. **A `FACTORY_LAN_CIDRS` that covers the docker network**, because a browser on the host reaches a published port through docker's gateway: the backend sees that address, not a `192.168.0.x` one, and without it the STATION and BIND gates refuse every station and phone request the flow makes.
+
+**`docker-compose.e2e.yml` is not in the repository yet (11.09.2026).** Until it lands there is no sanctioned place to run a browser flow, and the answer is to wait for it, not to fall back to the dev database.

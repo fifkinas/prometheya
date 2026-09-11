@@ -26,6 +26,7 @@ from sqlalchemy.exc import IntegrityError
 import api.routers.instructions as instructions_router
 import services.instruction_service as instructions
 from core.netpolicy import STATION_STALE_COOKIE_DETAIL, WORKERS_LAN_ONLY_DETAIL
+from core.schemas import post_label
 from core.security import create_kiosk_token
 from database.config import engine
 from database.models import AdminActionLog, BatteryConfig, Instruction, InstructionMedia
@@ -192,6 +193,25 @@ async def test_the_only_card_an_instruction_is_filed_under_cannot_be_deleted_fro
             await db.execute(
                 sa_text("DELETE FROM battery_configs WHERE id = :id"), {"id": battery.id}
             )
+
+
+async def test_a_list_and_a_page_name_the_post_and_the_article(client, db, as_manager, as_worker):
+    """A worker's phone has no other route to a card's name, so the instruction carries both.
+
+    Without them «За виробом» could only say «Виріб №12» (wave 3 review).
+    """
+    battery = BatteryConfig(name="PRO-ІНСТРУКЦІЯ-3", norm=1)
+    db.add(battery)
+    await db.flush()
+    created = await _create(client, as_manager, battery_id=battery.id, is_published=True)
+
+    listed = (await client.get(API, headers=as_worker)).json()["data"]
+    page = (await client.get(f"{API}/{created['id']}", headers=as_worker)).json()["data"]
+
+    [row] = [item for item in listed if item["id"] == created["id"]]
+    for shown in (row, page):
+        assert shown["spec_label"] == post_label("solderer")
+        assert shown["battery_name"] == "PRO-ІНСТРУКЦІЯ-3"
 
 
 async def test_the_card_screen_names_that_instruction_and_the_way_out(

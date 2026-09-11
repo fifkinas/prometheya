@@ -1,0 +1,179 @@
+import { useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { ScanLine } from 'lucide-react';
+
+import { productionApi, type ProductionDashboard } from '@/api/production.api';
+import { productionKeys } from '@/api/queryKeys';
+import {
+    Button,
+    Card,
+    CardHeader,
+    EmptyState,
+    Skeleton,
+    TabPanel,
+    Tabs,
+    type TabItem,
+} from '@/components/ui';
+import { stationErrorText } from '@/features/stations/stationErrors';
+import { useStationChannel } from '@/hooks/useStationChannel';
+import CurrentBatteryCard from './CurrentBatteryCard';
+import DefectShelfCard from './DefectShelfCard';
+import PeopleBoard from './PeopleBoard';
+import ReadyTodayCard from './ReadyTodayCard';
+import ReconciliationView from './ReconciliationView';
+import StageWipCard from './StageWipCard';
+import WorkplacesCard from './WorkplacesCard';
+
+interface ProductionPanelProps {
+    /** The day the whole screen is showing — «Дані за день» above the tabs. */
+    attDate: string;
+    /** manage_production — the defect shelf's exits and the «Столи» tab. */
+    canManage: boolean;
+}
+
+/**
+ * Nothing scanned, nobody bound, no pack on any stage: the plant has not used
+ * the stations on this day (or at all yet). Said in words, because a stage
+ * table of zeros and an empty people board would read as «the shop built
+ * nothing», which is a different claim and usually a false one — the
+ * foreman's book may be full.
+ */
+function isEmptyDay(d: ProductionDashboard): boolean {
+    return (
+        d.wip.length === 0 &&
+        d.ready_today.length === 0 &&
+        d.defect_shelf.length === 0 &&
+        d.people.length === 0 &&
+        d.unattributed === 0
+    );
+}
+
+/**
+ * «Виробництво» — the floor as the scans describe it («З-8», 11.09.2026).
+ *
+ * Replaces «Хто скільки зробив», which read the foreman's book per person.
+ * That book is still where pay comes from, and «Звірка» sets the two side by
+ * side until they agree. Rendered only for view_production holders; the
+ * caller decides that.
+ *
+ * Fresh through two channels at once, as every live screen here is: the
+ * `production` topic invalidates the day's dashboard and reconciliation the
+ * moment a scan lands, and the 120 s poll stays under it, because a socket can
+ * die quietly and a board that looks live while showing the morning is worse
+ * than a slow one.
+ */
+export default function ProductionPanel({ attDate, canManage }: ProductionPanelProps) {
+    const [storedTab, setTab] = useState('flow');
+
+    const tabs: TabItem[] = [
+        { id: 'flow', label: 'Потік' },
+        { id: 'people', label: 'Люди' },
+        { id: 'reconcile', label: 'Звірка' },
+        ...(canManage ? [{ id: 'tables', label: 'Столи' }] : []),
+    ];
+    const tab = tabs.some((t) => t.id === storedTab) ? storedTab : 'flow';
+
+    const { data, isPending, isError, error, refetch } = useQuery({
+        queryKey: productionKeys.dashboard(attDate),
+        queryFn: () => productionApi.getDashboard(attDate),
+        refetchInterval: 120_000,
+        staleTime: 30_000,
+    });
+
+    // The table list rides along: a phone taking a table is a `binding`
+    // update on this topic, and «Столи» shows who holds each one.
+    const live = useStationChannel(
+        'production',
+        [
+            productionKeys.dashboard(attDate),
+            productionKeys.reconciliation(attDate),
+            productionKeys.workplaces(),
+        ],
+        true,
+    );
+
+    const empty = data !== undefined && isEmptyDay(data);
+
+    const dashboardBody = (render: (d: ProductionDashboard) => ReactNode) => {
+        if (isPending) return <Skeleton lines={6} />;
+        if (isError) {
+            return (
+                <div role="alert" className="flex flex-col items-start gap-3 text-sm text-danger">
+                    {stationErrorText(error)}
+                    <Button size="sm" variant="secondary" onClick={() => void refetch()}>
+                        Завантажити ще раз
+                    </Button>
+                </div>
+            );
+        }
+        if (empty) {
+            return (
+                <EmptyState
+                    title="Цех ще не сканував за цей день"
+                    description="Щойно на столі відсканують перший виріб, тут з’являться ділянки, люди й полиця браку. Табель бригадира — у «Звірці»."
+                />
+            );
+        }
+        return render(data);
+    };
+
+    return (
+        <section className="flex min-w-0 flex-col gap-4" aria-label="Виробництво">
+            <CardHeader
+                title={
+                    <span className="flex items-center gap-2">
+                        <ScanLine size={16} aria-hidden="true" />
+                        Виробництво за скануванням
+                    </span>
+                }
+                subtitle={
+                    data?.current_battery
+                        ? `Поточний виріб: «${data.current_battery.display_name ?? data.current_battery.name}»`
+                        : undefined
+                }
+                action={
+                    <span className="text-xs text-ink-muted">
+                        {live ? 'Оновлюється з кожним скануванням' : 'Оновлюється раз на 2 хв'}
+                    </span>
+                }
+            />
+
+            <Tabs label="Розділи виробництва" tabs={tabs} active={tab} onChange={setTab} />
+
+            <TabPanel id="flow" active={tab}>
+                {dashboardBody((d) => (
+                    <div className="flex flex-col gap-6">
+                        <StageWipCard rows={d.wip} />
+                        <div className="grid gap-6 lg:grid-cols-2">
+                            <ReadyTodayCard rows={d.ready_today} />
+                            <DefectShelfCard units={d.defect_shelf} canManage={canManage} />
+                        </div>
+                    </div>
+                ))}
+            </TabPanel>
+
+            <TabPanel id="people" active={tab}>
+                {dashboardBody((d) => (
+                    <Card padding="lg" className="min-w-0">
+                        <PeopleBoard people={d.people} unattributed={d.unattributed} />
+                    </Card>
+                ))}
+            </TabPanel>
+
+            <TabPanel id="reconcile" active={tab}>
+                <Card padding="lg" className="min-w-0">
+                    <ReconciliationView attDate={attDate} />
+                </Card>
+            </TabPanel>
+
+            {canManage && (
+                <TabPanel id="tables" active={tab}>
+                    <div className="flex flex-col gap-6">
+                        <CurrentBatteryCard />
+                        <WorkplacesCard />
+                    </div>
+                </TabPanel>
+            )}
+        </section>
+    );
+}

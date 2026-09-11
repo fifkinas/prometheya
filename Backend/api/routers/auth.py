@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from api.routers.production import station_gate
 from core.netpolicy import (
     WORKERS_LAN_ONLY_DETAIL,
     connection_on_factory_lan,
@@ -42,7 +43,15 @@ from core.sessions import (
 from core.timeutils import today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Worker
-from services import payments, self_attendance, self_profile, ui_settings, worker_requests
+from services import (
+    payments,
+    production_service,
+    self_attendance,
+    self_profile,
+    station_pin,
+    ui_settings,
+    worker_requests,
+)
 from services.auth_service import (
     get_today_prints,
     identify_contact,
@@ -365,6 +374,135 @@ async def unlock_kiosk(
         **KIOSK_COOKIE_PARAMS,
     )
     return {"status": "success"}
+
+
+async def station_number_subject(request: Request) -> str:
+    """Count a table-PIN attempt against the payroll number it names («З-5b»).
+
+    The address counter alone is per station PC, and there are sixteen of
+    them -- more while no kiosk password is set and every LAN device passes
+    the gate. Sixteen addresses at ten tries each cover every four-digit PIN
+    of one person in an evening; a counter on the number caps that person's
+    guesses however many machines type them (review of 11.09.2026).
+
+    Every number counts, the unknown ones too, so a 429 says nothing about
+    which numbers exist. Anything that cannot be a payroll number shares one
+    key: it cannot name anybody, and the address counter already bounds how
+    many such keys one machine can mint. Read from the body the way
+    `body_session_subject` reads it.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return "number:?"
+    number = body.get("payroll_number") if isinstance(body, dict) else None
+    if not isinstance(number, str):
+        return "number:?"
+    number = number.strip()
+    if not number or len(number) > station_pin.NUMBER_MAX:
+        return "number:?"
+    return f"number:{number}"
+
+
+class StationLoginRequest(BaseModel):
+    # Loose on purpose, like the production bodies: a missing or empty field is
+    # a wrong number or a wrong PIN, answered with the one refusal, not a
+    # pydantic list in English on the station's screen.
+    payroll_number: str = ""
+    pin: str = ""
+    workplace_code: str
+    displace: bool = False
+    # The occupant the station showed before «Пересісти сюди», as on the
+    # phone's /production/bind.
+    expected_occupant_id: int | None = None
+
+
+@router.post(
+    "/station-login",
+    dependencies=[
+        # The STATION gate first, then the counter: a request from outside the
+        # plant or from a device that is not a station never reaches a guess.
+        Depends(station_gate),
+        Depends(RateLimit("station_login", limit=10, window=600)),
+        # Per person, whichever machine types the digits; see the key.
+        Depends(
+            RateLimit("station_login_number", limit=10, window=3600, key_by=station_number_subject)
+        ),
+    ],
+)
+async def station_login(
+    data: StationLoginRequest,
+    response: Response,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Take a table at the station itself: payroll number plus the table PIN («З-5b»).
+
+    Gated as a station is (factory LAN, then the kiosk cookie), so once a kiosk
+    password is set a phone on the plant Wi-Fi cannot type digits into this
+    route; while none is set the gate is open to every LAN device, as it is for
+    the rest of the station routes. Ten attempts per ten minutes per address,
+    ten per hour per payroll number, and every failure is the one sentence.
+
+    Success is `production_service.bind_worker` with the phone's semantics
+    exactly -- a free table is taken, an occupied one is answered `occupied`
+    with who, and `displace` with the occupant the station showed takes it.
+    The answer is the bind result, unchanged.
+
+    Only a `bound` answer signs anybody in: a `worker_sessions` row labelled
+    «Стіл {code}» and the worker cookie for twelve hours. An `occupied` answer
+    leaves nothing behind, so «Скасувати» on the station leaves no session on a
+    shared PC; the station sends the digits again with `displace`. A post that
+    signs in with a password and Telegram is seated and not signed in -- see
+    `station_pin.may_hold_station_cookie`.
+    """
+    worker = await station_pin.authenticate(db, data.payroll_number, data.pin)
+    result = await production_service.bind_worker(
+        db, worker, data.workplace_code, data.displace, data.expected_occupant_id
+    )
+    if result["result"] == "bound" and station_pin.may_hold_station_cookie(worker):
+        lifetime = station_pin.STATION_SESSION_LIFETIME
+        device = await station_pin.open_station_session(
+            db, worker, request, result["workplace"]["code"]
+        )
+        await db.commit()
+        token = create_session_token(worker, expires_delta=lifetime, session_id=device)
+        response.set_cookie(value=token, max_age=int(lifetime.total_seconds()), **COOKIE_PARAMS)
+    return {"status": "success", "data": result}
+
+
+class StationPinRequest(BaseModel):
+    # None clears the PIN. A string is checked by the service, which refuses
+    # in Ukrainian what pydantic would refuse in English.
+    pin: str | None = None
+
+
+@router.get(
+    "/station-pin", dependencies=[Depends(RateLimit("my_station_pin", limit=240, window=600))]
+)
+async def my_station_pin(current_user: Worker = Depends(get_current_user)):
+    """Whether this account has a table PIN, and since when. Never the digits."""
+    return {"status": "success", "data": station_pin.pin_state(current_user)}
+
+
+@router.put(
+    "/station-pin",
+    dependencies=[Depends(RateLimit("my_station_pin_write", limit=20, window=600))],
+)
+async def set_my_station_pin(
+    data: StationPinRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(get_current_user),
+):
+    """Set or clear one's own table PIN («Мій профіль» → «Налаштування»).
+
+    The current session is the whole of the authority, as for the profile's
+    two contacts: it is the caller's own account. No permission, and the old
+    PIN is not asked for -- somebody who forgot it must be able to set a new
+    one from the phone they are already signed in on.
+    """
+    state = await station_pin.set_pin(db, current_user, data.pin, actor=current_user)
+    return {"status": "success", "data": state}
 
 
 def qr_session_subject(request: Request) -> str:

@@ -29,6 +29,7 @@ import PeopleTab from '@/features/control-panel/sections/people/PeopleTab';
 import PaymentsTab from '@/features/control-panel/sections/PaymentsTab';
 import PrintPanel from '@/features/staff/PrintPanel';
 import AuditTab from '@/features/control-panel/sections/widgets/AuditTab';
+import InstructionsTab from '@/features/control-panel/sections/InstructionsTab';
 
 import { todayLocalISO } from '@/lib/date';
 import { systemRoleLabel } from '@/lib/roles';
@@ -206,6 +207,8 @@ export default function ControlPanel() {
                         canOverrideAttendance={permissions.includes('override_attendance')}
                         canEditContacts={permissions.includes('register_workers')}
                         canSeePay={permissions.includes('export_salary')}
+                        canViewProduction={permissions.includes('view_production')}
+                        canManageProduction={permissions.includes('manage_production')}
                         canArchive={permissions.includes('archive_workers')}
                         canDelete={permissions.includes('delete_workers')}
                         goToJournal={() => setActiveTab('audit')}
@@ -255,6 +258,7 @@ export default function ControlPanel() {
                         canArchive={permissions.includes('archive_workers')}
                         canDelete={permissions.includes('delete_workers')}
                         canSetEmployment={permissions.includes('export_salary')}
+                        canViewProduction={permissions.includes('view_production')}
                         viewerCode={adminCode ?? null}
                         viewerRole={role || ''}
                         attDate={attDate}
@@ -273,6 +277,9 @@ export default function ControlPanel() {
                 uses it to gate the workers query, same as the foreman panel. */}
             <TabPanel id="print" active={activeTab}>
                 <PrintPanel foremanCode={adminCode || ''} permissions={permissions} />
+            </TabPanel>
+            <TabPanel id="instructions" active={activeTab}>
+                <InstructionsTab />
             </TabPanel>
             <TabPanel id="printers" active={activeTab}>
                 <PrintersTab viewerRole={role || ''} />

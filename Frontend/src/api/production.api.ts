@@ -317,6 +317,33 @@ export const WorkerScansSchema = z.object({
 });
 export type WorkerScans = z.infer<typeof WorkerScansSchema>;
 
+/**
+ * One line of the foreman's book for one person and day, as written.
+ *
+ * Raw `work_logs` rows, welding and soldering only, in written order (shift,
+ * then row) — NOT consolidated. «Звірка» compares scans against these lines
+ * after `consolidate_output` has merged them (per shift, the smaller of two
+ * foremen's figures, scrap subtracted); the drilldown shows them unmerged so
+ * a delta can be traced to the line that caused it.
+ *
+ * `time_period` is the tablet's half of the day (`MORNING` | `AFTERNOON` |
+ * `EVENING`), kept an open string: an unknown value is shown as sent rather
+ * than failing the whole list. `foreman_name` is null once the shift's
+ * foreman card is gone (`ON DELETE SET NULL`).
+ */
+export const ForemanLineSchema = z.object({
+    id: z.number().int(),
+    shift_id: z.number().int(),
+    foreman_name: z.string().nullable(),
+    battery_name: z.string(),
+    task: ProductionTaskSchema,
+    amount: z.number().int(),
+    time_period: z.string(),
+    is_defect: z.boolean(),
+    defect_reason: z.string().nullable(),
+});
+export type ForemanLine = z.infer<typeof ForemanLineSchema>;
+
 export const NormArticleSchema = z.object({
     battery_id: z.number().int(),
     battery_name: z.string(),
@@ -562,6 +589,14 @@ export const productionApi = {
             `${BASE}/worker/${encodeURIComponent(String(workerId))}${dayQuery(date)}`,
         );
         return validate(WorkerScansSchema, res.data, 'production/worker');
+    },
+
+    /** The foreman's raw lines for one person and day. Unknown card: the server's 404 sentence. */
+    getForemanLines: async (workerId: number, date?: string): Promise<ForemanLine[]> => {
+        const res = await api.get<Envelope>(
+            `${BASE}/worker/${encodeURIComponent(String(workerId))}/foreman-lines${dayQuery(date)}`,
+        );
+        return validateList(ForemanLineSchema, res.data ?? [], 'production/worker/foreman-lines');
     },
 
     getNorms: async (workerId: number, date?: string): Promise<NormDay> => {

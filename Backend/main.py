@@ -369,6 +369,10 @@ CONSTRAINT_MESSAGES = {
     "fk_instructions_spec": "Такої посади немає в довіднику — оберіть посаду зі списку",
     "fk_instructions_battery": "Такої батареї немає в довіднику — виберіть картку зі списку",
     "fk_instruction_media_instruction": "Інструкцію вже видалено — оновіть сторінку",
+    # «З-5b», the table PIN: the plan's sentence.
+    "ck_workers_station_pin_pair": (
+        "Пароль для входу за столом збережено неповно. Задайте пароль заново у картці працівника."
+    ),
 }
 
 

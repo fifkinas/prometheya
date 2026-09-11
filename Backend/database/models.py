@@ -121,6 +121,18 @@ class Worker(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # The table PIN (batch «З», «З-5b», 11.09.2026): 4-6 digits typed at a
+    # station beside the payroll number, so a person can take a table without
+    # a phone. A bcrypt hash through core/passwords.py, like password_hash, and
+    # deliberately a credential of its own: it is short and typed where a
+    # colleague can watch, so it must never be the thing that guards a
+    # management login. Both or neither (ck_workers_station_pin_pair): a date
+    # without a hash claims a PIN nobody can use. services/station_pin.py.
+    station_pin_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    station_pin_set_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     # NOT NULL with a server default. A NULL here reaches the permission lookup
     # as an empty list, so the account is silently locked out of everything and
     # the reason is invisible.
@@ -375,6 +387,12 @@ class Worker(Base):
         CheckConstraint(
             "NOT (granted_permissions && revoked_permissions)",
             name="ck_workers_permission_overlap",
+        ),
+        # The table PIN and its date travel together (e7b3c9d5a216). Message in
+        # CONSTRAINT_MESSAGES.
+        CheckConstraint(
+            "(station_pin_hash IS NULL) = (station_pin_set_at IS NULL)",
+            name="ck_workers_station_pin_pair",
         ),
         # This used to be a CHECK naming the seven roles. Roles became data in
         # batch 10, so the closed set moved into `roles` and the guarantee is

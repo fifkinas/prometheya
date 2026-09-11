@@ -108,6 +108,47 @@ async def test_namesakes_stay_two_rows(client, make_worker, auth_cookie, card, s
     assert {r["task"] for r in rows} == {"welding"}
 
 
+async def test_the_drilldown_lists_each_foremans_lines_as_written(
+    client, make_worker, auth_cookie, card, foreman_book
+):
+    """«Звірка» shows the consolidated figure; the drilldown shows what it was made of.
+
+    Two foremen's ten and nine solders are one row of nine in the reconciliation
+    and two lines here, each under its foreman. Assembly is no task a scan
+    stands for, so it is left out.
+    """
+    worker = await make_worker()
+    await foreman_book(worker, card, TaskType.SOLDERING, 10)
+    await foreman_book(worker, card, TaskType.SOLDERING, 9)
+    await foreman_book(worker, card, TaskType.ASSEMBLY, 4)
+    headers = auth_cookie(await make_worker(role="sub_admin"))
+
+    resp = await client.get(
+        f"/api/v1/production/worker/{worker.id}/foreman-lines?date={DAY.isoformat()}",
+        headers=headers,
+    )
+
+    assert resp.status_code == 200, resp.text
+    lines = resp.json()["data"]
+    assert [(line["task"], line["amount"], line["battery_name"]) for line in lines] == [
+        ("soldering", 10, card.name),
+        ("soldering", 9, card.name),
+    ]
+    assert len({line["foreman_name"] for line in lines}) == 2
+    assert all(line["foreman_name"] for line in lines)
+
+    missing = await client.get(
+        f"/api/v1/production/worker/999999999/foreman-lines?date={DAY.isoformat()}",
+        headers=headers,
+    )
+    assert missing.status_code == 404
+    senior = await make_worker(role="senior")
+    refused = await client.get(
+        f"/api/v1/production/worker/{worker.id}/foreman-lines", headers=auth_cookie(senior)
+    )
+    assert refused.status_code == 403
+
+
 async def test_the_foreman_side_is_consolidated_never_summed(
     db, make_worker, card, scan, foreman_book
 ):

@@ -1,0 +1,162 @@
+import { useQuery } from '@tanstack/react-query';
+
+import { productionApi } from '@/api/production.api';
+import { productionKeys } from '@/api/queryKeys';
+import { Skeleton, StatCard } from '@/components/ui';
+import NormBar from '@/features/control-panel/sections/production/NormBar';
+import { kyivClock } from '@/features/control-panel/sections/production/kyivClock';
+import {
+    EVENT_STAGE_LABELS,
+    eventStageLabel,
+    STATION_KIND_LABELS,
+} from '@/features/production/stageLabels';
+import { stationErrorText } from '@/features/stations/stationErrors';
+import { formatFullDate } from '@/lib/date';
+
+const COUNTED = ['welded', 'soldered', 'tested_ok', 'tested_defect'] as const;
+
+interface PersonScansProps {
+    workerId: number;
+    /** The day the panel is showing. */
+    attDate: string;
+}
+
+/**
+ * One person's scans on the chosen day, and their norm («З-8»).
+ *
+ * The tab beside «Виробіток», and a different book: that one is what the
+ * foreman wrote, this one is what the stations recorded. Every event is
+ * listed — reprints and desk-marked defects included, since it is their
+ * history — while the four counts leave `manual` events out, so they agree
+ * with the person's row on the production board.
+ *
+ * The norm comes from the scans when there are any and from the foreman's
+ * book when there are none; the tab says which, because «98 %» means
+ * something different in each. No money here: the piece bonus belongs to
+ * «Оплати», behind export_salary, and this tab is behind view_production.
+ */
+export default function PersonScans({ workerId, attDate }: PersonScansProps) {
+    const scans = useQuery({
+        queryKey: productionKeys.workerScans(workerId, attDate),
+        queryFn: () => productionApi.getWorkerScans(workerId, attDate),
+    });
+    const norms = useQuery({
+        queryKey: productionKeys.norms(workerId, attDate),
+        queryFn: () => productionApi.getNorms(workerId, attDate),
+    });
+
+    if (scans.isPending) return <Skeleton lines={4} />;
+    if (scans.isError) {
+        return (
+            <p role="alert" className="text-sm text-danger">
+                {stationErrorText(scans.error)}
+            </p>
+        );
+    }
+
+    const { events, counts } = scans.data;
+    const tasks = norms.data?.tasks ?? [];
+
+    return (
+        <div className="flex flex-col gap-4">
+            {events.length === 0 ? (
+                <p className="text-sm text-ink-muted">
+                    За {formatFullDate(attDate)} сканувань немає: людина не була закріплена за
+                    столом або станції цього дня не працювали.
+                </p>
+            ) : (
+                <div className="grid gap-3 sm:grid-cols-4">
+                    {COUNTED.map((stage) => (
+                        <StatCard
+                            key={stage}
+                            label={EVENT_STAGE_LABELS[stage]}
+                            value={counts[stage]}
+                        />
+                    ))}
+                </div>
+            )}
+
+            {norms.isError ? (
+                <p role="alert" className="text-sm text-danger">
+                    {stationErrorText(norms.error)}
+                </p>
+            ) : (
+                tasks.length > 0 && (
+                    <div className="flex flex-col gap-3 rounded-lg border border-line p-4">
+                        {norms.data?.source === 'foreman' && (
+                            <p className="text-xs text-ink-muted">
+                                Норму пораховано за табелем бригадира: сканувань цього дня немає.
+                            </p>
+                        )}
+                        {tasks.map((task) => (
+                            <div key={task.task} className="flex flex-col gap-1">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-sm font-semibold text-ink">
+                                        {STATION_KIND_LABELS[task.task]}
+                                    </span>
+                                    <NormBar
+                                        percent={task.percent}
+                                        withoutNorm={task.without_norm}
+                                    />
+                                </div>
+                                <ul className="text-xs text-ink-muted">
+                                    {task.articles.map((article) => (
+                                        // The foreman fallback may send a negative id
+                                        // for an article with no card; the name joins it.
+                                        <li
+                                            key={`${article.battery_id}:${article.battery_name}`}
+                                            className="tnum"
+                                        >
+                                            {article.battery_name}: {article.count} шт.
+                                            {article.norm === null
+                                                ? ', норму не задано'
+                                                : ` з ${article.norm}`}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        ))}
+                    </div>
+                )
+            )}
+
+            {events.length > 0 && (
+                <ol className="max-h-[420px] overflow-y-auto rounded-md border border-line">
+                    {events.map((event) => (
+                        <li
+                            key={event.id}
+                            className="flex items-baseline gap-3 border-t border-line px-3 py-2 text-sm first:border-t-0"
+                        >
+                            <span className="tnum w-12 shrink-0 text-ink-muted">
+                                {kyivClock(event.scanned_at)}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                                <span className="font-semibold text-ink">
+                                    {eventStageLabel(event.stage)}
+                                </span>{' '}
+                                <span className="text-ink-muted">{event.battery_name}</span>
+                                {event.pass_no > 1 && (
+                                    <span className="text-xs text-warning">
+                                        {' '}
+                                        прохід {event.pass_no}
+                                    </span>
+                                )}
+                                {event.source === 'manual' && (
+                                    <span className="text-xs text-ink-subtle"> вручну</span>
+                                )}
+                            </span>
+                            {event.workplace_code && (
+                                <span className="shrink-0 font-mono text-xs text-ink-subtle">
+                                    {event.workplace_code}
+                                </span>
+                            )}
+                            <span className="shrink-0 font-mono text-xs text-ink-muted">
+                                {event.serial}
+                            </span>
+                        </li>
+                    ))}
+                </ol>
+            )}
+        </div>
+    );
+}

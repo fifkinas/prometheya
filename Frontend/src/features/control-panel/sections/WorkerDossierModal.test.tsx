@@ -28,6 +28,9 @@ vi.mock('@/api/admin.api', () => ({
         getWorkerContacts: vi.fn(),
         uploadWorkerPhoto: vi.fn(),
         deleteWorkerPhoto: vi.fn(),
+        // The table-PIN block, drawn for a reader with canEditContacts.
+        getWorkerStationPin: vi.fn(),
+        setWorkerStationPin: vi.fn(),
     },
 }));
 // The module's own exports are kept: `postOptions` — the shared rule that
@@ -88,6 +91,7 @@ function renderDossier(
         canEditContacts?: boolean;
         canOverrideAttendance?: boolean;
         canSeePay?: boolean;
+        canViewProduction?: boolean;
         canArchive?: boolean;
         canDelete?: boolean;
         viewerRole?: string;
@@ -113,6 +117,7 @@ function renderDossier(
             canEditContacts={overrides.canEditContacts ?? false}
             canOverrideAttendance={overrides.canOverrideAttendance ?? true}
             canSeePay={overrides.canSeePay ?? false}
+            canViewProduction={overrides.canViewProduction ?? false}
             canArchive={overrides.canArchive ?? true}
             canDelete={overrides.canDelete ?? true}
             viewerCode={overrides.viewerCode ?? null}
@@ -236,6 +241,11 @@ beforeEach(() => {
     vi.mocked(staffApi.getSystemRoles).mockResolvedValue(SERVER_ROLES);
     vi.mocked(adminApi.getWorkerRights).mockResolvedValue(rights());
     vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
+    vi.mocked(adminApi.getWorkerStationPin).mockResolvedValue({
+        is_set: false,
+        set_at: null,
+        editable: true,
+    });
 });
 
 describe('WorkerDossierModal change log', () => {

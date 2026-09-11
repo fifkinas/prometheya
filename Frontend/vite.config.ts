@@ -42,7 +42,26 @@ export default defineConfig({
                 // it a manualChunks group either: a manual chunk pulls in the
                 // shared modules it imports, and the entry then loaded the
                 // station code on every route (measured 11.09.2026).
-                globIgnores: ['**/three-*.js'],
+                //
+                // The instructions knowledge base («З-11») is left out the same
+                // way, and for the same reason: the wall tablet and the TV
+                // install this precache and never open an instruction.
+                // `MarkdownRenderer-*.js` is react-markdown + remark-gfm and
+                // their parser, the one module that imports them, loaded
+                // lazily by `InstructionBody`; `InstructionsViewer-*.js` is the
+                // lazy `/instructions` route and the cabinet's tab. Both are
+                // named after the module a dynamic import points at, so no
+                // manualChunks group is needed (see below for why that
+                // matters). The station's drawer (`StationInstructions`) must
+                // never import either module statically: it imports
+                // `InstructionRows` / `InstructionDetail`, which land in the
+                // precached code, and a station importing an ignored chunk
+                // would need the network to repaint after a restart.
+                globIgnores: [
+                    '**/three-*.js',
+                    '**/MarkdownRenderer-*.js',
+                    '**/InstructionsViewer-*.js',
+                ],
                 cleanupOutdatedCaches: true,
                 // NetworkOnly, and no cache name: /api used to be NetworkFirst
                 // with a 7-day cache, which kept payroll numbers and rosters
@@ -111,6 +130,11 @@ export default defineConfig({
                         // opens a model: about 160 KB gzipped that a director
                         // editing a label line must not be made to download.
                         if (id.includes('node_modules/three/')) return 'three';
+                        // Left to Rollup, so it joins the lazy
+                        // `MarkdownRenderer` chunk with the rest of its parser.
+                        // Without this line the substring test below would
+                        // put it in `vendor`, which every route loads.
+                        if (id.includes('node_modules/react-markdown/')) return undefined;
                         if (
                             id.includes('react') ||
                             id.includes('react-dom') ||

@@ -1,7 +1,10 @@
+import { useState } from 'react';
+
 import type { StationView } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
-import { Avatar, ConnectionBadge } from '@/components/ui';
+import { Avatar, Button, ConnectionBadge } from '@/components/ui';
 import { stationKindLabel } from '@/features/production/stageLabels';
+import { StationLoginModal } from '@/features/workplace/StationLoginModal';
 import { useStationChannel } from '@/hooks/useStationChannel';
 
 interface StationHeaderProps {
@@ -32,6 +35,9 @@ export default function StationHeader({ code, view, isError, updatedAt }: Statio
 
     const kind = stationKindLabel(view.workplace.station_kind);
     const bound = view.binding;
+    // «З-5b»: the way in for a person whose phone is in a locker. Offered
+    // whoever holds the table — an occupied table is the login's own question.
+    const [loginOpen, setLoginOpen] = useState(false);
 
     return (
         <header className="flex flex-wrap items-center gap-x-8 gap-y-3 border-b border-line pb-3">
@@ -64,7 +70,18 @@ export default function StationHeader({ code, view, isError, updatedAt }: Statio
                 )}
             </div>
 
+            <Button variant="secondary" size="lg" onClick={() => setLoginOpen(true)}>
+                Увійти паролем
+            </Button>
+
             <ConnectionBadge isLive={isLive} isError={isError} updatedAt={updatedAt} />
+
+            <StationLoginModal
+                isOpen={loginOpen}
+                onClose={() => setLoginOpen(false)}
+                code={code}
+                tableLabel={view.workplace.label_uk}
+            />
         </header>
     );
 }

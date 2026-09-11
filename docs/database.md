@@ -800,7 +800,7 @@ before it goes back on — the six have been under it since `e8b3d5f2a7c4` and `
 one statement after it is created — and the migration says so rather than leaving a reader to
 wonder why a repair-then-constrain migration has no repair. A recreate is exactly the operation
 that can silently come back covering the wrong set of columns, so `check_migration_repairs.py`
-stage `[25/26]` writes a newline into `weld_strip` at head and asserts the refusal.
+stage `[26/27]` writes a newline into `weld_strip` at head and asserts the refusal.
 
 What the plant's database prints: three columns added and no value invented. Every card comes out
 of this migration exactly as it went in.
@@ -848,7 +848,7 @@ somebody's day. Workers and workplaces are SET NULL on events and units: a perso
 deleted, or a table taken off the floor, leaves the scan standing with nobody attributed.
 
 **Repair-then-constrain, for a floor somebody started by hand** (invariant 10). The five tables are
-new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/26]`
+new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/27]`
 builds the shapes a psql session would have left:
 
 - `production_settings`: every row but `id = 1` is deleted (named in the log) before the singleton
@@ -871,7 +871,7 @@ builds the shapes a psql session would have left:
 - **One shape is refused, not repaired:** a pack whose `battery_id` is NULL or names no card. The
   card cannot be guessed and the pack cannot be dropped, so the migration stops with every such
   pack named, nothing applied, and the fix left to a person (point it at its card, or delete a
-  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/26]`.
+  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/27]`.
 - Each adopted table gets the `id` the rest relies on: a primary key on `id` (a NULL or repeated
   id renumbered past the highest first, counted in the log) and a sequence default set past the
   ids typed in by hand, so the application's first INSERT cannot land on one.
@@ -927,7 +927,7 @@ deleted takes its files with it.
 
 **Repair-then-constrain, for an instructions table somebody started by hand** (invariant 10).
 `instruction_media` is created plainly, because its rows are files the upload route decoded.
-`instructions` is adopted, and `check_migration_repairs.py` stage `[22/26]` plants a table with no
+`instructions` is adopted, and `check_migration_repairs.py` stage `[22/27]` plants a table with no
 key, TEXT columns and no `is_published`:
 
 - the `id` is made whole as in `a3f7d1c5e982`, and missing columns are added with their defaults.
@@ -943,6 +943,42 @@ key, TEXT columns and no `is_published`:
   card, would stop the plant on a shift morning over a text that can be kept word for word.
 
 The downgrade drops both tables. The journal lines stay.
+
+## The table PIN (`workers.station_pin_*`, `e7b3c9d5a216`)
+
+Batch З, item З-5b. A person takes a station with a payroll number and 4-6 digits, for the day the
+phone is in a locker. Two nullable columns on `workers`:
+
+| Column | Holds |
+|---|---|
+| `station_pin_hash` VARCHAR(128) | the bcrypt hash of the digits (`core/passwords.py`), never the digits |
+| `station_pin_set_at` timestamptz | when they were last set, by the person or by HR |
+
+**Both or neither** — `ck_workers_station_pin_pair`: `(station_pin_hash IS NULL) = (station_pin_set_at
+IS NULL)`, message «Пароль для входу за столом збережено неповно. Задайте пароль заново у картці
+працівника.». The screens read the date as the answer to «is there a PIN at all», so a date with no
+hash would promise a PIN nobody can use, and a hash with no date would be a PIN no screen admits to.
+`services/station_pin.set_pin` writes both in one statement and clears both in one statement.
+
+**Repair-then-constrain, for two columns somebody added by hand** (invariant 10). Two nullable
+columns are the easiest thing in the plan to add from psql, so both are adopted, and
+`check_migration_repairs.py` stage `[23/27]` plants them as TEXT and a naive TIMESTAMP with four rows:
+
+- a hash that is not a bcrypt string is cleared first. The login checks nothing else, so it never
+  worked, and a hand-made value is most likely the digits themselves, which must not stay in the
+  table. The deploy log names the row by id and payroll number, never by its value;
+- the hash is narrowed to VARCHAR(128), and the date made timestamptz — a naive time is read as
+  Kyiv's;
+- a date with no hash is cleared (the plan's `SET station_pin_set_at = NULL WHERE station_pin_hash IS
+  NULL`);
+- a hash with no date keeps the hash and is stamped with the deploy's time: the digits still work,
+  and a missing timestamp is no reason to lock a person out of a table;
+- only then the CHECK.
+
+The downgrade drops the CHECK and both columns, and every PIN with them; the people stay
+(`[27/27]` checks both). The `worker_sessions` rows a PIN opened are ordinary sessions and expire on
+their own. How the digits are used — the login, the rank ladder on the dossier's set, the journal —
+is `docs/auth.md`, «The table PIN».
 
 ## Indexes and performance
 

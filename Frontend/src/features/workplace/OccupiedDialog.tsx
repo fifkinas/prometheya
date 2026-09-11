@@ -2,7 +2,7 @@ import type { BoundWorker } from '@/api/production.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { Avatar, Button, Modal } from '@/components/ui';
 
-import { formatKyivMoment } from './kyivTime';
+import { OCCUPIED_COPY } from './occupiedCopy';
 
 interface OccupiedDialogProps {
     /** Who holds the table now. The dialog is open exactly while this is set. */
@@ -42,14 +42,14 @@ export function OccupiedDialog({
             // Not while the displacing request is in flight: a backdrop tap
             // then would hide the answer without stopping it.
             dismissible={!isPending}
-            title={`Стіл «${tableLabel}» зайнятий`}
+            title={OCCUPIED_COPY.title(tableLabel)}
             footer={
                 <>
                     <Button variant="secondary" size="lg" onClick={onCancel} disabled={isPending}>
                         Скасувати
                     </Button>
                     <Button size="lg" onClick={onDisplace} isLoading={isPending}>
-                        Пересісти сюди
+                        {OCCUPIED_COPY.displace}
                     </Button>
                 </>
             }
@@ -62,7 +62,7 @@ export function OccupiedDialog({
                             role="alert"
                             className="mb-4 rounded-md border border-warning/40 bg-warning/15 p-3 text-sm font-semibold text-warning"
                         >
-                            За столом тепер інша людина. Перевірте ім'я, перш ніж пересідати.
+                            {OCCUPIED_COPY.occupantChanged}
                         </p>
                     )}
                     <div className="flex items-center gap-4">
@@ -81,12 +81,12 @@ export function OccupiedDialog({
                                 <p className="text-sm text-ink-muted">{occupant.post_label}</p>
                             )}
                             <p className="text-sm text-ink-muted">
-                                за столом з {formatKyivMoment(occupant.bound_at)}
+                                {OCCUPIED_COPY.since(occupant.bound_at)}
                             </p>
                         </div>
                     </div>
                     <p className="mt-5 text-base leading-relaxed text-ink-muted">
-                        Якщо пересядете сюди, сканування на цьому столі зараховуватимуться вам.
+                        {OCCUPIED_COPY.consequence}
                     </p>
                     {error && (
                         <p

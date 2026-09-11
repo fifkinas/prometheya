@@ -1,9 +1,11 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { authApi } from '@/api/authService';
-import { foremanKeys } from '@/api/queryKeys';
+import { authKeys, foremanKeys } from '@/api/queryKeys';
 import { Switch, ThemeToggle, useToast } from '@/components/ui';
 import { useUiSettings } from '@/features/auth/hooks/useUiSettings';
+import { stationErrorText } from '@/features/stations/stationErrors';
+import { StationPinEditor } from '@/features/workplace/StationPinEditor';
 
 /**
  * «Налаштування» — how this person wants their own screens to look.
@@ -48,6 +50,27 @@ export default function SettingsPanel() {
             toast.error(error.message || 'Не вдалося зберегти налаштування', 6000),
     });
 
+    // «З-5b»: the digits this person types at a station. Per ACCOUNT, like the
+    // wash above — and the server keeps only a hash, so there is nothing to
+    // read back but whether there is one and since when.
+    const pinState = useQuery({
+        queryKey: authKeys.myStationPin(),
+        queryFn: () => authApi.getMyStationPin(),
+        retry: false,
+    });
+    const savePin = useMutation({
+        mutationFn: (pin: string | null) => authApi.setMyStationPin(pin),
+        onSuccess: (saved) => {
+            queryClient.setQueryData(authKeys.myStationPin(), saved);
+            toast.success(
+                saved.is_set
+                    ? 'Пароль для входу за столом збережено'
+                    : 'Пароль для входу за столом прибрано',
+            );
+        },
+        onError: (error) => toast.error(stationErrorText(error), 6000),
+    });
+
     return (
         <div className="flex flex-col gap-5">
             <section className="flex flex-col gap-3 rounded-md border border-line bg-surface-raised p-4">
@@ -73,6 +96,26 @@ export default function SettingsPanel() {
                     onChange={(next) => save.mutate(next)}
                     label="Підсвічувати оформлення"
                     description="Зелений фон картки — офіційно, червоний — неофіційно, жовтий — стажер. Фільтр «Оформлення» працює незалежно від цього."
+                />
+            </section>
+
+            <section className="flex flex-col gap-3 rounded-md border border-line bg-surface-raised p-4">
+                <div>
+                    <h3 className="m-0 text-sm font-semibold text-ink">
+                        Пароль для входу за столом
+                    </h3>
+                    <p className="m-0 mt-0.5 text-xs text-ink-muted">
+                        Табельний номер і ці цифри займають стіл у цеху без телефона. Цифр не бачить
+                        ніхто, навіть відділ кадрів.
+                    </p>
+                </div>
+                <StationPinEditor
+                    state={pinState.data}
+                    loadError={pinState.isError ? stationErrorText(pinState.error) : null}
+                    editable
+                    isSaving={savePin.isPending}
+                    onSave={(pin, done) => savePin.mutate(pin, { onSuccess: done })}
+                    onClear={() => savePin.mutate(null)}
                 />
             </section>
         </div>

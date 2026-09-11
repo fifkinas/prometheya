@@ -333,6 +333,81 @@ otherwise the socket is an anonymous one like any phone's.
 Owner action after deploying this: set the secret, then enter it once on each
 wall tablet.
 
+## The table PIN — taking a station without a phone
+
+Batch «З», item «З-5b». The ordinary way to take a table is the phone at the
+table's QR (`/w/:code`, `POST /production/bind`). A person whose phone is in a
+locker types a payroll number and 4-6 digits on the station itself. The
+columns and their repair are `docs/database.md`, «The table PIN».
+
+**`POST /api/v1/auth/station-login`** `{payroll_number, pin, workplace_code,
+displace?, expected_occupant_id?}`:
+
+- Behind the STATION gate (`station_gate`, the production router's: factory
+  LAN, then the kiosk cookie, fail-open while no kiosk password is set) and
+  two counters: `RateLimit("station_login", 10, 600)` per address, and
+  `RateLimit("station_login_number", 10, 3600)` per payroll number
+  (`station_number_subject` reads it from the body). The second exists because
+  the first is per station PC: sixteen tables, or every LAN device while the
+  kiosk gate is open, would otherwise give one number sixteen times the
+  guesses. Unknown numbers count as well, so a 429 says nothing about which
+  exist. The price: ten wrong tries on somebody's number keep that number off
+  the station keyboards for up to an hour — the phone QR still seats them.
+- The digits are checked with bcrypt through `core/passwords.py`, in a thread.
+  An unknown number, a person with no PIN (or a stored value that is not
+  bcrypt), an empty PIN and a wrong PIN all cost exactly one bcrypt
+  verification (`burn_verification_time` when there is nothing to verify
+  against — an empty PIN is burned against the dummy hash, never against the
+  person's own, so it cannot match a real «0000»), and an archived person is
+  refused only after the hash was checked. So every miss takes the same time
+  and gets the same 401 sentence: «Номер або пароль невірні. Пароль для столу
+  задається у «Мій профіль» або у відділі кадрів.». A test counts the bcrypt
+  calls per miss.
+- The station's modal forgets what was typed, and the occupied step with it,
+  after 60 seconds untouched (`STATION_LOGIN_IDLE_MS`), so a number and PIN
+  left behind «Пересісти сюди» cannot seat an absent person.
+- **Signing in is taking the table.** The plan's «the worker profile opens at
+  the table» (K2) is read as the binding the station header draws: the route
+  calls `production_service.bind_worker` with the `/bind` semantics and answers
+  with its result. `occupied` opens no session and sets no cookie; the station
+  names the occupant and sends the same credentials again with `displace` and
+  the occupant's id, exactly as the phone does.
+- On `bound`: a `worker_sessions` row labelled «Стіл {code}» and the ordinary
+  `worker_code` cookie, 12 hours (`STATION_SESSION_LIFETIME`), minted with
+  `create_session_token` against that row. It can be ended from «Мої пристрої»
+  like any other device.
+- **Not for the roles that log in with a password and Telegram**
+  (`password_2fa_roles()`, `senior` included). A PIN is a weaker credential
+  than that pair, so for them the login binds the table and mints no cookie
+  and no session: the station credits their scans, and their account stays
+  behind its own login.
+- **The device ends with the seat.** The 12-hour cookie sits in the browser of
+  a shared PC and can outlive the seat by most of a shift: left alone, it
+  would keep that person signed in for whoever walks up next, with the
+  own-PIN page (which asks for no old PIN) one address away. So whenever the
+  seat ends, `production_service._end_station_sessions` revokes that person's
+  unrevoked «Стіл {code}» rows for that table, with `revoked_reason`
+  «Автоматично (стіл звільнено)» (`STATION_SESSION_ENDED`), in the same
+  transaction as the release. A seat ends four ways: «Звільнити стіл» on the
+  phone (`release_binding`, `left`), somebody else taking the table by phone
+  or by PIN (`displaced`), the person taking another table (`moved`, which
+  ends the old table's device), and the 23:50 close (`close_open_bindings`,
+  `shift_end`). A post that got no session (above) has nothing to revoke.
+
+**Setting the digits.** 4-6 ASCII digits (`[0-9]{4,6}`), else 422 «Пароль для
+столу — від 4 до 6 цифр.». A set stores a fresh bcrypt hash and stamps
+`station_pin_set_at`; a clear empties both. Each set or clear writes an
+«Паролі» line in the action journal and a line in the person's own journal —
+who, whose, set/changed/cleared — and never the digits.
+
+- `GET/PUT /api/v1/auth/station-pin` — the caller's own, from «Мій профіль» →
+  «Налаштування». Needs the caller's current session (401 without one).
+  Buckets `my_station_pin` (240/600) and `my_station_pin_write` (20/600).
+- `GET/PUT /api/v1/admin/worker/{id}/station-pin` — the dossier, behind
+  `register_workers`. The GET answers `editable` from `can_manage`; the PUT
+  calls `assert_can_manage`, so HR sets a line worker's PIN and not a
+  director's. Bucket `worker_station_pin` (60/600).
+
 ## Authorization
 
 The `Permission` enum in `core/permissions.py`, enforced with `Depends(RequirePermission(Permission.X))`. Warehouse **writes** require `MANAGE_WAREHOUSE`, not the read permission.

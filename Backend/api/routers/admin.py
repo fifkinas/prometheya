@@ -46,9 +46,11 @@ from services import (
     printer_admin_service,
     printer_service,
     role_service,
+    station_pin,
     trainee_promotions,
     worker_journal,
 )
+from services.admin_authority import assert_can_manage, can_manage
 from services.excel_service import create_excel_response, generate_shift_report_buffer
 from services.spec_order import spec_priority_map
 from services.ws_manager import manager
@@ -888,6 +890,58 @@ async def reset_worker_password(
     """
     await admin_service.reset_worker_password(db, worker_id, current_user, background_tasks)
     return {"status": "success"}
+
+
+class StationPinBody(BaseModel):
+    # None clears the PIN; a string is checked by the service, in Ukrainian.
+    pin: str | None = None
+
+
+@router.get("/worker/{worker_id}/station-pin")
+async def get_worker_station_pin(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """The dossier's «Пароль для входу за столом»: whether one is set, since when.
+
+    `editable` is the rank ladder answered in advance, the way «Права» ships
+    `refusal`: a card the save would answer 403 is drawn without its buttons
+    instead of refusing after the click.
+    """
+    target = await station_pin.load_target(db, worker_id)
+    return {
+        "status": "success",
+        "data": {**station_pin.pin_state(target), "editable": can_manage(current_user, target)},
+    }
+
+
+@router.put(
+    "/worker/{worker_id}/station-pin",
+    dependencies=[Depends(RateLimit("worker_station_pin", limit=60, window=600))],
+)
+async def set_worker_station_pin(
+    worker_id: int,
+    body: StationPinBody,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """Set or clear somebody's table PIN from the dossier («З-5b», HR).
+
+    `register_workers`, the right the photograph and the contacts are gated on,
+    because this is the office handing a person their way into a table the
+    same way it hands them their payroll number. The rank ladder decides whose
+    card: a foreman cannot put a PIN on the director's, and a PIN there would
+    be a way to seat somebody at a table under a superior's name.
+
+    Unlike the password reset, nothing is revoked. A PIN opens a table, a
+    table session lasts twelve hours at most, and the person keeps whatever
+    they are signed in on.
+    """
+    target = await station_pin.load_target(db, worker_id)
+    assert_can_manage(current_user, target)
+    state = await station_pin.set_pin(db, target, body.pin, actor=current_user)
+    return {"status": "success", "data": {**state, "editable": True}}
 
 
 @router.post(

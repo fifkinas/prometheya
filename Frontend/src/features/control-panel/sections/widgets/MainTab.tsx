@@ -13,7 +13,7 @@ import type { StaffMember } from '@/api/admin.api';
 import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
 
 import StatsRow from '@/features/control-panel/sections/widgets/StatsRow';
-import OutputPanel from '@/features/control-panel/sections/widgets/OutputPanel';
+import ProductionPanel from '@/features/control-panel/sections/production/ProductionPanel';
 import ExportPanel from '@/features/control-panel/sections/widgets/ExportPanel';
 import LiveShiftsPanel from '@/features/control-panel/sections/widgets/LiveShiftsPanel';
 import PrintMatrixPanel from '@/features/control-panel/sections/widgets/PrintMatrixPanel';
@@ -43,6 +43,15 @@ interface MainTabProps {
     canEditContacts: boolean;
     /** export_salary — whether the dossier opens its «Оплати» tab. */
     canSeePay: boolean;
+    /**
+     * view_production — the «Виробництво» panel under the phase chart, and
+     * the dossier's «Сканування» tab. The panel is the floor's scans, and a
+     * reader without the right sees the chart alone rather than a panel that
+     * answers 403. Required, so a new caller has to decide it.
+     */
+    canViewProduction: boolean;
+    /** manage_production — the defect shelf's exits and the «Столи» tab. */
+    canManageProduction: boolean;
     /** archive_workers — whether the dossier offers «В архів». */
     canArchive: boolean;
     /** delete_workers — whether the dossier offers «Видалити». */
@@ -86,7 +95,9 @@ interface MainTabProps {
 const OVERVIEW_TABS = [
     { id: 'today', label: 'Огляд' },
     { id: 'export', label: 'Вивантаження й табель' },
-    { id: 'output', label: 'Виробіток' },
+    // Named for what it holds since «З-8»: the phase chart and the stations'
+    // panel under it (owner's brief K6).
+    { id: 'output', label: 'Виробництво' },
     { id: 'specs', label: 'Посади' },
     { id: 'print', label: 'Друк' },
 ];
@@ -99,6 +110,8 @@ export default function MainTab({
     canOverrideAttendance,
     canEditContacts,
     canSeePay,
+    canViewProduction,
+    canManageProduction,
     canArchive,
     canDelete,
     goToJournal,
@@ -183,6 +196,7 @@ export default function MainTab({
                     canOverrideAttendance={canOverrideAttendance}
                     canEditContacts={canEditContacts}
                     canSeePay={canSeePay}
+                    canViewProduction={canViewProduction}
                     canArchive={canArchive}
                     canDelete={canDelete}
                     viewerCode={viewerCode}
@@ -197,7 +211,7 @@ export default function MainTab({
 
             {/* The date governs the counters, the roster and the HR calendar
                 alike, so it sits above all of them and outside the section
-                strip: switching to «Виробіток» does not change which day is on
+                strip: switching to «Виробництво» does not change which day is on
                 screen, and a control that disappeared when it did would say
                 otherwise. «Показати чернетки» moved into the roster's own
                 header, next to the list it narrows. */}
@@ -308,10 +322,17 @@ export default function MainTab({
                     </div>
 
                     {/* Right under the chart, because it answers the question
-                        the chart raises: the bars say the shop built 240 today,
-                        and the only way to learn who built them used to be
-                        waiting for the export. */}
-                    <OutputPanel attDate={attDate} />
+                        the chart raises: the bars say what the foreman wrote,
+                        and this says what the stations saw, per stage and per
+                        person, with «Звірка» setting the two side by side («З-8»,
+                        11.09.2026 — it replaced «Хто скільки зробив», which
+                        read the foreman's book alone). Behind view_production:
+                        a reader holding view_all_logs only (HR) sees the chart
+                        and nothing here, and still reads one person's output
+                        on «Люди» → «Виробіток». */}
+                    {canViewProduction && (
+                        <ProductionPanel attDate={attDate} canManage={canManageProduction} />
+                    )}
                 </div>
             </TabPanel>
 
