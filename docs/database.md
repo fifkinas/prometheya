@@ -800,7 +800,7 @@ before it goes back on — the six have been under it since `e8b3d5f2a7c4` and `
 one statement after it is created — and the migration says so rather than leaving a reader to
 wonder why a repair-then-constrain migration has no repair. A recreate is exactly the operation
 that can silently come back covering the wrong set of columns, so `check_migration_repairs.py`
-stage `[28/29]` writes a newline into `weld_strip` at head and asserts the refusal.
+stage `[29/30]` writes a newline into `weld_strip` at head and asserts the refusal.
 
 What the plant's database prints: three columns added and no value invented. Every card comes out
 of this migration exactly as it went in.
@@ -848,7 +848,7 @@ somebody's day. Workers and workplaces are SET NULL on events and units: a perso
 deleted, or a table taken off the floor, leaves the scan standing with nobody attributed.
 
 **Repair-then-constrain, for a floor somebody started by hand** (invariant 10). The five tables are
-new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/29]`
+new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/30]`
 builds the shapes a psql session would have left:
 
 - `production_settings`: every row but `id = 1` is deleted (named in the log) before the singleton
@@ -871,7 +871,7 @@ builds the shapes a psql session would have left:
 - **One shape is refused, not repaired:** a pack whose `battery_id` is NULL or names no card. The
   card cannot be guessed and the pack cannot be dropped, so the migration stops with every such
   pack named, nothing applied, and the fix left to a person (point it at its card, or delete a
-  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/29]`.
+  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/30]`.
 - Each adopted table gets the `id` the rest relies on: a primary key on `id` (a NULL or repeated
   id renumbered past the highest first, counted in the log) and a sequence default set past the
   ids typed in by hand, so the application's first INSERT cannot land on one.
@@ -927,7 +927,7 @@ deleted takes its files with it.
 
 **Repair-then-constrain, for an instructions table somebody started by hand** (invariant 10).
 `instruction_media` is created plainly, because its rows are files the upload route decoded.
-`instructions` is adopted, and `check_migration_repairs.py` stage `[22/29]` plants a table with no
+`instructions` is adopted, and `check_migration_repairs.py` stage `[22/30]` plants a table with no
 key, TEXT columns and no `is_published`:
 
 - the `id` is made whole as in `a3f7d1c5e982`, and missing columns are added with their defaults.
@@ -962,7 +962,7 @@ hash would promise a PIN nobody can use, and a hash with no date would be a PIN 
 
 **Repair-then-constrain, for two columns somebody added by hand** (invariant 10). Two nullable
 columns are the easiest thing in the plan to add from psql, so both are adopted, and
-`check_migration_repairs.py` stage `[23/29]` plants them as TEXT and a naive TIMESTAMP with four rows:
+`check_migration_repairs.py` stage `[23/30]` plants them as TEXT and a naive TIMESTAMP with four rows:
 
 - a hash that is not a bcrypt string is cleared first. The login checks nothing else, so it never
   worked, and a hand-made value is most likely the digits themselves, which must not stay in the
@@ -976,7 +976,7 @@ columns are the easiest thing in the plan to add from psql, so both are adopted,
 - only then the CHECK.
 
 The downgrade drops the CHECK and both columns, and every PIN with them; the people stay
-(`[29/29]` checks both). The `worker_sessions` rows a PIN opened are ordinary sessions and expire on
+(`[30/30]` checks both). The `worker_sessions` rows a PIN opened are ordinary sessions and expire on
 their own. How the digits are used — the login, the rank ladder on the dossier's set, the journal —
 is `docs/auth.md`, «The table PIN».
 
@@ -1002,9 +1002,9 @@ screen that showed it would promise a pause the export never applies.
   before its start**; a valid longer range typed by hand is left alone rather than overwritten;
 - only then the CHECK.
 
-`check_migration_repairs.py` stage `[24/29]` plants the column as TEXT holding «08.09.2026» against a
+`check_migration_repairs.py` stage `[24/30]` plants the column as TEXT holding «08.09.2026» against a
 start of 10.09.2026 and asserts the end becomes the start; the other cases are in
-`tests/test_k_schema.py`. The downgrade drops the CHECK and the column (`[29/29]`); a pause running
+`tests/test_k_schema.py`. The downgrade drops the CHECK and the column (`[30/30]`); a pause running
 at that moment shrinks to its first day, which `skip_upload_date` still holds.
 
 ## How long the plant remembers (`retention_settings`, `a4c6e8f1d257`)
@@ -1033,13 +1033,31 @@ so changing one was a deploy. Four move into one row, `id = 1` pinned by
   CHECK; each column added where missing and a non-integer one read as a number where it is one; an
   empty window takes the seed and an out-of-range one is clamped into its bounds, each named in the
   log with the value it had; then NOT NULL, the defaults, the five CHECKs and row 1 if absent.
-  `check_migration_repairs.py` stage `[25/29]` plants a second row, a TEXT column, an empty window,
+  `check_migration_repairs.py` stage `[25/30]` plants a second row, a TEXT column, an empty window,
   10 days and 5000 days; `tests/test_k_schema.py` runs the repair itself over the same shapes.
 - The singleton line is new copy: «Налаштування зберігання даних зберігаються одним рядком».
 
-The downgrade drops the table (`[29/29]`): one release back every window is a constant again, and
+The downgrade drops the table (`[30/30]`): one release back every window is a constant again, and
 those constants are what the row was seeded from. Until the service lands, the four cleanups still
 read their constants — the row and the code agree because the seed copied them.
+
+## Which roster lists a person sees (`worker_ui_settings.show_present` / `show_absent`, `b5d7f9a2c368`)
+
+Batch К, item К-N11, the persistence half (owner, 11.09.2026). F3 gave the roster's «присутні» /
+«відсутні» / both choice a control; this gives it a home on the account rather than in the
+browser, because a shared tablet's `localStorage` would be the last foreman's choice (question 14).
+Two columns of the shape every column in this table has, `BOOLEAN NOT NULL DEFAULT true` — no row,
+or the default, is both lists shown.
+
+- **No named constraint, so no CONSTRAINT_MESSAGES line.** A NOT NULL boolean refuses nothing a
+  person can send; the migration's docstring says so, so the next reader does not go looking.
+- **Repair-then-constrain** for two switches added by hand: each column added where missing; a
+  non-boolean one read as a boolean where it is one (true/false, t/f, 1/0, «так»/«ні») and emptied
+  where it is not; an empty switch becomes TRUE — «nobody said», not «hide this list» — while a
+  deliberate FALSE stays; then NOT NULL and the default. `check_migration_repairs.py` stage
+  `[26/30]` plants a TEXT column holding «ні» and an unreadable word, and a NULL beside a deliberate
+  false, on the two settings rows stage `[9/30]` left behind.
+- The downgrade drops both columns (`[30/30]`); the tint preference beside them stays.
 
 ## Indexes and performance
 

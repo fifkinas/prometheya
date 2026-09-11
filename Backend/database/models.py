@@ -3185,6 +3185,18 @@ class WorkerUiSettings(Base):
     show_employment_tint: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=sa_text("true")
     )
+    # Which of the roster's two lists this person sees — «присутні» and
+    # «відсутні» («К-N11», owner 11.09.2026; the control is F3's). Here and
+    # not in `localStorage` because a shared tablet's browser would remember
+    # the last foreman's choice rather than this one's. Both true by default,
+    # like every column here; plain NOT NULL booleans, so no named constraint
+    # and no CONSTRAINT_MESSAGES line (b5d7f9a2c368).
+    show_present: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    show_absent: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

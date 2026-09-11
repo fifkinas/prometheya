@@ -237,3 +237,63 @@ class TestRetentionSettings:
         # The second row goes; 10 and 3 rise to their floors, 5000 falls to
         # its ceiling, and the empty journal window takes the seed.
         assert [tuple(r) for r in rows] == [(1, 30, 60, 3650, 7)]
+
+
+class TestWorkerUiToggles:
+    """b5d7f9a2c368, «К-N11»: the two roster lists as a person's own setting.
+
+    No named constraint here, so nothing to find in CONSTRAINT_MESSAGES: what
+    the schema promises is NOT NULL and a default of «show».
+    """
+
+    async def test_a_new_row_shows_both_lists(self, db, make_worker):
+        person = await make_worker("sub_admin")
+        await accepted(db, "INSERT INTO worker_ui_settings (worker_id) VALUES (:w)", w=person.id)
+        row = (
+            await db.execute(
+                text(
+                    "SELECT show_present, show_absent FROM worker_ui_settings WHERE worker_id = :w"
+                ),
+                {"w": person.id},
+            )
+        ).one()
+        assert tuple(row) == (True, True)
+
+    async def test_an_empty_switch_is_refused(self, db, make_worker):
+        person = await make_worker("sub_admin")
+        with pytest.raises(IntegrityError):
+            async with db.begin_nested():
+                await db.execute(
+                    text(
+                        "INSERT INTO worker_ui_settings (worker_id, show_absent) VALUES (:w, NULL)"
+                    ),
+                    {"w": person.id},
+                )
+
+    async def test_the_repair_fills_empties_and_keeps_a_deliberate_off(self, db, make_worker):
+        person = await make_worker("sub_admin")
+        await db.execute(
+            text(
+                "ALTER TABLE worker_ui_settings "
+                "ALTER COLUMN show_present DROP NOT NULL, ALTER COLUMN show_absent DROP NOT NULL"
+            )
+        )
+        await db.execute(
+            text(
+                "INSERT INTO worker_ui_settings (worker_id, show_present, show_absent) "
+                "VALUES (:w, NULL, false)"
+            ),
+            {"w": person.id},
+        )
+
+        await run_repair(db, load("b5d7f9a2c368_worker_ui_toggles"))
+
+        row = (
+            await db.execute(
+                text(
+                    "SELECT show_present, show_absent FROM worker_ui_settings WHERE worker_id = :w"
+                ),
+                {"w": person.id},
+            )
+        ).one()
+        assert tuple(row) == (True, False)
