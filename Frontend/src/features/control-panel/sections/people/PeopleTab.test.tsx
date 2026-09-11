@@ -508,6 +508,141 @@ describe('how the office files a person, in «Люди»', () => {
         expect(screen.queryByLabelText('Оформлення')).not.toBeInTheDocument();
         expect(screen.getByLabelText('Посада')).toBeInTheDocument();
     });
+
+    /**
+     * A trainee post suggests «Стажер» (owner, 11.09.2026), and this card —
+     * unlike the dossier modal — stays open after a save. The suggestion has
+     * to end when it is filed: left standing, the next ordinary post withdrew
+     * it over the stored value, and after «Оновити» the withdrawal was sent as
+     * a null that erased the filing (review, 11.09.2026).
+     */
+    describe('and a trainee post, around a save and «Оновити»', () => {
+        const SUGGESTED =
+            'Посада стажерська — оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.';
+        const unfiled = person({
+            id: 1,
+            full_name: 'Яременко Юрій',
+            unique_code: '003',
+            employment_kind: null,
+        });
+        const payload = (n: number) => vi.mocked(adminApi.updateWorkerProfile).mock.calls[n]?.[1];
+        type User = ReturnType<typeof userEvent.setup>;
+
+        beforeEach(() => {
+            vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+                posts: [
+                    { value: 'solderer', label: 'Паяльщик' },
+                    { value: 'trainee_solderer', label: 'Стажер паяльщик', is_trainee: true },
+                ],
+            });
+            vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({
+                status: 'success',
+                data: { rights_reset: null },
+            });
+        });
+
+        async function openAndPickTraineePost(user: User) {
+            await user.click(screen.getByRole('button', { name: /Яременко Юрій/ }));
+            // Waits for the dictionary: until it lands the current post
+            // renders through the disabled fallback option.
+            await user.selectOptions(
+                await screen.findByDisplayValue('Паяльщик'),
+                'trainee_solderer',
+            );
+            expect(screen.getByLabelText('Оформлення')).toHaveValue('trainee');
+            expect(screen.getByText(SUGGESTED)).toBeInTheDocument();
+        }
+
+        async function saveConfirmingThePost(user: User) {
+            await user.click(screen.getByRole('button', { name: /Зберегти/ }));
+            await user.click(await screen.findByRole('button', { name: 'Змінити посаду' }));
+        }
+
+        async function refreshFromTheRoster(user: User) {
+            await user.click(within(personTabs()).getByRole('tab', { name: 'Явка' }));
+            await user.click(screen.getByRole('button', { name: /Оновити/ }));
+            await user.click(within(personTabs()).getByRole('tab', { name: 'Дані' }));
+        }
+
+        it('files the suggestion with the save, and a later ordinary post keeps it', async () => {
+            const user = userEvent.setup();
+            renderTab({ workers: [unfiled] });
+            await openAndPickTraineePost(user);
+            await saveConfirmingThePost(user);
+
+            expect(payload(0)).toMatchObject({ employment_kind: 'trainee' });
+            // Filed now, so no longer announced as the form's own idea.
+            await waitFor(() => expect(screen.queryByText(SUGGESTED)).not.toBeInTheDocument());
+
+            await user.selectOptions(screen.getByLabelText('Посада'), 'solderer');
+            expect(screen.getByLabelText('Оформлення')).toHaveValue('trainee');
+
+            await user.click(screen.getByRole('button', { name: /Зберегти/ }));
+            await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(2));
+            expect(payload(1)).not.toHaveProperty('employment_kind', null);
+        });
+
+        it('sends no null over the filing once «Оновити» has brought it back', async () => {
+            const user = userEvent.setup();
+            const { rerender } = renderTab({ workers: [unfiled] });
+            await openAndPickTraineePost(user);
+            await saveConfirmingThePost(user);
+            await waitFor(() => expect(screen.queryByText(SUGGESTED)).not.toBeInTheDocument());
+
+            // The roster comes round with what the save wrote, and «Оновити»
+            // moves the card's snapshot onto it.
+            const filed = {
+                ...unfiled,
+                specialization: 'trainee_solderer',
+                employment_kind: 'trainee' as const,
+            };
+            rerender(<PeopleTab {...baseProps({ workers: [filed] })} />);
+            await refreshFromTheRoster(user);
+
+            await user.selectOptions(screen.getByLabelText('Посада'), 'solderer');
+            expect(screen.getByLabelText('Оформлення')).toHaveValue('trainee');
+            await saveConfirmingThePost(user);
+
+            await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(2));
+            expect(payload(1)).not.toHaveProperty('employment_kind');
+        });
+
+        it('still withdraws an unsaved suggestion after «Оновити» when nothing was filed', async () => {
+            // «Оновити» must not turn the form's suggestion into somebody's
+            // answer: with the server still saying «не вказано», an ordinary
+            // post takes it back exactly as it did before the refresh.
+            const user = userEvent.setup();
+            renderTab({ workers: [unfiled] });
+            await openAndPickTraineePost(user);
+            await refreshFromTheRoster(user);
+
+            await user.selectOptions(screen.getByLabelText('Посада'), 'solderer');
+
+            expect(screen.getByLabelText('Оформлення')).toHaveValue('');
+            expect(screen.queryByText(SUGGESTED)).not.toBeInTheDocument();
+        });
+
+        it('gives way to a filing made elsewhere, which «Оновити» brings in', async () => {
+            // Somebody filed the person while this card held its suggestion.
+            // A filled field is never overwritten by one, so the refresh shows
+            // what the office filed — and the mismatch line says it is allowed.
+            const user = userEvent.setup();
+            const { rerender } = renderTab({ workers: [unfiled] });
+            await openAndPickTraineePost(user);
+
+            rerender(
+                <PeopleTab
+                    {...baseProps({ workers: [{ ...unfiled, employment_kind: 'official' }] })}
+                />,
+            );
+            await refreshFromTheRoster(user);
+
+            expect(screen.getByLabelText('Оформлення')).toHaveValue('official');
+            expect(
+                screen.getByText('Посада стажерська, а оформлення — «Офіційно». Це дозволено.'),
+            ).toBeInTheDocument();
+        });
+    });
 });
 
 /**

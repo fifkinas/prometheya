@@ -224,6 +224,10 @@ async def list_specializations(
                 # for itself. It is sent from here or it is not available.
                 "default_role_code": row.default_role_code,
                 "default_role_rank": role_rank(row.default_role_code),
+                # The three people forms suggest «Стажер» for «Оформлення» when a
+                # trainee post is picked (owner, 11.09.2026, N2). They only
+                # suggest: the two columns stay independent.
+                "is_trainee": bool(row.is_trainee),
             }
             for row in rows
         ],

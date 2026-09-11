@@ -24,6 +24,7 @@ import {
     uniqueCodeError,
 } from '@/lib/validators';
 import { hasStarted, todayLocalISO } from '@/lib/date';
+import { employmentAfterPost, isTraineePost, traineePostHint } from '@/lib/employment';
 
 /**
  * «Картка працівника» — what the HR manager opens on a person.
@@ -94,6 +95,9 @@ export default function WorkerCardModal({
     const [employmentKind, setEmploymentKind] = useState<
         '' | 'official' | 'unofficial' | 'trainee'
     >(worker.employment_kind ?? '');
+    // Whether «Оформлення» holds the trainee-post suggestion rather than an
+    // answer somebody picked — see `employmentAfterPost`.
+    const [employmentSuggested, setEmploymentSuggested] = useState(false);
     const [employedSince, setEmployedSince] = useState(worker.employed_since ?? '');
     const [error, setError] = useState<string | null>(null);
     // Held locally, not read from the roster, for the same reason the rest of
@@ -162,6 +166,26 @@ export default function WorkerCardModal({
      * as a truthiness check.
      */
     const officeFields = worker.employed_since !== undefined;
+
+    // The shared trainee-post suggestion (owner, 11.09.2026), applied when a
+    // post is PICKED and never on open: a card opened from «До заповнення»
+    // must not come up with a change in it that nobody made.
+    const pickPost = (post: string) => {
+        setSpecialization(post);
+        if (!officeFields) return;
+        const next = employmentAfterPost(
+            isTraineePost(directory?.posts, post),
+            employmentKind || null,
+            employmentSuggested,
+        );
+        setEmploymentKind(next.kind ?? '');
+        setEmploymentSuggested(next.suggested);
+    };
+    const employmentHint = traineePostHint(
+        isTraineePost(directory?.posts, specialization),
+        employmentKind || null,
+        employmentSuggested,
+    );
 
     // An emptied number field is not «прибрати номер» — there is no such state,
     // every person has one — so it simply means "unchanged".
@@ -454,7 +478,7 @@ export default function WorkerCardModal({
                     label="Посада"
                     placeholder="Оберіть посаду"
                     value={specialization}
-                    onChange={(e) => setSpecialization(e.target.value)}
+                    onChange={(e) => pickPost(e.target.value)}
                     options={specOptions}
                 />
 
@@ -475,17 +499,18 @@ export default function WorkerCardModal({
                         placeholder="Не вказано"
                         highlight={missing('employment_kind')}
                         value={employmentKind}
-                        onChange={(e) =>
+                        onChange={(e) => {
                             setEmploymentKind(
                                 e.target.value as '' | 'official' | 'unofficial' | 'trainee',
-                            )
-                        }
+                            );
+                            setEmploymentSuggested(false);
+                        }}
                         options={[
                             { value: 'official', label: 'Офіційно' },
                             { value: 'unofficial', label: 'Неофіційно' },
                             { value: 'trainee', label: 'Стажер' },
                         ]}
-                        hint="Показується в HR-календарі відтінком картки"
+                        hint={employmentHint ?? 'Показується в HR-календарі відтінком картки'}
                     />
                 )}
 

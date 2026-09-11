@@ -495,6 +495,81 @@ describe('RegisterWorkerPanel and how the plant employs somebody', () => {
 });
 
 /**
+ * The owner, 11.09.2026: a trainee post should put «Стажер» in «Оформлення».
+ * A suggestion only — the two columns stay independent (docs/database.md), so
+ * an answer already given is never overwritten.
+ */
+describe('RegisterWorkerPanel and a trainee post', () => {
+    const SUGGESTED =
+        'Посада стажерська — оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.';
+
+    beforeEach(() => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [
+                { value: 'solderer', label: 'Паяльщик' },
+                { value: 'trainee_solderer', label: 'Стажер паяльщик', is_trainee: true },
+            ],
+        });
+        vi.mocked(staffApi.createWorker).mockReset();
+        vi.mocked(staffApi.createWorker).mockResolvedValue(created);
+    });
+
+    async function pickTraineePost(user: ReturnType<typeof userEvent.setup>) {
+        // The dropdown stays disabled until the dictionary lands.
+        await screen.findByRole('option', { name: 'Стажер паяльщик' });
+        await waitFor(() => expect(screen.getByLabelText(/^Посада/)).toBeEnabled());
+        await user.selectOptions(screen.getByLabelText(/^Посада/), 'trainee_solderer');
+    }
+
+    it('fills an empty «Оформлення» with «Стажер», says so, and sends it', async () => {
+        const user = userEvent.setup();
+        renderPanel(true);
+
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
+        await pickTraineePost(user);
+
+        expect(screen.getByLabelText('Оформлення')).toHaveValue('trainee');
+        expect(screen.getByText(SUGGESTED)).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: SUBMIT }));
+        await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalled());
+        expect(vi.mocked(staffApi.createWorker).mock.calls[0]?.[0]).toMatchObject({
+            specialization: 'trainee_solderer',
+            employment_kind: 'trainee',
+        });
+    });
+
+    it('never overwrites an answer already given, and says the mismatch is allowed', async () => {
+        const user = userEvent.setup();
+        renderPanel(true);
+
+        await user.selectOptions(await screen.findByLabelText('Оформлення'), 'official');
+        await pickTraineePost(user);
+
+        expect(screen.getByLabelText('Оформлення')).toHaveValue('official');
+        expect(
+            screen.getByText('Посада стажерська, а оформлення — «Офіційно». Це дозволено.'),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(SUGGESTED)).not.toBeInTheDocument();
+    });
+
+    it('fills nothing in on the tablet, where the field is not drawn', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
+        await pickTraineePost(user);
+        await user.click(screen.getByRole('button', { name: SUBMIT }));
+
+        await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalled());
+        expect(vi.mocked(staffApi.createWorker).mock.calls[0]?.[0]).toMatchObject({
+            specialization: 'trainee_solderer',
+            employment_kind: null,
+        });
+    });
+});
+
+/**
  * «Аватарка мерцает, пока набираешь ПІБ» — the owner, 28.08.2026.
  *
  * The circle takes both its letters and its tint from the name, so it repainted

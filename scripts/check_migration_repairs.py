@@ -297,7 +297,7 @@ INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden) VALUES
 # that grants a right meets rows nobody in this repository wrote. Seeding them
 # here is the only way to prove what those migrations do with such a row.
 #
-# Two bundles, because the right answer is not the same for both:
+# Three bundles, because the right answer is not the same for all of them:
 #
 # - `night_lead` holds one right and opens nothing a later migration hands out.
 #   b7d1c93a0f45 must leave it exactly as found — who prints for trainees is the
@@ -307,15 +307,26 @@ INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden) VALUES
 #   handing out a new one, so this bundle MUST come out of it holding
 #   `view_warehouse` — skipping it would quietly take away a screen the
 #   director had already granted.
+# - `print_desk` holds `print_labels` beside `view_all_logs`: the pair that
+#   printed labels for another person until e3a9f6c1b724 split
+#   `print_for_others` off the read right (11.09.2026). That split follows the
+#   capability too, so this bundle MUST come out of it holding the new right,
+#   and `stock_keeper` must not — the read right alone never printed a label.
+#   Added on that date; without it no bundle the director built held the pair,
+#   and the migration's third arm would have been checked against nobody.
 # --------------------------------------------------------------------------
 DIRECTOR_MADE_BUNDLE = """
 INSERT INTO roles (code, label_uk, rank, display_order, is_builtin) VALUES
     ('night_lead', 'Нічний старший', 2, 90, false),
-    ('stock_keeper', 'Комірник', 2, 91, false);
+    ('stock_keeper', 'Комірник', 2, 91, false),
+    ('print_desk', 'Друкарня', 2, 92, false);
 INSERT INTO role_permissions (role_code, permission_code) VALUES
     ('night_lead', 'view_own_logs'),
     ('stock_keeper', 'view_own_logs'),
-    ('stock_keeper', 'view_all_logs');
+    ('stock_keeper', 'view_all_logs'),
+    ('print_desk', 'print_labels'),
+    ('print_desk', 'view_own_logs'),
+    ('print_desk', 'view_all_logs');
 """
 
 
@@ -1204,6 +1215,48 @@ ARTICLE_NAMES = {
 
 
 # --------------------------------------------------------------------------
+# Also applied at BEFORE_BATTERY_CONSTRUCTOR, for e3a9f6c1b724: five people
+# whose rights are not their bundle's. That migration splits `print_for_others`
+# off `view_all_logs`, and it is the first split to meet the per-person arrays
+# b8e2d4a7c951 added, so «a split takes nothing away» has to hold per person
+# too (review of N4, 11.09.2026). Seeded here because this is the last stop
+# the script makes between those two migrations.
+#
+#   9570  a line worker personally handed `view_all_logs`: printed for others
+#         yesterday on his bundle's print_labels, so he is granted the new
+#         right personally;
+#   9571  a foreman whose `view_all_logs` was personally revoked: printed for
+#         nobody, and the new row on «Бригадир» must not change that, so the
+#         new right is revoked beside it;
+#   9572  a wearer of the director's own `stock_keeper` (view_all_logs, no
+#         print_labels) personally handed print_labels — the other half of the
+#         pair as the personal one, granted like 9570;
+#   9573  a senior with a revocation of `view_all_logs` his bundle never held.
+#         It took nothing away, so it is not carried: carrying it would take
+#         the N4 repair away from exactly the man it was made for;
+#   9574  a worker handed `view_all_logs` with print_labels revoked. He printed
+#         nothing at all, so he is handed nothing.
+#
+# can_mark_self is spelt out because two checks count line workers and HR who
+# may mark themselves, and neither is about these rows.
+# --------------------------------------------------------------------------
+OVERLAYS_BEFORE_THE_SPLIT = """
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, can_mark_self,
+                     granted_permissions, revoked_permissions) VALUES
+    (9570, 'Друкар Із Власним Правом',  'D570', 'worker',       false, false,
+     ARRAY['view_all_logs'], ARRAY[]::varchar[]),
+    (9571, 'Бригадир Без Журналів',     'D571', 'sub_admin',    false, false,
+     ARRAY[]::varchar[], ARRAY['view_all_logs']),
+    (9572, 'Комірник Із Друком',        'D572', 'stock_keeper', false, false,
+     ARRAY['print_labels'], ARRAY[]::varchar[]),
+    (9573, 'Старший Із Давнім Зняттям', 'D573', 'senior',       false, false,
+     ARRAY[]::varchar[], ARRAY['view_all_logs']),
+    (9574, 'Робітник Без Друку',        'D574', 'worker',       false, false,
+     ARRAY['view_all_logs'], ARRAY['print_labels']);
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for c4d7e9a2f318. The three owners a media row can name, one
 # of each, created here rather than borrowed from the fixtures above: the
 # CASCADE proof deletes its battery card, and the nine cards at 9750-9758 are
@@ -1541,7 +1594,8 @@ def main() -> int:
         print(
             f"[19/24] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
             "cards named nine different ways and two specification lines, one of them "
-            "naming a card that does not exist"
+            "naming a card that does not exist, and five people whose rights are not "
+            "their bundle's"
         )
         result = subprocess.run(
             ["alembic", "upgrade", BEFORE_BATTERY_CONSTRUCTOR],
@@ -1558,6 +1612,7 @@ def main() -> int:
             return 1
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(ARTICLES_AS_TYPED)
+            conn.execute(OVERLAYS_BEFORE_THE_SPLIT)
 
         print("[20/24] alembic upgrade head")
         result = subprocess.run(
@@ -1676,7 +1731,9 @@ def verify_refusal(conn: psycopg.Connection) -> None:
         "and its two rights were neither counted as ours nor topped up to eleven. The "
         "step compares the NUMBER of rights, not just the presence of the row, because "
         "a bundle at the right rank with the wrong rights is the failure that reads as "
-        "success in every log line the deploy prints",
+        "success in every log line the deploy prints. Nor did e3a9f6c1b724 make it "
+        "three: its by-code arm is guarded on is_builtin, and the stranger holds "
+        "view_all_logs without print_labels, so the capability arm passes it by too",
     )
     check(
         one("SELECT is_builtin FROM roles WHERE code = 'shift_lead'") is False,
@@ -2517,11 +2574,12 @@ def verify(conn: psycopg.Connection) -> None:
             "SELECT count(*) FROM role_permissions rp JOIN specializations s "
             "ON rp.role_code = s.default_role_code WHERE s.code = 'director'"
         )
-        == 19,
+        == 20,
         "the director's post bundle is a clone of «Директор»: rank 6 and all nineteen "
-        "rights. The clone source is the whole safety of this — cut from «Працівник», "
-        "which is what seed_post_bundle defaults to, the first ordinary save in his "
-        "dossier would drop the director to rank 0",
+        "rights, +1 print_for_others from e3a9f6c1b724, whose post arm reaches every "
+        "post bundle carrying the trainee series. The clone source is the whole safety "
+        "of this — cut from «Працівник», which is what seed_post_bundle defaults to, "
+        "the first ordinary save in his dossier would drop the director to rank 0",
     )
     check(
         one(
@@ -2533,9 +2591,10 @@ def verify(conn: psycopg.Connection) -> None:
             "SELECT count(*) FROM role_permissions rp JOIN specializations s "
             "ON rp.role_code = s.default_role_code WHERE s.code = 'shift_supervisor'"
         )
-        == 11,
+        == 12,
         "and the shift's post bundle is a clone of «Керівник зміни»: rank 5 and the "
-        "eleven rights of «Операційний день», the shape the owner chose on 05.09.2026",
+        "eleven rights of «Операційний день», the shape the owner chose on 05.09.2026, "
+        "+1 print_for_others from e3a9f6c1b724 — the same post arm, the same split",
     )
     check(
         one(
@@ -2622,13 +2681,17 @@ def verify(conn: psycopg.Connection) -> None:
     # person stopped requiring the right to rewrite what bundles contain —
     # and archive_workers from d4b7e2a9c163 is the seventeenth, split off
     # delete_workers so that HR could archive without being able to delete.
+    # +1 print_for_others from e3a9f6c1b724 (11.09.2026) makes twenty: split
+    # off view_all_logs again, the print-for-somebody-else door that read
+    # right had been guarding.
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'")
-        == 19,
+        == 20,
         "«Директор» kept every right it held in the hardcoded map, and gained only the "
         "trainee labels, the warehouse read, the posts dictionary, the attendance "
-        "correction, the payroll export, the archive door split out of it, and the "
-        "two order rights a4e9c1d7b528 seeded (writing one and approving one). "
+        "correction, the payroll export, the archive door split out of it, the "
+        "two order rights a4e9c1d7b528 seeded (writing one and approving one), and "
+        "printing for others, split off view_all_logs by e3a9f6c1b724. "
         "b6e4d9a2c751 changed the word over this bundle and nothing inside it — this "
         "number is where a relabel that had quietly become a re-permission would show",
     )
@@ -2879,6 +2942,155 @@ def verify(conn: psycopg.Connection) -> None:
         == 1,
         "a bundle the director invented was left exactly as found — who prints for "
         "trainees is their decision to make, not a migration's",
+    )
+
+    print("\n printing for somebody else gets its own key")
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code = 'print_for_others' "
+            "AND role_code IN ('super_admin', 'programmer', 'shift_lead', 'sub_admin', "
+            "'senior')"
+        )
+        == 5,
+        "the five builtin bundles e3a9f6c1b724 names by code hold it — the same five "
+        "the image ships it in",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code = 'print_for_others' "
+            "AND role_code IN ('worker', 'hr')"
+        )
+        == 0,
+        "and not the line worker, who prints only their own labels, nor hr, who holds "
+        "no print_labels for it to extend",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions rp JOIN specializations s "
+            "ON rp.role_code = s.default_role_code WHERE s.code = 'senior_solderer' "
+            "AND rp.permission_code = 'print_for_others'"
+        )
+        == 1,
+        "the senior solderer's post bundle holds it. This is the arm that reaches the "
+        "floor: since Д1 a senior wears his post's post_{id} clone and never `senior` "
+        "itself, so the builtin arm alone would have changed nothing for him",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM roles r WHERE r.is_post_base AND EXISTS ("
+            "SELECT 1 FROM role_permissions t WHERE t.role_code = r.code "
+            "AND t.permission_code = 'print_trainee_labels') AND NOT EXISTS ("
+            "SELECT 1 FROM role_permissions f WHERE f.role_code = r.code "
+            "AND f.permission_code = 'print_for_others')"
+        )
+        == 0,
+        "and so does every other post bundle carrying the trainee series — a post "
+        "that prints for a trainee is a post that stands at the printer for others",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions a WHERE a.permission_code = 'print_labels' "
+            "AND EXISTS (SELECT 1 FROM role_permissions v WHERE v.role_code = a.role_code "
+            "AND v.permission_code = 'view_all_logs') AND NOT EXISTS (SELECT 1 FROM "
+            "role_permissions f WHERE f.role_code = a.role_code "
+            "AND f.permission_code = 'print_for_others')"
+        )
+        == 0,
+        "every bundle that held print_labels beside view_all_logs — the pair that "
+        "printed for somebody else the day before — holds the new right: the split "
+        "renamed a capability and was not allowed to take one away",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'print_desk' "
+            "AND permission_code = 'print_for_others'"
+        )
+        == 1,
+        "including a bundle the director invented. The view_warehouse reasoning, not "
+        "the trainee-labels one: this migration gave an existing capability a name, "
+        "and passing the director's own bundle over would have shut a door already open",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code = 'print_for_others' "
+            "AND role_code IN ('night_lead', 'stock_keeper')"
+        )
+        == 0,
+        "and no further. `night_lead` holds view_own_logs and nothing else, so it was "
+        "left exactly as found; `stock_keeper` holds view_all_logs without "
+        "print_labels, and the read right alone never printed a label for anybody",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions f "
+            "WHERE f.permission_code = 'print_for_others' AND NOT EXISTS ("
+            "SELECT 1 FROM roles r WHERE r.code = f.role_code AND ("
+            "(r.is_builtin AND r.code IN ('super_admin', 'programmer', 'shift_lead', "
+            "'sub_admin', 'senior')) "
+            "OR (r.is_post_base AND EXISTS (SELECT 1 FROM role_permissions t "
+            "WHERE t.role_code = r.code AND t.permission_code = 'print_trainee_labels')) "
+            "OR (EXISTS (SELECT 1 FROM role_permissions a WHERE a.role_code = r.code "
+            "AND a.permission_code = 'print_labels') AND EXISTS (SELECT 1 FROM "
+            "role_permissions v WHERE v.role_code = r.code "
+            "AND v.permission_code = 'view_all_logs'))))"
+        )
+        == 0,
+        "and nobody holds it for any other reason: every holder is one of the five, a "
+        "post bundle with the trainee series, or a bundle that already printed for "
+        "others — exactly the three arms, and a fourth reach would be a grant nobody "
+        "decided",
+    )
+    check(
+        one("SELECT granted_permissions FROM workers WHERE id = 9570")
+        == ["view_all_logs", "print_for_others"],
+        "a line worker personally handed view_all_logs printed for others yesterday, and "
+        "still can: the split is carried into his own granted_permissions, because his "
+        "bundle does not carry it and the no-right refusal would otherwise meet him on "
+        "deploy morning",
+    )
+    check(
+        one("SELECT granted_permissions FROM workers WHERE id = 9572")
+        == ["print_labels", "print_for_others"],
+        "and so is a wearer of a view_all_logs bundle personally handed print_labels — "
+        "either half of the pair may be the personal one",
+    )
+    check(
+        one("SELECT revoked_permissions FROM workers WHERE id = 9571")
+        == ["view_all_logs", "print_for_others"],
+        "a foreman whose view_all_logs was personally revoked printed for nobody, and "
+        "the new row on his bundle does not open that door: the revocation is carried",
+    )
+    check(
+        one("SELECT revoked_permissions FROM workers WHERE id = 9573") == ["view_all_logs"]
+        and one("SELECT granted_permissions FROM workers WHERE id = 9573") == [],
+        "a senior's revocation of a read right his bundle never held took nothing away, "
+        "so it is not carried — carrying it would undo the N4 repair for the very man it "
+        "was made for",
+    )
+    check(
+        one("SELECT granted_permissions FROM workers WHERE id = 9574") == ["view_all_logs"]
+        and one("SELECT revoked_permissions FROM workers WHERE id = 9574")
+        == ["print_labels"],
+        "and a worker with print_labels revoked, who printed nothing at all, is handed "
+        "nothing",
+    )
+    carried = [
+        row[0]
+        for row in conn.execute(
+            "SELECT description FROM admin_action_logs WHERE action_type = 'Доступ' "
+            "AND admin_name = 'Система (міграція)' "
+            "AND description LIKE '%«Друкує етикетки за інших»%'"
+        ).fetchall()
+    ]
+    check(
+        len(carried) == 3
+        and all(
+            sum(f"({code})" in line for line in carried) == 1
+            for code in ("D570", "D571", "D572")
+        ),
+        "each carried deviation is in the journal by name and payroll number, exactly "
+        "once, signed like every other deploy line — a right appearing in a dossier "
+        "overnight with no line saying why is one nobody can account for",
     )
 
     print("\n the warehouse door gets its own key")
@@ -3337,8 +3549,9 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'programmer'")
-        == 20,
-        "every right «Директор» holds, plus delete_action_logs",
+        == 21,
+        "every right «Директор» holds, plus delete_action_logs — twenty-one since "
+        "e3a9f6c1b724 put print_for_others (+1) into both bundles",
     )
     check(
         one(
@@ -4685,11 +4898,12 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'shift_lead'")
-        == 11,
+        == 12,
         "and it carries the eleven rights of «Операційний день», the shape the owner "
-        "picked on 05.09.2026. The number is spelled out for the same reason «Директор» "
-        "has one: a bundle that silently gains a right during a deploy is the thing "
-        "this file exists to catch",
+        "picked on 05.09.2026, +1 print_for_others from e3a9f6c1b724 — split off the "
+        "view_all_logs it already held, so the shape did not widen. The number is "
+        "spelled out for the same reason «Директор» has one: a bundle that silently "
+        "gains a right during a deploy is the thing this file exists to catch",
     )
     check(
         one(

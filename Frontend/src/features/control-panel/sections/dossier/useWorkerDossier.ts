@@ -21,6 +21,12 @@ import {
 } from '@/features/control-panel/sections/dossier/attendance.utils';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import {
+    employmentAfterPost,
+    isTraineePost,
+    traineePostHint,
+    type EmploymentKind,
+} from '@/lib/employment';
+import {
     FULL_AUTHORITY_RANK,
     MANAGEMENT_SPECIALIZATIONS,
     SYSTEM_ROLE_LABELS,
@@ -207,6 +213,45 @@ export function useWorkerDossier({
     const employmentKnown = worker.employment_kind !== undefined;
     const nextEmployment = editData.employment_kind ?? null;
 
+    // Whether «Оформлення» holds the trainee-post suggestion rather than an
+    // answer somebody picked — see `employmentAfterPost` (owner, 11.09.2026).
+    const [employmentSuggested, setEmploymentSuggested] = useState(false);
+    const employmentHint = employmentKnown
+        ? traineePostHint(
+              isTraineePost(directory?.posts, editData.specialization),
+              nextEmployment,
+              employmentSuggested,
+          )
+        : null;
+
+    /**
+     * A post picked in either frame, with the shared suggestion applied.
+     *
+     * On the pick and never on open, like the worker card: a dossier opened on
+     * a trainee filed as nothing must not start life with an unsaved change.
+     * Skipped where the column never arrived — a field nobody was sent must
+     * not be a field that sends something.
+     */
+    const choosePost = (post: string) => {
+        if (!employmentKnown) {
+            setEditData((prev) => ({ ...prev, specialization: post }));
+            return;
+        }
+        const next = employmentAfterPost(
+            isTraineePost(directory?.posts, post),
+            nextEmployment,
+            employmentSuggested,
+        );
+        setEditData((prev) => ({ ...prev, specialization: post, employment_kind: next.kind }));
+        setEmploymentSuggested(next.suggested);
+    };
+
+    /** «Оформлення» answered by hand — from here on it is nobody's suggestion. */
+    const chooseEmployment = (kind: EmploymentKind | null) => {
+        setEditData((prev) => ({ ...prev, employment_kind: kind }));
+        setEmploymentSuggested(false);
+    };
+
     // Whether the post this person holds is a code the dictionary refuses —
     // one spelled like a «набір прав» — rather than a trade. «Директор» was
     // the owner's example («що означає тут директор») and is no longer one of
@@ -299,6 +344,16 @@ export function useWorkerDossier({
         // The subject too: «Оновити» means "show me what the server has now",
         // and the dossier header carries the same live fields the roster does.
         setWorker(liveWorker);
+        // A suggestion stands only over a filing nobody has made. If the server
+        // now holds one, that answer wins — a filled field is never overwritten
+        // — and the suggestion ends, because withdrawing it onto a filed
+        // snapshot would send null. While the server still says nothing it is
+        // left alone, so an ordinary post can take it back (review, 11.09.2026).
+        const filed = liveWorker.employment_kind ?? null;
+        if (employmentSuggested && filed !== null) {
+            setEditData((prev) => ({ ...prev, employment_kind: filed }));
+            setEmploymentSuggested(false);
+        }
     };
 
     const resetMutation = useMutation({
@@ -500,6 +555,12 @@ export function useWorkerDossier({
             // different screen, so nothing else would tell them.
             void queryClient.invalidateQueries({ queryKey: staffKeys.incompleteWorkers() });
             void queryClient.invalidateQueries({ queryKey: staffKeys.finishedTrainees() });
+            // Whatever the form suggested is filed now. PersonCard stays open
+            // after a save, and a suggestion still marked as one was withdrawn
+            // by the next ordinary post — the field fell back to «Не вказано»
+            // over a stored «Стажер», and once «Оновити» had moved the snapshot
+            // the next save sent that withdrawal as null (review, 11.09.2026).
+            setEmploymentSuggested(false);
             // Since D1 a post change resets the personal overlay on the
             // server; the question was already asked BEFORE the save (see
             // handleSaveWorker). Here we only report what happened and drop
@@ -722,6 +783,12 @@ export function useWorkerDossier({
         currentIsManagement,
         /** Whether to draw «Оформлення» at all — see the flag's own docstring. */
         employmentKnown,
+        /** «Посада» changed, with the trainee-post suggestion applied. */
+        choosePost,
+        /** «Оформлення» changed by hand. */
+        chooseEmployment,
+        /** The trainee-post line for under «Оформлення», or null. */
+        employmentHint,
         /** «Фото», ready to spread into DossierPhoto. */
         photo: {
             name: worker.full_name,

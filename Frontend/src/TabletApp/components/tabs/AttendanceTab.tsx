@@ -3,17 +3,7 @@ import { Lock, MessageSquare, Search, SlidersHorizontal } from 'lucide-react';
 import type { OtherForemanComment, WorkerInfo } from '@/types';
 import { getWorkerSpec, TRADE_GROUPS, tradeGroupOf } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
-import {
-    Avatar,
-    Button,
-    EmptyState,
-    Input,
-    Modal,
-    Select,
-    Switch,
-    TabPanel,
-    Tabs,
-} from '@/components/ui';
+import { Avatar, Button, EmptyState, Input, Modal, Select, Switch } from '@/components/ui';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 
 import AdvancedFiltersModal from '@/TabletApp/components/modals/AdvancedFiltersModal';
@@ -35,11 +25,6 @@ const ABSENCE_CHIPS = [
     { id: 'vacation', label: 'Відпустка', chip: 'bg-success/15 text-success' },
     { id: 'personal', label: 'Відгул', chip: 'bg-accent/10 text-accent-text' },
     { id: 'truancy', label: 'Прогул', chip: 'bg-danger/15 text-danger' },
-];
-
-const PRESENCE_TABS = [
-    { id: 'present', label: 'Присутні' },
-    { id: 'absent', label: 'Відсутні' },
 ];
 
 const MINUTE_OPTIONS = [
@@ -148,6 +133,7 @@ export default function AttendanceTab({
 }: AttendanceTabProps) {
     const {
         showPresent,
+        showAbsent,
         setShowPresent,
         setShowAbsent,
         activeFilters,
@@ -217,35 +203,19 @@ export default function AttendanceTab({
         setFiltersBatch(updates);
     };
 
-    // The post filter or the search box is holding somebody back. The presence
-    // tab deliberately is not part of this: it is on screen and selected.
+    // The post filter or the search box is holding somebody back. The two
+    // presence switches deliberately are not part of this: they are on screen,
+    // and what they are set to is plain to see.
     const isNarrowed = filteredWorkers.length < rosterInTab;
 
-    // The presence strip is a real tab set — it swaps which roster you are
-    // looking at — so it needs its panel. Without one the tabs advertised
-    // `aria-controls="panel-present"` at nothing, and a screen reader
-    // following the reference landed nowhere.
-    const presenceFilter = showPresent ? 'present' : 'absent';
-
-    // An empty list means one of three different things, and each one has a
-    // different next step: a filter is holding people back, everybody is on
-    // the other tab, or nobody has been registered at all. One line —
-    // «Співробітників не знайдено» — was said to all three of them and
-    // answered none (C-15).
+    // An empty list means one of four different things, and each one has a
+    // different next step: both lists are switched off, a filter is holding
+    // people back, everybody is on the list that is off, or nobody has been
+    // registered at all. One line — «Співробітників не знайдено» — was said to
+    // all of them and answered none (C-15).
+    const bothOff = !showPresent && !showAbsent;
     const rosterTotal = tabCounts.present + tabCounts.absent;
-    const onTheOtherTab = showPresent ? tabCounts.absent : tabCounts.present;
-
-    // The counters live on the tabs rather than beside them: «Присутні 12»
-    // answers the question the tab is asking, and the line below the search box
-    // is already spoken for by the filter warning.
-    const presenceTabs = useMemo(
-        () =>
-            PRESENCE_TABS.map((tab) => ({
-                ...tab,
-                badge: tab.id === 'present' ? tabCounts.present : tabCounts.absent,
-            })),
-        [tabCounts],
-    );
+    const onTheOtherList = showPresent ? tabCounts.absent : tabCounts.present;
 
     return (
         <div className="w-full flex flex-col lg:flex-row gap-6 items-start animate-fade-in">
@@ -333,19 +303,33 @@ export default function AttendanceTab({
                 {/* Status */}
                 <div className="flex flex-col gap-2">
                     <span className="overline pl-1">Статус</span>
-                    {/* `fill`: two tabs sharing the 240px rail. Left to size
-                        themselves they wanted ~260px and «Відсутні» was cut
-                        off at the rail's edge, silently — the strip hides its
-                        own scrollbar. */}
-                    <Tabs
-                        tabs={presenceTabs}
-                        active={presenceFilter}
-                        onChange={(id) => {
-                            setShowPresent(id === 'present');
-                            setShowAbsent(id === 'absent');
-                        }}
-                        size="lg"
-                        fill
+                    {/* Two switches, not a two-tab strip (owner, 11.09.2026):
+                        foremen want the absent people in view too, and a tab
+                        set can only ever show one list. Both on is the default
+                        and lists everybody. Session-local — see the store. The
+                        counters ride in the labels, where the tabs carried
+                        them: «Присутні 12» answers what the switch is about. */}
+                    <Switch
+                        checked={showPresent}
+                        onChange={setShowPresent}
+                        label={
+                            <>
+                                Присутні{' '}
+                                <span className="tnum text-ink-muted">{tabCounts.present}</span>
+                            </>
+                        }
+                        className="min-h-11 rounded-md bg-surface-raised px-3 py-2"
+                    />
+                    <Switch
+                        checked={showAbsent}
+                        onChange={setShowAbsent}
+                        label={
+                            <>
+                                Відсутні{' '}
+                                <span className="tnum text-ink-muted">{tabCounts.absent}</span>
+                            </>
+                        }
+                        className="min-h-11 rounded-md bg-surface-raised px-3 py-2"
                     />
                 </div>
 
@@ -438,112 +422,118 @@ export default function AttendanceTab({
                 </div>
 
                 {/* LIST */}
-                <TabPanel id={presenceFilter} active={presenceFilter}>
-                    <div className="flex flex-col gap-2.5 pb-12">
-                        {filteredWorkers.length === 0 &&
-                            (isNarrowed ? (
-                                // No button of its own: «Показати всіх» is
-                                // already directly above, and two identical
-                                // controls a centimetre apart is worse than one.
-                                <EmptyState
-                                    title="Нікого не знайдено"
-                                    description="Пошук і фільтр посад разом не залишили жодного працівника — поверніть їх кнопкою «Показати всіх» вище."
-                                />
-                            ) : rosterTotal === 0 ? (
-                                <EmptyState
-                                    title="Бригади ще немає"
-                                    description="Жодного працівника не зареєстровано. Відкрийте вкладку «Штат» і додайте першого — він одразу з’явиться тут."
-                                />
-                            ) : (
-                                <EmptyState
-                                    title={showPresent ? 'Присутніх поки немає' : 'Відсутніх немає'}
-                                    description={
-                                        showPresent
-                                            ? `Усі ${onTheOtherTab} у вкладці «Відсутні». Перемикач біля прізвища відмічає людину, і вона переходить сюди.`
-                                            : `Усі ${onTheOtherTab} відмічені як присутні.`
-                                    }
-                                    action={
-                                        showPresent ? (
-                                            <Button
-                                                variant="secondary"
-                                                size="md"
-                                                onClick={() => {
-                                                    setShowPresent(false);
-                                                    setShowAbsent(true);
-                                                }}
-                                            >
-                                                Відкрити «Відсутні»
-                                            </Button>
-                                        ) : undefined
-                                    }
-                                />
-                            ))}
+                <div className="flex flex-col gap-2.5 pb-12">
+                    {filteredWorkers.length === 0 &&
+                        (bothOff ? (
+                            // No button: the two switches that answer it
+                            // are the rail right beside (or above) the list.
+                            <EmptyState
+                                title="Обидва списки вимкнено"
+                                description="Увімкніть «Присутні» або «Відсутні», щоб побачити людей."
+                            />
+                        ) : isNarrowed ? (
+                            // No button of its own: «Показати всіх» is
+                            // already directly above, and two identical
+                            // controls a centimetre apart is worse than one.
+                            <EmptyState
+                                title="Нікого не знайдено"
+                                description="Пошук і фільтр посад разом не залишили жодного працівника — поверніть їх кнопкою «Показати всіх» вище."
+                            />
+                        ) : rosterTotal === 0 ? (
+                            <EmptyState
+                                title="Бригади ще немає"
+                                description="Жодного працівника не зареєстровано. Відкрийте вкладку «Штат» і додайте першого — він одразу з’явиться тут."
+                            />
+                        ) : (
+                            <EmptyState
+                                title={showPresent ? 'Присутніх поки немає' : 'Відсутніх немає'}
+                                description={
+                                    showPresent
+                                        ? `Усі ${onTheOtherList} у списку «Відсутні», а його вимкнено. Перемикач біля прізвища відмічає людину, і вона переходить сюди.`
+                                        : `Усі ${onTheOtherList} відмічені як присутні.`
+                                }
+                                action={
+                                    // Turns the other list ON rather than
+                                    // swapping to it: with switches the
+                                    // way to everybody is both lists on.
+                                    showPresent ? (
+                                        <Button
+                                            variant="secondary"
+                                            size="md"
+                                            onClick={() => setShowAbsent(true)}
+                                        >
+                                            Увімкнути «Відсутні»
+                                        </Button>
+                                    ) : undefined
+                                }
+                            />
+                        ))}
 
-                        {filteredWorkers.map((w: WorkerInfo) => {
-                            if (!w?.id) return null;
-                            // Management gets no auto-created attendance row: a
-                            // missing record means "nobody marked this person yet",
-                            // not "present 9h". The row must say so — the first
-                            // switch tap creates the record as present.
-                            const record = attendance[w.id];
-                            const isUnmarked = !record;
-                            // ...but for management that is the NORMAL state,
-                            // every single morning: nobody ticks the director
-                            // in. Painting it as a warning meant the same rows
-                            // shouted from the top of the list every day, and a
-                            // warning that is always on is a warning nobody
-                            // reads. The owner, 22.08.2026: «не красным».
-                            // They stay markable — the switch works exactly
-                            // as before — they just stop alarming.
-                            const isPending = isUnmarked && !w.is_management;
-                            // Just answered: held on this tab and lit up for a
-                            // moment so the foreman sees WHICH row took the
-                            // tap. It outranks every other border state below
-                            // — for that moment the row's own news is the most
-                            // important thing about it.
-                            const isJustMarked = justMarked.includes(w.id);
-                            const att = record || {
-                                isPresent: true,
-                                hours: 9,
-                                minutes: 0,
-                                absence_reason: null,
-                            };
-                            // Settled by the director: the row shows the figure
-                            // and refuses to argue. Nothing on the tablet can
-                            // overwrite it — the database itself says no.
-                            const isLocked = Boolean(record?.lockedAt);
-                            const specLabel = getWorkerSpec(w);
-                            const reason = ABSENCE_CHIPS.find(
-                                (f) => f.id === (att.absence_reason || 'truancy'),
-                            );
+                    {filteredWorkers.map((w: WorkerInfo) => {
+                        if (!w?.id) return null;
+                        // Management gets no auto-created attendance row: a
+                        // missing record means "nobody marked this person yet",
+                        // not "present 9h". The row must say so — the first
+                        // switch tap creates the record as present.
+                        const record = attendance[w.id];
+                        const isUnmarked = !record;
+                        // ...but for management that is the NORMAL state,
+                        // every single morning: nobody ticks the director
+                        // in. Painting it as a warning meant the same rows
+                        // shouted from the top of the list every day, and a
+                        // warning that is always on is a warning nobody
+                        // reads. The owner, 22.08.2026: «не красным».
+                        // They stay markable — the switch works exactly
+                        // as before — they just stop alarming.
+                        const isPending = isUnmarked && !w.is_management;
+                        // Just answered: held on this tab and lit up for a
+                        // moment so the foreman sees WHICH row took the
+                        // tap. It outranks every other border state below
+                        // — for that moment the row's own news is the most
+                        // important thing about it.
+                        const isJustMarked = justMarked.includes(w.id);
+                        const att = record || {
+                            isPresent: true,
+                            hours: 9,
+                            minutes: 0,
+                            absence_reason: null,
+                        };
+                        // Settled by the director: the row shows the figure
+                        // and refuses to argue. Nothing on the tablet can
+                        // overwrite it — the database itself says no.
+                        const isLocked = Boolean(record?.lockedAt);
+                        const specLabel = getWorkerSpec(w);
+                        const reason = ABSENCE_CHIPS.find(
+                            (f) => f.id === (att.absence_reason || 'truancy'),
+                        );
 
-                            return (
-                                <div
-                                    key={w.id}
-                                    // A row still waiting for somebody's decision is
-                                    // highlighted so it cannot be scrolled past.
-                                    // Management is not one of those — see
-                                    // `isPending` above.
-                                    //
-                                    // Two storeys below `sm`, one line from `sm` up.
-                                    // As a single line on a phone the five zones
-                                    // (info, name, comment, clock, switch) needed
-                                    // ~330px of the ~366px available, so the name —
-                                    // the only reason this screen exists — was left
-                                    // with 36px and rendered as «Кв…».
-                                    className={`flex flex-col gap-2 rounded-md border px-3 py-2 transition-colors duration-200 sm:min-h-[56px] sm:flex-row sm:items-center sm:gap-3 sm:py-0 ${
-                                        isJustMarked
-                                            ? 'border-accent bg-accent/10 shadow-1'
-                                            : isPending
-                                              ? 'border-warning/50 bg-warning/5'
-                                              : isLocked
-                                                ? 'border-accent/40 bg-accent/5'
-                                                : 'border-line bg-surface'
-                                    }`}
-                                >
-                                    {/* Upper storey: who this row is about. */}
-                                    <div className="flex min-w-0 items-center gap-1 sm:flex-1 sm:gap-2">
-                                        {/* Face and name are ONE target, not two.
+                        return (
+                            <div
+                                key={w.id}
+                                // A row still waiting for somebody's decision is
+                                // highlighted so it cannot be scrolled past.
+                                // Management is not one of those — see
+                                // `isPending` above.
+                                //
+                                // Two storeys below `sm`, one line from `sm` up.
+                                // As a single line on a phone the five zones
+                                // (info, name, comment, clock, switch) needed
+                                // ~330px of the ~366px available, so the name —
+                                // the only reason this screen exists — was left
+                                // with 36px and rendered as «Кв…».
+                                className={`flex flex-col gap-2 rounded-md border px-3 py-2 transition-colors duration-200 sm:min-h-[56px] sm:flex-row sm:items-center sm:gap-3 sm:py-0 ${
+                                    isJustMarked
+                                        ? 'border-accent bg-accent/10 shadow-1'
+                                        : isPending
+                                          ? 'border-warning/50 bg-warning/5'
+                                          : isLocked
+                                            ? 'border-accent/40 bg-accent/5'
+                                            : 'border-line bg-surface'
+                                }`}
+                            >
+                                {/* Upper storey: who this row is about. */}
+                                <div className="flex min-w-0 items-center gap-1 sm:flex-1 sm:gap-2">
+                                    {/* Face and name are ONE target, not two.
                                             They said the same thing and did the
                                             same thing, and the face was 44px of
                                             it while the name — the part a foreman
@@ -553,182 +543,179 @@ export default function AttendanceTab({
                                             — an aria-label replaces the content
                                             it wraps, so the post and the lock
                                             have to be said here or not at all. */}
-                                        <button
-                                            type="button"
-                                            aria-label={
-                                                `Картка працівника: ${w.full_name}, ${specLabel}` +
-                                                (isLocked ? ', явку закріпило керівництво' : '')
-                                            }
-                                            onClick={() => setInfoModalWorker(w)}
-                                            className="-mx-1 flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-left transition-colors duration-100 hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:gap-3"
-                                        >
-                                            <Avatar
-                                                name={w.full_name}
-                                                src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
-                                                size="sm"
-                                            />
+                                    <button
+                                        type="button"
+                                        aria-label={
+                                            `Картка працівника: ${w.full_name}, ${specLabel}` +
+                                            (isLocked ? ', явку закріпило керівництво' : '')
+                                        }
+                                        onClick={() => setInfoModalWorker(w)}
+                                        className="-mx-1 flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-left transition-colors duration-100 hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:gap-3"
+                                    >
+                                        <Avatar
+                                            name={w.full_name}
+                                            src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
+                                            size="sm"
+                                        />
 
-                                            <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2">
-                                                <span className="min-w-0 break-words text-base font-semibold text-ink sm:truncate">
-                                                    {w.full_name}
-                                                </span>
-                                                {/* shrink-0 + nowrap: without them the badge
+                                        <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2">
+                                            <span className="min-w-0 break-words text-base font-semibold text-ink sm:truncate">
+                                                {w.full_name}
+                                            </span>
+                                            {/* shrink-0 + nowrap: without them the badge
                                                     wrapped inside a container narrower than
                                                     itself and painted over the button beside
                                                     it. */}
-                                                <span className="w-fit shrink-0 rounded-full bg-surface-raised px-2 py-0.5 text-xs whitespace-nowrap text-ink-muted">
-                                                    {specLabel}
-                                                </span>
-                                                {/* Says who decided, so the foreman
+                                            <span className="w-fit shrink-0 rounded-full bg-surface-raised px-2 py-0.5 text-xs whitespace-nowrap text-ink-muted">
+                                                {specLabel}
+                                            </span>
+                                            {/* Says who decided, so the foreman
                                                     does not spend the shift tapping
                                                     a control that will not move. */}
-                                                {isLocked && (
-                                                    <span className="flex w-fit shrink-0 items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-accent-text">
-                                                        <Lock size={12} aria-hidden="true" />
-                                                        Закріплено керівництвом
-                                                    </span>
-                                                )}
-                                            </span>
-                                        </button>
+                                            {isLocked && (
+                                                <span className="flex w-fit shrink-0 items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-accent-text">
+                                                    <Lock size={12} aria-hidden="true" />
+                                                    Закріплено керівництвом
+                                                </span>
+                                            )}
+                                        </span>
+                                    </button>
 
-                                        {/* The seam. Without it the row is one
+                                    {/* The seam. Without it the row is one
                                             long tappable band and nothing says
                                             where the card ends and the note
                                             begins. */}
-                                        <span
+                                    <span
+                                        aria-hidden="true"
+                                        className="h-6 w-px shrink-0 bg-line"
+                                    />
+
+                                    <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        className={`shrink-0 ${
+                                            record?.comment || othersByWorker[w.id]?.length
+                                                ? 'text-accent-text'
+                                                : 'text-ink-subtle'
+                                        }`}
+                                        aria-label={`Коментар: ${w.full_name}`}
+                                        // Accent when a note exists — the foreman's own or
+                                        // another foreman's — so it cannot be missed.
+                                        onClick={() => openCommentModal(w)}
+                                    >
+                                        <MessageSquare
+                                            size={16}
                                             aria-hidden="true"
-                                            className="h-6 w-px shrink-0 bg-line"
-                                        />
-
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className={`shrink-0 ${
+                                            fill={
                                                 record?.comment || othersByWorker[w.id]?.length
-                                                    ? 'text-accent-text'
-                                                    : 'text-ink-subtle'
-                                            }`}
-                                            aria-label={`Коментар: ${w.full_name}`}
-                                            // Accent when a note exists — the foreman's own or
-                                            // another foreman's — so it cannot be missed.
-                                            onClick={() => openCommentModal(w)}
-                                        >
-                                            <MessageSquare
-                                                size={16}
-                                                aria-hidden="true"
-                                                fill={
-                                                    record?.comment || othersByWorker[w.id]?.length
-                                                        ? 'currentColor'
-                                                        : 'none'
-                                                }
-                                            />
-                                        </Button>
-                                    </div>
+                                                    ? 'currentColor'
+                                                    : 'none'
+                                            }
+                                        />
+                                    </Button>
+                                </div>
 
-                                    {/* Lower storey on a phone, the tail of the line
+                                {/* Lower storey on a phone, the tail of the line
                                         from `sm` up: what was decided about them. */}
-                                    <div className="flex shrink-0 items-center justify-end gap-2 pl-11 sm:gap-3 sm:pl-0">
-                                        {isUnmarked ? (
+                                <div className="flex shrink-0 items-center justify-end gap-2 pl-11 sm:gap-3 sm:pl-0">
+                                    {isUnmarked ? (
+                                        <span
+                                            className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap ${
+                                                isPending
+                                                    ? 'bg-warning/15 text-warning'
+                                                    : 'bg-surface-raised text-ink-muted'
+                                            }`}
+                                        >
+                                            {isPending ? 'Не відмічено' : 'Не потребує відмітки'}
+                                        </span>
+                                    ) : att.isPresent ? (
+                                        <div className="flex shrink-0 items-center gap-1">
                                             <span
-                                                className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap ${
-                                                    isPending
-                                                        ? 'bg-warning/15 text-warning'
-                                                        : 'bg-surface-raised text-ink-muted'
-                                                }`}
+                                                aria-hidden="true"
+                                                className="mr-1 text-xs font-semibold text-ink-subtle sm:hidden"
                                             >
-                                                {isPending
-                                                    ? 'Не відмічено'
-                                                    : 'Не потребує відмітки'}
+                                                Годин
                                             </span>
-                                        ) : att.isPresent ? (
-                                            <div className="flex shrink-0 items-center gap-1">
-                                                <span
-                                                    aria-hidden="true"
-                                                    className="mr-1 text-xs font-semibold text-ink-subtle sm:hidden"
-                                                >
-                                                    Годин
-                                                </span>
-                                                {/* h-11 on top of sm: sm text
+                                            {/* h-11 on top of sm: sm text
                                                     metrics fit the 64px cell,
                                                     but its 42px height is 2px
                                                     under the 44 a gloved hand
                                                     gets everywhere else in
                                                     this row. */}
-                                                <div className="w-16">
-                                                    <Input
-                                                        inputSize="sm"
-                                                        aria-label={`Годин: ${w.full_name}`}
-                                                        type="text"
-                                                        inputMode="numeric"
-                                                        pattern="[0-9]*"
-                                                        disabled={isLocked}
-                                                        value={att.hours}
-                                                        onChange={(e) =>
-                                                            handleHoursChange(w.id, e.target.value)
-                                                        }
-                                                        onBlur={() => handleHoursBlur(w.id)}
-                                                        className="tnum h-11 px-2 text-center"
-                                                    />
-                                                </div>
-                                                <span
-                                                    aria-hidden="true"
-                                                    className="text-sm font-semibold text-ink-muted"
-                                                >
-                                                    :
-                                                </span>
-                                                <div className="w-[4.75rem]">
-                                                    <Select
-                                                        selectSize="sm"
-                                                        aria-label={`Хвилин: ${w.full_name}`}
-                                                        disabled={isLocked}
-                                                        value={att.minutes}
-                                                        onChange={(e) =>
-                                                            handleMinutesChange(
-                                                                w.id,
-                                                                parseInt(e.target.value),
-                                                            )
-                                                        }
-                                                        options={MINUTE_OPTIONS}
-                                                        className="tnum h-11 pl-2 pr-7 text-center"
-                                                    />
-                                                </div>
+                                            <div className="w-16">
+                                                <Input
+                                                    inputSize="sm"
+                                                    aria-label={`Годин: ${w.full_name}`}
+                                                    type="text"
+                                                    inputMode="numeric"
+                                                    pattern="[0-9]*"
+                                                    disabled={isLocked}
+                                                    value={att.hours}
+                                                    onChange={(e) =>
+                                                        handleHoursChange(w.id, e.target.value)
+                                                    }
+                                                    onBlur={() => handleHoursBlur(w.id)}
+                                                    className="tnum h-11 px-2 text-center"
+                                                />
                                             </div>
-                                        ) : (
                                             <span
-                                                className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap ${reason?.chip ?? 'bg-danger/15 text-danger'}`}
+                                                aria-hidden="true"
+                                                className="text-sm font-semibold text-ink-muted"
                                             >
-                                                {reason?.label ?? 'Відсутній'}
+                                                :
                                             </span>
-                                        )}
+                                            <div className="w-[4.75rem]">
+                                                <Select
+                                                    selectSize="sm"
+                                                    aria-label={`Хвилин: ${w.full_name}`}
+                                                    disabled={isLocked}
+                                                    value={att.minutes}
+                                                    onChange={(e) =>
+                                                        handleMinutesChange(
+                                                            w.id,
+                                                            parseInt(e.target.value),
+                                                        )
+                                                    }
+                                                    options={MINUTE_OPTIONS}
+                                                    className="tnum h-11 pl-2 pr-7 text-center"
+                                                />
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <span
+                                            className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap ${reason?.chip ?? 'bg-danger/15 text-danger'}`}
+                                        >
+                                            {reason?.label ?? 'Відсутній'}
+                                        </span>
+                                    )}
 
-                                        <Switch
-                                            className="shrink-0"
-                                            // The track is 48×28 and carries no
-                                            // visible label here, so that was the
-                                            // whole target — in a row where every
-                                            // other control is 44 tall.
-                                            hitArea
-                                            label={
-                                                <span className="sr-only">{`Присутність: ${w.full_name}`}</span>
-                                            }
-                                            disabled={isLocked}
-                                            checked={isUnmarked ? false : att.isPresent}
-                                            onChange={() => {
-                                                // Unmarked: first tap records presence — the
-                                                // fallback `att` above is only a display
-                                                // default, not a mark to flip into absence.
-                                                if (isUnmarked) toggleAttendance(w.id);
-                                                else if (att.isPresent && onRequireAbsenceReason)
-                                                    onRequireAbsenceReason(w);
-                                                else toggleAttendance(w.id);
-                                            }}
-                                        />
-                                    </div>
+                                    <Switch
+                                        className="shrink-0"
+                                        // The track is 48×28 and carries no
+                                        // visible label here, so that was the
+                                        // whole target — in a row where every
+                                        // other control is 44 tall.
+                                        hitArea
+                                        label={
+                                            <span className="sr-only">{`Присутність: ${w.full_name}`}</span>
+                                        }
+                                        disabled={isLocked}
+                                        checked={isUnmarked ? false : att.isPresent}
+                                        onChange={() => {
+                                            // Unmarked: first tap records presence — the
+                                            // fallback `att` above is only a display
+                                            // default, not a mark to flip into absence.
+                                            if (isUnmarked) toggleAttendance(w.id);
+                                            else if (att.isPresent && onRequireAbsenceReason)
+                                                onRequireAbsenceReason(w);
+                                            else toggleAttendance(w.id);
+                                        }}
+                                    />
                                 </div>
-                            );
-                        })}
-                    </div>
-                </TabPanel>
+                            </div>
+                        );
+                    })}
+                </div>
             </div>
         </div>
     );

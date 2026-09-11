@@ -5,6 +5,8 @@ Prometheya ERP — shop-floor production management for a battery plant. Two app
 - `Backend/` — FastAPI + async SQLAlchemy 2.0 + PostgreSQL + Redis, plus a separate Telegram bot process (`auth_bot.py`).
 - `Frontend/` — React 19 + TypeScript + Vite, served by nginx in production.
 
+Before opening source files for a task, find its subject in the [Read before touching](#read-before-touching) table below — this repo's documentation map — and read the doc it names first.
+
 ## Language policy — read this before writing a single line
 
 **If a worker, foreman, or director can see it, it is Ukrainian — never Russian. Everything only developers read is English.**

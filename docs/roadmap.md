@@ -3,7 +3,12 @@
 The owner's brain-dump («Prometeya Improvements») decoded into four batches. One line per
 item; the status column is updated **in the same commit** as the change it describes, so this
 file is always the live state of the program. Statuses: `planned` → `in progress` → `on dev` →
-`deployed`.
+`deployed`, and `deferred` for an item the owner has set aside without cancelling it.
+
+**Program change, 11.09.2026 (owner).** Management set one urgent task: the whole QR production
+system («QR-облік виробництва»). Ж-4…Ж-7 are deferred, not cancelled. The order is now **F → З →
+К**: a small fix-first batch, then З complete (with the instructions KB pulled in from И as З-11),
+then the owner's seventeen items of the same day. The design is the plan file of 11.09.2026.
 
 Global rule for the whole program: roles/specializations and every enum-like value stored in
 the database are English codes only; Ukrainian stays in the UI layer (see
@@ -34,10 +39,10 @@ docs/language-policy.md).
 | Ж-2a | Backend for photos/3D: `catalog_media`, the upload validator with its eleven refusals, layer stamping, the material repair — see the note below | on dev | 07.09.2026 |
 | Ж-2b | The viewer on the card: lazy three.js chunk, layer switches, automatic thumbnail | on dev | 08.09.2026 |
 | Ж-3 | Generic xlsx importer with dry-run diff report, three bench-fact columns on the card | on dev | 08.09.2026 |
-| Ж-4 | Multi-warehouse: warehouses, per-warehouse stocks, RETURN/TRANSFER, history, export, URL fetch | planned | |
-| Ж-5 | Orders: state machine, external `/orders` page, control-panel approval tab | planned | |
-| Ж-6 | Period exports + per-person export behind `export_salary` | planned | |
-| Ж-7 | Remarks journal + Excel export | planned | |
+| Ж-4 | Multi-warehouse: warehouses, per-warehouse stocks, RETURN/TRANSFER, history, export, URL fetch | deferred | 11.09.2026 |
+| Ж-5 | Orders: state machine, external `/orders` page, control-panel approval tab. З ships `battery_units.order_id` nullable and unwritten, so this fills it later without a migration | deferred | 11.09.2026 |
+| Ж-6 | Period exports + per-person export behind `export_salary` | deferred | 11.09.2026 |
+| Ж-7 | Remarks journal + Excel export | deferred | 11.09.2026 |
 
 ### Ж-2 — what the measurements of 05.09.2026 changed
 
@@ -152,21 +157,48 @@ what it writes.
   articles is one listed error and 1 999 imports. The rules, the alias table and every refusal
   sentence are in `docs/battery-import.md`.
 
-## Batch З — QR production pilot
+## Batch F — fix-first, before any З code (11.09.2026)
 
 | Item | What | Status | Date |
 |---|---|---|---|
-| З-0 | Printer verification day: QR label path decision (bitmap / native / spec printer) | planned | |
-| З-1 | Migration: workplaces, bindings, battery_units, stage_events, `is_current` order, permissions | planned | |
-| З-2 | `unit_qr` label kind + serial print flow + table QR sheets | planned | |
-| З-3 | WS topics (signal-only) + `useStationChannel` | planned | |
-| З-4 | Production router/service: units, scan, test-result, bind, station/dashboard reads | planned | |
-| З-5 | Phone binding `/w/:code` + conflict UX; phase 2: station login by personal password | planned | |
-| З-6 | Station pages `/station/:code` (assembly / weld / solder / test layouts) | planned | |
-| З-7 | Percent-norm engine (configurable bonus threshold, default 105 — owner decides during pilot) | planned | |
-| З-8 | ProductionPanel replaces OutputPanel; PersonCard scan sub-view; reconciliation view | planned | |
-| З-9 | Pilot hardware: stations, scanners, table QRs, printer routing | planned | |
-| З-10 | Dual-run rollout + reconciliation exit criterion | planned | |
+| F1 | Naming for З settled in the plan: `production_settings.current_battery_id`, `PUT /current-battery`, `GET /reconcile`, WS acks `subscribed` / `subscribe_error`, `unit_qr` at position 5 | deployed | 11.09.2026 |
+| F2 | N4: right `print_for_others` «Друкує етикетки за інших» — a senior prints for his own trade; seed reaches the post clones and every bundle that could print for others before | on dev | 11.09.2026 |
+| F3 | N2 trainee post suggests «Стажер» in «Оформлення»; N7 rights tab: one toast per burst, row disabled in flight, search above 24 rows, test timeout; N11 two switches «Присутні» / «Відсутні»; N10 repo read-deny list | on dev | 11.09.2026 |
+| F4 | Station kit is scanner-only for the pilot: the LAN host is plain http, so the tablet camera cannot scan (owner question 2) | planned | |
+
+## Batch З — QR production, complete (redesigned 11.09.2026)
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| З-0 | Printer verification day: native EZPL QR on `spec` first, bitmap only if `GW` prints there, the `batteries` printer as the pre-agreed third option; the owner signs the verdict | planned | |
+| З-1 | Migration `a3f7d1c5e982`: `production_settings`, `workplaces`, `workplace_bindings`, `battery_units` (first PG sequence), append-only `stage_events`, two payroll columns, `view_production` / `manage_production`, `unit_qr` label kind | planned | |
+| З-2 | Serials (9 digits + Luhn), `unit_qr` label, reprint never mints, table QR sheet | planned | |
+| З-3 | WS topics (signal-only, 2 s coalescing, ack frames) + `useStationChannel` | planned | |
+| З-4 | Production router/service: units, scan, test result, defect at any stage, rework, scrap, bind/release, 23:50 binding close, dashboard, reconciliation, public `/tv` counts | planned | |
+| З-5 | Phone binding `/w/:code`: occupant shown before displacing, move notice, off-LAN sentence | planned | |
+| З-5b | Station PIN login (phase 2, after the pilot starts) | planned | |
+| З-6 | Station pages `/station/:code`: document-level wedge scanner, assembly / weld-solder / testing layouts | planned | |
+| З-7 | Percent-of-norm engine: NULL norm is «не задана», mixed-article rule, rework never paid twice, bonus computed but off until reconciliation | planned | |
+| З-8 | «Виробництво» panel replaces «Виробіток»: flow, people, reconciliation joined on `worker_id`; PersonCard «Сканування»; `/tv` count tiles | planned | |
+| З-9 | Pilot hardware: one scanner per station, kiosk unit with `--user-data-dir`, `docs/stations.md`, assembly printer on the server's USB (udev line only) | planned | |
+| З-10 | Dual-run rollout; exit = bind rate ≥ 95 % and ≤ 2 % per-person-per-article delta for five working days | planned | |
+| З-11 | Instructions KB (was И-4): by product and by post, photos/video/3D, admin tab, station drawer | planned | |
+
+## Batch К — the owner's items of 11.09.2026 (after З)
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| К-N1 | Drive report uploads paused for N days (a range, not one day); backups never pause | planned | |
+| К-N5 | Retention settings: shifts, worker journal, cosmetic journal, sessions — editable, with floors; the never-purged list shown | planned | |
+| К-N6 | Post change offers «Застосувати права посади» / «Залишити персональні винятки»; «Повернути права посади» | planned | |
+| К-N8 | The senior's print list with faces (after F2) | planned | |
+| К-N11 | The two attendance switches persisted per person | planned | |
+| К-N12 | Per-announcement speech tempo | planned | |
+| К-N13 | Server load meters + the «Система» tab | planned | |
+| К-N14 | ElevenLabs character quota on the sound tab | planned | |
+| К-N15 | «Дивитися сайт очима іншого»: programmer only, read-only, 30 minutes | planned | |
+| К-N16 | Worker status «Працює / Звільнений / Не пройшов стажування», failed internship archives with its reason | planned | |
+| К-N17 | Personal notification settings (all / important / off, per kind) + recipient audit | planned | |
 
 ## Batch И — infrastructure
 
@@ -175,7 +207,7 @@ what it writes.
 | И-1 | «Система» tab (programmer-only), kiosk-password card moves there | planned | |
 | И-2 | Warm local standby + failover runbook + guided DB export/import + cloud checklist | planned | |
 | И-3 | Bluetooth speakers: host bt-agent, hardened pairing, sink routing | planned | |
-| И-4 | Instructions KB: models, admin tab, both navigation prototypes, station embed | planned | |
+| И-4 | Instructions KB — moved into З as З-11 (11.09.2026); this row stays so the inventory's K8 still resolves | deferred | 11.09.2026 |
 | И-5 | Vaultwarden + offboarding checklist engine | planned | |
 | И-6 | Personnel distribution canvas (rank-6 only) | planned | |
 | И-7 | Drive uploads leave the personal OAuth token for a service account + Shared Drive: a key rotated in IAM instead of a refresh token that never expires, cannot be scoped below full `drive`, and dies silently when the account's password or 2FA changes. Rotating the token (M2-17-2) buys time; this removes the class | planned | |

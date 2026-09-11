@@ -85,3 +85,67 @@ export const EMPLOYMENT_OPTIONS: SelectOption[] = [
 export function employmentLabel(kind: string): string {
     return kind in EMPLOYMENT_LABELS ? EMPLOYMENT_LABELS[kind as EmploymentKind] : kind;
 }
+
+/**
+ * Whether `code` names a post «Довідник посад» flags as a trainee post.
+ *
+ * Only an explicit `true` counts: a dictionary payload that does not carry the
+ * flag must mean «no suggestion», never a wrong one.
+ */
+export function isTraineePost(
+    posts: readonly { value: string; is_trainee?: boolean | undefined }[] | undefined,
+    code: string,
+): boolean {
+    return posts?.some((post) => post.value === code && post.is_trainee === true) ?? false;
+}
+
+/** «Оформлення» after a post was picked, and whether the form put it there. */
+export interface EmploymentAfterPost {
+    kind: EmploymentKind | null;
+    /** True while the value is the form's own suggestion, not a person's answer. */
+    suggested: boolean;
+}
+
+/**
+ * What picking a post does to «Оформлення»: a suggestion, never a rule.
+ *
+ * The owner, 11.09.2026: a trainee post should put «Стажер» in the field. The
+ * two columns stay independent all the same (`docs/database.md` §«The two
+ * office columns»), so the form only fills a field nobody has answered, and a
+ * filled one is never overwritten — «Стажер паяльщик» filed as «Офіційно» is a
+ * real, allowed case. Shared by the registration form, the worker card and the
+ * dossier so the three cannot hold three versions of the rule.
+ *
+ * A suggestion the form made is withdrawn when the post that justified it is
+ * swapped for an ordinary one: left behind, it would be an answer nobody gave,
+ * and the registration form's «Оберіть оформлення» check would pass on it.
+ */
+export function employmentAfterPost(
+    postIsTrainee: boolean,
+    current: EmploymentKind | null,
+    suggested: boolean,
+): EmploymentAfterPost {
+    if (postIsTrainee && current === null) return { kind: 'trainee', suggested: true };
+    if (!postIsTrainee && suggested) return { kind: null, suggested: false };
+    return { kind: current, suggested };
+}
+
+/**
+ * The line under «Оформлення» when the post is a trainee one, or null.
+ *
+ * Said in the field's own hint rather than in a toast: it describes the form
+ * as it stands, and it has to stay readable for as long as the two disagree.
+ */
+export function traineePostHint(
+    postIsTrainee: boolean,
+    current: EmploymentKind | null,
+    suggested: boolean,
+): string | null {
+    if (!postIsTrainee || current === null) return null;
+    if (current === 'trainee') {
+        return suggested
+            ? 'Посада стажерська — оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.'
+            : null;
+    }
+    return `Посада стажерська, а оформлення — «${EMPLOYMENT_LABELS[current]}». Це дозволено.`;
+}

@@ -1,11 +1,76 @@
-import { render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider } from '@/components/ui';
+import { foremanKeys } from '@/api/queryKeys';
 import type { WorkerInfo } from '@/types';
 import AttendanceTab, { type AttendanceRecord } from './AttendanceTab';
+import { LINGER_MS, useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
 import { useForemanStore } from '@/store/useForemanStore';
+
+/**
+ * The crew for the tests that run the tab through the real dashboard hook:
+ * one person present, one absent. Hoisted because the mock factories below
+ * are lifted above every ordinary `const` in the file.
+ */
+const crewFixture = vi.hoisted(() => ({
+    workers: [
+        {
+            id: 51,
+            full_name: 'Присутній Петро',
+            unique_code: 'W51',
+            system_role: 'worker',
+            specialization: 'solderer',
+            spec_order: 1,
+        },
+        {
+            id: 52,
+            full_name: 'Відсутній Іван',
+            unique_code: 'W52',
+            system_role: 'worker',
+            specialization: 'solderer',
+            spec_order: 2,
+        },
+    ],
+    shift: {
+        status: 'success',
+        shift_id: 42,
+        shift_status: 'draft' as const,
+        attendances: [
+            { worker_id: 51, is_present: true, hours: 9, minutes: 0, absence_reason: null },
+            { worker_id: 52, is_present: false, hours: 0, minutes: 0, absence_reason: 'sick' },
+        ],
+        others_comments: [],
+        work_logs: [],
+    },
+}));
+
+// Only the network and the writes are replaced, as in useForemanLinger.test:
+// the list is derived from the React Query cache, and the cache is real.
+vi.mock('@/api/foreman.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/foreman.api')>();
+    return {
+        ...actual,
+        foremanApi: {
+            ...actual.foremanApi,
+            getWorkers: () => Promise.resolve(crewFixture.workers),
+            getCurrentShift: () => Promise.resolve(crewFixture.shift),
+        },
+    };
+});
+vi.mock('@/features/foreman/api/foremanMutations', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/features/foreman/api/foremanMutations')>();
+    return {
+        ...actual,
+        useUpdateAttendanceMutation: () => ({ mutate: vi.fn() }),
+        useSyncShiftMutation: () => ({ mutateAsync: vi.fn() }),
+        useDeleteWorkerMutation: () => ({ mutateAsync: vi.fn() }),
+        useReopenShiftMutation: () => ({ mutateAsync: vi.fn() }),
+    };
+});
+vi.mock('idb-keyval', () => ({ get: vi.fn().mockResolvedValue(null), set: vi.fn() }));
 
 const worker: WorkerInfo = {
     id: 5,
@@ -18,7 +83,9 @@ const worker: WorkerInfo = {
 beforeEach(() => {
     // The foreman store is a module singleton, so a card one test opened is
     // still open over the next one's roster and every name is on screen twice.
-    useForemanStore.setState({ infoModalWorker: null });
+    // The presence switches too: one test turning a list off must not leave
+    // the next one looking at half a roster.
+    useForemanStore.setState({ infoModalWorker: null, showPresent: true, showAbsent: true });
 });
 
 const markedRecord: AttendanceRecord = {
@@ -275,11 +342,11 @@ describe('AttendanceTab confirms the row that was just marked', () => {
         expect(row?.className).not.toContain('border-warning');
     });
 
-    it('each tab carries its own count', () => {
+    it('each presence switch carries its own count', () => {
         renderTab({ workers: [worker], rosterInTab: 1, tabCounts: { present: 12, absent: 3 } });
 
-        expect(screen.getByRole('tab', { name: /Присутні/ })).toHaveTextContent('12');
-        expect(screen.getByRole('tab', { name: /Відсутні/ })).toHaveTextContent('3');
+        expect(screen.getByRole('switch', { name: 'Присутні 12' })).toBeChecked();
+        expect(screen.getByRole('switch', { name: 'Відсутні 3' })).toBeChecked();
     });
 });
 
@@ -399,16 +466,38 @@ describe('AttendanceTab says which emptiness this is', () => {
         expect(screen.getByText(/вкладку «Штат»/)).toBeInTheDocument();
     });
 
-    it('points at the other tab when that is where everybody is', async () => {
-        noFilters();
+    it('points at the list that is switched off when that is where everybody is', async () => {
+        useForemanStore.setState({
+            activeFilters: {},
+            searchQuery: '',
+            showPresent: true,
+            showAbsent: false,
+        });
         renderTab({ workers: [], rosterInTab: 0, tabCounts: { present: 0, absent: 3 } });
 
         expect(screen.getByText('Присутніх поки немає')).toBeInTheDocument();
-        expect(screen.getByText(/Усі 3 у вкладці «Відсутні»/)).toBeInTheDocument();
+        expect(screen.getByText(/Усі 3 у списку «Відсутні», а його вимкнено/)).toBeInTheDocument();
 
-        await userEvent.click(screen.getByRole('button', { name: 'Відкрити «Відсутні»' }));
-        expect(useForemanStore.getState().showPresent).toBe(false);
+        // Turns the other list on rather than swapping to it: both on is
+        // the way to everybody.
+        await userEvent.click(screen.getByRole('button', { name: 'Увімкнути «Відсутні»' }));
+        expect(useForemanStore.getState().showPresent).toBe(true);
         expect(useForemanStore.getState().showAbsent).toBe(true);
+    });
+
+    it('says both lists are off, and how to get people back', () => {
+        useForemanStore.setState({
+            activeFilters: {},
+            searchQuery: '',
+            showPresent: false,
+            showAbsent: false,
+        });
+        renderTab({ workers: [], rosterInTab: 0, tabCounts: { present: 4, absent: 2 } });
+
+        expect(screen.getByText('Обидва списки вимкнено')).toBeInTheDocument();
+        expect(
+            screen.getByText('Увімкніть «Присутні» або «Відсутні», щоб побачити людей.'),
+        ).toBeInTheDocument();
     });
 
     it('has nothing to point at when the absent tab is the empty one', () => {
@@ -422,6 +511,140 @@ describe('AttendanceTab says which emptiness this is', () => {
 
         expect(screen.getByText('Відсутніх немає')).toBeInTheDocument();
         expect(screen.getByText('Усі 4 відмічені як присутні.')).toBeInTheDocument();
+    });
+});
+
+/**
+ * The owner, 11.09.2026: foremen want to see the absent people too. The
+ * single-select «Присутні / Відсутні» strip became two switches, both on by
+ * default — so these run the tab through the real dashboard hook, where the
+ * lists are actually filtered, rather than through a hand-made roster.
+ */
+describe('AttendanceTab presence switches', () => {
+    function DashboardAttendance() {
+        const { state, computed, actions } = useForemanDashboard({ foremanCode: 'F1' });
+        return (
+            <AttendanceTab
+                attendance={state.attendance}
+                me={computed.me}
+                filteredWorkers={computed.filteredWorkers}
+                rosterInTab={computed.rosterInTab}
+                tabCounts={computed.tabCounts}
+                justMarked={computed.justMarked}
+                availableSpecs={computed.availableSpecs}
+                managementSpecs={computed.managementSpecs}
+                othersComments={computed.othersComments}
+                toggleAttendance={actions.toggleAttendance}
+                handleHoursChange={actions.handleHoursChange}
+                handleHoursBlur={actions.handleHoursBlur}
+                handleMinutesChange={actions.handleMinutesChange}
+                deleteWorker={actions.deleteWorker}
+                onSaveComment={actions.saveComment}
+            />
+        );
+    }
+
+    function renderThroughDashboard() {
+        const queryClient = new QueryClient({
+            // Seeded and frozen, as in useForemanLinger.test: a refetch would
+            // land on top of the mark these tests make.
+            defaultOptions: {
+                queries: { retry: false, staleTime: Infinity, refetchOnMount: false },
+            },
+        });
+        queryClient.setQueryData(foremanKeys.workers(), crewFixture.workers);
+        queryClient.setQueryData(foremanKeys.currentShift(), crewFixture.shift);
+        return render(
+            <QueryClientProvider client={queryClient}>
+                <ConfirmProvider>
+                    <DashboardAttendance />
+                </ConfirmProvider>
+            </QueryClientProvider>,
+        );
+    }
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        useForemanStore.setState({
+            activeFilters: {},
+            searchQuery: '',
+            showPresent: true,
+            showAbsent: true,
+        });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('lists everybody with both switches on, which is where it starts', () => {
+        renderThroughDashboard();
+
+        expect(screen.getByRole('switch', { name: 'Присутні 1' })).toBeChecked();
+        expect(screen.getByRole('switch', { name: 'Відсутні 1' })).toBeChecked();
+        expect(screen.getByText('Присутній Петро')).toBeInTheDocument();
+        expect(screen.getByText('Відсутній Іван')).toBeInTheDocument();
+    });
+
+    it('turning one list off takes only its people away', () => {
+        renderThroughDashboard();
+
+        fireEvent.click(screen.getByRole('switch', { name: 'Відсутні 1' }));
+
+        expect(screen.queryByText('Відсутній Іван')).not.toBeInTheDocument();
+        expect(screen.getByText('Присутній Петро')).toBeInTheDocument();
+    });
+
+    it('with both off, lists nobody and says how to get people back', () => {
+        renderThroughDashboard();
+
+        fireEvent.click(screen.getByRole('switch', { name: 'Присутні 1' }));
+        fireEvent.click(screen.getByRole('switch', { name: 'Відсутні 1' }));
+
+        expect(screen.queryByText('Присутній Петро')).not.toBeInTheDocument();
+        expect(screen.getByText('Обидва списки вимкнено')).toBeInTheDocument();
+        expect(
+            screen.getByText('Увімкніть «Присутні» або «Відсутні», щоб побачити людей.'),
+        ).toBeInTheDocument();
+    });
+
+    const petrosSwitch = () => screen.getByRole('switch', { name: 'Присутність: Присутній Петро' });
+    // The row itself: the name sits in the card button, and the nearest
+    // rounded div above it is the row whose border says «just marked».
+    const petrosRow = () => screen.getByText('Присутній Петро').closest('div.rounded-md');
+    const LIT = 'border-accent bg-accent/10';
+
+    it('keeps a row just marked absent after the linger, while both lists are on', () => {
+        renderThroughDashboard();
+
+        fireEvent.click(petrosSwitch());
+        // Lit while it lingers — so that the checks below are about AFTER it,
+        // when the linger is no longer what holds the row on the list.
+        expect(petrosRow()?.className).toContain(LIT);
+        act(() => {
+            vi.advanceTimersByTime(LINGER_MS);
+        });
+
+        expect(petrosRow()?.className).not.toContain(LIT);
+        // Marked — and still listed, because «Відсутні» is on as well.
+        expect(petrosSwitch()).not.toBeChecked();
+        expect(screen.getByText('Присутній Петро')).toBeInTheDocument();
+        expect(screen.getByRole('switch', { name: 'Відсутні 2' })).toBeChecked();
+    });
+
+    it('takes a row just marked absent away once the linger ends, with «Відсутні» off', () => {
+        // The control for the test above: the same tap, the same wait, and the
+        // one difference is the switch — so the switch is what keeps the row.
+        useForemanStore.setState({ showAbsent: false });
+        renderThroughDashboard();
+
+        fireEvent.click(petrosSwitch());
+        expect(screen.getByText('Присутній Петро')).toBeInTheDocument();
+        act(() => {
+            vi.advanceTimersByTime(LINGER_MS);
+        });
+
+        expect(screen.queryByText('Присутній Петро')).not.toBeInTheDocument();
     });
 });
 

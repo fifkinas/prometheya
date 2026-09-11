@@ -26,6 +26,16 @@ export interface ShiftModalConfig {
 interface ForemanUIState {
     foremanStep: ForemanStep;
     searchQuery: string;
+    /**
+     * The two «Статус» switches on the attendance tab — both on lists everyone.
+     *
+     * Session-local since 11.09.2026, deliberately left out of `partialize`:
+     * they used to be a single-select tab strip, so every tablet that ever
+     * tapped it has one of the two stored as `false`. Persisted, the new
+     * switches would come up with half the crew hidden on those tablets —
+     * precisely what the owner asked to end: foremen want the absent people
+     * in view too. A reload always brings both lists back.
+     */
     showPresent: boolean;
     showAbsent: boolean;
     /**
@@ -68,10 +78,7 @@ interface ForemanUIState {
 }
 
 /** Exactly what `partialize` below writes to localStorage. */
-type PersistedForemanUI = Pick<
-    ForemanUIState,
-    'foremanStep' | 'searchQuery' | 'showPresent' | 'showAbsent' | 'activeFilters'
->;
+type PersistedForemanUI = Pick<ForemanUIState, 'foremanStep' | 'searchQuery' | 'activeFilters'>;
 
 export const useForemanStore = create<ForemanUIState>()(
     persist(
@@ -116,16 +123,28 @@ export const useForemanStore = create<ForemanUIState>()(
             // hidden. Carrying the old map across would hide precisely the
             // posts the foreman had chosen to watch, so it is dropped — every
             // post comes back visible, which is the safe end of that trade.
-            version: 1,
-            // Only ever called for an older stored version, so there is nothing
-            // to branch on. Missing keys fall back to the defaults above —
-            // zustand merges the result over the current state.
-            migrate: (persisted) => ({ ...(persisted as PersistedForemanUI), activeFilters: {} }),
-            partialize: (state) => ({
+            //
+            // v2 (11.09.2026) stops storing the presence switches. `partialize`
+            // alone would not do it: zustand merges whatever is ALREADY stored
+            // over the defaults on load, so a tablet's old `showAbsent: false`
+            // would keep hiding the absent people. The migration drops them.
+            version: 2,
+            // Missing keys fall back to the defaults above — zustand merges the
+            // result over the current state.
+            migrate: (persisted, version) => {
+                const stored = {
+                    ...(persisted as PersistedForemanUI & {
+                        showPresent?: boolean;
+                        showAbsent?: boolean;
+                    }),
+                };
+                delete stored.showPresent;
+                delete stored.showAbsent;
+                return version < 1 ? { ...stored, activeFilters: {} } : stored;
+            },
+            partialize: (state): PersistedForemanUI => ({
                 foremanStep: state.foremanStep,
                 searchQuery: state.searchQuery,
-                showPresent: state.showPresent,
-                showAbsent: state.showAbsent,
                 activeFilters: state.activeFilters,
             }),
         },

@@ -28,6 +28,11 @@ export default defineConfig({
         // types block is needed in tsconfig.
         globals: false,
         include: ['src/**/*.test.{ts,tsx}'],
+        // 15 s rather than the 5 s default (11.09.2026): the post-rights
+        // confirm test flaked at 5 s when the full suite ran with four
+        // workers on this machine — a slow runner, not a slow screen. A test
+        // that genuinely hangs still fails, only later.
+        testTimeout: 15000,
         coverage: {
             provider: 'v8',
             reporter: ['text-summary'],

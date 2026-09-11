@@ -192,6 +192,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.ASSIGN_ROLES,
             Permission.MANAGE_SYSTEM,
             Permission.ACCESS_CONTROL_PANEL,
+            Permission.PRINT_FOR_OTHERS,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -233,6 +234,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.MANAGE_SYSTEM,
             Permission.ACCESS_CONTROL_PANEL,
             Permission.DELETE_ACTION_LOGS,
+            Permission.PRINT_FOR_OTHERS,
         ],
     ),
     # The person who settles the working day, one step under the two who own
@@ -258,6 +260,10 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # is reversible and deleting is not, and the retired bundle of this name
     # did not hold it either. The owner ticks anything else in «Системні ролі»
     # like on any other bundle — this list is only where it starts.
+    #
+    # PRINT_FOR_OTHERS joined on 11.09.2026 without anybody widening the shape:
+    # it was split off VIEW_ALL_LOGS, which the bundle already held, and a
+    # split renames a capability rather than handing out a new one.
     "shift_lead": RoleRecord(
         code="shift_lead",
         label_uk="Керівник зміни",
@@ -277,6 +283,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.SUBMIT_REPORTS,
             Permission.VIEW_WAREHOUSE,
             Permission.ACCESS_CONTROL_PANEL,
+            Permission.PRINT_FOR_OTHERS,
         ],
     ),
     "sub_admin": RoleRecord(
@@ -297,6 +304,10 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.ARCHIVE_WORKERS,
             Permission.SUBMIT_REPORTS,
             Permission.VIEW_WAREHOUSE,
+            # Split off VIEW_ALL_LOGS on 11.09.2026. The foreman is who the
+            # refusal on the other side of it sends a senior to, so he keeps
+            # printing for the whole plant exactly as before.
+            Permission.PRINT_FOR_OTHERS,
         ],
     ),
     # The one bundle that deliberately does NOT get VIEW_WAREHOUSE. The owner's
@@ -354,9 +365,10 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.ASSIGN_ROLES,
         ],
     ),
-    # A senior's rights are a worker's rights plus the trainee series — the
-    # bundle exists to carry the password login (long_session). It is
-    # deliberately NOT management: seniors stay line workers everywhere else —
+    # A senior's rights are a worker's rights plus three — the trainee series,
+    # the foreman panel and printing for his own trade — and the bundle exists
+    # to carry the password login (long_session). It is deliberately NOT
+    # management: seniors stay line workers everywhere else —
     # «авто-явка» default rows, no elite/control-panel, absent from broadcasts.
     # They DO appear on «Статуси бригадирів» (and the /tv copy of it) since
     # 03.09.2026: the board asks «who may submit a shift», which SUBMIT_REPORTS
@@ -380,6 +392,11 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # «Старший» was bounced off the only screen the promotion
             # existed for (owner, 28.08.2026).
             Permission.SUBMIT_REPORTS,
+            # Printing for the people on his own roster, and only them: the
+            # bundle holds no VIEW_ALL_LOGS, so the print route narrows him to
+            # the trade he marks. Before 11.09.2026 (owner item N4) he saw his
+            # welders in the print picker and every print was refused.
+            Permission.PRINT_FOR_OTHERS,
         ],
     ),
     "worker": RoleRecord(

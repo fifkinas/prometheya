@@ -44,6 +44,14 @@
       "Bash(docker compose down*)",
       "Bash(docker-compose down*)",
       "Bash(git push*)"
+    ],
+    "deny": [
+      "Read(/Frontend/node_modules/**)",
+      "Read(/Backend/venv/**)",
+      "Read(/Backend/.venv/**)",
+      "Read(/Frontend/dist/**)",
+      "Read(**/*.glb)",
+      "Read(**/__pycache__/**)"
     ]
   },
   "hooks": {

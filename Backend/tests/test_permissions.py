@@ -320,7 +320,7 @@ def test_password_2fa_roles_is_exactly_management_plus_senior():
         assert role in ROLE_PERMISSIONS, f"{role} входить без QR, але прав не має"
 
 
-# The rights a senior holds that a line worker does not. Two, and each was
+# The rights a senior holds that a line worker does not. Three, and each was
 # granted for a stated reason:
 #
 # - PRINT_TRAINEE_LABELS, on the owner's instruction in batch 11: a trainee
@@ -330,15 +330,28 @@ def test_password_2fa_roles_is_exactly_management_plus_senior():
 #   and /foreman-dashboard is behind this right — without it the bundle was a
 #   login and nothing else, and a clean «Старший» was bounced off the only
 #   screen the promotion existed for.
-SENIOR_EXTRAS = {Permission.PRINT_TRAINEE_LABELS, Permission.SUBMIT_REPORTS}
+# - PRINT_FOR_OTHERS, 11.09.2026 (owner item N4). The foreman panel's print
+#   picker lists the senior's own trade, and every print from it was refused
+#   because the route asked for VIEW_ALL_LOGS. The right was split off that
+#   read right rather than the read right handed over, so it reaches his
+#   roster and nothing more.
+SENIOR_EXTRAS = {
+    Permission.PRINT_TRAINEE_LABELS,
+    Permission.SUBMIT_REPORTS,
+    Permission.PRINT_FOR_OTHERS,
+}
 
 
-def test_senior_rights_are_a_workers_plus_two_named_extras():
+def test_senior_rights_are_a_workers_plus_three_named_extras():
     """
     The senior role carries the password login and nothing else that management
     has. The moment its permission list drifts further from the worker's than
     the lines above admit, it has silently become a fourth management tier
     nobody designed — so the difference is spelled out rather than allowed.
+
+    The set went from two to three on 11.09.2026 with printing for others, and
+    that third extra still is not management: without VIEW_ALL_LOGS it stops
+    at the senior's own roster.
     """
     extra = set(ROLE_PERMISSIONS["senior"]) - set(ROLE_PERMISSIONS["worker"])
     assert extra == SENIOR_EXTRAS

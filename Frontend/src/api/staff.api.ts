@@ -33,6 +33,12 @@ export const SpecializationSchema = z.object({
     // let the server keep being the authority, never grey out the whole list.
     default_role_code: z.string().optional(),
     default_role_rank: z.number().optional(),
+    // `specializations.is_trainee`, read only to suggest «Стажер» for
+    // «Оформлення» (owner, 11.09.2026; `employmentAfterPost` in lib/employment).
+    // Optional for the same reason as the two above, and more so: as of
+    // 11.09.2026 GET /admin/specializations does not send it yet, and until it
+    // does the suggestion simply never fires — absent is «no suggestion».
+    is_trainee: z.boolean().optional(),
 });
 export type Specialization = z.infer<typeof SpecializationSchema>;
 

@@ -159,8 +159,40 @@ async def _trade_posts(db: AsyncSession, trade: frozenset[str]) -> set[str]:
     return posts
 
 
+def on_the_floor_today() -> tuple:
+    """Who can be picked today at all, before any question of whose list.
+
+    get_allowed_workers starts from these three, and so does the print route's
+    lookup (printer_service._assert_target_on_roster). That route refuses a
+    person outside the caller's roster BY NAME, so it has to answer somebody
+    these conditions leave out as the payroll number nobody holds — or typing
+    short codes into it lists the names of the director's hidden people, the
+    stealth switch undone (review of N4, 11.09.2026). One tuple for both, so a
+    fourth condition added here reaches the print route without anybody having
+    to remember it.
+    """
+    return (
+        # isnot(True) rather than == False: a NULL in is_hidden otherwise hides
+        # the worker entirely.
+        Worker.is_hidden.isnot(True),
+        # archived_at IS NULL: somebody who no longer works here cannot be
+        # marked present. Their past marks and output stay exactly where they
+        # are — this filters who can be picked today, not what happened before.
+        Worker.archived_at.is_(None),
+        # starts_on is the same idea pointed the other way: HR enters a new hire
+        # days before they turn up, and until they do they are not somebody a
+        # foreman can mark. NULL means «вже працює» — every row written before
+        # the column existed, and most rows since.
+        or_(Worker.starts_on.is_(None), Worker.starts_on <= today_kyiv()),
+    )
+
+
 async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]:
-    # isnot(True) rather than == False: a NULL in is_hidden otherwise hides the worker entirely.
+    # on_the_floor_today() first: hidden, archived and not-yet-started people
+    # are in nobody's roster. assert_worker_on_roster is built on this
+    # function, so that is the whole guard — not just the button, the forged
+    # worker_id too.
+    #
     # The caller is excluded from his own roster: a foreman must not mark his own
     # presence -- it is written automatically when he submits the shift, and
     # anyone else's deliberate mark outranks it (core/timesheet.py).
@@ -176,21 +208,8 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
     # 2026-08): directors and department heads used to be hard-excluded here,
     # so nobody could mark their attendance at all. Per-person hiding is the
     # director's stealth switch (is_hidden), not a role list.
-    #
-    # archived_at IS NULL: somebody who no longer works here cannot be marked
-    # present. Their past marks and output stay exactly where they are — this
-    # filters who can be picked today, not what happened before.
-    #
-    # starts_on is the same idea pointed the other way: HR enters a new hire
-    # days before they turn up, and until they do they are not somebody a
-    # foreman can mark. NULL means «вже працює» — every row written before the
-    # column existed, and most rows since. assert_worker_on_roster is built on
-    # this function, so this is the whole guard: not just the button, the
-    # forged worker_id too.
     stmt = select(Worker).where(
-        Worker.is_hidden.isnot(True),
-        Worker.archived_at.is_(None),
-        or_(Worker.starts_on.is_(None), Worker.starts_on <= today_kyiv()),
+        *on_the_floor_today(),
         or_(Worker.id != foreman.id, Worker.can_mark_self.is_(True)),
     )
 

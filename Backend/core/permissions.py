@@ -136,6 +136,21 @@ class Permission(str, Enum):
     # being an option, so removing one wrong line needs to be possible on
     # purpose rather than by wiping the table.
     DELETE_ACTION_LOGS = "delete_action_logs"
+    # Printing labels under somebody else's payroll number. Split off
+    # VIEW_ALL_LOGS on 11.09.2026 (owner item N4): the mobile print route asked
+    # for that READ right before it printed for another person, so a write was
+    # gated by a read once more — and a senior is a foreman of one trade, not a
+    # reader of the whole plant's output. He held no VIEW_ALL_LOGS, saw his
+    # welders in the foreman panel's print picker, and had every print refused.
+    #
+    # Held alone it reaches the holder's own roster and nothing more
+    # (`foreman_service.get_allowed_workers`: his trade, its trainees,
+    # management), and only on a post that has a trade (`SENIOR_TRADES`); on
+    # any other post it reaches nobody, because there the roster is the whole
+    # visible plant. Held beside VIEW_ALL_LOGS it reaches the whole plant, which
+    # is what every holder of both could do the day before the split.
+    # Appended rather than inserted: PERMISSION_ORDER is declaration order.
+    PRINT_FOR_OTHERS = "print_for_others"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -175,4 +190,5 @@ PERMISSION_LABELS = {
     Permission.MANAGE_SYSTEM: "Керує системою: налаштування, скидання явки за день",
     Permission.ACCESS_CONTROL_PANEL: "Відкриває панель керування",
     Permission.DELETE_ACTION_LOGS: "Видаляє записи з журналу дій",
+    Permission.PRINT_FOR_OTHERS: "Друкує етикетки за інших",
 }

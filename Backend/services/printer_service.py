@@ -15,6 +15,7 @@ from core.printer_registry import PrinterRecord, printer_for, printer_for_kind
 from core.security import Permission, permissions_for
 from core.timeutils import today_kyiv
 from database.models import BatteryConfig, BatteryLabelLine, Worker
+from services.foreman_service import SENIOR_TRADES, get_allowed_workers, on_the_floor_today
 from services.label_render import (
     LabelOverflowError,
     LabelRow,
@@ -391,13 +392,64 @@ async def _attempt_print(ezpl_bytes: bytes, printer: PrinterRecord, websocket) -
 ALLOWED_PRINT_ROLES = {"welder", "solderer"}
 
 
+async def _assert_target_on_roster(
+    db: AsyncSession, current_user: Worker, target_code: str
+) -> None:
+    """Refuse a print for somebody outside the caller's own roster.
+
+    The roster is `get_allowed_workers`, the list the foreman panel's print
+    picker is built from, so this refusal meets a code typed by hand or a
+    person who left the list after the page loaded — never a name the screen
+    offered.
+
+    The target is looked up first: a code nobody holds answers the 404 it
+    always has, so a refusal that names a person is only ever about a person
+    who exists.
+
+    And only among the people a roster can hold at all (`on_the_floor_today`):
+    a hidden, archived or not-yet-started person answers the same 404 as a
+    code nobody holds. The lookup used to find anybody, so a senior typing
+    short payroll codes was handed the full names of the director's hidden
+    people one 403 at a time (review of N4, 11.09.2026). A holder of
+    VIEW_ALL_LOGS never reaches this function, so nothing changes for him.
+    """
+    target = (
+        await db.execute(
+            select(Worker).where(Worker.unique_code == target_code, *on_the_floor_today())
+        )
+    ).scalar_one_or_none()
+    if target is None:
+        raise HTTPException(status_code=404, detail="Працівника з таким номером не знайдено")
+
+    roster = await get_allowed_workers(db, current_user)
+    if target.id not in {worker.id for worker in roster}:
+        raise HTTPException(
+            status_code=403,
+            detail=f"{target.full_name} не з вашої ділянки — етикетки для нього друкує бригадир.",
+        )
+
+
 async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worker) -> str:
     """
     Queues label printing for a worker and returns their name.
 
-    By default a person prints for themselves. If target_worker_code is given the
-    print goes to a different worker, and that is allowed to management only:
-    otherwise any worker could inflate someone else's print statistics.
+    By default a person prints for themselves, and that needs nothing beyond
+    the route's PRINT_LABELS. A print under somebody else's payroll number puts
+    labels into that person's statistics, so it takes two more answers
+    (owner, 11.09.2026, item N4):
+
+    - PRINT_FOR_OTHERS, or nobody else at all — otherwise any worker could
+      inflate someone else's print statistics;
+    - VIEW_ALL_LOGS decides how far it reaches: held, the whole plant; not
+      held, only the caller's own roster, and only on a post that has a trade.
+      A senior welder prints for his welders and their trainees — the list
+      the print picker already shows him — and not for a solderer; a holder
+      on a post with no trade prints for nobody else until he is given the
+      read right too.
+
+    VIEW_ALL_LOGS alone used to be the whole gate: a read right guarding a
+    write, and the reason the senior, who does not hold it, had every print
+    from that picker refused.
     """
     if request.role not in ALLOWED_PRINT_ROLES:
         raise HTTPException(status_code=422, detail="Невідома роль для друку етикеток")
@@ -412,11 +464,35 @@ async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worke
 
     if target_code != current_user.unique_code:
         allowed = permissions_for(current_user)
-        if Permission.VIEW_ALL_LOGS not in allowed:
+        # The right first and the lookup second: a caller who may print for
+        # nobody else learns nothing about which payroll numbers exist.
+        if Permission.PRINT_FOR_OTHERS not in allowed:
             raise HTTPException(
                 status_code=403,
-                detail="Друк для іншого працівника доступний лише керівництву",
+                detail=(
+                    "Друк за іншого працівника: у вас немає права «Друкує етикетки за інших». "
+                    "Попросіть директора додати його вашій посаді."
+                ),
             )
+        if Permission.VIEW_ALL_LOGS not in allowed:
+            # The roster narrows only on a post that has a trade (SENIOR_TRADES);
+            # on any other post get_allowed_workers is the whole visible plant,
+            # and a bundle the director ticks this right on would print into
+            # anybody's statistics — the inflation the right exists to stop.
+            # So such a post is refused outright, before any lookup, and the
+            # sentence names the missing read right as the way to the whole
+            # plant (review of N4, 11.09.2026). Nobody loses anything by it:
+            # without VIEW_ALL_LOGS nobody printed for anyone the day before.
+            if (current_user.specialization or "") not in SENIOR_TRADES:
+                raise HTTPException(
+                    status_code=403,
+                    detail=(
+                        "Друк за іншого працівника: ваша посада не прив'язана до жодної ділянки, "
+                        "а без права «Бачить явку і виробіток усіх» друк за інших можливий лише "
+                        "для своєї ділянки. Попросіть директора додати це право вашій посаді."
+                    ),
+                )
+            await _assert_target_on_roster(db, current_user, target_code)
 
     worker, new_log = await create_print_log(
         db, target_code, request.role, request.amount, printed_by_id=current_user.id

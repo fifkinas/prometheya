@@ -496,6 +496,48 @@ describe('WorkerCardModal and the office columns', () => {
         expect(payload).not.toHaveProperty('employed_since');
     });
 
+    /**
+     * The owner, 11.09.2026: a trainee post should put «Стажер» in the field.
+     * A suggestion only — the columns stay independent (docs/database.md).
+     */
+    const withTraineePost = () =>
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [
+                { value: 'solderer', label: 'Паяльник' },
+                { value: 'trainee_solderer', label: 'Стажер паяльщик', is_trainee: true },
+            ],
+        });
+
+    it('suggests «Стажер» for an empty filing when a trainee post is picked', async () => {
+        withTraineePost();
+        renderCard(officeWorker);
+        await contactsLoaded();
+
+        await screen.findByRole('option', { name: 'Стажер паяльщик' });
+        await userEvent.selectOptions(screen.getByLabelText('Посада'), 'trainee_solderer');
+
+        expect(screen.getByLabelText('Оформлення')).toHaveValue('trainee');
+        expect(
+            screen.getByText(
+                'Посада стажерська — оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('leaves a filled filing alone and says the mismatch is allowed', async () => {
+        withTraineePost();
+        renderCard({ ...officeWorker, employment_kind: 'unofficial' });
+        await contactsLoaded();
+
+        await screen.findByRole('option', { name: 'Стажер паяльщик' });
+        await userEvent.selectOptions(screen.getByLabelText('Посада'), 'trainee_solderer');
+
+        expect(screen.getByLabelText('Оформлення')).toHaveValue('unofficial');
+        expect(
+            screen.getByText('Посада стажерська, а оформлення — «Неофіційно». Це дозволено.'),
+        ).toBeInTheDocument();
+    });
+
     it('corrects a name, collapsing the spaces somebody typed', async () => {
         renderCard();
         await contactsLoaded();

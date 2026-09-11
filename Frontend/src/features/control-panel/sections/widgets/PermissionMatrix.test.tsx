@@ -30,10 +30,26 @@ describe('PermissionMatrix', () => {
         },
     ];
 
-    it('shows every row until the search narrows them by label', async () => {
-        render(<PermissionMatrix rows={rows} onToggle={vi.fn()} />);
+    /**
+     * The same three rows grown past the search threshold with filler rights
+     * whose labels and codes match none of the queries below. Since
+     * 11.09.2026 the box only appears over a list longer than 24 rows.
+     */
+    const withFillers = (total: number): PermissionMatrixRow[] => [
+        ...rows,
+        ...Array.from({ length: total - rows.length }, (_, i) => ({
+            code: `filler_${i}`,
+            label: `Додаткове право ${i + 1}`,
+            checked: false,
+            disabled: false,
+        })),
+    ];
+    const longList = withFillers(25);
 
-        expect(screen.getAllByRole('switch')).toHaveLength(3);
+    it('shows every row until the search narrows them by label', async () => {
+        render(<PermissionMatrix rows={longList} onToggle={vi.fn()} />);
+
+        expect(screen.getAllByRole('switch')).toHaveLength(25);
 
         // Case-insensitively: the person types the word as they say it.
         await userEvent.type(screen.getByLabelText('Пошук права'), 'ЕТИКЕТ');
@@ -43,7 +59,7 @@ describe('PermissionMatrix', () => {
     });
 
     it('matches the code too, for the developer standing at the screen', async () => {
-        render(<PermissionMatrix rows={rows} onToggle={vi.fn()} />);
+        render(<PermissionMatrix rows={longList} onToggle={vi.fn()} />);
 
         await userEvent.type(screen.getByLabelText('Пошук права'), 'manage_sys');
 
@@ -52,12 +68,25 @@ describe('PermissionMatrix', () => {
     });
 
     it('says plainly when nothing matches, quoting the query back', async () => {
-        render(<PermissionMatrix rows={rows} onToggle={vi.fn()} />);
+        render(<PermissionMatrix rows={longList} onToggle={vi.fn()} />);
 
         await userEvent.type(screen.getByLabelText('Пошук права'), 'зарплата');
 
         expect(screen.queryAllByRole('switch')).toHaveLength(0);
         expect(screen.getByText('Жодне право не містить «зарплата»')).toBeInTheDocument();
+    });
+
+    it('draws no search box over a list of 24 rows, which fits on a screen', () => {
+        render(<PermissionMatrix rows={withFillers(24)} onToggle={vi.fn()} />);
+
+        expect(screen.queryByLabelText('Пошук права')).not.toBeInTheDocument();
+        expect(screen.getAllByRole('switch')).toHaveLength(24);
+    });
+
+    it('draws the search box from the 25th row on', () => {
+        render(<PermissionMatrix rows={withFillers(25)} onToggle={vi.fn()} />);
+
+        expect(screen.getByLabelText('Пошук права')).toBeInTheDocument();
     });
 
     it('reports a toggle with the value the click asked for', async () => {

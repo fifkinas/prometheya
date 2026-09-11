@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Clock, KeyRound, ShieldAlert, UserCog } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -25,6 +26,35 @@ interface DossierRightsProps {
 /** «до 14:35» — the same clock every other panel here prints. */
 function untilLabel(iso: string) {
     return new Date(iso).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+}
+
+/**
+ * How long the matrix must be still before the burst's one toast is said.
+ *
+ * 11.09.2026, «вкладка права плохо работают»: five ticks in a row stacked five
+ * toasts over the matrix being ticked. 600 ms is longer than the gap between
+ * two deliberate clicks and shorter than the moment a person waits for an
+ * answer after the last one.
+ */
+const QUIET_MS = 600;
+
+/** `list` with `code` in it or out of it, whichever `on` says. */
+function withCell(list: string[], code: string, on: boolean): string[] {
+    if (on) return list.includes(code) ? list : [...list, code];
+    return list.filter((c) => c !== code);
+}
+
+/**
+ * The burst's one line, or null when it changed nothing.
+ *
+ * Module-level so the timer's flush and the unmount flush say it the same way
+ * without the effect having to depend on a function rebuilt every render.
+ */
+function burstLine(updated: number, ended: number): string | null {
+    if (updated === 0) return null;
+    return ended > 0
+        ? `Права оновлено: ${updated}. Активних сесій завершено: ${ended}`
+        : `Права оновлено: ${updated}`;
 }
 
 /**
@@ -61,29 +91,110 @@ export default function DossierRights({
         staleTime: 0,
     });
 
+    // The rights whose PUT is still on its way. Per row since 11.09.2026: the
+    // whole matrix used to lock on any one click, which made ticking five
+    // rights five waits. Only the row in flight is held now — enough to stop a
+    // double click from sending two opposite PUTs for one right.
+    const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
+
+    // The burst's tally, written only from the mutation's callbacks and the
+    // timer — never during a render.
+    const updatedRef = useRef(0);
+    const sessionsEndedRef = useRef(0);
+    const inFlightRef = useRef(0);
+    const quietTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    /**
+     * Say the burst in one toast and start counting again.
+     *
+     * «Права оновлено: {n}» is the owner's line. The sessions sentence rides
+     * behind it only when a revoke really ended somebody's sessions: that is
+     * the one side effect the person at the screen cannot see, and it was said
+     * on every revoke before the toasts were merged.
+     */
+    const flushToast = () => {
+        const line = burstLine(updatedRef.current, sessionsEndedRef.current);
+        updatedRef.current = 0;
+        sessionsEndedRef.current = 0;
+        if (line) toast.success(line);
+    };
+
+    const restartQuietTimer = () => {
+        if (quietTimerRef.current) clearTimeout(quietTimerRef.current);
+        quietTimerRef.current = setTimeout(() => {
+            quietTimerRef.current = null;
+            // A tick still on its way restarts the clock when it lands, so the
+            // burst is never reported one PUT short.
+            if (inFlightRef.current === 0) flushToast();
+        }, QUIET_MS);
+    };
+
+    // Closing the dossier inside the quiet period still says what was done:
+    // the toasts live above this component, so the line outlives it.
+    //
+    // The flush is spelled out rather than calling `flushToast`: naming that
+    // render-scoped function would put it in the deps and fire this cleanup
+    // on every render, and silencing the deps rule instead made the React
+    // Compiler skip the whole component (review, 11.09.2026). `toast` is
+    // memoised by ToastProvider, so the cleanup still runs only on unmount.
+    useEffect(
+        () => () => {
+            if (quietTimerRef.current) clearTimeout(quietTimerRef.current);
+            quietTimerRef.current = null;
+            const line = burstLine(updatedRef.current, sessionsEndedRef.current);
+            updatedRef.current = 0;
+            sessionsEndedRef.current = 0;
+            if (line) toast.success(line);
+        },
+        [toast],
+    );
+
     const toggleMut = useMutation({
         mutationFn: ({ code, enabled }: { code: string; enabled: boolean }) =>
             adminApi.setWorkerPermission(workerId, code, enabled),
-        onSuccess: (res, { code, enabled }) => {
+        onMutate: ({ code }) => {
+            inFlightRef.current += 1;
+            setPending((prev) => new Set(prev).add(code));
+        },
+        onSuccess: (res, { code }) => {
             const { changed, sessions_ended, granted, revoked, effective } = res.data;
             if (changed && granted && revoked && effective) {
-                // The answer carries the arrays; writing them into the cache
-                // beats refetching a matrix the server just described.
+                // Only this right's cell is taken from the answer. With rows
+                // in flight side by side, the answers can land out of order,
+                // and writing each one's whole arrays would let an older answer
+                // un-tick a neighbour a newer one had just ticked.
                 queryClient.setQueryData<WorkerRights>(
                     staffKeys.workerRights(workerId),
-                    (current) => (current ? { ...current, granted, revoked, effective } : current),
+                    (current) =>
+                        current
+                            ? {
+                                  ...current,
+                                  granted: withCell(current.granted, code, granted.includes(code)),
+                                  revoked: withCell(current.revoked, code, revoked.includes(code)),
+                                  effective: withCell(
+                                      current.effective,
+                                      code,
+                                      effective.includes(code),
+                                  ),
+                              }
+                            : current,
                 );
             }
-            const label = rights?.all_permissions.find((p) => p.code === code)?.label ?? code;
-            toast.success(
-                enabled
-                    ? `Надано право «${label}»`
-                    : sessions_ended > 0
-                      ? `Знято право «${label}». Активних сесій завершено: ${sessions_ended}`
-                      : `Знято право «${label}»`,
-            );
+            updatedRef.current += 1;
+            sessionsEndedRef.current += sessions_ended;
         },
+        // At once and in the server's own sentence: a refusal is not part of
+        // any burst, and the person has to know before the next tick.
         onError: (err: Error) => toast.error(err.message, 6000),
+        onSettled: (_res, _err, { code }) => {
+            inFlightRef.current -= 1;
+            setPending((prev) => {
+                const next = new Set(prev);
+                next.delete(code);
+                return next;
+            });
+            restartQuietTimer();
+        },
     });
 
     // Whether the hour to invent a first password is still running — the
@@ -139,7 +250,7 @@ export default function DossierRights({
                                     !rights.editable ||
                                     isLocked ||
                                     unreachable ||
-                                    toggleMut.isPending,
+                                    pending.has(code),
                                 ...(isLocked
                                     ? {
                                           description:

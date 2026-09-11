@@ -28,7 +28,17 @@ interface PermissionMatrixProps {
 }
 
 /**
- * The rights list with a search box over it.
+ * The most rows a list may have and still be drawn without a search box.
+ *
+ * 11.09.2026, «вкладка права плохо работают»: a box over a list that fits on
+ * one screen is one more thing to read before the first checkbox, and it
+ * answers a question nobody at that list is asking. 24 rows is about what a
+ * laptop screen shows at once in the dossier.
+ */
+const SEARCH_ABOVE = 24;
+
+/**
+ * The rights list, with a search box over it once it is long.
  *
  * «в досье огромнейший список прав, поиск, галочки» — the owner, 29.08.2026.
  * The list is every permission in the system and it only grows, so finding
@@ -38,7 +48,10 @@ interface PermissionMatrixProps {
  */
 export default function PermissionMatrix({ rows, onToggle }: PermissionMatrixProps) {
     const [query, setQuery] = useState('');
-    const needle = query.trim().toLowerCase();
+    const searchable = rows.length > SEARCH_ABOVE;
+    // A query typed while the box was there must not keep filtering once the
+    // list shrinks and the box is gone — nothing on screen would say why.
+    const needle = searchable ? query.trim().toLowerCase() : '';
     const visible = needle
         ? rows.filter(
               (row) =>
@@ -49,13 +62,15 @@ export default function PermissionMatrix({ rows, onToggle }: PermissionMatrixPro
 
     return (
         <div className="flex flex-col gap-2">
-            <Input
-                aria-label="Пошук права"
-                placeholder="Пошук права…"
-                inputSize="sm"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-            />
+            {searchable && (
+                <Input
+                    aria-label="Пошук права"
+                    placeholder="Пошук права…"
+                    inputSize="sm"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                />
+            )}
             {visible.map((row) => (
                 <Switch
                     key={row.code}
@@ -78,7 +93,7 @@ export default function PermissionMatrix({ rows, onToggle }: PermissionMatrixPro
                     className="rounded-md bg-surface-raised px-3 py-2"
                 />
             ))}
-            {visible.length === 0 && (
+            {visible.length === 0 && needle && (
                 <p className="py-2 text-center text-sm text-ink-muted">
                     Жодне право не містить «{query.trim()}»
                 </p>

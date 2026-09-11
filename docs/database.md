@@ -364,6 +364,9 @@ differently, which is why one is backfilled and the other is not.
   DO share is the owner's rule for what counts as a worked day —
   `core.trainee_policy.qualifying_mark`, one predicate used by both counts, so
   «п'ять відпрацьованих днів» cannot come to mean two different things.
+  The columns stay independent in the forms too: picking a trainee post on the
+  registration form, the worker card or the dossier only suggests «Стажер» for
+  an empty «Оформлення» and never overwrites a filled one (owner, 11.09.2026).
 - **Nobody's employment changes automatically.** After five qualifying days a
   paper trainee appears on HR's second worklist — «Стажування закінчено»,
   `services/admin_incomplete.finished_paper_trainees`, computed on every request

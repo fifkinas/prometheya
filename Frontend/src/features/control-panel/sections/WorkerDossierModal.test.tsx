@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -523,8 +523,10 @@ describe('WorkerDossierModal rights matrix', () => {
                 true,
             );
         });
+        // One toast for the burst since 11.09.2026, said once the matrix has
+        // been still for the quiet period — a burst of one included.
         expect(
-            await screen.findByText('Надано право «Доступ до панелі керування»'),
+            await screen.findByText('Права оновлено: 1', {}, { timeout: 3000 }),
         ).toBeInTheDocument();
         // Settled on the arrays the PUT answered with, not on a refetch — and
         // a deviation from the base is labelled as one.
@@ -558,28 +560,134 @@ describe('WorkerDossierModal rights matrix', () => {
                 false,
             );
         });
+        // The one side effect nobody at the screen can see still rides along.
         expect(
             await screen.findByText(
-                'Знято право «Доступ до панелі керування». Активних сесій завершено: 2',
+                'Права оновлено: 1. Активних сесій завершено: 2',
+                {},
+                { timeout: 3000 },
             ),
         ).toBeInTheDocument();
         await waitFor(() => expect(access()).not.toBeChecked());
         expect(screen.getByText('знято вручну')).toBeInTheDocument();
     });
 
-    it('locks the whole matrix while one cell is in flight', async () => {
+    it('holds the row in flight, so a double click cannot send two PUTs', async () => {
         // Never settles: a second impatient tap used to send a second request.
         vi.mocked(adminApi.setWorkerPermission).mockReturnValue(new Promise(() => undefined));
         renderDossier({ canManageSystem: true });
         await showTab('Права');
 
         await userEvent.click(await screen.findByRole('switch', { name: /Доступ до панелі/ }));
-
         await waitFor(() => expect(access()).toBeDisabled());
-        // Every row, not just the touched one: the answer rewrites all three
-        // arrays, so a click on a neighbour would race the coming state.
-        expect(screen.getByRole('switch', { name: /Друкує етикетки/ })).toBeDisabled();
+        await userEvent.click(access());
+
         expect(adminApi.setWorkerPermission).toHaveBeenCalledTimes(1);
+        // Only that row since 11.09.2026: ticking five rights is five clicks,
+        // not five waits for the whole matrix to come back.
+        expect(screen.getByRole('switch', { name: /Друкує етикетки/ })).toBeEnabled();
+    });
+
+    /** Five rights the viewer holds, so none of them is greyed for reach. */
+    const FIVE = [
+        { code: 'access_control_panel', label: 'Доступ до панелі керування' },
+        { code: 'print_labels', label: 'Друкує етикетки' },
+        { code: 'register_workers', label: 'Реєструє працівників' },
+        { code: 'export_salary', label: 'Вивантажує зарплату' },
+        { code: 'view_all_logs', label: 'Бачить усі журнали' },
+    ];
+
+    it('says a burst of five ticks in one toast, and keeps all five ticked', async () => {
+        vi.mocked(adminApi.getWorkerRights).mockResolvedValue(
+            rights({ all_permissions: FIVE, viewer_permissions: FIVE.map((p) => p.code) }),
+        );
+        // Held until all five are sent, then answered together — the burst is
+        // the clicks, and none of them may be reported on its own. Each answer
+        // describes only its own right, so a client that wrote each answer's
+        // whole arrays would end up with one right ticked, not five.
+        const releases: (() => void)[] = [];
+        vi.mocked(adminApi.setWorkerPermission).mockImplementation(
+            (_id, code, enabled) =>
+                new Promise((resolve) => {
+                    releases.push(() =>
+                        resolve({
+                            status: 'success',
+                            data: {
+                                changed: true,
+                                sessions_ended: 0,
+                                granted: enabled ? [code] : [],
+                                revoked: [],
+                                effective: enabled ? [code] : [],
+                            },
+                        }),
+                    );
+                }),
+        );
+        renderDossier({ canManageSystem: true });
+        await showTab('Права');
+
+        for (const { label } of FIVE) {
+            await userEvent.click(await screen.findByRole('switch', { name: new RegExp(label) }));
+        }
+        expect(adminApi.setWorkerPermission).toHaveBeenCalledTimes(5);
+        expect(screen.queryByText(/Права оновлено/)).not.toBeInTheDocument();
+
+        // Inside act, and with the answers awaited, so the five settles land
+        // before anything is asserted.
+        await act(async () => {
+            releases.forEach((release) => release());
+            await Promise.resolve();
+        });
+
+        expect(
+            await screen.findByText('Права оновлено: 5', {}, { timeout: 3000 }),
+        ).toBeInTheDocument();
+        expect(screen.getAllByText(/Права оновлено/)).toHaveLength(1);
+        for (const { label } of FIVE) {
+            expect(screen.getByRole('switch', { name: new RegExp(label) })).toBeChecked();
+        }
+    });
+
+    it('reports a refusal at once, without waiting for the burst to end', async () => {
+        let releaseGrant: () => void = () => undefined;
+        vi.mocked(adminApi.setWorkerPermission)
+            .mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        releaseGrant = () =>
+                            resolve({
+                                status: 'success',
+                                data: {
+                                    changed: true,
+                                    sessions_ended: 0,
+                                    granted: ['access_control_panel'],
+                                    revoked: [],
+                                    effective: ['access_control_panel'],
+                                },
+                            });
+                    }),
+            )
+            .mockRejectedValueOnce(new Error('Людина в архіві — права не змінюються'));
+        renderDossier({ canManageSystem: true });
+        await showTab('Права');
+
+        await userEvent.click(await screen.findByRole('switch', { name: /Доступ до панелі/ }));
+        await userEvent.click(screen.getByRole('switch', { name: /Друкує етикетки/ }));
+
+        // The grant is still on its way, so the burst cannot have ended — and
+        // the refusal is on screen all the same, in the server's words.
+        expect(
+            await screen.findByText('Людина в архіві — права не змінюються'),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/Права оновлено/)).not.toBeInTheDocument();
+
+        await act(async () => {
+            releaseGrant();
+            await Promise.resolve();
+        });
+        expect(
+            await screen.findByText('Права оновлено: 1', {}, { timeout: 3000 }),
+        ).toBeInTheDocument();
     });
 
     it('greys the break-glass pair on a «Директор» wearer, with the reason', async () => {
@@ -1361,5 +1469,58 @@ describe('WorkerDossierModal employment', () => {
         expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).not.toHaveProperty(
             'employment_kind',
         );
+    });
+
+    /**
+     * The owner, 11.09.2026: a trainee post should put «Стажер» in the field.
+     * A suggestion only — the columns stay independent (docs/database.md).
+     */
+    describe('and a trainee post', () => {
+        const SUGGESTED =
+            'Посада стажерська — оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.';
+
+        beforeEach(() => {
+            vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+                posts: [
+                    { value: 'solderer', label: 'Паяльщик' },
+                    { value: 'trainee_solderer', label: 'Стажер паяльщик', is_trainee: true },
+                ],
+            });
+        });
+
+        async function pickTraineePost() {
+            // Waits for the dictionary: until it lands the current post
+            // renders through the disabled fallback option.
+            const post = await screen.findByDisplayValue('Паяльщик');
+            await userEvent.selectOptions(post, 'trainee_solderer');
+        }
+
+        it('suggests «Стажер» for a filing nobody has made yet', async () => {
+            renderDossier({ worker: filed(null) });
+            await pickTraineePost();
+
+            expect(screen.getByLabelText('Оформлення')).toHaveValue('trainee');
+            expect(screen.getByText(SUGGESTED)).toBeInTheDocument();
+        });
+
+        it('never overwrites a filing that is there, and says the mismatch is allowed', async () => {
+            renderDossier({ worker: filed('official') });
+            await pickTraineePost();
+
+            expect(screen.getByLabelText('Оформлення')).toHaveValue('official');
+            expect(
+                screen.getByText('Посада стажерська, а оформлення — «Офіційно». Це дозволено.'),
+            ).toBeInTheDocument();
+        });
+
+        it('takes its own suggestion back when an ordinary post is picked again', async () => {
+            renderDossier({ worker: filed(null) });
+            await pickTraineePost();
+
+            await userEvent.selectOptions(screen.getByDisplayValue('Стажер паяльщик'), 'solderer');
+
+            expect(screen.getByLabelText('Оформлення')).toHaveValue('');
+            expect(screen.queryByText(SUGGESTED)).not.toBeInTheDocument();
+        });
     });
 });

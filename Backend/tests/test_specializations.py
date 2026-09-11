@@ -54,6 +54,27 @@ async def test_the_assignable_list_is_served_from_the_dictionary(client, make_wo
     assert by_value.get("shift_supervisor") == "Керівник зміни"
 
 
+async def test_the_list_says_which_posts_are_trainee_posts(client, db, make_worker, auth_cookie):
+    """The three people forms suggest «Стажер» for «Оформлення» off this flag
+    (owner, 11.09.2026, N2). Without it in the payload the suggestion never
+    fires, and the frontend tests would still pass on their mocks."""
+    foreman = await make_worker("sub_admin")
+    trainee_code = f"trial_{uuid.uuid4().hex[:8]}"
+    db.add(
+        Specialization(
+            code=trainee_code, label_uk="Стажер тест", is_trainee=True, display_order=880
+        )
+    )
+    await db.flush()
+
+    res = await client.get("/api/v1/admin/specializations", headers=auth_cookie(foreman))
+
+    assert res.status_code == 200, res.text
+    flags = {row["value"]: row["is_trainee"] for row in res.json()["data"]}
+    assert flags[trainee_code] is True
+    assert flags["solderer"] is False
+
+
 async def test_a_new_post_becomes_assignable_and_a_duplicate_is_refused(
     client, make_worker, auth_cookie
 ):

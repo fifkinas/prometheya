@@ -259,7 +259,7 @@ export default function PersonCard({
                                 hint: 'Керівну посаду призначає системна роль, а не довідник',
                             })}
                             value={d.editData.specialization || ''}
-                            onChange={(e) => d.patchEdit({ specialization: e.target.value })}
+                            onChange={(e) => d.choosePost(e.target.value)}
                         />
                     </div>
 
@@ -276,11 +276,11 @@ export default function PersonCard({
                             options={EMPLOYMENT_OPTIONS}
                             value={d.editData.employment_kind ?? ''}
                             onChange={(e) =>
-                                d.patchEdit({
-                                    employment_kind: (e.target.value ||
-                                        null) as EmploymentKind | null,
-                                })
+                                d.chooseEmployment(
+                                    (e.target.value || null) as EmploymentKind | null,
+                                )
                             }
+                            {...(d.employmentHint && { hint: d.employmentHint })}
                         />
                     )}
 

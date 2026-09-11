@@ -28,6 +28,12 @@ import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { useIdleValue } from '@/hooks/useIdleValue';
 import { todayLocalISO } from '@/lib/date';
 import {
+    employmentAfterPost,
+    isTraineePost,
+    traineePostHint,
+    type EmploymentKind,
+} from '@/lib/employment';
+import {
     digitsOnly,
     emailError,
     firstError,
@@ -99,6 +105,9 @@ export default function RegisterWorkerPanel({
     const [employmentKind, setEmploymentKind] = useState<
         '' | 'official' | 'unofficial' | 'trainee'
     >('');
+    // Whether «Оформлення» holds the trainee-post suggestion rather than an
+    // answer somebody picked — see `employmentAfterPost`.
+    const [employmentSuggested, setEmploymentSuggested] = useState(false);
 
     // Errors are per-field so the message sits under the input it belongs to.
     // A single shared string put one field's problem under another's input.
@@ -258,6 +267,27 @@ export default function RegisterWorkerPanel({
     // whoever creates it and promoted afterwards, where the journal records it.
     const specOptions = postOptions(directory, 'register');
 
+    // The shared trainee-post suggestion (owner, 11.09.2026). Nothing happens
+    // where the field is not drawn: the payload sends `employment_kind` either
+    // way, and a foreman's registration must not carry an answer he was never
+    // shown.
+    const suggestEmployment = (
+        post: string,
+        current: EmploymentKind | null,
+        suggested: boolean,
+    ) => {
+        if (!canSetEmployment) return;
+        const next = employmentAfterPost(isTraineePost(directory?.posts, post), current, suggested);
+        setEmploymentKind(next.kind ?? '');
+        setEmploymentSuggested(next.suggested);
+        if (next.kind) setEmploymentError(null);
+    };
+    const employmentHint = traineePostHint(
+        isTraineePost(directory?.posts, specialization),
+        employmentKind || null,
+        employmentSuggested,
+    );
+
     const createMut = useMutation({
         mutationFn: staffApi.createWorker,
         onSuccess: (worker) => {
@@ -274,8 +304,12 @@ export default function RegisterWorkerPanel({
             setStartsOn('');
             // Not carried over to the next person: two hires in a row are
             // often the same kind, but assuming so is how «неофіційно» ends up
-            // on somebody who was never asked about.
+            // on somebody who was never asked about. The post IS carried
+            // over, so a trainee post suggests «Стажер» again — read off the
+            // post on screen, not off the last person's answer.
             setEmploymentKind('');
+            setEmploymentSuggested(false);
+            suggestEmployment(specialization, null, false);
             setNameError(null);
             setCodeError(null);
             setEmploymentError(null);
@@ -444,7 +478,14 @@ export default function RegisterWorkerPanel({
                         label="Посада (необов’язково)"
                         placeholder={specsLoading ? 'Завантаження…' : 'Без посади'}
                         value={specialization}
-                        onChange={(e) => setSpecialization(e.target.value)}
+                        onChange={(e) => {
+                            setSpecialization(e.target.value);
+                            suggestEmployment(
+                                e.target.value,
+                                employmentKind || null,
+                                employmentSuggested,
+                            );
+                        }}
                         options={specOptions}
                         hint="Посада сама несе базові права. Можна залишити порожнім — людина отримає номер і буде без посади"
                         disabled={specsLoading}
@@ -478,6 +519,7 @@ export default function RegisterWorkerPanel({
                                 setEmploymentKind(
                                     e.target.value as '' | 'official' | 'unofficial' | 'trainee',
                                 );
+                                setEmploymentSuggested(false);
                                 setEmploymentError(null);
                             }}
                             options={[
@@ -486,6 +528,7 @@ export default function RegisterWorkerPanel({
                                 { value: 'trainee', label: 'Стажер' },
                             ]}
                             error={employmentError || undefined}
+                            {...(employmentHint && { hint: employmentHint })}
                         />
                     )}
 
