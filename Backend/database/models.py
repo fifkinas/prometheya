@@ -3239,11 +3239,25 @@ class ExportSettings(Base):
     # is equally harmless — it simply stops matching — so nothing has to clean
     # this column up.
     skip_upload_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # The last day of the pause, inclusive («К-N1», owner 11.09.2026: a pause
+    # of several days in one press). The pair is a closed range and «skip
+    # today» is both set to today. NULL beside a start reads as that one day,
+    # which is what every row written before this column meant. An end needs a
+    # start and may not precede it: ck_export_settings_skip_range, message in
+    # CONSTRAINT_MESSAGES. Backups do not read this row and are never paused.
+    skip_upload_until: Mapped[date | None] = mapped_column(Date, nullable=True)
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
-    __table_args__ = (CheckConstraint("id = 1", name="ck_export_settings_singleton"),)
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_export_settings_singleton"),
+        CheckConstraint(
+            "skip_upload_until IS NULL OR "
+            "(skip_upload_date IS NOT NULL AND skip_upload_until >= skip_upload_date)",
+            name="ck_export_settings_skip_range",
+        ),
+    )
 
 
 class TraineePromotion(Base):

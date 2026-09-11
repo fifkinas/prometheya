@@ -297,6 +297,8 @@ CONSTRAINT_MESSAGES = {
     "ck_payroll_settings_rate_low": "Звичайна ставка має бути більшою за нуль",
     "ck_payroll_settings_bonus_threshold": "Поріг преміювання — від 100 до 200 відсотків норми",
     "ck_export_settings_singleton": "Розклад вивантаження зберігається одним записом",
+    # «К-N1»: the pause is a closed range, an end needs a start.
+    "ck_export_settings_skip_range": "Кінець паузи не може бути раніше за її початок",
     # Both are floors under `services/trainee_promotions.py` rather than
     # anything a foreman can type: the tablet sends a post code and the row is
     # filled in by the nightly pass. They are here because a half-closed
