@@ -800,7 +800,7 @@ before it goes back on — the six have been under it since `e8b3d5f2a7c4` and `
 one statement after it is created — and the migration says so rather than leaving a reader to
 wonder why a repair-then-constrain migration has no repair. A recreate is exactly the operation
 that can silently come back covering the wrong set of columns, so `check_migration_repairs.py`
-stage `[24/25]` writes a newline into `weld_strip` at head and asserts the refusal.
+stage `[25/26]` writes a newline into `weld_strip` at head and asserts the refusal.
 
 What the plant's database prints: three columns added and no value invented. Every card comes out
 of this migration exactly as it went in.
@@ -848,7 +848,7 @@ somebody's day. Workers and workplaces are SET NULL on events and units: a perso
 deleted, or a table taken off the floor, leaves the scan standing with nobody attributed.
 
 **Repair-then-constrain, for a floor somebody started by hand** (invariant 10). The five tables are
-new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/25]`
+new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/26]`
 builds the shapes a psql session would have left:
 
 - `production_settings`: every row but `id = 1` is deleted (named in the log) before the singleton
@@ -871,7 +871,7 @@ builds the shapes a psql session would have left:
 - **One shape is refused, not repaired:** a pack whose `battery_id` is NULL or names no card. The
   card cannot be guessed and the pack cannot be dropped, so the migration stops with every such
   pack named, nothing applied, and the fix left to a person (point it at its card, or delete a
-  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/25]`.
+  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/26]`.
 - Each adopted table gets the `id` the rest relies on: a primary key on `id` (a NULL or repeated
   id renumbered past the highest first, counted in the log) and a sequence default set past the
   ids typed in by hand, so the application's first INSERT cannot land on one.
@@ -899,6 +899,50 @@ sequence, removes the two columns, the `unit_qr` row, and both rights from every
 both personal arrays. Every scan dies with the tables, so on a plant that has started scanning
 going back means going forward with a fix; the downgrade exists so the chain can be walked both
 ways in CI and in the staging rehearsal (`staging_migrate.py --down`).
+
+## The instructions (`c6e2a8d4f175`)
+
+Batch З, item З-11 (И-4 until 11.09.2026). A knowledge base read at the bench: a markdown text
+filed under a post, an article, or both, with photographs, videos and 3D models hung on it.
+
+| Table | One row is |
+|---|---|
+| `instructions` | one text: `title` (1-160, `ck_instructions_title_not_blank`), `body_md`, `kind` (`process` / `safety` / `quality` / `equipment`, `ck_instructions_kind`), `spec_code` and/or `battery_id`, `display_order`, `is_published` (false until somebody publishes it) |
+| `instruction_media` | one attached file: `kind` (`photo` / `video` / `model3d`), `content` bytea, `content_type`, `filename`, `bytes` (1 to 52 428 800, `ck_instruction_media_bytes`), `sha256`, an optional `thumb`, `display_order` |
+
+**Filed somewhere, or not at all.** `ck_instructions_scope` wants `spec_code` or `battery_id`.
+Both keys are SET NULL (`fk_instructions_spec` also `ON UPDATE CASCADE`, so renaming a post's code
+follows through). With the CHECK on top, deleting the only post or card an instruction is filed
+under is refused: SET NULL would leave a row the CHECK forbids. Refile the instruction, or delete
+it, first. The two indexes, `(spec_code, display_order)` and `(battery_id, display_order)`, are the
+two ways a person looks for an instruction.
+
+**What a row holds depends on its kind.** A photo is WebP with a 512 px WebP `thumb`, re-encoded by
+the catalogue's photo pipeline. A video is the uploaded bytes as they came, after ffprobe has
+decoded them and found a codec a phone plays (in an MKV/WebM file only VP8, VP9 or AV1, since it is
+served as `video/webm`), and its `thumb` is a WebP poster frame or NULL. A
+model is a GLB stored gzipped, as the catalogue stores one; it has no `thumb`, and `bytes` and
+`sha256` describe the unzipped file. `instruction_media.instruction_id` is CASCADE: an instruction
+deleted takes its files with it.
+
+**Repair-then-constrain, for an instructions table somebody started by hand** (invariant 10).
+`instruction_media` is created plainly, because its rows are files the upload route decoded.
+`instructions` is adopted, and `check_migration_repairs.py` stage `[22/26]` plants a table with no
+key, TEXT columns and no `is_published`:
+
+- the `id` is made whole as in `a3f7d1c5e982`, and missing columns are added with their defaults.
+  `is_published` defaults to false, so nothing typed in by hand reaches the shop floor unread;
+- an empty or unknown `kind` becomes `process`, and a `spec_code` or `battery_id` that names nothing
+  is emptied. Each one is named in the deploy log;
+- a blank title is repaired, not deleted. It becomes the body's first non-empty line with the
+  markdown marks stripped, cut to 160, or «Інструкція №<id>» when the body is empty too;
+- a row that still names no post and no card is the one shape that cannot be repaired. It is
+  deleted, and first its title and whole body are written to the action journal as an
+  «Інструкції» line from «Система (міграція)», which `KEEP_FOREVER_SQL` keeps forever, and to the
+  deploy log. The alternative, refusing the deploy the way `a3f7d1c5e982` refuses a pack with no
+  card, would stop the plant on a shift morning over a text that can be kept word for word.
+
+The downgrade drops both tables. The journal lines stay.
 
 ## Indexes and performance
 

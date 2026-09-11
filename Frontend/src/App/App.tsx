@@ -32,6 +32,8 @@ const ControlPanel = lazy(() => import('@/features/control-panel/ControlPanel.ts
 const WarehouseApp = lazy(() => import('@/TabletApp/components/WarehouseApp.tsx'));
 const ShopDashboard = lazy(() => import('@/TabletApp/components/ShopDashboard'));
 const HRDashboardDirect = lazy(() => import('@/TabletApp/components/HRDashboardDirect'));
+const WorkplaceBindScreen = lazy(() => import('@/features/workplace/WorkplaceBindScreen.tsx'));
+const StationApp = lazy(() => import('@/features/stations/StationApp.tsx'));
 
 /**
  * Deliberately blank, and deliberately the same shape as what replaces it.
@@ -99,6 +101,10 @@ export default function App() {
                         <Route path="/warehouse" element={<WarehouseApp />} />
                         <Route path="/tv" element={<ShopDashboard />} />
                         <Route path="/hr-dashboard" element={<HRDashboardDirect />} />
+                        {/* A worker's phone at a table's QR (batch «З», «З-5»). */}
+                        <Route path="/w/:code" element={<WorkplaceBindScreen />} />
+                        {/* The wall PC at a table (batch «З», «З-6»). */}
+                        <Route path="/station/:code" element={<StationApp />} />
                     </Routes>
                 </Suspense>
             </main>

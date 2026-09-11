@@ -38,6 +38,7 @@ from database.models import (
     BatteryRename,
     BatteryRoleBonus,
     BatterySpec,
+    Instruction,
     Material,
     WeightUnit,
     Worker,
@@ -800,6 +801,30 @@ async def delete_battery_config(db: AsyncSession, battery_id: int, director: Wor
     """
     bat = await _load_card(db, battery_id)
     name = str(bat.name)
+
+    # An instruction filed under this card alone would lose its only address to
+    # the SET NULL and be refused by ck_instructions_scope with the editor's
+    # sentence, which names neither the instruction nor the way out. Name both.
+    orphans = (
+        (
+            await db.execute(
+                select(Instruction.title)
+                .where(Instruction.battery_id == battery_id, Instruction.spec_code.is_(None))
+                .order_by(Instruction.display_order, Instruction.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if orphans:
+        shown = ", ".join(f"«{title}»" for title in orphans[:5])
+        more = f" і ще {len(orphans) - 5}" if len(orphans) > 5 else ""
+        raise HTTPException(
+            status_code=409,
+            detail=f"Картку «{name}» не можна видалити: до неї прив'язані інструкції без посади — "
+            f"{shown}{more}. Прив'яжіть їх до посади або видаліть у розділі «Інструкції», "
+            f"потім видаліть картку.",
+        )
 
     lines = await db.execute(
         select(func.count(BatteryLabelLine.id)).where(BatteryLabelLine.battery_id == battery_id)

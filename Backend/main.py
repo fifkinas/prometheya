@@ -17,6 +17,9 @@ from api.routers import (
     catalog_media,
     director,
     foreman,
+    instructions,
+    production,
+    production_reads,
     public,
     stats,
     warehouse,
@@ -351,6 +354,21 @@ CONSTRAINT_MESSAGES = {
         "Виріб зі сканами не можна видалити — сканування зберігаються назавжди"
     ),
     "fk_stage_events_workplace": "Такого столу немає — перевірте код на наклейці",
+    # «З-11», the instructions. The five CHECK sentences are the plan's; the
+    # foreign keys are what a race with a deleted post, card or instruction
+    # trips over.
+    "ck_instructions_kind": "Невідомий тип інструкції. Оберіть один зі списку.",
+    "ck_instructions_scope": (
+        "Інструкція має належати посаді або виробу — інакше її ніхто не знайде."
+    ),
+    "ck_instructions_title_not_blank": "Назва інструкції порожня. Напишіть, про що вона.",
+    "ck_instruction_media_kind": (
+        "Такий тип вкладення не підтримується: фото, відео або 3D-модель."
+    ),
+    "ck_instruction_media_bytes": "Файл більший за 50 МБ. Стисніть відео або заріжте зайве.",
+    "fk_instructions_spec": "Такої посади немає в довіднику — оберіть посаду зі списку",
+    "fk_instructions_battery": "Такої батареї немає в довіднику — виберіть картку зі списку",
+    "fk_instruction_media_instruction": "Інструкцію вже видалено — оновіть сторінку",
 }
 
 
@@ -481,6 +499,9 @@ app.include_router(workers.router)
 app.include_router(audio.router)
 app.include_router(warehouse.router, prefix="/api/v1/director")
 app.include_router(catalog_media.router)
+app.include_router(instructions.router)
+app.include_router(production.router)
+app.include_router(production_reads.router)
 
 
 @app.get("/")

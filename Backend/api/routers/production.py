@@ -1,0 +1,299 @@
+"""
+The shop floor's QR routes, the writing half («З-4», 11.09.2026).
+
+Three kinds of caller, three gates:
+
+- **STATION** — the PC at a table. Nobody is signed in on it, so its
+  authority is where it stands and what it holds: the factory LAN AND a valid
+  `kiosk_token` cookie, the way the /ws `print` action has always been gated.
+  The sentences are core.netpolicy's, shared with the /ws `subscribe` action.
+- **BIND** — a worker's own phone, after scanning a table's QR. The factory LAN
+  AND the worker's signed cookie; the LAN is asked first, so an internet
+  client learns nothing about the cookie.
+- **VIEW / MANAGE** — the panel, by permission.
+
+The board (dashboard, reconciliation, per-worker scans and norms) is the other
+half, in its own module under the same prefix. Everything here answers the
+house envelope `{"status": "success", "data": ...}` except the QR sheet, which
+is a PNG.
+"""
+
+from typing import Literal
+
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.netpolicy import (
+    BIND_OFF_LAN_DETAIL,
+    STATION_LOCKED_DETAIL,
+    STATION_OFF_LAN_DETAIL,
+    STATION_STALE_COOKIE_DETAIL,
+    connection_on_factory_lan,
+)
+from core.permissions import Permission
+from core.ratelimit import RateLimit
+from core.security import RequirePermission, get_current_user, kiosk_token_is_valid
+from database.config import get_db
+from database.models import Worker
+from services import production_service as production
+
+router = APIRouter(prefix="/api/v1/production", tags=["production"])
+
+
+def station_gate(request: Request, kiosk_token: str | None = Cookie(None)) -> None:
+    """The STATION gate: factory LAN, then a kiosk cookie that still authorises.
+
+    `kiosk_token_is_valid` is also what keeps a plant with no kiosk password
+    configured working (it answers yes to any caller then), exactly as the
+    tablet's socket does.
+    """
+    if not connection_on_factory_lan(request):
+        raise HTTPException(status_code=403, detail=STATION_OFF_LAN_DETAIL)
+    if kiosk_token_is_valid(kiosk_token):
+        return
+    raise HTTPException(
+        status_code=401,
+        detail=STATION_STALE_COOKIE_DETAIL if kiosk_token else STATION_LOCKED_DETAIL,
+    )
+
+
+def _bind_lan(request: Request) -> None:
+    if not connection_on_factory_lan(request):
+        raise HTTPException(status_code=403, detail=BIND_OFF_LAN_DETAIL)
+
+
+async def bind_gate(
+    _on_lan: None = Depends(_bind_lan), user: Worker = Depends(get_current_user)
+) -> Worker:
+    """The BIND gate. Sub-dependencies resolve in order: the LAN before the cookie."""
+    return user
+
+
+_station = Depends(station_gate)
+_units_rate = Depends(RateLimit("production_units", limit=60, window=600))
+_scan_rate = Depends(RateLimit("production_scan", limit=600, window=600))
+_bind_rate = Depends(RateLimit("production_bind", limit=30, window=600))
+_view = RequirePermission(Permission.VIEW_PRODUCTION)
+_manage = RequirePermission(Permission.MANAGE_PRODUCTION)
+
+
+def _ok(data: object) -> dict:
+    return {"status": "success", "data": data}
+
+
+# --- Bodies. Kept loose on purpose: the service refuses in Ukrainian, while a
+# pydantic range error would reach the station as an English list. ---
+
+
+class UnitsBody(BaseModel):
+    workplace_code: str
+    battery_id: int | None = None
+    quantity: int
+
+
+class ReprintBody(BaseModel):
+    workplace_code: str
+
+
+class ScanBody(BaseModel):
+    serial: str
+    workplace_code: str
+    source: Literal["station", "handheld", "manual"] = "station"
+
+
+class TestResultBody(BaseModel):
+    serial: str
+    workplace_code: str
+    verdict: Literal["ok", "defect"]
+    defect_reason: str | None = None
+    defect_stage: str | None = None
+
+
+class BindBody(BaseModel):
+    workplace_code: str
+    displace: bool = False
+    # The occupant the phone showed before «Пересісти сюди». With displace, a
+    # different person at the table by now is answered `occupied`, not released.
+    expected_occupant_id: int | None = None
+
+
+class WorkplaceCreateBody(BaseModel):
+    code: str
+    station_kind: str | None = None
+    label_uk: str
+    display_order: int | None = None
+
+
+class WorkplaceUpdateBody(BaseModel):
+    station_kind: str | None = None
+    label_uk: str | None = None
+    is_active: bool | None = None
+    display_order: int | None = None
+
+
+class CurrentBatteryBody(BaseModel):
+    battery_id: int | None = None
+
+
+class DefectBody(BaseModel):
+    defect_reason: str | None = None
+    defect_stage: str | None = None
+
+
+# =============================================================================
+# STATION
+# =============================================================================
+
+
+@router.get("/station/{code}", dependencies=[_station])
+async def get_station(code: str, db: AsyncSession = Depends(get_db)) -> dict:
+    return _ok(await production.station_view(db, code))
+
+
+@router.get("/batteries", dependencies=[_station])
+async def get_station_batteries(db: AsyncSession = Depends(get_db)) -> dict:
+    return _ok(await production.station_batteries(db))
+
+
+@router.get("/defect-reasons", dependencies=[_station])
+async def get_station_defect_reasons(db: AsyncSession = Depends(get_db)) -> dict:
+    return _ok(await production.station_defect_reasons(db))
+
+
+@router.post("/units", dependencies=[_station, _units_rate])
+async def create_units(body: UnitsBody, db: AsyncSession = Depends(get_db)) -> dict:
+    return _ok(
+        await production.create_units(db, body.workplace_code, body.battery_id, body.quantity)
+    )
+
+
+@router.post("/units/{serial}/reprint", dependencies=[_station, _units_rate])
+async def reprint_unit(serial: str, body: ReprintBody, db: AsyncSession = Depends(get_db)) -> dict:
+    return _ok(await production.reprint_unit(db, serial, body.workplace_code))
+
+
+@router.post("/scan", dependencies=[_station, _scan_rate])
+async def scan(body: ScanBody, db: AsyncSession = Depends(get_db)) -> dict:
+    return _ok(await production.record_scan(db, body.serial, body.workplace_code, body.source))
+
+
+@router.post("/test-result", dependencies=[_station, _scan_rate])
+async def test_result(body: TestResultBody, db: AsyncSession = Depends(get_db)) -> dict:
+    return _ok(
+        await production.record_test_result(
+            db,
+            body.serial,
+            body.workplace_code,
+            body.verdict,
+            body.defect_reason,
+            body.defect_stage,
+        )
+    )
+
+
+# =============================================================================
+# BIND (a worker's phone)
+# =============================================================================
+
+
+@router.get("/workplace/{code}")
+async def get_workplace_for_phone(
+    code: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
+) -> dict:
+    return _ok(await production.phone_workplace(db, user, code))
+
+
+@router.post("/bind", dependencies=[_bind_rate])
+async def bind(
+    body: BindBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
+) -> dict:
+    return _ok(
+        await production.bind_worker(
+            db, user, body.workplace_code, body.displace, body.expected_occupant_id
+        )
+    )
+
+
+@router.post("/release", dependencies=[_bind_rate])
+async def release(db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)) -> dict:
+    return _ok(await production.release_binding(db, user, "left"))
+
+
+# =============================================================================
+# VIEW / MANAGE (the panel)
+# =============================================================================
+
+
+@router.get("/workplaces", dependencies=[Depends(_view)])
+async def get_workplaces(db: AsyncSession = Depends(get_db)) -> dict:
+    return _ok(await production.list_workplaces(db))
+
+
+@router.post("/workplaces")
+async def create_workplace(
+    body: WorkplaceCreateBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> dict:
+    return _ok(
+        await production.create_workplace(
+            db, user, body.code, body.station_kind, body.label_uk, body.display_order
+        )
+    )
+
+
+@router.get("/workplaces/qr-sheet.png", dependencies=[Depends(_manage)])
+async def get_qr_sheet(db: AsyncSession = Depends(get_db)) -> Response:
+    """The laminated sheet: not enveloped, and never cached — a table added a
+    minute ago must be on the sheet printed now."""
+    png = await production.qr_sheet_png(db)
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@router.put("/workplaces/{workplace_id}")
+async def update_workplace(
+    workplace_id: int,
+    body: WorkplaceUpdateBody,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_manage),
+) -> dict:
+    # Only the keys the client sent: an absent key is «не чіпати».
+    changes = body.model_dump(include=body.model_fields_set)
+    return _ok(await production.update_workplace(db, user, workplace_id, changes))
+
+
+@router.get("/settings", dependencies=[Depends(_view)])
+async def get_settings(db: AsyncSession = Depends(get_db)) -> dict:
+    return _ok(await production.settings_view(db))
+
+
+@router.put("/current-battery")
+async def put_current_battery(
+    body: CurrentBatteryBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> dict:
+    return _ok(await production.set_current_battery(db, body.battery_id, user))
+
+
+@router.post("/units/{serial}/defect")
+async def mark_defect(
+    serial: str,
+    body: DefectBody,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_manage),
+) -> dict:
+    return _ok(
+        await production.mark_defect(db, serial, body.defect_reason, body.defect_stage, user)
+    )
+
+
+@router.post("/units/{serial}/rework")
+async def rework_unit(
+    serial: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> dict:
+    return _ok(await production.rework_unit(db, serial, user))
+
+
+@router.post("/units/{serial}/scrap")
+async def scrap_unit(
+    serial: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> dict:
+    return _ok(await production.scrap_unit(db, serial, user))

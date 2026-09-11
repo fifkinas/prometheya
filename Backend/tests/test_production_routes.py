@@ -1,0 +1,528 @@
+"""
+The production router's doors («З-4»): the three gates, the rate limits, the
+panel's settings and tables, and when the station channels are signalled.
+
+The STATION gate is the tablet's: the factory LAN and a kiosk cookie that still
+authorises, with three different sentences because the three repairs differ.
+The panel's routes are permissions; a senior is a line worker here and holds
+neither (test_permissions.py pins why).
+"""
+
+import uuid
+
+import pytest
+from fastapi.routing import APIRoute
+from sqlalchemy import select
+from sqlalchemy import text as sa_text
+
+import services.production_service as production
+from api.routers.production import router as production_router
+from core.defects import DEFECT_STAGES
+from core.permissions import Permission
+from core.ratelimit import RateLimit
+from core.security import create_kiosk_token, permissions_for
+from core.serials import mint_serial
+from core.timeutils import now_kyiv
+from database.models import AdminActionLog, BatteryConfig, BatteryUnit, DefectReason, Workplace
+from services.ws_manager import manager
+
+pytestmark = pytest.mark.db
+
+API = "/api/v1/production"
+WAN = {"X-Forwarded-For": "203.0.113.7"}
+KIOSK_PASSWORD = "correct-horse-battery"
+OFF_LAN = (
+    "Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції."
+)
+LOCKED = "Станцію заблоковано. Введіть пароль планшета."
+STALE_COOKIE = "Пароль планшета змінено. Попросіть бригадира ввести новий."
+
+STATION_ROUTES = [
+    ("GET", "/station/any_table", None),
+    ("GET", "/batteries", None),
+    ("GET", "/defect-reasons", None),
+    ("POST", "/units", {"workplace_code": "any_table", "quantity": 1}),
+    ("POST", "/units/0000000000/reprint", {"workplace_code": "any_table"}),
+    ("POST", "/scan", {"serial": "0000000000", "workplace_code": "any_table"}),
+    (
+        "POST",
+        "/test-result",
+        {"serial": "0000000000", "workplace_code": "any_table", "verdict": "ok"},
+    ),
+]
+
+PANEL_ROUTES = [
+    ("GET", "/workplaces", None),
+    ("POST", "/workplaces", {"code": "x", "station_kind": None, "label_uk": "x"}),
+    ("PUT", "/workplaces/1", {"label_uk": "x"}),
+    ("GET", "/workplaces/qr-sheet.png", None),
+    ("GET", "/settings", None),
+    ("PUT", "/current-battery", {"battery_id": None}),
+    ("POST", "/units/0000000000/defect", {}),
+    ("POST", "/units/0000000000/rework", None),
+    ("POST", "/units/0000000000/scrap", None),
+]
+
+
+class Signals:
+    """Records every topic signal, and optionally the commits around them."""
+
+    def __init__(self):
+        self.log: list[str] = []
+
+    async def notify(self, topic: str, reason: str) -> None:
+        self.log.append(f"{topic}/{reason}")
+
+    def topics(self) -> set[str]:
+        return {entry.split("/")[0] for entry in self.log}
+
+
+@pytest.fixture
+def signals(monkeypatch) -> Signals:
+    recorder = Signals()
+    monkeypatch.setattr(manager, "notify_topic", recorder.notify)
+    return recorder
+
+
+async def make_workplace(db, kind: str | None = "welding", *, active: bool = True) -> Workplace:
+    workplace = Workplace(
+        code=f"r_{uuid.uuid4().hex[:10]}",
+        station_kind=kind,
+        label_uk=f"Стіл {uuid.uuid4().hex[:4]}",
+        is_active=active,
+    )
+    db.add(workplace)
+    await db.flush()
+    return workplace
+
+
+async def make_battery(db, *, active: bool = True) -> BatteryConfig:
+    battery = BatteryConfig(name=f"PRO-RT-{uuid.uuid4().hex[:8]}", norm=1, is_active=active)
+    db.add(battery)
+    await db.flush()
+    return battery
+
+
+# --------------------------------------------------------------------------
+# STATION
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("method", "path", "body"), STATION_ROUTES)
+async def test_a_station_off_the_lan_is_refused(client, method, path, body):
+    resp = await client.request(method, API + path, json=body, headers=WAN)
+
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == OFF_LAN
+
+
+@pytest.mark.parametrize(("method", "path", "body"), STATION_ROUTES)
+async def test_a_station_without_the_kiosk_cookie_is_locked(
+    client, monkeypatch, method, path, body
+):
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+
+    resp = await client.request(method, API + path, json=body)
+
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == LOCKED
+
+
+async def test_a_cookie_bought_with_the_old_password_is_refused_with_its_own_sentence(
+    client, monkeypatch
+):
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    minted_before = create_kiosk_token()
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", "нове-слово-цеху")
+
+    resp = await client.get(
+        f"{API}/station/any_table", headers={"Cookie": f"kiosk_token={minted_before}"}
+    )
+
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == STALE_COOKIE
+
+
+async def test_a_station_with_a_valid_cookie_reads_its_screen(client, db, monkeypatch):
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    table = await make_workplace(db)
+
+    resp = await client.get(
+        f"{API}/station/{table.code}", headers={"Cookie": f"kiosk_token={create_kiosk_token()}"}
+    )
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert set(data) == {"workplace", "binding", "current_battery", "today", "last_scan"}
+    assert set(data["today"]) == {"assembled", "welded", "soldered", "tested_ok", "tested_defect"}
+
+
+# --------------------------------------------------------------------------
+# The panel: VIEW and MANAGE
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("method", "path", "body"), PANEL_ROUTES)
+async def test_the_panel_routes_need_a_session(client, method, path, body):
+    resp = await client.request(method, API + path, json=body)
+
+    assert resp.status_code == 401
+
+
+@pytest.mark.parametrize("role", ["senior", "worker"])
+async def test_a_senior_and_a_line_worker_hold_neither_right(make_worker, role):
+    person = await make_worker(role)
+
+    held = permissions_for(person)
+
+    assert Permission.VIEW_PRODUCTION not in held
+    assert Permission.MANAGE_PRODUCTION not in held
+
+
+@pytest.mark.parametrize("role", ["senior", "worker"])
+@pytest.mark.parametrize(("method", "path", "body"), PANEL_ROUTES)
+async def test_the_panel_routes_refuse_a_senior_and_a_line_worker(
+    client, make_worker, auth_cookie, role, method, path, body
+):
+    person = await make_worker(role)
+
+    resp = await client.request(method, API + path, json=body, headers=auth_cookie(person))
+
+    assert resp.status_code == 403, resp.text
+
+
+async def test_the_shift_lead_views_and_manages(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    await make_workplace(db)
+
+    listed = await client.get(f"{API}/workplaces", headers=auth_cookie(lead))
+    settings = await client.get(f"{API}/settings", headers=auth_cookie(lead))
+
+    assert listed.status_code == 200, listed.text
+    assert settings.status_code == 200, settings.text
+    assert set(settings.json()["data"]) == {"current_battery"}
+    row = listed.json()["data"][0]
+    assert set(row) == {
+        "id",
+        "code",
+        "station_kind",
+        "label_uk",
+        "is_active",
+        "display_order",
+        "binding",
+    }
+
+
+def test_the_rate_limits_are_the_contracts():
+    expected = {
+        ("POST", f"{API}/units"): ("production_units", 60, 600),
+        ("POST", f"{API}/units/{{serial}}/reprint"): ("production_units", 60, 600),
+        ("POST", f"{API}/scan"): ("production_scan", 600, 600),
+        ("POST", f"{API}/test-result"): ("production_scan", 600, 600),
+        ("POST", f"{API}/bind"): ("production_bind", 30, 600),
+        # The plan's router table puts the bind bucket on both phone writes.
+        ("POST", f"{API}/release"): ("production_bind", 30, 600),
+    }
+
+    def limiters(dependant):
+        # The resolved dependency tree, not `route.dependencies`: that is what
+        # FastAPI actually runs, whatever a release does with the decorator's list.
+        for sub in dependant.dependencies:
+            if isinstance(sub.call, RateLimit):
+                yield sub.call
+            yield from limiters(sub)
+
+    # The router's own list: this FastAPI keeps an included router as one entry
+    # in `app.routes`, so the application's list does not show these routes.
+    found = {}
+    for route in production_router.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        path = route.path if route.path.startswith(API) else f"{API}{route.path}"
+        for limiter in limiters(route.dependant):
+            for method in route.methods:
+                found[(method, path)] = (limiter.bucket, limiter.limit, limiter.window)
+
+    assert found, "no rate limit found on the production router"
+
+    for key, value in expected.items():
+        assert found.get(key) == value, key
+
+
+# --------------------------------------------------------------------------
+# The current battery
+# --------------------------------------------------------------------------
+
+
+async def test_setting_the_current_battery_is_journaled_and_signals_every_station(
+    client, db, make_worker, auth_cookie, signals
+):
+    lead = await make_worker("shift_lead")
+    battery = await make_battery(db)
+    live = await make_workplace(db, "assembly")
+    other = await make_workplace(db, "welding")
+    off = await make_workplace(db, "soldering", active=False)
+
+    resp = await client.put(
+        f"{API}/current-battery", json={"battery_id": battery.id}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["current_battery"] == {
+        "id": battery.id,
+        "name": battery.name,
+        "display_name": None,
+        "norm": 1,
+        "norm_weld": None,
+    }
+    assert {f"station:{live.code}", f"station:{other.code}", "production"} <= signals.topics()
+    assert f"station:{off.code}" not in signals.topics()
+    assert all(entry.endswith("/current_battery") for entry in signals.log)
+    line = (
+        (
+            await db.execute(
+                select(AdminActionLog).where(
+                    AdminActionLog.action_type == "Виробництво",
+                    AdminActionLog.description == f"Поточний виріб: «{battery.name}»",
+                )
+            )
+        )
+        .scalars()
+        .one()
+    )
+    assert line.admin_name == lead.full_name
+
+    cleared = await client.put(
+        f"{API}/current-battery", json={"battery_id": None}, headers=auth_cookie(lead)
+    )
+    assert cleared.json()["data"] == {"current_battery": None}
+
+
+async def test_a_card_out_of_production_or_missing_cannot_be_current(db, make_worker):
+    lead = await make_worker("shift_lead")
+    retired = await make_battery(db, active=False)
+
+    with pytest.raises(production.ConflictError) as inactive:
+        await production.set_current_battery(db, retired.id, lead)
+    assert inactive.value.detail.startswith(f"Картку «{retired.name}» знято з виробництва.")
+
+    with pytest.raises(production.NotFoundError) as missing:
+        await production.set_current_battery(db, 2_000_000_000, lead)
+    assert missing.value.detail == "Такої батареї немає в довіднику — виберіть картку зі списку"
+
+
+# --------------------------------------------------------------------------
+# Signals: after the commit, and never for a refusal
+# --------------------------------------------------------------------------
+
+
+async def test_signals_go_out_after_the_commit_and_not_for_a_refusal(db, monkeypatch, signals):
+    welding = await make_workplace(db, "welding")
+    soldering = await make_workplace(db, "soldering")
+    battery = await make_battery(db)
+    n = (await db.execute(sa_text("SELECT nextval('battery_unit_serial_seq')"))).scalar_one()
+    unit = BatteryUnit(
+        serial=mint_serial(int(n)),
+        battery_id=battery.id,
+        current_stage="assembled",
+        rework_pass=1,
+        created_at=now_kyiv(),
+    )
+    db.add(unit)
+    await db.flush()
+
+    real_commit = db.commit
+
+    async def commit() -> None:
+        signals.log.append("commit")
+        await real_commit()
+
+    monkeypatch.setattr(db, "commit", commit)
+
+    with pytest.raises(production.ConflictError):
+        await production.record_scan(db, unit.serial, soldering.code)
+    assert signals.log == []
+
+    await production.record_scan(db, unit.serial, welding.code)
+    assert signals.log == ["commit", f"station:{welding.code}/scan", "production/scan"]
+
+
+# --------------------------------------------------------------------------
+# Tables
+# --------------------------------------------------------------------------
+
+
+async def test_a_table_is_created_listed_and_changed_by_key(
+    client, db, make_worker, auth_cookie, signals
+):
+    lead = await make_worker("shift_lead")
+    code = f"Weld_{uuid.uuid4().hex[:6]}"
+
+    created = await client.post(
+        f"{API}/workplaces",
+        json={"code": f"  {code} ", "station_kind": "welding", "label_uk": "Зварка  9"},
+        headers=auth_cookie(lead),
+    )
+    assert created.status_code == 200, created.text
+    table = created.json()["data"]
+    assert table["code"] == code.lower()
+    assert table["label_uk"] == "Зварка 9"
+    assert table["display_order"] == 9999
+
+    changed = await client.put(
+        f"{API}/workplaces/{table['id']}",
+        json={"label_uk": "Зварка дев'ять"},
+        headers=auth_cookie(lead),
+    )
+    assert changed.status_code == 200, changed.text
+    after = changed.json()["data"]
+    assert after["label_uk"] == "Зварка дев'ять"
+    assert after["station_kind"] == "welding"
+    assert after["is_active"] is True
+
+    switched = await client.put(
+        f"{API}/workplaces/{table['id']}", json={"is_active": False}, headers=auth_cookie(lead)
+    )
+    assert switched.json()["data"]["is_active"] is False
+
+    retyped = await client.put(
+        f"{API}/workplaces/{table['id']}",
+        json={"station_kind": "soldering"},
+        headers=auth_cookie(lead),
+    )
+    assert retyped.json()["data"]["station_kind"] == "soldering"
+    untyped = await client.put(
+        f"{API}/workplaces/{table['id']}", json={"station_kind": None}, headers=auth_cookie(lead)
+    )
+    assert untyped.json()["data"]["station_kind"] is None
+
+    listed = await client.get(f"{API}/workplaces", headers=auth_cookie(lead))
+    assert any(row["code"] == code.lower() for row in listed.json()["data"])
+    lines = (
+        (
+            await db.execute(
+                select(AdminActionLog.description).where(
+                    AdminActionLog.action_type == "Виробництво",
+                    AdminActionLog.description.contains(code.lower()),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(lines) == 5
+    # The kind is the admin's word for the table, never the English slug.
+    assert any(line.endswith(": тип «Паяння»") for line in lines), lines
+    assert any(line.endswith(": без типу") for line in lines), lines
+    assert not any("soldering" in line or "welding" in line for line in lines), lines
+    assert f"station:{code.lower()}/workplaces" in signals.log
+
+
+@pytest.mark.parametrize("code", ["стіл_1", "a" * 17, "", "has space"])
+async def test_a_code_outside_the_rule_is_refused_with_it(client, make_worker, auth_cookie, code):
+    lead = await make_worker("shift_lead")
+
+    resp = await client.post(
+        f"{API}/workplaces",
+        json={"code": code, "station_kind": None, "label_uk": "Стіл"},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "Код столу — латиниця, цифри й підкреслення, до 16 символів"
+
+
+async def test_a_second_table_with_the_same_code_is_refused_by_the_index(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    taken = await make_workplace(db)
+
+    resp = await client.post(
+        f"{API}/workplaces",
+        json={"code": taken.code, "station_kind": "welding", "label_uk": "Двійник"},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "Стіл із таким кодом уже існує"
+
+
+async def test_an_unknown_kind_is_refused(client, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+
+    resp = await client.post(
+        f"{API}/workplaces",
+        json={"code": f"k_{uuid.uuid4().hex[:6]}", "station_kind": "painting", "label_uk": "Стіл"},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "Невідомий тип робочого місця"
+
+
+async def test_the_qr_sheet_is_a_png_that_is_never_cached(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    await make_workplace(db)
+
+    resp = await client.get(f"{API}/workplaces/qr-sheet.png", headers=auth_cookie(lead))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"] == "image/png"
+    assert resp.headers["cache-control"] == "no-store"
+    assert resp.content.startswith(b"\x89PNG")
+
+
+async def test_more_tables_than_one_sheet_holds_are_refused(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    for _ in range(36):
+        await make_workplace(db)
+
+    resp = await client.get(f"{API}/workplaces/qr-sheet.png", headers=auth_cookie(lead))
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"].startswith("На аркуш A4 вміщується не більше 35 столів")
+
+
+# --------------------------------------------------------------------------
+# The station's two reference reads
+# --------------------------------------------------------------------------
+
+
+async def test_the_station_reads_active_cards_in_the_foreman_shape(client, db):
+    live = await make_battery(db)
+    retired = await make_battery(db, active=False)
+
+    resp = await client.get(f"{API}/batteries")
+
+    assert resp.status_code == 200, resp.text
+    rows = {row["name"]: row for row in resp.json()["data"]}
+    assert retired.name not in rows
+    row = rows[live.name]
+    assert row["id"] == str(live.id)
+    assert set(row) == {
+        "id",
+        "name",
+        "norm",
+        "weight",
+        "manufacturer",
+        "cell_code",
+        "display_name",
+        "norm_weld",
+    }
+
+
+async def test_the_station_reads_the_reasons_still_in_use(client, db):
+    live = DefectReason(code=f"Жива причина {uuid.uuid4().hex[:6]}")
+    retired = DefectReason(code=f"Стара причина {uuid.uuid4().hex[:6]}", is_retired=True)
+    db.add_all([live, retired])
+    await db.flush()
+
+    resp = await client.get(f"{API}/defect-reasons")
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    codes = {reason["code"] for reason in data["reasons"]}
+    assert live.code in codes
+    assert retired.code not in codes
+    assert data["stages"] == list(DEFECT_STAGES)

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.ratelimit import RateLimit
 from database.config import get_db
-from services import admin_service, defect_service, director_service
+from services import admin_service, defect_service, director_service, production_reads
 
 router = APIRouter(prefix="/api/v1/public", tags=["public"])
 
@@ -56,3 +56,15 @@ async def public_quality_today(db: AsyncSession = Depends(get_db)):
     """
     totals = await defect_service.today_quality_totals(db)
     return {"status": "success", "data": totals}
+
+
+@router.get("/production-today", dependencies=[_public_rate])
+async def public_production_today(db: AsyncSession = Depends(get_db)):
+    """Today's scanned floor for the TV -- four counts, no names, no ids.
+
+    Assembled, welded, soldered and ready today. A percent league on a wall
+    would be a ranking of named people, which is the one thing this screen is
+    never given (plan, batch «З», item «З-8»).
+    """
+    data = await production_reads.production_today(db)
+    return {"status": "success", "data": data}

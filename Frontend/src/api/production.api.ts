@@ -491,12 +491,21 @@ export const productionApi = {
 
     /**
      * Take a table from a phone. `displace` is sent only when the worker has
-     * already been shown who holds it and chose to take it anyway.
+     * already been shown who holds it and chose to take it anyway, and then
+     * with the id of the person shown: somebody else at the table by the time
+     * the request lands comes back `occupied` instead of being released.
      */
-    bind: async (workplaceCode: string, displace?: boolean): Promise<BindResult> => {
+    bind: async (
+        workplaceCode: string,
+        displace?: boolean,
+        expectedOccupantId?: number,
+    ): Promise<BindResult> => {
         const res = await api.post<Envelope>(`${BASE}/bind`, {
             workplace_code: workplaceCode,
             ...(displace === undefined ? {} : { displace }),
+            ...(expectedOccupantId === undefined
+                ? {}
+                : { expected_occupant_id: expectedOccupantId }),
         });
         return validate(BindResultSchema, res.data, 'production/bind');
     },

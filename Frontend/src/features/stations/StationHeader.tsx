@@ -1,0 +1,70 @@
+import type { StationView } from '@/api/production.api';
+import { productionKeys } from '@/api/queryKeys';
+import { Avatar, ConnectionBadge } from '@/components/ui';
+import { stationKindLabel } from '@/features/production/stageLabels';
+import { useStationChannel } from '@/hooks/useStationChannel';
+
+interface StationHeaderProps {
+    code: string;
+    view: StationView;
+    /** State of the station query itself, for the badge: a failed poll is «Немає зв'язку». */
+    isError: boolean;
+    updatedAt: number | undefined;
+}
+
+/**
+ * The table, and whoever is standing at it.
+ *
+ * The person is the header's subject, not the table: every scan below is
+ * credited to the name drawn here, and a worker who took over a table without
+ * scanning its QR must be able to see from the aisle that it still carries
+ * somebody else — or nobody.
+ *
+ * Initials only, never the photograph. The photo route answers a signed-in
+ * worker, and a station holds nothing but the kiosk cookie: every face would
+ * be a 401 and then the initials anyway, one failed request per repaint.
+ */
+export default function StationHeader({ code, view, isError, updatedAt }: StationHeaderProps) {
+    // Opened here, once the station is unlocked: the server reads the kiosk
+    // cookie from the socket's handshake, so a socket opened on the lock
+    // screen would stay refused after the password went in.
+    const isLive = useStationChannel(`station:${code}`, [productionKeys.station(code)], true);
+
+    const kind = stationKindLabel(view.workplace.station_kind);
+    const bound = view.binding;
+
+    return (
+        <header className="flex flex-wrap items-center gap-x-8 gap-y-3 border-b border-line pb-3">
+            <div className="min-w-0">
+                {kind && <span className="overline">{kind}</span>}
+                <h1 className="text-2xl font-semibold tracking-tight text-ink">
+                    {view.workplace.label_uk}
+                </h1>
+            </div>
+
+            <div className="flex min-w-0 flex-1 items-center gap-4">
+                {bound ? (
+                    <>
+                        <Avatar name={bound.full_name} size="lg" />
+                        <div className="min-w-0">
+                            <p className="truncate text-3xl font-semibold text-ink">
+                                {bound.full_name}
+                            </p>
+                            {bound.post_label && (
+                                <p className="truncate text-lg text-ink-muted">
+                                    {bound.post_label}
+                                </p>
+                            )}
+                        </div>
+                    </>
+                ) : (
+                    <p className="text-2xl font-semibold text-warning">
+                        Стіл вільний — відскануйте QR стола телефоном
+                    </p>
+                )}
+            </div>
+
+            <ConnectionBadge isLive={isLive} isError={isError} updatedAt={updatedAt} />
+        </header>
+    );
+}

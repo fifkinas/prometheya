@@ -165,8 +165,19 @@ export function setSessionExpiredHandler(handler: SessionExpiredHandler | null):
  * The login endpoints say 401 for a stale QR code and for a wrong password —
  * signing the worker out at that moment would break the one flow that is
  * trying to sign them IN, and the kiosk would loop.
+ *
+ * The three table routes of a worker's phone (/w/:code) answer 401 to a phone
+ * that is not signed in, and the screen answers it with the login form under
+ * the table's name. Treating that as a dead session would send the phone to
+ * '/' and lose which table was scanned.
  */
-const PUBLIC_401_PREFIXES = ['/api/v1/auth/', '/api/v1/foreman/auth'];
+const PUBLIC_401_PREFIXES = [
+    '/api/v1/auth/',
+    '/api/v1/foreman/auth',
+    '/api/v1/production/workplace/',
+    '/api/v1/production/bind',
+    '/api/v1/production/release',
+];
 
 function isSessionDeath(endpoint: string, status: number): boolean {
     if (status !== 401) return false;

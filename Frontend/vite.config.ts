@@ -34,6 +34,14 @@ export default defineConfig({
                 // director's over 4G, for a picture most sessions never open.
                 // Left out of the precache, it is fetched from the server the
                 // first time the viewer is mounted and cached by the browser.
+                // The station screens (`StationApp-*.js`, the lazy chunk of
+                // /station/:code) must stay in the precache: a wall PC has to
+                // repaint its station after a Chromium restart while the
+                // backend is still booting, so its code comes from the
+                // service worker. Never widen this list to it — and never give
+                // it a manualChunks group either: a manual chunk pulls in the
+                // shared modules it imports, and the entry then loaded the
+                // station code on every route (measured 11.09.2026).
                 globIgnores: ['**/three-*.js'],
                 cleanupOutdatedCaches: true,
                 // NetworkOnly, and no cache name: /api used to be NetworkFirst

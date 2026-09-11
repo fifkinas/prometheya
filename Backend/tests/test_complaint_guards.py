@@ -8,6 +8,7 @@ integer as `shift_id` and any amount of text, so it was an addressed writing
 channel into a manager's DMs with no rate limit in front of it.
 """
 
+import contextlib
 from datetime import timedelta
 
 import pytest
@@ -26,14 +27,22 @@ async def fresh_complaint_budget():
     budget of ten and the last ones would get a 429 that belongs to nobody.
     The pool is dropped for the usual reason: its connections bind to whichever
     event loop dialled first, and each test gets a new one.
+
+    Best-effort, as in test_worker_sessions.py: a connection another file left
+    belongs to a loop that has closed, and dropping it raises «Event loop is
+    closed» from that dead loop — the long-standing error on
+    test_a_colleague_from_the_same_day_may_complain was exactly that. Every
+    connection reached is still marked disconnected and reopened on the live one.
     """
     from core.redis_client import redis_client
 
-    await redis_client.connection_pool.disconnect()
+    with contextlib.suppress(RuntimeError):
+        await redis_client.connection_pool.disconnect()
     async for key in redis_client.scan_iter("rl:complain:*"):
         await redis_client.delete(key)
     yield
-    await redis_client.connection_pool.disconnect()
+    with contextlib.suppress(RuntimeError):
+        await redis_client.connection_pool.disconnect()
 
 
 async def _complain(client, headers, shift_id, text="Розбіжність у годинах"):

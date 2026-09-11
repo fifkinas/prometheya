@@ -7,9 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core.netpolicy import (
-    WORKER_LOGIN_LAN_ONLY_DETAIL,
     WORKERS_LAN_ONLY_DETAIL,
     connection_on_factory_lan,
+    require_factory_lan,
 )
 from core.ratelimit import RateLimit, client_ip
 from core.role_registry import password_2fa_roles, role_label
@@ -76,17 +76,6 @@ async def require_qr_session(session_id: str | None) -> None:
         raise HTTPException(status_code=401, detail=QR_MISSING_DETAIL)
     if not await manager.get_valid_session(session_id):
         raise HTTPException(status_code=401, detail=QR_REQUIRED_DETAIL)
-
-
-def require_factory_lan(request: Request) -> None:
-    """
-    Worker login is LAN-only. Checked BEFORE the QR session: an internet
-    client must not even learn whether a QR session id is valid. Management
-    logs in through /foreman/request-auth (password + Telegram 2FA), which
-    deliberately stays reachable from anywhere.
-    """
-    if not connection_on_factory_lan(request):
-        raise HTTPException(status_code=403, detail=WORKER_LOGIN_LAN_ONLY_DETAIL)
 
 
 class LoginRequest(BaseModel):

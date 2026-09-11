@@ -68,6 +68,31 @@ RESTORE_CHECK_DB = "prometheya_restore_check"
 # It can be turned off, loudly, for an installation where that is too much.
 BACKUP_VERIFY = os.getenv("BACKUP_VERIFY", "1").lower() not in ("0", "false", "no")
 
+# Above this many megabytes the nightly report says the dump has grown heavy.
+# Added with the instructions («З-11», 11.09.2026): a video attached to one is up
+# to 50 MB and lands in every nightly dump, where it is paid three times —
+# pg_dump, the encrypted upload, the restore check. 200 because the only
+# measured figure in docs/backups.md is the catalogue's, about 36 MB for a
+# model on each of eighteen cards: 200 leaves room for that five times over,
+# and three full-size videos cross it. 0 switches the line off.
+BACKUP_SIZE_WARN_MB = int(os.getenv("BACKUP_SIZE_WARN_MB", 200))
+
+
+def size_warning(dump_size: int) -> str | None:
+    """The report's line about the dump's weight, or None while it is under the threshold.
+
+    A line in the success message and not a failure: the copy is good, and a
+    backup job that refused to run because the plant filmed too much would be
+    the worse outcome. What the line has to do is name the cause and the
+    repair, because the person reading it at 04:05 did not upload the videos.
+    """
+    if BACKUP_SIZE_WARN_MB <= 0 or dump_size <= BACKUP_SIZE_WARN_MB * 1024 * 1024:
+        return None
+    return (
+        f"Дамп більший за {BACKUP_SIZE_WARN_MB} МБ. Найважче в ньому — відео інструкцій: "
+        "видаліть зайві або стисніть їх, інакше нічний бекап перестане вкладатися у свій час."
+    )
+
 
 def _pg_conn_args(parsed) -> list:
     """Host/port/user for the postgres client tools, from the SQLAlchemy URL."""
@@ -296,9 +321,14 @@ async def _notify_backup_success(dump_size: int, link: str, verify_note: str, re
         msg = (
             f"💾 <b>БЕКАП СИСТЕМИ УСПІШНИЙ!</b>\n\n"
             f"База даних збережена ({size_mb:.1f} МБ), файл зашифровано.\n"
-            f"{verify_note}\n"
-            f"🔗 <a href='{link}'>Завантажити копію (.sql.enc)</a>"
         )
+        # Right under the size it is about, and marked the way the report
+        # already marks the verification that was switched off.
+        warning = size_warning(dump_size)
+        if warning:
+            logger.warning(f"[BACKUP] {warning}")
+            msg += f"⚠️ {warning}\n"
+        msg += f"{verify_note}\n🔗 <a href='{link}'>Завантажити копію (.sql.enc)</a>"
         if removed:
             msg += f"\n\n🧹 Прибрано застарілих копій: {removed}"
 

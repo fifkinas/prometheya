@@ -12,6 +12,9 @@ from sqlalchemy.future import select
 from core.crud import create_print_log
 from core.log_context import log_context
 from core.logger import logger
+from core.netpolicy import STATION_LOCKED_DETAIL as _STATION_LOCKED
+from core.netpolicy import STATION_OFF_LAN_DETAIL as _STATION_OFF_LAN
+from core.netpolicy import STATION_STALE_COOKIE_DETAIL as _STATION_STALE_COOKIE
 from core.netpolicy import connection_on_factory_lan
 from core.ratelimit import client_ip
 from core.schemas import PrintRequest
@@ -101,13 +104,9 @@ async def _handle_subscribe_dashboard(websocket: WebSocket) -> None:
 # trailing newline or a valid name with more after it is not quietly accepted.
 _TOPIC_RE = re.compile(r"station:[0-9a-z_]{1,16}|production")
 
-# The STATION gate's sentences, word for word what the station's HTTP routes
-# answer, so the tablet shows one wording whichever door turned it away.
-_STATION_OFF_LAN = (
-    "Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції."
-)
-_STATION_LOCKED = "Станцію заблоковано. Введіть пароль планшета."
-_STATION_STALE_COOKIE = "Пароль планшета змінено. Попросіть бригадира ввести новий."
+# The STATION gate's sentences come from core.netpolicy, shared with the
+# station's HTTP routes, so the tablet shows one wording whichever door turned
+# it away.
 
 # Past WS_MAX_TOPICS_PER_SOCKET. No screen of ours gets here, since each one
 # opens a socket per topic; a reload starts a fresh socket with an empty count.

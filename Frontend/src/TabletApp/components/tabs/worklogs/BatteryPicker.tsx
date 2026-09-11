@@ -20,10 +20,17 @@ interface BatteryPickerProps {
     batteries: BatteryOption[];
     selectedId: string;
     onSelect: (id: string) => void;
+    /** The step heading. The output form numbers its steps; the assembly station has one. */
+    heading?: string;
 }
 
 /** Step 2 of the output form: manufacturer chips plus one button per battery. */
-export default function BatteryPicker({ batteries, selectedId, onSelect }: BatteryPickerProps) {
+export default function BatteryPicker({
+    batteries,
+    selectedId,
+    onSelect,
+    heading = '2 · Батарея',
+}: BatteryPickerProps) {
     const [activeTag, setActiveTag] = useState<string | null>(ALL);
 
     /*
@@ -54,7 +61,7 @@ export default function BatteryPicker({ batteries, selectedId, onSelect }: Batte
 
     return (
         <div className="flex flex-col gap-3 pt-2">
-            <span className="overline border-b border-surface-hover pb-2">2 · Батарея</span>
+            <span className="overline border-b border-surface-hover pb-2">{heading}</span>
             {/* One group means the only thing the filter can do is show what is
                 already on screen, so there is nothing to draw. The chips wrap:
                 the plant buys from three makers today and the row grows by a

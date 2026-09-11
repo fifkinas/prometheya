@@ -1,0 +1,69 @@
+"""The production floor's read routes: the board, the reconciliation, one person's day and
+norm (batch «З», item «З-4», 11.09.2026).
+
+A router of its own beside `api/routers/production.py` (the station and panel
+writes), on the same `/api/v1/production` prefix. Every route here is a
+signed-in management read: the board and the reconciliation need
+VIEW_PRODUCTION, and the two per-person reads need VIEW_ALL_LOGS, because a
+named person's day is the same kind of thing the logs right already opens.
+
+`?date=YYYY-MM-DD` is the Kyiv calendar day; absent means today in Kyiv.
+"""
+
+from datetime import date
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.security import Permission, RequirePermission
+from core.timeutils import today_kyiv
+from database.config import get_db
+from services import norms_service, production_reads
+
+router = APIRouter(prefix="/api/v1/production", tags=["production"])
+
+_view = Depends(RequirePermission(Permission.VIEW_PRODUCTION))
+_logs = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+
+# `date` as the query name the contract fixes; `day` inside, so the parameter
+# does not shadow the type it is annotated with.
+_day = Query(None, alias="date")
+
+WORKER_NOT_FOUND = "Картку працівника не знайдено — її могли видалити. Оновіть список людей."
+
+
+@router.get("/dashboard", dependencies=[_view])
+async def get_dashboard(
+    day: date | None = _day, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    data = await production_reads.dashboard(db, day or today_kyiv())
+    return {"status": "success", "data": data}
+
+
+@router.get("/reconcile", dependencies=[_view])
+async def get_reconcile(
+    day: date | None = _day, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    data = await production_reads.reconcile(db, day or today_kyiv())
+    return {"status": "success", "data": data}
+
+
+@router.get("/worker/{worker_id}", dependencies=[_logs])
+async def get_worker_day(
+    worker_id: int, day: date | None = _day, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    data = await production_reads.worker_day(db, worker_id, day or today_kyiv())
+    if data is None:
+        raise HTTPException(status_code=404, detail=WORKER_NOT_FOUND)
+    return {"status": "success", "data": data}
+
+
+@router.get("/norms/{worker_id}", dependencies=[_logs])
+async def get_worker_norms(
+    worker_id: int, day: date | None = _day, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    if not await production_reads.worker_exists(db, worker_id):
+        raise HTTPException(status_code=404, detail=WORKER_NOT_FOUND)
+    data = await norms_service.worker_norms(db, worker_id, day or today_kyiv())
+    return {"status": "success", "data": data}

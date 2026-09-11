@@ -33,6 +33,7 @@ from services.export_job import (
 )
 from services.heartbeat import pulse
 from services.journal_retention import purge_cosmetic_entries
+from services.production_service import close_open_bindings
 from services.role_service import reload_role_registry
 from services.session_cleanup import cleanup_old_sessions
 from services.shift_cleanup import cleanup_old_shifts
@@ -227,6 +228,15 @@ def start_scheduler():
         job_guard("Оголошення за розкладом")(announce_due_slots),
         CronTrigger(second=0),
         misfire_grace_time=30,
+    )
+    # Every table binding still open at 23:50 is released `shift_end` (batch
+    # «З»). A worker who went home bound would otherwise be credited tomorrow
+    # morning for whoever scans at his table before he binds again. After the
+    # last shift and before midnight, so the release lands on the same Kyiv
+    # day as the scans it closes.
+    scheduler.add_job(
+        job_guard("Звільнення столів у кінці зміни")(close_open_bindings),
+        CronTrigger(hour=23, minute=50),
     )
 
     scheduler.start()

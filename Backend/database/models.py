@@ -15,6 +15,7 @@ from sqlalchemy import (
     LargeBinary,
     SmallInteger,
     String,
+    Text,
     Time,
     UniqueConstraint,
 )
@@ -2683,6 +2684,159 @@ class StageEvent(Base):
             unique=True,
             postgresql_where=sa_text("stage IN ('welded', 'soldered')"),
         ),
+    )
+
+
+# =============================================================================
+# THE INSTRUCTIONS
+# =============================================================================
+#
+# Batch «З», item «З-11» («И-4» until 11.09.2026). How a job is done at a bench,
+# written once by whoever runs the system and read at the bench itself: on a
+# worker's phone, in the cabinet, and in the drawer of a station tablet that
+# holds nothing but the kiosk cookie. Two tables and no third: an instruction
+# belongs to a post, to an article, or to both, and the two orderings indexed
+# below ARE the two ways a person looks for one.
+
+
+class Instruction(Base):
+    """One written instruction: a title, a markdown body, and whom it is for.
+
+    `spec_code` and `battery_id` are the two ways in, and at least one of them
+    is always filled (`ck_instructions_scope`): an instruction addressed to
+    nobody appears in neither list, and the screens have no third place to put
+    it. Both are SET NULL, so deleting the only post or the only card an
+    instruction is filed under is refused by that same CHECK — the director is
+    told the instruction still belongs there instead of watching it vanish
+    from both lists. `spec_code` follows a renamed post (ON UPDATE CASCADE),
+    the code `workers.specialization` carries.
+
+    `is_published` is false until somebody says otherwise. A draft is visible
+    to MANAGE_SYSTEM holders only, so an instruction can be written over two
+    evenings without the shop floor reading half of it.
+
+    `body_md` is markdown and nothing else. The viewer renders it without raw
+    HTML, so a `<script>` typed into it arrives on the screen as text.
+    """
+
+    __tablename__ = "instructions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    body_md: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=sa_text("''")
+    )
+    spec_code: Mapped[str | None] = mapped_column(
+        String,
+        ForeignKey(
+            "specializations.code",
+            name="fk_instructions_spec",
+            ondelete="SET NULL",
+            onupdate="CASCADE",
+        ),
+        nullable=True,
+    )
+    battery_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("battery_configs.id", name="fk_instructions_battery", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # «process», «safety», «quality» or «equipment». A CHECK and not an enum
+    # type, the house rule stated at the top of this file.
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    # One column for both lists. The director drags inside one post's or one
+    # article's list, and the positions written are the order in either; 9999
+    # is «end of the list», relied on only by raw SQL inserts.
+    display_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa_text("9999")
+    )
+    is_published: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sa_text("false")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('process', 'safety', 'quality', 'equipment')", name="ck_instructions_kind"
+        ),
+        CheckConstraint(
+            "spec_code IS NOT NULL OR battery_id IS NOT NULL", name="ck_instructions_scope"
+        ),
+        CheckConstraint("btrim(title) <> ''", name="ck_instructions_title_not_blank"),
+        # The two navigation prototypes, one index each: a post's list and an
+        # article's list, both read in the director's order.
+        Index("ix_instructions_spec_order", "spec_code", "display_order"),
+        Index("ix_instructions_battery_order", "battery_id", "display_order"),
+    )
+
+
+class InstructionMedia(Base):
+    """One photograph, video or 3D model attached to an instruction.
+
+    A table of its own for the reason `CatalogMedia` gives: the list of
+    instructions is read on every phone that opens the tab, and a blob beside
+    the title would be dragged across the wire by every one of those reads.
+    The list selects this table's metadata columns by name; `content` is read
+    only when a browser asks for the file itself.
+
+    In Postgres, for the catalogue's reason too: the backend has no disk that
+    survives a rebuild, and the database has a verified nightly backup. The
+    cost is stated where it lands — a 50 MB video is 50 MB in every nightly
+    dump, which is why the backup report warns above a size (docs/backups.md).
+
+    What `content` holds is decided by `kind` alone:
+
+    - photo: WebP re-encoded from the upload at 1600 px; `thumb` the 512 px one.
+    - video: the uploaded bytes exactly, once ffprobe found a stream a browser
+      plays; `thumb` a WebP poster frame, or NULL when ffmpeg could not take one.
+    - model3d: the stamped GLB gzipped at level 9 and served with
+      `Content-Encoding: gzip` — the catalogue's shape without its column,
+      since the kind already says it. `thumb` is NULL: the backend image has
+      no renderer.
+
+    `byte_count` (the column is `bytes`) is the length a person would see if
+    they saved the file — DECOMPRESSED for a model, as `catalog_media.byte_size`
+    is — and its CHECK is the ceiling the upload route enforces before it
+    decodes anything. `sha256` is of those same bytes and is the ETag.
+    """
+
+    __tablename__ = "instruction_media"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    instruction_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("instructions.id", name="fk_instruction_media_instruction", ondelete="CASCADE"),
+        nullable=False,
+    )
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    content_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    # What the file was called on the uploader's machine, shown under the
+    # thumbnail. A label, never a path.
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Renamed on the Python side only: a class attribute called `bytes` would
+    # shadow the builtin that the two blob annotations in this class name.
+    byte_count: Mapped[int] = mapped_column("bytes", Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    thumb: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    display_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa_text("9999")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('photo', 'video', 'model3d')", name="ck_instruction_media_kind"),
+        # 50 MiB, the upload ceiling, as schema: nothing that bypasses the
+        # route can put a larger file into the nightly dump either.
+        CheckConstraint("bytes BETWEEN 1 AND 52428800", name="ck_instruction_media_bytes"),
+        Index("ix_instruction_media_instruction_order", "instruction_id", "display_order"),
     )
 
 

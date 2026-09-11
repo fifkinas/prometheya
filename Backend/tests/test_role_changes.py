@@ -26,6 +26,7 @@ semantics live in tests/test_worker_permissions.py; what stays here is the
 pair the elite switch used to pin — the grant lands, and the ladder holds.
 """
 
+import contextlib
 from datetime import timedelta
 
 import pytest
@@ -54,16 +55,24 @@ async def fresh_redis_connections():
     test_auth_deny.py — this file grew a Redis dependency when issuing a
     password started lifting the bot's fifteen-minute lockout.)
 
+    Best-effort, as in test_worker_sessions.py: a connection left by an earlier
+    file belongs to a loop that has closed, and dropping it raises «Event loop
+    is closed» from inside that dead loop. Every connection reached is still
+    marked disconnected and reopened on the live one. The batch «З» tests of
+    the public TV route, a few files up, were the first neighbour to leave one.
+
     The budget reset is the second half of the same problem. Redis is NOT
     rolled back between tests, the password limiter counts 20 per IP per 600 s,
     and every test here arrives from 127.0.0.1 — so the file spends one shared
     budget and the tests at the end got a 429 that belongs to nobody.
     """
-    await redis_client.connection_pool.disconnect()
+    with contextlib.suppress(RuntimeError):
+        await redis_client.connection_pool.disconnect()
     async for key in redis_client.scan_iter("rl:worker_password:*"):
         await redis_client.delete(key)
     yield
-    await redis_client.connection_pool.disconnect()
+    with contextlib.suppress(RuntimeError):
+        await redis_client.connection_pool.disconnect()
 
 
 def _cookie_after_the_bump(worker: Worker) -> dict:

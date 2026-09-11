@@ -1,0 +1,228 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { ApiError } from '@/api/client';
+import { productionApi, type StationView, type TestResultBody } from '@/api/production.api';
+import { productionKeys } from '@/api/queryKeys';
+import { Button, Modal, StatCard } from '@/components/ui';
+import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
+import { stationErrorText } from './stationErrors';
+import { CHOICE_BASE, CHOICE_OFF, CHOICE_ON, VERDICT_DEFECT, VERDICT_OK } from './stationStyles';
+import { useWedgeScanner } from './useWedgeScanner';
+
+// The inspection bench's own stage (`core.defects.QC_STAGE`), which is where a
+// unit refused at this table was caught unless the tester says otherwise.
+const QC_STAGE = 'ВТК';
+
+type VerdictVars = Omit<TestResultBody, 'workplace_code'>;
+
+interface TestingStationProps {
+    code: string;
+    view: StationView;
+}
+
+/**
+ * The «ВТК» bench: scan a unit, then say what it is — «Готово» or «Брак».
+ *
+ * The scan itself records nothing. The verdict does, in one request that
+ * carries the serial, so a unit scanned and put down untested stays exactly
+ * where it was. A second scan before a verdict replaces the unit on the
+ * screen: the tester has picked up another one.
+ *
+ * «Брак» opens the reasons as large tap targets and the stage it came from,
+ * with «ВТК» chosen. Neither is required — the owner's rule since 18.08.2026, a
+ * required reason gets answered with whatever sits at the top of the list —
+ * and the defect is written only by its own button, never by a tap on a
+ * reason, because a gloved mis-tap there is not something the station can
+ * take back.
+ */
+export default function TestingStation({ code, view }: TestingStationProps) {
+    const queryClient = useQueryClient();
+    const [pending, setPending] = useState<string | null>(null);
+    const [feedback, setFeedback] = useState<StationFeedback | null>(null);
+    const [defectOpen, setDefectOpen] = useState(false);
+    const [reason, setReason] = useState<string | null>(null);
+    const [stage, setStage] = useState<string | null>(null);
+
+    const options = useQuery({
+        queryKey: productionKeys.defectReasons(),
+        queryFn: () => productionApi.getDefectReasons(),
+        staleTime: 5 * 60_000,
+    });
+    const reasons = options.data?.reasons ?? [];
+    const stages = options.data?.stages ?? [];
+    // Derived, not stored: the list arrives after the dialog may already be
+    // open, and a default written into state would have been written too early.
+    const chosenStage = stage ?? (stages.includes(QC_STAGE) ? QC_STAGE : null);
+
+    const closeDefect = () => {
+        setDefectOpen(false);
+        setReason(null);
+        setStage(null);
+    };
+
+    const verdict = useMutation({
+        mutationFn: (body: VerdictVars) =>
+            productionApi.testResult({ ...body, workplace_code: code }),
+        onSuccess: (result) => {
+            setFeedback({ kind: 'result', result, at: Date.now() });
+            setPending(null);
+            closeDefect();
+        },
+        onError: (error, body) => {
+            setFeedback({
+                kind: 'refusal',
+                serial: body.serial,
+                message: stationErrorText(error),
+                at: Date.now(),
+            });
+            // A refusal is the server's answer about this unit, and its
+            // sentence says what to do instead; a network failure is not an
+            // answer, and the unit stays up for another try.
+            if (error instanceof ApiError) setPending(null);
+            closeDefect();
+        },
+        onSettled: () =>
+            void queryClient.invalidateQueries({ queryKey: productionKeys.station(code) }),
+    });
+
+    useWedgeScanner({
+        enabled: true,
+        onScan: (serial) => {
+            // The open dialog names the unit it is about; swapping that unit
+            // under the tester's hand would file the defect against the wrong
+            // one. The scanner still swallows the Enter, so the scan cannot
+            // press a button inside the dialog either.
+            if (defectOpen || verdict.isPending) return;
+            setPending(serial);
+        },
+    });
+
+    const submitDefect = () => {
+        if (pending === null) return;
+        verdict.mutate({
+            serial: pending,
+            verdict: 'defect',
+            ...(reason === null ? {} : { defect_reason: reason }),
+            ...(chosenStage === null ? {} : { defect_stage: chosenStage }),
+        });
+    };
+
+    return (
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <div className="flex min-w-0 flex-col gap-4">
+                {pending === null ? (
+                    <p className="text-2xl text-ink-muted">
+                        Відскануйте виріб, щоб записати результат перевірки.
+                    </p>
+                ) : (
+                    <section className="flex flex-col gap-4">
+                        <span className="overline">Виріб на перевірці</span>
+                        <p className="break-all text-5xl font-extrabold tracking-tight tnum sm:text-6xl">
+                            {pending}
+                        </p>
+                        <div className="flex flex-col gap-4 sm:flex-row">
+                            <button
+                                type="button"
+                                className={VERDICT_OK}
+                                disabled={verdict.isPending}
+                                onClick={() => verdict.mutate({ serial: pending, verdict: 'ok' })}
+                            >
+                                Готово
+                            </button>
+                            <button
+                                type="button"
+                                className={VERDICT_DEFECT}
+                                disabled={verdict.isPending}
+                                onClick={() => setDefectOpen(true)}
+                            >
+                                Брак
+                            </button>
+                        </div>
+                    </section>
+                )}
+
+                <LastScanFeedback feedback={feedback} lastScan={view.last_scan} />
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-4">
+                <StatCard
+                    label="Готово на цьому столі сьогодні"
+                    value={view.today.tested_ok}
+                    size="lg"
+                />
+                <StatCard label="Брак на цьому столі сьогодні" value={view.today.tested_defect} />
+            </div>
+
+            <Modal
+                isOpen={defectOpen && pending !== null}
+                onClose={closeDefect}
+                title={`Брак: ${pending ?? ''}`}
+                size="lg"
+                footer={
+                    <Button
+                        variant="danger"
+                        size="lg"
+                        onClick={submitDefect}
+                        isLoading={verdict.isPending}
+                    >
+                        Записати брак
+                    </Button>
+                }
+            >
+                <div className="flex flex-col gap-6">
+                    <fieldset className="flex flex-col gap-3">
+                        <legend className="overline mb-3">Причина</legend>
+                        {options.isPending ? (
+                            <p className="text-lg text-ink-muted">Завантаження причин браку…</p>
+                        ) : options.isError ? (
+                            <p role="alert" className="text-lg font-semibold text-danger">
+                                {stationErrorText(options.error)}
+                            </p>
+                        ) : reasons.length === 0 ? (
+                            <p className="text-lg text-ink-muted">
+                                Довідник причин браку порожній. Брак запишеться без причини.
+                            </p>
+                        ) : (
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                {reasons.map((r) => (
+                                    <button
+                                        key={r.id}
+                                        type="button"
+                                        aria-pressed={reason === r.code}
+                                        className={`${CHOICE_BASE} ${reason === r.code ? CHOICE_ON : CHOICE_OFF}`}
+                                        // A second tap takes the reason back:
+                                        // the field is optional, so emptying
+                                        // it has to stay possible.
+                                        onClick={() => setReason(reason === r.code ? null : r.code)}
+                                    >
+                                        {r.code}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </fieldset>
+
+                    {stages.length > 0 && (
+                        <fieldset className="flex flex-col gap-3">
+                            <legend className="overline mb-3">Де виявлено</legend>
+                            <div className="flex flex-wrap gap-3">
+                                {stages.map((s) => (
+                                    <button
+                                        key={s}
+                                        type="button"
+                                        aria-pressed={chosenStage === s}
+                                        className={`${CHOICE_BASE} ${chosenStage === s ? CHOICE_ON : CHOICE_OFF}`}
+                                        onClick={() => setStage(s)}
+                                    >
+                                        {s}
+                                    </button>
+                                ))}
+                            </div>
+                        </fieldset>
+                    )}
+                </div>
+            </Modal>
+        </div>
+    );
+}

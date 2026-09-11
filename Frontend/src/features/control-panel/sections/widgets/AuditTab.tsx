@@ -45,7 +45,17 @@ type TabId = 'all' | 'people' | 'attendance' | 'production';
 const TAB_ACTIONS: Record<Exclude<TabId, 'all'>, readonly string[]> = {
     people: ['Реєстрація', 'Видалення', 'Архів', 'Ролі', 'Доступ', 'Паролі', 'Стелс', 'Профіль'],
     attendance: ['Явка', 'Табель'],
-    production: ['Якість', 'Батареї', 'Посади', 'Склад', 'Створення', 'Редагування', 'Зміна'],
+    production: [
+        'Якість',
+        'Батареї',
+        'Посади',
+        'Склад',
+        'Створення',
+        'Редагування',
+        'Зміна',
+        'Виробництво',
+        'Інструкції',
+    ],
 };
 
 const TAB_LABELS: Record<TabId, string> = {

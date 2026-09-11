@@ -144,6 +144,12 @@ BEFORE_BATTERY_CONSTRUCTOR = "b6e4d9a2c751"
 # them by hand. See PRODUCTION_BY_HAND.
 BEFORE_PRODUCTION_FLOOR = "e3a9f6c1b724"
 
+# a3f7d1c5e982 is the last revision before c6e2a8d4f175 adds the instructions.
+# Both of its tables are new, and the one a person could have started by hand
+# is `instructions` -- a title and a text are the easiest thing in the plan to
+# type in with psql. See INSTRUCTIONS_BY_HAND.
+BEFORE_INSTRUCTIONS = "a3f7d1c5e982"
+
 failures: list[str] = []
 
 
@@ -1341,7 +1347,7 @@ INSERT INTO battery_configs (id, name, norm, is_active) VALUES
 #   * a sixth pack, `100017`, which pads to a serial whose check digit is
 #     wrong: every station would refuse it, so it is re-minted, not kept;
 #   * two of the five name no battery card -- one a card that does not exist,
-#     one none at all. That is refused, not repaired, so [21/25] reaches head
+#     one none at all. That is refused, not repaired, so [21/26] reaches the floor
 #     twice: the refusal, then the deploy once a person has pointed both packs
 #     at their card (PACKS_GIVEN_THEIR_CARD).
 #
@@ -1417,6 +1423,34 @@ UPDATE battery_units SET battery_id = 9790 WHERE id IN (9788, 9789);
 
 
 # --------------------------------------------------------------------------
+# Applied at a3f7d1c5e982, just below c6e2a8d4f175: an instructions table
+# somebody started by hand from the plan -- no key, TEXT everywhere, no
+# `is_published` -- and four rows in it. One is filed under a post properly and
+# must come through untouched. One is the plan's own case: a blank title and
+# neither a post nor a card, which no repair can give an owner, so it is
+# deleted with its words written into the action journal first. One sits on a
+# card with no title and a kind nobody ever defined, and is repaired: named
+# after its first line, filed as «process». One names a card that does not
+# exist and keeps its post.
+# --------------------------------------------------------------------------
+INSTRUCTIONS_BY_HAND = """
+CREATE TABLE instructions (
+    id INTEGER,
+    title TEXT,
+    body_md TEXT,
+    spec_code TEXT,
+    battery_id INTEGER,
+    kind TEXT
+);
+INSERT INTO instructions (id, title, body_md, spec_code, battery_id, kind) VALUES
+    (9781, 'Зварювання стрічки', 'Крок 1: зачистити контакт.', 'section_chief', NULL, 'process'),
+    (9782, '   ', E'Перевірка ізоляції\\nперед пайкою', NULL, NULL, NULL),
+    (9783, '', E'## Каска на ділянці\\nобов''язково', NULL, 9790, 'безпека'),
+    (9784, 'Батарея, якої немає', '', 'section_chief', 98765, 'quality');
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -1444,7 +1478,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/25] schema at {BEFORE}")
+        print(f"[1/26] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -1453,11 +1487,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/25] seeding a thoroughly broken database")
+        print("[2/26] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/25] alembic upgrade {MIDPOINT}")
+        print(f"[3/26] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -1466,12 +1500,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/25] drifting the schema the way production has drifted before")
+        print("[4/26] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/25] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/26] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -1489,7 +1523,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/25] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/26] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -1508,7 +1542,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/25] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/26] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -1522,7 +1556,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/25] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/26] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -1536,7 +1570,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/25] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/26] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -1550,7 +1584,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/25] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/26] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -1565,7 +1599,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/25] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/26] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -1581,7 +1615,7 @@ def main() -> int:
             PRICING_BEFORE = pricing_census(conn)
 
         print(
-            f"[12/25] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            f"[12/26] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
             "for the internship-date backfill to read"
         )
         subprocess.run(
@@ -1595,7 +1629,7 @@ def main() -> int:
             conn.execute(INTERNSHIP_HISTORY)
 
         print(
-            f"[13/25] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
+            f"[13/26] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
             "with no password, only one of which should be handed a grace window"
         )
         subprocess.run(
@@ -1609,14 +1643,14 @@ def main() -> int:
             conn.execute(PASSWORDLESS_MANAGERS)
 
         print(
-            f"[14/25] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
+            f"[14/26] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
             "weight was typed eight different ways, three of them unreadable"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(WEIGHTS_AS_TYPED)
 
         print(
-            f"[15/25] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
+            f"[15/26] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
             "wearing the bundle at the top with a hand-made right in each of his two "
             "overlay arrays, the director beside him under the other job title, and a "
             "stranger already sitting under the code the new bundle wants"
@@ -1641,7 +1675,7 @@ def main() -> int:
         # refusal at all. Pass one is the refusal; then the database is walked
         # back down and the stranger cleared, the way the refusal tells a human
         # to clear it; pass two is the deploy, and it is the one verify() reads.
-        print("[16/25] alembic upgrade head, over the stranger")
+        print("[16/26] alembic upgrade head, over the stranger")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1656,12 +1690,12 @@ def main() -> int:
             print("Refusing to touch one row is not the same as refusing to deploy.")
             return 1
 
-        print("[17/25] checking what the refusal protected")
+        print("[17/26] checking what the refusal protected")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_refusal(conn)
 
         print(
-            f"[18/25] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
+            f"[18/26] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
             "by hand and the post typed in by hand — the two things the refusal asks "
             "a human for"
         )
@@ -1701,7 +1735,7 @@ def main() -> int:
         # the captured cells — which is the log a director compares against the
         # staging rehearsal before the push to `main`.
         print(
-            f"[19/25] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
+            f"[19/26] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
             "cards named nine different ways and two specification lines, one of them "
             "naming a card that does not exist, and five people whose rights are not "
             "their bundle's"
@@ -1724,7 +1758,7 @@ def main() -> int:
             conn.execute(OVERLAYS_BEFORE_THE_SPLIT)
 
         print(
-            f"[20/25] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
+            f"[20/26] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
             "somebody started by hand: two settings rows under one id, tables with no key, "
             "a table code in Ukrainian and two that differ by case, six packs with short "
             "serials (one with a wrong check digit, two with no card), two post bundles"
@@ -1744,14 +1778,19 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(PRODUCTION_BY_HAND)
 
-        # Head is reached twice here too, for the reason [16/25] gives: two
-        # packs name no card, which a3f7d1c5e982 refuses outright, and the
+        # The floor is reached twice here too, for the reason [16/26] gives:
+        # two packs name no card, which a3f7d1c5e982 refuses outright, and the
         # refusal and the deploy cannot both be true of one database. Pass one
         # must stop with both packs named and leave the floor as it found it;
-        # pass two runs after a person has pointed them at their card.
-        print("[21/25] alembic upgrade head, over two packs with no card, then again")
+        # pass two runs after a person has pointed them at their card. Both
+        # stop at a3f7d1c5e982 rather than head, so the instructions somebody
+        # typed in by hand can go in above the floor and below c6e2a8d4f175.
+        print(
+            f"[21/26] alembic upgrade {BEFORE_INSTRUCTIONS}, over two packs with no card, "
+            "then again"
+        )
         result = subprocess.run(
-            ["alembic", "upgrade", "head"],
+            ["alembic", "upgrade", BEFORE_INSTRUCTIONS],
             cwd=backend,
             env=env,
             capture_output=True,
@@ -1775,7 +1814,7 @@ def main() -> int:
             )
             conn.execute(PACKS_GIVEN_THEIR_CARD)
         result = subprocess.run(
-            ["alembic", "upgrade", "head"],
+            ["alembic", "upgrade", BEFORE_INSTRUCTIONS],
             cwd=backend,
             env=env,
             capture_output=True,
@@ -1788,31 +1827,54 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[22/25] checking what it did")
+        print(
+            "[22/26] four instructions somebody typed in by hand -- one addressed to nobody "
+            "under a blank title, one nameless on a card, one on a card that does not "
+            "exist, one filed properly -- then alembic upgrade head"
+        )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(INSTRUCTIONS_BY_HAND)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: the instructions could not be adopted from a hand-made table.")
+            print("On the plant's server that is the backend refusing to start.")
+            return 1
+        instructions_log = result.stdout
+
+        print("[23/26] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
             verify_production_floor(conn)
+            verify_instructions(conn, instructions_log)
 
         # Still at head. c4d7e9a2f318 adds a table and nothing else, so there
         # is no repair to rehearse and no earlier revision to damage -- what
         # there is instead is eight rules that have never met a row. They meet
         # eleven here.
         print(
-            "[23/25] a battery card, a cell and a material at head, then every media "
+            "[24/26] a battery card, a cell and a material at head, then every media "
             "row the catalogue must refuse and the four it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(CATALOG_MEDIA_OWNERS)
             verify_catalog_media(conn)
 
-        # Still at head, and the same shape of stage as [23/25] above:
+        # Still at head, and the same shape of stage as [24/26] above:
         # d5c9b3e7a142 adds three columns to a table that already exists, so
         # there is no earlier revision to damage and no repair to rehearse.
         # What there is instead is three rules that have never met a row, and
         # a fourth that was rewritten to cover a seventh column -- the one
         # thing in this migration that can silently stop biting.
         print(
-            "[24/25] a battery card at head, then every bench fact the card must "
+            "[25/26] a battery card at head, then every bench fact the card must "
             "refuse and the three it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -1820,7 +1882,7 @@ def main() -> int:
             verify_bench_facts(conn)
 
         print(
-            f"[25/25] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
+            f"[26/26] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
             f"{BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -1848,6 +1910,7 @@ def main() -> int:
             check(False, "a3f7d1c5e982 comes back down over a floor with a scan on it")
         else:
             with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_instructions_downgrade(conn)
                 verify_production_floor_downgrade(conn, columns_at_head)
         result = subprocess.run(
             ["alembic", "downgrade", BEFORE_OPTIONAL_STEALTH],
@@ -2095,6 +2158,147 @@ def verify_production_floor_downgrade(conn: psycopg.Connection, columns_at_head:
         and one("SELECT count(*) FROM workers WHERE id = 9797") == 1,
         "and the person granted one of them personally and refused the other has neither "
         "left in his arrays -- the arrays are stripped, the person is untouched",
+    )
+
+
+def verify_instructions(conn: psycopg.Connection, log: str) -> None:
+    """What c6e2a8d4f175 made of the instructions somebody typed in by hand."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n the instructions -- adopted, repaired, and one kept only in the journal")
+    filed = ("Зварювання стрічки", "Крок 1: зачистити контакт.", "section_chief", None, "process")
+    check(
+        conn.execute(
+            "SELECT title, body_md, spec_code, battery_id, kind, is_published "
+            "FROM instructions WHERE id = 9781"
+        ).fetchone()
+        == (*filed, False),
+        "the instruction filed properly came through untouched, and unpublished: nothing "
+        "typed by hand reaches the shop floor before somebody has read it",
+    )
+    check(
+        one("SELECT count(*) FROM instructions WHERE id = 9782") == 0,
+        "the instruction addressed to nobody under a blank title is gone -- no post and "
+        "no card can be guessed for it",
+    )
+    journal = conn.execute(
+        "SELECT admin_name, description, keep_forever FROM admin_action_logs "
+        "WHERE action_type = 'Інструкції' AND description LIKE '%#9782%'"
+    ).fetchall()
+    check(
+        len(journal) == 1
+        and journal[0][0] == "Система (міграція)"
+        and "Перевірка ізоляції" in journal[0][1]
+        and "перед пайкою" in journal[0][1]
+        and journal[0][2] is True,
+        "and its words are not: the name it was given and the whole body are in the "
+        "action journal, on a line kept forever",
+    )
+    check("9782" in log, "and the deploy log names it")
+    check(
+        conn.execute(
+            "SELECT title, kind, battery_id FROM instructions WHERE id = 9783"
+        ).fetchone()
+        == ("Каска на ділянці", "process", 9790),
+        "a nameless instruction is named after its first line with the heading marks "
+        "stripped, and a kind nobody defined becomes «process» -- repaired, not deleted",
+    )
+    check(
+        conn.execute("SELECT spec_code, battery_id FROM instructions WHERE id = 9784").fetchone()
+        == ("section_chief", None),
+        "a card that does not exist is emptied, and the instruction stays under its post",
+    )
+    new_id = conn.execute(
+        "INSERT INTO instructions (title, spec_code, kind) "
+        "VALUES ('Нова', 'section_chief', 'safety') RETURNING id"
+    ).fetchone()[0]
+    check(
+        new_id > 9784,
+        "the next instruction the panel creates is numbered past the ids typed in by hand",
+    )
+    check(
+        refused(conn, "INSERT INTO instructions (title, kind) VALUES ('Нікому', 'process')"),
+        "ck_instructions_scope refuses an instruction addressed to nobody",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO instructions (title, spec_code, kind) "
+            "VALUES ('   ', 'section_chief', 'process')",
+        ),
+        "ck_instructions_title_not_blank refuses a blank title",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO instructions (title, spec_code, kind) "
+            "VALUES ('Т', 'section_chief', 'other')",
+        ),
+        "ck_instructions_kind refuses a fifth kind",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO instructions (title, spec_code, kind) "
+            "VALUES ('Т', 'no_such_post', 'process')",
+        ),
+        "fk_instructions_spec refuses a post that is not in the dictionary",
+    )
+    media = (
+        "INSERT INTO instruction_media "
+        "(instruction_id, kind, content, content_type, filename, bytes, sha256) "
+        "VALUES (9781, '{kind}', '\\x00', 'video/mp4', 'a.mp4', {size}, repeat('0', 64))"
+    )
+    check(
+        refused(conn, media.format(kind="pdf", size=1)),
+        "ck_instruction_media_kind refuses a fourth kind of attachment",
+    )
+    check(
+        refused(conn, media.format(kind="video", size=0))
+        and refused(conn, media.format(kind="video", size=52428801)),
+        "ck_instruction_media_bytes refuses an empty file and one byte past 50 MiB",
+    )
+    check(
+        not refused(conn, media.format(kind="video", size=52428800)),
+        "and takes exactly 50 MiB",
+    )
+    conn.execute("DELETE FROM instructions WHERE id = 9781")
+    check(
+        one("SELECT count(*) FROM instruction_media WHERE instruction_id = 9781") == 0,
+        "an instruction deleted takes its files with it",
+    )
+    indexes = {
+        row[0]
+        for row in conn.execute(
+            "SELECT indexname FROM pg_indexes WHERE tablename = 'instructions'"
+        ).fetchall()
+    }
+    check(
+        {"ix_instructions_spec_order", "ix_instructions_battery_order"} <= indexes,
+        "both navigation orders are indexed: a post's list and an article's list",
+    )
+
+
+def verify_instructions_downgrade(conn: psycopg.Connection) -> None:
+    """c6e2a8d4f175 taken back down: both tables gone, the journal untouched."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n and the instructions taken back down")
+    check(
+        one(
+            "SELECT to_regclass('public.instructions') IS NULL "
+            "AND to_regclass('public.instruction_media') IS NULL"
+        ),
+        "both instruction tables are gone below c6e2a8d4f175",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM admin_action_logs "
+            "WHERE action_type = 'Інструкції' AND description LIKE '%#9782%'"
+        )
+        == 1,
+        "and the journal line the upgrade wrote stays: the journal is kept forever, and "
+        "the text it holds is the only copy of that instruction left",
     )
 
 

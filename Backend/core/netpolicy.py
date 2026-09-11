@@ -32,7 +32,7 @@ permits the second deliberately.
 import ipaddress
 import os
 
-from fastapi import Request, WebSocket
+from fastapi import HTTPException, Request, WebSocket
 
 from core.logger import logger
 from core.ratelimit import _parse_networks, client_ip
@@ -88,6 +88,27 @@ WORKERS_LAN_ONLY_DETAIL = "Доступ можливий лише з мереж�
 # Shown on the QR login/register endpoints, before anything else is revealed.
 WORKER_LOGIN_LAN_ONLY_DETAIL = "Вхід працівників можливий лише з території заводу"
 
+# The STATION gate's three sentences (batch «З», 11.09.2026). One place for
+# them because two doors ask the same question: the station's HTTP routes
+# (api/routers/production.py) and the /ws `subscribe` action. A tablet turned
+# away by either must read the same words, and two copies would drift.
+# Network first; a missing cookie and a refused one differ because the repairs
+# differ: the first is the tablet's own password screen, the second means the
+# password was rotated and a foreman has to bring the new one.
+STATION_OFF_LAN_DETAIL = (
+    "Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції."
+)
+STATION_LOCKED_DETAIL = "Станцію заблоковано. Введіть пароль планшета."
+STATION_STALE_COOKIE_DETAIL = "Пароль планшета змінено. Попросіть бригадира ввести новий."
+
+# The BIND gate's refusal: a worker's phone scanned a table's QR from outside
+# the plant's network (the hairpin note at the top of this module is the usual
+# reason). It names the Wi-Fi, because that is the repair.
+BIND_OFF_LAN_DETAIL = (
+    "Заводська мережа не бачить цей телефон. "
+    "Підключіться до заводського Wi-Fi і відскануйте код ще раз."
+)
+
 
 def ip_on_factory_lan(ip: str) -> bool:
     try:
@@ -104,3 +125,18 @@ def connection_on_factory_lan(conn: Request | WebSocket) -> bool:
     client_ip takes the shared HTTPConnection base, so one helper serves both.
     """
     return ip_on_factory_lan(client_ip(conn))
+
+
+def require_factory_lan(request: Request) -> None:
+    """
+    Worker login is LAN-only. Checked BEFORE the QR session: an internet
+    client must not even learn whether a QR session id is valid. Management
+    logs in through /foreman/request-auth (password + Telegram 2FA), which
+    deliberately stays reachable from anywhere.
+
+    Lifted here from api/routers/auth.py on 11.09.2026 (batch «З»), which
+    re-imports it: the production router's gates are the same question with
+    their own sentences, and the network answer belongs to this module.
+    """
+    if not connection_on_factory_lan(request):
+        raise HTTPException(status_code=403, detail=WORKER_LOGIN_LAN_ONLY_DETAIL)
