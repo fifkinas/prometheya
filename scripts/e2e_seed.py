@@ -1,0 +1,151 @@
+"""Seed the browser-flow stack (docker-compose.e2e.yml) and hand Playwright its sessions.
+
+Runs once per run inside the `seed` one-shot container: prestart.sh has just
+migrated the empty database to head, and the backend has not started yet, so
+its startup read of `kiosk_settings` sees the password written here.
+
+Every fixture name starts with `e2e_`. Nothing here opens a shift, and nothing
+here runs against any database but the stack's own: a DATABASE_URL that does
+not name `prometheya_e2e` is refused before a single row is written.
+
+The last line on stdout is `E2E_SEED_JSON <json>`: the workplaces, the battery,
+and one session cookie per person. The cookies are minted the way the two login
+routes mint theirs -- a `worker_sessions` row through `open_session`, then
+`create_session_token` -- because neither real sign-in can be driven from a
+browser on this stack: a worker's is a QR shown on a wall tablet, and a
+manager's second factor is a Telegram message.
+"""
+
+import asyncio
+import json
+import os
+import sys
+from datetime import timedelta
+
+from sqlalchemy import select, update
+
+from core.security import create_session_token, session_expire_minutes
+from core.sessions import open_session
+from database.config import DATABASE_URL, AsyncSessionLocal
+from database.models import BatteryConfig, Printer, ProductionSettings, Worker, Workplace
+from services.kiosk_service import change_kiosk_password
+
+MARKER = "E2E_SEED_JSON"
+DATABASE_NAME = "prometheya_e2e"
+
+# key -> (unique_code, full_name, system_role, specialization, tg_chat_id).
+# The admin's chat id is a placeholder: a password + Telegram role is refused
+# without one (`get_current_user`), and this stack has no bot token, so
+# nothing is ever sent to it.
+PEOPLE = {
+    "admin": ("e2e_901", "e2e_Директор Тестовий", "super_admin", None, "1000901"),
+    "welder": ("e2e_911", "e2e_Зварник Станційний", "worker", "welder", None),
+    "holder": ("e2e_912", "e2e_Зварник Перший", "worker", "welder", None),
+    "taker": ("e2e_913", "e2e_Зварник Другий", "worker", "welder", None),
+    "reader": ("e2e_914", "e2e_Зварник Читач", "worker", "welder", None),
+}
+
+# key -> (code, station_kind, label_uk). `bind` is a table of its own so the
+# displacement flow never touches the table the scan flow credits.
+WORKPLACES = {
+    "weld": ("e2e_weld", "welding", "e2e_Зварка"),
+    "solder": ("e2e_solder", "soldering", "e2e_Паяння"),
+    "assembly": ("e2e_asm", "assembly", "e2e_Складання"),
+    "bind": ("e2e_bind", "welding", "e2e_Зварка 2"),
+}
+
+BATTERY_NAME = "e2e_battery"
+
+
+def fail(message: str) -> int:
+    sys.stderr.write(f"[E2E SEED] {message}\n")
+    return 1
+
+
+async def seed(kiosk_password: str) -> dict:
+    async with AsyncSessionLocal() as db:
+        # MOCK or nothing. The migration seeded these from PRINTER_* in the
+        # compose file; a card pointing at a device would mean a flow that
+        # prints on a real roll, which is the one thing it may never do.
+        printers = (await db.execute(select(Printer.code, Printer.device_fallback))).all()
+        real = [f"{code}={device}" for code, device in printers if device != "MOCK"]
+        if real:
+            raise RuntimeError(f"printers not on MOCK: {', '.join(real)}")
+
+        people: dict[str, Worker] = {}
+        for key, (code, name, role, spec, chat_id) in PEOPLE.items():
+            person = Worker(
+                unique_code=code,
+                full_name=name,
+                system_role=role,
+                specialization=spec,
+                tg_chat_id=chat_id,
+            )
+            db.add(person)
+            people[key] = person
+
+        for code, kind, label in WORKPLACES.values():
+            db.add(Workplace(code=code, station_kind=kind, label_uk=label))
+
+        battery = BatteryConfig(name=BATTERY_NAME, norm=10, norm_weld=10)
+        db.add(battery)
+        await db.flush()
+
+        # The article the assembly station prints for when nobody picks one.
+        # The row itself is the migration's singleton.
+        result = await db.execute(
+            update(ProductionSettings)
+            .where(ProductionSettings.id == 1)
+            .values(current_battery_id=battery.id)
+        )
+        if result.rowcount != 1:
+            raise RuntimeError("production_settings has no row 1")
+        await db.commit()
+
+        # The panel's own write («Пароль планшетів»): a hash and a fresh
+        # version tag. With no password set before, no current one is asked.
+        await change_kiosk_password(db, "", kiosk_password, people["admin"])
+
+        cookies: dict[str, str] = {}
+        for key, person in people.items():
+            lifetime = timedelta(minutes=session_expire_minutes(person.system_role))
+            session_id = await open_session(db, person, None, lifetime)
+            cookies[key] = create_session_token(person, lifetime, session_id=session_id)
+        await db.commit()
+
+        return {
+            "battery": {"id": battery.id, "name": battery.name},
+            "workplaces": {
+                key: {"code": code, "label": label}
+                for key, (code, _kind, label) in WORKPLACES.items()
+            },
+            "people": {
+                key: {
+                    "unique_code": person.unique_code,
+                    "full_name": person.full_name,
+                    "cookie": cookies[key],
+                }
+                for key, person in people.items()
+            },
+        }
+
+
+def main() -> int:
+    if not (DATABASE_URL or "").rstrip("/").endswith("/" + DATABASE_NAME):
+        return fail(f"refusing to seed a database other than {DATABASE_NAME}")
+    kiosk_password = os.getenv("E2E_KIOSK_PASSWORD", "").strip()
+    if not kiosk_password:
+        return fail("E2E_KIOSK_PASSWORD is empty; run the stack through Frontend/e2e/stack.ts")
+    try:
+        payload = asyncio.run(seed(kiosk_password))
+    except Exception as exc:  # any failure is a seed that did not happen
+        return fail(f"seeding failed: {exc!r}")
+    # The one line Frontend/e2e/global-setup.ts reads; ensure_ascii keeps the
+    # Ukrainian names safe from whatever encoding the pipe on the host uses.
+    sys.stdout.write(f"{MARKER} {json.dumps(payload)}\n")
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -8,7 +8,7 @@ be expressed in a type, and that a plausible change would break silently.
 import json
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint
 
 from database.config import Base
 from database.models import Material
@@ -38,6 +38,34 @@ def test_every_constraint_has_a_ukrainian_message():
     assert not untranslated, "these constraints would reach the user as a 500: " + ", ".join(
         untranslated
     )
+
+
+def test_every_unique_index_and_refusing_key_has_a_ukrainian_message():
+    """
+    The same promise for the two shapes `table.constraints` does not list.
+
+    A partial unique index (one open binding per table, one weld per pass) is
+    an Index, not a UniqueConstraint, and Postgres reports its name on a
+    violation exactly like a constraint's. A foreign key that is neither
+    CASCADE nor SET NULL refuses a delete in normal use -- a battery card with
+    scanned packs, a pack with scans. Both reach a person, so both need a
+    sentence. Keys that cascade or null out never refuse a delete, and a bad
+    id on insert is the route's to catch, so they are left out. The audit of
+    batch «З» (11.09.2026) found seven production-floor lines unguarded here.
+    """
+    named = set()
+    for table in Base.metadata.tables.values():
+        for index in table.indexes:
+            if index.unique and index.name:
+                named.add(index.name)
+        for constraint in table.constraints:
+            if not isinstance(constraint, ForeignKeyConstraint) or not constraint.name:
+                continue
+            if (constraint.ondelete or "NO ACTION").upper() not in ("CASCADE", "SET NULL"):
+                named.add(constraint.name)
+
+    untranslated = sorted(named - set(CONSTRAINT_MESSAGES))
+    assert not untranslated, "these would reach the user as a 500: " + ", ".join(untranslated)
 
 
 async def test_warehouse_quantities_stay_json_numbers(db, client, make_worker, auth_cookie):

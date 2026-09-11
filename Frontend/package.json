@@ -14,6 +14,7 @@
         "test": "vitest run",
         "test:watch": "vitest",
         "test:coverage": "vitest run --coverage",
+        "e2e": "playwright test -c e2e",
         "audit:lighthouse": "node scripts/audit-lighthouse.mjs",
         "format": "prettier --write .",
         "format:check": "prettier --check ."
@@ -45,6 +46,7 @@
     "devDependencies": {
         "@babel/core": "^7.29.0",
         "@eslint/js": "^9.39.4",
+        "@playwright/test": "1.63.0",
         "@rolldown/plugin-babel": "^0.2.2",
         "@testing-library/jest-dom": "^7.0.0",
         "@testing-library/react": "^16.3.2",

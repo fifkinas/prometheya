@@ -35,7 +35,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ROOTS = [ROOT / "Backend", ROOT / "Frontend" / "src"]
+ROOTS = [ROOT / "Backend", ROOT / "Frontend" / "src", ROOT / "Frontend" / "e2e", ROOT / "scripts"]
 SKIP_DIRS = {
     "venv", "venv_linux", "venv_windows", "env", "ENV", ".venv",
     "node_modules", "__pycache__", ".pytest_cache", ".git", "dist", "build",
@@ -61,6 +61,7 @@ INFRA_FILES = [
     ".gitignore",
     "docker-compose.yml",
     "docker-compose.staging.yml",
+    "docker-compose.e2e.yml",
     "deploy.sh",
     ".github/workflows/deploy.yml",
     "Backend/.gitignore",

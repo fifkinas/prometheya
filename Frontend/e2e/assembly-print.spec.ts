@@ -1,0 +1,60 @@
+import { expect, test } from '@playwright/test';
+
+import { readSeed, unlockStation } from './fixtures.ts';
+
+const QUANTITY = 3;
+
+test('assembly prints one label per unit on the MOCK printer, and a reprint keeps the serial', async ({
+    page,
+}) => {
+    const seed = readSeed();
+    const assembly = seed.workplaces.assembly;
+
+    await unlockStation(page, assembly.code, seed.kiosk_password);
+    await expect(page.locator('header')).toContainText(assembly.label);
+    // The seed made its battery the current article, so nothing needs picking.
+    await expect(page.getByText(seed.battery.name).first()).toBeVisible();
+
+    await page.getByLabel('Кількість етикеток').fill(String(QUANTITY));
+    const created = page.waitForResponse(
+        (r) => r.request().method() === 'POST' && r.url().endsWith('/api/v1/production/units'),
+    );
+    await page.getByRole('button', { name: `Друк ${String(QUANTITY)} етикеток` }).click();
+    const createdResponse = await created;
+    expect(createdResponse.status()).toBe(200);
+    const batch = (
+        (await createdResponse.json()) as {
+            data: { units: { serial: string }[]; printer_label: string };
+        }
+    ).data;
+    const serials = batch.units.map((unit) => unit.serial);
+    expect(serials).toHaveLength(QUANTITY);
+    expect(new Set(serials).size).toBe(QUANTITY);
+    for (const serial of serials) expect(serial).toMatch(/^\d{10}$/);
+
+    // Every serial minted is listed on the screen, each with its own reprint.
+    await expect(page.getByText(`Надіслано на друк: ${batch.printer_label}`)).toBeVisible();
+    const reprintButtons = page.getByRole('button', { name: /^Передрукувати \d{10}$/ });
+    await expect(reprintButtons).toHaveCount(QUANTITY);
+    for (const serial of serials) {
+        await expect(page.getByText(serial, { exact: true })).toBeVisible();
+    }
+
+    // A creased label: the reprint repeats the serial and mints nothing.
+    const first = serials[0] ?? '';
+    const reprinted = page.waitForResponse((r) =>
+        r.url().endsWith(`/api/v1/production/units/${first}/reprint`),
+    );
+    await page.getByRole('button', { name: `Передрукувати ${first}` }).click();
+    const reprintResponse = await reprinted;
+    expect(reprintResponse.status()).toBe(200);
+    const again = ((await reprintResponse.json()) as { data: { serial: string } }).data;
+    expect(again.serial).toBe(first);
+    await expect(page.getByText(`Надіслано ще раз: ${batch.printer_label}`)).toBeVisible();
+
+    await expect(reprintButtons).toHaveCount(QUANTITY);
+    const listed = await reprintButtons.evaluateAll((buttons) =>
+        buttons.map((b) => (b.getAttribute('aria-label') ?? '').replace('Передрукувати ', '')),
+    );
+    expect(listed.sort()).toEqual([...serials].sort());
+});

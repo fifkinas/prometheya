@@ -1,0 +1,81 @@
+import { devices, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+
+import { BASE_URL, type SeedState } from './stack.ts';
+
+export { readSeed } from './stack.ts';
+
+/** What a context made by hand needs from the config's `use` block. */
+const CONTEXT_DEFAULTS = {
+    baseURL: BASE_URL,
+    locale: 'uk-UA',
+    timezoneId: 'Europe/Kyiv',
+    serviceWorkers: 'block',
+} as const;
+
+/** The gate's sentence for a browser that holds no kiosk cookie yet. */
+export const STATION_LOCKED = 'Станцію заблоковано. Введіть пароль планшета.';
+
+/** Put a seeded session on a context, the cookie a real login would have set. */
+export async function signIn(context: BrowserContext, cookie: string): Promise<void> {
+    await context.addCookies([
+        { name: 'worker_code', value: cookie, url: BASE_URL, httpOnly: true, sameSite: 'Lax' },
+    ]);
+}
+
+/** A worker's phone, signed in as that worker. */
+export async function phone(browser: Browser, cookie: string): Promise<Page> {
+    const context = await browser.newContext({ ...devices['Pixel 7'], ...CONTEXT_DEFAULTS });
+    await signIn(context, cookie);
+    return context.newPage();
+}
+
+/** An office browser, signed in when a cookie is given. */
+export async function desk(browser: Browser, cookie?: string): Promise<Page> {
+    const context = await browser.newContext({
+        ...devices['Desktop Chrome'],
+        ...CONTEXT_DEFAULTS,
+        viewport: { width: 1366, height: 900 },
+    });
+    if (cookie) await signIn(context, cookie);
+    return context.newPage();
+}
+
+/** Open a station in a browser with no kiosk cookie and unlock it the brigadier's way. */
+export async function unlockStation(page: Page, code: string, password: string): Promise<void> {
+    await page.goto(`/station/${code}`);
+    await expect(page.getByRole('alert')).toHaveText(STATION_LOCKED);
+    await page.getByLabel('Пароль планшета').fill(password);
+    await page.getByRole('button', { name: 'Розблокувати' }).click();
+    await expect(page.getByText(STATION_LOCKED)).toBeHidden();
+}
+
+/**
+ * A barcode scanner in keyboard-wedge mode: the digits, then Enter, all well
+ * inside the 120 ms gap `useWedgeScanner` allows between two keys.
+ */
+export async function wedgeScan(page: Page, serial: string): Promise<void> {
+    await page.keyboard.type(serial);
+    await page.keyboard.press('Enter');
+}
+
+/**
+ * Mint units the way the assembly table does, through the station's own route
+ * and the kiosk cookie `page` holds. Returns the serials.
+ */
+export async function mintUnits(page: Page, seed: SeedState, quantity: number): Promise<string[]> {
+    const response = await page.request.post('/api/v1/production/units', {
+        data: {
+            workplace_code: seed.workplaces.assembly.code,
+            battery_id: seed.battery.id,
+            quantity,
+        },
+    });
+    expect(response.status(), await response.text()).toBe(200);
+    const body = (await response.json()) as { data: { units: { serial: string }[] } };
+    return body.data.units.map((unit) => unit.serial);
+}
+
+/** A name put into a RegExp as the literal it is. */
+export function literal(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}

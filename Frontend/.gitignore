@@ -72,3 +72,5 @@ ehthumbs_vista.db
 *.sw?
 # Lighthouse reports (see docs/lighthouse-baseline.md for the committed summary)
 .lighthouse/
+# Playwright (e2e/): the seed's session file, results, traces and screenshots
+e2e/.output/

@@ -1,0 +1,71 @@
+import { expect, test } from '@playwright/test';
+
+import { WEDGE_REPEAT_MS } from '../src/features/stations/useWedgeScanner.ts';
+import { literal, mintUnits, phone, readSeed, unlockStation, wedgeScan } from './fixtures.ts';
+
+const NO_SCAN_YET = "Відскануйте етикетку виробу. Номер з'явиться тут.";
+
+test('a wedge scan at welding is credited to the bound worker, a repeat is refused, soldering refuses an unwelded unit', async ({
+    page,
+    browser,
+}) => {
+    const seed = readSeed();
+    const welder = seed.people.welder;
+    const weld = seed.workplaces.weld;
+    const solder = seed.workplaces.solder;
+
+    // The wall PC: locked until the kiosk password goes in.
+    await unlockStation(page, weld.code, seed.kiosk_password);
+    const header = page.locator('header');
+    await expect(header).toContainText(weld.label);
+    await expect(header).toContainText('Стіл вільний — відскануйте QR стола телефоном');
+
+    // The welder takes the table from his own phone, at the table's QR.
+    const welderPhone = await phone(browser, welder.cookie);
+    await welderPhone.goto(`/w/${weld.code}`);
+    await expect(welderPhone.getByText('Стіл вільний.', { exact: true })).toBeVisible();
+    await welderPhone.getByRole('button', { name: 'Зайняти стіл' }).click();
+    await expect(welderPhone.getByText('Ви за столом', { exact: true })).toBeVisible();
+    await expect(
+        welderPhone.getByText('Сканування на цьому столі зараховуються вам.'),
+    ).toBeVisible();
+
+    // The station hears the binding on its socket (or its 30 s poll) and names him.
+    await expect(header.getByText(welder.full_name, { exact: true })).toBeVisible({
+        timeout: 40_000,
+    });
+
+    const [credited, unwelded] = await mintUnits(page, seed, 2);
+    if (!credited || !unwelded) throw new Error('the assembly route minted fewer than two units');
+
+    const feedback = page.getByRole('status').filter({ hasText: 'Останнє сканування' });
+    await expect(feedback).toContainText(NO_SCAN_YET);
+
+    await wedgeScan(page, credited);
+    await expect(feedback).toContainText(credited);
+    await expect(feedback).toContainText(`Зараховано: ${welder.full_name}.`);
+
+    // The same label again. The scanner hook drops a repeat inside
+    // WEDGE_REPEAT_MS as a trigger held down, so the second read comes after
+    // that window, as a person's would; the constant is the hook's own.
+    await page.waitForTimeout(WEDGE_REPEAT_MS + 100);
+    await wedgeScan(page, credited);
+    await expect(feedback).toContainText(
+        new RegExp(
+            `Цей номер уже відсканований на цьому етапі о \\d{2}:\\d{2}, ${literal(welder.full_name)}\\. ` +
+                'Якщо це інший акумулятор — скануйте його власну етикетку; ' +
+                'якщо цей пішов на переробку — бригадир відкриває його на повторний прохід\\.',
+        ),
+    );
+
+    // Soldering, same PC profile and so the same kiosk cookie: a unit that was
+    // assembled and never welded is refused.
+    await page.goto(`/station/${solder.code}`);
+    await expect(header).toContainText(solder.label);
+    await expect(feedback).toContainText(NO_SCAN_YET);
+    await wedgeScan(page, unwelded);
+    await expect(feedback).toContainText(unwelded);
+    await expect(feedback).toContainText('Цей виріб ще не зварений. Спершу зварювання.');
+
+    await welderPhone.context().close();
+});

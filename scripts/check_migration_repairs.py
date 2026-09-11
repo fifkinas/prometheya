@@ -779,8 +779,8 @@ UPDATE roles SET label_uk = 'Паяльник конекторів (нічна �
 # five — a migration that only moved one flavour would silently reset her
 # counter on day four.
 #
-# She also wears her post's own permission bundle (`post_{id}` of «Стажер
-# паяльщик»), holds an OPEN promotion question, and has one day already paid
+# She also wears her post's own permission bundle (`post_{id}` of the post
+# «Стажер паяльщик»), holds an OPEN promotion question, and has one day paid
 # under the old stamp — the three other tables the merge has to move through
 # in the same transaction. And beside her, a control row that must NOT move:
 # a senior solderer's day stamped high-rate, because «nothing repriced» is

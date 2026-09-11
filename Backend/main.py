@@ -305,6 +305,12 @@ CONSTRAINT_MESSAGES = {
     # learn that a second writer got it wrong.
     "ck_trainee_promotions_resolved": "Підвищення закривають разом: посада, хто і коли",
     "ck_trainee_promotions_days": "Стажування не може тривати нуль днів",
+    # The nightly pass inserts ON CONFLICT DO NOTHING, so only a second writer
+    # racing it reaches this; the sentence keeps that from being a 500.
+    "uq_trainee_promotions_open": "У цього стажера вже є відкрите питання про посаду",
+    # production_orders has no writer yet (orders are deferred); the index is
+    # the baseline's, and a future writer inherits the sentence.
+    "ix_production_orders_order_number": "Замовлення з таким номером уже існує",
     # The rule the payments feature rests on: a day is paid once. The service
     # names the days when it can (it inserts ON CONFLICT and reads back what
     # landed); this is the sentence for the race it cannot name — two people

@@ -311,7 +311,7 @@ The full layout is used only when it costs the symbol no module size against the
 
 The sequence starts at 1 and `mint_serial(0)` raises, so that number is never on a real pack: scanned on the floor, it answers «не знайдено» instead of crediting anybody. Nothing is written to the database. Without the parameter the button prints the text/bitmap pair exactly as before.
 
-The route is meant to be `POST /api/v1/admin/printers/{code}/test?unit_qr_mode=native` (or `bitmap`), behind the same `MANAGE_SYSTEM` as «Тестовий друк». **Pending:** `api/routers/admin.py` does not pass the parameter yet, so today the button prints the old text/bitmap pair whatever the query says; the printer day cannot start until that route is wired. On the printer day, in order:
+The route is `POST /api/v1/admin/printers/{code}/test?unit_qr_mode=native` (or `bitmap`), behind the same `MANAGE_SYSTEM` as «Тестовий друк». No button in the panel sends the parameter — «Тестовий друк» still prints the text/bitmap pair — so the printer day calls the route directly (DevTools or `curl` with the signed-in cookie, from the plant LAN). On the printer day, in order:
 
 1. `spec`, `native` — three labels. The first one whose symbol is sharp and which a wedge scanner at a station reads as `0000000000` is the verdict: data mode `1` changes nothing; `3` or `5` alone means `QR_MODE` becomes that value (one constant, one commit) and the plant stays native. **Count what comes off the roll**: a fourth, near-blank label after the three is the trailer feeding, and then the one-job-per-serial question above goes to the owner before the first real run.
 2. `spec`, `bitmap` — only if all three native labels came out blank or wrong: a readable symbol here means `UNIT_QR_RENDER=bitmap` on the server (next section).
@@ -325,7 +325,7 @@ Scan each label with the wedge scanner the stations will use, not with a phone: 
 
 `UNIT_QR_RENDER` is read from `Backend/.env`, and `.github/workflows/deploy.yml` **rewrites that file from scratch on every main push** (the first `echo` uses `>`). So a value typed into it by hand on the server lasts until the next deploy, which puts the plant back on native — the mode the verdict just ruled out — without an error anywhere.
 
-- **The switch that lasts** is a GitHub repository Variable `UNIT_QR_RENDER` (`bitmap`), carried into the env file by a line in `deploy.yml` in the pattern of `CORS_ORIGINS` and `FACTORY_LAN_CIDRS`: `echo "UNIT_QR_RENDER=${{ vars.UNIT_QR_RENDER || 'native' }}" >> ./Backend/.env`. **Pending:** that line is not in `deploy.yml` yet; until it is, no bitmap verdict survives a deploy.
+- **The switch that lasts** is a GitHub repository Variable `UNIT_QR_RENDER` (`bitmap`), carried into the env file by a line in `deploy.yml` in the pattern of `CORS_ORIGINS` and `FACTORY_LAN_CIDRS`: `echo "UNIT_QR_RENDER=${{ vars.UNIT_QR_RENDER || 'native' }}" >> ./Backend/.env`. The line is in `deploy.yml`; with the Variable unset the plant stays native.
 - **The switch for this afternoon**: add `UNIT_QR_RENDER=bitmap` to `Backend/.env` on the server and run `docker compose up -d backend`. `docker compose restart` does not re-read `env_file`, so a restart alone changes nothing. Set the Variable as well, or the next main push undoes it.
 
 ### The table-QR sheet

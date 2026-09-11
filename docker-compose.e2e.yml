@@ -1,0 +1,161 @@
+# =============================================================================
+# The browser-flow stack (batch «З»; docs/testing.md, «Browser flows run on
+# their own stack»). Playwright drives it from Frontend/e2e/, and it is the
+# only place a browser flow may write to:
+#
+#     cd Frontend && npm run e2e     # build, up, seed, the specs, down -v
+#
+# Why a stack of its own, in one line each: a station writes `stage_events`,
+# which is append-only, and the foreman panel writes today's shift, so a flow
+# run against the dev database leaves rows the application cannot take back.
+# Here every row lives in the `e2e-pgdata` volume, and Frontend/e2e/stack.ts
+# ends every run with `down -v`, whether the specs passed or not.
+#
+# What is deliberately NOT here: the bot (this stack has no token, and two
+# pollers on one token steal each other's updates), certbot, the audio socket,
+# MPD, the Google Drive keys, and the host's /dev. The printers are MOCK: the
+# migration that seeds `printers.device_fallback` reads the three PRINTER_*
+# variables below, and scripts/e2e_seed.py refuses to go on if any card came
+# out pointing at a device.
+#
+# Its own images as well: `build` writes prometheya-e2e-backend:local and
+# prometheya-e2e-frontend:local, so nothing here re-tags or rebuilds the images
+# the local app runs on. Docker's layer cache is shared, which is what keeps
+# the rebuild cheap.
+# =============================================================================
+
+# Its own compose project, for the reason docker-compose.staging.yml gives:
+# without this line the project name comes from the directory, the stack lands
+# in the dev stack's project, and `down -v` would reach for the dev volumes.
+name: prometheya-e2e
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+psycopg://e2e:e2e@db:5432/prometheya_e2e
+  REDIS_URL: redis://redis:6379/0
+  # Minted per run by Frontend/e2e/stack.ts and never written down. Empty
+  # means somebody ran `up` by hand, and the backend refuses to boot saying so.
+  JWT_SECRET_KEY: ${E2E_JWT_SECRET:-}
+  COOKIE_SECURE: "false"
+  FRONTEND_URL: http://localhost:3099
+  # A browser on the host reaches the published port through the gateway of
+  # the network below, so the backend sees 172.29.77.1 and not a 192.168.0.x
+  # address. Without this line the STATION and BIND gates refuse every station
+  # and phone request the flows make. Private and this network only.
+  FACTORY_LAN_CIDRS: 127.0.0.0/8,::1/128,172.29.77.0/24
+  # The production value: nginx reaches the backend from 172.29.77.0/24.
+  TRUSTED_PROXY_CIDRS: 127.0.0.0/8,::1/128,172.16.0.0/12
+  PRINTER_DEVICE: MOCK
+  PRINTER_BATTERIES: MOCK
+  PRINTER_SPEC: MOCK
+
+services:
+  db:
+    # Production's major, for the reason docker-compose.yml gives.
+    image: postgres:15-alpine
+    # Throwaway credentials in a committed file, fine for the reason the
+    # staging stack gives and for one more: no port is published, so only the
+    # containers on this network can reach the socket at all.
+    environment:
+      POSTGRES_USER: e2e
+      POSTGRES_PASSWORD: e2e
+      POSTGRES_DB: prometheya_e2e
+    volumes:
+      - e2e-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U e2e -d prometheya_e2e"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks:
+      - e2e
+
+  redis:
+    # The login sessions and the rate limiter. Fresh per run, so a limit one
+    # run spent is never the next run's 429.
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks:
+      - e2e
+
+  # One-shot, and `profiles` keeps it out of `up`: stack.ts runs it with
+  # `run --rm seed` after the database is up and BEFORE the backend starts.
+  # The image's ENTRYPOINT is prestart.sh, which migrates the empty database
+  # to head and then execs the command below. Seeding before the backend boots
+  # is what makes the kiosk password count: the backend reads `kiosk_settings`
+  # once at startup, and a password written after that would leave every
+  # station open.
+  seed:
+    profiles: ["seed"]
+    image: prometheya-e2e-backend:local
+    pull_policy: never
+    command: ["python", "/app/e2e_seed.py"]
+    environment:
+      <<: *backend-env
+      E2E_KIOSK_PASSWORD: ${E2E_KIOSK_PASSWORD:-}
+    volumes:
+      - ./scripts/e2e_seed.py:/app/e2e_seed.py:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - e2e
+
+  backend:
+    build:
+      context: ./Backend
+      dockerfile: Dockerfile
+    image: prometheya-e2e-backend:local
+    # The image's own ENTRYPOINT and CMD: prestart.sh, then one uvicorn with
+    # no --workers, exactly as the plant runs it.
+    environment: *backend-env
+    healthcheck:
+      # /health is 200 only when the database, Redis and the scheduler are up.
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - e2e
+
+  frontend:
+    build:
+      context: ./Frontend
+      dockerfile: Dockerfile
+    image: prometheya-e2e-frontend:local
+    # Loopback only, and not 80/443/3000, which the local app holds. No
+    # certificate volume: start-nginx.sh then serves plain http, which is the
+    # LAN path the stations use.
+    ports:
+      - "127.0.0.1:3099:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - e2e
+
+networks:
+  e2e:
+    driver: bridge
+    # Pinned, because FACTORY_LAN_CIDRS above has to name it. Clear of the
+    # 172.17-172.20 networks docker already hands out on this machine.
+    ipam:
+      config:
+        - subnet: 172.29.77.0/24
+
+volumes:
+  e2e-pgdata:
