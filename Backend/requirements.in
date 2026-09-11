@@ -49,6 +49,13 @@ sentry-sdk[fastapi]>=2.0.0
 # preview, so what the owner approves is what comes off the roll.
 Pillow>=10.0.0
 
+# The QR matrix for the two things that cannot be spelled as text commands
+# («З-2», 11.09.2026): the table-QR sheet, a Pillow PNG, and the bitmap
+# fallback of the unit label when a printer refuses the native EZPL QR
+# command. Only the pure-Python matrix is used — no [pil] extra, Pillow is
+# pinned above — and the package has no dependencies of its own.
+qrcode>=8.0
+
 # --- Worker photos ---
 # python-multipart is what lets FastAPI read an UploadFile at all; without it
 # the app does not merely reject the upload, it raises on import of the route.

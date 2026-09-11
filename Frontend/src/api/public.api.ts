@@ -49,6 +49,21 @@ export const PublicQualitySchema = z.object({
 });
 export type PublicQuality = z.infer<typeof PublicQualitySchema>;
 
+/**
+ * Today's scanned production, for the wall display (batch «З»).
+ *
+ * Four counts and no names, for the same reason the quality tile has none:
+ * who scanned what is the foreman's dashboard, behind a right, and never the
+ * wall.
+ */
+export const ProductionTodaySchema = z.object({
+    assembled: z.number().int(),
+    welded: z.number().int(),
+    soldered: z.number().int(),
+    ready: z.number().int(),
+});
+export type ProductionToday = z.infer<typeof ProductionTodaySchema>;
+
 export const publicApi = {
     getLeaderboard: async (): Promise<PublicLeaderboardRow[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/public/leaderboard');
@@ -65,5 +80,12 @@ export const publicApi = {
             '/api/v1/public/quality/today',
         );
         return validate(PublicQualitySchema, res.data, 'public/quality/today');
+    },
+
+    getProductionToday: async (): Promise<ProductionToday> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/public/production-today',
+        );
+        return validate(ProductionTodaySchema, res.data, 'public/production-today');
     },
 };

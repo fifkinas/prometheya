@@ -35,19 +35,32 @@ the head. `ezpl_graphic` also still exists, and has exactly one caller left:
 the diagnostic test print, which sends a text label and a bitmap label back to
 back so that one press of «Тестовий друк» settles whether these machines
 understand `GW` at all.
+
+**The unit label («З-2», 11.09.2026) carries the one thing that cannot be
+spelled in font D: a QR.** `unit_qr_items` lays it out as `TextItem`s plus one
+`QrItem`, through the same `ezpl_items` envelope. The QR goes out as the native
+EZPL `W` command by default and as a `GW` bitmap of just the symbol when
+`UNIT_QR_RENDER=bitmap` — the text beside it stays `A` commands either way, so
+the fallback risks only the symbol and never the serial a person can read. Which
+of the two the plant runs is the «З-0» printer day's verdict (docs/printing.md).
 """
 
 from __future__ import annotations
 
 import io
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+import qrcode  # type: ignore[import-untyped]
 from PIL import Image, ImageDraw, ImageFont
 
+from core.battery_article import title_fits
+from core.logger import logger
 from core.printer_registry import PrinterRecord, ezpl_setup
+from core.serials import SERIAL_RE
 
 # 203 dpi is 7.992 dots/mm, and every coordinate in the existing labels is built
 # on the rounded 8. Keeping the same constant keeps old and new labels agreeing
@@ -330,6 +343,32 @@ class TextItem:
     bold: bool = False
 
 
+@dataclass(frozen=True)
+class QrItem:
+    """One QR symbol: where its top-left module lands and how many dots a module is.
+
+    `data` is what the symbol encodes and nothing else — for the unit label the
+    bare ten digits, because a wedge scanner types exactly what it reads into
+    whatever field has the focus. `bitmap` is how it reaches the head: False is
+    the native EZPL `W` command, True a `GW` picture of the symbol drawn here.
+    The preview draws both the same way, from the same matrix.
+
+    `input_mode` is the `W` command's data-mode field; None is `QR_MODE`. Only
+    the «З-0» diagnostic sets it, to print one label per candidate mode.
+    """
+
+    x: int
+    y: int
+    mul: int
+    data: str
+    bitmap: bool = False
+    input_mode: str | None = None
+
+
+# Everything a label can be made of. The four older stickers are all text.
+LabelItem = TextItem | QrItem
+
+
 def _text_command(item: TextItem) -> bytes:
     return (
         f"A{item.font},{item.x},{item.y},{item.mult},{item.mult},0,0,".encode("ascii")
@@ -338,8 +377,42 @@ def _text_command(item: TextItem) -> bytes:
     )
 
 
+def _qr_command(item: QrItem, printer: PrinterRecord) -> bytes:
+    """The symbol as the printer is told to burn it — spelled, or drawn.
+
+    A CR or LF in the data would end the command early and hand the rest of the
+    string to the printer as commands of its own, so it raises instead of being
+    stripped: a QR that silently encodes something else is worse than none.
+    """
+    if "\r" in item.data or "\n" in item.data:
+        raise ValueError("QR data may not contain a line break")
+    if item.bitmap:
+        symbol = qr_image(item.data, item.mul)
+        # `GW` rows are whole bytes, and Pillow pads a row with CLEAR bits —
+        # which `mono_rows` inverts into black for a machine that reads a set
+        # bit as ink. Padding with white here keeps a 126-dot symbol from
+        # growing a two-dot black stripe down its right edge.
+        padded = Image.new("1", ((symbol.width + 7) // 8 * 8, symbol.height), 1)
+        padded.paste(symbol, (0, 0))
+        return _graphic_command(padded, item.x, item.y, printer)
+    data = item.data.encode("ascii")
+    input_mode = item.input_mode or QR_MODE
+    return (
+        f"W{item.x},{item.y},{input_mode},{QR_TYPE},{QR_EC},{QR_MASK},"
+        f"{item.mul},{len(data)},{QR_ROTATE}\r\n".encode("ascii")
+        + data
+        + b"\r\n"
+    )
+
+
+def _item_command(item: LabelItem, printer: PrinterRecord) -> bytes:
+    if isinstance(item, QrItem):
+        return _qr_command(item, printer)
+    return _text_command(item)
+
+
 def ezpl_items(
-    labels: Sequence[Sequence[TextItem]], printer: PrinterRecord, extra: str = ""
+    labels: Sequence[Sequence[LabelItem]], printer: PrinterRecord, extra: str = ""
 ) -> bytes:
     """A complete print job: one `^L…E` block per label in `labels`.
 
@@ -351,12 +424,16 @@ def ezpl_items(
 
     A list per label rather than one block and a copy count, because the worker
     sticker's labels are not identical: each one carries its own number.
+
+    A `QrItem` is spelled in place, between the `A` commands of its label; a
+    label made only of `TextItem`s comes out byte for byte as it did before the
+    QR existed, which is what the four older kinds' tests hold it to.
     """
     job = bytearray(ezpl_setup(printer, extra=extra).encode("ascii"))
     for items in labels:
         job.extend(b"^L\r\n")
         for item in items:
-            job.extend(_text_command(item))
+            job.extend(_item_command(item, printer))
         job.extend(b"E\r\n")
     job.extend(b"^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n")
     return bytes(job)
@@ -396,6 +473,39 @@ def _mono_font(bold: bool, size: int) -> ImageFont.FreeTypeFont:
     )
 
 
+def mono_font(bold: bool, size: int) -> ImageFont.FreeTypeFont:
+    """DejaVu Sans Mono at `size` pixels, the face every picture here is drawn in.
+
+    Public for the table-QR sheet (`services/workplace_qr.py`): it is the one
+    font the image is known to carry with Cyrillic in it, and a second lookup
+    elsewhere would be a second way for «Стіл зварювання» to come out as boxes.
+    """
+    return _mono_font(bold, size)
+
+
+def qr_matrix(data: str, border: int = 0) -> list[list[bool]]:
+    """The QR module grid for `data`, True for a dark module.
+
+    Error correction M and the smallest version that holds the data — for ten
+    digits that is version 1, 21 x 21. `border` is the quiet zone in modules:
+    none for a label, where the layout keeps the zone clear itself, four for a
+    sheet a phone camera reads off a table.
+    """
+    code = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=border)
+    code.add_data(data)
+    code.make(fit=True)
+    return [[bool(module) for module in row] for row in code.get_matrix()]
+
+
+def qr_image(data: str, mul: int, border: int = 0) -> Image.Image:
+    """The same grid as a black-on-white mode «1» picture, `mul` pixels a module."""
+    matrix = qr_matrix(data, border)
+    size = len(matrix)
+    grid = Image.new("1", (size, size), 1)
+    grid.putdata([0 if dark else 255 for row in matrix for dark in row])
+    return grid.resize((size * mul, size * mul), Image.Resampling.NEAREST)
+
+
 _PROBE = ImageDraw.Draw(Image.new("1", (1, 1)))
 
 
@@ -419,7 +529,7 @@ def _font_for_cell(bold: bool, cell_width: int) -> ImageFont.FreeTypeFont:
     return best
 
 
-def render_items(items: Sequence[TextItem], printer: PrinterRecord) -> Image.Image:
+def render_items(items: Sequence[LabelItem], printer: PrinterRecord) -> Image.Image:
     """Placed strings, as pixels, for the browser preview.
 
     Black on white, at the exact dot size of the roll in that machine, drawn in
@@ -435,6 +545,11 @@ def render_items(items: Sequence[TextItem], printer: PrinterRecord) -> Image.Ima
     image = Image.new("1", (printer.width_mm * DOTS_PER_MM, printer.height_mm * DOTS_PER_MM), 1)
     draw = ImageDraw.Draw(image)
     for item in items:
+        if isinstance(item, QrItem):
+            # Native or bitmap, the head burns the same modules; the preview
+            # cannot tell the two apart and should not try.
+            image.paste(qr_image(item.data, item.mul), (item.x, item.y))
+            continue
         cell_width = EZPL_CELLS.get(item.font, (CELL_W, CELL_H))[0]
         draw.text(
             (item.x, item.y),
@@ -497,11 +612,213 @@ def ezpl_graphic(image: Image.Image, printer: PrinterRecord) -> bytes:
     all: if it does, the drawn label can come back; if it does not, this
     function and `printers.graphic_invert` go together.
     """
-    raw, bytes_per_row = mono_rows(image, set_bit_is_black=not printer.graphic_invert)
     job = bytearray(ezpl_setup(printer).encode("ascii"))
     job.extend(b"^L\r\n")
-    job.extend(f"GW0,0,{bytes_per_row},{image.height},".encode("ascii"))
-    job.extend(raw)
-    job.extend(b"\r\nE\r\n")
+    job.extend(_graphic_command(image, 0, 0, printer))
+    job.extend(b"E\r\n")
     job.extend(b"^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n")
     return bytes(job)
+
+
+def _graphic_command(image: Image.Image, x: int, y: int, printer: PrinterRecord) -> bytes:
+    """One `GW` command: the bitmap at (x, y), packed the way the card says.
+
+    Shared by the diagnostic label above and the bitmap unit QR, so the two
+    spell `GW` identically and one printer-day answer covers both.
+    """
+    raw, bytes_per_row = mono_rows(image, set_bit_is_black=not printer.graphic_invert)
+    return f"GW{x},{y},{bytes_per_row},{image.height},".encode("ascii") + raw + b"\r\n"
+
+
+# ==========================================
+# THE UNIT LABEL («З-2», 11.09.2026)
+# ==========================================
+# One per assembled battery: a QR of the bare serial, the serial again for a
+# person, the article and the day it was made. Read by a wedge scanner at every
+# station after this one, so the symbol is the point of the label and the text
+# is the fallback when the symbol is scuffed.
+
+UNIT_QR_NATIVE = "native"
+UNIT_QR_BITMAP = "bitmap"
+UNIT_QR_MODES = (UNIT_QR_NATIVE, UNIT_QR_BITMAP)
+
+# Read at render time, not at import, so switching the fallback on needs no
+# rebuild — the «З-0» printer day may end with «native prints nothing on this
+# machine» and the plant still has to label batteries that afternoon. Read from
+# the backend env file, which the deploy workflow rewrites from scratch on every
+# main push: a switch that has to outlive the next deploy belongs in the
+# workflow, not in a hand edit on the server (docs/printing.md says how).
+UNIT_QR_ENV = "UNIT_QR_RENDER"
+
+# The Godex EZPL QR command, in its documented form
+#   W{x},{y},{mode},{type},{ec},{mask},{mul},{len},{rotate} CRLF {data} CRLF
+# NOT yet proven on these machines. There is no Godex manual in this repository
+# and no label in the plant has ever carried a QR, so every value below is the
+# documented form rather than a measurement — the same standing as font `G`'s
+# cell above. The «З-0» printer day settles it: a diagnostic per render mode
+# («Тестовий друк» with `unit_qr_mode`), and if the native one comes out blank
+# the verdict is `UNIT_QR_RENDER=bitmap`, or a corrected constant here.
+#
+# The data-mode field is the least certain of them, so the native diagnostic
+# prints one label per candidate in `QR_INPUT_MODES_TRIED` rather than one:
+# a blank label in one data mode must not be read as «W does not work» when
+# another mode would have printed. Numeric is the default because the payload
+# is always ten ASCII digits (`unit_qr_items` refuses anything else), and
+# numeric is the mode whose framing of digits is not in question. That the
+# numbers below mean numeric, binary and mixed is the documented form, unseen.
+QR_INPUT_NUMERIC = "1"
+QR_INPUT_BINARY = "3"  # the `len` field already carries the byte count this mode needs
+QR_INPUT_MIXED = "5"  # last on the diagnostic: its data framing is the least known
+QR_INPUT_MODES_TRIED = (QR_INPUT_NUMERIC, QR_INPUT_BINARY, QR_INPUT_MIXED)
+QR_MODE = QR_INPUT_NUMERIC  # unverified until the printer day, like the rest
+QR_TYPE = "2"  # model 2, the QR every phone and wedge scanner reads
+QR_EC = "M"  # 15 % error correction: a scuffed corner still scans
+QR_MASK = "8"  # 8 = let the printer choose the mask pattern
+QR_ROTATE = "0"
+
+# Dots per module. Four is 0.5 mm at 203 dpi, the smallest a handheld wedge
+# scanner reads reliably; eight is 1 mm, past which a bigger symbol only takes
+# room from the text. Between them the layout takes the largest that fits.
+QR_MIN_MUL = 4
+QR_MAX_MUL = 8
+
+# The quiet zone a scanner needs around the symbol, in modules, kept clear on
+# the sides that face text. The edge of the roll does the job on the others.
+QR_QUIET_MODULES = 4
+
+
+def unit_qr_mode() -> str:
+    """`native` or `bitmap`, from the environment at the moment of rendering.
+
+    An unrecognised value prints natively and says so in the log. Refusing
+    would stop every unit label in the plant over a typo in an env file; the
+    native command is the primary and the log names what was ignored.
+    """
+    raw = os.getenv(UNIT_QR_ENV, "")
+    value = raw.strip().lower() or UNIT_QR_NATIVE
+    if value not in UNIT_QR_MODES:
+        logger.warning(f"[ДРУК] {UNIT_QR_ENV}={raw!r} не розпізнано — QR друкується командою W.")
+        return UNIT_QR_NATIVE
+    return value
+
+
+def _unit_text_mult(chars: int, rows: int, room_w: int, room_h: int) -> int | None:
+    """The largest font-D multiplier at which `rows` lines of `chars` fit the room."""
+    for mult in range(MAX_MULTIPLIER, 0, -1):
+        pitch = round(CELL_H * mult * LINE_PITCH)
+        if chars * CELL_W * mult <= room_w and CELL_H * mult + (rows - 1) * pitch <= room_h:
+            return mult
+    return None
+
+
+def _unit_qr_mul(
+    modules: int, avail_w: int, avail_h: int, chars: int, rows: int, row_under: bool
+) -> int | None:
+    """The largest module size at which the symbol and its text column fit the roll."""
+    for mul in range(QR_MAX_MUL, QR_MIN_MUL - 1, -1):
+        side = modules * mul
+        gap = QR_QUIET_MODULES * mul
+        if side + (gap + CELL_H if row_under else 0) > avail_h:
+            continue
+        if _unit_text_mult(chars, rows, avail_w - side - gap, side) is None:
+            continue
+        return mul
+    return None
+
+
+def unit_qr_items(
+    serial: str,
+    article: str,
+    date_text: str,
+    printer: PrinterRecord,
+    mode: str | None = None,
+    input_mode: str | None = None,
+) -> list[LabelItem]:
+    """One unit label, laid out for the roll in whichever machine it goes to.
+
+    Two layouts, and the roll decides between them, never the text:
+
+    - **full** — the symbol top-left, the serial and the date beside it, the
+      article across the whole width underneath. The 58 x 40 spec roll: 1 mm
+      modules, a 21 mm symbol.
+    - **compact** — the symbol and the serial beside it, nothing else. The
+      65 x 20 battery roll, «З-0»'s pre-agreed third option: 20 mm of height is a
+      symbol or three lines of text, not both.
+
+    The full layout wins only when it does not cost the symbol a single dot of
+    module size against the compact one — the QR is what every later station
+    reads, so text never buys room from it. A roll too small even for the
+    compact layout at 0.5 mm modules is refused in `plan_label`'s own words.
+
+    The article line is guarded by `title_fits`, the 27 characters the spec roll
+    holds in font D at multiplier 1, and by the width of the roll actually in
+    use; one that fails either is left off rather than run off the edge — the
+    serial is what identifies the pack, the article is a courtesy to a person.
+
+    `mode` and `input_mode` are for the diagnostic label; everything else
+    passes None and gets `UNIT_QR_RENDER` and `QR_MODE`.
+    """
+    if not SERIAL_RE.fullmatch(serial):
+        raise ValueError(f"not a unit serial: {serial!r}")
+    chosen = unit_qr_mode() if mode is None else mode
+    if chosen not in UNIT_QR_MODES:
+        raise ValueError(f"unknown unit QR mode: {chosen!r}")
+    bitmap = chosen == UNIT_QR_BITMAP
+
+    margin = MARGIN_MM * DOTS_PER_MM
+    avail_w = printer.width_mm * DOTS_PER_MM - 2 * margin
+    avail_h = printer.height_mm * DOTS_PER_MM - 2 * margin
+    modules = len(qr_matrix(serial))
+
+    heading = ezpl_field(article)
+    show_article = bool(heading) and title_fits(heading) and len(heading) * CELL_W <= avail_w
+    date_line = ezpl_field(date_text)
+    column_chars = max(len(serial), len(date_line))
+
+    # The full layout is sized with its article row reserved whether or not
+    # this article prints, so the choice of layout and the module size depend
+    # on the roll alone. The position does not: the block is centred on the
+    # ink it actually carries, as the big labels are, so an article that is
+    # left off (or a longer one) moves the symbol by a few millimetres.
+    full = _unit_qr_mul(modules, avail_w, avail_h, column_chars, 2, row_under=True)
+    compact = _unit_qr_mul(modules, avail_w, avail_h, len(serial), 1, row_under=False)
+    if compact is None:
+        raise LabelOverflowError(
+            "Наклейка занадто мала для друку. Перевірте розміри в картці принтера."
+        )
+
+    if full is not None and full >= compact:
+        side = modules * full
+        gap = QR_QUIET_MODULES * full
+        mult = _unit_text_mult(column_chars, 2, avail_w - side - gap, side) or 1
+        pitch = round(CELL_H * mult * LINE_PITCH)
+        block_w = max(side + gap + column_chars * CELL_W * mult, len(heading) * CELL_W)
+        if not show_article:
+            block_w = side + gap + column_chars * CELL_W * mult
+        block_h = side + (gap + CELL_H if show_article else 0)
+        left = margin + (avail_w - block_w) // 2
+        top = margin + (avail_h - block_h) // 2
+        column_x = left + side + gap
+        column_y = top + (side - (CELL_H * mult + pitch)) // 2
+        items: list[LabelItem] = [
+            QrItem(left, top, full, serial, bitmap, input_mode),
+            TextItem(EZPL_FONT, column_x, column_y, mult, serial, True),
+        ]
+        if date_line:
+            items.append(TextItem(EZPL_FONT, column_x, column_y + pitch, mult, date_line))
+        if show_article:
+            items.append(TextItem(EZPL_FONT, left, top + side + gap, 1, heading))
+        return items
+
+    side = modules * compact
+    gap = QR_QUIET_MODULES * compact
+    mult = _unit_text_mult(len(serial), 1, avail_w - side - gap, side) or 1
+    block_w = side + gap + len(serial) * CELL_W * mult
+    left = margin + (avail_w - block_w) // 2
+    top = margin + (avail_h - side) // 2
+    return [
+        QrItem(left, top, compact, serial, bitmap, input_mode),
+        TextItem(
+            EZPL_FONT, left + side + gap, top + (side - CELL_H * mult) // 2, mult, serial, True
+        ),
+    ]

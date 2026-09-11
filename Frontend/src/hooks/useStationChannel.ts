@@ -1,0 +1,129 @@
+import { useEffect, useRef, useState } from 'react';
+import { useQueryClient, type QueryKey } from '@tanstack/react-query';
+
+/**
+ * Live updates for one production topic — a station's `station:<code>` or the
+ * plant-wide `production` panel — over the /ws the kiosk already holds.
+ *
+ * The dashboard channel's idea (useDashboardChannel.ts), narrowed to a topic:
+ * the server says "something behind this topic changed" and every query the
+ * screen named is refetched through its own gated endpoint. The socket never
+ * carries the numbers, so it never has to know who may see them.
+ *
+ * `isLive` turns true only on the server's ack for THIS topic. A refused
+ * subscription (off the LAN, a locked kiosk) keeps its socket and the screen
+ * stays on the caller's `refetchInterval`. That interval stays in place even
+ * when live — stations 30 s, the dashboard 120 s — because a socket can die
+ * quietly, and a screen that looks live while showing stale numbers is worse
+ * than a slow one.
+ */
+
+const WS_PROTOCOL = location.protocol === 'https:' ? 'wss:' : 'ws:';
+const WS_URL = `${WS_PROTOCOL}//${location.host}/ws`;
+
+// Stations on one switch lose the network together; a fixed delay would bring
+// them back in lockstep, every retry landing on the server in the same
+// instant. The jitter spreads them over a second.
+const RECONNECT_BASE_MS = 3_000;
+const RECONNECT_JITTER_MS = 500;
+
+function reconnectDelay(): number {
+    return Math.round(RECONNECT_BASE_MS + (Math.random() * 2 - 1) * RECONNECT_JITTER_MS);
+}
+
+interface ChannelMessage {
+    type?: string;
+    topic?: unknown;
+}
+
+export function useStationChannel(
+    topic: string,
+    keys: readonly QueryKey[],
+    enabled: boolean,
+): boolean {
+    const queryClient = useQueryClient();
+    const [isLive, setIsLive] = useState(false);
+
+    // The keys are only read inside the socket callback, so they are kept out
+    // of the effect below: a caller passing a fresh array literal on every
+    // render — the same keys or a new day's — must not reopen the connection.
+    // Written in an effect, not during render, for the React Compiler.
+    const keysRef = useRef(keys);
+    useEffect(() => {
+        keysRef.current = keys;
+    }, [keys]);
+
+    useEffect(() => {
+        if (!enabled) return;
+
+        let socket: WebSocket | null = null;
+        let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+        // Also what silences this effect's sockets once it is cleaned up: a
+        // browser delivers `close` after the fact, and a late event from the
+        // previous topic's socket must not touch the new one's state.
+        let closedByUs = false;
+
+        const connect = () => {
+            if (closedByUs) return;
+
+            const current = new WebSocket(WS_URL);
+            socket = current;
+
+            current.onopen = () => {
+                if (closedByUs) return;
+                // Sent on every open, so a reconnect subscribes again: the
+                // server's subscription lived on the socket that died.
+                current.send(JSON.stringify({ action: 'subscribe', topic }));
+            };
+
+            current.onmessage = (event) => {
+                if (closedByUs) return;
+                let message: ChannelMessage;
+                try {
+                    message = JSON.parse(event.data as string) as ChannelMessage;
+                } catch {
+                    return;
+                }
+
+                switch (message.type) {
+                    case 'ping':
+                        // The server drops sockets that say nothing for 60 s.
+                        current.send(JSON.stringify({ action: 'pong' }));
+                        break;
+                    case 'subscribed':
+                        if (message.topic === topic) setIsLive(true);
+                        break;
+                    case 'subscribe_error':
+                        // Not fatal: the poll still refreshes the screen, slower.
+                        if (message.topic === topic) setIsLive(false);
+                        break;
+                    case 'topic_update':
+                        if (message.topic !== topic) break;
+                        for (const queryKey of keysRef.current) {
+                            void queryClient.invalidateQueries({ queryKey });
+                        }
+                        break;
+                }
+            };
+
+            current.onclose = () => {
+                if (closedByUs) return;
+                setIsLive(false);
+                reconnectTimer = setTimeout(connect, reconnectDelay());
+            };
+
+            current.onerror = () => current.close();
+        };
+
+        connect();
+
+        return () => {
+            closedByUs = true;
+            if (reconnectTimer) clearTimeout(reconnectTimer);
+            socket?.close();
+            setIsLive(false);
+        };
+    }, [topic, enabled, queryClient]);
+
+    return isLive;
+}

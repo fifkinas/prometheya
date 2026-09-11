@@ -25,7 +25,10 @@ is why they are pinned here rather than left to the files that implement them:
     eleven rights, over two wider ones on 05.09.2026. The twelfth arrived on
     11.09.2026 without anybody widening the shape: PRINT_FOR_OTHERS was split
     off VIEW_ALL_LOGS, which the bundle already held, and a split names a
-    capability rather than handing out a new one. The line the shape draws
+    capability rather than handing out a new one. The thirteenth and
+    fourteenth, VIEW_PRODUCTION and MANAGE_PRODUCTION, arrived the same day
+    and did widen it, on purpose: running the scanned shop floor is part of
+    the working day, and neither is a director's key. The line the shape draws
     is the point of it: everything one working day needs, and none of the
     director's keys. A right that creeps into this list in a later edit is the
     one failure this file exists to catch, the same way `test_permissions.py`
@@ -87,6 +90,11 @@ OPERATIONAL_DAY = (
     # 11.09.2026, e3a9f6c1b724: split off VIEW_ALL_LOGS above, so the shape
     # did not widen — the bundle keeps printing for others as it did.
     Permission.PRINT_FOR_OTHERS,
+    # 11.09.2026, a3f7d1c5e982 (batch «З»): the scanned shop floor, seen and
+    # run. These two DID widen the shape, deliberately — new capabilities,
+    # not a split — and neither is one of the director's keys below.
+    Permission.VIEW_PRODUCTION,
+    Permission.MANAGE_PRODUCTION,
 )
 
 # The keys the shift supervisor deliberately does NOT get, each named because
@@ -138,11 +146,13 @@ def migration():
 
 
 def test_the_shift_lead_holds_exactly_the_operational_day():
-    """Twelve rights, in order, and not a thirteenth.
+    """Fourteen rights, in order, and not a fifteenth.
 
     Eleven until 11.09.2026, when PRINT_FOR_OTHERS was split off VIEW_ALL_LOGS
     and every bundle that held both that and PRINT_LABELS kept printing for
-    others under the new name — a rename of a capability, not a grant.
+    others under the new name — a rename of a capability, not a grant. The
+    same day batch «З» added the two shop-floor rights, and those ARE a grant:
+    the owner's plan names this bundle among the four that run the floor.
 
     Equality rather than a subset check: the owner may tick another box in
     «Системні ролі» any morning and that is the point of bundles being data,
@@ -237,13 +247,14 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
     Twenty since 11.09.2026, and not because of the relabel: PRINT_FOR_OTHERS
     was split off VIEW_ALL_LOGS by e3a9f6c1b724, and a split lands in every
     bundle that could already print for somebody else, this one included.
+    Twenty-two the same day, with the two shop-floor rights of a3f7d1c5e982.
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 20
+    assert len(director.permissions) == 22
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 
@@ -289,8 +300,21 @@ def print_for_others_migration():
     return module
 
 
-def test_the_migrations_freeze_the_same_twelve_rights(migration, print_for_others_migration):
-    """The two copies of shape A, compared as text.
+@pytest.fixture(scope="module")
+def production_migration():
+    """`a3f7d1c5e982`, loaded the same way and for the same reason as above."""
+    path = MIGRATION.parent / "a3f7d1c5e982_production_floor.py"
+    spec = importlib.util.spec_from_file_location("a3f7d1c5e982_production_floor", path)
+    assert spec and spec.loader, path
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_migrations_freeze_the_same_fourteen_rights(
+    migration, print_for_others_migration, production_migration
+):
+    """The copies of shape A, compared as text.
 
     `b6e4d9a2c751` spells its list out as strings and imports nothing from
     `core.*`, which is the doctrine and is right: a migration reproduces one
@@ -305,14 +329,18 @@ def test_the_migrations_freeze_the_same_twelve_rights(migration, print_for_other
     frozen eleven, then e3a9f6c1b724's grant appended — it is the last member
     of `Permission`, so declaration order puts it at the end. The frozen list
     is not edited to match; a migration that already ran on the plant is a
-    record of what it wrote that day.
+    record of what it wrote that day. Later the same day it became three deep:
+    a3f7d1c5e982 appends the two shop-floor rights, in the order `Permission`
+    declares them.
     """
     shipped = [permission.value for permission in BUILTIN_ROLES[SHIFT_LEAD].permissions]
 
     assert SHIFT_LEAD in print_for_others_migration.BUILTIN_HOLDERS
+    assert SHIFT_LEAD in production_migration.BUILTIN_HOLDERS
     assert shipped == [
         *migration.SHIFT_LEAD_PERMISSIONS,
         print_for_others_migration.PRINT_FOR_OTHERS,
+        *production_migration.RIGHTS,
     ]
 
 

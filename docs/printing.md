@@ -24,6 +24,7 @@ The third printer is USB S/N `254607F6`, read off its own self-test page, on a 5
 | `battery_small` | `batteries` | 65 × 20 mm | 488 × 128 dots |
 | `box` | `batteries` | 65 × 20 mm | 488 × 128 dots |
 | `battery_spec` | `spec` | 58 × 40 mm | 432 × 288 dots |
+| `unit_qr` | `spec` | 58 × 40 mm | 432 × 288 dots — see [Unit QR label](#unit-qr-label-з-0з-2) |
 
 `box` moved off `spec` on 22.08.2026 — «наклейки на коробку переместить на маленькие но длинные» (owner). Two things about that move are worth knowing before anything is moved back:
 
@@ -273,3 +274,60 @@ docker compose exec backend printenv | grep PRINTER_
 ```
 
 A `MOCK` in that first column is fixed **without a deploy**, on the «Принтери та формати» screen: the «Пристрій» field is the same column.
+
+## Unit QR label (З-0/З-2)
+
+Every assembled battery carries a label with a QR of its serial — ten digits, nine of a counter and a Luhn check digit (`core/serials.py`) — and every station after assembly reads it with a wedge scanner. The payload is **the bare ten digits** (owner decision): the scanner types exactly what the symbol holds into whatever input has the focus, so a URL or a prefix would be typed into the page too. The check digit is for the other path, a scuffed label typed by hand: one wrong digit is refused instead of landing on another real pack.
+
+No label in the plant has ever carried a QR, and there is no Godex manual in this repository, so how the symbol reaches the head is the one open question of batch З. There are three routes, all built and all chosen without a deploy:
+
+| Route | How it prints | Switched by |
+|---|---|---|
+| Native | the EZPL `W` command on the `spec` printer (58 × 40), the text as the usual `A` commands | default — `UNIT_QR_RENDER` unset or `native` |
+| Bitmap | a `GW` picture of **just the symbol**, drawn by `qrcode` + Pillow and packed by `mono_rows`, the text still `A` commands | `UNIT_QR_RENDER=bitmap` in the backend environment, read at render time — no rebuild, but see [Switching the render mode](#switching-the-render-mode) for what survives a deploy |
+| Batteries roll | `unit_qr` reassigned to the `batteries` printer (65 × 20) on «Принтери та формати»; either of the two above, in the compact layout | the label-kind dropdown |
+
+The bitmap route only ships if `GW` prints on that machine at all — the 21.08.2026 blank-label incident above is the reason to doubt it. It sends the symbol and never the serial as a picture, so if `GW` does fail, the human-readable number still comes off the roll.
+
+`W` is spelled in its documented form, `W{x},{y},{mode},{type},{ec},{mask},{mul},{len},{rotate}` CRLF `{data}` CRLF, with data mode `1` (numeric), model `2`, error correction `M`, mask `8` (automatic) and rotation `0` — the constants `QR_MODE`…`QR_ROTATE` in `services/label_render.py`. **Nothing there is measured yet**; it has the same standing as font `G`'s cell. If the printer day shows a wrong parameter, the fix is one constant. Numeric is the default because the payload is always ten ASCII digits and numeric is the one data mode whose framing of them is not in question — *if* `1` means numeric on these machines, which is the documented form and nothing more. That field is the least certain one, so the native diagnostic prints one label per candidate (`1` numeric, `3` binary, `5` mixed, `QR_INPUT_MODES_TRIED`) instead of one: a blank label in one data mode must not become the verdict «native does not work» when another data mode would have printed.
+
+**The layout follows the roll, not the text.** `unit_qr_items(serial, article, date_text, printer)` reads the size off the card the `unit_qr` kind resolves to:
+
+- **full** (58 × 40): the symbol at 1 mm a module (8 dots, 21 mm for version 1), the serial and the date `DD.MM.YYYY` beside it, the article across the width underneath;
+- **compact** (65 × 20): the symbol at 0.75 mm a module and the serial beside it at double size, nothing else — twenty millimetres of height holds a symbol or three lines of text, not both.
+
+The full layout is used only when it costs the symbol no module size against the compact one; four modules of quiet zone are kept on every side that faces text. The article line is guarded by `title_fits` (27 characters, the spec roll's width in font D) and by the width of the roll actually in use, and a longer one is left off rather than run off the edge. A roll too small for the compact layout at 0.5 mm modules (the 30 × 20 people roll, for one) is refused with `plan_label`'s own sentence.
+
+`services/unit_labels.queue_unit_labels` puts one job per serial on the ordinary queue as `{"label_kind": "unit_qr", "ezpl": …}` — rendered at submit time under `asyncio.to_thread`, like the big labels — and the dispatcher routes it by kind. Before anything is queued it refuses a switched-off printer and a missing device node in the sentences `queue_test_print` already uses, because a station PC listens on no websocket and a job failing in the drain task would fail where nobody at the assembly table can see it. A reprint is the same call with one serial; it never mints.
+
+**Every job ends with the envelope's trailing near-empty label** (`^L AD,1,1,1,1,0,0, E`, above). One job per serial is the lanes' contract, so if that trailer feeds a label, a run of 200 units costs 400 labels and every other one off the roll is blank. Nobody has watched it on the spec roll; the printer day does (step 1 below). If it does feed, the remedy is one job of N labels with a single trailer — `ezpl_items` already takes one item list per label, as the worker sticker does — with a reprint still a job of one. That is a change to the contract, not to this module alone.
+
+### Running the diagnostic
+
+`queue_test_print(code, unit_qr_mode="native" | "bitmap")` prints the unit label in that mode on the machine named by `code`, laid out for its roll, carrying the serial `0000000000`, as one job:
+
+- `bitmap` — **one** label, the line «Тест QR: РАСТР»;
+- `native` — **three** labels in this order, one per data mode, the lines «Тест QR: ТЕКСТ, режим 1», «…, режим 3», «…, режим 5». The compact layout on the batteries roll carries no article line, so there the order on the roll is what tells them apart.
+
+The sequence starts at 1 and `mint_serial(0)` raises, so that number is never on a real pack: scanned on the floor, it answers «не знайдено» instead of crediting anybody. Nothing is written to the database. Without the parameter the button prints the text/bitmap pair exactly as before.
+
+The route is meant to be `POST /api/v1/admin/printers/{code}/test?unit_qr_mode=native` (or `bitmap`), behind the same `MANAGE_SYSTEM` as «Тестовий друк». **Pending:** `api/routers/admin.py` does not pass the parameter yet, so today the button prints the old text/bitmap pair whatever the query says; the printer day cannot start until that route is wired. On the printer day, in order:
+
+1. `spec`, `native` — three labels. The first one whose symbol is sharp and which a wedge scanner at a station reads as `0000000000` is the verdict: data mode `1` changes nothing; `3` or `5` alone means `QR_MODE` becomes that value (one constant, one commit) and the plant stays native. **Count what comes off the roll**: a fourth, near-blank label after the three is the trailer feeding, and then the one-job-per-serial question above goes to the owner before the first real run.
+2. `spec`, `bitmap` — only if all three native labels came out blank or wrong: a readable symbol here means `UNIT_QR_RENDER=bitmap` on the server (next section).
+3. `batteries`, `native` then `bitmap` — the pre-agreed third option, if the 58 × 40 roll fails both.
+
+Scan each label with the wedge scanner the stations will use, not with a phone: a phone reads almost anything, and the station is the reader that counts.
+
+**Verdict: pending the printer day.**
+
+### Switching the render mode
+
+`UNIT_QR_RENDER` is read from `Backend/.env`, and `.github/workflows/deploy.yml` **rewrites that file from scratch on every main push** (the first `echo` uses `>`). So a value typed into it by hand on the server lasts until the next deploy, which puts the plant back on native — the mode the verdict just ruled out — without an error anywhere.
+
+- **The switch that lasts** is a GitHub repository Variable `UNIT_QR_RENDER` (`bitmap`), carried into the env file by a line in `deploy.yml` in the pattern of `CORS_ORIGINS` and `FACTORY_LAN_CIDRS`: `echo "UNIT_QR_RENDER=${{ vars.UNIT_QR_RENDER || 'native' }}" >> ./Backend/.env`. **Pending:** that line is not in `deploy.yml` yet; until it is, no bitmap verdict survives a deploy.
+- **The switch for this afternoon**: add `UNIT_QR_RENDER=bitmap` to `Backend/.env` on the server and run `docker compose up -d backend`. `docker compose restart` does not re-read `env_file`, so a restart alone changes nothing. Set the Variable as well, or the next main push undoes it.
+
+### The table-QR sheet
+
+`services/workplace_qr.render_qr_sheet(workplaces, base_url)` draws one A4 PNG at 300 dpi for `GET /api/v1/production/workplaces/qr-sheet.png`: a QR of `<base_url>/w/<code>` per table, with its Ukrainian name and code under it, laminated and cut on the grey lines. It is a picture for an office printer and has nothing to do with the Godex machines; it lives next to them because it reuses the same `qrcode` matrix and the DejaVu Sans Mono face `label_render` already needs for Cyrillic. The cell size is in the module docstring: 63 × 69 mm for up to twelve tables, smaller grids up to 35, and a refusal past that. No text on a card is smaller than 2 mm (`TEXT_MIN_PX`, 24 px): a table name (up to 80 characters) that would need smaller type wraps to a second line, and one that does not fit two lines even at that size is cut with an ellipsis. The code under it, 16 characters at most, always fits, and nothing is drawn past a cell's padding.

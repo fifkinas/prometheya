@@ -622,6 +622,8 @@ The socket carries a **signal, not data** — the dashboard is assembled from se
 
 `useDirectorData` keeps a slow `refetchInterval` (120 s) as a safety net: a socket can die quietly behind a proxy, and a dashboard that looks live while showing this morning's numbers is worse than a slow one. Do not remove it, and do not lower it back toward the old 15 s.
 
+The production screens (batch З) use named topics on the same socket. `{"action":"subscribe","topic":"station:<code>"|"production"}` is answered `{"type":"subscribed","topic"}` or `{"type":"subscribe_error","topic","message"}` — never a close — and thereafter `{"type":"topic_update","topic","reason"}`. `station:*` needs the factory LAN and a valid kiosk cookie, and is refused with the station's own HTTP sentences; `production` accepts that or the dashboard's management check. One socket may hold at most `WS_MAX_TOPICS_PER_SOCKET` (4) topics; the hook opens one socket per topic, so a screen never reaches the cap. `manager.notify_topic(topic, reason)` coalesces per topic: the first change in a quiet 2 s window is pushed at once, later ones collapse into one trailing push carrying the latest reason. `useStationChannel(topic, keys, enabled)` invalidates every key on its own topic's update, reports live only after the ack for that topic, and reconnects after 3 s ± 500 ms so stations that lost the network together do not come back in lockstep. The same safety net applies: stations keep a 30 s `refetchInterval`, the production dashboard 120 s.
+
 ## A write that was refused is never reported as done
 
 Three screens told the foreman his work was saved when it was not, each in its

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import secrets
@@ -61,6 +62,23 @@ WS_MAX_MESSAGE_BYTES = int(os.getenv("WS_MAX_MESSAGE_BYTES", 65536))
 WS_MAX_MESSAGES_PER_MINUTE = int(os.getenv("WS_MAX_MESSAGES_PER_MINUTE", 240))
 WS_MAX_CONNECTIONS = int(os.getenv("WS_MAX_CONNECTIONS", 500))
 WS_MAX_CONNECTIONS_PER_IP = int(os.getenv("WS_MAX_CONNECTIONS_PER_IP", 40))
+
+# At most one push per topic in this many seconds (batch «З», 11.09.2026). A
+# station scans every few seconds at the peak, and every push makes each
+# subscriber refetch its whole screen; without a window three welding tables
+# and the dashboard would turn every burst of scans into a burst of GETs. The
+# first change in a quiet window is pushed at once, so a lone scan still shows
+# up immediately; changes inside the window collapse into one trailing push at
+# its end, carrying the latest reason — nothing is lost, only merged.
+TOPIC_COALESCE_SECONDS = 2.0
+
+# At most this many topics on one socket (batch «З», 11.09.2026). A station
+# watches one topic and the production panel one; `useStationChannel` opens a
+# socket per topic. Without a cap one socket could name a new 16-character
+# station with every frame it is allowed and keep all of them registered for
+# as long as it stays connected. Four leaves room for a screen that watches
+# its own station and the panel on one socket, and then some.
+WS_MAX_TOPICS_PER_SOCKET = 4
 
 
 @dataclass(slots=True)
@@ -236,6 +254,32 @@ class ConnectionManager:
         # socket, not a separate connection.
         self.dashboard_subscribers: set[WebSocket] = set()
 
+        # Named change channels — `station:<code>` and `production` (batch «З»).
+        # The same signal-only idea as the dashboard, split by topic so a
+        # welding table is not woken by a scan at the testing bench. A topic
+        # whose last subscriber left is removed, so the map holds only what is
+        # being watched right now.
+        self.topic_subscribers: dict[str, set[WebSocket]] = {}
+        # The same membership read the other way: which topics a socket holds.
+        # It is what the per-socket cap counts, and it lets disconnect() visit
+        # only this socket's topics instead of every topic on the plant.
+        self.topics_by_socket: dict[WebSocket, set[str]] = {}
+
+        # The coalescing window's state, per topic: when the last push went
+        # out, the newest reason waiting for the trailing push, and the task
+        # that will send it. The tasks are held here because the event loop
+        # keeps only a weak reference to a task — one nobody holds can be
+        # collected mid-sleep and its push silently never happens.
+        self.topic_last_sent: dict[str, float] = {}
+        self.topic_pending: dict[str, str] = {}
+        self.topic_trailing: dict[str, asyncio.Task[None]] = {}
+
+        # The clock and the pause behind that window. Instance attributes so a
+        # test can drive the 2 s window without waiting it out; patching the
+        # modules instead would move the event loop's own clock as well.
+        self._monotonic = time.monotonic
+        self._sleep = asyncio.sleep
+
         # Where the QR codes themselves live (Redis, see QrSessionStore).
         self.sessions = QrSessionStore()
 
@@ -321,6 +365,14 @@ class ConnectionManager:
     def disconnect(self, websocket: WebSocket):
         self.active_connections.discard(websocket)
         self.dashboard_subscribers.discard(websocket)
+        for topic in self.topics_by_socket.pop(websocket, set()):
+            subscribers = self.topic_subscribers.get(topic)
+            if subscribers is None:
+                continue
+            subscribers.discard(websocket)
+            if not subscribers:
+                self.topic_subscribers.pop(topic, None)
+                self.topic_last_sent.pop(topic, None)
 
         client_ip = self.ws_to_ip.pop(websocket, None)
         if client_ip is not None:
@@ -480,6 +532,102 @@ class ConnectionManager:
             except Exception as e:
                 logger.error("[WS] Помилка розсилки дашборда, відключаю сокет: %s", e)
                 self.disconnect(connection)
+
+    # --- Topic channels (batch «З») ---
+
+    def subscribe_topic(self, websocket: WebSocket, topic: str) -> bool:
+        """
+        Adds the socket to a topic. Who may subscribe is the router's call.
+
+        False, and nothing registered, when the socket already holds
+        WS_MAX_TOPICS_PER_SOCKET other topics. Asking again for a topic the
+        socket already holds is not counted: a re-sent subscribe stays harmless.
+        """
+        held = self.topics_by_socket.setdefault(websocket, set())
+        if topic not in held and len(held) >= WS_MAX_TOPICS_PER_SOCKET:
+            logger.warning("[WS] Відмовлено в підписці на %s: ліміт каналів на сокет", topic)
+            return False
+        held.add(topic)
+        self.topic_subscribers.setdefault(topic, set()).add(websocket)
+        logger.info(
+            "[WS] Підписка на %s. Підписників: %s", topic, len(self.topic_subscribers[topic])
+        )
+        return True
+
+    async def notify_topic(self, topic: str, reason: str) -> None:
+        """
+        Tells a topic's subscribers that something behind it changed.
+
+        A signal and nothing more, for the reason `notify_dashboard` gives: the
+        station and the production panel each refetch through their own gated
+        endpoint, so the socket never has to know who may see which numbers.
+
+        Coalesced per topic (see TOPIC_COALESCE_SECONDS). While a trailing push
+        is already scheduled, a new change only replaces the reason it will
+        carry — sending now as well would put two pushes inside one window
+        whenever the loop ran the trailing task a moment late.
+        """
+        if not self.topic_subscribers.get(topic):
+            return
+
+        pending = self.topic_trailing.get(topic)
+        if pending is not None and not pending.done():
+            self.topic_pending[topic] = reason
+            return
+
+        now = self._monotonic()
+        last = self.topic_last_sent.get(topic)
+        if last is None or now - last >= TOPIC_COALESCE_SECONDS:
+            self.topic_last_sent[topic] = now
+            await self._send_topic(topic, reason)
+            return
+
+        self.topic_pending[topic] = reason
+        self.topic_trailing[topic] = asyncio.create_task(
+            self._trailing_topic_push(topic, TOPIC_COALESCE_SECONDS - (now - last))
+        )
+
+    async def _trailing_topic_push(self, topic: str, delay: float) -> None:
+        """The one push at the end of a busy window."""
+        try:
+            await self._sleep(delay)
+        except asyncio.CancelledError:
+            # Shutdown. The screens' refetch interval covers a lost signal.
+            self.topic_trailing.pop(topic, None)
+            self.topic_pending.pop(topic, None)
+            raise
+        # Every piece of state is settled BEFORE the first await below. A change
+        # that arrives while the push is still going out must see an ordinary
+        # window that has just started, and schedule a trailing push of its
+        # own — not find this task still registered and hand its reason to a
+        # push that has already been composed.
+        self.topic_trailing.pop(topic, None)
+        reason = self.topic_pending.pop(topic, None)
+        if reason is None:
+            return
+        self.topic_last_sent[topic] = self._monotonic()
+        await self._send_topic(topic, reason)
+
+    async def _send_topic(self, topic: str, reason: str) -> None:
+        subscribers = self.topic_subscribers.get(topic)
+        if not subscribers:
+            return
+        message = {"type": "topic_update", "topic": topic, "reason": reason}
+        for connection in list(subscribers):
+            try:
+                await connection.send_json(message)
+            except Exception as e:
+                logger.error("[WS] Помилка розсилки каналу %s, відключаю сокет: %s", topic, e)
+                self.disconnect(connection)
+
+    async def close_topics(self) -> None:
+        """Cancels every scheduled trailing push; for the app's shutdown."""
+        tasks = list(self.topic_trailing.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self.topic_trailing.clear()
+        self.topic_pending.clear()
 
     async def broadcast(self, message: dict):
         for connection in list(self.active_connections):

@@ -1,6 +1,7 @@
 # api/routers/websocket.py
 import asyncio
 import json
+import re
 import secrets
 import time
 
@@ -93,6 +94,76 @@ async def _handle_subscribe_dashboard(websocket: WebSocket) -> None:
         return
     manager.subscribe_dashboard(websocket)
     await websocket.send_json({"type": "subscribed", "topic": "dashboard"})
+
+
+# The topics a socket may ask for (batch «З», 11.09.2026): one per workplace
+# code, and the plant-wide production panel. Matched with `fullmatch`, so a
+# trailing newline or a valid name with more after it is not quietly accepted.
+_TOPIC_RE = re.compile(r"station:[0-9a-z_]{1,16}|production")
+
+# The STATION gate's sentences, word for word what the station's HTTP routes
+# answer, so the tablet shows one wording whichever door turned it away.
+_STATION_OFF_LAN = (
+    "Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції."
+)
+_STATION_LOCKED = "Станцію заблоковано. Введіть пароль планшета."
+_STATION_STALE_COOKIE = "Пароль планшета змінено. Попросіть бригадира ввести новий."
+
+# Past WS_MAX_TOPICS_PER_SOCKET. No screen of ours gets here, since each one
+# opens a socket per topic; a reload starts a fresh socket with an empty count.
+_TOO_MANY_TOPICS = "Забагато каналів на одному з'єднанні. Оновіть сторінку."
+
+
+def _station_refusal(on_factory_lan: bool, kiosk_cookie: str | None) -> str | None:
+    """
+    Why this socket may not act as a station, or None when it may.
+
+    The same two questions the print action asks, network first. A missing
+    cookie and a refused one get different sentences because the repairs
+    differ: the first is the tablet's own password screen, the second means
+    the password was rotated and a foreman has to bring the new one.
+    """
+    if not on_factory_lan:
+        return _STATION_OFF_LAN
+    if kiosk_token_is_valid(kiosk_cookie):
+        return None
+    return _STATION_STALE_COOKIE if kiosk_cookie else _STATION_LOCKED
+
+
+async def _handle_subscribe(
+    websocket: WebSocket, payload: dict, on_factory_lan: bool, kiosk_cookie: str | None
+) -> None:
+    """
+    Subscribe a station or the production panel to a topic, or refuse.
+
+    A refusal is a frame and never a close. The socket is still the kiosk's
+    line for everything else, the screen keeps its slow poll, and
+    `useStationChannel` simply stays not-live until an ack arrives.
+    """
+    topic = payload.get("topic")
+    if not isinstance(topic, str) or not _TOPIC_RE.fullmatch(topic):
+        await websocket.send_json(
+            {"type": "subscribe_error", "topic": topic, "message": "Невідомий канал"}
+        )
+        return
+
+    refusal = _station_refusal(on_factory_lan, kiosk_cookie)
+    # The production panel is watched from two places: the station PCs, which
+    # pass the station gate, and a manager's browser, which passes the
+    # dashboard's own check. The in-memory gate is asked first, so a station
+    # never costs a database round trip.
+    if refusal is not None and topic == "production" and await _may_watch_dashboard(websocket):
+        refusal = None
+    if refusal is not None:
+        await websocket.send_json({"type": "subscribe_error", "topic": topic, "message": refusal})
+        return
+
+    if not manager.subscribe_topic(websocket, topic):
+        await websocket.send_json(
+            {"type": "subscribe_error", "topic": topic, "message": _TOO_MANY_TOPICS}
+        )
+        return
+    await websocket.send_json({"type": "subscribed", "topic": topic})
 
 
 async def _handle_print(websocket: WebSocket, payload: dict) -> None:
@@ -245,6 +316,10 @@ async def websocket_endpoint(websocket: WebSocket):
                 payload = json.loads(data)
             except json.JSONDecodeError:
                 continue
+            # Valid JSON that is not an object (`[1]`, `"x"`) has no action to
+            # read; skipping it keeps one odd frame from ending the connection.
+            if not isinstance(payload, dict):
+                continue
 
             action = payload.get("action")
 
@@ -262,6 +337,8 @@ async def websocket_endpoint(websocket: WebSocket):
                     await _handle_get_qr(websocket)
             elif action == "subscribe_dashboard":
                 await _handle_subscribe_dashboard(websocket)
+            elif action == "subscribe":
+                await _handle_subscribe(websocket, payload, on_factory_lan, kiosk_cookie)
             elif action == "print":
                 if not on_factory_lan:
                     await websocket.send_json(

@@ -800,13 +800,105 @@ before it goes back on — the six have been under it since `e8b3d5f2a7c4` and `
 one statement after it is created — and the migration says so rather than leaving a reader to
 wonder why a repair-then-constrain migration has no repair. A recreate is exactly the operation
 that can silently come back covering the wrong set of columns, so `check_migration_repairs.py`
-stage `[23/24]` writes a newline into `weld_strip` at head and asserts the refusal.
+stage `[24/25]` writes a newline into `weld_strip` at head and asserts the refusal.
 
 What the plant's database prints: three columns added and no value invented. Every card comes out
 of this migration exactly as it went in.
 
 Reading a workbook onto those columns — the alias table, the two-row header, the refusals — is
 `docs/battery-import.md`.
+
+## The shop floor, scanned (`a3f7d1c5e982`)
+
+Batch З, 11.09.2026. Every pack carries a QR label from the moment it is assembled, and every
+station that touches it — welding, soldering, the test bench — scans it. Five tables hold that, one
+sequence numbers it, and `payroll_settings` gains the two columns a piece bonus will one day read.
+
+| Table | One row is |
+|---|---|
+| `production_settings` | the plant's single «what are we making now» switch — `id = 1` and nothing else (`ck_production_settings_singleton`); `current_battery_id` is SET NULL when the card is deleted |
+| `workplaces` | a physical table on the floor: `code` is a slug (`^[0-9a-z_]{1,16}$`, printed on the table's own QR), `station_kind` is `assembly` / `welding` / `soldering` / `testing` or NULL |
+| `workplace_bindings` | one person standing at one table for a stretch of time; `released_at` and `release_reason` are set together or not at all |
+| `battery_units` | one physical pack: a 10-digit `serial`, its card, its stage (`assembled` → `welded` → `soldered` → `ready`, or `defect` / `scrapped`) and its rework pass (1-9) |
+| `stage_events` | one scan: which pack, which stage, which pass, who, at which table, from which `source` (`station`, `handheld`, `manual`) |
+
+**Two partial unique indexes carry the rules a service check cannot.** `uq_workplace_bindings_open_wp`
+and `uq_workplace_bindings_open_worker` (both `WHERE released_at IS NULL`) mean a table has at most
+one person on it and a person stands at one table at most — two stations binding in the same second
+cannot both win. `uq_stage_events_unit_stage_pass` (`WHERE stage IN ('welded', 'soldered')`) means a
+pack is welded once and soldered once per rework pass: the same label scanned twice at a station is
+refused by the schema, which is the race no «already scanned?» SELECT can see. Test results and
+reprints are not in the predicate — a pack may be tested again, and a label may be printed again.
+
+**The serial is `battery_unit_serial_seq` plus a Luhn digit.** Nine digits of running number, one
+check digit, ten characters (`ck_battery_units_serial`, `uq_battery_units_serial`). The sequence is
+created by the migration (`START 1 MAXVALUE 999999999 NO CYCLE`) and the model declares no server
+default for `serial`: the application mints it, because the check digit is part of the value. A
+sequence that wrapped would hand out a number already on a pack, so it refuses instead.
+
+**Defect fields belong to a defect.** `ck_battery_units_defect_fields` allows a reason and a stage
+only while the pack is `defect` or `scrapped`; `ck_stage_events_defect_fields` only on a
+`tested_defect` event. A pack that comes back out of rework keeps its history in `stage_events` and
+loses the fields on its own row.
+
+**Foreign keys that decide what a delete means.** `fk_battery_units_battery` and
+`fk_stage_events_unit` are RESTRICT: a card with scanned packs, or a pack with scans, cannot be
+deleted — the card is taken out of production instead, and the scans are the payroll record of
+somebody's day. Workers and workplaces are SET NULL on events and units: a person archived and
+deleted, or a table taken off the floor, leaves the scan standing with nobody attributed.
+
+**Repair-then-constrain, for a floor somebody started by hand** (invariant 10). The five tables are
+new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/25]`
+builds the shapes a psql session would have left:
+
+- `production_settings`: every row but `id = 1` is deleted (named in the log) before the singleton
+  CHECK, a `current_battery_id` naming no card is emptied before the foreign key, and row 1 is
+  seeded with `ON CONFLICT DO NOTHING`.
+- `workplaces`: an unknown `station_kind` becomes NULL; a `code` the slug CHECK would refuse is
+  transliterated (the table `f3b8d2c6a917` froze), lowercased, stripped to `[0-9a-z_]`, cut to 16
+  and de-duplicated with a numeric suffix — «стіл_1» becomes `stil_1`, and of `t1_2` / `T1_2` the
+  already-legal one keeps its code. A table is never deleted by the repair, and its label keeps
+  what the person typed — a label over 80 characters is cut to 80 only after the whole text is
+  printed to the log.
+- `battery_units`: serials of one to nine digits are zero-padded rather than renumbered (they are
+  written on packs). A serial that is not digits, whose last digit is not the Luhn digit of the
+  other nine (every station refuses it, so the pack could never be scanned), or that a lower id
+  already holds, is re-minted from the sequence with its old text in the log and a reprint asked
+  for. The sequence is `setval`'d past the highest running number that stays, so the first pack
+  the station mints cannot collide with a hand-made one. An `order_id` or `created_by_id` naming
+  nothing is emptied (both are SET NULL). An unknown stage becomes `assembled`, the pass is
+  clamped into 1-9, and a pack carrying defect fields is moved to `defect` rather than losing them.
+- **One shape is refused, not repaired:** a pack whose `battery_id` is NULL or names no card. The
+  card cannot be guessed and the pack cannot be dropped, so the migration stops with every such
+  pack named, nothing applied, and the fix left to a person (point it at its card, or delete a
+  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/25]`.
+- Each adopted table gets the `id` the rest relies on: a primary key on `id` (a NULL or repeated
+  id renumbered past the highest first, counted in the log) and a sequence default set past the
+  ids typed in by hand, so the application's first INSERT cannot land on one.
+
+`workplace_bindings` and `stage_events` are created plainly: they are only ever written by the
+application, and a hand-made copy of either would be a psql session writing scans, which nothing in
+the plan asked anybody to do.
+
+**Rights and label, seeded.** `view_production` and `manage_production` are new rights, not a
+split, so they are seeded in two arms and no more — the four builtin codes that run the floor while
+the row is still `is_builtin`, and every post base bundle holding `access_control_panel` or both
+`submit_reports` and `view_all_logs`. There is no per-person arm: nobody can have held half of a
+right that did not exist (see `docs/auth.md`). `label_kinds` gains `unit_qr` «Етикетка виробу» at
+position 5 on the `spec` printer — the 58x40 roll — even if it is switched off. On a plant without
+one: an active printer before an inactive one, among them the one carrying the highest-placed label
+kind, then the lowest id (`UNIT_QR_PRINTER_PICK`). A plant with no printers gets no row and the log
+says so; the registry's `BUILTIN_LABEL_KINDS` carries the same entry.
+
+**`payroll_settings.piece_bonus_enabled` (false) and `piece_bonus_threshold` (105, within 100-200
+by `ck_payroll_settings_bonus_threshold`).** Off by default: a bonus paid from a count nobody has
+reconciled against the floor is a payroll dispute waiting for a date.
+
+**The downgrade is a rehearsal step, not a rollback plan.** It drops the five tables and the
+sequence, removes the two columns, the `unit_qr` row, and both rights from every bundle and from
+both personal arrays. Every scan dies with the tables, so on a plant that has started scanning
+going back means going forward with a fix; the downgrade exists so the chain can be walked both
+ways in CI and in the staging rehearsal (`staging_migrate.py --down`).
 
 ## Indexes and performance
 

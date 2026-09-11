@@ -292,6 +292,40 @@ export const publicKeys = {
     liveShifts: () => ['tv', 'live_shifts'] as const,
     /** Today's scrap share — the quality tile on the wall display. */
     qualityToday: () => ['tv', 'quality_today'] as const,
+    /** Today's scanned counts, no names (GET /public/production-today). */
+    productionToday: () => ['tv', 'production_today'] as const,
+};
+
+/**
+ * QR production accounting (batch «З»): stations, tables, the foreman's floor.
+ *
+ * Everything under one `production` prefix, because a WebSocket
+ * `topic_update` on the `production` topic can move any of it — a scan changes
+ * a station, the dashboard and the reconciliation at once — and the handler
+ * invalidates the prefix rather than guessing which screens are open.
+ *
+ * The day is in the dashboard, reconciliation and per-worker keys for the
+ * reason it is in `directorKeys.dashboard`: the server computes each day, so
+ * two days are two answers and never one filtered twice.
+ */
+export const productionKeys = {
+    all: ['production'] as const,
+    /** One table's screen, per workplace code — a `station:<code>` topic moves only it. */
+    station: (code: string) => ['production', 'station', code] as const,
+    workplaces: () => ['production', 'workplaces'] as const,
+    /** The current battery. */
+    settings: () => ['production', 'settings'] as const,
+    /** The assembly station's article picker (GET /production/batteries). */
+    batteries: () => ['production', 'batteries'] as const,
+    /** The testing station's defect picker (GET /production/defect-reasons). */
+    defectReasons: () => ['production', 'defect-reasons'] as const,
+    /** What the phone shows at `/w/:code` before any button. */
+    phoneWorkplace: (code: string) => ['production', 'phone-workplace', code] as const,
+    dashboard: (date: string) => ['production', 'dashboard', date] as const,
+    reconciliation: (date: string) => ['production', 'reconciliation', date] as const,
+    workerScans: (workerId: number, date: string) =>
+        ['production', 'worker-scans', workerId, date] as const,
+    norms: (workerId: number, date: string) => ['production', 'norms', workerId, date] as const,
 };
 
 export const statsKeys = {

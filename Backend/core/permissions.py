@@ -151,6 +151,22 @@ class Permission(str, Enum):
     # is what every holder of both could do the day before the split.
     # Appended rather than inserted: PERMISSION_ORDER is declaration order.
     PRINT_FOR_OTHERS = "print_for_others"
+    # The shop floor as the scans see it (batch «З», 11.09.2026): the station
+    # board, the work in progress, the defect shelf, the reconciliation
+    # against the foreman's typed output. A read, and a new one — nothing
+    # could see a scan before this — so it is seeded to the bundles that run
+    # the floor rather than split off VIEW_ALL_LOGS and handed to every holder
+    # of that. One person's scans and their norm stay behind VIEW_ALL_LOGS,
+    # beside the rest of that person's output.
+    VIEW_PRODUCTION = "view_production"
+    # Running the shop floor: the tables and their QR codes, the article the
+    # assembly station mints for, and the defect shelf — marking a pack
+    # defective, reopening it for rework, scrapping it. Separate from the
+    # read for the reason every write in this file is: the people who watch
+    # the board are more than the people who may change what it counts.
+    # MANAGE_SYSTEM does not imply it, as it did not imply MANAGE_POSTS: the
+    # key to the audit log is not the key to the shop floor.
+    MANAGE_PRODUCTION = "manage_production"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -191,4 +207,6 @@ PERMISSION_LABELS = {
     Permission.ACCESS_CONTROL_PANEL: "Відкриває панель керування",
     Permission.DELETE_ACTION_LOGS: "Видаляє записи з журналу дій",
     Permission.PRINT_FOR_OTHERS: "Друкує етикетки за інших",
+    Permission.VIEW_PRODUCTION: "Бачить виробництво за сканами",
+    Permission.MANAGE_PRODUCTION: "Керує виробництвом: столи, поточний виріб, брак",
 }

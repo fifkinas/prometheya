@@ -170,6 +170,29 @@ def test_writing_the_warehouse_implies_reading_it():
             assert Permission.VIEW_WAREHOUSE in perms, f"{role} пише склад, але не бачить його"
 
 
+def test_running_the_shop_floor_implies_seeing_it():
+    """A bundle that may mark a pack defective but not see the board can only
+    work blind — the same pairing as the two above, for batch «З»."""
+    for role, perms in ROLE_PERMISSIONS.items():
+        if Permission.MANAGE_PRODUCTION in perms:
+            assert Permission.VIEW_PRODUCTION in perms, f"{role} керує цехом, але не бачить його"
+
+
+def test_the_shop_floor_is_run_by_the_four_bundles_that_run_the_floor():
+    """
+    VIEW_PRODUCTION and MANAGE_PRODUCTION are new capabilities (11.09.2026),
+    not a split, so they went to a named list rather than following another
+    right: the director, the programmer, the shift lead and the foreman.
+
+    «Старший» is left out on purpose — this file pins him as a line worker
+    with three named extras, and a fourth would be a management tier nobody
+    designed. HR keeps the calendar and nothing on the floor.
+    """
+    for right in (Permission.VIEW_PRODUCTION, Permission.MANAGE_PRODUCTION):
+        holders = {r for r, p in ROLE_PERMISSIONS.items() if right in p}
+        assert holders == {"super_admin", "programmer", "shift_lead", "sub_admin"}, right
+
+
 def test_only_top_roles_manage_the_system():
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.MANAGE_SYSTEM in p}
     # «Програміст» joined «Директор» at the top on 27.08.2026 and holds the

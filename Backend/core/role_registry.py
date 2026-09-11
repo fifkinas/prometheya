@@ -193,6 +193,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.MANAGE_SYSTEM,
             Permission.ACCESS_CONTROL_PANEL,
             Permission.PRINT_FOR_OTHERS,
+            Permission.VIEW_PRODUCTION,
+            Permission.MANAGE_PRODUCTION,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -235,6 +237,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.ACCESS_CONTROL_PANEL,
             Permission.DELETE_ACTION_LOGS,
             Permission.PRINT_FOR_OTHERS,
+            Permission.VIEW_PRODUCTION,
+            Permission.MANAGE_PRODUCTION,
         ],
     ),
     # The person who settles the working day, one step under the two who own
@@ -264,6 +268,12 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # PRINT_FOR_OTHERS joined on 11.09.2026 without anybody widening the shape:
     # it was split off VIEW_ALL_LOGS, which the bundle already held, and a
     # split renames a capability rather than handing out a new one.
+    #
+    # VIEW_PRODUCTION and MANAGE_PRODUCTION joined on 11.09.2026 (batch «З»),
+    # and those two DO widen the shape, on purpose: they are new capabilities,
+    # not a split, and the tables, the current article and the defect shelf
+    # are the operational day's work if anything is. Still none of the
+    # director's keys — the shop floor is not the audit log.
     "shift_lead": RoleRecord(
         code="shift_lead",
         label_uk="Керівник зміни",
@@ -284,6 +294,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.VIEW_WAREHOUSE,
             Permission.ACCESS_CONTROL_PANEL,
             Permission.PRINT_FOR_OTHERS,
+            Permission.VIEW_PRODUCTION,
+            Permission.MANAGE_PRODUCTION,
         ],
     ),
     "sub_admin": RoleRecord(
@@ -308,6 +320,11 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # refusal on the other side of it sends a senior to, so he keeps
             # printing for the whole plant exactly as before.
             Permission.PRINT_FOR_OTHERS,
+            # 11.09.2026, batch «З»: the foreman stands on the floor the scans
+            # describe — he sees the board, sets the current article and takes
+            # a pack off the line when it fails.
+            Permission.VIEW_PRODUCTION,
+            Permission.MANAGE_PRODUCTION,
         ],
     ),
     # The one bundle that deliberately does NOT get VIEW_WAREHOUSE. The owner's

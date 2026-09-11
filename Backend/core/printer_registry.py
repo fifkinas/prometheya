@@ -123,6 +123,13 @@ BUILTIN_LABEL_KINDS: dict[str, LabelKindRecord] = {
     "battery_small": LabelKindRecord("battery_small", "Батарея (мала)", "batteries", 2),
     "battery_spec": LabelKindRecord("battery_spec", "Батарея (характеристики)", "spec", 3),
     "box": LabelKindRecord("box", "Коробка", "batteries", 4),
+    # The QR on every assembled battery («З-2», 11.09.2026). On the 58x40 roll
+    # because it is the only one with vertical room for a module grid beside
+    # three text lines; the «З-0» printer day may send it to `batteries` instead,
+    # which is a row edit on «Принтери та формати» — `unit_qr_items` reads the
+    # roll off whichever card the kind resolves to. The «З-1» migration seeds the
+    # identical row; the two have to agree, the file is only the floor.
+    "unit_qr": LabelKindRecord("unit_qr", "Етикетка виробу", "spec", 5),
 }
 
 _printers: dict[str, PrinterRecord] = dict(BUILTIN_PRINTERS)

@@ -44,6 +44,7 @@ from services import telegram_service
 from services.health_service import health_snapshot
 from services.printer_service import print_worker
 from services.scheduler_service import scheduler, start_scheduler
+from services.ws_manager import manager
 
 # Initialised before the application is created, so startup errors are caught too.
 init_sentry()
@@ -112,6 +113,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     printer_task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await printer_task
+    # A coalesced topic push may still be waiting out its 2 s window; cancel it
+    # here rather than let the loop destroy a pending task on the way out.
+    await manager.close_topics()
     # The shared outbound HTTP client (core/http.py) closes with the app.
     await http.aclose()
 
@@ -288,6 +292,7 @@ CONSTRAINT_MESSAGES = {
     "ck_payroll_settings_singleton": "Ставки ЗП зберігаються одним записом",
     "ck_payroll_settings_rate_high": "Висока ставка має бути більшою за нуль",
     "ck_payroll_settings_rate_low": "Звичайна ставка має бути більшою за нуль",
+    "ck_payroll_settings_bonus_threshold": "Поріг преміювання — від 100 до 200 відсотків норми",
     "ck_export_settings_singleton": "Розклад вивантаження зберігається одним записом",
     # Both are floors under `services/trainee_promotions.py` rather than
     # anything a foreman can type: the tablet sends a post code and the row is
@@ -306,6 +311,46 @@ CONSTRAINT_MESSAGES = {
     "ck_paid_days_amount": "Сума оплати не може бути відʼємною",
     "ck_payouts_total": "Сума оплати не може бути відʼємною",
     "ck_payouts_rates": "Ставка має бути більшою за нуль",
+    # The scanned shop floor, a3f7d1c5e982. The stations send codes, never
+    # free text, so most of these are floors under the service rather than
+    # sentences a worker will meet; the two open-binding uniques and the
+    # per-pass unique are the exceptions — each is the race a service check
+    # cannot see (two phones on one sticker in the same second, one label
+    # scanned twice at once), and the sentence is what the loser reads. The
+    # three foreign keys are the ones normal use trips over.
+    "ck_production_settings_singleton": "Налаштування виробництва зберігаються одним рядком",
+    "fk_production_settings_current_battery": (
+        "Такої батареї немає в довіднику — виберіть картку зі списку"
+    ),
+    "uq_workplaces_code": "Стіл із таким кодом уже існує",
+    "ck_workplaces_code": "Код столу — латиниця, цифри й підкреслення, до 16 символів",
+    "ck_workplaces_station_kind": "Невідомий тип робочого місця",
+    "uq_workplace_bindings_open_wp": (
+        "За цим столом уже хтось закріплений — спершу звільніть місце"
+    ),
+    "uq_workplace_bindings_open_worker": (
+        "Ви вже закріплені за іншим столом — звільніть його або скануйте новий"
+    ),
+    "ck_workplace_bindings_release": "Звільнення столу має називати причину, а незвільнене — ні",
+    "ck_workplace_bindings_reason": "Невідома причина звільнення столу",
+    "uq_battery_units_serial": "Виріб із таким номером уже створено",
+    "ck_battery_units_serial": "Номер виробу — рівно 10 цифр",
+    "ck_battery_units_stage": "Невідомий етап виробу",
+    "ck_battery_units_rework_pass": "Виріб можна відправити на переробку не більше восьми разів",
+    "ck_battery_units_defect_fields": "Причину й етап браку вказують лише для бракованого виробу",
+    "fk_battery_units_battery": (
+        "У цієї батареї вже є вироби зі сканами — картку не можна видалити, "
+        "лише зняти з виробництва"
+    ),
+    "ck_stage_events_stage": "Невідомий етап сканування",
+    "ck_stage_events_source": "Невідоме джерело сканування",
+    "ck_stage_events_pass": "Номер проходу має бути від 1 до 9",
+    "uq_stage_events_unit_stage_pass": "Цей етап для цього номера вже відсканований",
+    "ck_stage_events_defect_fields": "Причину браку вказують лише для результату «Брак»",
+    "fk_stage_events_unit": (
+        "Виріб зі сканами не можна видалити — сканування зберігаються назавжди"
+    ),
+    "fk_stage_events_workplace": "Такого столу немає — перевірте код на наклейці",
 }
 
 

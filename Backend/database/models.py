@@ -13,6 +13,7 @@ from sqlalchemy import (
     Index,
     Integer,
     LargeBinary,
+    SmallInteger,
     String,
     Time,
     UniqueConstraint,
@@ -2376,6 +2377,316 @@ class LabelKind(Base):
 
 
 # =============================================================================
+# THE SHOP FLOOR, SCANNED
+# =============================================================================
+#
+# Batch «З» (redesigned 11.09.2026): every battery gets a serial and a QR label
+# at the assembly station, and every station after it scans that label. It runs
+# BESIDE the foreman's typed output rather than instead of it: nothing in these
+# five tables writes `work_logs`, nothing in `work_logs` reads them, and the two
+# are reconciled until they agree often enough to retire the typing.
+#
+# Migration a3f7d1c5e982 creates all five, the serial sequence and the two
+# piece-bonus columns on `payroll_settings`.
+
+
+class ProductionSettings(Base):
+    """What the shop floor is building right now, in one row.
+
+    `current_battery_id` is the article the assembly station mints serials for
+    when its operator picks none — set from the panel by whoever runs the
+    floor, read by every station. SET NULL rather than RESTRICT: a card taken
+    out of the catalogue must not be refused because it was once the current
+    article; the station then asks for a choice («Поточний виріб не вибрано»).
+
+    The singleton shape of `payroll_settings` and `export_settings`, for their
+    reason: one plant, one answer, and no second row to disagree with it.
+    """
+
+    __tablename__ = "production_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    current_battery_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "battery_configs.id",
+            name="fk_production_settings_current_battery",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_production_settings_singleton"),)
+
+
+class Workplace(Base):
+    """One table on the shop floor, named by the QR sticker laminated onto it.
+
+    `code` is what the sticker encodes (`https://svarog.net.ua/w/<code>`), so it
+    is a slug that never changes meaning — latin, digits and underscore, at
+    most 16 characters, because it travels in a URL and nobody types it.
+    `label_uk` is what people read («Зварка 2») and may be renamed freely.
+
+    `station_kind` is which stage a scan at this table records. `assembly`
+    mints serials and scans nothing; NULL is a table that exists to be stood
+    at and not scanned at. A table is switched off (`is_active`) rather than
+    deleted: `stage_events.workplace_id` points here, and where a scan happened
+    is history that outlives the furniture.
+    """
+
+    __tablename__ = "workplaces"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(16), nullable=False)
+    station_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    label_uk: Mapped[str] = mapped_column(String(80), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_text("true"), nullable=False
+    )
+    # Unordered tables sort after every ordered one, the roles' UNORDERED_ROLE
+    # idea: a table added without a place goes to the end of the sheet.
+    display_order: Mapped[int] = mapped_column(
+        Integer, default=9999, server_default=sa_text("9999"), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("code", name="uq_workplaces_code"),
+        CheckConstraint("code ~ '^[0-9a-z_]{1,16}$'", name="ck_workplaces_code"),
+        CheckConstraint(
+            "station_kind IS NULL OR station_kind IN "
+            "('assembly', 'welding', 'soldering', 'testing')",
+            name="ck_workplaces_station_kind",
+        ),
+    )
+
+
+class WorkplaceBinding(Base):
+    """Who stands at which table, from when until when.
+
+    A worker scans the table's QR with his own phone, and every scan at that
+    station is credited to him until the binding is released. A row is closed,
+    never rewritten: open is `released_at IS NULL`, and the two partial uniques
+    make «one person per open table, one open table per person» a fact of the
+    schema rather than of the service — two phones on one sticker in the same
+    second is the race they settle.
+
+    `release_reason` says why it ended: `left` (his own «Звільнити стіл»),
+    `moved` (he bound to another table), `displaced` (somebody took this one),
+    `shift_end` (the 23:50 job closes every open binding). `worker_id` is SET
+    NULL like every pointer at a person here: a deleted card keeps the fact that
+    the table was occupied, and the table CASCADEs because a binding to a table
+    that no longer exists says nothing.
+    """
+
+    __tablename__ = "workplace_bindings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    workplace_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("workplaces.id", name="fk_workplace_bindings_workplace", ondelete="CASCADE"),
+        nullable=False,
+    )
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_workplace_bindings_worker", ondelete="SET NULL"),
+        nullable=True,
+    )
+    bound_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    release_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "release_reason IS NULL OR release_reason IN "
+            "('left', 'moved', 'displaced', 'shift_end')",
+            name="ck_workplace_bindings_reason",
+        ),
+        # Both halves or neither: a closed binding with no reason is a table
+        # nobody can say why it emptied, and an open one with a reason is a
+        # release somebody forgot to stamp.
+        CheckConstraint(
+            "(released_at IS NULL) = (release_reason IS NULL)",
+            name="ck_workplace_bindings_release",
+        ),
+        Index(
+            "uq_workplace_bindings_open_wp",
+            "workplace_id",
+            unique=True,
+            postgresql_where=sa_text("released_at IS NULL"),
+        ),
+        Index(
+            "uq_workplace_bindings_open_worker",
+            "worker_id",
+            unique=True,
+            postgresql_where=sa_text("released_at IS NULL"),
+        ),
+    )
+
+
+class BatteryUnit(Base):
+    """One physical battery, from the moment its label is printed.
+
+    `serial` is ten digits: a nine-digit running number plus a Luhn check digit
+    (`core/serials.py`), so one wrong digit in the typed fallback lands on no
+    real pack. The running number comes from `battery_unit_serial_seq`, the
+    first sequence in this schema, and it is deliberately NOT a server default
+    here: the minting service calls `nextval` itself. Two assembly stations
+    minting at once would collide on a Python max+1 (`DayExport._next_revision`
+    is safe only because one job writes it); a sequence cannot, and it burns a
+    number on rollback rather than reusing it — right for a serial.
+
+    `current_stage` is a cache of the last accepted scan, kept so the board
+    does not replay every event; the events are the truth. `rework_pass` counts
+    passes through the line: the shift lead reopening a defect starts pass 2,
+    and nine passes are eight reworks.
+
+    `battery_id` is RESTRICT: a card with scanned units cannot be deleted, only
+    taken out of production — the packs carry its name on their labels.
+    `order_id` waits for «Ж-5» and nothing writes it yet. `defect_reason` and
+    `defect_stage` are text copies of the foreman's dictionary, not keys into
+    it, for the reason `work_logs.defect_reason` is: a reason renamed next
+    month must not rewrite why this pack failed. They survive `scrapped` — a
+    pack is scrapped off the defect shelf and keeps why.
+    """
+
+    __tablename__ = "battery_units"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    serial: Mapped[str] = mapped_column(String(10), nullable=False)
+    battery_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("battery_configs.id", name="fk_battery_units_battery", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    order_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("production_orders.id", name="fk_battery_units_order", ondelete="SET NULL"),
+        nullable=True,
+    )
+    current_stage: Mapped[str] = mapped_column(
+        String(16), server_default=sa_text("'assembled'"), nullable=False
+    )
+    rework_pass: Mapped[int] = mapped_column(
+        SmallInteger, default=1, server_default=sa_text("1"), nullable=False
+    )
+    defect_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    defect_stage: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    created_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_battery_units_created_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    __table_args__ = (
+        UniqueConstraint("serial", name="uq_battery_units_serial"),
+        CheckConstraint("serial ~ '^[0-9]{10}$'", name="ck_battery_units_serial"),
+        CheckConstraint(
+            "current_stage IN ('assembled', 'welded', 'soldered', 'ready', 'defect', 'scrapped')",
+            name="ck_battery_units_stage",
+        ),
+        CheckConstraint("rework_pass BETWEEN 1 AND 9", name="ck_battery_units_rework_pass"),
+        CheckConstraint(
+            "current_stage IN ('defect', 'scrapped') "
+            "OR (defect_reason IS NULL AND defect_stage IS NULL)",
+            name="ck_battery_units_defect_fields",
+        ),
+        # The board: work in progress by stage, and one article's packs by day.
+        Index("ix_battery_units_stage_created", "current_stage", "created_at"),
+        Index("ix_battery_units_battery_created", "battery_id", "created_at"),
+    )
+
+
+class StageEvent(Base):
+    """One scan: this pack passed this stage, at this table, under this person.
+
+    Append-only, and `unit_id` is RESTRICT: a scan is a fact about a physical
+    object, and deleting the object may not erase it. `specialization_code` is
+    copied at scan time and is not a key: `battery_role_bonuses` is priced per
+    post, and a promotion next month must not reprice last month's scans (the
+    `work_logs.defect_reason` precedent). `worker_id` is NULL when nobody was
+    bound to the table — the event still moves the pack, and pays nobody.
+
+    `reprint` is an event and not a stage a pack moves to: a second label for
+    the same serial is a thing that happened, and this is the only place it is
+    seen. The partial unique allows one welded and one soldered scan per pass;
+    test results and reprints may repeat. A manual defect from the panel is a
+    `tested_defect` event with source `manual`, which is why the defect columns
+    belong to that stage alone.
+    """
+
+    __tablename__ = "stage_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    unit_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("battery_units.id", name="fk_stage_events_unit", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    stage: Mapped[str] = mapped_column(String(16), nullable=False)
+    pass_no: Mapped[int] = mapped_column(
+        SmallInteger, default=1, server_default=sa_text("1"), nullable=False
+    )
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_stage_events_worker", ondelete="SET NULL"),
+        nullable=True,
+    )
+    specialization_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    workplace_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workplaces.id", name="fk_stage_events_workplace", ondelete="SET NULL"),
+        nullable=True,
+    )
+    scanned_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    source: Mapped[str] = mapped_column(String(12), nullable=False)
+    defect_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    defect_stage: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "stage IN ('welded', 'soldered', 'tested_ok', 'tested_defect', 'reprint')",
+            name="ck_stage_events_stage",
+        ),
+        CheckConstraint(
+            "source IN ('station', 'handheld', 'manual')", name="ck_stage_events_source"
+        ),
+        CheckConstraint("pass_no BETWEEN 1 AND 9", name="ck_stage_events_pass"),
+        CheckConstraint(
+            "stage = 'tested_defect' OR (defect_reason IS NULL AND defect_stage IS NULL)",
+            name="ck_stage_events_defect_fields",
+        ),
+        # One pack's history, one person's day, one stage's day, and the scans
+        # nobody was bound for — the last partial because it is the minority.
+        Index("ix_stage_events_unit_scanned", "unit_id", "scanned_at"),
+        Index("ix_stage_events_worker_scanned", "worker_id", "scanned_at"),
+        Index("ix_stage_events_stage_scanned", "stage", "scanned_at"),
+        Index(
+            "ix_stage_events_unattributed",
+            "scanned_at",
+            postgresql_where=sa_text("worker_id IS NULL"),
+        ),
+        Index(
+            "uq_stage_events_unit_stage_pass",
+            "unit_id",
+            "stage",
+            "pass_no",
+            unique=True,
+            postgresql_where=sa_text("stage IN ('welded', 'soldered')"),
+        ),
+    )
+
+
+# =============================================================================
 # THE SHOP FLOOR'S SOUND
 # =============================================================================
 #
@@ -2636,9 +2947,26 @@ class PayrollSettings(Base):
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+    # The piece bonus paid from scans (batch «З», 11.09.2026, a3f7d1c5e982).
+    # Off until the owner turns it on: the scanned output runs beside the
+    # foreman's typed one first, and a bonus paid from a count nobody has
+    # reconciled yet is a payroll dispute with a date on it. The threshold is
+    # the percent of norm above which each further unit earns its
+    # `battery_role_bonuses` amount — below 100 the plant would pay for
+    # falling short, above 200 nobody would ever reach it.
+    piece_bonus_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_text("false"), nullable=False
+    )
+    piece_bonus_threshold: Mapped[int] = mapped_column(
+        SmallInteger, default=105, server_default=sa_text("105"), nullable=False
+    )
 
     __table_args__ = (
         CheckConstraint("id = 1", name="ck_payroll_settings_singleton"),
+        CheckConstraint(
+            "piece_bonus_threshold BETWEEN 100 AND 200",
+            name="ck_payroll_settings_bonus_threshold",
+        ),
         # No upper bound: the plant sets its own prices and inflation is not a
         # thing a CHECK should have an opinion about. Zero and negative are
         # refused because they are not prices, they are mistakes — and a zero

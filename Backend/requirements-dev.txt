@@ -26,6 +26,7 @@ colorama==0.4.6 ; sys_platform == 'win32'
 cryptography==50.0.0
 dnspython==2.8.0
 email-validator==2.3.0
+et-xmlfile==2.0.0
 fastapi==0.141.1
 flatbuffers==25.12.19
 frozenlist==1.8.0
@@ -59,6 +60,7 @@ numba==0.67.0
 numpy==2.4.6
 oauthlib==3.3.1
 onnxruntime==1.29.0
+openpyxl==3.1.5
 packaging==26.3
 pandas==3.0.5
 pathspec==1.1.1
@@ -86,6 +88,7 @@ pytest-asyncio==1.4.0
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.2
 python-multipart==0.0.32
+qrcode==8.2
 redis==8.1.0
 referencing==0.37.0
 rembg==2.0.81

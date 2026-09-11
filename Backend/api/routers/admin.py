@@ -527,6 +527,7 @@ async def delete_printer(
 @router.post("/printers/{code}/test")
 async def test_print(
     code: str,
+    unit_qr_mode: Literal["native", "bitmap"] | None = None,
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
     """One label at one machine, and the truth about what happened.
@@ -535,8 +536,12 @@ async def test_print(
     device may hold MOCK, which is emulation, or name a path no udev rule ever
     created. Both are invisible from a print form. This waits for the outcome
     instead of reporting the queue.
+
+    `unit_qr_mode` is the printer-day diagnostic («З-0», 11.09.2026): the unit QR
+    label in one render mode on this machine, so the verdict in
+    docs/printing.md is read off paper and not off a job file.
     """
-    return {"status": "success", **await printer_service.queue_test_print(code)}
+    return {"status": "success", **await printer_service.queue_test_print(code, unit_qr_mode)}
 
 
 @router.put("/label-kinds/{code}")

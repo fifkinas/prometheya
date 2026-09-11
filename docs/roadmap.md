@@ -170,15 +170,15 @@ what it writes.
 
 | Item | What | Status | Date |
 |---|---|---|---|
-| З-0 | Printer verification day: native EZPL QR on `spec` first, bitmap only if `GW` prints there, the `batteries` printer as the pre-agreed third option; the owner signs the verdict | planned | |
-| З-1 | Migration `a3f7d1c5e982`: `production_settings`, `workplaces`, `workplace_bindings`, `battery_units` (first PG sequence), append-only `stage_events`, two payroll columns, `view_production` / `manage_production`, `unit_qr` label kind | planned | |
-| З-2 | Serials (9 digits + Luhn), `unit_qr` label, reprint never mints, table QR sheet | planned | |
-| З-3 | WS topics (signal-only, 2 s coalescing, ack frames) + `useStationChannel` | planned | |
+| З-0 | Printer verification day: native EZPL QR on `spec` first, bitmap only if `GW` prints there, the `batteries` printer as the pre-agreed third option; the owner signs the verdict | in progress (software on dev, printer day owed) | 11.09.2026 |
+| З-1 | Migration `a3f7d1c5e982`: `production_settings`, `workplaces`, `workplace_bindings`, `battery_units` (first PG sequence), append-only `stage_events`, two payroll columns, `view_production` / `manage_production`, `unit_qr` label kind | on dev | 11.09.2026 |
+| З-2 | Serials (9 digits + Luhn), `unit_qr` label, reprint never mints, table QR sheet | in progress (serials, label, QR sheet on dev; routes in З-4) | 11.09.2026 |
+| З-3 | WS topics (signal-only, 2 s coalescing, ack frames) + `useStationChannel` | in progress (topics on dev; emitters in З-4) | 11.09.2026 |
 | З-4 | Production router/service: units, scan, test result, defect at any stage, rework, scrap, bind/release, 23:50 binding close, dashboard, reconciliation, public `/tv` counts | planned | |
 | З-5 | Phone binding `/w/:code`: occupant shown before displacing, move notice, off-LAN sentence | planned | |
 | З-5b | Station PIN login (phase 2, after the pilot starts) | planned | |
 | З-6 | Station pages `/station/:code`: document-level wedge scanner, assembly / weld-solder / testing layouts | planned | |
-| З-7 | Percent-of-norm engine: NULL norm is «не задана», mixed-article rule, rework never paid twice, bonus computed but off until reconciliation | planned | |
+| З-7 | Percent-of-norm engine: NULL norm is «не задана», mixed-article rule, rework never paid twice, bonus computed but off until reconciliation | in progress (pure rule on dev; service in З-4 wave) | 11.09.2026 |
 | З-8 | «Виробництво» panel replaces «Виробіток»: flow, people, reconciliation joined on `worker_id`; PersonCard «Сканування»; `/tv` count tiles | planned | |
 | З-9 | Pilot hardware: one scanner per station, kiosk unit with `--user-data-dir`, `docs/stations.md`, assembly printer on the server's USB (udev line only) | planned | |
 | З-10 | Dual-run rollout; exit = bind rate ≥ 95 % and ≤ 2 % per-person-per-article delta for five working days | planned | |

@@ -138,6 +138,12 @@ BEFORE_ORG_CHART = "d1a8c5f2b703"
 # counts the migration prints are the counts a director would read on the plant.
 BEFORE_BATTERY_CONSTRUCTOR = "b6e4d9a2c751"
 
+# e3a9f6c1b724 is the last revision before a3f7d1c5e982 builds the scanned
+# shop floor. Its five tables are new, so -- as with BEFORE_PAYROLL -- the only
+# damage the morning of the deploy can hold is somebody having made some of
+# them by hand. See PRODUCTION_BY_HAND.
+BEFORE_PRODUCTION_FLOOR = "e3a9f6c1b724"
+
 failures: list[str] = []
 
 
@@ -1308,6 +1314,109 @@ INSERT INTO battery_configs (id, name, norm, is_active) VALUES
 
 
 # --------------------------------------------------------------------------
+# Applied at BEFORE_PRODUCTION_FLOOR, for a3f7d1c5e982: a shop floor somebody
+# started in psql from the plan before the deploy. Each shape is one the
+# migration's repair half has to answer, and each on its own would turn an ADD
+# CONSTRAINT into a backend that does not start:
+#
+#   * a settings table with no primary key and two rows under id 1, the first
+#     pointing at a battery card that does not exist -- the repeat has to be
+#     renumbered and dropped before the singleton CHECK, and the battery
+#     emptied before the foreign key;
+#   * a workplaces table whose `id` is a bare integer (no key, no default), so
+#     the bindings and scans cannot reference it until it gets both;
+#   * a table code typed in Ukrainian («стіл_1»), which the slug CHECK refuses
+#     and which must be transliterated, not deleted: the label is what the
+#     person typed, and it stays -- and a label longer than the 80 the column
+#     allows, which is cut only with the whole text in the log;
+#   * two codes that differ only by case (`t1_2`, `T1_2`). Folding the second
+#     collides with the first, so the repair has to de-duplicate as well as
+#     fold -- and the code that was already legal is the one that stays put;
+#   * five packs numbered by hand with five or six digits and no sequence at
+#     all, which pass the Luhn check once zero-padded. Their serials are
+#     widened, not renumbered (they are written on packs), and the sequence the
+#     migration creates must start past the highest of them, or the first pack
+#     the station mints lands on a hand-made one. One of them names an order
+#     and a person that do not exist, and both links are emptied;
+#   * a sixth pack, `100017`, which pads to a serial whose check digit is
+#     wrong: every station would refuse it, so it is re-minted, not kept;
+#   * two of the five name no battery card -- one a card that does not exist,
+#     one none at all. That is refused, not repaired, so [21/25] reaches head
+#     twice: the refusal, then the deploy once a person has pointed both packs
+#     at their card (PACKS_GIVEN_THEIR_CARD).
+#
+# And the two post bundles the rights seed has to tell apart: `post_9001` holds
+# the control panel and is worn, so it runs the floor; `post_9002` is a clone
+# of «Старший», a line worker with a login, so it does not.
+# --------------------------------------------------------------------------
+PRODUCTION_BY_HAND = """
+INSERT INTO battery_configs (id, name, norm, is_active) VALUES
+    (9790, 'PRO-ПЕРЕД-СКАНАМИ', 1, true);
+
+CREATE TABLE production_settings (
+    id INTEGER,
+    current_battery_id INTEGER
+);
+INSERT INTO production_settings (id, current_battery_id) VALUES
+    (1, 9799),
+    (1, 9790);
+
+CREATE TABLE workplaces (
+    id INTEGER,
+    code TEXT,
+    label_uk TEXT
+);
+INSERT INTO workplaces (id, code, label_uk) VALUES
+    (9791, 'стіл_1', 'Стіл 1'),
+    (9792, 't1_2', repeat('Тестування 1 ', 8)),
+    (9793, 'T1_2', 'Тестування 2');
+
+CREATE TABLE battery_units (
+    id SERIAL PRIMARY KEY,
+    serial TEXT,
+    battery_id INTEGER,
+    order_id INTEGER,
+    created_by_id INTEGER
+);
+INSERT INTO battery_units (id, serial, battery_id, order_id, created_by_id) VALUES
+    (9794, '100016', 9790, NULL, NULL),
+    (9795, '100024', 9790, 987654, 987655),
+    (9796, '100032', 9790, NULL, NULL),
+    (9798, '100017', 9790, NULL, NULL),
+    (9788, '100008', 9786, NULL, NULL),
+    (9789, '99994', NULL, NULL, NULL);
+
+INSERT INTO roles (code, label_uk, rank, display_order, is_builtin, is_management,
+                   long_session, is_post_base)
+VALUES
+    ('post_9001', 'Начальник дільниці', 3, 900, false, true, true, true),
+    ('post_9002', 'Старший пакувальник', 1, 901, false, false, true, true);
+INSERT INTO role_permissions (role_code, permission_code) VALUES
+    ('post_9001', 'access_control_panel'),
+    ('post_9001', 'view_all_logs'),
+    ('post_9001', 'view_warehouse');
+INSERT INTO role_permissions (role_code, permission_code)
+SELECT 'post_9002', permission_code FROM role_permissions WHERE role_code = 'senior';
+-- Every post base bundle is `post_{id}` of its own dictionary row, and every
+-- post defaults to it: the rows go in after the bundles, under the RESTRICT FK.
+INSERT INTO specializations (id, code, label_uk, is_high_rate, is_retired, display_order,
+                             default_role_code)
+VALUES
+    (9001, 'section_chief', 'Начальник дільниці', false, false, 96, 'post_9001'),
+    (9002, 'senior_packer', 'Старший пакувальник', false, false, 97, 'post_9002');
+
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, specialization) VALUES
+    (9797, 'Начальник Дільниці', 'D797', 'post_9001', false, 'section_chief');
+"""
+
+# What the refusal over PRODUCTION_BY_HAND asks a person to do: point each pack
+# with no card at the card it is.
+PACKS_GIVEN_THEIR_CARD = """
+UPDATE battery_units SET battery_id = 9790 WHERE id IN (9788, 9789);
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -1335,7 +1444,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/24] schema at {BEFORE}")
+        print(f"[1/25] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -1344,11 +1453,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/24] seeding a thoroughly broken database")
+        print("[2/25] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/24] alembic upgrade {MIDPOINT}")
+        print(f"[3/25] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -1357,12 +1466,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/24] drifting the schema the way production has drifted before")
+        print("[4/25] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/24] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/25] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -1380,7 +1489,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/24] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/25] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -1399,7 +1508,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/24] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/25] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -1413,7 +1522,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/24] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/25] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -1427,7 +1536,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/24] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/25] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -1441,7 +1550,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/24] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/25] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -1456,7 +1565,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/24] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/25] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -1472,7 +1581,7 @@ def main() -> int:
             PRICING_BEFORE = pricing_census(conn)
 
         print(
-            f"[12/24] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            f"[12/25] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
             "for the internship-date backfill to read"
         )
         subprocess.run(
@@ -1486,7 +1595,7 @@ def main() -> int:
             conn.execute(INTERNSHIP_HISTORY)
 
         print(
-            f"[13/24] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
+            f"[13/25] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
             "with no password, only one of which should be handed a grace window"
         )
         subprocess.run(
@@ -1500,14 +1609,14 @@ def main() -> int:
             conn.execute(PASSWORDLESS_MANAGERS)
 
         print(
-            f"[14/24] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
+            f"[14/25] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
             "weight was typed eight different ways, three of them unreadable"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(WEIGHTS_AS_TYPED)
 
         print(
-            f"[15/24] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
+            f"[15/25] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
             "wearing the bundle at the top with a hand-made right in each of his two "
             "overlay arrays, the director beside him under the other job title, and a "
             "stranger already sitting under the code the new bundle wants"
@@ -1532,7 +1641,7 @@ def main() -> int:
         # refusal at all. Pass one is the refusal; then the database is walked
         # back down and the stranger cleared, the way the refusal tells a human
         # to clear it; pass two is the deploy, and it is the one verify() reads.
-        print("[16/24] alembic upgrade head, over the stranger")
+        print("[16/25] alembic upgrade head, over the stranger")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1547,12 +1656,12 @@ def main() -> int:
             print("Refusing to touch one row is not the same as refusing to deploy.")
             return 1
 
-        print("[17/24] checking what the refusal protected")
+        print("[17/25] checking what the refusal protected")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_refusal(conn)
 
         print(
-            f"[18/24] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
+            f"[18/25] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
             "by hand and the post typed in by hand — the two things the refusal asks "
             "a human for"
         )
@@ -1592,7 +1701,7 @@ def main() -> int:
         # the captured cells — which is the log a director compares against the
         # staging rehearsal before the push to `main`.
         print(
-            f"[19/24] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
+            f"[19/25] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
             "cards named nine different ways and two specification lines, one of them "
             "naming a card that does not exist, and five people whose rights are not "
             "their bundle's"
@@ -1614,7 +1723,57 @@ def main() -> int:
             conn.execute(ARTICLES_AS_TYPED)
             conn.execute(OVERLAYS_BEFORE_THE_SPLIT)
 
-        print("[20/24] alembic upgrade head")
+        print(
+            f"[20/25] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
+            "somebody started by hand: two settings rows under one id, tables with no key, "
+            "a table code in Ukrainian and two that differ by case, six packs with short "
+            "serials (one with a wrong check digit, two with no card), two post bundles"
+        )
+        result = subprocess.run(
+            ["alembic", "upgrade", BEFORE_PRODUCTION_FLOOR],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: the revisions under the scanned shop floor could not be applied.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(PRODUCTION_BY_HAND)
+
+        # Head is reached twice here too, for the reason [16/25] gives: two
+        # packs name no card, which a3f7d1c5e982 refuses outright, and the
+        # refusal and the deploy cannot both be true of one database. Pass one
+        # must stop with both packs named and leave the floor as it found it;
+        # pass two runs after a person has pointed them at their card.
+        print("[21/25] alembic upgrade head, over two packs with no card, then again")
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        check(
+            result.returncode != 0
+            and "9788" in result.stderr
+            and "9789" in result.stderr
+            and "Nothing was applied" in result.stderr,
+            "a pack naming no card stops the deploy, and the refusal names both packs: "
+            "the card cannot be guessed and the pack cannot be dropped",
+        )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            version = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+            serial = conn.execute("SELECT serial FROM battery_units WHERE id = 9794").fetchone()[0]
+            check(
+                version == BEFORE_PRODUCTION_FLOOR and serial == "100016",
+                "and the refused run left nothing behind: still at e3a9f6c1b724, the hand "
+                "serials unpadded",
+            )
+            conn.execute(PACKS_GIVEN_THEIR_CARD)
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1629,30 +1788,31 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[21/24] checking what it did")
+        print("[22/25] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
+            verify_production_floor(conn)
 
         # Still at head. c4d7e9a2f318 adds a table and nothing else, so there
         # is no repair to rehearse and no earlier revision to damage -- what
         # there is instead is eight rules that have never met a row. They meet
         # eleven here.
         print(
-            "[22/24] a battery card, a cell and a material at head, then every media "
+            "[23/25] a battery card, a cell and a material at head, then every media "
             "row the catalogue must refuse and the four it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(CATALOG_MEDIA_OWNERS)
             verify_catalog_media(conn)
 
-        # Still at head, and the same shape of stage as [22/24] above:
+        # Still at head, and the same shape of stage as [23/25] above:
         # d5c9b3e7a142 adds three columns to a table that already exists, so
         # there is no earlier revision to damage and no repair to rehearse.
         # What there is instead is three rules that have never met a row, and
         # a fourth that was rewritten to cover a seventh column -- the one
         # thing in this migration that can silently stop biting.
         print(
-            "[23/24] a battery card at head, then every bench fact the card must "
+            "[24/25] a battery card at head, then every bench fact the card must "
             "refuse and the three it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -1660,10 +1820,35 @@ def main() -> int:
             verify_bench_facts(conn)
 
         print(
-            f"[24/24] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
+            f"[25/25] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
+            f"{BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
+            columns_at_head = payroll_columns(conn)
+            # One person granted the first shop-floor right personally and
+            # refused the second: the downgrade has to strip both arrays, not
+            # only the bundles.
+            conn.execute(
+                "UPDATE workers SET granted_permissions = ARRAY['view_production'], "
+                "revoked_permissions = ARRAY['manage_production'] WHERE id = 9797"
+            )
+        # The shop floor is taken down on its own first: `payroll_settings` is
+        # gone long before BEFORE_OPTIONAL_STEALTH, so «lost exactly two columns»
+        # can only be read at the revision the floor sits on.
+        result = subprocess.run(
+            ["alembic", "downgrade", BEFORE_PRODUCTION_FLOOR],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            check(False, "a3f7d1c5e982 comes back down over a floor with a scan on it")
+        else:
+            with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_production_floor_downgrade(conn, columns_at_head)
         result = subprocess.run(
             ["alembic", "downgrade", BEFORE_OPTIONAL_STEALTH],
             cwd=backend,
@@ -1689,6 +1874,228 @@ def main() -> int:
         return 1
     print("\nOK: a broken database migrates, and the repairs preserved the data.")
     return 0
+
+
+def payroll_columns(conn: psycopg.Connection) -> int:
+    return conn.execute(
+        "SELECT count(*) FROM information_schema.columns WHERE table_name = 'payroll_settings'"
+    ).fetchone()[0]
+
+
+def verify_production_floor(conn: psycopg.Connection) -> None:
+    """What a3f7d1c5e982 made of the shop floor somebody started by hand."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n the shop floor, scanned -- adopted rather than rebuilt")
+    check(
+        one("SELECT count(*) FROM production_settings") == 1
+        and one("SELECT id FROM production_settings") == 1,
+        "one settings row, and it is row 1: the second hand-made row went before the "
+        "singleton CHECK could refuse the table",
+    )
+    check(
+        one("SELECT current_battery_id IS NULL FROM production_settings"),
+        "and the current article that named no card was emptied, not guessed at -- the "
+        "station asks for a choice, which is the honest state of a plant nobody set",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM pg_constraint WHERE contype = 'p' AND conrelid IN "
+            "('production_settings'::regclass, 'workplaces'::regclass)"
+        )
+        == 2
+        and one(
+            "INSERT INTO workplaces (code, label_uk) VALUES ('t_after', 'Після міграції') "
+            "RETURNING id"
+        )
+        > 9793,
+        "both keyless hand-made tables got a primary key on id, and the application's "
+        "next table lands past the ids typed in by hand instead of on one of them",
+    )
+    check(
+        one("SELECT code FROM workplaces WHERE id = 9791") == "stil_1"
+        and one("SELECT label_uk FROM workplaces WHERE id = 9791") == "Стіл 1",
+        "the table coded in Ukrainian was transliterated with the table f3b8d2c6a917 "
+        "froze, not deleted, and its label still says what the person typed",
+    )
+    check(
+        one("SELECT code FROM workplaces WHERE id = 9792") == "t1_2"
+        and one("SELECT code FROM workplaces WHERE id = 9793") == "t1_2_2",
+        "of the two codes that differ only by case, the legal one kept its code and the "
+        "other took a suffix: a sticker nobody has to reprint is never the one that moves",
+    )
+    check(
+        one("SELECT count(*) FROM workplaces WHERE id BETWEEN 9791 AND 9793") == 3,
+        "and no table was lost to the repair",
+    )
+    check(
+        one("SELECT label_uk FROM workplaces WHERE id = 9792")
+        == ("Тестування 1 " * 8)[:80],
+        "a 104-character label was cut to the 80 the column holds, from the end, and the "
+        "whole text went to the log first",
+    )
+    check(
+        one("SELECT serial FROM battery_units WHERE id = 9794") == "0000100016"
+        and one("SELECT serial FROM battery_units WHERE id = 9789") == "0000099994"
+        and one(
+            "SELECT count(*) FROM battery_units WHERE id IN (9788, 9789, 9794, 9795, 9796) "
+            "AND battery_id = 9790"
+        )
+        == 5,
+        "a short hand serial with a good check digit kept its number and gained only "
+        "width -- it is written on a pack somewhere, and a renumbering would orphan it",
+    )
+    check(
+        one("SELECT order_id IS NULL AND created_by_id IS NULL FROM battery_units WHERE id = 9795"),
+        "the pack whose order and author named nothing kept its row and lost only the "
+        "two links, which are SET NULL anyway",
+    )
+    check(
+        one("SELECT serial FROM battery_units WHERE id = 9798") == "0000100040",
+        "`100017` pads to a serial whose check digit is wrong, so no station could ever "
+        "scan it: it was re-minted from the sequence (10004, check digit 0) instead of "
+        "being kept to pass the CHECK",
+    )
+    check(
+        one("SELECT nextval('battery_unit_serial_seq')") == 10005,
+        "the sequence started past the highest hand-made running number that stayed "
+        "(10003), and the re-minted pack took the next one, so the first pack the "
+        "station mints cannot land on either",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'post_9001' "
+            "AND permission_code IN ('view_production', 'manage_production')"
+        )
+        == 2,
+        "post_9001 -- a post clone holding the control panel, worn by one person -- got "
+        "both shop-floor rights: this is the arm that reaches the floor, where people "
+        "wear their post's clone and not the builtin bundle itself",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE role_code = 'post_9002' "
+            "AND permission_code IN ('view_production', 'manage_production')"
+        )
+        == 0,
+        "post_9002, cloned from «Старший», got neither: a senior is a line worker with a "
+        "login, and test_permissions.py pins him as exactly that",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code IN "
+            "('view_production', 'manage_production') AND role_code IN "
+            "('super_admin', 'programmer', 'shift_lead', 'sub_admin')"
+        )
+        == 8
+        and one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code IN "
+            "('view_production', 'manage_production') AND role_code IN "
+            "('senior', 'hr', 'worker')"
+        )
+        == 0,
+        "the four builtin bundles that run the floor hold both rights, and the other "
+        "three builtins hold neither",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions f WHERE f.permission_code IN "
+            "('view_production', 'manage_production') AND NOT EXISTS ("
+            "SELECT 1 FROM roles r WHERE r.code = f.role_code AND ("
+            "(r.is_builtin AND r.code IN ('super_admin', 'programmer', 'shift_lead', "
+            "'sub_admin')) OR (r.is_post_base AND (EXISTS (SELECT 1 FROM role_permissions "
+            "a WHERE a.role_code = r.code AND a.permission_code = 'access_control_panel') "
+            "OR (EXISTS (SELECT 1 FROM role_permissions s WHERE s.role_code = r.code AND "
+            "s.permission_code = 'submit_reports') AND EXISTS (SELECT 1 FROM "
+            "role_permissions v WHERE v.role_code = r.code AND "
+            "v.permission_code = 'view_all_logs'))))))"
+        )
+        == 0,
+        "and nobody holds them for any other reason: these are new rights, so a bundle "
+        "the director invented -- manage_system and all -- was left exactly as found",
+    )
+    check(
+        one(
+            "SELECT printer_code = 'spec' AND position = 5 FROM label_kinds "
+            "WHERE code = 'unit_qr'"
+        ),
+        "the unit label went to the 58x40 roll, the only one with room for a module grid "
+        "beside three lines of text, one place after the box",
+    )
+    check(
+        refused(
+            conn, "INSERT INTO battery_units (serial, battery_id) VALUES ('123456789', 9790)"
+        ),
+        "a nine-digit serial is refused: one digit short is a pack no scanner can find",
+    )
+    weld = (
+        "INSERT INTO stage_events (unit_id, stage, pass_no, source) "
+        "VALUES (9794, 'welded', 1, 'station')"
+    )
+    check(
+        not refused(conn, weld) and refused(conn, weld),
+        "a weld is scanned once per pass: the same label scanned again on the same pass "
+        "is refused by the schema, which is the race no service check can see",
+    )
+    check(
+        one(
+            "SELECT NOT piece_bonus_enabled AND piece_bonus_threshold = 105 "
+            "FROM payroll_settings WHERE id = 1"
+        ),
+        "the piece bonus arrives switched off at 105 % of norm -- a bonus paid from a "
+        "count nobody has reconciled yet is a payroll dispute with a date on it",
+    )
+
+
+def verify_production_floor_downgrade(conn: psycopg.Connection, columns_at_head: int) -> None:
+    """a3f7d1c5e982 taken back down: what its downgrade had to remove, and only that."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n and the shop floor taken back down")
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.tables WHERE table_name IN "
+            "('production_settings', 'workplaces', 'workplace_bindings', "
+            "'battery_units', 'stage_events')"
+        )
+        == 0,
+        "the five shop-floor tables are gone below a3f7d1c5e982, and the scans with them "
+        "-- which is why that downgrade is a rehearsal step and not a rollback plan",
+    )
+    check(
+        one("SELECT to_regclass('public.battery_unit_serial_seq') IS NULL"),
+        "and so is the serial sequence",
+    )
+    check(
+        payroll_columns(conn) == columns_at_head - 2
+        and one(
+            "SELECT count(*) FROM information_schema.columns WHERE "
+            "table_name = 'payroll_settings' AND column_name LIKE 'piece_bonus_%'"
+        )
+        == 0,
+        "payroll_settings lost exactly its two piece-bonus columns and nothing it had "
+        "before them -- the rates the office set are still there",
+    )
+    check(
+        one("SELECT count(*) FROM label_kinds WHERE code = 'unit_qr'") == 0
+        and one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code IN "
+            "('view_production', 'manage_production')"
+        )
+        == 0,
+        "the unit label kind is gone, and neither right is left on any bundle, "
+        "post_9001 included -- the registry would warn about both on every refresh",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM workers WHERE 'view_production' = ANY(granted_permissions) "
+            "OR 'manage_production' = ANY(revoked_permissions)"
+        )
+        == 0
+        and one("SELECT count(*) FROM workers WHERE id = 9797") == 1,
+        "and the person granted one of them personally and refused the other has neither "
+        "left in his arrays -- the arrays are stripped, the person is untouched",
+    )
 
 
 def verify_refusal(conn: psycopg.Connection) -> None:
@@ -2015,6 +2422,16 @@ def verify_downgrade(conn: psycopg.Connection) -> None:
     one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
 
     print("\n and the way back down")
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.tables WHERE table_name IN "
+            "('production_settings', 'workplaces', 'workplace_bindings', "
+            "'battery_units', 'stage_events')"
+        )
+        == 0
+        and one("SELECT to_regclass('public.battery_unit_serial_seq') IS NULL"),
+        "the scanned shop floor stays gone all the way down: no table and no sequence",
+    )
     check(
         one(
             "SELECT count(*) FROM pg_constraint "
@@ -2574,10 +2991,12 @@ def verify(conn: psycopg.Connection) -> None:
             "SELECT count(*) FROM role_permissions rp JOIN specializations s "
             "ON rp.role_code = s.default_role_code WHERE s.code = 'director'"
         )
-        == 20,
+        == 22,
         "the director's post bundle is a clone of «Директор»: rank 6 and all nineteen "
         "rights, +1 print_for_others from e3a9f6c1b724, whose post arm reaches every "
-        "post bundle carrying the trainee series. The clone source is the whole safety "
+        "post bundle carrying the trainee series, +2 shop-floor rights from "
+        "a3f7d1c5e982, whose post arm reaches every post bundle holding the control "
+        "panel. The clone source is the whole safety "
         "of this — cut from «Працівник», which is what seed_post_bundle defaults to, "
         "the first ordinary save in his dossier would drop the director to rank 0",
     )
@@ -2591,10 +3010,12 @@ def verify(conn: psycopg.Connection) -> None:
             "SELECT count(*) FROM role_permissions rp JOIN specializations s "
             "ON rp.role_code = s.default_role_code WHERE s.code = 'shift_supervisor'"
         )
-        == 12,
+        == 14,
         "and the shift's post bundle is a clone of «Керівник зміни»: rank 5 and the "
         "eleven rights of «Операційний день», the shape the owner chose on 05.09.2026, "
-        "+1 print_for_others from e3a9f6c1b724 — the same post arm, the same split",
+        "+1 print_for_others from e3a9f6c1b724 — the same post arm, the same split — "
+        "and +2 shop-floor rights from a3f7d1c5e982, whose post arm reaches the clone "
+        "through the control panel it holds",
     )
     check(
         one(
@@ -2683,15 +3104,18 @@ def verify(conn: psycopg.Connection) -> None:
     # delete_workers so that HR could archive without being able to delete.
     # +1 print_for_others from e3a9f6c1b724 (11.09.2026) makes twenty: split
     # off view_all_logs again, the print-for-somebody-else door that read
-    # right had been guarding.
+    # right had been guarding. +2 from a3f7d1c5e982 (11.09.2026) make
+    # twenty-two: view_production and manage_production, new rights rather
+    # than a split.
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'")
-        == 20,
+        == 22,
         "«Директор» kept every right it held in the hardcoded map, and gained only the "
         "trainee labels, the warehouse read, the posts dictionary, the attendance "
         "correction, the payroll export, the archive door split out of it, the "
         "two order rights a4e9c1d7b528 seeded (writing one and approving one), and "
-        "printing for others, split off view_all_logs by e3a9f6c1b724. "
+        "printing for others, split off view_all_logs by e3a9f6c1b724, and the two "
+        "shop-floor rights a3f7d1c5e982 seeded. "
         "b6e4d9a2c751 changed the word over this bundle and nothing inside it — this "
         "number is where a relabel that had quietly become a re-permission would show",
     )
@@ -3215,9 +3639,14 @@ def verify(conn: psycopg.Connection) -> None:
         "database refuses to lose the machine a sticker is still assigned to",
     )
     check(
-        one("SELECT count(*) FROM label_kinds WHERE printer_code = 'spec'") == 1,
+        one(
+            "SELECT count(*) FROM label_kinds WHERE printer_code = 'spec' "
+            "AND code <> 'unit_qr'"
+        )
+        == 1,
         "the third machine is left carrying the extended battery label alone — the box "
-        "label moved off it on 22.08.2026 and the 58x40 roll is now single-purpose",
+        "label moved off it on 22.08.2026. The unit label a3f7d1c5e982 put beside it "
+        "is checked with the rest of the shop floor",
     )
     check(
         one("SELECT printer_code = 'batteries' FROM label_kinds WHERE code = 'box'"),
@@ -3549,9 +3978,10 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'programmer'")
-        == 21,
-        "every right «Директор» holds, plus delete_action_logs — twenty-one since "
-        "e3a9f6c1b724 put print_for_others (+1) into both bundles",
+        == 23,
+        "every right «Директор» holds, plus delete_action_logs — twenty-three since "
+        "e3a9f6c1b724 put print_for_others (+1) and a3f7d1c5e982 the two shop-floor "
+        "rights (+2) into both bundles",
     )
     check(
         one(
@@ -4707,6 +5137,24 @@ def verify(conn: psycopg.Connection) -> None:
         # it and never put it back would leave every weight on the plant free of
         # its unit again, and nothing else in this file would notice.
         "ck_battery_configs_weight_unit",
+        # a3f7d1c5e982, the scanned shop floor. The partial uniques are indexes,
+        # not constraints, and are proved by refusal in verify_production_floor.
+        "ck_production_settings_singleton",
+        "uq_workplaces_code",
+        "ck_workplaces_code",
+        "ck_workplaces_station_kind",
+        "ck_workplace_bindings_reason",
+        "ck_workplace_bindings_release",
+        "uq_battery_units_serial",
+        "ck_battery_units_serial",
+        "ck_battery_units_stage",
+        "ck_battery_units_rework_pass",
+        "ck_battery_units_defect_fields",
+        "ck_stage_events_stage",
+        "ck_stage_events_source",
+        "ck_stage_events_pass",
+        "ck_stage_events_defect_fields",
+        "ck_payroll_settings_bonus_threshold",
         # ck_workers_stealth_reason is deliberately absent: a4e7c2b9f513 drops
         # it. Its going is checked by name above, in «stealth that predates the
         # paperwork» — leaving it listed here would fail this check instead.
@@ -4898,10 +5346,11 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'shift_lead'")
-        == 12,
+        == 14,
         "and it carries the eleven rights of «Операційний день», the shape the owner "
         "picked on 05.09.2026, +1 print_for_others from e3a9f6c1b724 — split off the "
-        "view_all_logs it already held, so the shape did not widen. The number is "
+        "view_all_logs it already held, so the shape did not widen — and +2 shop-floor "
+        "rights from a3f7d1c5e982, which did widen it, on purpose. The number is "
         "spelled out for the same reason «Директор» has one: a bundle that silently "
         "gains a right during a deploy is the thing this file exists to catch",
     )

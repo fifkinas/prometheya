@@ -288,6 +288,12 @@ jobs:
           # falls back to its default (loopback + 192.168.0.0/24) — loudly.
           echo "FACTORY_LAN_CIDRS=${{ vars.FACTORY_LAN_CIDRS || secrets.FACTORY_LAN_CIDRS }}" >> ./Backend/.env
 
+          # How the unit QR label is drawn (docs/printing.md, «Unit QR label»):
+          # `native` EZPL QR unless the printer day's verdict says `bitmap`. It
+          # lives here because this step rewrites .env on every deploy — a value
+          # edited on the server by hand would be undone by the next main push.
+          echo "UNIT_QR_RENDER=${{ vars.UNIT_QR_RENDER || 'native' }}" >> ./Backend/.env
+
           # The wall tablets' password is NOT here any more: it lives in the
           # `kiosk_settings` row and is changed from the panel («Принтери» →
           # «Пароль планшетів»). The seeding migration read the old

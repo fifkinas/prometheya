@@ -17,6 +17,10 @@ from core.timeutils import today_kyiv
 from database.models import BatteryConfig, BatteryLabelLine, Worker
 from services.foreman_service import SENIOR_TRADES, get_allowed_workers, on_the_floor_today
 from services.label_render import (
+    QR_INPUT_MODES_TRIED,
+    UNIT_QR_BITMAP,
+    UNIT_QR_MODES,
+    UNIT_QR_NATIVE,
     LabelOverflowError,
     LabelRow,
     TextItem,
@@ -28,6 +32,7 @@ from services.label_render import (
     render_items,
     render_label,
     rows_from_pairs,
+    unit_qr_items,
 )
 
 # The one entry point every caller still uses. Behind it the worker fans jobs
@@ -965,6 +970,37 @@ async def _render_job(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def build_unit_qr_job(
+    serial: str,
+    article: str,
+    date_text: str,
+    printer: PrinterRecord,
+    mode: str | None = None,
+) -> bytes:
+    """One unit label as a complete job. Runs in a thread.
+
+    The unit label's twin of `_build_label_job` («З-2», 11.09.2026): one label
+    per job, because every label carries its own serial and one job per serial
+    is what lets a reprint be exactly one label. `mode` is None everywhere but
+    the diagnostic, which is what makes `UNIT_QR_RENDER` decide at render time.
+    """
+    return ezpl_items([unit_qr_items(serial, article, date_text, printer, mode)], printer)
+
+
+async def render_unit_qr_job(
+    serial: str,
+    article: str,
+    date_text: str,
+    printer: PrinterRecord,
+    mode: str | None = None,
+) -> bytes:
+    """`_render_job` for the unit label: off the event loop, an overflow as a 422."""
+    try:
+        return await asyncio.to_thread(build_unit_qr_job, serial, article, date_text, printer, mode)
+    except LabelOverflowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 async def submit_battery_spec_print_job(db: AsyncSession, request, current_user: Worker) -> str:
     """Queue the extended battery label and return the model it names."""
     card = await load_battery_card(db, request.battery_id, request.include_positions)
@@ -1111,6 +1147,17 @@ TEST_PRINT_TIMEOUT = 30.0
 TEST_TEXT_MARK = "ТЕКСТ"
 TEST_GRAPHIC_MARK = "РАСТР"
 
+# The serial on a diagnostic unit label. `battery_unit_serial_seq` starts at 1
+# and `mint_serial` refuses 0, so this number is never on a real pack: a test
+# label that strays onto the floor and gets scanned answers «не знайдено»
+# instead of crediting somebody with unit number one. It is still ten digits
+# with a valid check digit, so it proves the whole scan path up to the lookup.
+TEST_UNIT_SERIAL = "0000000000"
+
+# The same two words as the pair above, because they answer the same question
+# about a different command: spelled (`W`) or drawn (`GW`).
+TEST_UNIT_MARKS = {UNIT_QR_NATIVE: TEST_TEXT_MARK, UNIT_QR_BITMAP: TEST_GRAPHIC_MARK}
+
 
 def _build_test_print(printer: PrinterRecord, device_row: LabelRow) -> bytes:
     """Both diagnostic labels as one job. Runs in a worker thread.
@@ -1128,7 +1175,37 @@ def _build_test_print(printer: PrinterRecord, device_row: LabelRow) -> bytes:
     return spelled + ezpl_graphic(drawn, printer)
 
 
-async def queue_test_print(printer_code: str) -> dict:
+def _build_unit_qr_test_print(printer: PrinterRecord, mode: str, date_text: str) -> bytes:
+    """The unit-label diagnostic as one job. Runs in a worker thread.
+
+    `bitmap` is one label. `native` is one label per data mode in
+    `QR_INPUT_MODES_TRIED`, in that order, each naming its mode on the article
+    line («З-0», 11.09.2026): the data-mode field of `W` is the least certain
+    part of the command, and a blank label in one mode must not become the
+    verdict «W does not work» when another mode would have printed. One job
+    for the reason `_build_test_print` gives — the labels are only an answer
+    while they come off the roll together — and it also shows whether the
+    envelope's trailing label feeds a blank one on this roll.
+    """
+    article = f"Тест QR: {TEST_UNIT_MARKS[mode]}"
+    if mode == UNIT_QR_BITMAP:
+        labels = [unit_qr_items(TEST_UNIT_SERIAL, article, date_text, printer, mode)]
+    else:
+        labels = [
+            unit_qr_items(
+                TEST_UNIT_SERIAL,
+                f"{article}, режим {input_mode}",
+                date_text,
+                printer,
+                mode,
+                input_mode,
+            )
+            for input_mode in QR_INPUT_MODES_TRIED
+        ]
+    return ezpl_items(labels, printer)
+
+
+async def queue_test_print(printer_code: str, unit_qr_mode: str | None = None) -> dict:
     """One label, at one machine, with the answer in the HTTP response.
 
     The button behind «Тестовий друк». Everything else in this module answers
@@ -1139,7 +1216,18 @@ async def queue_test_print(printer_code: str) -> dict:
     Goes through the queue rather than writing to the device directly: the
     per-printer worker exists because two runs interleaved on one head produce
     two half-labels, and a diagnostic that can ruin a roll is not one.
+
+    `unit_qr_mode` («З-0», 11.09.2026) swaps the text/bitmap pair for the unit
+    label in that mode — `native` or `bitmap` — on this machine, laid out for
+    its roll, carrying `TEST_UNIT_SERIAL`: one label for `bitmap`, one per
+    candidate data mode for `native` (`_build_unit_qr_test_print`). One press
+    per mode on the printer day, nothing written to the database; which label
+    comes off the roll readable, and scans, is the verdict docs/printing.md
+    records.
     """
+    if unit_qr_mode is not None and unit_qr_mode not in UNIT_QR_MODES:
+        # The route types the parameter, so reaching this is a caller bug.
+        raise ValueError(f"unknown unit QR mode: {unit_qr_mode!r}")
     try:
         printer = printer_for(printer_code)
     except KeyError as exc:
@@ -1174,10 +1262,23 @@ async def queue_test_print(printer_code: str) -> dict:
     # The label says where it came from too, so a stack off three machines can
     # still be told apart after the fact.
     device_row = LabelRow("Пристрій", probe["device"])
-    try:
-        ezpl_bytes = await asyncio.to_thread(_build_test_print, printer, device_row)
-    except LabelOverflowError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    title = f"Тест: {printer.label_uk}"
+    if unit_qr_mode is not None:
+        # Addressed by `printer_code` like the pair below, not by the unit_qr
+        # kind: the printer day asks what THIS machine does with a QR, which
+        # includes the batteries machine the kind does not point at yet.
+        try:
+            ezpl_bytes = await asyncio.to_thread(
+                _build_unit_qr_test_print, printer, unit_qr_mode, f"{today_kyiv():%d.%m.%Y}"
+            )
+        except LabelOverflowError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        title = f"Тест QR ({unit_qr_mode}): {printer.label_uk}"
+    else:
+        try:
+            ezpl_bytes = await asyncio.to_thread(_build_test_print, printer, device_row)
+        except LabelOverflowError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     result: asyncio.Future = asyncio.get_running_loop().create_future()
     await print_queue.put(
@@ -1185,7 +1286,7 @@ async def queue_test_print(printer_code: str) -> dict:
             "printer_code": printer.code,
             "label_kind": "test",
             "ezpl": ezpl_bytes,
-            "title": f"Тест: {printer.label_uk}",
+            "title": title,
             "result": result,
         }
     )
