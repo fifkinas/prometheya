@@ -17,6 +17,7 @@ repair checked only against an empty table proves nothing (invariant 10).
 import importlib.util
 from pathlib import Path
 from types import ModuleType
+from typing import ClassVar
 
 import pytest
 from sqlalchemy import text
@@ -143,3 +144,96 @@ class TestExportSkipRange:
         assert str(migration._read_date("2026-09-14")) == "2026-09-14"
         assert str(migration._read_date(" 14.09.2026 ")) == "2026-09-14"
         assert migration._read_date("до понеділка") is None
+
+
+class TestRetentionSettings:
+    """a4c6e8f1d257, «К-N5»: four retention windows in one row."""
+
+    # column -> (floor, ceiling, the plan's sentence)
+    WINDOWS: ClassVar[dict[str, tuple[int, int, str]]] = {
+        "shift_days": (30, 3650, "Зміни зберігаються щонайменше 30 днів"),
+        "worker_journal_days": (30, 3650, "Журнал працівника зберігається щонайменше 30 днів"),
+        "cosmetic_journal_days": (7, 3650, "Косметичні записи журналу — щонайменше 7 днів"),
+        "session_history_days": (7, 365, "Історія сеансів — від 7 до 365 днів"),
+    }
+
+    @pytest.mark.parametrize("column", list(WINDOWS))
+    async def test_each_window_refuses_below_its_floor_and_above_its_ceiling(self, db, column):
+        floor, ceiling, sentence = self.WINDOWS[column]
+        name = f"ck_retention_settings_{column}"
+        # The column name comes from the fixed map above, never from input.
+        update = f"UPDATE retention_settings SET {column} = :v WHERE id = 1"  # noqa: S608
+        for bad in (floor - 1, ceiling + 1):
+            assert await refusal(db, update, v=bad) == name
+        for good in (floor, ceiling):
+            await accepted(db, update, v=good)
+        assert CONSTRAINT_MESSAGES[name] == sentence
+
+    async def test_one_row_only(self, db):
+        name = await refusal(db, "INSERT INTO retention_settings (id) VALUES (2)")
+        assert name == "ck_retention_settings_singleton"
+        assert name in CONSTRAINT_MESSAGES
+
+    async def test_the_row_holds_what_the_code_ran_on(self, db):
+        """The deploy changes nothing: the seed is the constants the four
+        cleanups read on 11.09.2026, and the env where shift_cleanup reads it."""
+        from core.journal_policy import COSMETIC_RETENTION_DAYS, WORKER_JOURNAL_RETENTION_DAYS
+        from services.session_cleanup import HISTORY
+        from services.shift_cleanup import SHIFT_RETENTION_DAYS
+
+        row = (
+            await db.execute(
+                text(
+                    "SELECT shift_days, worker_journal_days, cosmetic_journal_days, "
+                    "session_history_days FROM retention_settings WHERE id = 1"
+                )
+            )
+        ).one()
+        assert tuple(row) == (
+            SHIFT_RETENTION_DAYS,
+            WORKER_JOURNAL_RETENTION_DAYS,
+            COSMETIC_RETENTION_DAYS,
+            HISTORY.days,
+        )
+
+    def test_an_env_below_the_floor_is_clamped_and_nonsense_falls_back(self, monkeypatch):
+        migration = load("a4c6e8f1d257_retention_settings")
+        monkeypatch.setenv("SHIFT_RETENTION_DAYS", "14")
+        assert migration.seeds()["shift_days"] == 30
+        monkeypatch.setenv("SHIFT_RETENTION_DAYS", "120")
+        assert migration.seeds()["shift_days"] == 120
+        monkeypatch.setenv("SHIFT_RETENTION_DAYS", "два місяці")
+        assert migration.seeds()["shift_days"] == 60
+
+    async def test_the_repair(self, db):
+        await db.execute(
+            text(
+                "ALTER TABLE retention_settings "
+                "DROP CONSTRAINT ck_retention_settings_singleton, "
+                "DROP CONSTRAINT ck_retention_settings_shift_days, "
+                "DROP CONSTRAINT ck_retention_settings_cosmetic_journal_days, "
+                "DROP CONSTRAINT ck_retention_settings_session_history_days, "
+                "ALTER COLUMN worker_journal_days DROP NOT NULL"
+            )
+        )
+        await db.execute(
+            text(
+                "UPDATE retention_settings SET shift_days = 10, worker_journal_days = NULL, "
+                "cosmetic_journal_days = 5000, session_history_days = 3 WHERE id = 1"
+            )
+        )
+        await db.execute(text("INSERT INTO retention_settings (id) VALUES (2)"))
+
+        await run_repair(db, load("a4c6e8f1d257_retention_settings"))
+
+        rows = (
+            await db.execute(
+                text(
+                    "SELECT id, shift_days, worker_journal_days, cosmetic_journal_days, "
+                    "session_history_days FROM retention_settings ORDER BY id"
+                )
+            )
+        ).all()
+        # The second row goes; 10 and 3 rise to their floors, 5000 falls to
+        # its ceiling, and the empty journal window takes the seed.
+        assert [tuple(r) for r in rows] == [(1, 30, 60, 3650, 7)]

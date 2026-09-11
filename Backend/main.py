@@ -299,6 +299,14 @@ CONSTRAINT_MESSAGES = {
     "ck_export_settings_singleton": "Розклад вивантаження зберігається одним записом",
     # «К-N1»: the pause is a closed range, an end needs a start.
     "ck_export_settings_skip_range": "Кінець паузи не може бути раніше за її початок",
+    # «К-N5», the retention windows: one row, and a floor under each window.
+    "ck_retention_settings_singleton": "Налаштування зберігання даних зберігаються одним рядком",
+    "ck_retention_settings_shift_days": "Зміни зберігаються щонайменше 30 днів",
+    "ck_retention_settings_worker_journal_days": (
+        "Журнал працівника зберігається щонайменше 30 днів"
+    ),
+    "ck_retention_settings_cosmetic_journal_days": "Косметичні записи журналу — щонайменше 7 днів",
+    "ck_retention_settings_session_history_days": "Історія сеансів — від 7 до 365 днів",
     # Both are floors under `services/trainee_promotions.py` rather than
     # anything a foreman can type: the tablet sends a post code and the row is
     # filled in by the nightly pass. They are here because a half-closed

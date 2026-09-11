@@ -3260,6 +3260,63 @@ class ExportSettings(Base):
     )
 
 
+class RetentionSettings(Base):
+    """How long the plant keeps what it deletes on a clock, in one row.
+
+    «К-N5» (owner, 11.09.2026): every retention window was a Python constant
+    or an environment variable, so changing one was a deploy. Four move here,
+    seeded by a4c6e8f1d257 with the values the code ran on that morning —
+    `shift_days` read from `SHIFT_RETENTION_DAYS` exactly where
+    `shift_cleanup.py` read it — so the deploy changed nothing.
+
+    Each CHECK is a floor as much as a range: 30 days of shifts and of a
+    person's journal, 7 of cosmetic lines and of session history, because a
+    window shorter than a week is a question about last Tuesday nobody can
+    answer. What is kept forever is not here at all — payroll facts, the
+    journal's `keep_forever` rows, stock movements, catalogue media, worker
+    requests — so no knob on this row can reach them. Backup keep-days stay in
+    the environment. The singleton shape of `export_settings`.
+    """
+
+    __tablename__ = "retention_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # Exported shifts only; an unexported old one is reported, never deleted.
+    shift_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("60"))
+    # The dossier's «Журнал» and `attendance_history`, on one clock.
+    worker_journal_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa_text("60")
+    )
+    # Cosmetic lines of the plant-wide action journal; everything else in it stays.
+    cosmetic_journal_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa_text("30")
+    )
+    # Finished `worker_sessions`, measured from last use.
+    session_history_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa_text("30")
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_retention_settings_singleton"),
+        CheckConstraint("shift_days BETWEEN 30 AND 3650", name="ck_retention_settings_shift_days"),
+        CheckConstraint(
+            "worker_journal_days BETWEEN 30 AND 3650",
+            name="ck_retention_settings_worker_journal_days",
+        ),
+        CheckConstraint(
+            "cosmetic_journal_days BETWEEN 7 AND 3650",
+            name="ck_retention_settings_cosmetic_journal_days",
+        ),
+        CheckConstraint(
+            "session_history_days BETWEEN 7 AND 365",
+            name="ck_retention_settings_session_history_days",
+        ),
+    )
+
+
 class TraineePromotion(Base):
     """A trial period that has ended, and what was decided about it.
 

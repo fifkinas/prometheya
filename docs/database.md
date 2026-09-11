@@ -800,7 +800,7 @@ before it goes back on — the six have been under it since `e8b3d5f2a7c4` and `
 one statement after it is created — and the migration says so rather than leaving a reader to
 wonder why a repair-then-constrain migration has no repair. A recreate is exactly the operation
 that can silently come back covering the wrong set of columns, so `check_migration_repairs.py`
-stage `[27/28]` writes a newline into `weld_strip` at head and asserts the refusal.
+stage `[28/29]` writes a newline into `weld_strip` at head and asserts the refusal.
 
 What the plant's database prints: three columns added and no value invented. Every card comes out
 of this migration exactly as it went in.
@@ -848,7 +848,7 @@ somebody's day. Workers and workplaces are SET NULL on events and units: a perso
 deleted, or a table taken off the floor, leaves the scan standing with nobody attributed.
 
 **Repair-then-constrain, for a floor somebody started by hand** (invariant 10). The five tables are
-new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/28]`
+new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/29]`
 builds the shapes a psql session would have left:
 
 - `production_settings`: every row but `id = 1` is deleted (named in the log) before the singleton
@@ -871,7 +871,7 @@ builds the shapes a psql session would have left:
 - **One shape is refused, not repaired:** a pack whose `battery_id` is NULL or names no card. The
   card cannot be guessed and the pack cannot be dropped, so the migration stops with every such
   pack named, nothing applied, and the fix left to a person (point it at its card, or delete a
-  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/28]`.
+  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/29]`.
 - Each adopted table gets the `id` the rest relies on: a primary key on `id` (a NULL or repeated
   id renumbered past the highest first, counted in the log) and a sequence default set past the
   ids typed in by hand, so the application's first INSERT cannot land on one.
@@ -927,7 +927,7 @@ deleted takes its files with it.
 
 **Repair-then-constrain, for an instructions table somebody started by hand** (invariant 10).
 `instruction_media` is created plainly, because its rows are files the upload route decoded.
-`instructions` is adopted, and `check_migration_repairs.py` stage `[22/28]` plants a table with no
+`instructions` is adopted, and `check_migration_repairs.py` stage `[22/29]` plants a table with no
 key, TEXT columns and no `is_published`:
 
 - the `id` is made whole as in `a3f7d1c5e982`, and missing columns are added with their defaults.
@@ -962,7 +962,7 @@ hash would promise a PIN nobody can use, and a hash with no date would be a PIN 
 
 **Repair-then-constrain, for two columns somebody added by hand** (invariant 10). Two nullable
 columns are the easiest thing in the plan to add from psql, so both are adopted, and
-`check_migration_repairs.py` stage `[23/28]` plants them as TEXT and a naive TIMESTAMP with four rows:
+`check_migration_repairs.py` stage `[23/29]` plants them as TEXT and a naive TIMESTAMP with four rows:
 
 - a hash that is not a bcrypt string is cleared first. The login checks nothing else, so it never
   worked, and a hand-made value is most likely the digits themselves, which must not stay in the
@@ -976,7 +976,7 @@ columns are the easiest thing in the plan to add from psql, so both are adopted,
 - only then the CHECK.
 
 The downgrade drops the CHECK and both columns, and every PIN with them; the people stay
-(`[28/28]` checks both). The `worker_sessions` rows a PIN opened are ordinary sessions and expire on
+(`[29/29]` checks both). The `worker_sessions` rows a PIN opened are ordinary sessions and expire on
 their own. How the digits are used — the login, the rank ladder on the dossier's set, the journal —
 is `docs/auth.md`, «The table PIN».
 
@@ -1002,10 +1002,44 @@ screen that showed it would promise a pause the export never applies.
   before its start**; a valid longer range typed by hand is left alone rather than overwritten;
 - only then the CHECK.
 
-`check_migration_repairs.py` stage `[24/28]` plants the column as TEXT holding «08.09.2026» against a
+`check_migration_repairs.py` stage `[24/29]` plants the column as TEXT holding «08.09.2026» against a
 start of 10.09.2026 and asserts the end becomes the start; the other cases are in
-`tests/test_k_schema.py`. The downgrade drops the CHECK and the column (`[28/28]`); a pause running
+`tests/test_k_schema.py`. The downgrade drops the CHECK and the column (`[29/29]`); a pause running
 at that moment shrinks to its first day, which `skip_upload_date` still holds.
+
+## How long the plant remembers (`retention_settings`, `a4c6e8f1d257`)
+
+Batch К, item К-N5 (owner, 11.09.2026). Every retention window was a Python constant or an env var,
+so changing one was a deploy. Four move into one row, `id = 1` pinned by
+`ck_retention_settings_singleton` (the `export_settings` shape):
+
+| Column | Window | Seeded from | CHECK | Message |
+|---|---|---|---|---|
+| `shift_days` | exported shifts | env `SHIFT_RETENTION_DAYS` (60) | 30–3650 | «Зміни зберігаються щонайменше 30 днів» |
+| `worker_journal_days` | the dossier's «Журнал» + `attendance_history` | `WORKER_JOURNAL_RETENTION_DAYS` (60) | 30–3650 | «Журнал працівника зберігається щонайменше 30 днів» |
+| `cosmetic_journal_days` | cosmetic action-journal lines | `COSMETIC_RETENTION_DAYS` (30) | 7–3650 | «Косметичні записи журналу — щонайменше 7 днів» |
+| `session_history_days` | finished `worker_sessions` | `session_cleanup.HISTORY` (30) | 7–365 | «Історія сеансів — від 7 до 365 днів» |
+
+- **The seed is what the code ran on, so the deploy changes nothing.** `shift_days` is read from
+  the environment exactly where `shift_cleanup.py` reads it — the migration runs in the same
+  container with the same `.env`. An env value outside 30–3650 is clamped into it with a log line
+  (the CHECK could not hold it, and clamping up keeps shifts longer); a non-number falls back to 60,
+  which is all the plant can have been running on, since `shift_cleanup` would not import otherwise.
+- **The floors are the point.** A window under a week is a question about last Tuesday nobody can
+  answer. What is kept forever has no column — payroll facts, the journal's `keep_forever` rows,
+  stock movements, catalogue media, worker requests — so no knob on this row can shorten it. Backup
+  keep-days stay in the environment (question 10).
+- **Repair-then-constrain** for a row started by hand: a second row deleted before the singleton
+  CHECK; each column added where missing and a non-integer one read as a number where it is one; an
+  empty window takes the seed and an out-of-range one is clamped into its bounds, each named in the
+  log with the value it had; then NOT NULL, the defaults, the five CHECKs and row 1 if absent.
+  `check_migration_repairs.py` stage `[25/29]` plants a second row, a TEXT column, an empty window,
+  10 days and 5000 days; `tests/test_k_schema.py` runs the repair itself over the same shapes.
+- The singleton line is new copy: «Налаштування зберігання даних зберігаються одним рядком».
+
+The downgrade drops the table (`[29/29]`): one release back every window is a constant again, and
+those constants are what the row was seeded from. Until the service lands, the four cleanups still
+read their constants — the row and the code agree because the seed copied them.
 
 ## Indexes and performance
 
