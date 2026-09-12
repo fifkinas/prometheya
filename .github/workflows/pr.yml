@@ -24,6 +24,18 @@ jobs:
   frontend:
     name: 🛡️ Frontend gate
     runs-on: ubuntu-latest
+
+    # The plant runs on Kyiv time and so do its screens. `todayLocalISO` and
+    # every `toLocaleTimeString` in the app deliberately print the DEVICE's
+    # clock, because the tablets and the office desktops are bolted to the
+    # plant — `DossierRights.tsx` says so in as many words, and six components
+    # do it. A runner in UTC therefore renders times this plant never shows,
+    # so this gate disagreed with the very same suite run on a developer's
+    # machine: «до 11:35» passed locally and failed here (12.09.2026). The
+    # backend gate below has pinned the zone since it was written.
+    env:
+      TZ: Europe/Kyiv
+
     steps:
       - name: 📥 Checkout repository
         uses: actions/checkout@v4
