@@ -169,6 +169,12 @@ CONSTRAINT_MESSAGES = {
     "ck_workers_employment_kind": ("Оформлення має бути «офіційно», «неофіційно» або «стажер»"),
     "ck_workers_internship_dates": "Стажування не може закінчитися раніше, ніж почалося",
     "ck_workers_permission_overlap": "Право не може бути водночас наданим і знятим",
+    # «К-N16»: the archive card says why somebody left, and says it only about
+    # somebody who is in the archive.
+    "ck_workers_archive_reason": "Причина архівації — «звільнено» або «не пройшов стажування»",
+    "ck_workers_archive_reason_archived": (
+        "Причину архівації вказують лише для архівованого працівника"
+    ),
     # ck_workers_system_role became fk_workers_system_role in f2a6c9b4d817 —
     # the closed set of roles moved out of the code and into `roles`.
     "fk_workers_system_role": "Невідома роль користувача",
@@ -311,13 +317,19 @@ CONSTRAINT_MESSAGES = {
     ),
     "ck_retention_settings_cosmetic_journal_days": "Косметичні записи журналу — щонайменше 7 днів",
     "ck_retention_settings_session_history_days": "Історія сеансів — від 7 до 365 днів",
-    # Both are floors under `services/trainee_promotions.py` rather than
+    # These are floors under `services/trainee_promotions.py` rather than
     # anything a foreman can type: the tablet sends a post code and the row is
     # filled in by the nightly pass. They are here because a half-closed
     # promotion — resolved with nobody's name on it — is a person who is
     # neither promoted nor on anybody's list, and a 500 is the worst way to
-    # learn that a second writer got it wrong.
-    "ck_trainee_promotions_resolved": "Підвищення закривають разом: посада, хто і коли",
+    # learn that a second writer got it wrong. The first sentence was reworded
+    # by «К-N16» (d8f1a3c5e580): a failed trial ends in no post at all, so the
+    # post is asked for only where there is one to name.
+    "ck_trainee_promotions_resolved": (
+        "Стажування закривають разом: хто, коли і результат; посаду вказують, "
+        "якщо стажера підвищено"
+    ),
+    "ck_trainee_promotions_outcome": "Невідомий результат стажування",
     "ck_trainee_promotions_days": "Стажування не може тривати нуль днів",
     # The nightly pass inserts ON CONFLICT DO NOTHING, so only a second writer
     # racing it reaches this; the sentence keeps that from being a 500.

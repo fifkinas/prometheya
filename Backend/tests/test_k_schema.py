@@ -357,3 +357,197 @@ class TestSlotTempo:
         # asked for nothing keeps asking for nothing.
         assert await one(db, read, i=planted["як просили"]) == 90
         assert await one(db, read, i=slot) is None
+
+
+class TestArchiveReasonAndTrialOutcome:
+    """d8f1a3c5e580, «К-N16»: why somebody is in the archive, and how a trial ended.
+
+    The one non-additive migration of the batch — `ck_trainee_promotions_resolved`
+    is dropped and written again — so what is pinned here is the rule it
+    installs: a closed trial names its foreman and its moment, and names a post
+    only when there is a post to name.
+    """
+
+    REASON = "ck_workers_archive_reason"
+    REASON_ARCHIVED = "ck_workers_archive_reason_archived"
+    OUTCOME = "ck_trainee_promotions_outcome"
+    RESOLVED = "ck_trainee_promotions_resolved"
+
+    async def _archived(self, db, make_worker, reason=None):
+        person = await make_worker("worker")
+        await db.execute(
+            text("UPDATE workers SET archived_at = now(), archive_reason = :r WHERE id = :i"),
+            {"r": reason, "i": person.id},
+        )
+        return person
+
+    async def _question(self, db, make_worker, **answered):
+        """A trial question on somebody, open unless `answered` says otherwise."""
+        person = await make_worker("worker")
+        columns = {
+            "resolved_at": None,
+            "resolved_by_name": None,
+            "chosen_spec": None,
+            "outcome": None,
+        } | answered
+        row_id = await one(
+            db,
+            "INSERT INTO trainee_promotions (worker_id, worker_name, spec_code, "
+            "qualifying_days, ended_on, resolved_at, resolved_by_name, chosen_spec, outcome) "
+            "VALUES (:w, :n, 'trainee', 5, DATE '2026-09-01', :resolved_at, :resolved_by_name, "
+            ":chosen_spec, :outcome) RETURNING id",
+            w=person.id,
+            n=person.full_name,
+            **columns,
+        )
+        return row_id, person
+
+    async def _unconstrain(self, db):
+        """The four rules off, so the repair can be run over what they refuse."""
+        await db.execute(
+            text(
+                "ALTER TABLE workers DROP CONSTRAINT ck_workers_archive_reason, "
+                "DROP CONSTRAINT ck_workers_archive_reason_archived"
+            )
+        )
+        await db.execute(
+            text(
+                "ALTER TABLE trainee_promotions "
+                "DROP CONSTRAINT ck_trainee_promotions_resolved, "
+                "DROP CONSTRAINT ck_trainee_promotions_outcome"
+            )
+        )
+
+    async def test_a_third_reason_for_the_archive_is_refused(self, db, make_worker):
+        person = await self._archived(db, make_worker)
+        name = await refusal(
+            db, "UPDATE workers SET archive_reason = 'пішов сам' WHERE id = :i", i=person.id
+        )
+        assert name == self.REASON
+
+    async def test_both_reasons_are_accepted_for_an_archived_person(self, db, make_worker):
+        person = await self._archived(db, make_worker)
+        for code in ("dismissed", "internship_failed"):
+            await accepted(
+                db, "UPDATE workers SET archive_reason = :c WHERE id = :i", c=code, i=person.id
+            )
+
+    async def test_a_reason_for_somebody_still_at_work_is_refused(self, db, make_worker):
+        person = await make_worker("worker")
+        name = await refusal(
+            db, "UPDATE workers SET archive_reason = 'dismissed' WHERE id = :i", i=person.id
+        )
+        assert name == self.REASON_ARCHIVED
+
+    async def test_a_failed_trial_closes_with_no_post(self, db, make_worker):
+        row, _ = await self._question(db, make_worker)
+        await accepted(
+            db,
+            "UPDATE trainee_promotions SET resolved_at = now(), "
+            "resolved_by_name = 'Бригадир Зразковий', outcome = 'failed' WHERE id = :i",
+            i=row,
+        )
+
+    async def test_a_promotion_still_names_its_post(self, db, make_worker):
+        row, _ = await self._question(db, make_worker)
+        name = await refusal(
+            db,
+            "UPDATE trainee_promotions SET resolved_at = now(), "
+            "resolved_by_name = 'Бригадир Зразковий', outcome = 'promoted' WHERE id = :i",
+            i=row,
+        )
+        assert name == self.RESOLVED
+
+    async def test_a_question_nobody_answered_carries_no_result(self, db, make_worker):
+        row, _ = await self._question(db, make_worker)
+        name = await refusal(
+            db, "UPDATE trainee_promotions SET outcome = 'failed' WHERE id = :i", i=row
+        )
+        assert name == self.RESOLVED
+
+    async def test_an_unknown_result_is_refused(self, db, make_worker):
+        row, _ = await self._question(db, make_worker)
+        # Closed properly in every other respect, so the only rule left to
+        # break is the one about the word itself.
+        name = await refusal(
+            db,
+            "UPDATE trainee_promotions SET resolved_at = now(), "
+            "resolved_by_name = 'Бригадир Зразковий', chosen_spec = 'welder', "
+            "outcome = 'провалив' WHERE id = :i",
+            i=row,
+        )
+        assert name == self.OUTCOME
+
+    def test_the_messages_are_the_plans(self):
+        assert CONSTRAINT_MESSAGES[self.REASON] == (
+            "Причина архівації — «звільнено» або «не пройшов стажування»"
+        )
+        assert CONSTRAINT_MESSAGES[self.REASON_ARCHIVED] == (
+            "Причину архівації вказують лише для архівованого працівника"
+        )
+        assert CONSTRAINT_MESSAGES[self.OUTCOME] == "Невідомий результат стажування"
+        assert CONSTRAINT_MESSAGES[self.RESOLVED] == (
+            "Стажування закривають разом: хто, коли і результат; посаду вказують, "
+            "якщо стажера підвищено"
+        )
+
+    async def test_the_repair_reads_the_words_a_person_types(self, db, make_worker):
+        await self._unconstrain(db)
+        spoken = await self._archived(db, make_worker, "звільнено")
+        puzzling = await self._archived(db, make_worker, "пішов сам")
+        working = await make_worker("worker")
+        await db.execute(
+            text("UPDATE workers SET archive_reason = 'dismissed' WHERE id = :i"),
+            {"i": working.id},
+        )
+        closed, _ = await self._question(
+            db,
+            make_worker,
+            resolved_at="2026-09-02 09:00+03",
+            resolved_by_name="Бригадир Зразковий",
+            chosen_spec="welder",
+        )
+        asked, _ = await self._question(db, make_worker, outcome="не пройшов")
+
+        await run_repair(db, load("d8f1a3c5e580_archive_reason"))
+
+        reason = "SELECT archive_reason FROM workers WHERE id = :i"
+        assert await one(db, reason, i=spoken.id) == "dismissed"
+        assert await one(db, reason, i=puzzling.id) is None
+        # The reason goes and the person stays at work: archiving them is a
+        # decision nobody pressed.
+        assert await one(db, reason, i=working.id) is None
+        assert await one(db, "SELECT archived_at FROM workers WHERE id = :i", i=working.id) is None
+        result = "SELECT outcome FROM trainee_promotions WHERE id = :i"
+        assert await one(db, result, i=closed) == "promoted"
+        assert await one(db, result, i=asked) is None
+
+    async def test_a_closed_question_nobody_can_read_goes_back_on_the_tablet(self, db, make_worker):
+        await self._unconstrain(db)
+        # Closed with nobody's name on it and no post: the migration cannot
+        # invent who decided or what was decided, so it asks again.
+        half, _ = await self._question(db, make_worker, resolved_at="2026-09-02 09:00+03")
+        # The same, for somebody who already has an open question. One open row
+        # per person is the partial unique index's rule, so this one goes.
+        twice, crowded = await self._question(db, make_worker, resolved_at="2026-09-02 09:00+03")
+        await db.execute(
+            text(
+                "INSERT INTO trainee_promotions (worker_id, worker_name, spec_code, "
+                "qualifying_days, ended_on) VALUES (:w, :n, 'trainee', 5, DATE '2026-09-03')"
+            ),
+            {"w": crowded.id, "n": crowded.full_name},
+        )
+
+        await run_repair(db, load("d8f1a3c5e580_archive_reason"))
+
+        assert (
+            await one(db, "SELECT resolved_at FROM trainee_promotions WHERE id = :i", i=half)
+            is None
+        )
+        assert await one(db, "SELECT count(*) FROM trainee_promotions WHERE id = :i", i=twice) == 0
+        assert (
+            await one(
+                db, "SELECT count(*) FROM trainee_promotions WHERE worker_id = :w", w=crowded.id
+            )
+            == 1
+        )

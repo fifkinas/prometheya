@@ -177,6 +177,12 @@ BEFORE_WORKER_UI_TOGGLES = "a4c6e8f1d257"
 # thing to add by hand. See SLOT_TEMPO_BY_HAND.
 BEFORE_SLOT_TEMPO = "b5d7f9a2c368"
 
+# c7e9b1d3f479 is the last revision before d8f1a3c5e580 says why somebody is in
+# the archive and how a trial period ended -- two nullable columns, and the one
+# migration in batch «К» that also DROPS a constraint the plant runs on. See
+# ARCHIVE_REASON_BY_HAND, and FAILED_TRIAL_AT_HEAD for the way back down.
+BEFORE_ARCHIVE_REASON = "c7e9b1d3f479"
+
 failures: list[str] = []
 
 
@@ -1374,7 +1380,7 @@ INSERT INTO battery_configs (id, name, norm, is_active) VALUES
 #   * a sixth pack, `100017`, which pads to a serial whose check digit is
 #     wrong: every station would refuse it, so it is re-minted, not kept;
 #   * two of the five name no battery card -- one a card that does not exist,
-#     one none at all. That is refused, not repaired, so [21/31] reaches the floor
+#     one none at all. That is refused, not repaired, so [21/32] reaches the floor
 #     twice: the refusal, then the deploy once a person has pointed both packs
 #     at their card (PACKS_GIVEN_THEIR_CARD).
 #
@@ -1580,6 +1586,70 @@ UPDATE announcement_slots SET tempo = '90'       WHERE id = 9704;
 
 
 # --------------------------------------------------------------------------
+# Applied at c7e9b1d3f479, just below d8f1a3c5e580: an archive reason and a
+# trial outcome added by hand as TEXT, with the words a person here types.
+#   * 9771 — «звільнено», which is what the code 'dismissed' means. Read.
+#   * 9772 — a reason on somebody who is NOT archived. Cleared: the other
+#     repair, archiving that person, is a decision nobody pressed.
+#   * 9773 — «пішов сам», which neither the column nor any screen knows.
+#     Cleared, and named in the log.
+#   * 9774 — «не пройшов стажування», read as 'internship_failed', with the
+#     trial question still open beside it (9781).
+#   * 9781 — an open question carrying a result. The result goes: nobody has
+#     answered it yet.
+#   * 9782 — a trial closed in a post before the column existed, which is the
+#     plan's repair: every such row is a promotion.
+# The half-closed row the repair reopens cannot be planted here -- the OLD
+# constraint is still standing at this revision and would refuse it -- so that
+# path is rehearsed in tests/test_k_schema.py and, for real, by the downgrade.
+# --------------------------------------------------------------------------
+ARCHIVE_REASON_BY_HAND = """
+ALTER TABLE workers ADD COLUMN archive_reason TEXT;
+ALTER TABLE trainee_promotions ADD COLUMN outcome TEXT;
+INSERT INTO workers
+    (id, full_name, unique_code, system_role, is_hidden, archived_at, archive_reason) VALUES
+    (9771, 'Звільнений Словом',   'D771', 'worker', false,
+     TIMESTAMPTZ '2026-08-01 10:00+03', 'звільнено'),
+    (9772, 'Причина Без Архіву',  'D772', 'worker', false,
+     NULL,                              'dismissed'),
+    (9773, 'Причина Незрозуміла', 'D773', 'worker', false,
+     TIMESTAMPTZ '2026-08-02 10:00+03', 'пішов сам'),
+    (9774, 'Стажер Невдалий',     'D774', 'worker', false,
+     TIMESTAMPTZ '2026-08-03 10:00+03', 'не пройшов стажування');
+INSERT INTO trainee_promotions
+    (id, worker_id, worker_name, spec_code, qualifying_days, ended_on,
+     resolved_at, resolved_by_name, chosen_spec, outcome) VALUES
+    (9781, 9774, 'Стажер Невдалий', 'trainee', 5, DATE '2026-07-30',
+     NULL, NULL, NULL, 'не пройшов'),
+    (9782, 9771, 'Звільнений Словом', 'trainee', 5, DATE '2026-07-20',
+     TIMESTAMPTZ '2026-08-01 09:00+03', 'Бригадир Зразковий', 'welder', NULL);
+"""
+
+
+# --------------------------------------------------------------------------
+# Applied at head, for the downgrade, and the only place the reopen path runs
+# against real rows: below d8f1a3c5e580 a closed trial must name a post, and a
+# failed one names none. 9784 belongs to somebody who ALREADY has an open
+# question (9785), so the way back down has to delete it rather than open a
+# second one the partial unique index would refuse; 9781 above, closed as
+# failed by verify_archive_reason(), is the one it reopens.
+# --------------------------------------------------------------------------
+FAILED_TRIAL_AT_HEAD = """
+INSERT INTO workers
+    (id, full_name, unique_code, system_role, is_hidden, archived_at, archive_reason) VALUES
+    (9775, 'Стажер Двічі', 'D775', 'worker', false,
+     TIMESTAMPTZ '2026-09-01 10:00+03', 'internship_failed');
+INSERT INTO trainee_promotions
+    (id, worker_id, worker_name, spec_code, qualifying_days, ended_on,
+     resolved_at, resolved_by_name, chosen_spec, outcome) VALUES
+    (9784, 9775, 'Стажер Двічі', 'trainee', 5, DATE '2026-08-25',
+     TIMESTAMPTZ '2026-09-01 09:00+03', 'Бригадир Зразковий', NULL, 'failed'),
+    (9785, 9775, 'Стажер Двічі', 'trainee', 5, DATE '2026-09-05',
+     NULL, NULL, NULL, NULL);
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -1607,7 +1677,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/31] schema at {BEFORE}")
+        print(f"[1/32] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -1616,11 +1686,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/31] seeding a thoroughly broken database")
+        print("[2/32] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/31] alembic upgrade {MIDPOINT}")
+        print(f"[3/32] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -1629,12 +1699,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/31] drifting the schema the way production has drifted before")
+        print("[4/32] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/31] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/32] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -1652,7 +1722,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/31] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/32] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -1671,7 +1741,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/31] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/32] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -1685,7 +1755,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/31] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/32] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -1699,7 +1769,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/31] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/32] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -1713,7 +1783,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/31] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/32] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -1728,7 +1798,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/31] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/32] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -1744,7 +1814,7 @@ def main() -> int:
             PRICING_BEFORE = pricing_census(conn)
 
         print(
-            f"[12/31] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            f"[12/32] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
             "for the internship-date backfill to read"
         )
         subprocess.run(
@@ -1758,7 +1828,7 @@ def main() -> int:
             conn.execute(INTERNSHIP_HISTORY)
 
         print(
-            f"[13/31] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
+            f"[13/32] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
             "with no password, only one of which should be handed a grace window"
         )
         subprocess.run(
@@ -1772,14 +1842,14 @@ def main() -> int:
             conn.execute(PASSWORDLESS_MANAGERS)
 
         print(
-            f"[14/31] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
+            f"[14/32] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
             "weight was typed eight different ways, three of them unreadable"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(WEIGHTS_AS_TYPED)
 
         print(
-            f"[15/31] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
+            f"[15/32] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
             "wearing the bundle at the top with a hand-made right in each of his two "
             "overlay arrays, the director beside him under the other job title, and a "
             "stranger already sitting under the code the new bundle wants"
@@ -1804,7 +1874,7 @@ def main() -> int:
         # refusal at all. Pass one is the refusal; then the database is walked
         # back down and the stranger cleared, the way the refusal tells a human
         # to clear it; pass two is the deploy, and it is the one verify() reads.
-        print("[16/31] alembic upgrade head, over the stranger")
+        print("[16/32] alembic upgrade head, over the stranger")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1819,12 +1889,12 @@ def main() -> int:
             print("Refusing to touch one row is not the same as refusing to deploy.")
             return 1
 
-        print("[17/31] checking what the refusal protected")
+        print("[17/32] checking what the refusal protected")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_refusal(conn)
 
         print(
-            f"[18/31] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
+            f"[18/32] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
             "by hand and the post typed in by hand — the two things the refusal asks "
             "a human for"
         )
@@ -1864,7 +1934,7 @@ def main() -> int:
         # the captured cells — which is the log a director compares against the
         # staging rehearsal before the push to `main`.
         print(
-            f"[19/31] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
+            f"[19/32] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
             "cards named nine different ways and two specification lines, one of them "
             "naming a card that does not exist, and five people whose rights are not "
             "their bundle's"
@@ -1887,7 +1957,7 @@ def main() -> int:
             conn.execute(OVERLAYS_BEFORE_THE_SPLIT)
 
         print(
-            f"[20/31] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
+            f"[20/32] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
             "somebody started by hand: two settings rows under one id, tables with no key, "
             "a table code in Ukrainian and two that differ by case, six packs with short "
             "serials (one with a wrong check digit, two with no card), two post bundles"
@@ -1907,7 +1977,7 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(PRODUCTION_BY_HAND)
 
-        # The floor is reached twice here too, for the reason [16/31] gives:
+        # The floor is reached twice here too, for the reason [16/32] gives:
         # two packs name no card, which a3f7d1c5e982 refuses outright, and the
         # refusal and the deploy cannot both be true of one database. Pass one
         # must stop with both packs named and leave the floor as it found it;
@@ -1915,7 +1985,7 @@ def main() -> int:
         # stop at a3f7d1c5e982 rather than head, so the instructions somebody
         # typed in by hand can go in above the floor and below c6e2a8d4f175.
         print(
-            f"[21/31] alembic upgrade {BEFORE_INSTRUCTIONS}, over two packs with no card, "
+            f"[21/32] alembic upgrade {BEFORE_INSTRUCTIONS}, over two packs with no card, "
             "then again"
         )
         result = subprocess.run(
@@ -1957,7 +2027,7 @@ def main() -> int:
             return 1
 
         print(
-            "[22/31] four instructions somebody typed in by hand -- one addressed to nobody "
+            "[22/32] four instructions somebody typed in by hand -- one addressed to nobody "
             "under a blank title, one nameless on a card, one on a card that does not "
             f"exist, one filed properly -- then alembic upgrade {BEFORE_STATION_PIN}"
         )
@@ -1981,7 +2051,7 @@ def main() -> int:
         # The instructions stop one revision short of head so the table PIN
         # somebody added by hand can go in above them and below e7b3c9d5a216.
         print(
-            "[23/31] a table PIN started by hand -- a hash with no date, a date with no "
+            "[23/32] a table PIN started by hand -- a hash with no date, a date with no "
             "hash, the digits in clear, one done properly -- then alembic upgrade "
             f"{BEFORE_SKIP_RANGE}"
         )
@@ -2005,7 +2075,7 @@ def main() -> int:
         # Batch «К» from here, one stage per migration in the chain order, each
         # planting its own hand-made damage one revision short of the next.
         print(
-            "[24/31] a Drive pause end added by hand as text, typed before its start "
+            "[24/32] a Drive pause end added by hand as text, typed before its start "
             f"-- then alembic upgrade {BEFORE_RETENTION}"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -2026,7 +2096,7 @@ def main() -> int:
         skip_range_log = result.stdout
 
         print(
-            "[25/31] a retention row started by hand -- a second row, a TEXT column, an "
+            "[25/32] a retention row started by hand -- a second row, a TEXT column, an "
             "empty window, one under its floor and one over its ceiling -- then alembic "
             f"upgrade {BEFORE_WORKER_UI_TOGGLES}"
         )
@@ -2048,7 +2118,7 @@ def main() -> int:
         retention_log = result.stdout
 
         print(
-            "[26/31] the roster's two list switches added by hand -- one TEXT holding "
+            "[26/32] the roster's two list switches added by hand -- one TEXT holding "
             "«ні» and a word nobody can read, one with a NULL -- then alembic upgrade "
             f"{BEFORE_SLOT_TEMPO}"
         )
@@ -2069,14 +2139,14 @@ def main() -> int:
             return 1
 
         print(
-            "[27/31] a per-announcement tempo added by hand as text -- one past the "
+            "[27/32] a per-announcement tempo added by hand as text -- one past the "
             "ceiling, one under the floor, one a word nobody can read -- then alembic "
-            "upgrade head"
+            f"upgrade {BEFORE_ARCHIVE_REASON}"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SLOT_TEMPO_BY_HAND)
         result = subprocess.run(
-            ["alembic", "upgrade", "head"],
+            ["alembic", "upgrade", BEFORE_ARCHIVE_REASON],
             cwd=backend,
             env=env,
             capture_output=True,
@@ -2090,13 +2160,36 @@ def main() -> int:
             return 1
         slot_tempo_log = result.stdout
 
-        print("[28/31] checking what it did")
+        print(
+            "[28/32] an archive reason and a trial result added by hand -- two words "
+            "typed in Ukrainian, a reason on somebody who works here, a word neither "
+            "column knows -- then alembic upgrade head"
+        )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(ARCHIVE_REASON_BY_HAND)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: the archive reason could not be adopted from hand-made columns.")
+            print("On the plant's server that is the backend refusing to start.")
+            return 1
+        archive_reason_log = result.stdout
+
+        print("[29/32] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             # First: it puts the export row back the way verify() expects it.
             verify_skip_range(conn, skip_range_log)
             verify_retention(conn, retention_log)
             verify_worker_ui_toggles(conn)
             verify_slot_tempo(conn, slot_tempo_log)
+            verify_archive_reason(conn, archive_reason_log)
             verify(conn)
             verify_production_floor(conn)
             verify_instructions(conn, instructions_log)
@@ -2107,21 +2200,21 @@ def main() -> int:
         # there is instead is eight rules that have never met a row. They meet
         # eleven here.
         print(
-            "[29/31] a battery card, a cell and a material at head, then every media "
+            "[30/32] a battery card, a cell and a material at head, then every media "
             "row the catalogue must refuse and the four it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(CATALOG_MEDIA_OWNERS)
             verify_catalog_media(conn)
 
-        # Still at head, and the same shape of stage as [29/31] above:
+        # Still at head, and the same shape of stage as [30/32] above:
         # d5c9b3e7a142 adds three columns to a table that already exists, so
         # there is no earlier revision to damage and no repair to rehearse.
         # What there is instead is three rules that have never met a row, and
         # a fourth that was rewritten to cover a seventh column -- the one
         # thing in this migration that can silently stop biting.
         print(
-            "[30/31] a battery card at head, then every bench fact the card must "
+            "[31/32] a battery card at head, then every bench fact the card must "
             "refuse and the three it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -2129,11 +2222,12 @@ def main() -> int:
             verify_bench_facts(conn)
 
         print(
-            f"[31/31] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
+            f"[32/32] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
             f"{BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
+            conn.execute(FAILED_TRIAL_AT_HEAD)
             columns_at_head = payroll_columns(conn)
             # One person granted the first shop-floor right personally and
             # refused the second: the downgrade has to strip both arrays, not
@@ -2157,6 +2251,7 @@ def main() -> int:
             check(False, "a3f7d1c5e982 comes back down over a floor with a scan on it")
         else:
             with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_archive_reason_downgrade(conn)
                 verify_slot_tempo_downgrade(conn)
                 verify_worker_ui_toggles_downgrade(conn)
                 verify_retention_downgrade(conn)
@@ -2878,6 +2973,116 @@ def verify_slot_tempo_downgrade(conn: psycopg.Connection) -> None:
     check(
         one("SELECT speech_tempo FROM audio_settings WHERE id = 1") == 110,
         "and the plant-wide tempo every slot falls back to is untouched",
+    )
+
+
+def verify_archive_reason(conn: psycopg.Connection, log: str) -> None:
+    """What d8f1a3c5e580 made of a reason and a result typed in by hand."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n why somebody left, and how a trial ended -- adopted, read, then constrained")
+    check(
+        one("SELECT archive_reason FROM workers WHERE id = 9771") == "dismissed"
+        and one("SELECT archive_reason FROM workers WHERE id = 9774") == "internship_failed",
+        "«звільнено» and «не пройшов стажування» are read as the two codes the screens "
+        "derive a status from",
+    )
+    check(
+        one("SELECT archive_reason IS NULL FROM workers WHERE id = 9772")
+        and one("SELECT archived_at IS NULL FROM workers WHERE id = 9772"),
+        "a reason on somebody who works here is cleared and the person is left at work -- "
+        "archiving them is a decision nobody pressed",
+    )
+    check(
+        one("SELECT archive_reason IS NULL FROM workers WHERE id = 9773")
+        and "«пішов сам»" in log,
+        "a word the column does not know is cleared and named in the deploy log, rather "
+        "than left to render as an empty status nothing can explain",
+    )
+    check(
+        one("SELECT outcome FROM trainee_promotions WHERE id = 9782") == "promoted",
+        "a trial closed in a post before this column existed is a promotion, which is "
+        "what the plan's repair says",
+    )
+    check(
+        one("SELECT outcome IS NULL FROM trainee_promotions WHERE id = 9781")
+        and one("SELECT resolved_at IS NULL FROM trainee_promotions WHERE id = 9781"),
+        "and an open question carrying a result loses the result: nobody has answered it",
+    )
+    check(
+        refused(conn, "UPDATE workers SET archive_reason = 'пішов сам' WHERE id = 9771")
+        and refused(conn, "UPDATE workers SET archive_reason = 'dismissed' WHERE id = 9772"),
+        "ck_workers_archive_reason refuses a third word, and "
+        "ck_workers_archive_reason_archived a reason for somebody still at work",
+    )
+    check(
+        refused(
+            conn,
+            "UPDATE trainee_promotions SET outcome = 'провалив' WHERE id = 9782",
+        )
+        and refused(
+            conn,
+            "UPDATE trainee_promotions SET chosen_spec = NULL WHERE id = 9782",
+        ),
+        "an unknown result is refused, and so is a promotion with no post to name",
+    )
+    # Closed as failed, which is the shape the whole item exists for -- and the
+    # row the downgrade has to reopen, because below this revision a closed
+    # trial must name a post.
+    conn.execute(
+        "UPDATE trainee_promotions SET resolved_at = now(), "
+        "resolved_by_name = 'Бригадир Зразковий', outcome = 'failed' WHERE id = 9781"
+    )
+    check(
+        one("SELECT outcome FROM trainee_promotions WHERE id = 9781") == "failed",
+        "while a failed trial closes with no post at all -- the rewritten rule asks for "
+        "one only where there is one to name",
+    )
+
+
+def verify_archive_reason_downgrade(conn: psycopg.Connection) -> None:
+    """d8f1a3c5e580 taken back down: the old rule, and the questions reopened."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n and the archive reason taken back down")
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns WHERE column_name IN "
+            "('archive_reason', 'outcome') AND table_name IN ('workers', 'trainee_promotions')"
+        )
+        == 0
+        and one(
+            "SELECT count(*) FROM pg_constraint WHERE conname IN "
+            "('ck_workers_archive_reason', 'ck_workers_archive_reason_archived', "
+            "'ck_trainee_promotions_outcome')"
+        )
+        == 0,
+        "both columns and all three new constraints are gone below d8f1a3c5e580",
+    )
+    check(
+        one("SELECT archived_at IS NOT NULL FROM workers WHERE id = 9774")
+        and one("SELECT archived_at IS NOT NULL FROM workers WHERE id = 9775"),
+        "and the people stay archived -- the reason went, the fact that they left did not",
+    )
+    check(
+        one("SELECT resolved_at IS NULL FROM trainee_promotions WHERE id = 9781"),
+        "the failed trial is an open question again, because one release back the plant "
+        "has no word for a failure and every closed row must name a post",
+    )
+    check(
+        one("SELECT count(*) FROM trainee_promotions WHERE id = 9784") == 0
+        and one("SELECT count(*) FROM trainee_promotions WHERE id = 9785") == 1,
+        "and the failed trial of somebody who ALREADY had an open question is deleted "
+        "rather than opened beside it -- one open row per person is the index's rule",
+    )
+    check(
+        refused(
+            conn,
+            "UPDATE trainee_promotions SET resolved_at = now(), "
+            "resolved_by_name = 'Бригадир Зразковий' WHERE id = 9781",
+        ),
+        "and c4d8b1f7a293's own rule is back, word for word: a closed trial names its "
+        "post, its foreman and its moment",
     )
 
 

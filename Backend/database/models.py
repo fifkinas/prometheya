@@ -348,6 +348,15 @@ class Worker(Base):
     archived_by_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
     )
+    # Why they are in the archive: 'dismissed' or 'internship_failed' («К-N16»,
+    # owner 11.09.2026). The reason is what is STORED and the status is
+    # DERIVED from it — `core/worker_status.py` and `lib/workerStatus.ts` read
+    # the same rule off this pair — so no screen invents a third word and no
+    # writer has to keep two columns agreeing. NULL on everybody who works
+    # here, and on everybody archived before this column existed: the plant
+    # knows they left and not why, which is the truth rather than a guess.
+    # Two CHECKs, both with a sentence in CONSTRAINT_MESSAGES (d8f1a3c5e580).
+    archive_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     __table_args__ = (
         # Worker lists are filtered by role together with is_hidden everywhere
@@ -359,6 +368,20 @@ class Worker(Base):
         # Every roster reads `archived_at IS NULL`, which is most of the table.
         # The archive list reads the other side, and that one is small.
         Index("ix_workers_archived_at", "archived_at"),
+        # The reason is one of two, and it belongs only to somebody who is
+        # actually archived. In the schema (invariant 9) because two writers
+        # stamp it — the dossier's archive button and a trial period resolved
+        # as failed on a tablet — and a reason left behind on a person who came
+        # back would put «Звільнений» on the roster beside somebody at work.
+        # Messages in CONSTRAINT_MESSAGES.
+        CheckConstraint(
+            "archive_reason IS NULL OR archive_reason IN ('dismissed', 'internship_failed')",
+            name="ck_workers_archive_reason",
+        ),
+        CheckConstraint(
+            "archive_reason IS NULL OR archived_at IS NOT NULL",
+            name="ck_workers_archive_reason_archived",
+        ),
         # Three values and NULL, and the schema says so rather than the service
         # (invariant 9): this column is written from three places -- the
         # registration form, the dossier and «До заповнення» -- and a typo in
@@ -3384,17 +3407,33 @@ class TraineePromotion(Base):
     )
     resolved_by_name: Mapped[str | None] = mapped_column(String, nullable=True)
     chosen_spec: Mapped[str | None] = mapped_column(String, nullable=True)
+    # How the trial period ended: 'promoted' or 'failed' («К-N16», owner
+    # 11.09.2026). Until this column a trial could only end in a post, so a
+    # foreman who had watched somebody fail had no answer to give the tablet
+    # and left the question open forever. Resolving as failed archives the
+    # person with `archive_reason = 'internship_failed'`. NULL while the
+    # question is open; message in CONSTRAINT_MESSAGES.
+    outcome: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     __table_args__ = (
-        # Resolved means all three are filled in; open means none of them are.
-        # In the schema (invariant 9) because two different writers close these
-        # rows, and a half-closed one is a person who is neither promoted nor
-        # on anybody's list.
+        # Resolved means the name, the moment and the result; open means none
+        # of them and no result either — a question nobody has answered cannot
+        # already have one. The post is asked for only where there is a post to
+        # name: a failed trial ends in none (d8f1a3c5e580 rewrote this rule for
+        # «К-N16»; c4d8b1f7a293's version demanded `chosen_spec` of every
+        # closed row). In the schema (invariant 9) because two different
+        # writers close these rows, and a half-closed one is a person who is
+        # neither promoted nor on anybody's list.
         CheckConstraint(
-            "(resolved_at IS NULL AND chosen_spec IS NULL AND resolved_by_name IS NULL) "
-            "OR (resolved_at IS NOT NULL AND chosen_spec IS NOT NULL "
-            "    AND resolved_by_name IS NOT NULL)",
+            "(resolved_at IS NULL AND chosen_spec IS NULL AND resolved_by_name IS NULL "
+            "    AND outcome IS NULL) "
+            "OR (resolved_at IS NOT NULL AND resolved_by_name IS NOT NULL "
+            "    AND (outcome = 'failed' OR chosen_spec IS NOT NULL))",
             name="ck_trainee_promotions_resolved",
+        ),
+        CheckConstraint(
+            "outcome IS NULL OR outcome IN ('promoted', 'failed')",
+            name="ck_trainee_promotions_outcome",
         ),
         CheckConstraint("qualifying_days > 0", name="ck_trainee_promotions_days"),
         # One OPEN row per person, any number of closed ones — a rehire a year
