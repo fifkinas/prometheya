@@ -800,7 +800,7 @@ before it goes back on — the six have been under it since `e8b3d5f2a7c4` and `
 one statement after it is created — and the migration says so rather than leaving a reader to
 wonder why a repair-then-constrain migration has no repair. A recreate is exactly the operation
 that can silently come back covering the wrong set of columns, so `check_migration_repairs.py`
-stage `[31/32]` writes a newline into `weld_strip` at head and asserts the refusal.
+stage `[32/33]` writes a newline into `weld_strip` at head and asserts the refusal.
 
 What the plant's database prints: three columns added and no value invented. Every card comes out
 of this migration exactly as it went in.
@@ -848,7 +848,7 @@ somebody's day. Workers and workplaces are SET NULL on events and units: a perso
 deleted, or a table taken off the floor, leaves the scan standing with nobody attributed.
 
 **Repair-then-constrain, for a floor somebody started by hand** (invariant 10). The five tables are
-new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/32]`
+new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/33]`
 builds the shapes a psql session would have left:
 
 - `production_settings`: every row but `id = 1` is deleted (named in the log) before the singleton
@@ -871,7 +871,7 @@ builds the shapes a psql session would have left:
 - **One shape is refused, not repaired:** a pack whose `battery_id` is NULL or names no card. The
   card cannot be guessed and the pack cannot be dropped, so the migration stops with every such
   pack named, nothing applied, and the fix left to a person (point it at its card, or delete a
-  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/32]`.
+  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/33]`.
 - Each adopted table gets the `id` the rest relies on: a primary key on `id` (a NULL or repeated
   id renumbered past the highest first, counted in the log) and a sequence default set past the
   ids typed in by hand, so the application's first INSERT cannot land on one.
@@ -927,7 +927,7 @@ deleted takes its files with it.
 
 **Repair-then-constrain, for an instructions table somebody started by hand** (invariant 10).
 `instruction_media` is created plainly, because its rows are files the upload route decoded.
-`instructions` is adopted, and `check_migration_repairs.py` stage `[22/32]` plants a table with no
+`instructions` is adopted, and `check_migration_repairs.py` stage `[22/33]` plants a table with no
 key, TEXT columns and no `is_published`:
 
 - the `id` is made whole as in `a3f7d1c5e982`, and missing columns are added with their defaults.
@@ -962,7 +962,7 @@ hash would promise a PIN nobody can use, and a hash with no date would be a PIN 
 
 **Repair-then-constrain, for two columns somebody added by hand** (invariant 10). Two nullable
 columns are the easiest thing in the plan to add from psql, so both are adopted, and
-`check_migration_repairs.py` stage `[23/32]` plants them as TEXT and a naive TIMESTAMP with four rows:
+`check_migration_repairs.py` stage `[23/33]` plants them as TEXT and a naive TIMESTAMP with four rows:
 
 - a hash that is not a bcrypt string is cleared first. The login checks nothing else, so it never
   worked, and a hand-made value is most likely the digits themselves, which must not stay in the
@@ -976,7 +976,7 @@ columns are the easiest thing in the plan to add from psql, so both are adopted,
 - only then the CHECK.
 
 The downgrade drops the CHECK and both columns, and every PIN with them; the people stay
-(`[32/32]` checks both). The `worker_sessions` rows a PIN opened are ordinary sessions and expire on
+(`[33/33]` checks both). The `worker_sessions` rows a PIN opened are ordinary sessions and expire on
 their own. How the digits are used — the login, the rank ladder on the dossier's set, the journal —
 is `docs/auth.md`, «The table PIN».
 
@@ -1002,9 +1002,9 @@ screen that showed it would promise a pause the export never applies.
   before its start**; a valid longer range typed by hand is left alone rather than overwritten;
 - only then the CHECK.
 
-`check_migration_repairs.py` stage `[24/32]` plants the column as TEXT holding «08.09.2026» against a
+`check_migration_repairs.py` stage `[24/33]` plants the column as TEXT holding «08.09.2026» against a
 start of 10.09.2026 and asserts the end becomes the start; the other cases are in
-`tests/test_k_schema.py`. The downgrade drops the CHECK and the column (`[32/32]`); a pause running
+`tests/test_k_schema.py`. The downgrade drops the CHECK and the column (`[33/33]`); a pause running
 at that moment shrinks to its first day, which `skip_upload_date` still holds.
 
 ## How long the plant remembers (`retention_settings`, `a4c6e8f1d257`)
@@ -1033,11 +1033,11 @@ so changing one was a deploy. Four move into one row, `id = 1` pinned by
   CHECK; each column added where missing and a non-integer one read as a number where it is one; an
   empty window takes the seed and an out-of-range one is clamped into its bounds, each named in the
   log with the value it had; then NOT NULL, the defaults, the five CHECKs and row 1 if absent.
-  `check_migration_repairs.py` stage `[25/32]` plants a second row, a TEXT column, an empty window,
+  `check_migration_repairs.py` stage `[25/33]` plants a second row, a TEXT column, an empty window,
   10 days and 5000 days; `tests/test_k_schema.py` runs the repair itself over the same shapes.
 - The singleton line is new copy: «Налаштування зберігання даних зберігаються одним рядком».
 
-The downgrade drops the table (`[32/32]`): one release back every window is a constant again, and
+The downgrade drops the table (`[33/33]`): one release back every window is a constant again, and
 those constants are what the row was seeded from. Until the service lands, the four cleanups still
 read their constants — the row and the code agree because the seed copied them.
 
@@ -1055,9 +1055,9 @@ or the default, is both lists shown.
   non-boolean one read as a boolean where it is one (true/false, t/f, 1/0, «так»/«ні») and emptied
   where it is not; an empty switch becomes TRUE — «nobody said», not «hide this list» — while a
   deliberate FALSE stays; then NOT NULL and the default. `check_migration_repairs.py` stage
-  `[26/32]` plants a TEXT column holding «ні» and an unreadable word, and a NULL beside a deliberate
-  false, on the two settings rows stage `[9/32]` left behind.
-- The downgrade drops both columns (`[32/32]`); the tint preference beside them stays.
+  `[26/33]` plants a TEXT column holding «ні» and an unreadable word, and a NULL beside a deliberate
+  false, on the two settings rows stage `[9/33]` left behind.
+- The downgrade drops both columns (`[33/33]`); the tint preference beside them stays.
 
 ## One announcement read slower than the rest (`announcement_slots.tempo`, `c7e9b1d3f479`)
 
@@ -1081,9 +1081,9 @@ nullable per-slot override of a plant-wide knob rather than a value copied down 
   outside 60–110 is clamped into the range rather than emptied, the way `d7a3f9c2e815` clamped a
   hand-typed 150 on the global knob — the direction was somebody's decision and only the distance
   is the rule's — and each clamp is named in the deploy log with the value it had; then the CHECK.
-  `check_migration_repairs.py` stage `[27/32]` plants the column as TEXT holding 150, «повільно»,
+  `check_migration_repairs.py` stage `[27/33]` plants the column as TEXT holding 150, «повільно»,
   30 and 90 across four slots; `tests/test_k_schema.py` runs the repair itself over the same shapes.
-- The downgrade drops the CHECK and the column (`[32/32]`); one release back every announcement is
+- The downgrade drops the CHECK and the column (`[33/33]`); one release back every announcement is
   read at the plant-wide tempo again, which is what all of them were read at before.
 
 ## Why somebody left, and how a trial ended (`workers.archive_reason`, `trainee_promotions.outcome`, `d8f1a3c5e580`)
@@ -1119,16 +1119,55 @@ downgrade is rehearsed rather than assumed.
   row that still cannot satisfy the rewritten rule — no name on it, or promoted with no post — is
   **reopened**, so the question goes back onto the tablet, or deleted where that person already has
   an open question, because the partial unique index allows exactly one.
-  `check_migration_repairs.py` stage `[28/32]` plants both columns as TEXT with the words above;
+  `check_migration_repairs.py` stage `[28/33]` plants both columns as TEXT with the words above;
   the reopen path cannot be planted there (the old constraint still stands one revision below and
   would refuse the row), so it is `tests/test_k_schema.py` that runs it — and the downgrade that
   runs it for real.
 - **The downgrade** puts `c4d8b1f7a293`'s rule back word for word, which it can only do after
   reopening the failed trials: below this revision a closed row must name a post and a failed one
   names none. That is the honest way down — one release back the plant has no word for a failed
-  trial, so the question is open again while the person stays archived. Stage `[32/32]` plants a
+  trial, so the question is open again while the person stays archived. Stage `[33/33]` plants a
   failed trial beside a person who already has an open question, so the delete-instead-of-reopen
   branch is rehearsed too.
+
+## Who wants to hear what (`worker_notification_prefs`, `e9a2b4d6f691`)
+
+Batch К, item К-N17 (owner, 11.09.2026). Being sent a notification was a matter of rights and
+nothing else: `core/notification_kinds.py` names the Permission each kind is offered to, and
+everybody holding it got every kind. A foreman who wanted the shift notices but not the draft
+reminders had no way to say so, so the loud kinds got muted at the phone and the important ones
+went quiet beside them.
+
+One row per person, keyed by `worker_id` and cascading with the card:
+
+| Column | Meaning |
+|---|---|
+| `mode` | `'all'`, `'important'` (the routine kinds stop, the important ones do not) or `'off'` |
+| `muted_kinds` | `TEXT[]`, the codes this person turned off one by one, on top of `mode` |
+| `updated_at` | when they last changed it |
+
+**`ck_worker_notification_prefs_mode`**: `mode IN ('all', 'important', 'off')`, message «Режим
+сповіщень — «усі», «лише важливі» або «вимкнено»». `muted_kinds` carries no CHECK on purpose: a
+kind code is a catalogue entry in `core/notification_kinds.py`, and a code retired next year must
+not make somebody's existing row unwritable. The never-mutable set (2FA, a password change, the
+answer to your own request, a shift closed for you) is enforced where the preference is written and
+read, because that is a rule about what a kind IS rather than about the shape of a row.
+
+- **No row means «all» and nothing muted**, the same shape `worker_ui_settings` uses. Every account
+  has no row the day this lands, so the deploy changes not one message.
+- **Repair-then-constrain** (invariant 10), all of it before the key and the CHECK: a three-column
+  table is easy to start by hand from the plan, so a hand-made one is adopted — a row naming a card
+  that is gone, or nobody at all, is deleted before the foreign key can refuse the whole deploy; a
+  second row for the same person is deleted, keeping the one saved last, because without a primary
+  key psql takes any number of them and the service reads one; a `mode` typed as the words a person
+  here says («усі», «лише важливі», «вимкнено») is read as the code it means and an empty or
+  unreadable one becomes `'all'`, which is what that account was already getting, with a log line
+  naming it; `muted_kinds` arrives as a list however it was written — a real array, a
+  comma-separated string, or nothing at all, which becomes the empty list. `check_migration_repairs.py`
+  stage `[29/33]` plants all five shapes; `tests/test_k_schema.py` runs the repair itself.
+- **The downgrade** drops the table, and with it every mute (`[33/33]`): one release back everybody
+  hears everything they are eligible for again, which is where this plant was before today. That is
+  louder, never quieter — nothing about a rollback may silence a message somebody needs.
 
 ## Indexes and performance
 

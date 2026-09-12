@@ -3239,6 +3239,54 @@ class WorkerUiSettings(Base):
     )
 
 
+class WorkerNotificationPrefs(Base):
+    """Which notifications one person wants to receive.
+
+    «К-N17» (owner, 11.09.2026). Being sent a notification is a matter of
+    RIGHTS today — `core/notification_kinds.py` names the Permission each kind
+    is offered to — and of nothing else, which is correct about eligibility and
+    silent about preference. A foreman who wants the shift notices but not the
+    draft reminders had no way to say so, so the loud kinds got muted at the
+    phone and the important ones went quiet beside them.
+
+    `mode` is the coarse switch: 'all', 'important' (the routine kinds stop,
+    the important ones do not) or 'off'. `muted_kinds` is the fine adjustment
+    on top of it. No row means «all» and nothing muted — the same shape
+    `WorkerUiSettings` above uses, and the reason this table changed nothing
+    the day it landed.
+
+    The never-mutable kinds (2FA, a password change, the answer to your own
+    request, a shift closed for you) are enforced where the preference is
+    written and read rather than by a constraint here: that is a rule about
+    what a kind IS. `muted_kinds` is unconstrained for the same reason a
+    permission array is — a code retired next year must not make somebody's
+    row unwritable.
+    """
+
+    __tablename__ = "worker_notification_prefs"
+
+    worker_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", ondelete="CASCADE", name="fk_worker_notification_prefs_worker_id"),
+        primary_key=True,
+    )
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, server_default=sa_text("'all'"))
+    # Kind codes this person turned off one by one, on top of `mode`.
+    muted_kinds: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), default=list, server_default="{}", nullable=False
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "mode IN ('all', 'important', 'off')",
+            name="ck_worker_notification_prefs_mode",
+        ),
+    )
+
+
 class ExportSettings(Base):
     """When the day's reports are allowed onto Google Drive, in one row.
 

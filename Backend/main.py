@@ -309,6 +309,10 @@ CONSTRAINT_MESSAGES = {
     "ck_export_settings_singleton": "Розклад вивантаження зберігається одним записом",
     # «К-N1»: the pause is a closed range, an end needs a start.
     "ck_export_settings_skip_range": "Кінець паузи не може бути раніше за її початок",
+    # «К-N17»: the coarse switch over one person's notifications. The per-kind
+    # list beside it has no CHECK — a kind code is a catalogue entry, not a
+    # schema value.
+    "ck_worker_notification_prefs_mode": "Режим сповіщень — «усі», «лише важливі» або «вимкнено»",
     # «К-N5», the retention windows: one row, and a floor under each window.
     "ck_retention_settings_singleton": "Налаштування зберігання даних зберігаються одним рядком",
     "ck_retention_settings_shift_days": "Зміни зберігаються щонайменше 30 днів",

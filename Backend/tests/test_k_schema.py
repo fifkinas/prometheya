@@ -551,3 +551,119 @@ class TestArchiveReasonAndTrialOutcome:
             )
             == 1
         )
+
+
+class TestNotificationPrefs:
+    """e9a2b4d6f691, «К-N17»: which notifications one person wants."""
+
+    NAME = "ck_worker_notification_prefs_mode"
+
+    async def _unconstrain(self, db):
+        """The key, the foreign key and the CHECK off, for the repair's sake."""
+        await db.execute(
+            text(
+                "ALTER TABLE worker_notification_prefs "
+                "DROP CONSTRAINT worker_notification_prefs_pkey, "
+                "DROP CONSTRAINT fk_worker_notification_prefs_worker_id, "
+                "DROP CONSTRAINT ck_worker_notification_prefs_mode, "
+                "ALTER COLUMN mode DROP NOT NULL, ALTER COLUMN muted_kinds DROP NOT NULL"
+            )
+        )
+
+    async def test_a_fourth_mode_is_refused(self, db, make_worker):
+        person = await make_worker("sub_admin")
+        name = await refusal(
+            db,
+            "INSERT INTO worker_notification_prefs (worker_id, mode) VALUES (:w, 'колись')",
+            w=person.id,
+        )
+        assert name == self.NAME
+
+    async def test_the_three_modes_are_accepted(self, db, make_worker):
+        person = await make_worker("sub_admin")
+        await accepted(
+            db, "INSERT INTO worker_notification_prefs (worker_id) VALUES (:w)", w=person.id
+        )
+        for mode in ("all", "important", "off"):
+            await accepted(
+                db,
+                "UPDATE worker_notification_prefs SET mode = :m WHERE worker_id = :w",
+                m=mode,
+                w=person.id,
+            )
+
+    async def test_a_row_nobody_made_is_everything_unmuted(self, db, make_worker):
+        person = await make_worker("sub_admin")
+        await accepted(
+            db, "INSERT INTO worker_notification_prefs (worker_id) VALUES (:w)", w=person.id
+        )
+        row = (
+            await db.execute(
+                text(
+                    "SELECT mode, muted_kinds FROM worker_notification_prefs WHERE worker_id = :w"
+                ),
+                {"w": person.id},
+            )
+        ).one()
+        assert tuple(row) == ("all", [])
+
+    async def test_the_preference_goes_with_the_card(self, db, make_worker):
+        person = await make_worker("sub_admin")
+        await db.execute(
+            text("INSERT INTO worker_notification_prefs (worker_id) VALUES (:w)"),
+            {"w": person.id},
+        )
+        await db.execute(text("DELETE FROM workers WHERE id = :w"), {"w": person.id})
+        assert (
+            await one(
+                db,
+                "SELECT count(*) FROM worker_notification_prefs WHERE worker_id = :w",
+                w=person.id,
+            )
+            == 0
+        )
+
+    def test_the_message_is_the_plans(self):
+        assert CONSTRAINT_MESSAGES[self.NAME] == (
+            "Режим сповіщень — «усі», «лише важливі» або «вимкнено»"
+        )
+
+    async def test_the_repair(self, db, make_worker):
+        await self._unconstrain(db)
+        person = await make_worker("sub_admin")
+        other = await make_worker("sub_admin")
+        empty = await make_worker("sub_admin")
+        await db.execute(
+            text(
+                "INSERT INTO worker_notification_prefs "
+                "(worker_id, mode, muted_kinds, updated_at) VALUES "
+                "(:p, 'вимкнено', ARRAY['draft_reminder'], TIMESTAMPTZ '2026-09-01 10:00+03'), "
+                "(:p, 'усі', NULL, TIMESTAMPTZ '2026-09-05 10:00+03'), "
+                "(:o, 'колись', ARRAY['low_stock'], TIMESTAMPTZ '2026-09-02 10:00+03'), "
+                "(:e, NULL, ARRAY['shift_closed'], TIMESTAMPTZ '2026-09-04 10:00+03'), "
+                "(999999, 'off', ARRAY['backup_ok'], TIMESTAMPTZ '2026-09-03 10:00+03')"
+            ),
+            {"p": person.id, "o": other.id, "e": empty.id},
+        )
+
+        await run_repair(db, load("e9a2b4d6f691_notification_prefs"))
+
+        rows = {
+            worker_id: (mode, muted)
+            for worker_id, mode, muted in (
+                await db.execute(
+                    text("SELECT worker_id, mode, muted_kinds FROM worker_notification_prefs")
+                )
+            ).all()
+        }
+        # The row for a card that is gone would have failed the foreign key and
+        # taken the whole deploy with it.
+        assert 999999 not in rows
+        # Two rows for one person collapse to the one saved last, «усі» read as
+        # the code it means, and an undefined list becomes an empty one.
+        assert rows[person.id] == ("all", [])
+        # A mode nothing recognises becomes what that account was already
+        # getting, rather than a silence nobody asked for -- and so does no
+        # mode at all, which the NOT NULL below would otherwise stop on.
+        assert rows[other.id] == ("all", ["low_stock"])
+        assert rows[empty.id] == ("all", ["shift_closed"])
