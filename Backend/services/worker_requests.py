@@ -27,6 +27,7 @@ from core.permissions import Permission
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import AdminActionLog, Worker, WorkerRequest
 from services import worker_journal
+from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.telegram_service import escape_html, notify_chats
 
@@ -309,7 +310,7 @@ async def _tell_the_office(db: AsyncSession, req: WorkerRequest) -> None:
     """
     try:
         recipients = await workers_with_permission(db, Permission.EXPORT_SALARY)
-        chat_ids = {a.tg_chat_id for a in recipients if a.tg_chat_id}
+        chat_ids = await filter_chats(db, "worker_request_new", recipients)
         if not chat_ids:
             return
         kind_uk = KIND_LABELS.get(req.kind, req.kind)

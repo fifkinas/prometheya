@@ -67,6 +67,24 @@ export const authKeys = {
     myRequests: () => ['auth', 'my-requests'] as const,
     /** Whether the caller has a table PIN, and since when (GET /auth/station-pin). */
     myStationPin: () => ['auth', 'my-station-pin'] as const,
+    /**
+     * What the caller has asked to be told about, and the switches they may
+     * move (GET /auth/notification-prefs, «К-N17»).
+     *
+     * No worker id, like every key above it: the route answers from the cookie
+     * and the catalogue it returns is cut to the rights of whoever asked, so a
+     * key naming a person would invite a screen to draw somebody else's.
+     */
+    myNotificationPrefs: () => ['auth', 'my-notification-prefs'] as const,
+    /**
+     * Whose eyes this browser is looking through, if anybody's («К-N15»).
+     *
+     * Read off `/auth/check` by the banner in App.tsx. Its own key rather than
+     * a slice of `session()`: that one is keyed by a scanned QR code and is
+     * asked for by the login screens, while this is asked once per navigation
+     * by an overlay that never unmounts.
+     */
+    viewingAs: () => ['auth', 'viewing-as'] as const,
 };
 
 export const foremanKeys = {
@@ -233,6 +251,8 @@ export const directorKeys = {
     dayExports: (workDate: string) => ['director', 'day-exports', workDate] as const,
     /** Which weekdays the reports go to Google Drive on, and today's skip. */
     exportSettings: () => ['director', 'export-settings'] as const,
+    /** How long the plant keeps shifts, both journals and device history («К-N5»). */
+    retentionSettings: () => ['director', 'retention-settings'] as const,
     /** «Хто скільки зробив» for one day — the same figures the export will carry. */
     workerOutput: (workDate: string) => ['director', 'worker-output', workDate] as const,
     /** Scrap over a period: the «Якість» tab. */

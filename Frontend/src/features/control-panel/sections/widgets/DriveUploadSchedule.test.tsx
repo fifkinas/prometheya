@@ -36,6 +36,7 @@ const settings = (over: Partial<ExportUploadSettings> = {}): ExportUploadSetting
         upload_sun: true,
     },
     skip_upload_date: null,
+    skip_upload_until: null,
     today: TODAY,
     ...over,
 });
@@ -130,5 +131,111 @@ describe('DriveUploadSchedule', () => {
         const note = await screen.findByText(/лише відправку файлів на Диск/);
         expect(note).toHaveTextContent('паперову копію надруковано');
         expect(note).toHaveTextContent('вивантажує попри розклад');
+    });
+});
+
+/**
+ * The pause of up to a fortnight («К-N1», owner 11.09.2026).
+ *
+ * What is pinned here is what the card SAYS while it runs. A pause is set once
+ * and then read for days by somebody wondering where a report went, so the
+ * status has to name the day the files come back — and the sentence about the
+ * backups has to be on screen, because «вивантаження зупинено» read beside a
+ * nightly backup job is exactly the sentence that would stop somebody checking
+ * whether their data is safe.
+ */
+describe('DriveUploadSchedule pause', () => {
+    it('pauses for the number of days that was typed', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.saveExportSettings).mockResolvedValue(
+            settings({ skip_upload_date: TODAY, skip_upload_until: '2026-09-04' }),
+        );
+        renderSchedule();
+
+        await user.type(await screen.findByLabelText('Пауза на N днів'), '3');
+        await user.click(screen.getByRole('button', { name: 'Призупинити на 3 дні' }));
+
+        await waitFor(() =>
+            expect(directorApi.saveExportSettings).toHaveBeenCalledWith({ skip_days: 3 }),
+        );
+        expect(await screen.findByText('Звіти не йдуть на Drive до 04.09')).toBeInTheDocument();
+    });
+
+    it('refuses a pause longer than a fortnight before sending it', async () => {
+        const user = userEvent.setup();
+        renderSchedule();
+
+        await user.type(await screen.findByLabelText('Пауза на N днів'), '15');
+
+        expect(screen.getByText('Пауза — від 1 до 14 днів')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Призупинити' })).toBeDisabled();
+        expect(directorApi.saveExportSettings).not.toHaveBeenCalled();
+    });
+
+    it('cancels a running pause in one press', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.getExportSettings).mockResolvedValue(
+            settings({ skip_upload_date: TODAY, skip_upload_until: '2026-09-05' }),
+        );
+        renderSchedule();
+
+        expect(await screen.findByText('Звіти не йдуть на Drive до 05.09')).toBeInTheDocument();
+        // The one-day button is out of the way while a pause runs, because
+        // «Скасувати пропуск» beside a pause of five days says the wrong thing
+        // about both of them.
+        expect(
+            screen.queryByRole('button', { name: 'Пропустити сьогодні' }),
+        ).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Скасувати паузу' }));
+
+        await waitFor(() =>
+            expect(directorApi.saveExportSettings).toHaveBeenCalledWith({ skip_today: false }),
+        );
+        expect(
+            await screen.findByRole('button', { name: 'Пропустити сьогодні' }),
+        ).toBeInTheDocument();
+    });
+
+    it('still names the pause on its last day', async () => {
+        // The closed range read from the end nobody tests: the server refuses
+        // the upload on the last day too, and answers the evening notice with
+        // «пауза до 02.09». A card that had already gone back to the one-day
+        // button would be denying a pause that is still running — on the very
+        // day somebody is looking for the report it is holding.
+        vi.mocked(directorApi.getExportSettings).mockResolvedValue(
+            settings({ skip_upload_date: '2026-08-31', skip_upload_until: TODAY }),
+        );
+        renderSchedule();
+
+        expect(await screen.findByText('Звіти не йдуть на Drive до 02.09')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Скасувати паузу' })).toBeInTheDocument();
+        // And the one-day button stays out of reach, so the press that would
+        // shrink the running pause to today is not on the card at all.
+        expect(
+            screen.queryByRole('button', { name: 'Пропустити сьогодні' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('reads a pause that ended yesterday as no pause at all', async () => {
+        vi.mocked(directorApi.getExportSettings).mockResolvedValue(
+            settings({ skip_upload_date: '2026-08-28', skip_upload_until: '2026-09-01' }),
+        );
+        renderSchedule();
+
+        expect(
+            await screen.findByRole('button', { name: 'Пропустити сьогодні' }),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/Звіти не йдуть на Drive/)).not.toBeInTheDocument();
+    });
+
+    it('says that no pause ever stops the nightly backups', async () => {
+        renderSchedule();
+
+        expect(
+            await screen.findByText(
+                'Нічні резервні копії це не зупиняє — вони вивантажуються завжди.',
+            ),
+        ).toBeInTheDocument();
     });
 });

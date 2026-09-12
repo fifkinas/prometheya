@@ -4,7 +4,7 @@ import { GraduationCap } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
 import { staffApi, type TraineePromotion } from '@/api/staff.api';
-import { staffKeys } from '@/api/queryKeys';
+import { directorKeys, staffKeys } from '@/api/queryKeys';
 import { Button, Card, CardHeader, Select, useConfirm, useToast } from '@/components/ui';
 import { formatFullDate } from '@/lib/date';
 import { plural } from '@/lib/plural';
@@ -93,6 +93,21 @@ export default function TraineePromotionsPanel({ workers, loadData }: TraineePro
     );
 }
 
+/**
+ * «Коваль Петро» → «Коваль». Names are stored surname first throughout.
+ *
+ * Local to this panel, like the copy in the tablet's dialog: both ask for the
+ * word before archiving somebody, and `lib/roles.ts` — where one shared helper
+ * would live — is another lane's file this week.
+ *
+ * TODO(«Л-1» landed): move one copy into `lib/roles.ts` beside `compareWorkers`
+ * and delete all three, so the challenge cannot split «Коваль-Петренко» one way
+ * here and another way on the tablet.
+ */
+function surnameOf(fullName: string): string {
+    return fullName.trim().split(/\s+/)[0] ?? fullName.trim();
+}
+
 function PromotionRow({
     promotion,
     person,
@@ -132,6 +147,42 @@ function PromotionRow({
         // the refetch above takes the row away, this says why it went.
         onError: (e: Error) => toast.error(e.message || 'Не вдалося зберегти вибір', 6000),
     });
+
+    const failMut = useMutation({
+        mutationFn: () => staffApi.failTraineePromotion(promotion.id),
+        onSuccess: (result) => {
+            void queryClient.invalidateQueries({ queryKey: staffKeys.traineePromotions() });
+            // The person is in the archive now, so the panel that lists it is
+            // holding a list that is one row short.
+            void queryClient.invalidateQueries({ queryKey: directorKeys.archivedWorkers() });
+            loadData();
+            toast.success(`${result.worker_name} — в архіві, стажування не пройдено`);
+        },
+        onError: (e: Error) => toast.error(e.message || 'Не вдалося зберегти відповідь', 6000),
+    });
+
+    /**
+     * «Не пройшов стажування» — the ending that archives the person.
+     *
+     * The owner, 11.09.2026 (question 19): a failed trial period archives
+     * somebody the same minute, with the reason stored on them. Undoable from
+     * «Архів», and the dialog says so rather than borrowing the language of a
+     * delete — but it still asks for the surname, because this button stands
+     * beside an ordinary one on a screen HR works through all day.
+     */
+    const handleFailed = async () => {
+        const ok = await confirm({
+            title: `${promotion.worker_name} не пройшов стажування?`,
+            message:
+                `Картка піде в архів із причиною «Не пройшов стажування», людина зникне з явки ` +
+                `й з планшетів бригадирів, а вхід у систему для неї закриється. ` +
+                `Повернути її у штат можна тут же, у вкладці «Архів».`,
+            requireText: surnameOf(promotion.worker_name),
+            confirmLabel: 'В архів',
+            danger: true,
+        });
+        if (ok) failMut.mutate();
+    };
 
     const handleConfirm = async () => {
         if (!chosen) return;
@@ -209,6 +260,20 @@ function PromotionRow({
                     </Button>
                 </div>
             )}
+
+            {/* Outside the branch above on purpose: when the dictionary offers
+                no post at all, this is the only answer left, and it is exactly
+                then that it must still be reachable. */}
+            <div className="flex flex-wrap justify-end">
+                <Button
+                    variant="secondary"
+                    disabled={resolveMut.isPending}
+                    isLoading={failMut.isPending}
+                    onClick={() => void handleFailed()}
+                >
+                    Не пройшов стажування
+                </Button>
+            </div>
         </div>
     );
 }

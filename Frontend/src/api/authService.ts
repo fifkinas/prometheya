@@ -9,6 +9,11 @@ import {
     type WorkerRequestKind,
 } from '@/api/payments.schema';
 import { BindResultSchema, type BindResult } from '@/api/production.api';
+import {
+    NotificationPrefsEnvelope,
+    type NotificationMode,
+    type NotificationPrefsAnswer,
+} from '@/api/notificationPrefs.schema';
 import { validate } from '@/api/validate';
 import { UiSettingsSchema, type UiSettings } from '@/api/uiSettings.schema';
 
@@ -404,6 +409,36 @@ export const authApi = {
     },
 
     /**
+     * What this account has asked to be told about, with the switches to draw.
+     *
+     * A GET of its own, unlike the screen settings above, and for the opposite
+     * reason: the catalogue is twenty-odd rows cut to this person's rights, it
+     * is read by one tab of one modal, and nothing outside that tab changes
+     * shape when it arrives. Putting it on the session check would carry it to
+     * every panel in the plant every two minutes to be thrown away.
+     */
+    getNotificationPrefs: async (): Promise<NotificationPrefsAnswer> => {
+        const data = await api.get<unknown>('/api/v1/auth/notification-prefs');
+        return validate(NotificationPrefsEnvelope, data, 'auth/notification-prefs');
+    },
+
+    /**
+     * Save the mode, the muted list, or one of them alone.
+     *
+     * A partial patch like the settings below: the segmented choice sends the
+     * mode and a switch sends the list, and neither may reset the other on the
+     * way past. The answer carries both back, so the screen redraws from what
+     * the server actually stored (invariant 29) rather than from the click.
+     */
+    updateNotificationPrefs: async (patch: {
+        mode?: NotificationMode;
+        muted_kinds?: string[];
+    }): Promise<NotificationPrefsAnswer> => {
+        const data = await api.put<unknown>('/api/v1/auth/notification-prefs', patch);
+        return validate(NotificationPrefsEnvelope, data, 'auth/notification-prefs PUT');
+    },
+
+    /**
      * Save one of this account's own screen settings.
      *
      * A partial patch like `updateProfile` above and for the same reason: the
@@ -414,7 +449,11 @@ export const authApi = {
      * panel already reads on mount, so the roster never paints once without
      * them and then again with them.
      */
-    updateUiSettings: async (patch: { show_employment_tint?: boolean }): Promise<UiSettings> => {
+    updateUiSettings: async (patch: {
+        show_employment_tint?: boolean;
+        show_present?: boolean;
+        show_absent?: boolean;
+    }): Promise<UiSettings> => {
         const data = await api.put<unknown>('/api/v1/auth/ui-settings', patch);
         return validate(UiSettingsEnvelope, data, 'auth/ui-settings PUT').ui_settings;
     },

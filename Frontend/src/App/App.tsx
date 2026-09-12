@@ -6,6 +6,7 @@ import { InstructionsPageUnavailable } from '@/features/instructions/ChunkUnavai
 import { PasswordChangeGate } from './PasswordChangeGate';
 import { RoleChangeNotice } from './RoleChangeNotice';
 import { SessionExpiredGate } from './SessionExpiredGate';
+import { ViewAsBanner } from './ViewAsBanner';
 
 /**
  * Every route is loaded on demand.
@@ -79,6 +80,10 @@ export default function App() {
                 Order is the stacking order they were given: the password gate
                 sits above the modal layer, so a role notice underneath it
                 waits its turn rather than competing for the same click. */}
+            {/* «К-N15»: whose screen this is, when it is not your own. First
+                in the document and in normal flow, so it sits above every
+                route's header instead of covering it. */}
+            <ViewAsBanner />
             <SessionExpiredGate />
             <RoleChangeNotice />
             <PasswordChangeGate />

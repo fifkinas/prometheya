@@ -667,6 +667,21 @@ standing, replaces the third with the path that was tried and the mount to
 repair, and the verdict is the worst of what was measured. «И-1» adds the
 remaining cards and moves `KioskPasswordCard` here from «Принтери».
 
+The second card is `RetentionPanel` («К-N5», 12.09.2026): four number fields —
+shifts, the worker journal, cosmetic journal lines, device history — over
+`GET/PUT /director/retention-settings`. Each field's floor, ceiling and refusal
+sentence come down with the GET rather than being repeated in the card:
+`services/retention_settings.FIELD_BOUNDS` serves them beside the values, and
+those sentences are the ones `main.CONSTRAINT_MESSAGES` carries for the CHECKs,
+so the browser's refusal and PostgreSQL's are the same words and a floor moved
+by a later migration cannot leave the card refusing by yesterday's number.
+«Зберегти» is disabled while anything is out of range or nothing has
+moved, and the PUT carries only the windows that actually changed — a browser
+left open all afternoon cannot write back numbers it read before somebody else
+changed them. Under the fields stands the list of what no window reaches
+(payroll, the journal's kept-forever lines, stock movements, catalogue media,
+worker requests), because that half of the answer cannot be read off a field.
+
 `Meter` (`components/ui/Meter.tsx`) is the kit's primitive for a measured
 amount against a known range: label, printed value, a `success|warning|danger`
 fill, `role="meter"` with `aria-valuenow/min/max/valuetext`. It is not a

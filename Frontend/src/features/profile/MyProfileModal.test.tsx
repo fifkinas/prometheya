@@ -98,7 +98,7 @@ beforeEach(() => {
         worker_id: '027',
         role: 'super_admin',
         permissions: [],
-        ui_settings: { show_employment_tint: true },
+        ui_settings: { show_employment_tint: true, show_present: true, show_absent: true },
     });
 });
 

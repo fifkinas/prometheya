@@ -12,6 +12,7 @@ from sqlalchemy.future import select
 from core.logger import logger
 from core.permissions import Permission
 from database.config import AsyncSessionLocal
+from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.telegram_service import escape_html, notify_chats
 
@@ -89,7 +90,7 @@ async def analyze_stock_and_predict():
                 # eleven rights include VIEW_WAREHOUSE and stop there — he
                 # settles the working day, he does not order materials.
                 recipients = await workers_with_permission(db, Permission.MANAGE_WAREHOUSE)
-                chat_ids = {d.tg_chat_id for d in recipients}
+                chat_ids = await filter_chats(db, "low_stock", recipients)
 
                 msg = "🤖 <b>AI ПРОГНОЗ СКЛАДУ</b> 🤖\n\nЧас робити закупівлі! Наступні матеріали критично закінчуються:\n\n"
                 msg += "\n\n".join(alerts)

@@ -19,12 +19,15 @@ from core.netpolicy import connection_on_factory_lan
 from core.ratelimit import client_ip
 from core.schemas import PrintRequest
 from core.security import (
+    VIEW_AS_COOKIE_PARAMS,
     Permission,
     kiosk_device_id,
     kiosk_token_is_valid,
     permissions_for,
+    resolved_session_id,
     session_matches,
     verify_token_safe,
+    view_as_target,
 )
 from core.sessions import session_still_open
 from database.config import AsyncSessionLocal
@@ -72,6 +75,39 @@ async def _may_watch_dashboard(websocket: WebSocket) -> bool:
             return False
 
     return Permission.VIEW_ALL_LOGS in permissions_for(worker)
+
+
+async def _wearing_somebody_elses_screen(websocket: WebSocket) -> bool:
+    """Whether this socket carries a LIVE view-as mode («К-N15»).
+
+    The same four questions `view_as_target` asks over HTTP, and asking fewer
+    was a defect: a cookie naming another actor, another device, or a right
+    since taken away is IGNORED on every HTTP route, so a socket that refused
+    on the signature alone would go on killing the connection of whoever sits
+    down at that browser next — silently, before accept(), on a kiosk path
+    where nothing can clear a httponly cookie and no screen says why label
+    printing stopped. Ignored there must mean ignored here.
+
+    Its own database session for the reason `_may_watch_dashboard` has one: a
+    WebSocket has no FastAPI dependency chain, so the cookie work is done by
+    hand.
+    """
+    token = websocket.cookies.get(VIEW_AS_COOKIE_PARAMS["key"])
+    worker_code = websocket.cookies.get("worker_code")
+    if not token or not worker_code:
+        return False
+
+    decoded = verify_token_safe(worker_code)
+    if not decoded:
+        return False
+
+    async with AsyncSessionLocal() as db:
+        res = await db.execute(select(Worker).where(Worker.unique_code == decoded.code))
+        real_user = res.scalar_one_or_none()
+        if real_user is None or not session_matches(real_user, decoded.version):
+            return False
+        sid = resolved_session_id(decoded.session_id, real_user.system_role, worker_code)
+        return await view_as_target(db, token, real_user, sid) is not None
 
 
 async def _handle_get_qr(websocket: WebSocket) -> None:
@@ -221,6 +257,20 @@ async def websocket_endpoint(websocket: WebSocket):
     # stable handle for one kiosk's story in the log. No reset: the tag dies
     # with this handler's task.
     log_context.set(f"ws:{secrets.token_hex(4)}")
+
+    # «К-N15»: a socket carrying a live view-as cookie is refused outright.
+    # The mode is GET-only and a socket is not a GET — it subscribes, it
+    # prints and it stays open for a whole shift, so there is no version of it
+    # that could be read-only. Refused before accept(), so the handshake
+    # fails rather than a connection being half-granted; leaving the mode
+    # gives the screen its socket back on the next reload.
+    #
+    # LIVE is the whole of it: a dead or foreign cookie is ignored here exactly
+    # as it is ignored over HTTP, or the mode would outlive itself as a silent
+    # socket outage in somebody else's browser.
+    if await _wearing_somebody_elses_screen(websocket):
+        await websocket.close(code=1008)
+        return
 
     # The geo-split for the anonymous socket: kiosks live on the factory LAN
     # by definition, so an off-site connection is admitted only when it holds

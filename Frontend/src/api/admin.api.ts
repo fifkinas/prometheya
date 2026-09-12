@@ -122,6 +122,11 @@ export const ArchivedWorkerSchema = z.object({
     system_role: z.string(),
     archived_at: z.string().nullable(),
     archived_by: z.string(),
+    // Why they are in the archive: 'dismissed', 'internship_failed', or null
+    // for everybody archived before the column existed («К-N16»). Read only
+    // through `lib/workerStatus.ts`, which holds the same rule the server
+    // holds in `core/worker_status.py` — nothing on screen reads the raw code.
+    archive_reason: z.string().nullable(),
 });
 export type ArchivedWorker = z.infer<typeof ArchivedWorkerSchema>;
 

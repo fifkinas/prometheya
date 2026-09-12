@@ -20,6 +20,8 @@ from core.security import (
     COOKIE_PARAMS,
     KIOSK_COOKIE_PARAMS,
     KIOSK_SESSION_EXPIRE_MINUTES,
+    VIEW_AS_COOKIE_DELETE_PARAMS,
+    VIEW_AS_COOKIE_PARAMS,
     create_kiosk_token,
     create_session_token,
     get_current_user,
@@ -27,10 +29,12 @@ from core.security import (
     kiosk_password_matches,
     payroll_number,
     permissions_for,
+    resolved_session_id,
     session_expire_minutes,
     session_id_of,
     session_matches,
     verify_token_safe,
+    view_as_target,
 )
 from core.sessions import (
     list_for_worker,
@@ -44,6 +48,7 @@ from core.timeutils import today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Worker
 from services import (
+    notification_prefs,
     payments,
     production_service,
     self_attendance,
@@ -538,6 +543,9 @@ async def check_session(
     response: Response,
     session_id: str | None = None,
     worker_code: str | None = Cookie(default=None),
+    # The second cookie of «К-N15». Absent on every ordinary request, and
+    # ignored here unless it names this very person and this very device.
+    view_as: str | None = Cookie(default=None),
     db: AsyncSession = Depends(get_db),
 ):
     # The phone opened the page from the QR link. Push the expiry out on every
@@ -604,6 +612,48 @@ async def check_session(
         raise HTTPException(status_code=403, detail=WORKERS_LAN_ONLY_DETAIL)
 
     if worker:
+        # «Дивитися сайт очима іншого» («К-N15»). The same substitution
+        # `get_current_user` makes, and made here too because this route reads
+        # the cookie itself: the phone's own session answer must not say
+        # «Іваненко» while every other route on the screen answers about
+        # somebody else. The checks above stay on the REAL worker — it is
+        # their cookie, their device and their network that opened this.
+        seen = await view_as_target(
+            db,
+            view_as,
+            worker,
+            # Not `decoded.session_id`: an actor still on a pre-26.08 cookie has
+            # that adopted to a derived id by `get_current_user`, and the mode
+            # was minted with the adopted one. Comparing the raw claim here
+            # would put every route in the mode while this route reported none.
+            resolved_session_id(decoded.session_id, worker.system_role, worker_code),
+        )
+        if seen is not None:
+            target, view_claims = seen
+            # Deliberately NOT unlocking a tablet on the way out, even with a
+            # scanned code in hand: `send_auth_success` hands the kiosk a
+            # print token under the name it is given, and a read-only mode
+            # must not be a way to open a wall tablet as somebody else.
+            return {
+                "status": "success",
+                "worker_name": target.full_name,
+                "worker_id": target.unique_code,
+                "role": target.system_role,
+                "has_tg": bool(target.tg_chat_id),
+                "permissions": [p.value for p in permissions_for(target)],
+                "qr_valid": qr_valid,
+                # What the banner in App.tsx draws itself from.
+                "viewing_as": {
+                    "name": target.full_name,
+                    # The string `view_as_target` matched the row on, so the
+                    # refusal cannot fire here either. Both session routes
+                    # answer this field with one type, which is what the
+                    # banner validates before it draws.
+                    "code": payroll_number(target),
+                    "expires_at": view_claims.expires_at.isoformat(),
+                },
+            }
+
         if session_id:
             try:
                 today_prints = await get_today_prints(db, worker.id)
@@ -696,6 +746,13 @@ async def logout(
     ):
         await db.commit()
     response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
+    # «К-N15»: the second cookie leaves with the first, and this is the only
+    # route that can make it leave. It is httponly and lasts half an hour, so a
+    # browser signed out mid-mode would otherwise carry it into the next
+    # person's session — where it is ignored by every HTTP route, but where
+    # nothing on a kiosk path can clear it. Unconditional: the cookie either
+    # was not there, and deleting it costs a header, or it was.
+    response.delete_cookie(key=VIEW_AS_COOKIE_PARAMS["key"], **VIEW_AS_COOKIE_DELETE_PARAMS)
     return {"status": "success", "message": "Вихід виконано"}
 
 
@@ -988,9 +1045,16 @@ class UiSettingsEdit(BaseModel):
     Every field is optional and `None` means «не чіпати», the same contract
     «Мій профіль» uses for a phone and an email: a screen that saves one switch
     must not reset the ones it never drew.
+
+    The two roster lists («К-N11») are saved by the foreman's attendance tab
+    rather than by the settings dialog: the switch a person wants is the one
+    they are looking at, and sending them to «Мій профіль» to keep it would be
+    a setting nobody finds.
     """
 
     show_employment_tint: bool | None = None
+    show_present: bool | None = None
+    show_absent: bool | None = None
 
 
 @router.put(
@@ -1014,7 +1078,101 @@ async def save_my_ui_settings(
     is read for.
     """
     saved = await ui_settings.save(
-        db, current_user.id, show_employment_tint=payload.show_employment_tint
+        db,
+        current_user.id,
+        show_employment_tint=payload.show_employment_tint,
+        show_present=payload.show_present,
+        show_absent=payload.show_absent,
     )
     await db.commit()
     return {"status": "success", "ui_settings": saved}
+
+
+# --------------------------------------------------------------------------
+# «Сповіщення»: what this account has asked to be told about («К-N17»)
+# --------------------------------------------------------------------------
+class NotificationPrefsEdit(BaseModel):
+    """The mode, the muted list, or one of them without the other.
+
+    All-optional, and `None` means «не чіпати» exactly as above: the segmented
+    choice saves the mode and a switch saves the list, and neither may reset
+    the other on the way past.
+    """
+
+    mode: str | None = None
+    muted_kinds: list[str] | None = None
+
+
+def _notification_answer(current_user: Worker, prefs: dict) -> dict:
+    """The preference, plus the switches this person's rights make theirs.
+
+    Both routes answer with the same envelope so the screen can redraw from
+    what the server stored rather than from the click it sent — which is the
+    only way a refused mute can leave the switch where it was.
+    """
+    return {
+        "status": "success",
+        "prefs": prefs,
+        "kinds": notification_prefs.catalogue(set(permissions_for(current_user))),
+    }
+
+
+@router.get(
+    "/notification-prefs",
+    # Self-scoped like the device list and the screen settings above, so no
+    # permission gate: what somebody wants their own phone to do is nobody
+    # else's business. The catalogue that comes back is cut to the caller's own
+    # rights inside `catalogue`, so this route cannot describe anybody else.
+    dependencies=[Depends(RateLimit("notification_prefs", limit=60, window=600))],
+)
+async def my_notification_prefs(
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """What this account is told about, and what it may switch off.
+
+    A route of its own rather than a passenger on the session check, unlike
+    `ui_settings`: this is twenty-odd rows read by one tab of one modal, and
+    nothing on any other screen changes shape when it arrives.
+    """
+    return _notification_answer(current_user, await notification_prefs.read(db, current_user.id))
+
+
+@router.put(
+    "/notification-prefs",
+    dependencies=[Depends(RateLimit("notification_prefs", limit=60, window=600))],
+)
+async def save_my_notification_prefs(
+    payload: NotificationPrefsEdit,
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save the mode, the muted list, or either alone, and answer with both.
+
+    A mute this server will not honour is REFUSED rather than stored, and the
+    refusal names the kind and what to do about it. Storing it quietly would
+    leave somebody believing in a silence they do not have, which is the whole
+    failure this item exists to prevent — and the screen that sent it is
+    usually one that has been open since before a rights change.
+
+    No journal line, for the reason «Налаштування» above gives: the journal
+    records what one person did to another person's account.
+    """
+    if payload.mode is not None and payload.mode not in notification_prefs.MODES:
+        raise HTTPException(
+            status_code=400,
+            detail="Режим сповіщень — «усі», «лише важливі» або «вимкнено»",
+        )
+
+    if payload.muted_kinds is not None:
+        held = set(permissions_for(current_user))
+        for code in payload.muted_kinds:
+            problem = notification_prefs.refusal(code, held)
+            if problem:
+                raise HTTPException(status_code=400, detail=problem)
+
+    saved = await notification_prefs.save(
+        db, current_user.id, mode=payload.mode, muted_kinds=payload.muted_kinds
+    )
+    await db.commit()
+    return _notification_answer(current_user, saved)

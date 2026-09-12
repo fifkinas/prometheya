@@ -7,6 +7,7 @@ import { Avatar, Badge, EmptyState, Modal, Skeleton } from '@/components/ui';
 import { employmentLabel } from '@/lib/employment';
 import { systemRoleLabel } from '@/lib/roles';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
+import { statusOf, WORKER_STATUS_LABELS, WORKER_STATUS_TONE } from '@/lib/workerStatus';
 
 interface ArchivedWorkerCardProps {
     workerId: number;
@@ -72,6 +73,11 @@ export default function ArchivedWorkerCard({ workerId, name, onClose }: Archived
     // than this screen's — and a second query for that case would 403 for most
     // of the people who open this card.
     const specLabel = useSpecLabels();
+    // Read before the fetch lands too, and safely: `statusOf` answers «Працює»
+    // for an absent stamp, and the badge below is drawn only inside the `data`
+    // branch, where the stamp is always there. The rule is the server's own
+    // («К-N16») — this card must not invent a word the list behind it lacks.
+    const status = statusOf(data?.archived_at, data?.archive_reason);
 
     return (
         <Modal isOpen onClose={onClose} title={data?.full_name ?? name} size="md">
@@ -107,8 +113,13 @@ export default function ArchivedWorkerCard({ workerId, name, onClose }: Archived
                                     {systemRoleLabel(data.system_role)}
                                 </p>
                             )}
-                            <Badge tone="neutral" size="sm" className="mt-2">
-                                В архіві
+                            {/* WHY they are in the archive, not merely that
+                                they are: the row this card was opened from
+                                already said «в архіві», and repeating it here
+                                used the one line on the card that could answer
+                                the next question instead. */}
+                            <Badge tone={WORKER_STATUS_TONE[status]} size="sm" className="mt-2">
+                                {WORKER_STATUS_LABELS[status]}
                             </Badge>
                         </div>
                     </div>

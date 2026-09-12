@@ -31,6 +31,7 @@ from services import (
     host_metrics,
     journal_retention,
     payments,
+    retention_settings,
     worker_requests,
 )
 from services.announce_service import speak_text
@@ -715,15 +716,20 @@ async def export_output_only(
 
 
 class ExportSettingsPayload(BaseModel):
-    """Both halves of «Вивантаження на Google Диск», each optional.
+    """The three halves of «Вивантаження на Google Диск», each optional.
 
     Omitted means «не чіпати». The panel saves one switch at a time, and a
     payload that carried the whole week would let a stale browser undo a change
     somebody made on the next desk a minute ago.
+
+    `skip_days` is the pause of several days («К-N1», owner 11.09.2026) and
+    `skip_today: false` is the way back out of either kind of pause, so the
+    panel needs no fourth field to cancel one.
     """
 
     days: dict[str, bool] | None = None
     skip_today: bool | None = None
+    skip_days: int | None = None
 
 
 @router.get("/export-settings")
@@ -747,14 +753,62 @@ async def put_export_settings(
     # may close a day is who may say where its file goes.
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
-    """Change the weekday schedule, the one-off skip, or both."""
+    """Change the weekday schedule, the skip, the pause, or several at once."""
     data = None
     if payload.days is not None:
         data = await export_settings.set_schedule(db, payload.days, current_user)
     if payload.skip_today is not None:
         data = await export_settings.set_skip_today(db, payload.skip_today, current_user)
+    # Last, so that a body carrying both a cancel and a length reads as «pause
+    # for this long» — the panel sends one at a time, and this is the only
+    # order in which the confused pair does something rather than nothing.
+    if payload.skip_days is not None:
+        data = await export_settings.set_skip_days(db, payload.skip_days, current_user)
     if data is None:
         data = export_settings.as_dict(await export_settings.get_settings(db))
+    await db.commit()
+    return {"status": "success", "data": data}
+
+
+class RetentionSettingsPayload(BaseModel):
+    """The four retention windows, each optional. Omitted means «не чіпати».
+
+    Days throughout, because days is the unit all four CHECKs are written in.
+    A field offered in weeks or months would have to be converted somewhere,
+    and the floor is what would eventually be lost in the conversion.
+    """
+
+    shift_days: int | None = None
+    worker_journal_days: int | None = None
+    cosmetic_journal_days: int | None = None
+    session_history_days: int | None = None
+
+
+@router.get("/retention-settings")
+async def get_retention_settings(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """How long the plant keeps shifts, both journals and device history."""
+    settings = await retention_settings.get_settings(db)
+    return {"status": "success", "data": retention_settings.as_dict(settings)}
+
+
+@router.put(
+    "/retention-settings",
+    dependencies=[Depends(RateLimit("retention_settings", limit=30, window=600))],
+)
+async def put_retention_settings(
+    payload: RetentionSettingsPayload,
+    db: AsyncSession = Depends(get_db),
+    # MANAGE_SYSTEM, the right every card in «Система» is behind: this one
+    # decides when a record stops existing, and the four jobs that act on it
+    # run at night with nobody watching.
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Change one window or several, each refused before the CHECK sees it."""
+    changes = payload.model_dump(exclude_none=True)
+    data = await retention_settings.set_windows(db, changes, current_user)
     await db.commit()
     return {"status": "success", "data": data}
 

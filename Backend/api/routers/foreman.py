@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import Literal
 
 from fastapi import (
     APIRouter,
@@ -26,9 +27,11 @@ from core.security import (
     get_current_user,
     payroll_number,
     permissions_for,
+    resolved_session_id,
     session_expire_minutes,
     session_matches,
     verify_token_safe,
+    view_as_target,
 )
 from core.sessions import open_session, session_still_open
 from database.config import get_db
@@ -194,7 +197,13 @@ async def check_auth_status(
     # high because the panel polls it legitimately.
     dependencies=[Depends(RateLimit("check_session", limit=240, window=600))],
 )
-async def check_session(worker_code: str | None = Cookie(None), db: AsyncSession = Depends(get_db)):
+async def check_session(
+    worker_code: str | None = Cookie(None),
+    # The second cookie of «К-N15», ignored unless it names this very person
+    # and this very device.
+    view_as: str | None = Cookie(None),
+    db: AsyncSession = Depends(get_db),
+):
     if not worker_code:
         return {"status": "error", "detail": "Немає токена (Cookie)"}
     decoded = verify_token_safe(worker_code)
@@ -218,6 +227,42 @@ async def check_session(worker_code: str | None = Cookie(None), db: AsyncSession
         return {"status": "error", "detail": "Недостатньо прав"}
     if not worker.tg_chat_id:
         return {"status": "error", "detail": "Telegram не прив'язано"}
+
+    # «Дивитися сайт очима іншого» («К-N15»). Everything from here down is
+    # about the person being LOOKED AT — their bundle, their tabs, their
+    # print reach — because a panel that kept answering with the actor's own
+    # rights would show the actor's own menu, which is the one thing the mode
+    # exists to get away from. Every check above stays on the real worker: it
+    # is their password, their Telegram and their device that opened this
+    # session, and none of that is transferred.
+    viewing_as: dict[str, str] | None = None
+    # Read off the REAL person, before the substitution below can rebind
+    # `worker`. The flag is about a credential, and a credential is the one
+    # thing this mode never transfers — the same line that keeps
+    # `send_auth_success` on the actor's side in `/auth/check`. Answering with
+    # the target's flag would raise `PasswordChangeGate` over the actor's whole
+    # panel, and that curtain's only button is a POST the mode itself refuses:
+    # a dead end for the full thirty minutes.
+    must_change_password = bool(worker.must_change_password)
+    seen = await view_as_target(
+        db,
+        view_as,
+        worker,
+        # See `/auth/check`: the adopted id, not the raw claim, or an actor on a
+        # legacy cookie is in the mode everywhere except in this answer.
+        resolved_session_id(decoded.session_id, worker.system_role, worker_code),
+    )
+    if seen is not None:
+        worker, view_claims = seen
+        viewing_as = {
+            "name": worker.full_name,
+            # Not the raw column: it is nullable, and the banner's own schema
+            # refuses a null here. The refusal inside cannot fire on this path
+            # — `view_as_target` found this row BY its number, so the card
+            # provably has one.
+            "code": payroll_number(worker),
+            "expires_at": view_claims.expires_at.isoformat(),
+        }
 
     allowed = permissions_for(worker)
     # How far this person may print for somebody else, decided once here («Л-1»).
@@ -247,12 +292,15 @@ async def check_session(worker_code: str | None = Cookie(None), db: AsyncSession
         # frontend holds every panel shut behind a change form until this goes
         # false; the flag rides the session answer rather than a route of its
         # own because every panel already reads this one on mount.
-        "must_change_password": bool(worker.must_change_password),
+        "must_change_password": must_change_password,
         # And so do the person's own screen settings, for that same reason: the
         # employment wash is drawn on the first paint of the roster, and a
         # second request racing that paint is a screen that flashes green and
         # then goes plain. A primary-key lookup on a table nothing else reads.
         "ui_settings": await ui_settings.read(db, worker.id),
+        # Null on every ordinary session; «К-N15» fills it, and the banner in
+        # App.tsx is drawn from it.
+        "viewing_as": viewing_as,
     }
 
 
@@ -553,7 +601,10 @@ async def get_defect_reasons(
 
 
 class ResolvePromotionRequest(BaseModel):
-    chosen_spec: str = Field(min_length=1)
+    # None when the tablet's answer is «Не пройшов стажування» — that ending
+    # names no post and archives the person instead («К-N16»).
+    chosen_spec: str | None = Field(default=None, min_length=1)
+    outcome: Literal["promoted", "failed"] = "promoted"
 
 
 @router.get("/trainee-promotions")
@@ -578,9 +629,13 @@ async def resolve_trainee_promotion(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
 ):
-    """«Тепер він зварник» — the post changes and the question is closed."""
+    """«Тепер він зварник» — the post changes and the question is closed.
+
+    Or «Не пройшов стажування», which closes the same question the other way:
+    the person is archived with that reason and leaves every roster («К-N16»).
+    """
     result = await trainee_promotions.resolve_promotion(
-        db, promotion_id, data.chosen_spec, current_user
+        db, promotion_id, data.chosen_spec, current_user, outcome=data.outcome
     )
     # The panels learn immediately, like an attendance edit does: a post change
     # moves the person in every roster that orders by «посада» (invariant 28).

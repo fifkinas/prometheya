@@ -1,0 +1,372 @@
+"""What somebody IS, and the two doors that write the reason behind it.
+
+«К-N16», owner 11.09.2026. Three things are pinned here:
+
+- **the rule itself**, case by case, against the copy the screens hold in
+  `Frontend/src/lib/workerStatus.ts`. The cases below are named for the ones in
+  `workerStatus.test.ts` and assert the same three Ukrainian words, so a change
+  to either side turns the other's test red in the same push. That is the whole
+  defence against two copies of one rule drifting apart.
+- **the failed trial period**, which archives the person with the reason on
+  them, stamps the end of the internship and closes the question.
+- **the two bugs the item names**: archiving somebody used to leave their open
+  trial question blocking every tablet in the plant (bug 1), and the list the
+  tablets read did not skip people who had left (bug 2).
+"""
+
+from datetime import timedelta
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from core.errors import ConflictError, ForbiddenError
+from core.timeutils import now_kyiv, today_kyiv
+from core.worker_status import status_of
+from database.models import TraineePromotion, Worker, WorkerSession
+from services import employment_dates, trainee_promotions
+from services.admin_archive import list_archived_workers, remove_worker, restore_worker
+
+pytestmark = pytest.mark.db
+
+
+class _Handle:
+    """Hands the 00:05 job the test's session instead of letting it open its own."""
+
+    def __init__(self, session):
+        self._session = session
+
+    async def __aenter__(self):
+        return self._session
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+@pytest.fixture
+def job_session(db, monkeypatch):
+    monkeypatch.setattr(employment_dates, "AsyncSessionLocal", lambda: _Handle(db))
+
+
+@pytest.fixture
+def quiet_telegram(monkeypatch):
+    """Captures what the un-archiving job would have sent, so no test reaches Telegram."""
+    sent: list[tuple[set, str]] = []
+
+    async def capture(chat_ids, text, document=None):
+        sent.append((set(chat_ids), text))
+
+    monkeypatch.setattr(employment_dates, "notify_chats", capture)
+    return sent
+
+
+def _device(worker: Worker, jti: str) -> WorkerSession:
+    """One signed-in device, the shape every login path writes."""
+    return WorkerSession(
+        worker_id=worker.id,
+        jti=jti,
+        device_label="Планшет",
+        expires_at=now_kyiv() + timedelta(days=1),
+    )
+
+
+async def _question(db, worker, *, spec_code: str = "trial_solderer") -> TraineePromotion:
+    """One unanswered trial-period question, exactly as the nightly pass opens it."""
+    row = TraineePromotion(
+        worker_id=worker.id,
+        worker_name=worker.full_name,
+        spec_code=spec_code,
+        qualifying_days=5,
+        ended_on=today_kyiv(),
+    )
+    db.add(row)
+    await db.flush()
+    return row
+
+
+async def _reload(db, worker_id: int) -> Worker:
+    """Read the row back after a service committed, rather than trusting a stale object."""
+    return (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one()
+
+
+class TestTheStatusRule:
+    """The same three cases `workerStatus.test.ts` asserts, in the same order.
+
+    No database: the rule is two columns in and one word out, and pinning it
+    through a session would only test SQLAlchemy.
+    """
+
+    def test_somebody_who_is_not_archived_is_working(self):
+        assert status_of(None, None) == "Працює"
+
+    def test_a_failed_trial_reads_as_internship_failed(self):
+        assert status_of(now_kyiv(), "internship_failed") == "Не пройшов стажування"
+
+    def test_every_other_archived_person_reads_as_dismissed(self):
+        assert status_of(now_kyiv(), "dismissed") == "Звільнений"
+        # Everybody archived before the column existed. The plant knows they
+        # left and not why, and that is what the plain word says.
+        assert status_of(now_kyiv(), None) == "Звільнений"
+
+    def test_the_reason_is_read_only_off_somebody_actually_archived(self):
+        # `ck_workers_archive_reason_archived` forbids this row, but the rule
+        # must not lean on the constraint: a screen holding a stale reason
+        # after a restore has to say «Працює».
+        assert status_of(None, "internship_failed") == "Працює"
+
+
+class TestAFailedTrialPeriod:
+    async def test_it_archives_the_person_with_the_reason_and_closes_the_question(
+        self, db, make_worker
+    ):
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(role="worker", specialization="trial_solderer")
+        trainee_id = trainee.id
+        question = await _question(db, trainee)
+
+        await trainee_promotions.resolve_promotion(db, question.id, None, foreman, outcome="failed")
+
+        person = await _reload(db, trainee_id)
+        assert person.archived_at is not None
+        assert person.archive_reason == "internship_failed"
+        # The internship ended the day somebody said so, like a promotion.
+        assert person.internship_ended_on == today_kyiv()
+        assert status_of(person.archived_at, person.archive_reason) == "Не пройшов стажування"
+
+    async def test_the_question_closes_as_failed_and_names_who_answered(self, db, make_worker):
+        foreman = await make_worker(role="sub_admin", full_name="Бригадир Перший")
+        trainee = await make_worker(role="worker", specialization="trial_solderer")
+        question = await _question(db, trainee)
+        question_id = question.id
+
+        await trainee_promotions.resolve_promotion(db, question_id, None, foreman, outcome="failed")
+
+        closed = (
+            await db.execute(select(TraineePromotion).where(TraineePromotion.id == question_id))
+        ).scalar_one()
+        assert closed.resolved_at is not None
+        assert closed.resolved_by_name == "Бригадир Перший"
+        assert closed.outcome == "failed"
+        # No post, and the CHECK is written so a failed row may carry none.
+        assert closed.chosen_spec is None
+
+    async def test_the_person_is_in_the_archive_under_that_reason(self, db, make_worker):
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(
+            role="worker", specialization="trial_solderer", full_name="Стажер Степан"
+        )
+        question = await _question(db, trainee)
+
+        await trainee_promotions.resolve_promotion(db, question.id, None, foreman, outcome="failed")
+
+        row = next(p for p in await list_archived_workers(db) if p["full_name"] == "Стажер Степан")
+        # The archive filtered to this reason IS the failed-trainees folder,
+        # which is why the list carries the code and not only the stamp.
+        assert row["archive_reason"] == "internship_failed"
+
+    async def test_it_ends_every_device_the_person_was_signed_in_on(self, db, make_worker):
+        # The two lines `admin_archive.archive` exists to hold, and the whole
+        # difference between «в архіві» and an account that still signs in from
+        # anywhere. Asserted on THIS path because it is the newer of the two
+        # doors: the dossier's has had them since the archive shipped.
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(role="worker", specialization="trial_solderer")
+        trainee_id = trainee.id
+        before = trainee.token_version or 0
+        db.add(_device(trainee, "failed-trial-tablet"))
+        question = await _question(db, trainee)
+
+        await trainee_promotions.resolve_promotion(db, question.id, None, foreman, outcome="failed")
+
+        person = await _reload(db, trainee_id)
+        # The bump reaches cookies minted before `sid` existed; the revoke is
+        # what stops «Пристрої» insisting the phone is still signed in.
+        assert person.token_version == before + 1
+        live = (
+            (
+                await db.execute(
+                    select(WorkerSession).where(
+                        WorkerSession.worker_id == trainee_id,
+                        WorkerSession.revoked_at.is_(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert live == []
+
+    async def test_a_second_press_is_told_how_the_trial_ended(self, db, make_worker):
+        foreman = await make_worker(role="sub_admin", full_name="Бригадир Перший")
+        trainee = await make_worker(role="worker", specialization="trial_solderer")
+        question = await _question(db, trainee)
+        question_id = question.id
+        await trainee_promotions.resolve_promotion(db, question_id, None, foreman, outcome="failed")
+
+        with pytest.raises(ConflictError) as refusal:
+            await trainee_promotions.resolve_promotion(
+                db, question_id, None, foreman, outcome="failed"
+            )
+
+        # A closed failed row carries no post, so the sentence names the ending.
+        # Without this the wording regresses to an empty post label and the
+        # second foreman reads «Це вже вирішив(ла) Петро: «»».
+        assert "Не пройшов стажування" in refusal.value.detail
+        assert "Бригадир Перший" in refusal.value.detail
+
+
+class TestArchivingSomebodyWithAnOpenQuestion:
+    async def test_it_closes_the_question(self, db, make_worker):
+        # Bug 1: the question used to stay open, blocking every tablet with
+        # «ким тепер буде ця людина?» about somebody who had left.
+        boss = await make_worker(role="super_admin")
+        trainee = await make_worker(role="worker", specialization="trial_solderer")
+        question = await _question(db, trainee)
+        question_id = question.id
+
+        await remove_worker(db, trainee.id, boss, mode="archive")
+
+        closed = (
+            await db.execute(select(TraineePromotion).where(TraineePromotion.id == question_id))
+        ).scalar_one()
+        assert closed.resolved_at is not None
+        assert closed.outcome == "failed"
+
+    async def test_the_dossier_button_still_files_them_as_dismissed(self, db, make_worker):
+        # The row closes as `failed` because that is the only shape the CHECK
+        # allows without a post — but the PERSON was dismissed, and the status
+        # everybody reads comes from the reason on the card, not from the row.
+        boss = await make_worker(role="super_admin")
+        trainee = await make_worker(role="worker", specialization="trial_solderer")
+        trainee_id = trainee.id
+        await _question(db, trainee)
+
+        await remove_worker(db, trainee_id, boss, mode="archive")
+
+        person = await _reload(db, trainee_id)
+        assert person.archive_reason == "dismissed"
+        assert status_of(person.archived_at, person.archive_reason) == "Звільнений"
+
+
+class TestTheListTheTabletsRead:
+    async def test_it_skips_people_who_are_archived(self, db, make_worker):
+        # Bug 2: a question about somebody who had left could not be answered
+        # — the resolve path promotes a person, and there was nobody to
+        # promote — so it sat on every tablet until the card was deleted.
+        working = await make_worker(role="worker", specialization="trial_solderer")
+        left = await make_worker(role="worker", specialization="trial_solderer")
+        await _question(db, working)
+        await _question(db, left)
+        left.archived_at = now_kyiv()
+        left.archive_reason = "dismissed"
+        await db.flush()
+
+        listed = await trainee_promotions.list_open_promotions(db)
+
+        assert [row["worker_id"] for row in listed] == [working.id]
+
+
+class TestWhoMayEndATrialThisWay:
+    """The tablet door writes what the dossier door writes, so it asks the same three questions.
+
+    Answering «Не пройшов стажування» archives: the `token_version` bump, the
+    session revoke, the refusal in `get_current_user`. The route is behind
+    SUBMIT_REPORTS — which «Старший» holds at rank 1, deliberately not
+    management — and the list of open questions is plant-wide rather than the
+    answering foreman's own roster, so the refusals below are what stop the
+    lowest bundle that can mark attendance from archiving anybody who has a
+    trial open. The promoted ending runs the same ladder inside
+    `apply_post_rights`.
+    """
+
+    async def test_a_senior_may_still_end_an_ordinary_trainee_s_trial(self, db, make_worker):
+        # The shop floor keeps the button: this is the ordinary case the item
+        # was built for, and the guards must not cost it.
+        senior = await make_worker(role="senior")
+        trainee = await make_worker(role="worker", specialization="trial_solderer")
+        trainee_id = trainee.id
+        question = await _question(db, trainee)
+
+        await trainee_promotions.resolve_promotion(db, question.id, None, senior, outcome="failed")
+
+        assert (await _reload(db, trainee_id)).archive_reason == "internship_failed"
+
+    async def test_nobody_archives_themselves_with_it(self, db, make_worker):
+        # A senior on a trial post sees his OWN question on the plant-wide list.
+        senior = await make_worker(role="senior", specialization="trial_solderer")
+        question = await _question(db, senior)
+
+        with pytest.raises(ForbiddenError) as refusal:
+            await trainee_promotions.resolve_promotion(
+                db, question.id, None, senior, outcome="failed"
+            )
+
+        assert "самого себе" in refusal.value.detail
+
+    async def test_a_peer_or_a_superior_is_refused(self, db, make_worker):
+        senior = await make_worker(role="senior")
+        foreman = await make_worker(role="sub_admin", specialization="trial_solderer")
+        question = await _question(db, foreman)
+
+        with pytest.raises(HTTPException) as refusal:
+            await trainee_promotions.resolve_promotion(
+                db, question.id, None, senior, outcome="failed"
+            )
+
+        assert refusal.value.status_code == 403
+
+    async def test_management_leaves_the_roster_only_from_the_top_tier(self, db, make_worker):
+        # HR outranks a foreman and still may not archive one — the same line
+        # the dossier door has held since ARCHIVE_WORKERS reached her.
+        hr = await make_worker(role="hr")
+        foreman = await make_worker(role="sub_admin", specialization="trial_solderer")
+        question = await _question(db, foreman)
+
+        with pytest.raises(ForbiddenError) as refusal:
+            await trainee_promotions.resolve_promotion(db, question.id, None, hr, outcome="failed")
+
+        assert "архівувати керівництво" in refusal.value.detail
+
+
+class TestComingBackOutOfTheArchive:
+    async def test_the_reason_goes_with_the_archive_it_explains(self, db, make_worker):
+        boss = await make_worker(role="super_admin")
+        leaver = await make_worker(role="worker")
+        leaver_id = leaver.id
+        await remove_worker(db, leaver_id, boss, mode="archive")
+
+        await restore_worker(db, leaver_id, boss)
+
+        person = await _reload(db, leaver_id)
+        # Leaving it behind would break `ck_workers_archive_reason_archived`
+        # and would put «Звільнений» on somebody standing in the shop.
+        assert person.archive_reason is None
+        assert status_of(person.archived_at, person.archive_reason) == "Працює"
+
+    async def test_the_00_05_job_clears_it_too(self, db, make_worker, job_session, quiet_telegram):
+        # The archive has two exits, and the automatic one is the dangerous
+        # place to forget the column. A leaver whose card was later given a
+        # return date carries a reason AND a due `starts_on` — nothing in
+        # `update_worker_profile` forbids that pair — and the job releases the
+        # whole backlog in ONE update. With the reason left behind, that update
+        # violates `ck_workers_archive_reason_archived`, the batch rolls back,
+        # and nobody due that morning comes out of the archive at all.
+        returning = await make_worker(
+            role="worker",
+            unique_code="N16RET",
+            starts_on=today_kyiv(),
+            archived_at=now_kyiv(),
+        )
+        returning.archive_reason = "dismissed"
+        await db.flush()
+
+        await employment_dates.unarchive_started()
+
+        # `refresh`, not a second select: the job releases the backlog with one
+        # UPDATE carrying `synchronize_session=False`, so the row in the
+        # session's identity map still holds the pre-job values and a plain
+        # query would hand back that object unchanged.
+        await db.refresh(returning)
+        assert returning.archived_at is None
+        assert returning.archive_reason is None
+        assert status_of(returning.archived_at, returning.archive_reason) == "Працює"

@@ -3,16 +3,18 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastProvider } from '@/components/ui';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import type { TraineePromotion } from '@/api/foreman.api';
 import TraineePromotionModal from './TraineePromotionModal';
 
 const resolveTraineePromotion = vi.fn();
+const failTraineePromotion = vi.fn();
 
 vi.mock('@/api/foreman.api', () => ({
     foremanApi: {
         resolveTraineePromotion: (promotionId: number, chosenSpec: string) =>
             resolveTraineePromotion(promotionId, chosenSpec),
+        failTraineePromotion: (promotionId: number) => failTraineePromotion(promotionId),
     },
 }));
 
@@ -38,7 +40,11 @@ function show(promotions: TraineePromotion[]) {
     return render(
         <QueryClientProvider client={client}>
             <ToastProvider>
-                <TraineePromotionModal promotions={promotions} />
+                {/* «Не пройшов стажування» asks for the surname before it
+                    archives anybody, and the dialog that asks lives here. */}
+                <ConfirmProvider>
+                    <TraineePromotionModal promotions={promotions} />
+                </ConfirmProvider>
             </ToastProvider>
         </QueryClientProvider>,
     );
@@ -51,6 +57,12 @@ beforeEach(() => {
         worker_name: 'Коваль Петро',
         chosen_spec: 'solderer',
         chosen_label: 'Паяльник',
+    });
+    failTraineePromotion.mockReset();
+    failTraineePromotion.mockResolvedValue({
+        status: 'success',
+        worker_name: 'Коваль Петро',
+        outcome: 'failed',
     });
 });
 
@@ -90,6 +102,50 @@ describe('TraineePromotionModal', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Паяльник конекторів' }));
 
         expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeEnabled();
+    });
+
+    /**
+     * The other ending («К-N16»). It archives the person on the spot, which is
+     * the one answer on this dialog that changes who is on the plant — hence
+     * the surname, typed off the sentence above it. The button sits beside an
+     * ordinary one on a screen pressed with a work glove on.
+     */
+    it('archives a failed trainee only after the surname is typed back', async () => {
+        show([question()]);
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Не пройшов стажування' }));
+
+        const go = await screen.findByRole('button', { name: 'В архів' });
+        expect(go).toBeDisabled();
+        expect(failTraineePromotion).not.toHaveBeenCalled();
+
+        await userEvent.type(screen.getByLabelText(/Щоб підтвердити, введіть «Коваль»/), 'Коваль');
+        expect(go).toBeEnabled();
+
+        await userEvent.click(go);
+
+        await waitFor(() => {
+            expect(failTraineePromotion).toHaveBeenCalledWith(1);
+        });
+        // Not the promotion route: the person did not get a post.
+        expect(resolveTraineePromotion).not.toHaveBeenCalled();
+    });
+
+    it('says the person went to the archive rather than reporting a post', async () => {
+        show([question()]);
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Не пройшов стажування' }));
+        await userEvent.type(screen.getByLabelText(/Щоб підтвердити/), 'Коваль');
+        await userEvent.click(screen.getByRole('button', { name: 'В архів' }));
+
+        expect(await screen.findByText(/в архіві, стажування не пройдено/)).toBeInTheDocument();
+    });
+
+    it('still offers the failed answer when the dictionary has no post left', async () => {
+        // The case where it is the only answer anybody can give from a tablet.
+        show([question({ choices: [] })]);
+
+        expect(await screen.findByRole('button', { name: 'Не пройшов стажування' })).toBeEnabled();
     });
 
     it('sends the code of the post that was pressed', async () => {
@@ -145,7 +201,9 @@ describe('TraineePromotionModal', () => {
         rerender(
             <QueryClientProvider client={client}>
                 <ToastProvider>
-                    <TraineePromotionModal promotions={[second]} />
+                    <ConfirmProvider>
+                        <TraineePromotionModal promotions={[second]} />
+                    </ConfirmProvider>
                 </ToastProvider>
             </QueryClientProvider>,
         );

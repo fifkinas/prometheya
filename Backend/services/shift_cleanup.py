@@ -16,20 +16,29 @@ from core.role_registry import supervisor_roles
 from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Attendance, Shift, Worker, WorkLog
+from services import retention_settings
+from services.notification_prefs import filter_chats
 from services.telegram_service import notify_chats
 
-# How long a shift stays in the database. Only ever applied to shifts that have
-# been exported -- see cleanup_old_shifts. Note that this outlives
-# BACKUP_KEEP_DAYS by design: the day a shift is deleted here, the newest backup
-# still holding it is long gone, so whatever is deleted must already exist
-# somewhere else.
+# What this job ran on until «К-N5» (owner, 11.09.2026), and now only the seed
+# behind it: the window is `retention_settings.shift_days`, a4c6e8f1d257
+# seeded that column from this value, and a database with no settings row
+# falls back to it. The environment variable is therefore read once, by the
+# migration — on a plant that has the row, changing it changes nothing.
+#
+# The seeded 60 outlives the default BACKUP_KEEP_DAYS of 30, but that is a fact
+# to check rather than a guarantee anything enforces: the floor on this window
+# is 30 days, BACKUP_KEEP_DAYS is itself an environment variable somebody can
+# raise, and the two can meet. What makes the deletion safe is the
+# `status == "exported"` predicate below — the day's figures are in an Excel
+# report on Drive — not the age of the oldest backup.
 SHIFT_RETENTION_DAYS = int(os.getenv("SHIFT_RETENTION_DAYS", 60))
 
 
 async def cleanup_old_shifts():
     """
-    Deletes shifts older than SHIFT_RETENTION_DAYS -- but only ones that have
-    been exported.
+    Deletes shifts older than `retention_settings.shift_days` -- but only ones
+    that have been exported.
 
     This used to delete by date alone, and a shift carries the day's attendance
     (which is payroll) and its output (which is piece rate), plus an
@@ -51,7 +60,12 @@ async def cleanup_old_shifts():
     """
     async with AsyncSessionLocal() as db:
         try:
-            cutoff_date = today_kyiv() - timedelta(days=SHIFT_RETENTION_DAYS)
+            # Read from the row at run time, not imported at start-up: the
+            # window is edited in «Система», and a job holding the number it
+            # saw when the container booted would ignore every change until
+            # the next deploy — the defect «К-N5» exists to remove.
+            days = (await retention_settings.windows(db)).shift_days
+            cutoff_date = today_kyiv() - timedelta(days=days)
 
             # Anything old and unexported: reported, never deleted.
             res_stuck = await db.execute(
@@ -90,7 +104,7 @@ async def cleanup_old_shifts():
                     else ""
                 )
                 logger.warning(
-                    f"[ОЧИЩЕННЯ] Kept {len(stuck)} shift(s) older than {SHIFT_RETENTION_DAYS} "
+                    f"[ОЧИЩЕННЯ] Kept {len(stuck)} shift(s) older than {days} "
                     f"days that were never exported: {dates}"
                 )
                 # Every bundle at or above SUPERVISOR_RANK, the same audience
@@ -116,11 +130,11 @@ async def cleanup_old_shifts():
                         Worker.tg_chat_id.isnot(None),
                     )
                 )
-                chat_ids = {a.tg_chat_id for a in res_adm.scalars().all()}
+                chat_ids = await filter_chats(db, "stale_shifts", res_adm.scalars().all())
                 await notify_chats(
                     chat_ids,
                     f"🗄 <b>СТАРІ ЗМІНИ БЕЗ ВИВАНТАЖЕННЯ</b>\n\n"
-                    f"Знайдено змін, старших за {SHIFT_RETENTION_DAYS} дн., які так і не "
+                    f"Знайдено змін, старших за {days} дн., які так і не "
                     f"потрапили у звіт: <b>{len(stuck)}</b>{more}.\nДати: {dates}\n\n"
                     f"<i>Їх не видалено — у них зберігаються явка та виробіток. "
                     f"Закрийте зміну, щоб вона потрапила у звіт.</i>{correction_note}",

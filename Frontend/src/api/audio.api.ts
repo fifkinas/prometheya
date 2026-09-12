@@ -61,6 +61,13 @@ export const AnnouncementSlotSchema = z.object({
      * — the slot follows the plant-wide gain, including when it later moves.
      */
     gain: z.number().nullable(),
+    /**
+     * This slot's own reading speed in percent, or null for «як загальний» —
+     * the slot follows the plant-wide tempo, including when it later moves.
+     * Unlike the loudness this one is baked into the recording, so changing it
+     * is what makes the row stale.
+     */
+    tempo: z.number().nullable(),
     has_audio: z.boolean(),
     /** Recorded from wording, or in a voice, that no longer applies. */
     stale: z.boolean(),
@@ -103,8 +110,9 @@ export const AudioSettingsSchema = z.object({
     announce_gain: z.number(),
     /**
      * How fast the synthesiser reads, in percent of its natural pace. Baked
-     * into the mp3 when a slot is recorded, unlike the two loudness knobs —
-     * so changing it makes every existing recording stale, on purpose.
+     * into the mp3 when a slot is recorded, unlike the two loudness knobs — so
+     * changing it makes stale, on purpose, every recording that follows it.
+     * A slot carrying its own `tempo` does not, and is left alone.
      */
     speech_tempo: z.number(),
     /** Whether somebody has uploaded a gong, as opposed to the packaged one. */
@@ -127,6 +135,13 @@ export interface SlotPayload {
      * must send this back or the server rightly reads its absence as a clear.
      */
     gain: number | null;
+    /**
+     * Own reading speed in percent (60–110), or null for «як загальний». Sent
+     * back by every editor for the same reason as `gain` — and a changed one
+     * re-records the slot by default, since the speed is baked into the mp3
+     * and a row saved without that would be stale on arrival.
+     */
+    tempo: number | null;
     /**
      * Whether to record the words as part of saving them.
      *

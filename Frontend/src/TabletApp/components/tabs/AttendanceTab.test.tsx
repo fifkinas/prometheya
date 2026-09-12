@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ConfirmProvider } from '@/components/ui';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import { authApi } from '@/api/authService';
 import { foremanKeys } from '@/api/queryKeys';
 import type { WorkerInfo } from '@/types';
 import AttendanceTab, { type AttendanceRecord } from './AttendanceTab';
@@ -45,6 +47,15 @@ const crewFixture = vi.hoisted(() => ({
         others_comments: [],
         work_logs: [],
     },
+    /**
+     * What the session check answers. «К-N11» reads the two roster switches out
+     * of it, so a test says here what this account has chosen; the `beforeEach`
+     * below puts both lists back on.
+     */
+    session: {
+        status: 'success',
+        ui_settings: { show_employment_tint: true, show_present: true, show_absent: true },
+    },
 }));
 
 // Only the network and the writes are replaced, as in useForemanLinger.test:
@@ -57,6 +68,7 @@ vi.mock('@/api/foreman.api', async (importOriginal) => {
             ...actual.foremanApi,
             getWorkers: () => Promise.resolve(crewFixture.workers),
             getCurrentShift: () => Promise.resolve(crewFixture.shift),
+            checkSession: () => Promise.resolve(crewFixture.session),
         },
     };
 });
@@ -71,6 +83,13 @@ vi.mock('@/features/foreman/api/foremanMutations', async (importOriginal) => {
     };
 });
 vi.mock('idb-keyval', () => ({ get: vi.fn().mockResolvedValue(null), set: vi.fn() }));
+// The one write the tab makes on its own behalf: the two roster switches go to
+// the account («К-N11»). Spread rather than replaced — the cards below reach
+// other parts of this module.
+vi.mock('@/api/authService', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/authService')>();
+    return { ...actual, authApi: { ...actual.authApi, updateUiSettings: vi.fn() } };
+});
 
 const worker: WorkerInfo = {
     id: 5,
@@ -86,6 +105,19 @@ beforeEach(() => {
     // The presence switches too: one test turning a list off must not leave
     // the next one looking at half a roster.
     useForemanStore.setState({ infoModalWorker: null, showPresent: true, showAbsent: true });
+    // The account the session check answers with, and the write every tap on a
+    // presence switch now makes. Reset here so one test's choice is not the
+    // next one's starting roster.
+    crewFixture.session.ui_settings = {
+        show_employment_tint: true,
+        show_present: true,
+        show_absent: true,
+    };
+    vi.mocked(authApi.updateUiSettings).mockResolvedValue({
+        show_employment_tint: true,
+        show_present: true,
+        show_absent: true,
+    });
 });
 
 const markedRecord: AttendanceRecord = {
@@ -95,6 +127,24 @@ const markedRecord: AttendanceRecord = {
     absence_reason: null,
     comment: 'запізнився',
 };
+
+/**
+ * Everything the tab reaches for: a confirm dialog for the worker card, and —
+ * since «К-N11» — a query client and a toast for the two presence switches,
+ * which read the account's answer and write every tap back to it.
+ */
+function withProviders(children: ReactNode) {
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    return (
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <ConfirmProvider>{children}</ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>
+    );
+}
 
 function renderTab(overrides: {
     attendance?: Record<number, AttendanceRecord>;
@@ -108,27 +158,35 @@ function renderTab(overrides: {
     /** What each presence tab says it holds. */
     tabCounts?: { present: number; absent: number };
 }) {
+    // WorkerInfoModal inside the tab pulls useConfirm, the two presence
+    // switches pull a query and a toast, so all three providers wrap it.
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
     return render(
-        // WorkerInfoModal inside the tab pulls useConfirm, so the provider wraps it.
-        <ConfirmProvider>
-            <AttendanceTab
-                me={null}
-                attendance={overrides.attendance ?? {}}
-                filteredWorkers={overrides.workers ?? [worker]}
-                rosterInTab={overrides.rosterInTab ?? 1}
-                tabCounts={overrides.tabCounts ?? { present: 1, absent: 0 }}
-                justMarked={overrides.justMarked ?? []}
-                availableSpecs={['solderer']}
-                managementSpecs={new Set<string>()}
-                othersComments={overrides.othersComments ?? []}
-                toggleAttendance={vi.fn()}
-                handleHoursChange={vi.fn()}
-                handleHoursBlur={vi.fn()}
-                handleMinutesChange={vi.fn()}
-                deleteWorker={vi.fn()}
-                onSaveComment={overrides.onSaveComment ?? vi.fn()}
-            />
-        </ConfirmProvider>,
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <ConfirmProvider>
+                    <AttendanceTab
+                        me={null}
+                        attendance={overrides.attendance ?? {}}
+                        filteredWorkers={overrides.workers ?? [worker]}
+                        rosterInTab={overrides.rosterInTab ?? 1}
+                        tabCounts={overrides.tabCounts ?? { present: 1, absent: 0 }}
+                        justMarked={overrides.justMarked ?? []}
+                        availableSpecs={['solderer']}
+                        managementSpecs={new Set<string>()}
+                        othersComments={overrides.othersComments ?? []}
+                        toggleAttendance={vi.fn()}
+                        handleHoursChange={vi.fn()}
+                        handleHoursBlur={vi.fn()}
+                        handleMinutesChange={vi.fn()}
+                        deleteWorker={vi.fn()}
+                        onSaveComment={overrides.onSaveComment ?? vi.fn()}
+                    />
+                </ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>,
     );
 }
 
@@ -257,7 +315,7 @@ describe('AttendanceTab and management', () => {
     it('leaves a manager markable — the switch is the same switch', async () => {
         const toggle = vi.fn();
         render(
-            <ConfirmProvider>
+            withProviders(
                 <AttendanceTab
                     me={null}
                     attendance={{}}
@@ -274,8 +332,8 @@ describe('AttendanceTab and management', () => {
                     handleMinutesChange={vi.fn()}
                     deleteWorker={vi.fn()}
                     onSaveComment={vi.fn()}
-                />
-            </ConfirmProvider>,
+                />,
+            ),
         );
 
         await userEvent.click(screen.getByRole('switch', { name: /Петро Керівник/ }));
@@ -383,7 +441,7 @@ describe('AttendanceTab post-group chips', () => {
     const renderChips = () => {
         useForemanStore.setState({ activeFilters: {}, searchQuery: '' });
         return render(
-            <ConfirmProvider>
+            withProviders(
                 <AttendanceTab
                     me={null}
                     attendance={{}}
@@ -400,8 +458,8 @@ describe('AttendanceTab post-group chips', () => {
                     handleMinutesChange={vi.fn()}
                     deleteWorker={vi.fn()}
                     onSaveComment={vi.fn()}
-                />
-            </ConfirmProvider>,
+                />,
+            ),
         );
     };
 
@@ -556,9 +614,11 @@ describe('AttendanceTab presence switches', () => {
         queryClient.setQueryData(foremanKeys.currentShift(), crewFixture.shift);
         return render(
             <QueryClientProvider client={queryClient}>
-                <ConfirmProvider>
-                    <DashboardAttendance />
-                </ConfirmProvider>
+                <ToastProvider>
+                    <ConfirmProvider>
+                        <DashboardAttendance />
+                    </ConfirmProvider>
+                </ToastProvider>
             </QueryClientProvider>,
         );
     }
@@ -753,3 +813,57 @@ describe('AttendanceTab row targets', () => {
 function cardButtonOf(name: string) {
     return screen.getByRole('button', { name: new RegExp(`Картка працівника: ${name}`) });
 }
+
+/**
+ * The two switches belong to the account, not to the tablet («К-N11», owner
+ * 11.09.2026).
+ *
+ * A shared bench tablet used to open on whatever the last foreman had switched
+ * off, and a reload undid what this one had just chosen. The store is still the
+ * working copy — the roster filters on it at every tap — so what these pin is
+ * the two ends of the wire: the tab starts from the account's answer, and a tap
+ * is written back the moment it happens.
+ */
+describe('AttendanceTab presence switches follow the account', () => {
+    it('starts from the lists this person left switched on', async () => {
+        crewFixture.session.ui_settings = {
+            show_employment_tint: true,
+            show_present: true,
+            show_absent: false,
+        };
+        renderTab({});
+
+        await waitFor(() => expect(useForemanStore.getState().showAbsent).toBe(false));
+        expect(screen.getByRole('switch', { name: /Відсутні/ })).not.toBeChecked();
+    });
+
+    it('saves a switch to the account the moment it is tapped', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.updateUiSettings).mockResolvedValue({
+            show_employment_tint: true,
+            show_present: true,
+            show_absent: false,
+        });
+        renderTab({});
+
+        await user.click(await screen.findByRole('switch', { name: /Відсутні/ }));
+
+        // Only the switch that moved: the tab draws two and «не чіпати» is what
+        // an absent key means to the server.
+        await waitFor(() =>
+            expect(authApi.updateUiSettings).toHaveBeenCalledWith({ show_absent: false }),
+        );
+        expect(useForemanStore.getState().showAbsent).toBe(false);
+    });
+
+    it('puts the switch back when the server refuses to save it', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.updateUiSettings).mockRejectedValue(new Error('Сервер не відповідає'));
+        renderTab({});
+
+        await user.click(await screen.findByRole('switch', { name: /Відсутні/ }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Сервер не відповідає');
+        await waitFor(() => expect(useForemanStore.getState().showAbsent).toBe(true));
+    });
+});

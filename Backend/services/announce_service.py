@@ -62,8 +62,32 @@ def audio_hash(text: str, voice_id: str | None, tempo: int) -> str:
     existing recording's hash at tempo 100 for that reason — without it the
     plant's sixteen perfectly good slots would all have read «Запис застарів»
     on the morning of the deploy.
+
+    Since «К-N12» the number passed here is the slot's effective tempo, not the
+    plant-wide setting: see `effective_tempo`.
     """
     return hashlib.sha256(f"{voice_id or ''}\n{text}\n{tempo}".encode()).hexdigest()
+
+
+def effective_tempo(slot: AnnouncementSlot, settings: AudioSettings) -> int:
+    """How fast THIS announcement is read — its own speed, or the plant's.
+
+    «К-N12» (owner, 11.09.2026): the safety notice is not read at the speed of
+    the lunch call, and until now the only way to slow one down was to slow the
+    whole plant down. `slot.tempo` NULL is «як загальний» — the row follows
+    `audio_settings.speech_tempo` and keeps following it when that knob moves,
+    which is exactly the shape `gain` already has for loudness.
+
+    One rule in one place, because three callers have to agree: the `atempo`
+    stage at synthesis, the `audio_hash` stored beside the mp3, and the
+    `is_stale` the panel draws its badge from. Two of them disagreeing is a
+    recording that reads as fresh and sounds wrong.
+
+    The behaviour this buys, written up in `docs/audio-runbook.md`: moving the
+    global slider re-voices only the slots that never asked for a speed of
+    their own.
+    """
+    return slot.tempo if slot.tempo is not None else settings.speech_tempo
 
 
 async def get_settings(db: AsyncSession) -> AudioSettings:
@@ -97,7 +121,10 @@ async def regenerate_slot(db: AsyncSession, slot: AnnouncementSlot) -> None:
     if not voice_id:
         raise audio_pipeline.SynthesisError("Не обрано голос — оберіть його у налаштуваннях звуку.")
 
-    tempo = settings.speech_tempo
+    # The slot's own reading speed when it has one, the plant's when it does
+    # not: both the mp3 and the hash beside it are made from the same number,
+    # or the row would be stale the moment it was recorded.
+    tempo = effective_tempo(slot, settings)
     slot.audio = await audio_pipeline.synthesize(slot.text, voice_id, tempo)
     slot.audio_hash = audio_hash(slot.text, voice_id, tempo)
     # Which voice this recording is in, not which voice it wants: there is one
@@ -118,7 +145,12 @@ def is_stale(slot: AnnouncementSlot, house_voice: str | None, tempo: int) -> boo
     of them because the repair is the same button: never recorded, recorded
     from wording that has since been edited, recorded in the voice that was
     the house voice before somebody changed it, or recorded at a reading speed
-    the settings have since moved off.
+    the row has since moved off.
+
+    `tempo` is the slot's effective one — `effective_tempo(slot, settings)`,
+    never the plant-wide setting straight out of the row. That is what makes a
+    move of the global slider leave a slot with a tempo of its own alone: its
+    effective tempo did not change, so neither did its hash.
 
     An uploaded recording is never stale. Nothing about it was derived from the
     row — the text beside it is a caption somebody wrote so the schedule reads

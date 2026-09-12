@@ -54,6 +54,10 @@ A skipped day is a day whose paperwork is complete and whose folder is quiet. Ev
 
 **`skip_upload_date` is a DATE, not a flag.** «Пропустити сьогодні» pressed on Friday means Friday and expires by itself; a boolean would need a nightly job to clear it, and a job that fails leaves the plant quietly not uploading for a week. Seven columns rather than a bitmask for the neighbouring reason: a weekday reads as its own name in a query, in `alembic check`, and in the journal line.
 
+**A pause of up to a fortnight, in one press** (item К-N1, owner 11.09.2026, on dev 12.09.2026). `skip_upload_until` is the last day, inclusive, and the pair is a closed range that `_skip_range` resolves for both eras of the row — an end of NULL beside a start is that single day, which is exactly what «Пропустити сьогодні» wrote before the column existed. `set_skip_days(db, days, actor)` starts the range today, refuses anything outside 1–14 with «Пауза — від 1 до 14 днів», and journals the two dates rather than the length: «на 3 дні» read in November says nothing about which files are missing. `set_skip_today(False)` is the one way out of both kinds of pause — it clears the whole range, because the panel offers it as «Скасувати паузу» and a cancel that left four days in place would lie about what it did. The evening notice names the end of a multi-day pause («пауза до 14.09») instead of repeating «вимкнено на сьогодні» for four evenings. The panel resolves the pair exactly as `_skip_range` does, closed at both ends: on the last day of a pause the card still reads «Звіти не йдуть на Drive до 14.09» and still offers «Скасувати паузу», rather than falling back to the one-day button on the day somebody is most likely to be checking when the reports resume.
+
+**Backups are not pausable and never were.** Nothing the nightly dump can reach reads `export_settings` — it uploads on its own schedule, before the app is even up — and `test_export_upload_schedule.py` pins that structurally, because the next person adding a pause switch would otherwise reach for the row that is already there. The pin walks the import graph out of `backup_job.py`, lazy imports included (Drive is two of them), and refuses both `export_settings` anywhere in it and the column names in every module it reached; a two-file check would have stayed green for a helper that read the row. It starts at the job and not at `scheduler_service`, where every job in the plant sits side by side — the export job among them, and that one reads the pause by design. The card says so on screen: «Нічні резервні копії це не зупиняє — вони вивантажуються завжди» (question 7, option (a)).
+
 **The notification grew a third branch.** Before this, any missing link fell into «⚠️ Помилка Google Drive!», so a plant that had asked for Sunday off would have been told its uploads were failing every Sunday evening — and the message that means a real failure would have stopped meaning anything. A skipped day says «Вивантаження на Google Диск пропущено: за розкладом (нд)» or «…: вимкнено на сьогодні», and carries the workbook as an attachment, because the figures exist and nobody is going to find them in a folder.
 
 `GET`/`PUT /director/export-settings` (MANAGE_SYSTEM, the same right as closing a day), drawn as seven switches and a «Пропустити сьогодні» button inside the «Закриття дня» fold — the question is asked while looking at the day. Tests: `tests/test_export_upload_schedule.py`, `DriveUploadSchedule.test.tsx`.
@@ -224,11 +228,13 @@ Structural check: `scheduler_service` must not contain a Telegram URL — that w
 
 ## What the cleanup may delete
 
-`cleanup_old_shifts` (03:00) deletes shifts older than `SHIFT_RETENTION_DAYS` (60) **only when `status == 'exported'`**. A Shift carries the day's attendance, which is payroll, its output, which is piece rate, and an `attendance_audit` trail that cascades away with it.
+`cleanup_old_shifts` (03:00) deletes shifts older than `retention_settings.shift_days` (seeded 60) **only when `status == 'exported'`**. A Shift carries the day's attendance, which is payroll, its output, which is piece rate, and an `attendance_audit` trail that cascades away with it.
 
 It used to delete by date alone. For an exported shift there is at least an Excel report on Drive; for one still in `draft` there is nothing — the 17:40 export takes `status == 'closed'` only, and so does the catch-up. Backups are kept 30 days. So a shift a foreman never closed left the backup rotation at day 30 and was deleted at day 60, after which it existed nowhere. Anything old enough to delete but unexported is now Telegrammed to the admins instead: it is a payroll day nobody reconciled, not garbage. `tests/test_shift_retention.py`.
 
 A shift reopened for a correction is `closed`, so it lands in that report rather than in the deletion — which is what we want, since its corrected figures exist in no file yet. The alert names those separately: closing the shift is not what is missing there, re-exporting the day is.
+
+All four retention windows — shifts here, the two journals below, and device history in `docs/auth.md` — are columns of `retention_settings` since «К-N5» (owner, 12.09.2026). Each job reads the row at run time rather than importing a constant at start-up, so a window changed in «Система» → «Зберігання даних» applies on the next pass instead of on the next deploy. The old constants (`SHIFT_RETENTION_DAYS`, `COSMETIC_RETENTION_DAYS`, `WORKER_JOURNAL_RETENTION_DAYS`, `session_cleanup.HISTORY`) are what the row was seeded from and what a database without one falls back to; `SHIFT_RETENTION_DAYS` in the environment is read by the migration alone, and `.env.example` says so. `tests/test_retention_settings.py`.
 
 ## What the journal cleanup may delete (1st of the month, 03:30)
 
@@ -236,7 +242,8 @@ A shift reopened for a correction is `closed`, so it lands in that report rather
 repository that deletes from `admin_action_logs`, and it is deliberately narrow:
 it takes **no argument**, so it cannot be aimed. It removes rows the database
 itself marked cosmetic (`keep_forever IS FALSE`, a generated column — see
-`docs/database.md`) and older than `COSMETIC_RETENTION_DAYS` (30), and nothing
+`docs/database.md`) and older than `retention_settings.cosmetic_journal_days`
+(seeded 30), and nothing
 else. Monthly rather than nightly because the thing it fixes is a journal too
 long to read, which is not a daily problem.
 
@@ -254,7 +261,7 @@ job (invariant 22). `tests/test_journal_retention.py`.
 ## What the worker-journal cleanup may delete (03:35)
 
 `services/worker_journal.purge_worker_journal` deletes rows older than
-`WORKER_JOURNAL_RETENTION_DAYS` (60) from **two** tables: `worker_journal` and
+`retention_settings.worker_journal_days` (seeded 60) from **two** tables: `worker_journal` and
 `attendance_history`. For the second that is a deliberate contract change
 (owner, 03.09.2026) — its docstring used to promise the rows survived
 everything, and now they survive every *deletion* but not time, because both
@@ -263,8 +270,11 @@ two retention clocks. Nothing is actually lost by it: every `worker_journal`
 line is a copy written beside an `AdminActionLog` line in the same
 transaction, and the plant-wide journal keeps its copy forever.
 
-Nightly rather than monthly because this one enforces a promise printed on the
-tab — «два місяці» checked monthly would run up to thirty days late. It writes
+Nightly rather than monthly because the window is editable from «Система» →
+«Зберігання даних» since «К-N5» (12.09.2026): a monthly pass would run up to
+thirty days behind whatever was typed there. The dossier tab no longer prints a
+figure of its own — it points at that card, because the number it used to
+promise is now one somebody can change and that tab cannot read. It writes
 no «Журнал» line about itself, unlike the cosmetic pass: retention IS the
 tab's contract, and a nightly «видалено N» would be the noise that pass exists
 to remove. The count goes to the log; it re-raises after logging (invariant

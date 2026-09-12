@@ -188,17 +188,17 @@ what it writes.
 
 | Item | What | Status | Date |
 |---|---|---|---|
-| К-N1 | Drive report uploads paused for N days (a range, not one day); backups never pause | on dev | 11.09.2026 |
-| К-N5 | Retention settings: shifts, worker journal, cosmetic journal, sessions — editable, with floors; the never-purged list shown | on dev | 11.09.2026 |
+| К-N1 | Drive report uploads paused for 1–14 days from today in one press (a closed range), cancelled in one; the card names the day the files come back and says backups never pause | on dev | 12.09.2026 |
+| К-N5 | Retention windows are a row the four cleanups read at run time; `GET/PUT /director/retention-settings` and the «Зберігання даних» card with its floors and the never-purged list | on dev | 12.09.2026 |
 | К-N6 | Post change offers «Застосувати права посади» / «Залишити персональні винятки»; «Повернути права посади» | on dev | 12.09.2026 |
 | К-N8 | The senior's print list with faces (after F2) | on dev | 12.09.2026 |
-| К-N11 | The two attendance switches persisted per person | on dev | 11.09.2026 |
-| К-N12 | Per-announcement speech tempo | on dev | 12.09.2026 |
+| К-N11 | The foreman's «Присутні» / «Відсутні» switches saved on the account and read back on any tablet | on dev | 12.09.2026 |
+| К-N12 | A slot may be read at its own speed, empty meaning «як загальний»; the plant-wide slider now re-voices only the slots that follow it | on dev | 12.09.2026 |
 | К-N13 | Server load meters + the «Система» tab | on dev (the card says «Диск контейнера» until the owner approves the `/hostfs` mount, question 16) | 12.09.2026 |
 | К-N14 | ElevenLabs character quota on the sound tab | on dev | 12.09.2026 |
-| К-N15 | «Дивитися сайт очима іншого»: programmer only, read-only, 30 minutes | on dev | 12.09.2026 |
-| К-N16 | Worker status «Працює / Звільнений / Не пройшов стажування», failed internship archives with its reason | on dev | 12.09.2026 |
-| К-N17 | Personal notification settings (all / important / off, per kind) + recipient audit | on dev | 12.09.2026 |
+| К-N15 | «Дивитися сайт очима іншого»: `POST/DELETE /admin/view-as` mint and clear a second 30-minute cookie beside the session one; `get_current_user` returns the target on GET and refuses every other method; both session routes report `viewing_as`; `/ws` refuses the cookie; two «Права» journal lines under the actor; the banner in `App.tsx` and «Подивитися очима» in the dossier | on dev | 12.09.2026 |
+| К-N16 | One status rule «Працює / Звільнений / Не пройшов стажування» in `core/worker_status.py` and `lib/workerStatus.ts`, pinned by name on both sides; a trial answered «Не пройшов стажування» archives the person with that reason, stamps the end of the internship and closes the question; archiving anybody now closes their open trial (bug 1) and the tablets' list skips archived people (bug 2); the archive carries a «Причина» column and filters on it — that filter is the failed-trainees folder. The live-roster screens (PeopleList, PersonCard, RosterPanel) carry NO status badge: their payload ships neither column and a future hire waits in the archive with no reason on them, so the shared rule would print «Звільнений» over somebody starting next week — the roster half needs an owner decision first | on dev | 12.09.2026 |
+| К-N17 | Notification preferences: «Усі / Лише важливі / Вимкнено» plus a switch per kind, over a catalogue of 30 kinds audited from every Telegram send in `Backend/`, the bot's own `bot.send_message` included (`core/notification_kinds.py`, the table in `docs/auth.md`); the filter runs at 22 call sites, a test resolves every `sent_by` name, and the never-mutable set cannot be silenced | on dev | 12.09.2026 |
 
 ## Batch Л — «старший, бригадир і права» (12.09.2026)
 

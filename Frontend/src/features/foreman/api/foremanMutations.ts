@@ -121,18 +121,42 @@ export const useDeleteWorkerMutation = () => {
  * list orders people by (invariant 28), so a promotion moves the person in the
  * attendance tab standing behind this modal.
  */
+/**
+ * What both endings of a trial period have to refetch afterwards.
+ *
+ * On failure too, and deliberately: a 409 means somebody else answered, and
+ * the refetch is what takes the question off this screen instead of leaving it
+ * arguing with a closed row. `workers()` matters to both endings for two
+ * different reasons — a promotion moves the person in a roster ordered by post
+ * (invariant 28), and a failed trial takes them out of it altogether.
+ */
+const refetchAfterAnswering = (queryClient: ReturnType<typeof useQueryClient>) => () => {
+    void queryClient.invalidateQueries({ queryKey: foremanKeys.traineePromotions() });
+    void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
+    void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+};
+
 export const useResolveTraineePromotionMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: ({ promotionId, chosenSpec }: { promotionId: number; chosenSpec: string }) =>
             foremanApi.resolveTraineePromotion(promotionId, chosenSpec),
-        onSettled: () => {
-            // On failure too, and deliberately: a 409 means somebody else
-            // answered, and the refetch is what takes the question off this
-            // screen instead of leaving it arguing with a closed row.
-            void queryClient.invalidateQueries({ queryKey: foremanKeys.traineePromotions() });
-            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
-            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
-        },
+        onSettled: refetchAfterAnswering(queryClient),
+    });
+};
+
+/**
+ * The other ending: «Не пройшов стажування» («К-N16»).
+ *
+ * A hook of its own rather than an optional argument on the one above, and not
+ * only for tidiness: the two calls answer with different payloads — one names
+ * the new post, this one names no post at all — and a single mutation would
+ * hand every caller a union it has to narrow before it can say anything.
+ */
+export const useFailTraineePromotionMutation = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (promotionId: number) => foremanApi.failTraineePromotion(promotionId),
+        onSettled: refetchAfterAnswering(queryClient),
     });
 };

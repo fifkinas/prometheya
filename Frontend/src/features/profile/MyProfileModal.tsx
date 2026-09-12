@@ -7,6 +7,7 @@ import { Button, Input, Modal, Skeleton, TabPanel, Tabs, useToast } from '@/comp
 import { emailError, firstError, normalizePhone, phoneError } from '@/lib/validators';
 import { getRoleLabel } from '@/lib/roles';
 import DevicesPanel from './DevicesPanel';
+import NotificationsPanel from './NotificationsPanel';
 import SettingsPanel from './SettingsPanel';
 
 /**
@@ -30,9 +31,12 @@ import SettingsPanel from './SettingsPanel';
  * nobody uses. «Налаштування» joined them on the same argument, and gets one
  * more of its own: this modal is already mounted in the control panel, in HR
  * and on the foreman's tablet, so a tab here is a settings screen in all three
- * at once — which is what the owner asked for on 29.08.2026.
+ * at once — which is what the owner asked for on 29.08.2026. «Сповіщення»
+ * («К-N17», 11.09.2026) joined on exactly that argument: what the phone in
+ * somebody's pocket is allowed to do is a question about themselves, and the
+ * foreman whose evening it interrupts opens this modal on a tablet.
  */
-type Tab = 'me' | 'devices' | 'settings';
+type Tab = 'me' | 'devices' | 'notifications' | 'settings';
 
 export default function MyProfileModal({ onClose }: { onClose: () => void }) {
     const toast = useToast();
@@ -127,6 +131,7 @@ export default function MyProfileModal({ onClose }: { onClose: () => void }) {
                     tabs={[
                         { id: 'me', label: 'Мої дані' },
                         { id: 'devices', label: 'Пристрої' },
+                        { id: 'notifications', label: 'Сповіщення' },
                         { id: 'settings', label: 'Налаштування' },
                     ]}
                 />
@@ -220,6 +225,10 @@ export default function MyProfileModal({ onClose }: { onClose: () => void }) {
 
                 <TabPanel id="devices" active={tab}>
                     <DevicesPanel />
+                </TabPanel>
+
+                <TabPanel id="notifications" active={tab}>
+                    <NotificationsPanel />
                 </TabPanel>
 
                 <TabPanel id="settings" active={tab}>

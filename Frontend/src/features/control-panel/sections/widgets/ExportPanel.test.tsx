@@ -46,6 +46,7 @@ const EVERY_DAY = {
         upload_sun: true,
     },
     skip_upload_date: null,
+    skip_upload_until: null,
     today: '2026-08-17',
 };
 

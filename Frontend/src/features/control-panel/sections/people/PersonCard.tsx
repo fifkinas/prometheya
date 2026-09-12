@@ -9,6 +9,7 @@ import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto
 import DossierPasswordForm from '@/features/control-panel/sections/dossier/DossierPasswordForm';
 import DossierRights from '@/features/control-panel/sections/dossier/DossierRights';
 import DossierStationPin from '@/features/control-panel/sections/dossier/DossierStationPin';
+import DossierViewAs from '@/features/control-panel/sections/dossier/DossierViewAs';
 import DossierVisibility from '@/features/control-panel/sections/dossier/DossierVisibility';
 import { useWorkerDossier } from '@/features/control-panel/sections/dossier/useWorkerDossier';
 import PersonJournal from '@/features/control-panel/sections/people/PersonJournal';
@@ -301,6 +302,12 @@ export default function PersonCard({
 
                     {canEditContacts && <DossierContacts {...d.contacts} />}
                     {canEditContacts && <DossierStationPin workerId={d.worker.id} />}
+                    {/* «К-N15»: draws itself only for a holder of `view_as_other`. */}
+                    <DossierViewAs
+                        workerId={d.worker.id}
+                        workerRole={d.worker.system_role}
+                        viewerRole={viewerRole}
+                    />
                     {canManageSystem && (
                         <DossierVisibility form={d.editData} onChange={d.patchEdit} />
                     )}

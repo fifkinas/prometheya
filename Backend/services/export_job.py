@@ -31,6 +31,7 @@ from services import export_settings
 from services.employment_dates import had_left_before
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
 from services.gdrive_service import NO_UPLOAD, mark_file_superseded, upload_excel_to_drive
+from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.spec_order import spec_priority_map
 from services.telegram_service import notify_chats
@@ -68,7 +69,7 @@ async def draft_reminder_to_foremen():
             if not draft_foremen:
                 return
 
-            chat_ids = {f.tg_chat_id for f in draft_foremen}
+            chat_ids = await filter_chats(db, "draft_reminder", draft_foremen)
             msg = "⏰ <b>Скоро кінець зміни, не забудьте здати звіти!</b>"
             await notify_chats(chat_ids, msg)
 
@@ -406,7 +407,7 @@ async def _supersede_previous(previous: tuple[str | None, str | None, str | None
 
 
 async def _admin_chat_ids(db):
-    """Chat ids of everyone who receives the export notification.
+    """Chat ids for the export notice and, separately, for the export alarm.
 
     Chosen by the right, not by the role code (audit 26.08.2026, M-7 -- this
     site was found while fixing the four the audit named, and it is the same
@@ -423,13 +424,26 @@ async def _admin_chat_ids(db):
     `skip_hidden` stays at its default: the day's export landing on Drive is
     an ordinary mailing about the plant's paperwork, not an alarm somebody in
     stealth has to be pulled out of.
+
+    TWO sets come back, because `_notify_export_result` sends two different
+    messages and they must not share one preference («К-N17», 12.09.2026).
+    «Табель дня вивантажено» is routine and may be switched off. The branches
+    that say the upload did NOT happen carry the only copy of the day's
+    paperwork that exists off Drive, so they are important and travel as
+    «export_failed» — otherwise switching off the routine notice, or merely
+    choosing «Лише важливі», would take the alarm down with it. Both filters
+    run here, on the near side of the commit below; the sending happens after.
     """
     recipients = await workers_with_permission(db, Permission.SUBMIT_REPORTS)
-    return {a.tg_chat_id for a in recipients}
+    return (
+        await filter_chats(db, "export_done", recipients),
+        await filter_chats(db, "export_failed", recipients),
+    )
 
 
 async def _notify_export_result(
     chat_ids,
+    alarm_chat_ids,
     target_date,
     output_buffer,
     file_name,
@@ -441,7 +455,13 @@ async def _notify_export_result(
     superseded=False,
     skipped_reason=None,
 ):
-    """Tell management how the export went; attach the file if Drive failed."""
+    """Tell management how the export went; attach the file if Drive failed.
+
+    `chat_ids` gets «вивантажено»; `alarm_chat_ids` gets the two branches that
+    could not put the file on Drive and therefore carry it themselves. They are
+    two audiences because they are two messages: declining the routine evening
+    notice is not declining the alarm («К-N17»).
+    """
     conflict_warn = (
         "\n\n⚠️ <b>Увага:</b> Під час злиття були зафіксовані нерозв'язані конфлікти! Система автоматично обрала статус із <b>найсвіжішого звіту</b>, застосувавши мінімальні відмічені години."
         if conflict_flag
@@ -492,7 +512,7 @@ async def _notify_export_result(
         # day's paperwork exists and nobody is going to find it on Drive.
         output_buffer.seek(0)
         await notify_chats(
-            chat_ids,
+            alarm_chat_ids,
             f"{catchup_warn}📁 <b>ЗЛИТТЯ УСПІШНЕ, БЕЗ ВИВАНТАЖЕННЯ</b>\n\n"
             f"Звіт за {target_date} сформовано. Вивантаження на Google Диск пропущено: "
             f"{skipped_reason}. Файл ⬇️{conflict_warn}",
@@ -505,7 +525,7 @@ async def _notify_export_result(
     else:
         output_buffer.seek(0)
         await notify_chats(
-            chat_ids,
+            alarm_chat_ids,
             f"{catchup_warn}⚠️ <b>Помилка Google Drive!</b>\n\nЗвіт за {target_date} сформовано, але не вдалося завантажити на диск. Тримай файл ⬇️{conflict_warn}",
             document=(
                 file_name,
@@ -645,7 +665,7 @@ async def execute_export_for_date(
                 )
             )
 
-            chat_ids = await _admin_chat_ids(db)
+            chat_ids, alarm_chat_ids = await _admin_chat_ids(db)
 
             # The status flip already happened in the claim above; this commit
             # makes it durable together with everything the export produced.
@@ -657,6 +677,7 @@ async def execute_export_for_date(
 
             await _notify_export_result(
                 chat_ids,
+                alarm_chat_ids,
                 target_date,
                 output_buffer,
                 file_name,

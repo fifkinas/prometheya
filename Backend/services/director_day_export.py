@@ -21,6 +21,7 @@ from database.models import (
     Shift,
     Worker,
 )
+from services.notification_prefs import filter_chat_ids
 from services.telegram_service import escape_html, notify_chats
 
 
@@ -124,7 +125,7 @@ async def reopen_exported_day(
         )
     )
     await notify_chats(
-        {row[0] for row in res_chats.all()},
+        await filter_chat_ids(db, "day_unlocked", {row[0] for row in res_chats.all()}),
         f"🔓 <b>ТАБЕЛЬ РОЗБЛОКОВАНО</b>\n\n"
         # The name and the reason are both typed — the reason is 300 free
         # characters explaining why a shipped day is being reopened, which is

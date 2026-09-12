@@ -16,5 +16,13 @@ import { z } from 'zod';
  */
 export const UiSettingsSchema = z.object({
     show_employment_tint: z.boolean().default(true),
+    /**
+     * The two lists on the foreman's attendance tab («К-N11»). Both true is
+     * the whole roster, which is what the tab showed before this was saved
+     * anywhere — so a server that has not been deployed yet, or an account
+     * that has never moved either switch, reads as everybody on screen.
+     */
+    show_present: z.boolean().default(true),
+    show_absent: z.boolean().default(true),
 });
 export type UiSettings = z.infer<typeof UiSettingsSchema>;

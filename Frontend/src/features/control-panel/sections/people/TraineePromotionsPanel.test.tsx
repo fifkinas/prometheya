@@ -13,6 +13,7 @@ vi.mock('@/api/staff.api', () => ({
     staffApi: {
         getTraineePromotions: vi.fn(),
         resolveTraineePromotion: vi.fn(),
+        failTraineePromotion: vi.fn(),
     },
 }));
 
@@ -106,6 +107,33 @@ describe('TraineePromotionsPanel', () => {
                 .filter((o) => o.value !== '')
                 .map((o) => o.textContent),
         ).toEqual(['Паяльщик', "З'єднувач"]);
+    });
+
+    /**
+     * The office door to «Не пройшов стажування» («К-N16»). Same act as the
+     * tablet's, same typed surname: it archives the person, and HR works
+     * through this panel all day with the ordinary answer one button away.
+     */
+    it('archives a trainee who did not pass, once the surname is typed', async () => {
+        vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([QUESTION]);
+        vi.mocked(staffApi.failTraineePromotion).mockResolvedValue({
+            status: 'success',
+            worker_name: 'Коваль Петро',
+            outcome: 'failed',
+        });
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Не пройшов стажування' }));
+        const go = await screen.findByRole('button', { name: 'В архів' });
+        expect(go).toBeDisabled();
+
+        await userEvent.type(screen.getByLabelText(/Щоб підтвердити, введіть «Коваль»/), 'Коваль');
+        await userEvent.click(go);
+
+        await waitFor(() => {
+            expect(staffApi.failTraineePromotion).toHaveBeenCalledWith(7);
+        });
+        expect(staffApi.resolveTraineePromotion).not.toHaveBeenCalled();
     });
 
     it('says so instead of offering a dead dropdown when nothing qualifies', async () => {

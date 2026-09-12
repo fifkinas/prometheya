@@ -131,6 +131,43 @@ that works the opposite way to the two above.
   voice intelligible over a machine», not «how fast is it», and re-keying the
   cache would re-buy every clip the first time the slider moved.
 
+### One announcement read slower than the rest («К-N12»)
+
+The owner, 11.09.2026: the safety notice is not read at the speed of the lunch
+call, and until this the only way to slow one down was to slow the whole plant
+down. `announcement_slots.tempo` (migration `c7e9b1d3f479`, 60–110) is that
+row's own speed; NULL is «як загальний» — it follows `speech_tempo` and keeps
+following it when that knob moves. The shape is `gain`'s exactly, one screen up.
+
+`announce_service.effective_tempo(slot, settings)` is the only place that
+decides, and three callers have to agree with it: the `atempo` stage at
+synthesis, the `audio_hash` stored beside the mp3, and the `is_stale` the
+panel's badge is drawn from. Two of them disagreeing is a recording that reads
+as fresh and sounds wrong.
+
+- **The behaviour change to know about: moving the global slider now marks
+  stale only the slots with `tempo IS NULL`** (question 15a, 11.09.2026). Before
+  this, one move re-voiced all sixteen. A slot with a speed of its own has an
+  unchanged effective tempo, so its hash does not move and the panel does not
+  offer to re-record what is already right.
+- **Nothing went stale on the deploy.** Every existing row arrived NULL, so
+  every effective tempo was the number it had been the day before.
+- **Saving a changed per-slot speed re-records that slot**, which a changed
+  `gain` does not: the loudness is applied at playback and the speed is baked
+  in, so a row saved without the synthesis would carry «Запис застарів» over an
+  edit somebody had just made deliberately. It is still one of the two things
+  the editor's «Озвучити після збереження» switch can overrule, and still
+  exempt for a slot holding an uploaded recording.
+- **The panel stops 59 and 111 inline**, in its own words: «Від 60 до 110»
+  beside the field and «Зберегти» disabled, so an out-of-range number normally
+  never leaves the desk. That sentence is the panel's, not the CHECK's.
+- **The router refuses anything that still arrives**, in a 422 carrying the
+  CHECK's own sentence — `SLOT_TEMPO_MESSAGE` in `api/routers/audio.py`, a
+  deliberate copy of the `ck_announcement_slots_tempo` line in
+  `CONSTRAINT_MESSAGES` because main.py imports the router and not the other
+  way round. `test_the_routers_refusal_is_the_constraints_own_sentence` pins
+  the copy to the original.
+
 ## A recording of one's own, and the gong
 
 Two ways the owner asked (29.08.2026) to put audio in that the synthesiser did

@@ -318,7 +318,7 @@ async def send_warehouse_confirmation(
     )
 
 
-async def management_chat_ids() -> set[str]:
+async def management_chat_ids(code: str) -> set[str]:
     """
     Who hears about the machine being unwell.
 
@@ -329,6 +329,12 @@ async def management_chat_ids() -> set[str]:
     Opens its own session on purpose: every caller is a background job with no
     request session of its own, and one of them is reporting that the database
     might be the problem, so it must not borrow a session from anywhere.
+
+    `code` is the notification kind («К-N17»), and it is a parameter rather
+    than a constant precisely because the two callers are not the same message:
+    «job_failed» is never mutable and «component_down» is. The session stays
+    this function's own — the kind travels in, nothing else changes for either
+    caller.
     """
     async with AsyncSessionLocal() as db:
         # By the right, not by the role code. `system_role == "super_admin"`
@@ -347,10 +353,13 @@ async def management_chat_ids() -> set[str]:
         # by half the services -- a top-level import would make the graph
         # depend on load order for no gain, since this is one background call.
         from core.permissions import Permission
+        from services.notification_prefs import filter_chats
         from services.role_service import workers_with_permission
 
         recipients = await workers_with_permission(db, Permission.MANAGE_SYSTEM, skip_hidden=False)
-        return {w.tg_chat_id for w in recipients if w.tg_chat_id}
+        # The audience is still the right; what each of those people asked to
+        # hear is applied on top of it («К-N17»).
+        return await filter_chats(db, code, recipients)
 
 
 async def notify_chats(chat_ids: set, text: str, document: tuple | None = None):

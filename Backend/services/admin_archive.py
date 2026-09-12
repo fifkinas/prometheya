@@ -26,6 +26,7 @@ from core.role_registry import (
 )
 from core.sessions import revoke_all
 from core.timeutils import now_kyiv
+from core.worker_status import DISMISSED, INTERNSHIP_FAILED
 from database.models import (
     AdminActionLog,
     TraineePromotion,
@@ -35,6 +36,127 @@ from services import payments, worker_journal
 from services.admin_authority import assert_can_manage, has_full_authority
 from services.employment_dates import not_yet_started
 from services.photo_service import photo_versions
+
+
+async def _close_open_promotion(db: AsyncSession, worker: Worker, actor: Worker) -> bool:
+    """Answer the tablets' open question about somebody leaving. No commit.
+
+    Bug 1 of «К-N16»: archiving a person left their open `TraineePromotion`
+    alone, so every foreman's tablet went on blocking with the question
+    «ким тепер буде ця людина?» about somebody who had left the plant. It was
+    unanswerable — the resolve path promotes a person, and there was nobody to
+    promote — so it sat on every tablet until somebody deleted the card.
+
+    Closed with `outcome = 'failed'`, whatever put the person in the archive,
+    and that is forced rather than chosen: `ck_trainee_promotions_resolved`
+    lets a closed row omit `chosen_spec` only when the outcome is `failed`, and
+    there is no post to name here. `'promoted'` would be a plain lie, and
+    deleting the row would erase that a trial period ever ran. The journal line
+    the caller writes is what says whether the person was dismissed or did not
+    pass — the row records only that the question is no longer open.
+
+    Locked, like `resolve_promotion` locks it: a foreman answering on a tablet
+    while HR archives the same person in the dossier must serialise, or both
+    would write the close. The partial unique index allows one open row per
+    person, so this finds exactly the row the tablets are showing.
+    """
+    open_row = (
+        await db.execute(
+            select(TraineePromotion)
+            .where(
+                TraineePromotion.worker_id == worker.id,
+                TraineePromotion.resolved_at.is_(None),
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if open_row is None:
+        return False
+
+    open_row.resolved_at = now_kyiv()
+    open_row.resolved_by_id = actor.id
+    open_row.resolved_by_name = actor.full_name
+    open_row.outcome = "failed"
+    return True
+
+
+async def archive(
+    db: AsyncSession,
+    worker: Worker,
+    *,
+    actor: Worker,
+    reason: str = DISMISSED,
+) -> str:
+    """Put somebody in the archive and say why. No commit; returns the sentence.
+
+    Split out of `remove_worker` for «К-N16», because a trial period resolved
+    as failed archives the person too (owner, 11.09.2026) and the two paths
+    must not each grow their own idea of what archiving does. Everything that
+    made archiving mean something — the payroll number staying reserved, the
+    `token_version` bump, the session revoke, both journals — happens here once.
+
+    `reason` is stored, never the word a screen prints: `core/worker_status.py`
+    derives that from this column and `archived_at` together, so no screen has
+    to invent a third word. It is one of the two codes
+    `ck_workers_archive_reason` allows.
+
+    The caller commits. A failed trial period stamps the card, closes the
+    question and archives the person in ONE transaction, and half of that
+    landing would leave a trainee archived with their trial still open on every
+    tablet.
+    """
+    name = str(worker.full_name)
+    code = str(worker.unique_code)
+
+    worker.archived_at = now_kyiv()
+    worker.archived_by_id = actor.id
+    worker.archive_reason = reason
+    # Archiving is the end of somebody's access, and until this line it was
+    # not: the column filtered every roster in the plant and no auth path
+    # read it, so an archived manager went on signing in with their password
+    # and their Telegram — from anywhere, because the geo-split exempts
+    # management from the LAN check. Both halves are needed. The bump kills the
+    # cookies minted before `sid` existed; the revoke is what stops «Пристрої»
+    # insisting four phones are still signed in. `get_current_user` refuses
+    # `archived_at` outright as the third layer.
+    worker.token_version = (worker.token_version or 0) + 1
+    await revoke_all(db, worker.id, "Переведено в архів")
+
+    closed = await _close_open_promotion(db, worker, actor)
+
+    if reason == INTERNSHIP_FAILED:
+        archived = (
+            f"Не пройшов стажування: '{name}' (№{code}) переведений(-а) в архів. "
+            f"Табельний номер {code} закріплено за ним назавжди."
+        )
+    else:
+        # Word for word what this line has said since the archive shipped: it
+        # is read back in «Журнал» on everybody who has ever left, and a
+        # reworded copy would split one event into two phrasings.
+        archived = (
+            f"Переведено в архів '{name}' (№{code}). "
+            f"Табельний номер {code} закріплено за ним назавжди."
+        )
+    if closed:
+        archived += " Питання про стажування знято з планшетів."
+
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type="Архів",
+            description=archived,
+        )
+    )
+    # The row survives the archive, so the line is keyed by it and the tab
+    # still answers for somebody the plant has parted with.
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=actor.full_name,
+        action_type="archive",
+        details=archived,
+    )
+    return archived
 
 
 async def remove_worker(
@@ -94,38 +216,11 @@ async def remove_worker(
     if mode == "archive":
         if worker.archived_at is not None:
             raise HTTPException(status_code=409, detail=f"{name} вже в архіві")
-        worker.archived_at = now_kyiv()
-        worker.archived_by_id = current_user.id
-        # Archiving is the end of somebody's access, and until this line it was
-        # not: the column filtered every roster in the plant and no auth path
-        # read it, so an archived manager went on signing in with their
-        # password and their Telegram — from anywhere, because the geo-split
-        # exempts management from the LAN check. Both halves are needed. The
-        # bump kills the cookies minted before `sid` existed; the revoke is
-        # what stops «Пристрої» insisting four phones are still signed in.
-        # `get_current_user` refuses `archived_at` outright as the third layer.
-        worker.token_version = (worker.token_version or 0) + 1
-        await revoke_all(db, worker.id, "Переведено в архів")
-        archived = (
-            f"Переведено в архів '{name}' (№{code}). "
-            f"Табельний номер {code} закріплено за ним назавжди."
-        )
-        db.add(
-            AdminActionLog(
-                admin_name=current_user.full_name,
-                action_type="Архів",
-                description=archived,
-            )
-        )
-        # The row survives the archive, so the line is keyed by it and the
-        # tab still answers for somebody the plant has parted with.
-        worker_journal.record(
-            db,
-            worker_id=worker.id,
-            actor_name=current_user.full_name,
-            action_type="archive",
-            details=archived,
-        )
+        # «Звільнений» is what this door means and the only reason it writes.
+        # A failed trial period is the other door (`resolve_promotion`), and it
+        # is a foreman's judgement rather than a button in the dossier — HR
+        # archiving somebody must not silently file them as having failed.
+        await archive(db, worker, actor=current_user, reason=DISMISSED)
         await db.commit()
         return {"mode": "archive", "full_name": name, "unique_code": code}
 
@@ -222,6 +317,12 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
 
     worker.archived_at = None
     worker.archived_by_id = None
+    # The reason goes with the archive it explains. Leaving it behind would
+    # break `ck_workers_archive_reason_archived` outright, and the rule in
+    # `core/worker_status.py` would read the stale code off somebody standing
+    # in the shop — «Не пройшов стажування» beside a person at work. A second
+    # trial period, if there is one, writes its own ending.
+    worker.archive_reason = None
     restored = f"Повернено з архіву '{worker.full_name}' (№{worker.unique_code})"
     db.add(
         AdminActionLog(
@@ -290,6 +391,10 @@ async def archived_worker_card(db: AsyncSession, worker_id: int, current_user: W
         "employed_since": worker.employed_since.isoformat() if worker.employed_since else None,
         "archived_at": worker.archived_at.isoformat(),
         "archived_by": archived_by or "",
+        # Beside the stamp it qualifies, never instead of it: the screen reads
+        # the pair through `lib/workerStatus.ts`, which is the same rule
+        # `core/worker_status.py` holds here («К-N16»).
+        "archive_reason": worker.archive_reason,
     }
 
 
@@ -320,6 +425,10 @@ async def list_archived_workers(db: AsyncSession) -> list[dict]:
             "system_role": w.system_role,
             "archived_at": w.archived_at.isoformat() if w.archived_at else None,
             "archived_by": archived_by or "",
+            # The whole reason this list can be the «failed trainees» folder
+            # rather than a screen of its own («К-N16»): the panel filters on
+            # it, and the badge on every row is derived from the pair.
+            "archive_reason": w.archive_reason,
         }
         for w, archived_by in res.all()
     ]

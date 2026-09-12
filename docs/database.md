@@ -1038,8 +1038,10 @@ so changing one was a deploy. Four move into one row, `id = 1` pinned by
 - The singleton line is new copy: «Налаштування зберігання даних зберігаються одним рядком».
 
 The downgrade drops the table (`[34/34]`): one release back every window is a constant again, and
-those constants are what the row was seeded from. Until the service lands, the four cleanups still
-read their constants — the row and the code agree because the seed copied them.
+those constants are what the row was seeded from. Since «К-N5» shipped (12.09.2026) the four
+cleanups read the row at run time through `services/retention_settings.windows` and fall back to
+those same constants when there is no row at all — so a database one release behind, or one built
+straight from the models, forgets exactly what the plant forgets. `tests/test_retention_settings.py`.
 
 ## Which roster lists a person sees (`worker_ui_settings.show_present` / `show_absent`, `b5d7f9a2c368`)
 
@@ -1109,6 +1111,12 @@ downgrade is rehearsed rather than assumed.
   `chosen_spec IS NOT NULL`), and an open row carries none of them and no outcome either — a
   question nobody has answered cannot already have a result. The sentence was reworded to match:
   «Стажування закривають разом: хто, коли і результат; посаду вказують, якщо стажера підвищено».
+- **`outcome = 'failed'` means «not promoted», not «the trial was failed».** Archiving anybody —
+  from the dossier, for any reason — closes their open trial row, and the rule above allows a closed
+  row exactly one shape when there is no post to name. So a person the plant simply parted with
+  leaves a row marked `failed` behind them. Why somebody left is read from `workers.archive_reason`
+  and never from this column: counting «скільки людей не пройшло стажування» off `outcome` would
+  count every archived trainee, dismissals included.
 - **Repair-then-constrain** (invariant 10), all of it before the four constraints: a reason or an
   outcome typed in Ukrainian («звільнено», «не пройшов стажування») is read as the code it means and
   a word neither column knows is cleared with a log line; a reason on somebody who is not archived

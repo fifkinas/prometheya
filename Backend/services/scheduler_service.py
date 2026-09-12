@@ -51,7 +51,7 @@ scheduler = AsyncIOScheduler(timezone=KYIV_TZ)
 async def _alert_admins_job_failed(job_name: str, error: Exception):
     """Tell management that a nightly job did not run."""
     try:
-        chat_ids = await management_chat_ids()
+        chat_ids = await management_chat_ids("job_failed")
         if not chat_ids:
             return
 

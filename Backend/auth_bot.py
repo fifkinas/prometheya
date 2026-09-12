@@ -29,6 +29,7 @@ from database.models import MaterialTransaction, Shift, Worker
 from services.announce_service import speak_text
 from services.auth_service import resolve_telegram_ticket
 from services.foreman_service import confirm_session, deny_session
+from services.notification_prefs import filter_workers
 from services.role_service import workers_with_permission
 from services.telegram_service import escape_html, public_button_url
 
@@ -556,11 +557,22 @@ async def process_appeal_step(message):
             # SUBMIT_REPORTS is «runs a brigade», the same audience the pair of
             # codes named, and `workers_with_permission` brings the three
             # filters every other recipient list already has.
-            admins = [
-                admin
-                for admin in await workers_with_permission(db, Permission.SUBMIT_REPORTS)
-                if admin.tg_chat_id != str(chat_id)
-            ]
+            #
+            # «К-N17» (12.09.2026): the right still says who MAY be told, and
+            # the filter removes whoever asked not to be. This is the fan-out
+            # the first audit missed — it goes out through telebot rather than
+            # `telegram_service`, so a grep for `send_message(` never saw it —
+            # and it is precisely the plant-wide noise a foreman was supposed
+            # to be able to decline.
+            admins = await filter_workers(
+                db,
+                "appeal",
+                [
+                    admin
+                    for admin in await workers_with_permission(db, Permission.SUBMIT_REPORTS)
+                    if admin.tg_chat_id != str(chat_id)
+                ],
+            )
 
             for admin in admins:
                 admin_chat_id = admin.tg_chat_id

@@ -45,6 +45,7 @@ from database.models import (
 # Telegram stub patches the attribute on the module (docs/testing.md), and a
 # direct import would keep a private reference to the real sender.
 from services import telegram_service
+from services.notification_prefs import filter_chat_ids, filter_workers
 from services.role_service import workers_with_permission
 from services.spec_order import sort_workers
 from services.telegram_service import (
@@ -949,8 +950,13 @@ async def close_shift_and_notify(
     # a submitted shift concerns. It used to be the literal list
     # ["sub_admin", "super_admin"], which left out HR (the owner's ask,
     # 21.08.2026), the DIRECTOR, and every bundle a director builds at runtime.
-    other_admins = await workers_with_permission(
-        db, Permission.VIEW_ALL_LOGS, exclude_id=foreman.id
+    #
+    # «К-N17»: the right still says who MAY be told; the filter removes whoever
+    # asked not to be. This is the notice the owner named as the noise source.
+    other_admins = await filter_workers(
+        db,
+        "shift_submitted",
+        await workers_with_permission(db, Permission.VIEW_ALL_LOGS, exclude_id=foreman.id),
     )
 
     if other_admins:
@@ -1054,7 +1060,7 @@ async def reopen_shift(
                 Worker.system_role.in_(supervisor_roles()), Worker.tg_chat_id.isnot(None)
             )
         )
-        chat_ids = {row[0] for row in res_m.all()}
+        chat_ids = await filter_chat_ids(db, "shift_reopened", {row[0] for row in res_m.all()})
         if chat_ids:
             background_tasks.add_task(
                 notify_chats,
@@ -1159,9 +1165,13 @@ async def process_complaint(
     if not author or not author.tg_chat_id:
         raise HTTPException(status_code=400, detail="Автор звіту не має прив'язки до Telegram")
 
-    background_tasks.add_task(
-        send_complaint_to_tg, author.tg_chat_id, complainer.full_name, shift.id, text
-    )
+    # «К-N17»: the author may have turned this kind off. The 400 above is about
+    # a chat that does not exist, which the complainer can do nothing about; a
+    # mute is a choice, so the complaint is recorded and simply not announced.
+    if await filter_chat_ids(db, "complaint", {author.tg_chat_id}):
+        background_tasks.add_task(
+            send_complaint_to_tg, author.tg_chat_id, complainer.full_name, shift.id, text
+        )
 
 
 UNKNOWN_BATTERY = "Невідомо"
@@ -1479,8 +1489,10 @@ async def _notify_other_admins(db: AsyncSession, foreman: Worker, shift: Shift, 
     The offline twin of the tail of close_shift, and it picks its audience the
     same way: by the right, not by a hand-kept list of role codes.
     """
-    other_admins = await workers_with_permission(
-        db, Permission.VIEW_ALL_LOGS, exclude_id=foreman.id
+    other_admins = await filter_workers(
+        db,
+        "shift_submitted",
+        await workers_with_permission(db, Permission.VIEW_ALL_LOGS, exclude_id=foreman.id),
     )
     if other_admins:
         background_tasks.add_task(

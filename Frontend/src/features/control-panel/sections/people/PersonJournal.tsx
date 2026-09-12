@@ -84,10 +84,17 @@ export default function PersonJournal({ workerId }: PersonJournalProps) {
     }
 
     if (rows.length === 0) {
+        // No figure in the sentence. The window is
+        // `retention_settings.worker_journal_days` since «К-N5» (owner,
+        // 11.09.2026) and a director may move it between 30 and 3650 days, so
+        // a printed «два місяці» is false the first time anybody does. This
+        // screen cannot read the number either — the GET behind it is
+        // MANAGE_SYSTEM and an HR reader does not hold it — so it names the
+        // card that holds the answer instead of inventing one.
         return (
             <EmptyState
                 title="Журнал порожній"
-                description="Тут з'являється все, що робили з цією людиною: реєстрація, посада, права, оплати, зміни явки. Записи зберігаються два місяці."
+                description="Тут з'являється все, що робили з цією людиною: реєстрація, посада, права, оплати, зміни явки. Записи зберігаються обмежений час — термін задає директор у розділі «Система», картка «Зберігання даних»."
             />
         );
     }

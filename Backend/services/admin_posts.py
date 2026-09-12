@@ -26,6 +26,7 @@ from database.models import (
     Specialization,
     Worker,
 )
+from services.notification_prefs import filter_chats
 from services.role_service import (
     workers_with_permission,
 )
@@ -206,10 +207,11 @@ async def create_specialization(
         keepers = await workers_with_permission(
             db, Permission.MANAGE_POSTS, exclude_id=current_user.id
         )
-        if keepers:
+        chat_ids = await filter_chats(db, "post_added", keepers)
+        if chat_ids:
             background_tasks.add_task(
                 telegram_service.notify_chats,
-                {w.tg_chat_id for w in keepers},
+                chat_ids,
                 f"🗂 <b>Нова посада:</b> «{html.escape(label)}»\n"
                 f"Додав: {html.escape(current_user.full_name)}\n"
                 f"Права нових призначень: базові, як у «Працівник»",

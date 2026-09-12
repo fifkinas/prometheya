@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi } from '@/api/authService';
 import { foremanApi } from '@/api/foreman.api';
+import { viewAsApi } from '@/api/viewAs.api';
 import { useAuthStore } from '@/store/useAuthStore';
 import { RoleChangeNotice } from './RoleChangeNotice';
 
@@ -15,6 +16,9 @@ vi.mock('@/api/authService', () => ({
 }));
 vi.mock('@/api/foreman.api', () => ({
     foremanApi: { checkSession: vi.fn() },
+}));
+vi.mock('@/api/viewAs.api', () => ({
+    viewAsApi: { current: vi.fn(), enter: vi.fn(), leave: vi.fn() },
 }));
 
 const PROMOTION = {
@@ -42,6 +46,8 @@ beforeEach(() => {
     // Somebody is signed in — the notice is not asked for otherwise.
     useAuthStore.setState({ workerCode: 'W-007', workerName: 'Тестовий', role: 'hr' });
     vi.mocked(foremanApi.checkSession).mockResolvedValue({ status: 'error', detail: 'Немає' });
+    // Nobody is wearing anybody else's screen unless a test says so.
+    vi.mocked(viewAsApi.current).mockResolvedValue(null);
 });
 
 /**
@@ -99,6 +105,26 @@ describe('RoleChangeNotice', () => {
         await waitFor(() => {
             expect(screen.queryByText('Вашу роль змінено')).not.toBeInTheDocument();
         });
+    });
+
+    it('says nothing about a role while the screen belongs to somebody else', async () => {
+        // «К-N15»: the notice route is a GET, so in the mode it answers about
+        // the TARGET. «Вашу роль змінено» would be a false statement about the
+        // reader's own account — and its acknowledgement is a POST the mode
+        // refuses anyway.
+        vi.mocked(viewAsApi.current).mockResolvedValue({
+            name: 'Іваненко Іван',
+            code: 'T4821',
+            expires_at: '2026-09-12T11:35:00+03:00',
+        });
+        vi.mocked(authApi.getRoleNotice).mockResolvedValue(PROMOTION);
+        renderNotice();
+
+        await waitFor(() => {
+            expect(viewAsApi.current).toHaveBeenCalled();
+        });
+        expect(authApi.getRoleNotice).not.toHaveBeenCalled();
+        expect(screen.queryByText('Вашу роль змінено')).not.toBeInTheDocument();
     });
 
     it('says nothing on the wall tablet or the shop-floor display', async () => {

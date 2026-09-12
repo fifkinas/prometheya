@@ -1,9 +1,27 @@
 import { useState } from 'react';
 import { GraduationCap } from 'lucide-react';
 
-import { Button, Modal, useToast } from '@/components/ui';
+import { Button, Modal, useConfirm, useToast } from '@/components/ui';
 import type { TraineePromotion } from '@/api/foreman.api';
-import { useResolveTraineePromotionMutation } from '@/features/foreman/api/foremanMutations';
+import {
+    useFailTraineePromotionMutation,
+    useResolveTraineePromotionMutation,
+} from '@/features/foreman/api/foremanMutations';
+
+/**
+ * «Коваль Петро» → «Коваль». Names are stored surname first throughout.
+ *
+ * Local to this dialog, like the copy in `ArchivedWorkersPanel`: the two ask
+ * for the word on two different screens, and `lib/roles.ts` — where a shared
+ * one would go — is another lane's file this week.
+ *
+ * TODO(«Л-1» landed): move one copy into `lib/roles.ts` beside `compareWorkers`
+ * and delete all three. Three copies of one name-splitting rule is how
+ * «Коваль-Петренко» eventually confirms in one dialog and not in another.
+ */
+function surnameOf(fullName: string): string {
+    return fullName.trim().split(/\s+/)[0] ?? fullName.trim();
+}
 
 /**
  * «Стажування закінчилось — ким тепер буде ця людина?»
@@ -65,7 +83,9 @@ function PromotionQuestion({
     onAnswered: () => void;
 }) {
     const toast = useToast();
+    const confirm = useConfirm();
     const resolveMut = useResolveTraineePromotionMutation();
+    const failMut = useFailTraineePromotionMutation();
     const [chosen, setChosen] = useState<string | null>(null);
 
     const handleConfirm = async () => {
@@ -85,6 +105,42 @@ function PromotionQuestion({
         }
     };
 
+    /**
+     * The other ending, and the reason it is typed rather than tapped.
+     *
+     * «Не пройшов стажування» archives the person on the spot (owner,
+     * 11.09.2026, question 19): they leave every roster, their account stops
+     * signing in, and the crew list a foreman is mid-way through loses a name.
+     * It is undoable — «Повернути у штат» in «Люди → Архів» — and the dialog
+     * says so, because a confirmation that overstates what it is about teaches
+     * people to click past the next one. What it asks for is the surname, off
+     * the sentence above it: this button sits beside the ordinary answer on a
+     * dialog pressed with a work glove on, and a reflex cannot type a name.
+     */
+    const handleFailed = async () => {
+        const ok = await confirm({
+            title: `${promotion.worker_name} не пройшов стажування?`,
+            message:
+                `Картка піде в архів із причиною «Не пройшов стажування», і людина зникне ` +
+                `з явки на всіх планшетах. Повернути її у штат можна в «Люди → Архів».`,
+            requireText: surnameOf(promotion.worker_name),
+            confirmLabel: 'В архів',
+            danger: true,
+        });
+        if (!ok) return;
+        try {
+            const result = await failMut.mutateAsync(promotion.id);
+            onAnswered();
+            toast.success(`${result.worker_name} — в архіві, стажування не пройдено`);
+        } catch (e) {
+            // Same reading as the promoted path: a 409 is another foreman
+            // answering a second earlier, and the refetch is what takes the
+            // question away. This only says why it went.
+            toast.error(e instanceof Error ? e.message : 'Не вдалося зберегти відповідь', 6000);
+        }
+    };
+
+    const busy = resolveMut.isPending || failMut.isPending;
     const ended = new Date(promotion.ended_on).toLocaleDateString('uk-UA');
 
     return (
@@ -107,7 +163,21 @@ function PromotionQuestion({
                 total > 1 ? `Питання ${position} з ${total} — відповідайте по черзі` : undefined
             }
             footer={
-                <div className="flex w-full justify-end">
+                <div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    {/* Apart from the ordinary answer, and below it on a
+                        phone: this one archives a person, and two buttons of
+                        equal weight side by side is how the wrong one gets
+                        pressed. It stays reachable when no post qualifies —
+                        that case is exactly when it is the only answer left. */}
+                    <Button
+                        variant="secondary"
+                        size="lg"
+                        className="w-full sm:w-auto"
+                        disabled={busy}
+                        onClick={() => void handleFailed()}
+                    >
+                        Не пройшов стажування
+                    </Button>
                     <Button
                         variant="primary"
                         size="lg"
@@ -115,7 +185,7 @@ function PromotionQuestion({
                         // dialog nothing else can close, and it is pressed with
                         // a work glove on.
                         className="w-full sm:w-auto"
-                        disabled={!chosen || resolveMut.isPending}
+                        disabled={!chosen || busy}
                         onClick={handleConfirm}
                     >
                         {resolveMut.isPending ? 'Зберігаємо…' : 'Підтвердити посаду'}

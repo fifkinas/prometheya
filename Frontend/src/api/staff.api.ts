@@ -680,6 +680,23 @@ export const staffApi = {
             chosen_spec: chosenSpec,
         }),
 
+    /**
+     * The other ending: «Не пройшов стажування» («К-N16»).
+     *
+     * Its own function rather than an argument on the one above, because it is
+     * a different act with a different consequence: this one archives the
+     * person. A single call where the difference is one string is a call whose
+     * meaning a reader has to reconstruct from the arguments.
+     */
+    failTraineePromotion: (promotionId: number) =>
+        api.post<{
+            status: string;
+            worker_name: string;
+            outcome: string;
+        }>(`/api/v1/admin/trainee-promotions/${promotionId}/resolve`, {
+            outcome: 'failed',
+        }),
+
     createWorker: async (payload: WorkerCreatePayload): Promise<CreatedWorker> => {
         const data = await api.post<unknown>('/api/v1/admin/workers', {
             full_name: payload.full_name,

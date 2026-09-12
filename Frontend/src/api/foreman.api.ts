@@ -443,4 +443,20 @@ export const foremanApi = {
         }>(`/api/v1/foreman/trainee-promotions/${promotionId}/resolve`, {
             chosen_spec: chosenSpec,
         }),
+
+    /**
+     * The other ending: «Не пройшов стажування» («К-N16»).
+     *
+     * Its own function rather than an argument on the one above, because it is
+     * a different act with a different consequence — the person is archived
+     * and leaves every roster on every tablet.
+     */
+    failTraineePromotion: (promotionId: number) =>
+        api.post<{
+            status: string;
+            worker_name: string;
+            outcome: string;
+        }>(`/api/v1/foreman/trainee-promotions/${promotionId}/resolve`, {
+            outcome: 'failed',
+        }),
 };

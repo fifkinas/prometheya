@@ -5,8 +5,8 @@ screen:
 
 `purge_cosmetic_entries` is the rule — it can only ever touch rows the DATABASE
 has marked cosmetic (`admin_action_logs.keep_forever`, a generated column), and
-only those older than thirty days. It cannot be told to delete anything else,
-because it does not take an argument.
+only those older than `retention_settings.cosmetic_journal_days`. It cannot be
+told to delete anything else, because it does not take an argument.
 
 `delete_entry` is the exception — one row, named by id, by a person holding
 `DELETE_ACTION_LOGS`, which is seeded to «Програміст» and to nobody else. It
@@ -24,11 +24,11 @@ from fastapi import HTTPException
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.journal_policy import COSMETIC_RETENTION_DAYS
 from core.logger import logger
 from core.timeutils import now_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Worker
+from services import retention_settings
 
 # The action type both of them write under. Not in COSMETIC_ACTIONS, so the
 # record of a deletion outlives everything it recorded the deletion of.
@@ -36,7 +36,7 @@ JOURNAL_ACTION = "Журнал"
 
 
 async def purge_cosmetic_entries() -> int:
-    """Removes cosmetic journal entries older than thirty days.
+    """Removes cosmetic journal entries older than the plant's own window.
 
     «Журнал целиком не чистится никогда» (the owner, 27.08.2026). What goes is
     a replaced photograph, a corrected telephone number, a reset password —
@@ -51,7 +51,12 @@ async def purge_cosmetic_entries() -> int:
     """
     async with AsyncSessionLocal() as db:
         try:
-            cutoff = now_kyiv() - timedelta(days=COSMETIC_RETENTION_DAYS)
+            # Read from the row on every run («К-N5», 11.09.2026), so a window
+            # changed in «Система» applies on the next pass rather than on the
+            # next deploy. `COSMETIC_RETENTION_DAYS` is what that row was
+            # seeded with and what a database without one falls back to.
+            days = (await retention_settings.windows(db)).cosmetic_journal_days
+            cutoff = now_kyiv() - timedelta(days=days)
             # Counted before it is deleted, and by the same predicate: the
             # rowcount of a DELETE would do, but the count is also what the
             # journal line says, and reading it from the statement that
@@ -83,7 +88,7 @@ async def purge_cosmetic_entries() -> int:
                     action_type=JOURNAL_ACTION,
                     description=(
                         f"Щомісячне очищення: видалено косметичних записів — {removed} "
-                        f"(старших за {COSMETIC_RETENTION_DAYS} днів)"
+                        f"(старших за {days} днів)"
                     ),
                 )
             )

@@ -12,7 +12,9 @@ would ship the day at 18:20 from whatever state it was in by then, which is the
 exact opposite of what the button was pressed for.
 """
 
+import ast
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -316,3 +318,202 @@ async def test_a_request_that_changes_nothing_still_answers_with_the_schedule(
 
     assert answer.status_code == 200, answer.text
     assert answer.json()["data"]["days"]["upload_mon"] is True
+
+
+# ---------------------------------------------------------------------------
+# «К-N1» (owner, 11.09.2026): the pause of up to a fortnight
+# ---------------------------------------------------------------------------
+
+
+async def test_a_pause_holds_every_day_from_its_first_to_its_last(db):
+    """The pair is a CLOSED range, so both ends are inside it.
+
+    An off-by-one at either end is the whole risk of this feature: a pause that
+    let the last day through would ship the very report somebody stayed late to
+    stop, and one that held the day after would keep a folder quiet with
+    nothing on screen saying why.
+    """
+    row = await _settings(db)
+    first = today_kyiv()
+    last = first + timedelta(days=3)
+    row.skip_upload_date = first
+    row.skip_upload_until = last
+    await db.flush()
+
+    assert await export_settings.upload_blocked_reason(db, first) == f"пауза до {last:%d.%m}"
+    assert await export_settings.upload_blocked_reason(db, last) == f"пауза до {last:%d.%m}"
+    # Every weekday ships by default, so the neighbours can only be answered by
+    # the range — there is no second rule here to confuse the result with.
+    assert await export_settings.upload_blocked_reason(db, first - timedelta(days=1)) is None
+    assert await export_settings.upload_blocked_reason(db, last + timedelta(days=1)) is None
+
+
+async def test_a_row_written_before_the_range_existed_still_means_that_one_day(db):
+    """An end of NULL beside a start is the single day «Пропустити сьогодні» wrote."""
+    row = await _settings(db)
+    target = today_kyiv()
+    row.skip_upload_date = target
+    row.skip_upload_until = None
+    await db.flush()
+
+    assert await export_settings.upload_blocked_reason(db, target) == "вимкнено на сьогодні"
+    assert await export_settings.upload_blocked_reason(db, target + timedelta(days=1)) is None
+
+
+async def test_skipping_today_writes_the_range_as_one_day(db, make_worker):
+    """The old switch still works, and now it works THROUGH the range."""
+    boss = await make_worker(role="super_admin")
+
+    on = await export_settings.set_skip_today(db, True, boss)
+
+    assert on["skip_upload_date"] == today_kyiv().isoformat()
+    assert on["skip_upload_until"] == today_kyiv().isoformat()
+    assert await export_settings.upload_blocked_reason(db, today_kyiv()) == "вимкнено на сьогодні"
+
+
+async def test_the_pause_starts_today_and_names_its_range_in_the_journal(db, make_worker):
+    """Two dates and not a length: «на 3 дні» read in November says nothing
+    about which files are missing."""
+    boss = await make_worker(role="super_admin")
+    first = today_kyiv()
+    last = first + timedelta(days=2)
+
+    answer = await export_settings.set_skip_days(db, 3, boss)
+    await db.flush()
+
+    assert answer["skip_upload_date"] == first.isoformat()
+    assert answer["skip_upload_until"] == last.isoformat()
+    line = (
+        (
+            await db.execute(
+                select(AdminActionLog).where(AdminActionLog.action_type == "Вивантаження")
+            )
+        )
+        .scalars()
+        .one()
+    )
+    assert f"{first} — {last}" in line.description
+    assert "3 дні" in line.description
+
+
+@pytest.mark.parametrize("days", [0, 15, -3])
+async def test_a_pause_outside_one_to_fourteen_days_is_refused(db, make_worker, days):
+    """The ceiling is the panel's rather than the CHECK's.
+
+    A sixty-day range is a coherent row and the database has no opinion about
+    it; a plant that has stopped its own reporting for two months has forgotten
+    it did so, and this is where that is caught.
+    """
+    boss = await make_worker(role="super_admin")
+
+    with pytest.raises(ValidationError) as refusal:
+        await export_settings.set_skip_days(db, days, boss)
+
+    assert "від 1 до 14" in str(refusal.value)
+
+
+async def test_cancelling_takes_back_the_whole_pause_and_not_only_today(db, make_worker):
+    """The panel offers one «Скасувати паузу», so it has to clear the range."""
+    boss = await make_worker(role="super_admin")
+    await export_settings.set_skip_days(db, 5, boss)
+
+    cancelled = await export_settings.set_skip_today(db, False, boss)
+
+    assert cancelled["skip_upload_date"] is None
+    assert cancelled["skip_upload_until"] is None
+    assert await export_settings.upload_blocked_reason(db, today_kyiv()) is None
+
+
+async def test_a_day_inside_a_pause_uploads_nothing_and_is_still_closed(
+    db, make_worker, make_shift, drive
+):
+    foreman = await make_worker(role="sub_admin")
+    target = today_kyiv() - timedelta(days=3)
+    await make_shift(foreman, status="closed", date=target)
+    row = await _settings(db)
+    row.skip_upload_date = target - timedelta(days=1)
+    row.skip_upload_until = target + timedelta(days=1)
+    await db.flush()
+
+    await export_job.execute_export_for_date(target)
+
+    assert drive["uploads"] == []
+    await _assert_the_day_was_still_closed_and_recorded(db, target, drive)
+
+
+async def test_the_route_pauses_for_a_fortnight_and_refuses_a_day_more(
+    client, make_worker, auth_cookie
+):
+    boss = await make_worker(role="super_admin", tg_chat_id="6300003")
+
+    answer = await client.put(SETTINGS, json={"skip_days": 14}, headers=auth_cookie(boss))
+
+    assert answer.status_code == 200, answer.text
+    data = answer.json()["data"]
+    assert data["skip_upload_date"] == data["today"]
+    assert data["skip_upload_until"] == (today_kyiv() + timedelta(days=13)).isoformat()
+
+    refused = await client.put(SETTINGS, json={"skip_days": 15}, headers=auth_cookie(boss))
+
+    assert refused.status_code == 422, refused.text
+    assert "від 1 до 14" in refused.text
+
+
+def _services_reachable_from(entry: str, backend: Path) -> set[str]:
+    """Every module under `services/` that `entry` can reach, imports followed.
+
+    An import written inside a function body counts as much as one at the top:
+    `ast.walk` sees both, and the backup job reaches Drive through two of them.
+    A name that is no file under `services/` is not this walk's business —
+    `core`, `database` and the standard library are layers below the one where
+    a pause could be read, and the column names are checked by string anyway.
+    """
+    seen: set[str] = set()
+    queue = [entry]
+    while queue:
+        name = queue.pop()
+        path = backend / "services" / f"{name}.py"
+        if name in seen or not path.exists():
+            continue
+        seen.add(name)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom):
+                if node.module == "services":
+                    # `from services import export_settings`
+                    queue.extend(alias.name for alias in node.names)
+                elif (node.module or "").startswith("services."):
+                    queue.append(node.module.split(".", 1)[1])
+            elif isinstance(node, ast.Import):
+                queue.extend(
+                    alias.name.split(".", 1)[1]
+                    for alias in node.names
+                    if alias.name.startswith("services.")
+                )
+    return seen
+
+
+async def test_the_backup_upload_never_reads_the_pause():
+    """Backups are not pausable, and the next person must not make them so.
+
+    Source-level on purpose, like `test_sql_surface.py`: the nightly dump runs
+    before the app is up and never touches this row, so there is no code path a
+    behavioural test could exercise — what has to be pinned is that nobody adds
+    one. The card tells the plant as much («Нічні резервні копії це не зупиняє»),
+    and a screen that says so while the job quietly obeyed a pause would be the
+    worst of both.
+
+    The whole import graph and not a pair of file names: a helper the job calls
+    could read the row with a two-file check still green, and the sentence on
+    the card would be false with nothing red. The walk starts at the job rather
+    than at `scheduler_service`, where every job in the plant sits side by side
+    — the export job among them, and that one reads the pause by design.
+    """
+    backend = Path(__file__).resolve().parent.parent
+    reachable = _services_reachable_from("backup_job", backend)
+
+    # The walk really walked: Drive is two lazy imports deep inside the job.
+    assert "gdrive_service" in reachable, reachable
+    assert "export_settings" not in reachable, reachable
+    for name in sorted(reachable):
+        source = (backend / "services" / f"{name}.py").read_text(encoding="utf-8")
+        assert "skip_upload" not in source, name

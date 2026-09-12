@@ -424,6 +424,12 @@ export const ExportUploadSettingsSchema = z.object({
         upload_sun: z.boolean(),
     }),
     skip_upload_date: z.string().nullable(),
+    /**
+     * The last day of the pause, inclusive («К-N1»). NULL beside a start still
+     * means that one day — every row written before the column meant exactly
+     * that — so the panel resolves the end as `skip_upload_until ?? start`.
+     */
+    skip_upload_until: z.string().nullable(),
     today: z.string(),
 });
 export type ExportUploadSettings = z.infer<typeof ExportUploadSettingsSchema>;
@@ -829,11 +835,68 @@ export const HostLoadSchema = z.object({
 });
 export type HostLoad = z.infer<typeof HostLoadSchema>;
 
+/**
+ * GET/PUT /director/retention-settings («К-N5»). Four windows in days, each
+ * with the floor, the ceiling and the refusal sentence its CHECK carries.
+ *
+ * Those three travel with the values rather than being repeated here. They are
+ * CHECKs on the row and their sentences live in `main.CONSTRAINT_MESSAGES`; a
+ * copy in the browser would refuse by yesterday's numbers the day a migration
+ * moves one, and nothing would go red.
+ */
+const RetentionBoundSchema = z.object({
+    min: z.number(),
+    max: z.number(),
+    message: z.string(),
+});
+
+export const RetentionSettingsSchema = z.object({
+    shift_days: z.number(),
+    worker_journal_days: z.number(),
+    cosmetic_journal_days: z.number(),
+    session_history_days: z.number(),
+    bounds: z.object({
+        shift_days: RetentionBoundSchema,
+        worker_journal_days: RetentionBoundSchema,
+        cosmetic_journal_days: RetentionBoundSchema,
+        session_history_days: RetentionBoundSchema,
+    }),
+    // The PUT alone answers it — «did anything actually move». Optional rather
+    // than defaulted: a card that read `changed: false` out of a GET would
+    // report every save as a save that changed nothing.
+    changed: z.boolean().optional(),
+});
+export type RetentionSettings = z.infer<typeof RetentionSettingsSchema>;
+export type RetentionWindow = keyof RetentionSettings['bounds'];
+
 export const directorApi = {
     /** CPU, memory and disk for the «Система» card, polled every 10 s. */
     getHostLoad: async (): Promise<HostLoad> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/host-load');
         return validate(HostLoadSchema, res.data, 'director/host-load');
+    },
+
+    /** How long the plant keeps shifts, both journals and device history. */
+    getRetentionSettings: async (): Promise<RetentionSettings> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/retention-settings',
+        );
+        return validate(RetentionSettingsSchema, res.data, 'director/retention-settings');
+    },
+
+    /**
+     * Change one window or several. What is omitted is left where it is: the
+     * card sends only the fields that actually moved, so a browser that has
+     * been open all afternoon cannot write back the three it merely read.
+     */
+    saveRetentionSettings: async (
+        patch: Partial<Record<RetentionWindow, number>>,
+    ): Promise<RetentionSettings> => {
+        const res = await api.put<{ status: string; data: unknown }>(
+            '/api/v1/director/retention-settings',
+            patch,
+        );
+        return validate(RetentionSettingsSchema, res.data, 'director/retention-settings PUT');
     },
 
     // --- ANALYTICS AND DASHBOARDS ---
@@ -1085,7 +1148,10 @@ export const directorApi = {
      */
     saveExportSettings: async (patch: {
         days?: Partial<Record<UploadDay, boolean>>;
+        /** `false` cancels a pause of any length, which is why there is no third verb. */
         skip_today?: boolean;
+        /** 1…14 days from today, inclusive; the server refuses anything else. */
+        skip_days?: number;
     }): Promise<ExportUploadSettings> => {
         const res = await api.put<{ status: string; data: unknown }>(
             '/api/v1/director/export-settings',

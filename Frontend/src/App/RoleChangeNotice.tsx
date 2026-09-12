@@ -5,6 +5,7 @@ import { ArrowRight } from 'lucide-react';
 import { authApi } from '@/api/authService';
 import { foremanApi } from '@/api/foreman.api';
 import { authKeys } from '@/api/queryKeys';
+import { viewAsApi } from '@/api/viewAs.api';
 import { Button, Modal } from '@/components/ui';
 import { useAuthStore } from '@/store/useAuthStore';
 
@@ -57,10 +58,30 @@ export function RoleChangeNotice() {
 
     const signedIn = Boolean(workerCode) || session?.status === 'success';
 
+    // «К-N15»: in the view-as mode every GET is answered as the TARGET, and
+    // `/auth/role-notice` is a GET — so the notice that comes back is about the
+    // other person's promotion, and showing it would tell the reader a false
+    // thing about their own account. Not asked for at all while the mode is on:
+    // the answer would also be cached under this person's key, and its
+    // acknowledgement is a POST the mode refuses. It waits until they are
+    // themselves again, which is what the stamp on the row is for.
+    // Shared query key with the banner — the two of them make one request.
+    const { data: viewingAs, isPending: viewAsPending } = useQuery({
+        queryKey: authKeys.viewingAs(),
+        queryFn: () => viewAsApi.current(),
+        enabled: !unattended,
+        retry: false,
+    });
+
     const { data: notice } = useQuery({
         queryKey: authKeys.roleNotice(),
         queryFn: () => authApi.getRoleNotice(),
-        enabled: !unattended && signedIn,
+        // Not until the question above has an answer: asked while it is still
+        // in flight, the notice would be fetched under this person's key and
+        // be about the other one. A check that FAILS is not a reason to
+        // withhold it — unknown reads as «not in the mode», the same way the
+        // banner draws nothing on a failed check.
+        enabled: !unattended && signedIn && !viewAsPending && !viewingAs,
         // Asked once per visit and then left alone. The stamp is written by
         // somebody else's action while this person is signed out, so there is
         // nothing a poll could catch that the next login will not.
@@ -76,7 +97,7 @@ export function RoleChangeNotice() {
         onSettled: () => queryClient.setQueryData(authKeys.roleNotice(), null),
     });
 
-    if (!notice) return null;
+    if (viewingAs || !notice) return null;
 
     return (
         <Modal

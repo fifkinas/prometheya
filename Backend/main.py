@@ -22,6 +22,7 @@ from api.routers import (
     production_reads,
     public,
     stats,
+    view_as,
     warehouse,
     websocket,
     workers,
@@ -542,6 +543,9 @@ app.include_router(catalog_media.router)
 app.include_router(instructions.router)
 app.include_router(production.router)
 app.include_router(production_reads.router)
+# «К-N15»: entering and leaving «режим перегляду очима іншого». Its own router
+# under the /admin prefix — see api/routers/view_as.py.
+app.include_router(view_as.router)
 
 
 @app.get("/")

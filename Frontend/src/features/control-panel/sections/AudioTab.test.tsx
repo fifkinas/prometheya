@@ -79,6 +79,9 @@ const SLOTS: AnnouncementSlot[] = [
         enabled: true,
         chime: true,
         gain: 140,
+        // Reads slower than the rest of the day, so the plant-wide slider no
+        // longer decides this row («К-N12»).
+        tempo: 85,
         has_audio: true,
         stale: false,
         voice_id: 'voice-7',
@@ -95,6 +98,7 @@ const SLOTS: AnnouncementSlot[] = [
         enabled: false,
         chime: false,
         gain: null,
+        tempo: null,
         has_audio: false,
         stale: true,
         voice_id: null,
@@ -111,6 +115,7 @@ const UPLOADED: AnnouncementSlot = {
     enabled: true,
     chime: false,
     gain: null,
+    tempo: null,
     has_audio: true,
     stale: false,
     voice_id: null,
@@ -450,12 +455,13 @@ describe('the schedule card', () => {
                 enabled: true,
                 chime: false,
                 gain: null,
+                tempo: null,
                 synthesize: null,
             }),
         );
     });
 
-    it('the toggle carries the slot loudness with it, or the PUT would clear it', async () => {
+    it('the toggle carries the slot loudness and speed with it, or the PUT would clear them', async () => {
         renderTab();
         const user = userEvent.setup();
 
@@ -468,6 +474,7 @@ describe('the schedule card', () => {
                 enabled: false,
                 chime: true,
                 gain: 140,
+                tempo: 85,
                 synthesize: null,
             }),
         );
@@ -505,6 +512,7 @@ describe('the schedule card', () => {
                 enabled: false,
                 chime: false,
                 gain: 140,
+                tempo: null,
                 synthesize: null,
             }),
         );
@@ -544,9 +552,101 @@ describe('the schedule card', () => {
                 enabled: true,
                 chime: true,
                 gain: null,
+                tempo: 85,
                 synthesize: null,
             }),
         );
+    });
+
+    it('marks the row that reads at its own speed, and only it', async () => {
+        renderTab();
+
+        expect(
+            within(await row("Увага! Перерва п'ять хвилин.")).getByText('Темп 85%'),
+        ).toBeInTheDocument();
+        expect(
+            within(await row('Обідня перерва.')).queryByText(/Темп \d+%/),
+        ).not.toBeInTheDocument();
+    });
+
+    it('sends the speed typed into the editor as digits', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Оголошення$/ }));
+        const dialog = screen.getByRole('dialog');
+        await user.type(within(dialog).getByLabelText('Текст'), 'Обережно, кран');
+        fireEvent.change(within(dialog).getByLabelText('Темп цього оголошення у відсотках'), {
+            target: { value: '70' },
+        });
+        await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() =>
+            expect(audioApi.addSlot).toHaveBeenCalledWith({
+                time: '10:20',
+                text: 'Обережно, кран',
+                enabled: false,
+                chime: false,
+                gain: null,
+                tempo: 70,
+                synthesize: null,
+            }),
+        );
+    });
+
+    it('«Як загальний» hands the slot back to the plant-wide speed', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Змінити оголошення о 10:20/ }));
+        const dialog = screen.getByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'Як загальний' }));
+        await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() =>
+            expect(audioApi.editSlot).toHaveBeenCalledWith(10, {
+                time: '10:20',
+                text: "Увага! Перерва п'ять хвилин.",
+                enabled: true,
+                chime: true,
+                gain: 140,
+                tempo: null,
+                synthesize: null,
+            }),
+        );
+    });
+
+    it('refuses a speed outside 60–110 before it reaches the wire', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Оголошення$/ }));
+        const dialog = screen.getByRole('dialog');
+        await user.type(within(dialog).getByLabelText('Текст'), 'Перекур');
+        fireEvent.change(within(dialog).getByLabelText('Темп цього оголошення у відсотках'), {
+            target: { value: '111' },
+        });
+
+        expect(within(dialog).getByText('Від 60 до 110')).toBeInTheDocument();
+        expect(within(dialog).getByRole('button', { name: 'Зберегти' })).toBeDisabled();
+        expect(audioApi.addSlot).not.toHaveBeenCalled();
+    });
+
+    it('tells a slot holding an uploaded recording when its speed will apply', async () => {
+        // The server exempts an uploaded recording from re-recording, so the
+        // sentence about a speed being baked in at once is false exactly here
+        // — the row the director is most likely to act on.
+        vi.mocked(audioApi.getSlots).mockResolvedValue([UPLOADED]);
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Змінити оголошення о 16:00/ }));
+        const dialog = screen.getByRole('dialog');
+
+        expect(
+            within(dialog).getByText(/обраний темп почне діяти лише після кнопки/),
+        ).toBeInTheDocument();
+        expect(within(dialog).queryByText(/озвучує оголошення наново/)).not.toBeInTheDocument();
     });
 
     it('lays each row out on the same grid, so nothing moves from line to line', async () => {

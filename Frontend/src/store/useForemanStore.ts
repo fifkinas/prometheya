@@ -29,12 +29,16 @@ interface ForemanUIState {
     /**
      * The two «Статус» switches on the attendance tab — both on lists everyone.
      *
-     * Session-local since 11.09.2026, deliberately left out of `partialize`:
-     * they used to be a single-select tab strip, so every tablet that ever
-     * tapped it has one of the two stored as `false`. Persisted, the new
-     * switches would come up with half the crew hidden on those tablets —
-     * precisely what the owner asked to end: foremen want the absent people
-     * in view too. A reload always brings both lists back.
+     * Never in `partialize`, deliberately: they used to be a single-select tab
+     * strip, so every tablet that ever tapped it has one of the two stored as
+     * `false`, and persisted here the new switches would come up with half the
+     * crew hidden on those tablets — precisely what the owner asked to end.
+     *
+     * Since «К-N11» (12.09.2026) the choice is kept on the ACCOUNT instead:
+     * `useAttendanceVisibility` seeds these two from `/foreman/check-session`
+     * and writes every change back through `PUT /auth/ui-settings`. What lives
+     * here is the working copy the roster filters on, so a shared tablet shows
+     * this foreman's lists rather than the last one's.
      */
     showPresent: boolean;
     showAbsent: boolean;

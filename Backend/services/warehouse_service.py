@@ -11,6 +11,7 @@ from core.errors import InsufficientStockError, NotFoundError, ValidationError
 from core.schemas import BatterySpecCreate, MaterialCreate, MaterialTxCreate
 from database.models import BatterySpec, Material, MaterialTransaction, Worker
 from services import catalog_media_service
+from services.notification_prefs import filter_chat_ids
 from services.telegram_service import send_warehouse_confirmation
 
 
@@ -168,7 +169,13 @@ async def process_transaction(
     if data.tx_type == "OUT" and data.target_foreman_id:
         f_res = await db.execute(select(Worker).where(Worker.id == data.target_foreman_id))
         foreman = f_res.scalar_one_or_none()
-        if foreman and foreman.tg_chat_id:
+        # «К-N17»: the prompt is addressed to one person, so their own
+        # preference is the whole audience question here.
+        if (
+            foreman
+            and foreman.tg_chat_id
+            and await filter_chat_ids(db, "warehouse_confirm", {foreman.tg_chat_id})
+        ):
             background_tasks.add_task(
                 send_warehouse_confirmation,
                 foreman.tg_chat_id,

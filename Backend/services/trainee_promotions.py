@@ -39,13 +39,15 @@ from sqlalchemy import Row, Select, and_, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.errors import ConflictError, NotFoundError, ValidationError
+from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.logger import logger
 from core.permissions import Permission
 from core.plural import plural
+from core.role_registry import management_roles
 from core.schemas import post_label
 from core.timeutils import now_kyiv, today_kyiv
 from core.trainee_policy import QUALIFYING_DAYS, promotion_refusal, qualifying_mark
+from core.worker_status import INTERNSHIP_FAILED, INTERNSHIP_FAILED_LABEL
 from database.config import AsyncSessionLocal
 from database.models import (
     AdminActionLog,
@@ -56,9 +58,19 @@ from database.models import (
     Worker,
 )
 from services import worker_journal
+from services.admin_archive import archive as archive_worker
+from services.admin_authority import assert_can_manage, has_full_authority
 from services.admin_rights import apply_post_rights
+from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.telegram_service import escape_html, notify_chats
+
+# The two ways a trial period ends, as `ck_trainee_promotions_outcome` spells
+# them. Until «К-N16» there was only one: a foreman who had watched somebody
+# fail had no answer to give the tablet, so the question stayed open forever
+# and the person stayed on the trainee rate.
+OUTCOME_PROMOTED = "promoted"
+OUTCOME_FAILED = "failed"
 
 
 def _finished_trials_query() -> Select[Any]:
@@ -253,6 +265,11 @@ async def _apply_promotion(
     promotion.resolved_by_id = actor.id
     promotion.resolved_by_name = actor_name
     promotion.chosen_spec = chosen
+    # Since «К-N16» a closed row says HOW it closed, and this is the half that
+    # ends in a post. The repair in d8f1a3c5e580 stamped every row resolved
+    # before the column existed with this same value, for the same reason: a
+    # trial that ended in a post is a trial somebody passed.
+    promotion.outcome = OUTCOME_PROMOTED
 
     # The count agrees with the number since force-completing an internship
     # landed: the trial no longer always ends on its fifth qualifying day, so
@@ -360,7 +377,7 @@ async def _tell_the_foremen(db: AsyncSession, to_ask: list[TraineePromotion]) ->
     if not to_ask:
         return
     recipients = await workers_with_permission(db, Permission.SUBMIT_REPORTS)
-    chat_ids = {a.tg_chat_id for a in recipients}
+    chat_ids = await filter_chats(db, "trainee_prompt", recipients)
     if not chat_ids:
         return
 
@@ -391,7 +408,24 @@ async def list_open_promotions(db: AsyncSession) -> list[dict[str, Any]]:
         (
             await db.execute(
                 select(TraineePromotion)
-                .where(TraineePromotion.resolved_at.is_(None))
+                .outerjoin(Worker, Worker.id == TraineePromotion.worker_id)
+                .where(
+                    TraineePromotion.resolved_at.is_(None),
+                    # Bug 2 of «К-N16»: somebody archived while their question
+                    # was open went on blocking every tablet in the plant, and
+                    # the question could not be answered — the resolve path
+                    # promotes a person, and there was nobody left to promote.
+                    # Archiving now closes the row itself, so this filter is
+                    # the belt to that braces: rows archived before «К-N16»
+                    # shipped are still out there, and they must not block a
+                    # morning shift.
+                    #
+                    # A NULL `worker_id` deliberately still shows. That is a
+                    # card deleted before the delete path learned to remove
+                    # open rows, and the answer path knows what to do with it:
+                    # it takes the row away and says «питання знято».
+                    or_(TraineePromotion.worker_id.is_(None), Worker.archived_at.is_(None)),
+                )
                 .order_by(TraineePromotion.ended_on, TraineePromotion.id)
             )
         )
@@ -413,10 +447,108 @@ async def list_open_promotions(db: AsyncSession) -> list[dict[str, Any]]:
     ]
 
 
+async def _fail_promotion(
+    db: AsyncSession, promotion: TraineePromotion, *, actor: Worker
+) -> Worker:
+    """«Не пройшов стажування»: the trial ends, and so does the job. No commit.
+
+    The owner, 11.09.2026 (question 19, option (a)): a trial period that ended
+    badly archives the person then and there, with the reason stored on them,
+    and the archive filtered to that reason IS the list of failed trainees —
+    not a screen of its own. The alternative was considered and refused:
+    leaving the person active with a status on their card would mean the status
+    is the only thing saying they have gone, while every tablet went on
+    offering them to tomorrow's crew.
+
+    The archive itself is `admin_archive.archive` rather than a second copy of
+    it here. The payroll number staying reserved, the `token_version` bump, the
+    session revoke and both journal lines are what archiving MEANS, and a path
+    that reimplemented half of them would leave an account that still logs in.
+    That call is also what closes THIS row — one open question per person, and
+    the partial unique index says so — which is why nothing below stamps
+    `resolved_at` a second time.
+    """
+    worker = None
+    if promotion.worker_id is not None:
+        worker = (
+            await db.execute(select(Worker).where(Worker.id == promotion.worker_id))
+        ).scalar_one_or_none()
+    if worker is None:
+        # The same shape as the promoted path: the caller takes an
+        # unanswerable question off the tablets instead of leaving it there.
+        raise NotFoundError("Картку працівника видалено — архівувати нікого")
+    if worker.archived_at is not None:
+        raise ConflictError(f"{worker.full_name} вже в архіві")
+
+    # The three refusals `remove_worker` runs before the identical write, and
+    # they belong here because this IS the identical write: `archive_worker`
+    # below bumps `token_version`, revokes every device and shuts the person
+    # out of the system. Until this block only the dossier door asked who the
+    # actor was. This one is reached with SUBMIT_REPORTS — which «Старший»
+    # holds, rank 1, deliberately not management — and the list of open
+    # questions is plant-wide rather than the answering foreman's own roster,
+    # so any open row was archivable by anybody who can mark attendance. The
+    # promoted ending already runs this ladder inside `apply_post_rights`; two
+    # endings of one question must not disagree about who may act.
+    if worker.id == actor.id:
+        raise ForbiddenError("Не можна архівувати самого себе")
+    assert_can_manage(actor, worker)
+    # Word for word the dossier's refusal, with the verb that door uses for
+    # this mode: a foreman finding a manager on the list is refused in the
+    # sentence he would read in «Люди».
+    if worker.system_role in management_roles() and not has_full_authority(actor):
+        raise ForbiddenError("Відмова: архівувати керівництво може лише «Директор»!")
+
+    # Stamped exactly as a promotion stamps it: the internship ended the day
+    # somebody said so, not the day the fifth qualifying shift fell. The gap
+    # between those two is real time and the card should not erase it.
+    worker.internship_ended_on = today_kyiv()
+    await archive_worker(db, worker, actor=actor, reason=INTERNSHIP_FAILED)
+
+    worked_days = plural(promotion.qualifying_days, "робочий день", "робочі дні", "робочих днів")
+    failed = (
+        f"Стажування не пройдено: '{worker.full_name}' — посада "
+        f"'{post_label(promotion.spec_code)}' "
+        f"({promotion.qualifying_days} {worked_days}, "
+        f"з {promotion.ended_on.strftime('%d.%m.%Y')}). Переведено в архів."
+    )
+    # Two lines for two facts, and deliberately not one: `archive_worker` has
+    # already written «в архіві» into both journals, and this says what the
+    # trial period came to. A reader of «Журнал» asking why somebody left finds
+    # the first; a reader asking how the internship ended finds this one.
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type="Посади",
+            description=failed,
+        )
+    )
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=actor.full_name,
+        action_type="post",
+        details=failed,
+    )
+    return worker
+
+
 async def resolve_promotion(
-    db: AsyncSession, promotion_id: int, chosen_spec: str, actor: Worker
+    db: AsyncSession,
+    promotion_id: int,
+    chosen_spec: str | None,
+    actor: Worker,
+    *,
+    outcome: str = OUTCOME_PROMOTED,
 ) -> dict[str, Any]:
-    """A foreman's answer: this trainee is now that."""
+    """A foreman's answer: this trainee is now that — or did not pass.
+
+    Two endings since «К-N16», and the second one is why the column exists: a
+    foreman who had watched somebody fail had nothing to press, so the question
+    stayed open on every tablet and the plant went on paying the trainee rate.
+    `promoted` takes a post and changes it; `failed` takes none and archives
+    the person with `internship_failed` on them.
+    """
     promotion = (
         await db.execute(
             select(TraineePromotion).where(TraineePromotion.id == promotion_id).with_for_update()
@@ -427,10 +559,48 @@ async def resolve_promotion(
     # Locked above, so the second of two foremen pressing at the same moment
     # waits here and then reads the first one's answer instead of both writing.
     if promotion.resolved_at is not None:
-        raise ConflictError(
-            f"Це вже вирішив(ла) {promotion.resolved_by_name}: "
-            f"«{post_label(promotion.chosen_spec or '')}»"
+        # A row closed as failed carries no post, so the sentence names the
+        # ending instead of printing «» where a post would have been.
+        already = (
+            INTERNSHIP_FAILED_LABEL
+            if promotion.outcome == OUTCOME_FAILED
+            else post_label(promotion.chosen_spec or "")
         )
+        raise ConflictError(f"Це вже вирішив(ла) {promotion.resolved_by_name}: «{already}»")
+
+    if outcome == OUTCOME_FAILED:
+        try:
+            await _fail_promotion(db, promotion, actor=actor)
+            await db.commit()
+        except NotFoundError:
+            # The card was deleted while the question sat open. An
+            # unanswerable question must not block a tablet forever — the row
+            # goes, and the refusal says why.
+            await db.rollback()
+            await db.execute(delete(TraineePromotion).where(TraineePromotion.id == promotion_id))
+            await db.commit()
+            raise NotFoundError("Картку працівника видалено — питання знято") from None
+        except Exception:
+            await db.rollback()
+            raise
+
+        logger.info(
+            "[СТАЖУВАННЯ] %s failed %s — archived",
+            actor.full_name,
+            promotion.worker_name,
+        )
+        return {
+            "status": "success",
+            "worker_name": promotion.worker_name,
+            "outcome": OUTCOME_FAILED,
+            "chosen_spec": None,
+            "chosen_label": INTERNSHIP_FAILED_LABEL,
+        }
+
+    if not chosen_spec:
+        # Only the failed ending may arrive without a post. Saying which of the
+        # two is missing beats a 422 about a field the screen never showed.
+        raise ValidationError("Оберіть посаду або позначте, що стажування не пройдено")
 
     allowed = {c["code"] for c in await _choices_for(db, promotion.spec_code)}
     if chosen_spec not in allowed:
@@ -478,6 +648,7 @@ async def resolve_promotion(
     return {
         "status": "success",
         "worker_name": promotion.worker_name,
+        "outcome": OUTCOME_PROMOTED,
         "chosen_spec": chosen_spec,
         "chosen_label": post_label(chosen_spec),
     }

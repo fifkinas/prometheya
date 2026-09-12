@@ -1187,7 +1187,12 @@ async def get_worker_journal(
 
 
 class AdminResolvePromotion(BaseModel):
-    chosen_spec: str = Field(min_length=1)
+    # None when the answer is «Не пройшов стажування»: that ending names no
+    # post, and `ck_trainee_promotions_resolved` is written so a failed row
+    # carries none («К-N16»). `min_length` still holds for the post itself, so
+    # an empty string is refused exactly as it was.
+    chosen_spec: str | None = Field(default=None, min_length=1)
+    outcome: Literal["promoted", "failed"] = "promoted"
 
 
 @router.get("/trainee-promotions")
@@ -1222,10 +1227,11 @@ async def admin_resolve_trainee_promotion(
     anything the list may not offer.
     """
     result = await trainee_promotions.resolve_promotion(
-        db, promotion_id, data.chosen_spec, current_user
+        db, promotion_id, data.chosen_spec, current_user, outcome=data.outcome
     )
     # Same signal the foreman route sends: a post change moves the person in
-    # every roster ordered by «посада» (invariant 28).
+    # every roster ordered by «посада» (invariant 28). A failed trial moves
+    # them further still — out of every roster, into the archive.
     await manager.notify_dashboard("worker_updated")
     return result
 

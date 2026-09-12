@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.logger import logger
 from core.permissions import Permission
 from services import telegram_service
+from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 
 
@@ -428,9 +429,11 @@ async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession)
     )
 
     delivered = 0
-    # The query already excludes a NULL chat id; the comprehension is what
-    # says so to the type checker.
-    for chat_id in [f.tg_chat_id for f in foremen if f.tg_chat_id]:
+    # «К-N17»: the audience is still «runs a brigade», minus whoever turned
+    # this kind off. The helper drops a NULL chat id on the way, which is what
+    # the comprehension here used to be for; sorted so that a test counting
+    # deliveries reads the same order twice.
+    for chat_id in sorted(await filter_chats(db, "broadcast", foremen)):
         if await telegram_service.send_message(chat_id, message, context="TG BROADCAST"):
             delivered += 1
     return delivered

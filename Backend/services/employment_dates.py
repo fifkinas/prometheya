@@ -34,6 +34,7 @@ from core.timeutils import to_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Attendance, Shift, Worker
 from services import worker_journal
+from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.telegram_service import escape_html, notify_chats
 
@@ -134,7 +135,19 @@ async def unarchive_started() -> None:
             await db.execute(
                 update(Worker)
                 .where(Worker.id.in_([worker_id for worker_id, _, _ in due]))
-                .values(archived_at=None, archived_by_id=None, starts_on=None)
+                # `archive_reason` goes with the stamp for the same reason
+                # `restore_worker` clears it («К-N16»), and here it is not only
+                # tidiness: `ck_workers_archive_reason_archived` forbids a
+                # reason on somebody who is not archived, so a row that carries
+                # one — a leaver whose card was later given a return date —
+                # would fail this single UPDATE and roll back the whole batch,
+                # leaving EVERYBODY due that morning in the archive.
+                .values(
+                    archived_at=None,
+                    archived_by_id=None,
+                    starts_on=None,
+                    archive_reason=None,
+                )
                 .execution_options(synchronize_session=False)
             )
             await db.commit()
@@ -145,7 +158,7 @@ async def unarchive_started() -> None:
             # right rather than the role code, like every other audience since
             # the audit of 26.08.2026.
             recipients = await workers_with_permission(db, Permission.REGISTER_WORKERS)
-            chat_ids = {a.tg_chat_id for a in recipients}
+            chat_ids = await filter_chats(db, "worker_starts_today", recipients)
             if not chat_ids:
                 return
             # Escaped for the same reason as everywhere else a typed name meets

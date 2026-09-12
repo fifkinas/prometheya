@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from core.logger import logger
 from core.permissions import Permission
 from database.config import AsyncSessionLocal
+from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.telegram_service import notify_chats
 
@@ -315,7 +316,7 @@ async def _notify_backup_success(dump_size: int, link: str, verify_note: str, re
     """
     async with AsyncSessionLocal() as db:
         recipients = await workers_with_permission(db, Permission.MANAGE_SYSTEM, skip_hidden=False)
-        chat_ids = {a.tg_chat_id for a in recipients}
+        chat_ids = await filter_chats(db, "backup_ok", recipients)
 
         size_mb = dump_size / (1024 * 1024)
         msg = (

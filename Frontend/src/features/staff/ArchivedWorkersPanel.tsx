@@ -2,12 +2,42 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RotateCcw, Trash2 } from 'lucide-react';
 
-import { Button, Card, EmptyState, Input, Spinner, useConfirm, useToast } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    Card,
+    EmptyState,
+    Input,
+    Spinner,
+    useConfirm,
+    useToast,
+} from '@/components/ui';
 import { adminApi, type ArchivedWorker } from '@/api/admin.api';
 import { foremanApi } from '@/api/foreman.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import ArchivedWorkerCard from '@/features/staff/ArchivedWorkerCard';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
+import {
+    statusOf,
+    WORKER_STATUS_LABELS,
+    WORKER_STATUS_TONE,
+    type WorkerStatus,
+} from '@/lib/workerStatus';
+
+/**
+ * The two endings this list can hold.
+ *
+ * «Працює» is not one of them, and not by oversight: nobody in the archive is
+ * working, so offering it would be a chip that always empties the list. The
+ * middle one is the folder the owner asked for on 11.09.2026 — the failed
+ * trainees are this list narrowed, not a screen of their own, because they are
+ * archived people and this is where archived people are read.
+ */
+const ARCHIVE_FILTERS: { id: 'all' | WorkerStatus; label: string }[] = [
+    { id: 'all', label: 'Всі' },
+    { id: 'internship_failed', label: WORKER_STATUS_LABELS.internship_failed },
+    { id: 'dismissed', label: WORKER_STATUS_LABELS.dismissed },
+];
 
 /**
  * Everyone the plant has parted with, and the payroll number each still holds.
@@ -43,6 +73,9 @@ function formatStamp(iso: string | null): string {
  * The whole name would be the safer challenge and the wrong one: a person
  * confirming a delete has the row in front of them and would copy it back
  * word for word without reading either word.
+ *
+ * TODO(«Л-1» landed): this is the third copy of the rule — move one into
+ * `lib/roles.ts` beside `compareWorkers` and delete all three.
  */
 function surnameOf(fullName: string): string {
     return fullName.trim().split(/\s+/)[0] ?? fullName.trim();
@@ -77,6 +110,8 @@ export default function ArchivedWorkersPanel({
     // they read on screen has to find the person.
     const specLabel = useSpecLabels();
     const [query, setQuery] = useState('');
+    /** «Всі», or one of the two reasons somebody is in here («К-N16»). */
+    const [statusFilter, setStatusFilter] = useState<'all' | WorkerStatus>('all');
     /**
      * Whose card is open — an id, resolved against the list on every render.
      *
@@ -98,14 +133,23 @@ export default function ArchivedWorkersPanel({
     // «за ким 101» and «куди дівся Петро» are the same lookup from two ends.
     const found = useMemo(() => {
         const needle = query.trim().toLowerCase();
-        if (!needle) return archived;
-        return archived.filter((person) =>
-            [person.full_name, person.unique_code, specLabel(person.specialization)]
+        return archived.filter((person) => {
+            // The reason narrows first, because it is the coarse question —
+            // «хто не пройшов стажування» — and the search box then finds one
+            // person inside that answer.
+            if (
+                statusFilter !== 'all' &&
+                statusOf(person.archived_at, person.archive_reason) !== statusFilter
+            ) {
+                return false;
+            }
+            if (!needle) return true;
+            return [person.full_name, person.unique_code, specLabel(person.specialization)]
                 .join(' ')
                 .toLowerCase()
-                .includes(needle),
-        );
-    }, [archived, query, specLabel]);
+                .includes(needle);
+        });
+    }, [archived, query, specLabel, statusFilter]);
 
     const restoreMut = useMutation({
         mutationFn: (workerId: number) => adminApi.restoreWorker(workerId),
@@ -209,6 +253,32 @@ export default function ArchivedWorkersPanel({
                     aria-label="Пошук в архіві"
                 />
 
+                {/* Chips rather than a dropdown, and the same chips the roster
+                    filter uses: there are three answers, one of them is the
+                    thing somebody comes to this panel for, and a one-tap
+                    control beats a menu that hides it. */}
+                <div
+                    role="group"
+                    aria-label="Фільтр за причиною"
+                    className="flex flex-wrap items-center gap-2"
+                >
+                    {ARCHIVE_FILTERS.map((f) => (
+                        <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setStatusFilter(f.id)}
+                            aria-pressed={statusFilter === f.id}
+                            className={`inline-flex min-h-11 items-center rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 md:min-h-0 ${
+                                statusFilter === f.id
+                                    ? 'border-accent bg-accent/15 text-accent-text'
+                                    : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'
+                            }`}
+                        >
+                            {f.label}
+                        </button>
+                    ))}
+                </div>
+
                 {isLoading && <Spinner />}
 
                 {!isLoading && archived.length === 0 && (
@@ -224,7 +294,11 @@ export default function ArchivedWorkersPanel({
                 {!isLoading && archived.length > 0 && found.length === 0 && (
                     <EmptyState
                         title="Нікого не знайдено"
-                        description={`За запитом «${query.trim()}» в архіві немає нікого. В архіві ${String(archived.length)} — спробуйте частину прізвища або номер.`}
+                        description={
+                            query.trim()
+                                ? `За запитом «${query.trim()}» в архіві немає нікого. В архіві ${String(archived.length)} — спробуйте частину прізвища або номер.`
+                                : `З такою причиною в архіві немає нікого. В архіві ${String(archived.length)} — натисніть «Всі».`
+                        }
                     />
                 )}
 
@@ -261,6 +335,27 @@ export default function ArchivedWorkersPanel({
                             </span>
                             <span className="block text-sm text-ink-muted">
                                 № {person.unique_code} · {specLabel(person.specialization)}
+                            </span>
+                            {/* Why they are here, in a word. The column the
+                                owner asked for («Причина», 11.09.2026) — under
+                                the name rather than in a column of its own,
+                                because this list is rows on a phone as often
+                                as it is a table on a monitor. */}
+                            <span className="mt-1 block">
+                                <Badge
+                                    tone={
+                                        WORKER_STATUS_TONE[
+                                            statusOf(person.archived_at, person.archive_reason)
+                                        ]
+                                    }
+                                    size="sm"
+                                >
+                                    {
+                                        WORKER_STATUS_LABELS[
+                                            statusOf(person.archived_at, person.archive_reason)
+                                        ]
+                                    }
+                                </Badge>
                             </span>
                             {person.archived_at && (
                                 <span className="block text-xs text-ink-muted">

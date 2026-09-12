@@ -9,6 +9,7 @@ import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import AdvancedFiltersModal from '@/TabletApp/components/modals/AdvancedFiltersModal';
 import MyAttendanceBlock from '@/TabletApp/components/tabs/MyAttendanceBlock';
 import WorkerInfoModal from '@/TabletApp/components/modals/WorkerInfoModal';
+import { useAttendanceVisibility } from '@/TabletApp/components/tabs/useAttendanceVisibility';
 
 /**
  * Absence reasons and the chip each one paints.
@@ -132,10 +133,6 @@ export default function AttendanceTab({
     onSaveComment,
 }: AttendanceTabProps) {
     const {
-        showPresent,
-        showAbsent,
-        setShowPresent,
-        setShowAbsent,
         activeFilters,
         toggleFilter,
         setFiltersBatch,
@@ -145,6 +142,10 @@ export default function AttendanceTab({
         infoModalWorker,
         setInfoModalWorker,
     } = useForemanStore();
+    // The two «Статус» switches read from the same store, but the choice
+    // belongs to the account rather than to the tablet («К-N11») — the hook
+    // seeds them from the session check and writes every tap back.
+    const { showPresent, showAbsent, setShowPresent, setShowAbsent } = useAttendanceVisibility();
     const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
     // The comment modal: which worker's note is open, and the draft text.
     const [commentWorker, setCommentWorker] = useState<WorkerInfo | null>(null);
@@ -306,7 +307,8 @@ export default function AttendanceTab({
                     {/* Two switches, not a two-tab strip (owner, 11.09.2026):
                         foremen want the absent people in view too, and a tab
                         set can only ever show one list. Both on is the default
-                        and lists everybody. Session-local — see the store. The
+                        and lists everybody. Saved per account since «К-N11», so
+                        a shared tablet opens on this foreman's lists. The
                         counters ride in the labels, where the tabs carried
                         them: «Присутні 12» answers what the switch is about. */}
                     <Switch

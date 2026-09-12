@@ -422,6 +422,7 @@ const emptySlot = (): SlotPayload => ({
     enabled: false,
     chime: false,
     gain: null,
+    tempo: null,
 });
 
 /** The bounds of ck_announcement_slots_gain, refused here before the wire. */
@@ -429,6 +430,9 @@ const gainOutOfRange = (gain: number | null) => gain !== null && (gain < 100 || 
 
 /** The bounds of ck_audio_settings_speech_tempo, same idea. */
 const tempoOutOfRange = (tempo: number) => tempo < 60 || tempo > 110;
+
+/** The same bounds one row down: ck_announcement_slots_tempo, where empty is «як загальний». */
+const slotTempoOutOfRange = (tempo: number | null) => tempo !== null && tempoOutOfRange(tempo);
 
 /** What the badge beside a slot says, and why. */
 function slotBadge(slot: AnnouncementSlot) {
@@ -477,6 +481,7 @@ function ScheduleCard() {
         queryFn: audioApi.getSettings,
     });
     const globalGain = settings?.announce_gain ?? 250;
+    const globalTempo = settings?.speech_tempo ?? 100;
 
     const refresh = () => queryClient.invalidateQueries({ queryKey: audioKeys.slots() });
 
@@ -486,11 +491,16 @@ function ScheduleCard() {
      * The same rule the server applies, shown as a switch so the decision is
      * visible before the money is spent. An uploaded recording is exempt: its
      * text is a caption, and re-reading it would replace a file somebody made.
+     *
+     * A changed reading speed counts as well as changed words: the speed is
+     * baked into the mp3, so a slot saved without re-recording would carry the
+     * «Запис застарів» badge over an edit somebody had just made deliberately.
      */
     const autoSynthesize =
         editingSlot === null
             ? draft.text.trim() !== ''
-            : draft.text.trim() !== savedText && editingSlot.audio_source !== 'upload';
+            : (draft.text.trim() !== savedText || draft.tempo !== editingSlot.tempo) &&
+              editingSlot.audio_source !== 'upload';
     const willSynthesize = synthesizeOverride ?? autoSynthesize;
 
     const closeEditor = () => {
@@ -520,7 +530,8 @@ function ScheduleCard() {
     const toggleMutation = useMutation({
         // The PUT replaces the whole row, so the toggle sends the slot back
         // whole — a payload without `gain` is how a chosen loudness silently
-        // went back to «як загальна».
+        // went back to «як загальна», and `tempo` is the same trap one row
+        // down.
         mutationFn: ({ slot, enabled }: { slot: AnnouncementSlot; enabled: boolean }) =>
             audioApi.editSlot(slot.id, {
                 time: slot.time,
@@ -528,6 +539,7 @@ function ScheduleCard() {
                 enabled,
                 chime: slot.chime,
                 gain: slot.gain,
+                tempo: slot.tempo,
                 // No opinion about the recording: the words did not change, so
                 // the server's own rule leaves the mp3 alone. Stated rather
                 // than omitted, like `gain` above.
@@ -603,6 +615,7 @@ function ScheduleCard() {
             enabled: slot.enabled,
             chime: slot.chime,
             gain: slot.gain,
+            tempo: slot.tempo,
         });
         setSavedText(slot.text);
         setSynthesizeOverride(null);
@@ -708,6 +721,12 @@ function ScheduleCard() {
                                     would say nothing. */}
                                 {slot.gain !== null && (
                                     <Badge tone="neutral">Гучність {slot.gain}%</Badge>
+                                )}
+                                {/* Same rule as the loudness badge beside it:
+                                    only the rows that asked for something of
+                                    their own. */}
+                                {slot.tempo !== null && (
+                                    <Badge tone="neutral">Темп {slot.tempo}%</Badge>
                                 )}
                             </div>
                         </div>
@@ -960,6 +979,86 @@ function ScheduleCard() {
                             нею, коли її змінять.
                         </p>
                     </div>
+                    {/* Directly under the loudness, and built the same way, because
+                        it is the same kind of decision: a plant-wide number this
+                        one announcement may step out of. The difference is where
+                        it lands — the loudness is applied at playback, the speed
+                        is recorded into the mp3 — and the hint says so, since that
+                        is what makes saving a new speed cost a synthesis. */}
+                    <div>
+                        <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+                            <span className="font-medium text-ink">Темп цього оголошення</span>
+                            <span className="font-semibold text-ink">
+                                {draft.tempo === null
+                                    ? `як загальний — ${globalTempo}%`
+                                    : `${draft.tempo}%`}
+                            </span>
+                        </div>
+                        <input
+                            type="range"
+                            min={60}
+                            max={110}
+                            step={5}
+                            value={draft.tempo ?? globalTempo}
+                            aria-label="Темп цього оголошення"
+                            className="w-full accent-accent"
+                            onChange={(e) => setDraft({ ...draft, tempo: Number(e.target.value) })}
+                        />
+                        <div className="mt-2 flex items-center gap-2">
+                            <div className="w-32">
+                                <Input
+                                    type="number"
+                                    inputSize="sm"
+                                    min={60}
+                                    max={110}
+                                    aria-label="Темп цього оголошення у відсотках"
+                                    placeholder="як загальний"
+                                    value={draft.tempo ?? ''}
+                                    error={
+                                        slotTempoOutOfRange(draft.tempo)
+                                            ? 'Від 60 до 110'
+                                            : undefined
+                                    }
+                                    onChange={(e) =>
+                                        setDraft({
+                                            ...draft,
+                                            tempo:
+                                                e.target.value === ''
+                                                    ? null
+                                                    : Number(e.target.value),
+                                        })
+                                    }
+                                />
+                            </div>
+                            {draft.tempo !== null && (
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => setDraft({ ...draft, tempo: null })}
+                                >
+                                    Як загальний
+                                </Button>
+                            )}
+                        </div>
+                        {/* The second sentence is true only where the server
+                            re-records: an uploaded file is exempt there, and a
+                            stored speed does nothing to it until somebody presses
+                            «Озвучити». Saying otherwise would be a promise the
+                            row does not keep. */}
+                        {editingSlot?.audio_source === 'upload' ? (
+                            <p className="mt-2 text-sm text-ink-subtle">
+                                Порожнє поле — оголошення читатиметься із загальним темпом. Ваш
+                                запис темп не змінює: обраний темп почне діяти лише після кнопки
+                                «Озвучити».
+                            </p>
+                        ) : (
+                            <p className="mt-2 text-sm text-ink-subtle">
+                                Порожнє поле — оголошення читається із загальним темпом і далі йтиме
+                                за ним, коли його змінять. Темп записується в озвучення, тож зміна
+                                темпу озвучує оголошення наново.
+                            </p>
+                        )}
+                    </div>
                     <Switch
                         checked={draft.chime}
                         onChange={(chime) => setDraft({ ...draft, chime })}
@@ -982,7 +1081,10 @@ function ScheduleCard() {
                             }
                             isLoading={saveMutation.isPending}
                             disabled={
-                                !draft.text.trim() || !draft.time || gainOutOfRange(draft.gain)
+                                !draft.text.trim() ||
+                                !draft.time ||
+                                gainOutOfRange(draft.gain) ||
+                                slotTempoOutOfRange(draft.tempo)
                             }
                         >
                             Зберегти
@@ -1225,11 +1327,15 @@ function SettingsCard() {
                             Unlike the two sliders above, this one is baked into
                             the mp3 when a slot is recorded — so it says outright
                             that saving it does not change tonight's
-                            announcements, it changes what «Озвучити» produces. */}
+                            announcements, it changes what «Озвучити» produces.
+                            Since «К-N12» it also says which announcements: the
+                            ones that follow this number, which is no longer all
+                            of them. */}
                         <p className="mt-2 text-sm text-ink-subtle">
                             Наскільки повільніше за свій звичайний темп читає синтезатор. 100% — як
                             він читає сам; 85% чутно повільніше. Темп записується разом із голосом:
-                            наявні оголошення позначаться як застарілі, доки їх не озвучити наново.
+                            оголошення, які йдуть за загальним темпом, позначаться як застарілі,
+                            доки їх не озвучити наново. Оголошень із власним темпом це не зачіпає.
                         </p>
                     </div>
 
@@ -1283,7 +1389,7 @@ function SettingsCard() {
                                     done:
                                         speechTempo === savedTempo
                                             ? 'Гучність оголошень і приглушення радіо збережено'
-                                            : `Темп мовлення — ${speechTempo}%. Наявні записи доведеться озвучити наново`,
+                                            : `Темп мовлення — ${speechTempo}%. Записи, що йдуть за загальним темпом, доведеться озвучити наново`,
                                 })
                             }
                             isLoading={saveMutation.isPending}

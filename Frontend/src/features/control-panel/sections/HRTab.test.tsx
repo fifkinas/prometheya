@@ -80,7 +80,7 @@ function renderTab(
         worker_id: '014',
         role: 'hr',
         permissions: [],
-        ui_settings: { show_employment_tint: showTint },
+        ui_settings: { show_employment_tint: showTint, show_present: true, show_absent: true },
     });
     const data: DashboardData = {
         liveShifts: [],

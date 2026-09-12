@@ -18,6 +18,7 @@ from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Attendance, Shift, Worker
 from services import defect_service
+from services.notification_prefs import filter_chat_ids, filter_chats
 from services.role_service import permission_predicate
 from services.telegram_service import escape_html, notify_chats
 
@@ -156,7 +157,7 @@ async def _warn_involved_foremen(db, conflict_messages: list[str], involved_fore
     """Send the summaries to exactly the foremen who disagree, 15 per message."""
     res_warn = await db.execute(select(Worker).where(Worker.id.in_(involved_foreman_ids)))
     foremen_to_notify = res_warn.scalars().all()
-    chat_ids = {f.tg_chat_id for f in foremen_to_notify if f.tg_chat_id}
+    chat_ids = await filter_chats(db, "conflict_warning", foremen_to_notify)
     chunk_size = 15
     for i in range(0, len(conflict_messages), chunk_size):
         chunk = conflict_messages[i : i + chunk_size]
@@ -279,7 +280,9 @@ async def weekly_defect_report():
                         Worker.archived_at.is_(None),
                     )
                 )
-                chat_ids = {row[0] for row in res_adm.all()}
+                chat_ids = await filter_chat_ids(
+                    db, "defect_weekly", {row[0] for row in res_adm.all()}
+                )
                 await notify_chats(chat_ids, msg)
 
         except Exception as e:

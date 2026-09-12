@@ -23,6 +23,16 @@ SETTINGS = "/api/v1/auth/ui-settings"
 SESSION = "/api/v1/foreman/check-session"
 
 
+def expected(**moved: bool) -> dict[str, bool]:
+    """The whole answer, with these switches moved off their shipped value.
+
+    Written out rather than asserted key by key: the contract is that every
+    setting comes back on every answer, so a switch that quietly stopped being
+    reported would still pass a test that only looked at the one it moved.
+    """
+    return {**ui_settings.DEFAULTS, **moved}
+
+
 @pytest_asyncio.fixture(autouse=True)
 async def fresh_redis_connections():
     """See test_worker_sessions.py: the save route goes through the rate
@@ -50,7 +60,7 @@ async def test_an_account_that_never_opened_the_tab_gets_the_shipped_answer(
     answer = await client.get(SESSION, headers=auth_cookie(boss))
 
     assert answer.status_code == 200, answer.text
-    assert answer.json()["ui_settings"] == {"show_employment_tint": True}
+    assert answer.json()["ui_settings"] == expected()
 
 
 async def test_the_switch_survives_the_browser_it_was_flipped_in(client, make_worker, auth_cookie):
@@ -60,12 +70,12 @@ async def test_the_switch_survives_the_browser_it_was_flipped_in(client, make_wo
         SETTINGS, json={"show_employment_tint": False}, headers=auth_cookie(boss)
     )
     assert saved.status_code == 200, saved.text
-    assert saved.json()["ui_settings"] == {"show_employment_tint": False}
+    assert saved.json()["ui_settings"] == expected(show_employment_tint=False)
 
     # A different request with a different cookie — which is what the second
     # computer in the office is.
     read = await client.get(SESSION, headers=auth_cookie(boss))
-    assert read.json()["ui_settings"] == {"show_employment_tint": False}
+    assert read.json()["ui_settings"] == expected(show_employment_tint=False)
 
 
 async def test_one_persons_answer_is_not_everybodys(client, make_worker, auth_cookie):
@@ -75,7 +85,7 @@ async def test_one_persons_answer_is_not_everybodys(client, make_worker, auth_co
     await client.put(SETTINGS, json={"show_employment_tint": False}, headers=auth_cookie(boss))
 
     theirs = await client.get(SESSION, headers=auth_cookie(kadry))
-    assert theirs.json()["ui_settings"] == {"show_employment_tint": True}
+    assert theirs.json()["ui_settings"] == expected()
 
 
 async def test_saving_twice_writes_one_row_and_the_second_answer_wins(db, make_worker):
@@ -86,8 +96,8 @@ async def test_saving_twice_writes_one_row_and_the_second_answer_wins(db, make_w
     second = await ui_settings.save(db, person.id, show_employment_tint=True)
     await db.flush()
 
-    assert first == {"show_employment_tint": False}
-    assert second == {"show_employment_tint": True}
+    assert first == expected(show_employment_tint=False)
+    assert second == expected()
     rows = (await db.execute(WorkerUiSettings.__table__.select())).fetchall()
     assert len(rows) == 1
 
@@ -104,7 +114,7 @@ async def test_a_switch_the_request_did_not_name_is_left_alone(db, make_worker):
 
     unchanged = await ui_settings.save(db, person.id, show_employment_tint=None)
 
-    assert unchanged == {"show_employment_tint": False}
+    assert unchanged == expected(show_employment_tint=False)
 
 
 async def test_nobody_signed_out_may_set_anything(client):
@@ -126,7 +136,43 @@ async def test_a_line_worker_may_set_their_own(client, make_worker, auth_cookie)
     )
 
     assert saved.status_code == 200, saved.text
-    assert saved.json()["ui_settings"] == {"show_employment_tint": False}
+    assert saved.json()["ui_settings"] == expected(show_employment_tint=False)
+
+
+async def test_the_roster_switches_reach_the_next_tablet_the_same_person_opens(
+    client, make_worker, auth_cookie
+):
+    """«К-N11» (owner, 11.09.2026): the choice belongs to the foreman.
+
+    The tab used to keep it in the browser, so the tablet at the next bench
+    opened on whatever the last foreman had left switched off — and a reload
+    undid what this one had just chosen. The second request here IS the second
+    tablet: a different call, the same account.
+    """
+    foreman = await make_worker("sub_admin", tg_chat_id="6200007")
+
+    saved = await client.put(SETTINGS, json={"show_absent": False}, headers=auth_cookie(foreman))
+
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["ui_settings"] == expected(show_absent=False)
+
+    read = await client.get(SESSION, headers=auth_cookie(foreman))
+    assert read.json()["ui_settings"] == expected(show_absent=False)
+
+
+async def test_the_two_lists_are_saved_one_switch_at_a_time(db, make_worker):
+    """The tab sends only the switch that moved, and the other has to survive.
+
+    Both lists off is a legal state — the tab draws «Обидва списки вимкнено»
+    and says how to get people back — so «false» here can never be read as
+    «this key was not sent».
+    """
+    person = await make_worker("sub_admin", tg_chat_id="6200008")
+
+    await ui_settings.save(db, person.id, show_absent=False)
+    both = await ui_settings.save(db, person.id, show_present=False)
+
+    assert both == expected(show_present=False, show_absent=False)
 
 
 async def test_deleting_the_person_takes_their_settings_with_them(db, make_worker):

@@ -29,18 +29,19 @@ from typing import Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.journal_policy import WORKER_JOURNAL_RETENTION_DAYS
 from core.logger import logger
 from core.timeutils import now_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
 from database.models import AttendanceHistory, WorkerJournalEntry
+from services import retention_settings
 
 # The vocabulary of ck_worker_journal_action, importable so a writer that
 # invents a code fails a test rather than a director's save.
 JOURNAL_ACTION_TYPES = ("registration", "post", "rights", "archive", "payout", "profile", "other")
 
-# One screen of lines. Both tables are purged at sixty days, so this is a
-# guard against a very busy card rather than against growth (invariant 20).
+# One screen of lines. Both tables are purged at the plant's own window, so
+# this is a guard against a very busy card rather than against growth
+# (invariant 20).
 JOURNAL_READ_LIMIT = 200
 
 # The codes a reader without EXPORT_SALARY never receives. A journal line is a
@@ -175,9 +176,11 @@ async def worker_journal(
 
 
 async def purge_worker_journal() -> int:
-    """The 03:35 pass: both per-person tables forget what is older than 60 days.
+    """The 03:35 pass: both per-person tables forget what the window lets them.
 
     The owner's rule for the dossier tab (03.09.2026): it keeps two months.
+    Two months is what «К-N5» (11.09.2026) seeded the row with; the window
+    itself is `retention_settings.worker_journal_days` now, read on every run.
     `attendance_history` ages out on the same clock — the deliberate contract
     change recorded on its model — because the two tables are one screen, and
     a screen with two memories cannot answer «чому цього немає».
@@ -189,7 +192,8 @@ async def purge_worker_journal() -> int:
     """
     async with AsyncSessionLocal() as db:
         try:
-            cutoff = now_kyiv() - dt.timedelta(days=WORKER_JOURNAL_RETENTION_DAYS)
+            days = (await retention_settings.windows(db)).worker_journal_days
+            cutoff = now_kyiv() - dt.timedelta(days=days)
             removed = 0
             for table, stamp in (
                 (WorkerJournalEntry, WorkerJournalEntry.created_at),
@@ -201,7 +205,9 @@ async def purge_worker_journal() -> int:
                 await db.execute(delete(table).where(stamp < cutoff))
             await db.commit()
             if removed:
-                logger.info("[ЖУРНАЛ] Purged %d worker-journal lines older than 60 days", removed)
+                logger.info(
+                    "[ЖУРНАЛ] Purged %d worker-journal lines older than %d days", removed, days
+                )
             return removed
         except Exception:
             await db.rollback()

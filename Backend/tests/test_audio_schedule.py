@@ -14,6 +14,7 @@ import pytest_asyncio
 from sqlalchemy import select
 
 import services.announce_service as ann
+from api.routers.audio import SLOT_TEMPO_MESSAGE
 from core.redis_client import redis_client
 from database.models import (
     AdminActionLog,
@@ -22,6 +23,7 @@ from database.models import (
     RadioStation,
     VoicePreview,
 )
+from main import CONSTRAINT_MESSAGES
 
 MP3 = b"pretend-this-is-speech"
 
@@ -906,6 +908,199 @@ async def test_a_slot_is_recorded_at_the_speed_the_settings_ask_for(
     assert asked == [85]
     # And the row records that speed, so it does not immediately read as stale.
     assert response.json()["data"]["stale"] is False
+
+
+# --- one announcement read slower than the rest («К-N12») --------------------
+
+
+@pytest.mark.asyncio
+async def test_an_announcement_reads_at_its_own_speed_or_at_the_plants(db, slot, with_a_voice):
+    """The owner, 11.09.2026: the safety notice is not the lunch call.
+
+    NULL is «як загальний», and it keeps following the plant-wide knob — the
+    same shape `gain` has for loudness.
+    """
+    assert with_a_voice.speech_tempo == 100
+    assert ann.effective_tempo(slot, with_a_voice) == 100
+
+    slot.tempo = 70
+    assert ann.effective_tempo(slot, with_a_voice) == 70
+
+
+@pytest.mark.asyncio
+async def test_a_slot_that_takes_a_speed_of_its_own_stops_matching_its_recording(
+    db, slot, with_a_voice
+):
+    """The hash covers the speed, so choosing one dates the mp3 made without it."""
+    slot.audio = MP3
+    slot.voice_id = "voice-7"
+    slot.audio_hash = ann.audio_hash(slot.text, "voice-7", 100)
+    assert ann.is_stale(slot, "voice-7", ann.effective_tempo(slot, with_a_voice)) is False
+
+    slot.tempo = 70
+    assert ann.is_stale(slot, "voice-7", ann.effective_tempo(slot, with_a_voice)) is True
+
+
+@pytest.mark.asyncio
+async def test_a_global_change_dates_the_slots_that_follow_it_and_no_others(
+    client, director, db, with_a_voice
+):
+    """Question 15(a): the plant-wide slider no longer re-voices an overridden slot.
+
+    This is the behaviour change of «К-N12», and the one worth a test through
+    the route: the panel's badge is drawn from what the listing says, so a
+    caller that reached for `speech_tempo` instead of the slot's effective
+    tempo would offer to re-record a recording that is exactly right.
+    """
+    own = AnnouncementSlot(time=time(9, 0), text="Обережно, кран.", tempo=70)
+    follows = AnnouncementSlot(time=time(12, 30), text="Обідня перерва.")
+    for row in (own, follows):
+        row.audio = MP3
+        row.voice_id = "voice-7"
+        db.add(row)
+    await db.flush()
+    own.audio_hash = ann.audio_hash(own.text, "voice-7", 70)
+    follows.audio_hash = ann.audio_hash(follows.text, "voice-7", 100)
+    # The owner moves the plant-wide slider.
+    with_a_voice.speech_tempo = 85
+    await db.flush()
+
+    _worker, headers = director
+    response = await client.get("/api/v1/audio/slots", headers=headers)
+
+    assert response.status_code == 200
+    listed = {row["time"]: row for row in response.json()["data"]}
+    assert listed["09:00"]["tempo"] == 70
+    assert listed["09:00"]["stale"] is False
+    assert listed["12:30"]["tempo"] is None
+    assert listed["12:30"]["stale"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_changed_speed_records_the_slot_again(
+    client, director, slot, with_a_voice, synthesiser, db, monkeypatch
+):
+    """Unlike the loudness, a speed is baked into the mp3.
+
+    Saving one without re-recording would write a row that is stale the moment
+    it is saved, over a change somebody had just made on purpose.
+    """
+    _worker, headers = director
+    slot.audio = MP3
+    slot.voice_id = "voice-7"
+    slot.audio_hash = ann.audio_hash(slot.text, "voice-7", 100)
+    await db.flush()
+    # Over the `synthesiser` fixture, which keeps `is_configured` true: the
+    # number that reached the synthesiser is the whole claim here, and the
+    # stored hash cannot vouch for it — both are made from the same local.
+    asked: list[int] = []
+
+    async def fake(text: str, voice_id: str, tempo: int = 100) -> bytes:
+        asked.append(tempo)
+        return MP3
+
+    monkeypatch.setattr(ann.audio_pipeline, "synthesize", fake)
+
+    response = await client.put(
+        f"/api/v1/audio/slots/{slot.id}",
+        json={"time": "10:20", "text": slot.text, "enabled": True, "tempo": 70},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["tempo"] == 70
+    assert response.json()["data"]["stale"] is False
+    assert asked == [70]
+
+
+@pytest.mark.asyncio
+async def test_an_overridden_slot_is_read_at_its_own_speed_not_the_plants(
+    client, director, slot, with_a_voice, db, monkeypatch
+):
+    """The part a worker hears, asserted where the mp3 is actually made.
+
+    Every other test of «К-N12» goes through `audio_hash` or `is_stale`, and
+    `regenerate_slot` builds the hash from the same local it synthesises from
+    — so none of them can tell a right recording from a right hash over a
+    wrong mp3. The plant reads at 85 here and the slot at 70, so a caller that
+    reached back for `speech_tempo` would hand over 85 and be caught.
+    """
+    _worker, headers = director
+    with_a_voice.speech_tempo = 85
+    slot.tempo = 70
+    await db.flush()
+    asked: list[int] = []
+
+    async def fake(text: str, voice_id: str, tempo: int = 100) -> bytes:
+        asked.append(tempo)
+        return MP3
+
+    monkeypatch.setattr(ann.audio_pipeline, "synthesize", fake)
+
+    response = await client.post(f"/api/v1/audio/slots/{slot.id}/voice", headers=headers)
+
+    assert response.status_code == 200
+    assert asked == [70]
+    assert response.json()["data"]["stale"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", [59, 111])
+async def test_a_slot_speed_outside_the_range_is_refused_in_the_checks_words(
+    client, director, slot, db, bad
+):
+    """Refused at the edge, and with the sentence the CHECK would have given."""
+    _worker, headers = director
+
+    response = await client.put(
+        f"/api/v1/audio/slots/{slot.id}",
+        json={"time": "10:20", "text": slot.text, "enabled": True, "tempo": bad},
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+    assert SLOT_TEMPO_MESSAGE in response.json()["detail"][0]["msg"]
+    await db.refresh(slot)
+    assert slot.tempo is None
+
+
+def test_the_routers_refusal_is_the_constraints_own_sentence():
+    """The router holds a copy, since main.py imports it and not the other way."""
+    assert CONSTRAINT_MESSAGES["ck_announcement_slots_tempo"] == SLOT_TEMPO_MESSAGE
+
+
+@pytest.mark.asyncio
+async def test_the_slot_put_is_a_full_replace_tempo_included(client, director, slot, db):
+    """The same contract `gain` has: a payload without the field clears it.
+
+    Which is why every editor in the panel, the enable toggle included, sends
+    the slot back whole.
+    """
+    _worker, headers = director
+    slot.tempo = 70
+    await db.flush()
+
+    kept = await client.put(
+        f"/api/v1/audio/slots/{slot.id}",
+        json={
+            "time": "10:20",
+            "text": slot.text,
+            "enabled": False,
+            "tempo": 70,
+            "synthesize": False,
+        },
+        headers=headers,
+    )
+    assert kept.status_code == 200
+    assert kept.json()["data"]["tempo"] == 70
+
+    cleared = await client.put(
+        f"/api/v1/audio/slots/{slot.id}",
+        json={"time": "10:20", "text": slot.text, "enabled": False, "synthesize": False},
+        headers=headers,
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["data"]["tempo"] is None
 
 
 @pytest.mark.asyncio

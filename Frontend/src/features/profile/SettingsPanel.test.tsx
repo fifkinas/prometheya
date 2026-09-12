@@ -34,14 +34,18 @@ const session = (showTint: boolean) => ({
     full_name: 'Погорєлов Сергій',
     role: 'super_admin',
     permissions: ['access_control_panel'],
-    ui_settings: { show_employment_tint: showTint },
+    ui_settings: { show_employment_tint: showTint, show_present: true, show_absent: true },
 });
 
 beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
     vi.mocked(foremanApi.checkSession).mockResolvedValue(session(true));
-    vi.mocked(authApi.updateUiSettings).mockResolvedValue({ show_employment_tint: false });
+    vi.mocked(authApi.updateUiSettings).mockResolvedValue({
+        show_employment_tint: false,
+        show_present: true,
+        show_absent: true,
+    });
     vi.mocked(authApi.getMyStationPin).mockResolvedValue({ is_set: false, set_at: null });
     vi.mocked(authApi.setMyStationPin).mockResolvedValue({
         is_set: true,

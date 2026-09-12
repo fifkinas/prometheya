@@ -1,0 +1,390 @@
+"""Every Telegram message this plant sends, named once.
+
+«К-N17» (owner, 11.09.2026). Being sent a notification was a matter of RIGHTS
+and of nothing else: an audience was derived from a Permission at each emitter,
+and everybody holding that right got every message it carried. That is correct
+about eligibility and silent about preference — a foreman who wanted the shift
+notices but not the evening draft reminder had no way to say so, so the loud
+kinds got muted at the phone and the important ones went quiet beside them.
+
+This file is the catalogue the preference is expressed against. It is written
+from an audit of every Telegram send in `Backend/` — `send_message`,
+`notify_chats`, `management_chat_ids`, and the bot's own `bot.send_message` —
+and `sent_by` on each row names the module and function that composes the
+message. `tests/test_notification_prefs.py` RESOLVES every one of those names
+and fails if a rename leaves the column pointing at nothing, which is what
+makes this an audit rather than a claim about one. The module named is
+`services.X`, or the top-level `X` where no such service exists (the bot).
+
+The first pass (11.09.2026) grepped only `send_message(` / `notify_chats(` /
+`management_chat_ids(` and therefore read none of `auth_bot.py`, which sends
+through telebot as `bot.send_message`. The appeal fan-out — every foreman in
+the plant, over one foreman's name — was missed by the very audit meant to
+catch it. It and the bot's other messages were added on 12.09.2026, together
+with nine `sent_by` names that had been written from memory and resolved to
+nothing.
+
+`docs/auth.md` carries the same table in prose.
+
+Four things a row states, and each one is a decision:
+
+* `importance` — «important» survives the «лише важливі» mode, «routine» does
+  not. The test of it is whether missing the message costs somebody money, a
+  day of work or their account; not whether it is interesting.
+* `offered_to` — the Permission that makes a person ELIGIBLE, which is the
+  right their audience is derived from at the emitter. `None` means the message
+  is about the person themself (a login, an answer to their own ask), so
+  everybody is eligible and nobody can be handed somebody else's.
+* `mutable` — whether the person may turn it off at all. The never-mutable set
+  is what keeps «вимкнено» from being a lie: the security messages, the answer
+  to your own request, your shift closed for you while you pressed nothing, and
+  a background job that failed. Silence there is indistinguishable from calm.
+* `sent_by` — the module and function that composes it. The audit column.
+
+`offered_to` is the right the audience is DERIVED from, and three emitters
+narrow it further by rank («Керівник зміни» and above) or by being the subject
+of the event. Those rows say so in `audience_note`; the emitter still decides
+who is written to, and a preference on a kind that never reaches somebody is a
+no-op rather than a promise.
+"""
+
+from dataclasses import dataclass
+
+from core.permissions import Permission
+
+IMPORTANT = "important"
+ROUTINE = "routine"
+
+
+@dataclass(frozen=True)
+class NotificationKind:
+    """One kind of Telegram message, and the rules that govern it."""
+
+    code: str
+    label_uk: str
+    importance: str
+    offered_to: Permission | None
+    mutable: bool
+    sent_by: str
+    audience_note: str = ""
+
+
+# The order here is the order the settings screen draws them in: the security
+# set first (nobody can change it, and seeing that stated is the point), then
+# the shift floor, then the office, then the machine.
+NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
+    # ---- The security set. Never mutable, and eligible for everybody: an
+    # account is an account whatever its bundle holds.
+    NotificationKind(
+        code="login_2fa",
+        label_uk="Підтвердження входу",
+        importance=IMPORTANT,
+        offered_to=None,
+        mutable=False,
+        sent_by="telegram_service.send_tg_confirmation",
+        audience_note="the person signing in",
+    ),
+    NotificationKind(
+        code="login_alarm",
+        label_uk="Тривога: невдалі спроби входу",
+        importance=IMPORTANT,
+        offered_to=None,
+        mutable=False,
+        sent_by="telegram_service.send_tg_alert, auth_bot._register_pin_failure",
+        audience_note="the owner of the account somebody is guessing at",
+    ),
+    NotificationKind(
+        code="password_reset",
+        label_uk="Ваш пароль скинуто",
+        importance=IMPORTANT,
+        offered_to=None,
+        mutable=False,
+        sent_by="admin_roles.reset_worker_password",
+        audience_note="the account whose password was reset",
+    ),
+    # The plan of 11.09.2026 names «password changed/reset» as two things and
+    # only the reset was catalogued. These three are the rest of what an
+    # account is told about itself: none of them is filtered anywhere, because
+    # each goes to one chat and nobody may switch it off — but a reader asking
+    # «may I be sure a password change still reaches me?» has to find the
+    # answer in the table rather than in the absence of a row.
+    NotificationKind(
+        code="password_changed",
+        label_uk="Ваш пароль змінено",
+        importance=IMPORTANT,
+        offered_to=None,
+        mutable=False,
+        sent_by="admin_roles.change_worker_password",
+        audience_note="the account whose password was changed, standing there",
+    ),
+    NotificationKind(
+        code="password_window",
+        label_uk="Вікно для пароля відкрито",
+        importance=IMPORTANT,
+        offered_to=None,
+        mutable=False,
+        sent_by="admin_roles.reopen_first_password_window",
+        audience_note="the account given an hour to set its first password",
+    ),
+    NotificationKind(
+        code="account_relinked",
+        label_uk="Акаунт прив'язано до іншого чату",
+        importance=IMPORTANT,
+        offered_to=None,
+        mutable=False,
+        sent_by="auth_bot._link_and_congratulate",
+        audience_note="the chat that has just STOPPED being the second factor",
+    ),
+    # ---- The shift floor.
+    NotificationKind(
+        code="shift_submitted",
+        label_uk="Бригадир здав звіт",
+        importance=ROUTINE,
+        offered_to=Permission.VIEW_ALL_LOGS,
+        mutable=True,
+        sent_by="foreman_service.close_shift_and_notify, foreman_service._notify_other_admins",
+        audience_note="everyone who may see all attendance, except the submitter",
+    ),
+    NotificationKind(
+        code="shift_closed_for_you",
+        label_uk="Вашу зміну здали за вас",
+        importance=IMPORTANT,
+        offered_to=None,
+        mutable=False,
+        sent_by="foreman_service.close_shift_and_notify",
+        audience_note="the foreman whose day went into the timesheet without him",
+    ),
+    NotificationKind(
+        code="shift_reopened",
+        label_uk="Звіт відкликано після вивантаження",
+        importance=IMPORTANT,
+        offered_to=Permission.OVERRIDE_ATTENDANCE,
+        mutable=True,
+        sent_by="foreman_service.reopen_shift",
+        audience_note="narrowed at the emitter to «Керівник зміни» and above",
+    ),
+    NotificationKind(
+        code="draft_reminder",
+        label_uk="Нагадування здати звіт",
+        importance=ROUTINE,
+        offered_to=Permission.SUBMIT_REPORTS,
+        mutable=True,
+        sent_by="export_job.draft_reminder_to_foremen",
+        audience_note="only the foremen who still have a draft at 16:30",
+    ),
+    NotificationKind(
+        code="conflict_warning",
+        label_uk="Розбіжності у звітах за день",
+        importance=IMPORTANT,
+        offered_to=Permission.SUBMIT_REPORTS,
+        mutable=True,
+        sent_by="conflict_watch._warn_involved_foremen",
+        audience_note="only the foremen who disagree about a person's day",
+    ),
+    NotificationKind(
+        code="complaint",
+        label_uk="Скарга на ваш звіт",
+        importance=IMPORTANT,
+        offered_to=Permission.SUBMIT_REPORTS,
+        mutable=True,
+        sent_by="foreman_service.process_complaint",
+        audience_note="the author of the report complained about",
+    ),
+    NotificationKind(
+        code="trainee_prompt",
+        label_uk="Закінчилось стажування — треба обрати посаду",
+        importance=ROUTINE,
+        offered_to=Permission.SUBMIT_REPORTS,
+        mutable=True,
+        sent_by="trainee_promotions._tell_the_foremen",
+        audience_note="whoever stands in front of a tablet",
+    ),
+    NotificationKind(
+        code="broadcast",
+        label_uk="Повідомлення від керівництва",
+        importance=IMPORTANT,
+        offered_to=Permission.SUBMIT_REPORTS,
+        mutable=True,
+        sent_by="broadcast_service.send_telegram_broadcast",
+        audience_note="everyone who runs a brigade",
+    ),
+    NotificationKind(
+        code="appeal",
+        label_uk="Апеляція бригадира",
+        importance=IMPORTANT,
+        offered_to=Permission.SUBMIT_REPORTS,
+        mutable=True,
+        sent_by="auth_bot.process_appeal_step",
+        audience_note="every foreman but the one appealing; the bot, not a service",
+    ),
+    # ---- The day's paperwork.
+    NotificationKind(
+        code="export_done",
+        label_uk="Табель дня вивантажено",
+        importance=ROUTINE,
+        offered_to=Permission.SUBMIT_REPORTS,
+        mutable=True,
+        sent_by="export_job._notify_export_result",
+        audience_note="the branch that DID reach Drive; the failure is its own kind",
+    ),
+    # Split out of «export_done» on 12.09.2026. They were one kind and one
+    # filtered chat set, so switching off «Табель дня вивантажено» — or merely
+    # choosing «Лише важливі» — also stopped the evening alarm saying the
+    # upload had FAILED, which carries the only copy of the day's paperwork
+    # that exists off Drive. That is the defect this whole item exists to
+    # remove (a mute taking an alarm down with it), one level further in.
+    NotificationKind(
+        code="export_failed",
+        label_uk="Помилка вивантаження табеля",
+        importance=IMPORTANT,
+        offered_to=Permission.SUBMIT_REPORTS,
+        mutable=True,
+        sent_by="export_job._notify_export_result",
+        audience_note="the two branches that attach the .xlsx because Drive has no copy",
+    ),
+    NotificationKind(
+        code="day_unlocked",
+        label_uk="Табель за день розблоковано",
+        importance=IMPORTANT,
+        offered_to=Permission.OVERRIDE_ATTENDANCE,
+        mutable=True,
+        sent_by="director_day_export.reopen_exported_day",
+        audience_note="narrowed at the emitter to «Керівник зміни» and above",
+    ),
+    NotificationKind(
+        code="stale_shifts",
+        label_uk="Старі зміни без вивантаження",
+        importance=ROUTINE,
+        offered_to=Permission.OVERRIDE_ATTENDANCE,
+        mutable=True,
+        sent_by="shift_cleanup.cleanup_old_shifts",
+        audience_note="narrowed at the emitter to «Керівник зміни» and above",
+    ),
+    NotificationKind(
+        code="defect_weekly",
+        label_uk="Тижневий звіт про брак",
+        importance=ROUTINE,
+        offered_to=Permission.ACCESS_CONTROL_PANEL,
+        mutable=True,
+        sent_by="conflict_watch.weekly_defect_report",
+        audience_note="the emitter also requires VIEW_ALL_LOGS",
+    ),
+    # ---- The office.
+    NotificationKind(
+        code="worker_request_new",
+        label_uk="Новий запит працівника",
+        importance=ROUTINE,
+        offered_to=Permission.EXPORT_SALARY,
+        mutable=True,
+        sent_by="worker_requests._tell_the_office",
+        audience_note="whoever opens «Оплати»",
+    ),
+    NotificationKind(
+        code="worker_request_answer",
+        label_uk="Відповідь на ваш запит",
+        importance=IMPORTANT,
+        offered_to=None,
+        mutable=False,
+        sent_by="worker_requests._tell_the_worker",
+        audience_note="the person who asked, and nobody else",
+    ),
+    NotificationKind(
+        code="post_added",
+        label_uk="Нова посада у довіднику",
+        importance=ROUTINE,
+        offered_to=Permission.MANAGE_POSTS,
+        mutable=True,
+        sent_by="admin_posts.create_specialization",
+        audience_note="everyone who keeps the dictionary, except its author",
+    ),
+    NotificationKind(
+        code="worker_starts_today",
+        label_uk="Сьогодні виходять на роботу",
+        importance=ROUTINE,
+        offered_to=Permission.REGISTER_WORKERS,
+        mutable=True,
+        sent_by="employment_dates.unarchive_started",
+        audience_note="whoever finishes the card",
+    ),
+    # ---- The warehouse.
+    NotificationKind(
+        code="warehouse_confirm",
+        label_uk="Підтвердіть отримання матеріалу",
+        importance=IMPORTANT,
+        offered_to=Permission.SUBMIT_REPORTS,
+        mutable=True,
+        sent_by="warehouse_service.process_transaction",
+        audience_note="the foreman the storekeeper issued to",
+    ),
+    NotificationKind(
+        code="low_stock",
+        label_uk="Матеріали закінчуються",
+        importance=ROUTINE,
+        offered_to=Permission.MANAGE_WAREHOUSE,
+        mutable=True,
+        sent_by="stock_prediction.analyze_stock_and_predict",
+        audience_note="whoever may book stock in, so whoever may order it",
+    ),
+    # ---- The machine. `backup_ok` is offered where MANAGE_SYSTEM is held and
+    # nowhere else — never a foreman — which is what the plant already does and
+    # what this row now pins. `job_failed` is the pair of it and cannot be
+    # turned off: whoever hears «бекап успішний» has to be the one who notices
+    # when it stops arriving, or the silence means nothing.
+    NotificationKind(
+        code="backup_ok",
+        label_uk="Бекап бази вдався",
+        importance=ROUTINE,
+        offered_to=Permission.MANAGE_SYSTEM,
+        mutable=True,
+        sent_by="backup_job._notify_backup_success",
+        audience_note="MANAGE_SYSTEM holders, stealth included",
+    ),
+    NotificationKind(
+        code="job_failed",
+        label_uk="Збій фонової задачі",
+        importance=IMPORTANT,
+        offered_to=Permission.MANAGE_SYSTEM,
+        mutable=False,
+        sent_by="scheduler_service._alert_admins_job_failed",
+        audience_note="MANAGE_SYSTEM holders — «Директор» and «Програміст»",
+    ),
+    NotificationKind(
+        code="component_down",
+        label_uk="Частина системи не відповідає",
+        importance=IMPORTANT,
+        offered_to=Permission.MANAGE_SYSTEM,
+        mutable=True,
+        sent_by="heartbeat.report_component_changes",
+        audience_note="MANAGE_SYSTEM holders, stealth included",
+    ),
+    NotificationKind(
+        code="stealth_expiry",
+        label_uk="Закінчився термін стелсу",
+        importance=ROUTINE,
+        offered_to=Permission.MANAGE_SYSTEM,
+        mutable=True,
+        sent_by="stealth_expiry.expire_stealth",
+        audience_note="MANAGE_SYSTEM holders, the hidden one included",
+    ),
+)
+
+KINDS_BY_CODE: dict[str, NotificationKind] = {k.code: k for k in NOTIFICATION_KINDS}
+
+
+def kind(code: str) -> NotificationKind | None:
+    """The catalogue entry, or None for a code this release does not know.
+
+    None is an ordinary answer rather than an error: a person's `muted_kinds`
+    may name a kind retired in a later release, and a row nobody can save is a
+    worse outcome than a mute that no longer matches anything.
+    """
+    return KINDS_BY_CODE.get(code)
+
+
+def is_eligible(entry: NotificationKind, permissions: set[Permission]) -> bool:
+    """Whether this person may be offered the switch at all.
+
+    `offered_to=None` is eligible for everybody — those kinds are about the
+    person themself and reach them whatever their bundle holds.
+    """
+    return entry.offered_to is None or entry.offered_to in permissions

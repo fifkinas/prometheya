@@ -77,7 +77,12 @@ def sent(monkeypatch):
     """Every Telegram message this module tries to send."""
     messages: list[str] = []
 
-    async def fake_recipients() -> set[str]:
+    async def fake_recipients(code: str) -> set[str]:
+        # «К-N17»: the audience is asked for by kind now, and this module sends
+        # exactly one. A stub that ignored the argument would hide a caller
+        # asking for the wrong kind — and every preference would apply to the
+        # wrong message with nothing on screen to say so.
+        assert code == "component_down"
         return {"1001"}
 
     async def fake_notify(chat_ids, text, document=None):

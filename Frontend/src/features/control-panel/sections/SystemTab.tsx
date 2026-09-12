@@ -1,4 +1,5 @@
 import HostLoadPanel from '@/features/control-panel/sections/system/HostLoadPanel';
+import RetentionPanel from '@/features/control-panel/sections/system/RetentionPanel';
 
 /**
  * «Система» — the server itself, from the control panel.
@@ -16,6 +17,7 @@ export default function SystemTab() {
     return (
         <div className="flex flex-col gap-6">
             <HostLoadPanel />
+            <RetentionPanel />
         </div>
     );
 }

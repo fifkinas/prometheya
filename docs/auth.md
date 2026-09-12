@@ -474,6 +474,8 @@ Note what the right is *not*: `PRINT_LABELS` is held by every worker, for their 
 
 **Seeing the site as somebody else is `view_as_other`** («Дивиться сайт очима іншого», «К-N15», 11.09.2026, the owner's question 18a). A director told «у мене цього не видно» has no way to see what that person sees: rights are four layers deep since Д1, and reading those four off a screen is not the same thing as looking at the screen they add up to. `f1b3c5e7a802` ships the right and one holder — **`programmer` and nobody else**, the `DELETE_ACTION_LOGS` precedent exactly: wearing another person's screen is maintenance, and «Директор» is who the journal is a record *of*. Like every right it is data, so one tick in «Системні ролі» puts it anywhere the owner wants it; a migration may not. One arm, by code and only while the row is still `is_builtin` — a new capability, not a split, so nobody can lose anything and there is no per-person arm to carry — with `ON CONFLICT DO NOTHING` so a re-run, or a director who ticked it himself between a deploy and a rollback, cannot stop the backend from starting, and the count of bundles actually reached in the deploy log. The downgrade strips the code from every bundle, the director's own included, and from both personal arrays. The route it guards — a second cookie, GET-only, thirty minutes, the real session untouched — ships with the rest of «К-N15».
 
+**And this is that route, in full** (12.09.2026). `POST /api/v1/admin/view-as/{worker_id}` mints a **second** cookie, `view_as`, carrying `{typ:'view_as', sub:target_code, act:actor_code, sid:actor_session_id}` and the same flags as the session cookie — httponly, `COOKIE_SECURE`, `path=/` — for thirty minutes; `DELETE /api/v1/admin/view-as` clears it. The `worker_code` cookie is never touched, no `worker_sessions` row is written and no `telegram_ticket` is issued: nothing about the target's credentials moves, and the device list still shows exactly the devices the ACTOR is signed in on. The substitution happens in `get_current_user` and it is deliberately the **last** thing that dependency does — never by feeding the target's `sub` back through the checks, which would fail anyway (`sid` names a row belonging to the actor) and would be the wrong shape besides. By the time it runs, the real user has passed the archive check, the version check, the device check, the Telegram rule and the LAN rule, so the mode can only ever be worn by a session that was already good. Four things must hold on **every** request, not once at the door: the cookie is a live view-as token; its `act` and `sid` are this person and this device, so a copy of it in another browser is worth nothing without the actor's session cookie, at which point the thief is the actor; the actor still holds `view_as_other`, so unticking the right in «Системні ролі» ends every mode in flight on the next request; and the target is a live, non-archived card that is not the actor. Anything else is **ignored, not refused** — the real user goes on working and the dead cookie is cleared on the way out, because losing the mode must never cost somebody their session. `request.method == "GET"` and nothing else: every other method answers 403 «Режим перегляду очима іншого: змінювати дані в ньому не можна. Вийдіть із режиму і повторіть.», with one exception quoted by path in `core/security.py` — `DELETE /api/v1/admin/view-as` itself, or the way out of the mode would be refused by the mode. «Read-only» is a statement about METHODS, and one caveat belongs beside it: a handful of GET handlers seed their own defaults and commit while doing it (`audio.py`'s `list_slots`, `get_gong`, `get_settings`, `voice_preview`), and `/auth/check` claims a scanned QR session. Those rows are idempotent seeding rather than attributable acts, so no journal line can be mistaken for the target's own — but the mode does not make the database untouchable, it makes every *attributable* write impossible. `/ws` refuses a connection carrying a **live** view-as cookie outright, before `accept()`: a socket subscribes, prints and stays open for a whole shift, so there is no read-only version of one. Live is decided by the same four questions as the HTTP side, over the worker cookie on the same handshake (`_wearing_somebody_elses_screen`) — refusing on the signature alone was a defect, because a cookie HTTP ignores would then take label printing and dashboard updates away from whoever sat down at that browser next, silently and with no way to clear a httponly cookie from a kiosk. `POST /api/v1/auth/logout` clears the `view_as` cookie alongside `worker_code`, and is the only route that can: it deliberately does not go through `get_current_user`, so the mode never refuses a sign-out, and without that line the cookie would ride into the next session on the machine. Both session routes report the mode — `/auth/check` for the phone and `/foreman/check-session` for the panel — each answering with the TARGET's identity and permissions plus `viewing_as {name, code, expires_at}`, because a panel that kept drawing the actor's own menu would hide the one thing the mode exists to show; `/auth/check` deliberately does **not** unlock a wall tablet while the mode is on, since `send_auth_success` hands the kiosk a print token under whatever name it is given. One field on the panel's answer stays the **actor's** for the same reason — `must_change_password`: a credential is precisely what the mode does not transfer, and reporting the target's flag would raise `PasswordChangeGate` over the actor's whole panel, a curtain with no dismiss whose only button is a POST this mode refuses. Both routes resolve the device the way `get_current_user` does (`resolved_session_id`), so an actor still on a pre-26.08 cookie — adopted on sight under an id derived from the cookie — is reported in the mode rather than being in it everywhere except in the answer that draws the banner. `App/RoleChangeNotice.tsx` is skipped while the mode is on for the matching reason on the screen: `/auth/role-notice` is a GET, so in the mode it answers about the target, and «Вашу роль змінено» would be a false statement about the reader's own account. Entering and leaving are one «Права» journal line each, under the actor's own name — «Увійшов у режим перегляду очима {ПІБ} ({код})» / «Вийшов з режиму перегляду очима {ПІБ} ({код})» — and with writes impossible no other row in the plant can be mistaken for the target's own act, which is what made option (b), a full identity swap, unacceptable: every journal row it produced would have lied about who acted. The target must stand no higher than the actor on the rank ladder (`role_rank`), which refuses nothing for today's only holder at rank 6. **That ladder bounds rank, not rights**, and the distinction matters before the right is ever ticked onto a second bundle: rank is not a superset relation, so two bundles at neighbouring steps can each hold something the other does not, and a holder further down could wear a lower-ranked screen and read on GET routes what their own bundle refuses them. It is safe today because «Програміст» stands at the top and alone. The owner's decision when that changes (open, 12.09.2026): either `view_as_service.enter` grows a second refusal — the rights the target holds and the actor does not — or the ladder is declared to be the whole of the bound and the right stays where it is. On screen it is a sticky strip at the top of every page (`App/ViewAsBanner.tsx`, skipped on the unattended routes) reading «Ви бачите сайт очима: {ПІБ}. Режим лише для перегляду.» with «Вийти з режиму» beside it, and the way in is «Подивитися очима» in the person's dossier, drawn only for a holder of the right and disabled for anybody above the reader.
+
 ### The HR manager one step up, and «Програміст» at the top
 
 Two decisions of the owner, 27.08.2026, that are one change to the ladder — `c8f3d1a7b264`.
@@ -764,7 +766,7 @@ the tablet in his hand. So since `a9f4d21e6b70` the cookie also carries a
 | `DELETE /auth/sessions/{id}` | ends one; if it is the one asking, the cookie is cleared in the same response and `ended_self` says so |
 | `DELETE /auth/sessions` | ends the others **and** bumps `token_version`, then re-mints this device at the new version |
 | `POST /auth/logout` | ends the row behind the cookie. Reads the cookie softly, with no `get_current_user`: signing out has to work from a broken session, which is often why somebody is pressing it |
-| 03:10 nightly | `cleanup_old_sessions` deletes finished sessions last used more than 30 days ago — a live row is never in range, whatever its dates say |
+| 03:10 nightly | `cleanup_old_sessions` deletes finished sessions unused for longer than `retention_settings.session_history_days` (seeded 30, edited in «Система» → «Зберігання даних») — a live row is never in range, whatever its dates say |
 
 Three rules the rest of the code depends on.
 
@@ -921,11 +923,135 @@ somebody's own roster looks like is not an authorization question.
 - **Nothing is journalled.** «Журнал дій» is what one person did to another
   person's account; a switch that changes only what the person themself sees
   would bury the entries that matter. Tests: `tests/test_ui_settings.py`.
+- **`show_present` / `show_absent` are saved by the screen that draws them**
+  (item К-N11, owner 11.09.2026, on dev 12.09.2026). The foreman's attendance
+  tab writes the two roster switches here as they are tapped, rather than
+  sending anybody to «Мій профіль» to keep a choice they are looking at. On the
+  tablet they are seeded back out of the session check by
+  `useAttendanceVisibility`, which holds the working copy in the foreman store
+  so the roster still filters at the speed of a finger; a refused write puts
+  the switch back where the server has it. The seed is a **layout** effect
+  because the roster reads the store: copied after the first paint it would
+  show the whole crew for a frame to somebody who had switched half of it away,
+  and `ForemanDashboardDirect` has the session answer in hand before this tab
+  is mounted at all. The reason they are not in
+  `localStorage` is the reason the tint is not: a shared tablet's browser would
+  answer with the last foreman's choice (question 14).
 
 `worker_ui_settings` is a table, not columns on `workers` — `select(Worker)`
 runs every two minutes on every open panel, and `WorkerPhoto` is the precedent.
 Each future setting is one more `NOT NULL` column with a server default and one
 more entry in `DEFAULTS`; there is no JSON blob, and `docs/database.md` has why.
+
+## «Сповіщення» — who hears what, and what a person may switch off
+
+`GET`/`PUT /auth/notification-prefs` (`services/notification_prefs.py`), the
+fourth tab of «Мій профіль», batch «К-N17» (the owner, 11.09.2026). Self-scoped
+exactly as the two tabs above it: no `Permission` dependency, `current_user.id`
+is the only worker id in any signature, and `RateLimit("notification_prefs", 60,
+600)` is the whole of the gate.
+
+Until this landed, being sent a notification was a matter of RIGHTS and of
+nothing else. Every audience was derived from a `Permission` at the emitter, so
+everybody holding it got every message that right carried — correct about
+eligibility, silent about preference. `shift_submitted` is the case the owner
+named: every `VIEW_ALL_LOGS` holder on the plant, every time any foreman saved
+any report.
+
+**The catalogue is `core/notification_kinds.py`** and it is an audit, not a
+list somebody invented: every row names the module and function that composes
+the message (`sent_by`), and `tests/test_notification_prefs.py` RESOLVES every
+one of those names, so the table below is checked by the suite rather than
+believed. `offered_to` is the right the audience is derived from; `None` means
+the message is about the person themself.
+
+The first pass (11.09.2026) grepped `send_message(` / `notify_chats(` /
+`management_chat_ids(` and so read none of `auth_bot.py`, which sends through
+telebot as `bot.send_message`. It therefore missed the appeal fan-out — every
+foreman in the plant, over one foreman's name, which is exactly the noise this
+item exists to let somebody decline — and nine of its `sent_by` names had been
+written from memory and resolved to nothing. Both were repaired on 12.09.2026;
+the resolve test is there so the column cannot rot again.
+
+| Kind | Українською | Importance | Offered to | Mutable | Composed in |
+|---|---|---|---|---|---|
+| `login_2fa` | Підтвердження входу | important | — | **no** | `telegram_service.send_tg_confirmation` |
+| `login_alarm` | Тривога: невдалі спроби входу | important | — | **no** | `telegram_service.send_tg_alert`, `auth_bot._register_pin_failure` |
+| `password_reset` | Ваш пароль скинуто | important | — | **no** | `admin_roles.reset_worker_password` |
+| `password_changed` | Ваш пароль змінено | important | — | **no** | `admin_roles.change_worker_password` |
+| `password_window` | Вікно для пароля відкрито | important | — | **no** | `admin_roles.reopen_first_password_window` |
+| `account_relinked` | Акаунт прив'язано до іншого чату | important | — | **no** | `auth_bot._link_and_congratulate` |
+| `shift_submitted` | Бригадир здав звіт | routine | `VIEW_ALL_LOGS` | yes | `foreman_service.close_shift_and_notify`, `._notify_other_admins` |
+| `shift_closed_for_you` | Вашу зміну здали за вас | important | — | **no** | `foreman_service.close_shift_and_notify` |
+| `shift_reopened` | Звіт відкликано після вивантаження | important | `OVERRIDE_ATTENDANCE` | yes | `foreman_service.reopen_shift` |
+| `draft_reminder` | Нагадування здати звіт | routine | `SUBMIT_REPORTS` | yes | `export_job.draft_reminder_to_foremen` |
+| `conflict_warning` | Розбіжності у звітах за день | important | `SUBMIT_REPORTS` | yes | `conflict_watch._warn_involved_foremen` |
+| `complaint` | Скарга на ваш звіт | important | `SUBMIT_REPORTS` | yes | `foreman_service.process_complaint` |
+| `trainee_prompt` | Закінчилось стажування | routine | `SUBMIT_REPORTS` | yes | `trainee_promotions._tell_the_foremen` |
+| `broadcast` | Повідомлення від керівництва | important | `SUBMIT_REPORTS` | yes | `broadcast_service.send_telegram_broadcast` |
+| `appeal` | Апеляція бригадира | important | `SUBMIT_REPORTS` | yes | `auth_bot.process_appeal_step` |
+| `export_done` | Табель дня вивантажено | routine | `SUBMIT_REPORTS` | yes | `export_job._notify_export_result` |
+| `export_failed` | Помилка вивантаження табеля | important | `SUBMIT_REPORTS` | yes | `export_job._notify_export_result` |
+| `day_unlocked` | Табель за день розблоковано | important | `OVERRIDE_ATTENDANCE` | yes | `director_day_export.reopen_exported_day` |
+| `stale_shifts` | Старі зміни без вивантаження | routine | `OVERRIDE_ATTENDANCE` | yes | `shift_cleanup.cleanup_old_shifts` |
+| `defect_weekly` | Тижневий звіт про брак | routine | `ACCESS_CONTROL_PANEL` | yes | `conflict_watch.weekly_defect_report` |
+| `worker_request_new` | Новий запит працівника | routine | `EXPORT_SALARY` | yes | `worker_requests._tell_the_office` |
+| `worker_request_answer` | Відповідь на ваш запит | important | — | **no** | `worker_requests._tell_the_worker` |
+| `post_added` | Нова посада у довіднику | routine | `MANAGE_POSTS` | yes | `admin_posts.create_specialization` |
+| `worker_starts_today` | Сьогодні виходять на роботу | routine | `REGISTER_WORKERS` | yes | `employment_dates.unarchive_started` |
+| `warehouse_confirm` | Підтвердіть отримання матеріалу | important | `SUBMIT_REPORTS` | yes | `warehouse_service.process_transaction` |
+| `low_stock` | Матеріали закінчуються | routine | `MANAGE_WAREHOUSE` | yes | `stock_prediction.analyze_stock_and_predict` |
+| `backup_ok` | Бекап бази вдався | routine | `MANAGE_SYSTEM` | yes | `backup_job._notify_backup_success` |
+| `job_failed` | Збій фонової задачі | important | `MANAGE_SYSTEM` | **no** | `scheduler_service._alert_admins_job_failed` |
+| `component_down` | Частина системи не відповідає | important | `MANAGE_SYSTEM` | yes | `heartbeat.report_component_changes` |
+| `stealth_expiry` | Закінчився термін стелсу | routine | `MANAGE_SYSTEM` | yes | `stealth_expiry.expire_stealth` |
+
+- **The never-mutable set is what keeps «вимкнено» honest.** The six messages
+  an account gets about ITSELF (`login_2fa`, `login_alarm`, `password_reset`,
+  `password_changed`, `password_window`, `account_relinked`), the answer to
+  your own request, your own shift closed for you while you pressed nothing,
+  and `job_failed` — whose audience is `MANAGE_SYSTEM`, so the programmer and
+  the director. Silence about a crashed job is indistinguishable from a calm
+  night, and `backup_ok` beside it is only meaningful if somebody notices it
+  stop. The self-addressed six go to one chat each and run through no filter
+  at all — there is nothing to filter and nobody may switch them off — but
+  they are catalogued anyway, so «may I be sure a password change still
+  reaches me?» is answered by the table rather than by the absence of a row.
+- **`export_done` and `export_failed` are two kinds because they are two
+  messages.** `_notify_export_result` has three branches and only the first
+  means the workbook reached Drive; the other two ATTACH the `.xlsx` precisely
+  because it did not. While one routine kind fed all three, switching off
+  «Табель дня вивантажено» — or merely choosing «Лише важливі» — also stopped
+  the Drive-failure alarm and the only copy of the day's paperwork that exists
+  off Drive: the very «a mute took the alarm down with it» defect this item
+  exists to remove. `_admin_chat_ids` filters once per kind and returns both
+  sets, and `tests/test_notification_prefs.py` pins the split.
+- **`backup_ok` is offered where `MANAGE_SYSTEM` is held and nowhere else** —
+  never a foreman. That was already true of the emitter; the catalogue now
+  pins it, and `test_notification_prefs.py` fails if it drifts.
+- **The emitters were not restructured.** Each call site replaced its own
+  `{w.tg_chat_id for w in recipients}` with
+  `notification_prefs.filter_chats(db, "<kind>", recipients)` — the audience is
+  still chosen by the right, and the filter only ever removes from a list
+  somebody else built. Three sites hold chat ids rather than rows and call
+  `filter_chat_ids`; three hand `Worker` rows straight on and call
+  `filter_workers` — two to `notify_admins_about_shift`, and the bot's own
+  appeal loop, which sends through telebot and so was invisible to the first
+  audit. A chat id matching no worker is kept, because an unreadable row must
+  not turn into silence.
+- **`management_chat_ids` takes the kind.** Its two callers are not one
+  message, and it keeps its own session for the reason its docstring gives: it
+  is called by background jobs, one of which is reporting that the database
+  may be the problem.
+- **No row means «усі» and nothing muted**, the shape `worker_ui_settings`
+  uses, so the day this landed not one message changed. The write is an upsert
+  and nothing is journalled — the journal records what one person did to
+  another's account.
+- **The PUT refuses a mute it cannot honour**, naming the kind and the repair:
+  a never-mutable kind, a kind this person is not eligible for, or a code this
+  release does not know. `notification_prefs.refusal` holds those sentences,
+  beside the catalogue they are about. Tests:
+  `tests/test_notification_prefs.py`.
 
 ## «Моя явка» — the one timesheet write whose subject is the writer
 

@@ -17,7 +17,7 @@ import asyncio
 from datetime import time
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +30,7 @@ from database.config import get_db
 from database.models import (
     AdminActionLog,
     AnnouncementSlot,
+    AudioSettings,
     RadioStation,
     VoicePreview,
     Worker,
@@ -55,6 +56,14 @@ class StationIn(BaseModel):
     sort_order: int = 0
 
 
+# A copy of the CONSTRAINT_MESSAGES line for ck_announcement_slots_tempo
+# (main.py), which cannot be imported here — main.py imports this router. The
+# copy is deliberate and so is the duplication test: the sentence a director
+# reads must be the same whether the value was stopped at the edge or by the
+# CHECK, and the two arriving out of step is a bug nobody would see.
+SLOT_TEMPO_MESSAGE = "Темп мовлення цього оголошення — від 60 до 110 %, або порожньо (як загальний)"
+
+
 class SlotIn(BaseModel):
     # A time of day, no seconds: the dispatcher wakes once a minute, and a slot
     # at 10:20:30 would be a row that fires at 10:20 and reads as a lie.
@@ -68,6 +77,11 @@ class SlotIn(BaseModel):
     # constraint name. PUT replaces the whole row, so every editor — the
     # enable toggle included — must send this field back or it resets.
     gain: int | None = Field(default=None, ge=100, le=300)
+    # This slot's own reading speed; None follows the plant-wide speech_tempo
+    # and keeps following it when that knob moves («К-N12», owner 11.09.2026).
+    # The PUT replaces the whole row, so this field obliges every editor the
+    # way `gain` does — a payload without it clears a chosen speed.
+    tempo: int | None = None
     # Whether to record the slot after saving it. None keeps the rule that has
     # always applied — record when the words changed, and not when a toggle
     # moved — and the two explicit answers are the owner's, 29.08.2026:
@@ -76,6 +90,22 @@ class SlotIn(BaseModel):
     # saves the words and leaves the recording alone, which is what somebody
     # editing the caption of an uploaded file wants.
     synthesize: bool | None = None
+
+    @field_validator("tempo")
+    @classmethod
+    def _a_speed_of_its_own_or_none_at_all(cls, value: int | None) -> int | None:
+        """The CHECK's bounds, refused at the edge and in the CHECK's words.
+
+        `ge`/`le` on the field would refuse the same values, but in pydantic's
+        English — and this is a number a director types into a panel that
+        renders `detail` straight onto the screen. The sentence is the one the
+        database would have given if the row had got that far.
+        """
+        if value is not None and not (
+            audio_pipeline.MIN_TEMPO <= value <= audio_pipeline.MAX_TEMPO
+        ):
+            raise ValueError(SLOT_TEMPO_MESSAGE)
+        return value
 
 
 class SettingsIn(BaseModel):
@@ -157,7 +187,7 @@ async def _accept_audio_upload(upload: UploadFile) -> bytes:
 # ==========================================
 
 
-def _slot_out(slot: AnnouncementSlot, house_voice: str | None, tempo: int) -> dict:
+def _slot_out(slot: AnnouncementSlot, settings: AudioSettings) -> dict:
     """A slot as the panel needs it — the audio itself is a separate request.
 
     `has_audio`, `stale` and `audio_source` are what the row's badge is drawn
@@ -165,6 +195,11 @@ def _slot_out(slot: AnnouncementSlot, house_voice: str | None, tempo: int) -> di
     now says (different wording, a different house voice, a different reading
     speed), or a file somebody uploaded, which is none of the above and never
     goes out of date.
+
+    The whole settings row rather than the two values pulled out of it, since
+    «К-N12»: whether a recording is stale depends on the slot's effective
+    tempo, and a caller that reached in for `speech_tempo` itself would be
+    calling every overridden slot stale the moment the global slider moved.
 
     `audio_version` goes into the recording's URL as `?v=`. The GET already
     answers `no-store`, but Chrome's media cache ignores that often enough that
@@ -179,8 +214,11 @@ def _slot_out(slot: AnnouncementSlot, house_voice: str | None, tempo: int) -> di
         "enabled": slot.enabled,
         "chime": slot.chime,
         "gain": slot.gain,
+        "tempo": slot.tempo,
         "has_audio": slot.audio is not None,
-        "stale": announce_service.is_stale(slot, house_voice, tempo),
+        "stale": announce_service.is_stale(
+            slot, settings.voice_id, announce_service.effective_tempo(slot, settings)
+        ),
         "voice_id": slot.voice_id,
         "audio_source": slot.audio_source,
         "audio_version": int(slot.updated_at.timestamp()) if slot.updated_at else 0,
@@ -388,9 +426,7 @@ async def list_slots(
     )
     return {
         "status": "success",
-        "data": [
-            _slot_out(s, settings.voice_id, settings.speech_tempo) for s in result.scalars().all()
-        ],
+        "data": [_slot_out(s, settings) for s in result.scalars().all()],
     }
 
 
@@ -411,9 +447,6 @@ async def _save_and_voice(db: AsyncSession, slot: AnnouncementSlot, record: bool
     await db.commit()
     await db.refresh(slot)
 
-    settings = await announce_service.get_settings(db)
-    house_voice = settings.voice_id
-    tempo = settings.speech_tempo
     warning: str | None = None
     if record:
         try:
@@ -426,7 +459,13 @@ async def _save_and_voice(db: AsyncSession, slot: AnnouncementSlot, record: bool
             await db.refresh(slot)
             warning = f"Слот збережено, але не озвучено: {exc}"
 
-    return {"status": "success", "data": _slot_out(slot, house_voice, tempo), "warning": warning}
+    # Read after the rollback, never before it. A rollback expires every object
+    # the session had loaded, whatever `expire_on_commit` says, so a settings
+    # row fetched above and read down in `_slot_out` would be a lazy load —
+    # which under async SQLAlchemy is a MissingGreenlet rather than a value,
+    # and the path that hits it is the one where the synthesiser was down.
+    settings = await announce_service.get_settings(db)
+    return {"status": "success", "data": _slot_out(slot, settings), "warning": warning}
 
 
 @router.post("/slots")
@@ -441,6 +480,7 @@ async def add_slot(
         enabled=payload.enabled,
         chime=payload.chime,
         gain=payload.gain,
+        tempo=payload.tempo,
     )
     db.add(slot)
     db.add(
@@ -485,11 +525,17 @@ async def edit_slot(
     # its place — the one thing the upload exists to avoid. Only an explicit
     # «Озвучити» converts such a slot back.
     was_uploaded = slot.audio_source == announce_service.SOURCE_UPLOAD
+    # Unlike the loudness, a reading speed is baked into the mp3, so a slot
+    # whose tempo moved is stale the moment it is saved. It joins the default
+    # rule for that reason: leaving it out would save a row the panel then asks
+    # somebody to repair by hand, over a change they had just made on purpose.
+    tempo_changed = slot.tempo != payload.tempo
     slot.time = payload.time.replace(second=0, microsecond=0)
     slot.text = payload.text.strip()
     slot.enabled = payload.enabled
     slot.chime = payload.chime
     slot.gain = payload.gain
+    slot.tempo = payload.tempo
 
     db.add(
         AdminActionLog(
@@ -502,7 +548,7 @@ async def edit_slot(
     record = (
         payload.synthesize
         if payload.synthesize is not None
-        else (text_changed and not was_uploaded)
+        else ((text_changed or tempo_changed) and not was_uploaded)
     )
     if not record:
         settings = await announce_service.get_settings(db)
@@ -510,7 +556,7 @@ async def edit_slot(
         await db.refresh(slot)
         return {
             "status": "success",
-            "data": _slot_out(slot, settings.voice_id, settings.speech_tempo),
+            "data": _slot_out(slot, settings),
             "warning": None,
         }
 
@@ -567,7 +613,7 @@ async def voice_slot(
     await db.refresh(slot)
     return {
         "status": "success",
-        "data": _slot_out(slot, settings.voice_id, settings.speech_tempo),
+        "data": _slot_out(slot, settings),
     }
 
 
@@ -621,7 +667,7 @@ async def upload_slot_audio(
     logger.info(f"[ОГОЛОШЕННЯ] Слот {slot.time:%H:%M} — свій запис ({len(slot.audio or b'')} байт)")
     return {
         "status": "success",
-        "data": _slot_out(slot, settings.voice_id, settings.speech_tempo),
+        "data": _slot_out(slot, settings),
     }
 
 

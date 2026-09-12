@@ -39,6 +39,9 @@ const person = (over: Partial<ArchivedWorker>): ArchivedWorker => ({
     system_role: 'worker',
     archived_at: '2026-08-20T10:15:00+03:00',
     archived_by: 'Директор Дмитро',
+    // Everybody archived before «К-N16» carries no reason, and that is the
+    // ordinary row here: the plant knows they left and not why.
+    archive_reason: null,
     ...over,
 });
 
@@ -385,6 +388,59 @@ describe('erasing an archived person for good', () => {
 
         expect(await dialogButton()).toBeDisabled();
         expect(foremanApi.deleteWorker).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * «К-N16»: the archive says WHY somebody is in it, and the failed trainees are
+ * this list narrowed to one reason rather than a screen of their own. The
+ * badge and the chips read the same rule the server holds — `lib/workerStatus`
+ * here, `core/worker_status.py` there.
+ */
+describe('the reason somebody is in the archive', () => {
+    const FAILED = person({
+        id: 21,
+        unique_code: '301',
+        full_name: 'Стажер Степан',
+        archive_reason: 'internship_failed',
+    });
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(adminApi.getArchivedWorkers).mockResolvedValue([leaver, FAILED]);
+    });
+
+    it('badges every row with the reason, and says the plain word without one', async () => {
+        renderPanel();
+
+        const failed = await screen.findByRole('button', { name: /Стажер Степан/ });
+        expect(within(failed).getByText('Не пройшов стажування')).toBeInTheDocument();
+
+        // Archived before the column existed: the plant knows they left and
+        // not why, so the row says «Звільнений» rather than inventing a state.
+        const left = screen.getByRole('button', { name: /Пішов Петро/ });
+        expect(within(left).getByText('Звільнений')).toBeInTheDocument();
+    });
+
+    it('narrows to the failed trainees without opening another screen', async () => {
+        renderPanel();
+        await screen.findByText('Стажер Степан');
+
+        await userEvent.click(screen.getByRole('button', { name: 'Не пройшов стажування' }));
+
+        expect(screen.getByText('Стажер Степан')).toBeInTheDocument();
+        expect(screen.queryByText('Пішов Петро')).not.toBeInTheDocument();
+    });
+
+    it('blames the chosen reason, not the search box, for an empty result', async () => {
+        // Two different next steps, so two different sentences.
+        vi.mocked(adminApi.getArchivedWorkers).mockResolvedValue([leaver]);
+        renderPanel();
+        await screen.findByText('Пішов Петро');
+
+        await userEvent.click(screen.getByRole('button', { name: 'Не пройшов стажування' }));
+
+        expect(screen.getByText(/З такою причиною в архіві немає нікого/)).toBeInTheDocument();
     });
 });
 

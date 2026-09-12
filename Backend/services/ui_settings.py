@@ -22,7 +22,17 @@ from database.models import WorkerUiSettings
 # What the screens looked like before there was anything to set, which is the
 # only honest default: turning something off for everybody is not a migration's
 # decision to make.
-DEFAULTS: dict[str, bool] = {"show_employment_tint": True}
+#
+# `show_present` / `show_absent` are the roster's two lists on the foreman's
+# attendance tab («К-N11», owner 11.09.2026). Both true is everybody on screen,
+# which is what the tab shows with no row here — and the pair is on the account
+# rather than in the browser because a shared tablet's `localStorage` would be
+# the last foreman's choice, not this one's.
+DEFAULTS: dict[str, bool] = {
+    "show_employment_tint": True,
+    "show_present": True,
+    "show_absent": True,
+}
 
 
 async def read(db: AsyncSession, worker_id: int) -> dict[str, bool]:

@@ -25,7 +25,13 @@ from core.role_registry import (
     password_2fa_roles,
     permissions_for_role,
 )
-from core.sessions import adopt_legacy_cookie, extend_session, live_session, touch_session
+from core.sessions import (
+    adopt_legacy_cookie,
+    extend_session,
+    live_session,
+    session_id_for_cookie,
+    touch_session,
+)
 from database.config import get_db
 from database.models import KioskSettings, Worker
 
@@ -691,6 +697,196 @@ def kiosk_device_id(token: str | None) -> str | None:
     return "legacy-" + hashlib.sha256(token.encode()).hexdigest()[:16]
 
 
+# --------------------------------------------------------------------------
+# «Дивитися сайт очима іншого» — the second cookie («К-N15», owner, 11.09.2026,
+# question 18a)
+# --------------------------------------------------------------------------
+#
+# A SECOND cookie beside the worker one, never a replacement for it. Putting
+# the target's payroll number into the session cookie is the obvious shape and
+# it is wrong twice over: `sid` names a `worker_sessions` row that belongs to
+# the actor, so the device check in `get_current_user` would refuse the
+# re-minted cookie — and if a write ever did get through, the journal would
+# sign it with the target's name. Here the real cookie is untouched, every
+# write is refused below, and both journal lines are signed by the actor.
+
+# Thirty minutes (owner, question 18a). Long enough to walk through somebody's
+# screens, short enough that a cookie left behind on a laptop is not a way
+# into another person's view of the plant tomorrow morning.
+VIEW_AS_EXPIRE_MINUTES = int(os.getenv("VIEW_AS_EXPIRE_MINUTES", 30))
+
+VIEW_AS_COOKIE_PARAMS: CookieParams = {
+    "key": "view_as",
+    "httponly": True,
+    "secure": COOKIE_SECURE,
+    "samesite": COOKIE_SAMESITE,
+    "path": "/",
+}
+
+VIEW_AS_COOKIE_DELETE_PARAMS: CookieDeleteParams = {
+    "httponly": VIEW_AS_COOKIE_PARAMS["httponly"],
+    "secure": VIEW_AS_COOKIE_PARAMS["secure"],
+    "samesite": VIEW_AS_COOKIE_PARAMS["samesite"],
+    "path": VIEW_AS_COOKIE_PARAMS["path"],
+}
+
+# Said to a request that tried to change something while wearing somebody
+# else's screen. It names the repair as well as the cause: the banner has by
+# then been on screen for minutes, and the first thing a person does with a
+# refusal is look for the way out of it.
+VIEW_AS_WRITE_REFUSAL = (
+    "Режим перегляду очима іншого: змінювати дані в ньому не можна. Вийдіть із режиму і повторіть."
+)
+
+# The one route a request in the mode may reach with a method other than GET.
+# Without the exception the way OUT of the mode would be refused by the mode
+# itself, and the only escape from a httponly cookie would be the browser's
+# own settings.
+VIEW_AS_EXIT_PATH = "/api/v1/admin/view-as"
+
+
+class ViewAsClaims(NamedTuple):
+    """What a `view_as` cookie says: whose screen, whose session, until when."""
+
+    # The payroll number being looked AT.
+    target: str
+    # The payroll number doing the looking — checked against the real cookie's
+    # owner on every request, so the cookie is worth nothing in anybody else's
+    # browser.
+    actor: str
+    # The actor's device, or None for a cookie minted on a pre-sessions login.
+    session_id: str | None
+    expires_at: datetime
+
+
+def create_view_as_token(actor: Worker, target: Worker, session_id: str | None) -> str:
+    """Mint the thirty-minute second cookie.
+
+    `typ` is checked on the way back in. The cookie names differ already
+    (`view_as` vs `worker_code`), but a session cookie must never widen into a
+    view-as grant just because somebody copied one string into the other's
+    name — the claim decides, not where the string was found. The kiosk cookie
+    above carries `typ` for exactly this reason.
+    """
+    payload: dict[str, object] = {
+        "sub": target.unique_code,
+        "typ": "view_as",
+        "act": actor.unique_code,
+    }
+    if session_id:
+        payload["sid"] = session_id
+    return create_access_token(payload, expires_delta=timedelta(minutes=VIEW_AS_EXPIRE_MINUTES))
+
+
+def read_view_as_claims(token: str | None) -> ViewAsClaims | None:
+    """The cookie's claims, or None for anything that is not a live view-as token.
+
+    Soft like `verify_token_safe`, and it has to be: this cookie rides beside a
+    perfectly good session, and an expired or forged one must cost the person
+    the MODE, never the session. Every caller treats None as «there is no mode
+    here» and carries on with the real user.
+    """
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except jwt.PyJWTError:
+        return None
+    if payload.get("typ") != "view_as":
+        return None
+    target = payload.get("sub")
+    actor = payload.get("act")
+    exp = payload.get("exp")
+    if not isinstance(target, str) or not target:
+        return None
+    if not isinstance(actor, str) or not actor:
+        return None
+    if not isinstance(exp, int | float):
+        return None
+    return ViewAsClaims(
+        target=target,
+        actor=actor,
+        session_id=_session_claim(payload),
+        expires_at=datetime.fromtimestamp(float(exp), UTC),
+    )
+
+
+async def view_as_target(
+    db: AsyncSession, token: str | None, real_user: Worker, session_id: str | None
+) -> tuple[Worker, ViewAsClaims] | None:
+    """The person this request is looking at, or None when there is no live mode.
+
+    Four questions, asked in this order on every request, and none of them is
+    answered once at the door:
+
+    - the cookie is a real, unexpired view-as token;
+    - it names THIS person and THIS device, so a copy taken from one browser
+      into another buys nothing — the thief would have to hold the actor's
+      session cookie as well, and then they are the actor;
+    - the actor still holds `view_as_other`. Taking the right away ends every
+      mode in flight on the holder's next request, which is what makes one
+      tick in «Системні ролі» an actual revocation;
+    - the target is somebody who can be looked at at all: not archived, and
+      not the actor themselves.
+
+    Shared by `get_current_user` and by the two session routes that read the
+    cookie without going through it, so the mode cannot be live on one and
+    absent on the other.
+    """
+    claims = read_view_as_claims(token)
+    if claims is None:
+        return None
+    if claims.actor != real_user.unique_code or claims.session_id != session_id:
+        return None
+    if Permission.VIEW_AS_OTHER not in permissions_for(real_user):
+        return None
+    res = await db.execute(select(Worker).where(Worker.unique_code == claims.target))
+    target = res.scalar_one_or_none()
+    if target is None or target.archived_at is not None or target.id == real_user.id:
+        return None
+    return target, claims
+
+
+def resolved_session_id(session_id: str | None, role: str, worker_code: str) -> str | None:
+    """The device id `get_current_user` would read from this very cookie.
+
+    For a routine cookie this is just its own `sid`. It exists for the other
+    kind: a pre-26.08 cookie carries no `sid` and is ADOPTED on sight, under an
+    id derived from the cookie itself (`session_id_for_cookie`), so it is that
+    ADOPTED id the mode was minted with and that `get_current_user` compares
+    against. A route reading `worker_code` by hand would compare against the raw
+    `None`, find no mode, and report `viewing_as: null` — every screen in the
+    panel answering as somebody else while the one strip that says so stays
+    dark, which is precisely the failure the banner exists to prevent.
+
+    The role condition is the same one adoption itself applies: a worker's cookie
+    is never adopted, so for them a missing `sid` really is None.
+    """
+    if session_id is not None:
+        return session_id
+    if role in password_2fa_roles():
+        return session_id_for_cookie(worker_code)
+    return None
+
+
+class ViewAsState(NamedTuple):
+    """`request.state.viewing_as`: who is looking, at whom, until when."""
+
+    actor: Worker
+    target: Worker
+    expires_at: datetime
+
+
+def viewing_as_of(request: Request) -> ViewAsState | None:
+    """The view-as mode this request is being served under, or None.
+
+    `getattr` with a default for the same reason as `session_id_of`: the state
+    is set by one dependency, and a route reached another way must read None
+    rather than raise AttributeError.
+    """
+    return getattr(request.state, "viewing_as", None)
+
+
 # Said to somebody holding a cookie for an account that has been archived.
 #
 # Deliberately NOT reused by the two login doors. Both of those answer an
@@ -890,6 +1086,34 @@ async def get_current_user(
     # must carry the SAME `sid` through, or every role change would leave a
     # phantom device in the list and the real one dead.
     request.state.session_id = session_id
+
+    # «Дивитися сайт очима іншого» («К-N15»), and deliberately the last thing
+    # this dependency does. By here the REAL user has passed the archive check,
+    # the version check, the device check, the Telegram rule and the LAN rule,
+    # so the mode can only ever be worn by a session that was already good —
+    # and the substitution is a return value, never a different `sub` fed back
+    # through the checks above.
+    view_as_cookie = request.cookies.get(VIEW_AS_COOKIE_PARAMS["key"])
+    if view_as_cookie:
+        seen = await view_as_target(db, view_as_cookie, user, session_id)
+        if seen is None:
+            # Expired, forged, carried in from another session, or the right
+            # has been taken away since it was minted. Losing the mode must
+            # never cost somebody their session, so the real user goes on
+            # working — and the dead cookie leaves the browser instead of
+            # being asked about on every request for the next half hour.
+            response.delete_cookie(key=VIEW_AS_COOKIE_PARAMS["key"], **VIEW_AS_COOKIE_DELETE_PARAMS)
+        else:
+            target, view_claims = seen
+            # The exit route is the single exception: it is a DELETE, and it
+            # is what turns the mode off.
+            exiting = request.method == "DELETE" and request.url.path == VIEW_AS_EXIT_PATH
+            if request.method != "GET" and not exiting:
+                raise HTTPException(status_code=403, detail=VIEW_AS_WRITE_REFUSAL)
+            request.state.viewing_as = ViewAsState(
+                actor=user, target=target, expires_at=view_claims.expires_at
+            )
+            return target
 
     return user
 

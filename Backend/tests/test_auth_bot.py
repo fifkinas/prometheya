@@ -803,6 +803,32 @@ async def test_an_appeal_is_not_posted_to_people_who_have_left(db, fake_bot, mak
     assert "АПЕЛЯЦІЯ" not in fake_bot.texts_for(sender_chat), "автор не оповіщає сам себе"
 
 
+async def test_an_appeal_skips_a_foreman_who_switched_appeals_off(db, fake_bot, make_worker):
+    """«К-N17»: the right still says who MAY be told, the preference removes
+    whoever asked not to be.
+
+    This fan-out is the one the first audit of the emitters missed. It sends
+    through telebot as `bot.send_message` rather than through
+    `telegram_service`, so a grep for `send_message(` never reached it — and a
+    message to every foreman in the plant, over one foreman's name, is exactly
+    the noise «К-N17» exists to let somebody decline."""
+    from database.models import WorkerNotificationPrefs
+
+    sender_chat = _chat_id()
+    await make_worker("sub_admin", tg_chat_id=str(sender_chat))
+    quiet_chat, live_chat = _chat_id(), _chat_id()
+    quiet = await make_worker("sub_admin", tg_chat_id=str(quiet_chat))
+    await make_worker("super_admin", tg_chat_id=str(live_chat))
+    db.add(WorkerNotificationPrefs(worker_id=quiet.id, mode="all", muted_kinds=["appeal"]))
+    await db.flush()
+    auth_bot.user_states[sender_chat] = {"stage": "appeal", "shift_id": "123"}
+
+    await auth_bot.process_appeal_step(_message(sender_chat, "Незгоден із виробітком"))
+
+    assert "АПЕЛЯЦІЯ ВІД" in fake_bot.texts_for(live_chat)
+    assert fake_bot.texts_for(quiet_chat) == "", "хто вимкнув апеляції, той їх не отримує"
+
+
 def test_the_bot_no_longer_picks_its_audience_from_a_role_list():
     """Structural, for the same reason the twin check in test_notifications.py
     is: a stale list looks exactly like a correct one from outside, so nothing

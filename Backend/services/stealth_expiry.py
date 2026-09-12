@@ -19,6 +19,7 @@ from core.permissions import Permission
 from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Worker
+from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.telegram_service import escape_html, notify_chats
 
@@ -96,7 +97,7 @@ async def expire_stealth() -> None:
             recipients = await workers_with_permission(
                 db, Permission.MANAGE_SYSTEM, skip_hidden=False
             )
-            chat_ids = {a.tg_chat_id for a in recipients}
+            chat_ids = await filter_chats(db, "stealth_expiry", recipients)
             if not chat_ids:
                 return
             # Names are typed by whoever entered the person, and the message

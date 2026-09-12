@@ -92,7 +92,7 @@ async def report_component_changes(checks: dict[str, bool]) -> None:
         message = "🟢 <b>Все відновилося</b> — усі частини системи знову відповідають."
 
     logger.warning("[HEALTH] components changed: down=%s", sorted(down) or "none")
-    chat_ids = await management_chat_ids()
+    chat_ids = await management_chat_ids("component_down")
     if chat_ids:
         await notify_chats(chat_ids, message)
 
