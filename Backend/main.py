@@ -287,6 +287,10 @@ CONSTRAINT_MESSAGES = {
     "ck_audio_settings_announce_gain": "Гучність оголошень має бути від 100 до 300 відсотків",
     "ck_audio_settings_speech_tempo": "Темп мовлення має бути від 60 до 110 відсотків",
     "ck_announcement_slots_gain": "Гучність оголошення має бути від 100 до 300 відсотків",
+    # «К-N12»: a slot may be read at its own pace, or at nobody's in particular.
+    "ck_announcement_slots_tempo": (
+        "Темп мовлення цього оголошення — від 60 до 110 %, або порожньо (як загальний)"
+    ),
     "ck_announcement_slots_audio_source": (
         "Запис оголошення буває або синтезований, або завантажений"
     ),

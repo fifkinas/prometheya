@@ -172,6 +172,11 @@ BEFORE_RETENTION = "f2a8c4e6b391"
 # in the plan to add by hand. See UI_TOGGLES_BY_HAND.
 BEFORE_WORKER_UI_TOGGLES = "a4c6e8f1d257"
 
+# b5d7f9a2c368 is the last revision before c7e9b1d3f479 gives each announcement
+# a reading speed of its own: one nullable INTEGER beside `gain`, and the same
+# thing to add by hand. See SLOT_TEMPO_BY_HAND.
+BEFORE_SLOT_TEMPO = "b5d7f9a2c368"
+
 failures: list[str] = []
 
 
@@ -1369,7 +1374,7 @@ INSERT INTO battery_configs (id, name, norm, is_active) VALUES
 #   * a sixth pack, `100017`, which pads to a serial whose check digit is
 #     wrong: every station would refuse it, so it is re-minted, not kept;
 #   * two of the five name no battery card -- one a card that does not exist,
-#     one none at all. That is refused, not repaired, so [21/30] reaches the floor
+#     one none at all. That is refused, not repaired, so [21/31] reaches the floor
 #     twice: the refusal, then the deploy once a person has pointed both packs
 #     at their card (PACKS_GIVEN_THEIR_CARD).
 #
@@ -1554,6 +1559,27 @@ UPDATE worker_ui_settings SET show_present = 'може', show_absent = false WHE
 
 
 # --------------------------------------------------------------------------
+# Applied at b5d7f9a2c368, just below c7e9b1d3f479: a per-announcement tempo
+# added by hand as TEXT, on the slots stage [7] left behind.
+#   * 9701 — 150 %, past the ceiling. Clamped to 110 rather than emptied: the
+#     direction was somebody's decision and only the distance is the rule's,
+#     which is how d7a3f9c2e815 treated the same number on the global knob.
+#   * 9702 — a word instead of a number. Emptied, and an empty tempo reads as
+#     «як загальний» — the tempo the row was already being read at.
+#   * 9703 — 30 %, under the floor. Clamped up to 60.
+#   * 9704 — 90 %, inside the range and left exactly as typed.
+#   * 9705 — nothing typed at all, and still nothing afterwards.
+# --------------------------------------------------------------------------
+SLOT_TEMPO_BY_HAND = """
+ALTER TABLE announcement_slots ADD COLUMN tempo TEXT;
+UPDATE announcement_slots SET tempo = '150'      WHERE id = 9701;
+UPDATE announcement_slots SET tempo = 'повільно' WHERE id = 9702;
+UPDATE announcement_slots SET tempo = '30'       WHERE id = 9703;
+UPDATE announcement_slots SET tempo = '90'       WHERE id = 9704;
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -1581,7 +1607,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/30] schema at {BEFORE}")
+        print(f"[1/31] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -1590,11 +1616,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/30] seeding a thoroughly broken database")
+        print("[2/31] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/30] alembic upgrade {MIDPOINT}")
+        print(f"[3/31] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -1603,12 +1629,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/30] drifting the schema the way production has drifted before")
+        print("[4/31] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/30] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/31] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -1626,7 +1652,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/30] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/31] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -1645,7 +1671,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/30] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/31] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -1659,7 +1685,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/30] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/31] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -1673,7 +1699,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/30] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/31] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -1687,7 +1713,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/30] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/31] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -1702,7 +1728,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/30] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/31] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -1718,7 +1744,7 @@ def main() -> int:
             PRICING_BEFORE = pricing_census(conn)
 
         print(
-            f"[12/30] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            f"[12/31] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
             "for the internship-date backfill to read"
         )
         subprocess.run(
@@ -1732,7 +1758,7 @@ def main() -> int:
             conn.execute(INTERNSHIP_HISTORY)
 
         print(
-            f"[13/30] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
+            f"[13/31] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
             "with no password, only one of which should be handed a grace window"
         )
         subprocess.run(
@@ -1746,14 +1772,14 @@ def main() -> int:
             conn.execute(PASSWORDLESS_MANAGERS)
 
         print(
-            f"[14/30] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
+            f"[14/31] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
             "weight was typed eight different ways, three of them unreadable"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(WEIGHTS_AS_TYPED)
 
         print(
-            f"[15/30] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
+            f"[15/31] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
             "wearing the bundle at the top with a hand-made right in each of his two "
             "overlay arrays, the director beside him under the other job title, and a "
             "stranger already sitting under the code the new bundle wants"
@@ -1778,7 +1804,7 @@ def main() -> int:
         # refusal at all. Pass one is the refusal; then the database is walked
         # back down and the stranger cleared, the way the refusal tells a human
         # to clear it; pass two is the deploy, and it is the one verify() reads.
-        print("[16/30] alembic upgrade head, over the stranger")
+        print("[16/31] alembic upgrade head, over the stranger")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1793,12 +1819,12 @@ def main() -> int:
             print("Refusing to touch one row is not the same as refusing to deploy.")
             return 1
 
-        print("[17/30] checking what the refusal protected")
+        print("[17/31] checking what the refusal protected")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_refusal(conn)
 
         print(
-            f"[18/30] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
+            f"[18/31] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
             "by hand and the post typed in by hand — the two things the refusal asks "
             "a human for"
         )
@@ -1838,7 +1864,7 @@ def main() -> int:
         # the captured cells — which is the log a director compares against the
         # staging rehearsal before the push to `main`.
         print(
-            f"[19/30] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
+            f"[19/31] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
             "cards named nine different ways and two specification lines, one of them "
             "naming a card that does not exist, and five people whose rights are not "
             "their bundle's"
@@ -1861,7 +1887,7 @@ def main() -> int:
             conn.execute(OVERLAYS_BEFORE_THE_SPLIT)
 
         print(
-            f"[20/30] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
+            f"[20/31] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
             "somebody started by hand: two settings rows under one id, tables with no key, "
             "a table code in Ukrainian and two that differ by case, six packs with short "
             "serials (one with a wrong check digit, two with no card), two post bundles"
@@ -1881,7 +1907,7 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(PRODUCTION_BY_HAND)
 
-        # The floor is reached twice here too, for the reason [16/30] gives:
+        # The floor is reached twice here too, for the reason [16/31] gives:
         # two packs name no card, which a3f7d1c5e982 refuses outright, and the
         # refusal and the deploy cannot both be true of one database. Pass one
         # must stop with both packs named and leave the floor as it found it;
@@ -1889,7 +1915,7 @@ def main() -> int:
         # stop at a3f7d1c5e982 rather than head, so the instructions somebody
         # typed in by hand can go in above the floor and below c6e2a8d4f175.
         print(
-            f"[21/30] alembic upgrade {BEFORE_INSTRUCTIONS}, over two packs with no card, "
+            f"[21/31] alembic upgrade {BEFORE_INSTRUCTIONS}, over two packs with no card, "
             "then again"
         )
         result = subprocess.run(
@@ -1931,7 +1957,7 @@ def main() -> int:
             return 1
 
         print(
-            "[22/30] four instructions somebody typed in by hand -- one addressed to nobody "
+            "[22/31] four instructions somebody typed in by hand -- one addressed to nobody "
             "under a blank title, one nameless on a card, one on a card that does not "
             f"exist, one filed properly -- then alembic upgrade {BEFORE_STATION_PIN}"
         )
@@ -1955,7 +1981,7 @@ def main() -> int:
         # The instructions stop one revision short of head so the table PIN
         # somebody added by hand can go in above them and below e7b3c9d5a216.
         print(
-            "[23/30] a table PIN started by hand -- a hash with no date, a date with no "
+            "[23/31] a table PIN started by hand -- a hash with no date, a date with no "
             "hash, the digits in clear, one done properly -- then alembic upgrade "
             f"{BEFORE_SKIP_RANGE}"
         )
@@ -1979,7 +2005,7 @@ def main() -> int:
         # Batch «К» from here, one stage per migration in the chain order, each
         # planting its own hand-made damage one revision short of the next.
         print(
-            "[24/30] a Drive pause end added by hand as text, typed before its start "
+            "[24/31] a Drive pause end added by hand as text, typed before its start "
             f"-- then alembic upgrade {BEFORE_RETENTION}"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -2000,7 +2026,7 @@ def main() -> int:
         skip_range_log = result.stdout
 
         print(
-            "[25/30] a retention row started by hand -- a second row, a TEXT column, an "
+            "[25/31] a retention row started by hand -- a second row, a TEXT column, an "
             "empty window, one under its floor and one over its ceiling -- then alembic "
             f"upgrade {BEFORE_WORKER_UI_TOGGLES}"
         )
@@ -2022,13 +2048,14 @@ def main() -> int:
         retention_log = result.stdout
 
         print(
-            "[26/30] the roster's two list switches added by hand -- one TEXT holding "
-            "«ні» and a word nobody can read, one with a NULL -- then alembic upgrade head"
+            "[26/31] the roster's two list switches added by hand -- one TEXT holding "
+            "«ні» and a word nobody can read, one with a NULL -- then alembic upgrade "
+            f"{BEFORE_SLOT_TEMPO}"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(UI_TOGGLES_BY_HAND)
         result = subprocess.run(
-            ["alembic", "upgrade", "head"],
+            ["alembic", "upgrade", BEFORE_SLOT_TEMPO],
             cwd=backend,
             env=env,
             capture_output=True,
@@ -2041,12 +2068,35 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[27/30] checking what it did")
+        print(
+            "[27/31] a per-announcement tempo added by hand as text -- one past the "
+            "ceiling, one under the floor, one a word nobody can read -- then alembic "
+            "upgrade head"
+        )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(SLOT_TEMPO_BY_HAND)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: the per-slot tempo could not be adopted from a hand-made column.")
+            print("On the plant's server that is the backend refusing to start.")
+            return 1
+        slot_tempo_log = result.stdout
+
+        print("[28/31] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             # First: it puts the export row back the way verify() expects it.
             verify_skip_range(conn, skip_range_log)
             verify_retention(conn, retention_log)
             verify_worker_ui_toggles(conn)
+            verify_slot_tempo(conn, slot_tempo_log)
             verify(conn)
             verify_production_floor(conn)
             verify_instructions(conn, instructions_log)
@@ -2057,21 +2107,21 @@ def main() -> int:
         # there is instead is eight rules that have never met a row. They meet
         # eleven here.
         print(
-            "[28/30] a battery card, a cell and a material at head, then every media "
+            "[29/31] a battery card, a cell and a material at head, then every media "
             "row the catalogue must refuse and the four it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(CATALOG_MEDIA_OWNERS)
             verify_catalog_media(conn)
 
-        # Still at head, and the same shape of stage as [28/30] above:
+        # Still at head, and the same shape of stage as [29/31] above:
         # d5c9b3e7a142 adds three columns to a table that already exists, so
         # there is no earlier revision to damage and no repair to rehearse.
         # What there is instead is three rules that have never met a row, and
         # a fourth that was rewritten to cover a seventh column -- the one
         # thing in this migration that can silently stop biting.
         print(
-            "[29/30] a battery card at head, then every bench fact the card must "
+            "[30/31] a battery card at head, then every bench fact the card must "
             "refuse and the three it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -2079,7 +2129,7 @@ def main() -> int:
             verify_bench_facts(conn)
 
         print(
-            f"[30/30] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
+            f"[31/31] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
             f"{BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -2107,6 +2157,7 @@ def main() -> int:
             check(False, "a3f7d1c5e982 comes back down over a floor with a scan on it")
         else:
             with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_slot_tempo_downgrade(conn)
                 verify_worker_ui_toggles_downgrade(conn)
                 verify_retention_downgrade(conn)
                 verify_skip_range_downgrade(conn)
@@ -2762,6 +2813,71 @@ def verify_worker_ui_toggles_downgrade(conn: psycopg.Connection) -> None:
         and one("SELECT show_employment_tint FROM worker_ui_settings WHERE worker_id = 9002")
         is False,
         "both switches are gone below b5d7f9a2c368, and the tint preference beside them stays",
+    )
+
+
+def verify_slot_tempo(conn: psycopg.Connection, log: str) -> None:
+    """What c7e9b1d3f479 made of a reading speed somebody typed in by hand."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n the per-announcement tempo -- adopted, clamped, then constrained")
+    check(
+        one(
+            "SELECT data_type FROM information_schema.columns "
+            "WHERE table_name = 'announcement_slots' AND column_name = 'tempo'"
+        )
+        == "integer",
+        "the hand-made TEXT tempo is an INTEGER now",
+    )
+    check(
+        one("SELECT tempo FROM announcement_slots WHERE id = 9701") == 110
+        and one("SELECT tempo FROM announcement_slots WHERE id = 9703") == 60,
+        "150 % comes out at the ceiling and 30 % at the floor -- somebody wanted this "
+        "announcement read faster or slower, and the rule decides only how far",
+    )
+    check(
+        one("SELECT tempo IS NULL FROM announcement_slots WHERE id = 9702"),
+        "a word nobody can read is emptied, which is «як загальний» -- the tempo the "
+        "announcement was already being read at",
+    )
+    check(
+        one("SELECT tempo FROM announcement_slots WHERE id = 9704") == 90
+        and one("SELECT tempo IS NULL FROM announcement_slots WHERE id = 9705"),
+        "90 % is somebody's decision and stays; a slot that asked for nothing still asks "
+        "for nothing, so the plant-wide knob still moves it",
+    )
+    check(
+        "150 % поза межами" in log and "«повільно» не є числом" in log,
+        "the deploy log names the clamped value and the unreadable one",
+    )
+    check(
+        refused(conn, "UPDATE announcement_slots SET tempo = 59 WHERE id = 9705")
+        and refused(conn, "UPDATE announcement_slots SET tempo = 111 WHERE id = 9705"),
+        "and ck_announcement_slots_tempo bites at both ends, the bounds the plant-wide "
+        "tempo has had since d7a3f9c2e815",
+    )
+
+
+def verify_slot_tempo_downgrade(conn: psycopg.Connection) -> None:
+    """c7e9b1d3f479 taken back down: every slot is read at the plant-wide tempo."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n and the per-announcement tempo taken back down")
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_name = 'announcement_slots' AND column_name = 'tempo'"
+        )
+        == 0
+        and one(
+            "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_announcement_slots_tempo'"
+        )
+        == 0,
+        "the tempo column and its CHECK are gone below c7e9b1d3f479",
+    )
+    check(
+        one("SELECT speech_tempo FROM audio_settings WHERE id = 1") == 110,
+        "and the plant-wide tempo every slot falls back to is untouched",
     )
 
 

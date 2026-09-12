@@ -2938,6 +2938,14 @@ class AnnouncementSlot(Base):
     # loudness decision. Applied at playback, like the global gain: the stored
     # mp3 stays the -14 LUFS master.
     gain: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # How fast THIS announcement is read, percent of the synthesiser's natural
+    # pace, exactly like `gain` above: NULL means «як загальний» — the row
+    # follows audio_settings.speech_tempo and keeps following it when that knob
+    # moves («К-N12», owner 11.09.2026: the safety notice is not read at the
+    # speed of the lunch call). Baked into the mp3 at synthesis like the global
+    # tempo, so a change here makes the row stale and the panel says so. Same
+    # bounds as ck_audio_settings_speech_tempo; message in CONSTRAINT_MESSAGES.
+    tempo: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     audio: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     audio_hash: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -2972,6 +2980,12 @@ class AnnouncementSlot(Base):
         CheckConstraint(
             "gain IS NULL OR (gain >= 100 AND gain <= 300)",
             name="ck_announcement_slots_gain",
+        ),
+        # The bounds of the plant-wide tempo, for the same reason it has them;
+        # NULL is allowed because NULL is «як загальний», not a speed.
+        CheckConstraint(
+            "tempo IS NULL OR (tempo >= 60 AND tempo <= 110)",
+            name="ck_announcement_slots_tempo",
         ),
         CheckConstraint(
             "audio_source IN ('tts', 'upload')",

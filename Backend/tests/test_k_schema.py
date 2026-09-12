@@ -297,3 +297,63 @@ class TestWorkerUiToggles:
             )
         ).one()
         assert tuple(row) == (True, False)
+
+
+class TestSlotTempo:
+    """c7e9b1d3f479, «К-N12»: one announcement read slower than the rest."""
+
+    NAME = "ck_announcement_slots_tempo"
+
+    @pytest.fixture
+    async def slot(self, db) -> int:
+        return await one(
+            db,
+            "INSERT INTO announcement_slots (time, text) "
+            "VALUES (TIME '10:20', 'Перевірка темпу') RETURNING id",
+        )
+
+    @pytest.mark.parametrize("bad", [59, 111, 0, -100])
+    async def test_a_tempo_outside_the_range_is_refused(self, db, slot, bad):
+        name = await refusal(
+            db, "UPDATE announcement_slots SET tempo = :v WHERE id = :i", v=bad, i=slot
+        )
+        assert name == self.NAME
+
+    @pytest.mark.parametrize("good", [60, 110, 95, None])
+    async def test_the_bounds_and_the_general_tempo_are_accepted(self, db, slot, good):
+        await accepted(db, "UPDATE announcement_slots SET tempo = :v WHERE id = :i", v=good, i=slot)
+
+    async def test_a_new_slot_asks_for_no_tempo_of_its_own(self, db, slot):
+        """NULL is «як загальний», so a slot nobody edited follows the plant-wide
+        knob — including when that knob later moves."""
+        assert await one(db, "SELECT tempo FROM announcement_slots WHERE id = :i", i=slot) is None
+
+    def test_the_message_is_the_plans(self):
+        assert CONSTRAINT_MESSAGES[self.NAME] == (
+            "Темп мовлення цього оголошення — від 60 до 110 %, або порожньо (як загальний)"
+        )
+
+    async def test_the_repair_clamps_into_the_range_and_leaves_the_rest(self, db, slot):
+        await db.execute(text(f"ALTER TABLE announcement_slots DROP CONSTRAINT {self.NAME}"))
+        planted = {}
+        for label, value in (("надто швидко", 150), ("надто повільно", 30), ("як просили", 90)):
+            planted[label] = await one(
+                db,
+                "INSERT INTO announcement_slots (time, text, tempo) "
+                "VALUES (TIME '10:20', :t, :v) RETURNING id",
+                t=label,
+                v=value,
+            )
+
+        await run_repair(db, load("c7e9b1d3f479_slot_tempo"))
+
+        read = "SELECT tempo FROM announcement_slots WHERE id = :i"
+        # Somebody wanted the reading changed in that direction; the rule
+        # decides only how far it may go. d7a3f9c2e815 clamped the plant-wide
+        # knob the same way.
+        assert await one(db, read, i=planted["надто швидко"]) == 110
+        assert await one(db, read, i=planted["надто повільно"]) == 60
+        # A tempo inside the range is somebody's decision, and a slot that
+        # asked for nothing keeps asking for nothing.
+        assert await one(db, read, i=planted["як просили"]) == 90
+        assert await one(db, read, i=slot) is None

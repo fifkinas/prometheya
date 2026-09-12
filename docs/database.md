@@ -800,7 +800,7 @@ before it goes back on — the six have been under it since `e8b3d5f2a7c4` and `
 one statement after it is created — and the migration says so rather than leaving a reader to
 wonder why a repair-then-constrain migration has no repair. A recreate is exactly the operation
 that can silently come back covering the wrong set of columns, so `check_migration_repairs.py`
-stage `[29/30]` writes a newline into `weld_strip` at head and asserts the refusal.
+stage `[30/31]` writes a newline into `weld_strip` at head and asserts the refusal.
 
 What the plant's database prints: three columns added and no value invented. Every card comes out
 of this migration exactly as it went in.
@@ -848,7 +848,7 @@ somebody's day. Workers and workplaces are SET NULL on events and units: a perso
 deleted, or a table taken off the floor, leaves the scan standing with nobody attributed.
 
 **Repair-then-constrain, for a floor somebody started by hand** (invariant 10). The five tables are
-new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/30]`
+new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/31]`
 builds the shapes a psql session would have left:
 
 - `production_settings`: every row but `id = 1` is deleted (named in the log) before the singleton
@@ -871,7 +871,7 @@ builds the shapes a psql session would have left:
 - **One shape is refused, not repaired:** a pack whose `battery_id` is NULL or names no card. The
   card cannot be guessed and the pack cannot be dropped, so the migration stops with every such
   pack named, nothing applied, and the fix left to a person (point it at its card, or delete a
-  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/30]`.
+  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/31]`.
 - Each adopted table gets the `id` the rest relies on: a primary key on `id` (a NULL or repeated
   id renumbered past the highest first, counted in the log) and a sequence default set past the
   ids typed in by hand, so the application's first INSERT cannot land on one.
@@ -927,7 +927,7 @@ deleted takes its files with it.
 
 **Repair-then-constrain, for an instructions table somebody started by hand** (invariant 10).
 `instruction_media` is created plainly, because its rows are files the upload route decoded.
-`instructions` is adopted, and `check_migration_repairs.py` stage `[22/30]` plants a table with no
+`instructions` is adopted, and `check_migration_repairs.py` stage `[22/31]` plants a table with no
 key, TEXT columns and no `is_published`:
 
 - the `id` is made whole as in `a3f7d1c5e982`, and missing columns are added with their defaults.
@@ -962,7 +962,7 @@ hash would promise a PIN nobody can use, and a hash with no date would be a PIN 
 
 **Repair-then-constrain, for two columns somebody added by hand** (invariant 10). Two nullable
 columns are the easiest thing in the plan to add from psql, so both are adopted, and
-`check_migration_repairs.py` stage `[23/30]` plants them as TEXT and a naive TIMESTAMP with four rows:
+`check_migration_repairs.py` stage `[23/31]` plants them as TEXT and a naive TIMESTAMP with four rows:
 
 - a hash that is not a bcrypt string is cleared first. The login checks nothing else, so it never
   worked, and a hand-made value is most likely the digits themselves, which must not stay in the
@@ -976,7 +976,7 @@ columns are the easiest thing in the plan to add from psql, so both are adopted,
 - only then the CHECK.
 
 The downgrade drops the CHECK and both columns, and every PIN with them; the people stay
-(`[30/30]` checks both). The `worker_sessions` rows a PIN opened are ordinary sessions and expire on
+(`[31/31]` checks both). The `worker_sessions` rows a PIN opened are ordinary sessions and expire on
 their own. How the digits are used — the login, the rank ladder on the dossier's set, the journal —
 is `docs/auth.md`, «The table PIN».
 
@@ -1002,9 +1002,9 @@ screen that showed it would promise a pause the export never applies.
   before its start**; a valid longer range typed by hand is left alone rather than overwritten;
 - only then the CHECK.
 
-`check_migration_repairs.py` stage `[24/30]` plants the column as TEXT holding «08.09.2026» against a
+`check_migration_repairs.py` stage `[24/31]` plants the column as TEXT holding «08.09.2026» against a
 start of 10.09.2026 and asserts the end becomes the start; the other cases are in
-`tests/test_k_schema.py`. The downgrade drops the CHECK and the column (`[30/30]`); a pause running
+`tests/test_k_schema.py`. The downgrade drops the CHECK and the column (`[31/31]`); a pause running
 at that moment shrinks to its first day, which `skip_upload_date` still holds.
 
 ## How long the plant remembers (`retention_settings`, `a4c6e8f1d257`)
@@ -1033,11 +1033,11 @@ so changing one was a deploy. Four move into one row, `id = 1` pinned by
   CHECK; each column added where missing and a non-integer one read as a number where it is one; an
   empty window takes the seed and an out-of-range one is clamped into its bounds, each named in the
   log with the value it had; then NOT NULL, the defaults, the five CHECKs and row 1 if absent.
-  `check_migration_repairs.py` stage `[25/30]` plants a second row, a TEXT column, an empty window,
+  `check_migration_repairs.py` stage `[25/31]` plants a second row, a TEXT column, an empty window,
   10 days and 5000 days; `tests/test_k_schema.py` runs the repair itself over the same shapes.
 - The singleton line is new copy: «Налаштування зберігання даних зберігаються одним рядком».
 
-The downgrade drops the table (`[30/30]`): one release back every window is a constant again, and
+The downgrade drops the table (`[31/31]`): one release back every window is a constant again, and
 those constants are what the row was seeded from. Until the service lands, the four cleanups still
 read their constants — the row and the code agree because the seed copied them.
 
@@ -1055,9 +1055,36 @@ or the default, is both lists shown.
   non-boolean one read as a boolean where it is one (true/false, t/f, 1/0, «так»/«ні») and emptied
   where it is not; an empty switch becomes TRUE — «nobody said», not «hide this list» — while a
   deliberate FALSE stays; then NOT NULL and the default. `check_migration_repairs.py` stage
-  `[26/30]` plants a TEXT column holding «ні» and an unreadable word, and a NULL beside a deliberate
-  false, on the two settings rows stage `[9/30]` left behind.
-- The downgrade drops both columns (`[30/30]`); the tint preference beside them stays.
+  `[26/31]` plants a TEXT column holding «ні» and an unreadable word, and a NULL beside a deliberate
+  false, on the two settings rows stage `[9/31]` left behind.
+- The downgrade drops both columns (`[31/31]`); the tint preference beside them stays.
+
+## One announcement read slower than the rest (`announcement_slots.tempo`, `c7e9b1d3f479`)
+
+Batch К, item К-N12 (owner, 11.09.2026). How fast the synthesiser reads was one number for the
+whole plant (`audio_settings.speech_tempo`); the safety notice and the lunch call are not the same
+reading-speed decision. `tempo INTEGER NULL` is this slot's own speed in percent, and NULL is «як
+загальний» — the row follows the plant-wide knob and keeps following it when that knob moves.
+
+**`ck_announcement_slots_tempo`**: `tempo IS NULL OR (tempo >= 60 AND tempo <= 110)`, message
+«Темп мовлення цього оголошення — від 60 до 110 %, або порожньо (як загальний)». The bounds are
+`ck_audio_settings_speech_tempo`'s, for the same reasons; the shape is `gain`'s exactly — a
+nullable per-slot override of a plant-wide knob rather than a value copied down into every row.
+
+- **The deploy changes no sound.** Every existing row arrives with `tempo` NULL, so
+  `effective_tempo` reads what it read yesterday and no `audio_hash` moves. What changes after it
+  is only which rows a move of the global slider re-voices: the ones that never asked for a tempo
+  of their own (question 15a).
+- **Repair-then-constrain** for a column added from the plan: it is added only where missing; a
+  hand-made column of another type is read as a whole number where it is one and emptied where it
+  is not (an unreadable tempo is «як загальний», which is what the row was already doing); a number
+  outside 60–110 is clamped into the range rather than emptied, the way `d7a3f9c2e815` clamped a
+  hand-typed 150 on the global knob — the direction was somebody's decision and only the distance
+  is the rule's — and each clamp is named in the deploy log with the value it had; then the CHECK.
+  `check_migration_repairs.py` stage `[27/31]` plants the column as TEXT holding 150, «повільно»,
+  30 and 90 across four slots; `tests/test_k_schema.py` runs the repair itself over the same shapes.
+- The downgrade drops the CHECK and the column (`[31/31]`); one release back every announcement is
+  read at the plant-wide tempo again, which is what all of them were read at before.
 
 ## Indexes and performance
 
