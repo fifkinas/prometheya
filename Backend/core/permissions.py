@@ -167,6 +167,17 @@ class Permission(str, Enum):
     # MANAGE_SYSTEM does not imply it, as it did not imply MANAGE_POSTS: the
     # key to the audit log is not the key to the shop floor.
     MANAGE_PRODUCTION = "manage_production"
+    # Seeing the site exactly as one other person sees it — their menu, their
+    # screens, their refusals — for thirty read-only minutes, without their
+    # password and without becoming them: the real session stays the actor's,
+    # every write is refused, and the journal signs both lines with the actor's
+    # own name. «К-N15» (owner, 11.09.2026, question 18a).
+    #
+    # Seeded to «Програміст» and to nobody else (f1b3c5e7a802), the
+    # DELETE_ACTION_LOGS precedent above: wearing another person's screen is
+    # maintenance, and the director is who the journal is a record of. Like
+    # every right it is data — one tick in «Системні ролі» puts it anywhere.
+    VIEW_AS_OTHER = "view_as_other"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -209,4 +220,5 @@ PERMISSION_LABELS = {
     Permission.PRINT_FOR_OTHERS: "Друкує етикетки за інших",
     Permission.VIEW_PRODUCTION: "Бачить виробництво за сканами",
     Permission.MANAGE_PRODUCTION: "Керує виробництвом: столи, поточний виріб, брак",
+    Permission.VIEW_AS_OTHER: "Дивиться сайт очима іншого",
 }

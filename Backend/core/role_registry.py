@@ -239,6 +239,11 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.PRINT_FOR_OTHERS,
             Permission.VIEW_PRODUCTION,
             Permission.MANAGE_PRODUCTION,
+            # 11.09.2026, f1b3c5e7a802 («К-N15»): the read-only view-as, this
+            # bundle and no other — the DELETE_ACTION_LOGS precedent above,
+            # for the same reason. It is the second right that makes this
+            # bundle more than «Директор», and both are maintenance keys.
+            Permission.VIEW_AS_OTHER,
         ],
     ),
     # The person who settles the working day, one step under the two who own

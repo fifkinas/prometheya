@@ -23,6 +23,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from core.permissions import PERMISSION_LABELS, Permission
+from core.role_registry import BUILTIN_ROLES
 from main import CONSTRAINT_MESSAGES
 
 # asyncio_mode is `auto` (pytest.ini), so async tests need no marker of their own.
@@ -667,3 +669,80 @@ class TestNotificationPrefs:
         # mode at all, which the NOT NULL below would otherwise stop on.
         assert rows[other.id] == ("all", ["low_stock"])
         assert rows[empty.id] == ("all", ["shift_closed"])
+
+
+class TestViewAsOther:
+    """f1b3c5e7a802, «К-N15»: one bundle may see the site as somebody else."""
+
+    RIGHT = "view_as_other"
+
+    def migration(self) -> ModuleType:
+        return load("f1b3c5e7a802_view_as_other")
+
+    def test_the_migration_names_the_bundle_the_image_ships(self):
+        """The migration spells its strings out and imports nothing from
+        `core.*`, which is the doctrine -- and exactly the arrangement in
+        which two copies drift apart without a word."""
+        migration = self.migration()
+
+        assert Permission.VIEW_AS_OTHER.value == migration.VIEW_AS_OTHER
+        holders = [
+            code
+            for code, record in BUILTIN_ROLES.items()
+            if Permission.VIEW_AS_OTHER in record.permissions
+        ]
+        assert holders == migration.BUILTIN_HOLDERS == ["programmer"]
+
+    def test_the_right_carries_the_plans_label(self):
+        assert PERMISSION_LABELS[Permission.VIEW_AS_OTHER] == "Дивиться сайт очима іншого"
+
+    def test_the_right_is_declared_last(self):
+        """PERMISSION_ORDER is declaration order and that order is the column
+        order of the rights matrix: appended, every column the director
+        already knows stays where he last saw it."""
+        assert list(Permission)[-1] is Permission.VIEW_AS_OTHER
+
+    async def test_only_the_programmer_was_seeded(self, db):
+        rows = await db.execute(
+            text("SELECT role_code FROM role_permissions WHERE permission_code = :r"),
+            {"r": self.RIGHT},
+        )
+        assert set(rows.scalars().all()) == {"programmer"}
+
+    async def test_the_seed_may_run_twice(self, db):
+        """ON CONFLICT DO NOTHING: a re-run, or a director who ticked the right
+        himself between a deploy and a rollback, must not meet
+        uq_role_permissions_role_perm and stop the backend from starting."""
+        migration = self.migration()
+        arm = {"rights": migration.RIGHTS, "codes": migration.BUILTIN_HOLDERS}
+
+        assert await one(db, migration.BUILTIN_ARM, **arm) == 0
+
+        await db.execute(
+            text("DELETE FROM role_permissions WHERE permission_code = :r"), {"r": self.RIGHT}
+        )
+        assert await one(db, migration.BUILTIN_ARM, **arm) == 1
+
+    async def test_the_arm_passes_over_a_code_that_is_no_longer_builtin(self, db):
+        """A row under a builtin code that is not the image's is somebody's own
+        bundle -- the guard a3f7d1c5e982 put on its own arm, and the reason a
+        migration may not hand full authority to whoever happens to wear it."""
+        migration = self.migration()
+        await db.execute(
+            text("DELETE FROM role_permissions WHERE permission_code = :r"), {"r": self.RIGHT}
+        )
+        await db.execute(text("UPDATE roles SET is_builtin = false WHERE code = 'programmer'"))
+
+        added = await one(
+            db, migration.BUILTIN_ARM, rights=migration.RIGHTS, codes=migration.BUILTIN_HOLDERS
+        )
+
+        assert added == 0
+        assert (
+            await one(
+                db,
+                "SELECT count(*) FROM role_permissions WHERE permission_code = :r",
+                r=self.RIGHT,
+            )
+            == 0
+        )

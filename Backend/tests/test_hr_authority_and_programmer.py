@@ -122,7 +122,13 @@ class TestTheProgrammerAtTheTop:
         programmer_rights = set(permissions_for_role("programmer"))
 
         assert owner_rights - programmer_rights == set()
-        assert programmer_rights - owner_rights == {Permission.DELETE_ACTION_LOGS}
+        # VIEW_AS_OTHER joined it on 11.09.2026 («К-N15», f1b3c5e7a802) for the
+        # same reason and on the same precedent: a maintenance key, not a
+        # management one, and the director is who the journal is a record of.
+        assert programmer_rights - owner_rights == {
+            Permission.DELETE_ACTION_LOGS,
+            Permission.VIEW_AS_OTHER,
+        }
 
 
 class TestSupervisionDidNotMoveWithHer:
