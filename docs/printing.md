@@ -275,6 +275,55 @@ docker compose exec backend printenv | grep PRINTER_
 
 A `MOCK` in that first column is fixed **without a deploy**, on the «Принтери та формати» screen: the «Пристрій» field is the same column.
 
+## Хто друкує за кого (Л-1)
+
+`POST /print/mobile` accepts a `target_worker_code`. Until 12.09.2026 two rules decided who
+could name one, and they disagreed. `foreman_service.get_allowed_workers` narrowed the roster
+only for the two posts hardcoded in `SENIOR_TRADES` and never looked at a right;
+`printer_service.submit_mobile_print_job` looked at rights first. A senior appointed before Д1
+wears the builtin `sub_admin` bundle, which holds `VIEW_ALL_LOGS` — so the roster screen
+narrowed him to his own trade while every other screen handed him the whole plant. That is the
+«странно» the owner reported.
+
+There is one rule now, `foreman_service.reach_of(user) -> Reach`, and both callers read it.
+
+| reach | when | who that is |
+|---|---|---|
+| `plant` | `VIEW_ALL_LOGS` is held | every visible person, hidden and not-yet-started included |
+| `trade` | the post is a `SENIOR_TRADES` key | that ділянка and its trainees, plus management |
+| `no_trade` | neither | nobody but oneself |
+
+The gate is two stages and the order matters: the right is checked before any lookup, so a
+caller who may print for nobody learns nothing about which payroll numbers exist.
+
+| refusal | when |
+|---|---|
+| «Друк за іншого працівника: у вас немає права «Друкує етикетки за інших». Попросіть директора додати його вашій посаді.» | `PRINT_FOR_OTHERS` is not held (403) |
+| «Друк за іншого працівника: ваша посада не прив'язана до жодної ділянки, а без права «Бачить явку і виробіток усіх» друк за інших можливий лише для своєї ділянки. Попросіть директора додати це право вашій посаді.» | the right is held and `reach_of` is `no_trade` (403) |
+| «Працівника з таким номером не знайдено» | no such payroll number on the floor today (404) |
+| «{ПІБ} не з вашої ділянки — етикетки для нього друкує бригадир.» | `trade` reach, target on somebody else's roster (403) |
+
+The `plant` branch has no `on_the_floor_today` filter of its own, deliberately: the control
+panel's leaderboard lists hidden and not-yet-started people with a print button on each card,
+and a filter here would put a 404 under a button its reader is looking at.
+
+**The sticker series is a suggestion, never a rule.** `core/print_roles.py` maps a post onto
+`welder` or `solderer`, and `GET /foreman/workers` carries the answer as `print_role` on every
+row; both print screens prefill «Роль» from it on every pick and both leave it editable. A
+person's task differs from their post often enough — a solderer sent to the welding bench for a
+morning — and a senior cannot change a post himself, so a refusal here would name a cause its
+reader has no way to repair. A trainee post inherits the trade its `trainee_next_posts` names
+when that is unambiguous; a trainee of two trades, and every post that does neither trade,
+answer nothing, and the picker says so rather than starting on a guess.
+
+`print_roles.py` is the third place that maps a post onto a trade — `SENIOR_TRADES` and the
+client's `TRADE_GROUPS` are the other two. `tests/test_print_role_hint.py` is what holds the
+three in step until «Л-2a» turns them into one column of «Довідник посад».
+
+**Л-1 carries no migration.** No table, no column, no constraint: there is no harness stage for
+it and no `CONSTRAINT_MESSAGES` line, and the stage count stays where К wave 1 left it. Nothing
+is missing — do not go looking for it.
+
 ## Unit QR label (З-0/З-2)
 
 Every assembled battery carries a label with a QR of its serial — ten digits, nine of a counter and a Luhn check digit (`core/serials.py`) — and every station after assembly reads it with a wedge scanner. The payload is **the bare ten digits** (owner decision): the scanner types exactly what the symbol holds into whatever input has the focus, so a URL or a prefix would be typed into the page too. The check digit is for the other path, a scuffed label typed by hand: one wrong digit is refused instead of landing on another real pack.

@@ -9,6 +9,13 @@ so a second hardcoded list here would go stale the first time it did.
 Every assertion is about the ids this test created. The suite runs against the
 real schema and a database that already has people in it, so «no solderer is
 on the list» would be a statement about the fixture data, not about the rule.
+
+Every senior here wears «Старший», and that is load-bearing since «Л-1». The
+narrowing belongs to a person who does NOT hold VIEW_ALL_LOGS: whoever may
+read the whole plant's output reads the whole plant's people, and the last
+case below pins it. These fixtures used to wear «Бригадир» — a bundle that
+holds that right — so they asserted the trade rule against people the rest of
+the system was already handing the plant to.
 """
 
 import pytest
@@ -43,7 +50,7 @@ async def test_a_senior_solderer_sees_the_whole_soldering_trade(db, make_worker)
     await trainee_post(
         db, "trainee_solderer", ["solderer", "connector_solderer"], "Стажер паяльник"
     )
-    senior = await make_worker("sub_admin", specialization="senior_solderer")
+    senior = await make_worker("senior", specialization="senior_solderer")
     solderer = await make_worker("worker", specialization="solderer")
     connectors = await make_worker("worker", specialization="connector_solderer")
     trainee = await make_worker("worker", specialization="trainee_solderer")
@@ -62,7 +69,7 @@ async def test_a_senior_welder_sees_welders_and_the_trainees_who_will_be_welders
     await trainee_post(
         db, "trainee_solderer", ["solderer", "connector_solderer"], "Стажер паяльник"
     )
-    senior = await make_worker("sub_admin", specialization="senior_welder")
+    senior = await make_worker("senior", specialization="senior_welder")
     welder = await make_worker("worker", specialization="welder")
     his_trainee = await make_worker("worker", specialization="trainee_welder")
     other_trainee = await make_worker("worker", specialization="trainee_solderer")
@@ -82,8 +89,8 @@ async def test_a_trainee_whose_trade_is_undecided_is_on_every_seniors_list(db, m
     because a dictionary row had an empty column.
     """
     await trainee_post(db, "trainee", None, "Стажер")
-    solderers = await make_worker("sub_admin", specialization="senior_solderer")
-    welders = await make_worker("sub_admin", specialization="senior_welder")
+    solderers = await make_worker("senior", specialization="senior_solderer")
+    welders = await make_worker("senior", specialization="senior_welder")
     undecided = await make_worker("worker", specialization="trainee")
 
     assert await sees(db, solderers, undecided)
@@ -114,9 +121,28 @@ async def test_a_senior_still_sees_management_whatever_their_trade(db, make_work
     would have been lost with that arm and is not, because the post now hands
     out a management bundle of its own.
     """
-    senior = await make_worker("sub_admin", specialization="senior_welder")
+    senior = await make_worker("senior", specialization="senior_welder")
     director = await make_worker("super_admin", specialization="director")
     shift_lead = await make_worker("shift_lead", specialization="shift_supervisor")
 
     assert await sees(db, senior, director)
     assert await sees(db, senior, shift_lead)
+
+
+async def test_a_view_all_logs_holder_on_a_senior_post_sees_the_plant(db, make_worker):
+    """«Л-1», and the owner's report of 12.09.2026 that rights «behave strangely».
+
+    A senior appointed before D1 still wears «Бригадир», VIEW_ALL_LOGS and all.
+    The post filter used to read the post alone, so that man was cut down to
+    welders on this one list while every other screen in the system — the
+    leaderboard, the print route, the whole-plant roster of his own phone —
+    handed him the plant. One job title, two answers, neither of them wrong on
+    its own. The right decides now, and the trade rule above is what a senior
+    without that right gets.
+    """
+    pre_d1 = await make_worker("sub_admin", specialization="senior_welder")
+    solderer = await make_worker("worker", specialization="solderer")
+    packer = await make_worker("worker", specialization="packer")
+
+    assert await sees(db, pre_d1, solderer)
+    assert await sees(db, pre_d1, packer)

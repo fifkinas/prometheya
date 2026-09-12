@@ -26,6 +26,30 @@ vi.mock('@/features/profile/MyProfileModal', () => ({
     default: () => <div>profile-modal-stub</div>,
 }));
 
+// The roster behind «Друк за працівника» («Л-1»). A real one, not a stub of
+// the section: what this file has to prove is that three taps reach the print
+// call with the right four answers.
+const roster = vi.hoisted(() => ({
+    workers: [
+        {
+            id: 7,
+            unique_code: '031',
+            full_name: 'Шевчук Андрій',
+            system_role: 'post_12',
+            specialization: 'welder',
+            is_hidden: false,
+            spec_order: 3,
+            photo_version: null,
+            print_role: 'welder',
+        },
+    ],
+    refetch: vi.fn(),
+}));
+
+vi.mock('@/features/foreman/api/foremanQueries', () => ({
+    useWorkersQuery: () => ({ data: roster.workers, error: null, refetch: roster.refetch }),
+}));
+
 const stats: WorkerStats = {
     today: 12,
     last_active: 9,
@@ -125,6 +149,86 @@ describe('Dashboard tabs', () => {
             expect(screen.getByText('Вийти з акаунта')).toBeInTheDocument();
             expect(screen.getByText('Панель керування')).toBeInTheDocument();
         }
+    });
+});
+
+/**
+ * «Друк за працівника» («Л-1»).
+ *
+ * Before it, the cabinet's «Друк» tab printed for the holder of the phone and
+ * nobody else, so a senior's labels for his own welder were run off the
+ * senior's own number — and the two men's output was wrong for the month,
+ * which is what pay is counted on.
+ */
+describe('Dashboard printing for somebody else', () => {
+    it('offers nothing of the sort to a cabinet that was handed no reach', async () => {
+        const user = userEvent.setup();
+        renderCabinet();
+
+        await user.click(screen.getByRole('tab', { name: 'Друк' }));
+
+        expect(screen.queryByText('Друк за працівника')).not.toBeInTheDocument();
+        expect(screen.queryByRole('group', { name: 'Працівник' })).not.toBeInTheDocument();
+    });
+
+    it('reaches the printer in three taps, with the sticker the post suggests', async () => {
+        const user = userEvent.setup();
+        const onPrint = vi.fn();
+        renderCabinet({
+            printForOthers: { foremanCode: '042', isPrinting: false, onPrint },
+        });
+
+        // Tap one: the tab. Tap two: the face. Tap three: print.
+        await user.click(screen.getByRole('tab', { name: 'Друк' }));
+        await user.click(screen.getByRole('button', { name: /Шевчук Андрій/ }));
+        await user.click(screen.getByRole('button', { name: 'Друкувати' }));
+
+        expect(onPrint).toHaveBeenCalledWith({
+            targetWorkerCode: '031',
+            targetName: 'Шевчук Андрій',
+            printRole: 'welder',
+            amount: 1,
+            startFrom: 1,
+        });
+    });
+
+    it('says whose output the labels land in', async () => {
+        const user = userEvent.setup();
+        renderCabinet({
+            printForOthers: { foremanCode: '042', isPrinting: false, onPrint: vi.fn() },
+        });
+
+        await user.click(screen.getByRole('tab', { name: 'Друк' }));
+
+        expect(
+            screen.getByText('Етикетки підуть на його номер і в його виробіток, не у ваш.'),
+        ).toBeInTheDocument();
+    });
+
+    it('asks for a person instead of printing for nobody', async () => {
+        const user = userEvent.setup();
+        const onPrint = vi.fn();
+        renderCabinet({
+            printForOthers: { foremanCode: '042', isPrinting: false, onPrint },
+        });
+
+        await user.click(screen.getByRole('tab', { name: 'Друк' }));
+        await user.click(screen.getByRole('button', { name: 'Друкувати' }));
+
+        expect(onPrint).not.toHaveBeenCalled();
+        expect(screen.getByRole('alert')).toHaveTextContent('Оберіть працівника');
+    });
+
+    it('keeps its own button out of reach while a run is on its way', async () => {
+        const user = userEvent.setup();
+        renderCabinet({
+            printForOthers: { foremanCode: '042', isPrinting: true, onPrint: vi.fn() },
+        });
+
+        await user.click(screen.getByRole('tab', { name: 'Друк' }));
+
+        // Paper is irreversible, and the plant numbers its labels.
+        expect(screen.getByRole('button', { name: 'Друкуємо…' })).toBeDisabled();
     });
 });
 

@@ -664,8 +664,14 @@ async def test_an_offline_replay_cannot_credit_output_to_people_off_the_roster(
 
 async def test_a_senior_solderer_cannot_mark_a_welder(client, make_worker, auth_cookie):
     """The roster narrowing keys off the `senior_solderer` SPECIALIZATION: that
-    foreman sees solderers only, so a welder is off his list either way."""
-    senior = await make_worker("sub_admin", specialization="senior_solderer")
+    foreman sees solderers only, so a welder is off his list either way.
+
+    On «Старший», and since «Л-1» that is the whole point: the narrowing is
+    what somebody without VIEW_ALL_LOGS gets. This fixture wore «Бригадир»,
+    which holds that right, so it asserted the trade rule against a man the
+    rest of the system was already handing the plant to.
+    """
+    senior = await make_worker("senior", specialization="senior_solderer")
     welder = await make_worker("worker", specialization="welder")
     solderer = await make_worker("worker", specialization="solderer")
 
@@ -735,8 +741,12 @@ async def test_a_senior_can_still_mark_management(client, make_worker, auth_cook
     so the narrowing dropped every manager out of his roster, and nobody could
     mark the director's attendance at all. That silently reversed the 2026-08
     decision to put management back on the list (owner report, 19.08.2026).
+
+    On «Старший» since «Л-1», for the reason spelled out in
+    test_a_senior_solderer_cannot_mark_a_welder above: a bundle holding
+    VIEW_ALL_LOGS is not narrowed at all any more, so it could not show this.
     """
-    senior = await make_worker("sub_admin", specialization="senior_welder")
+    senior = await make_worker("senior", specialization="senior_welder")
     director = await make_worker("super_admin", specialization="director")
     welder = await make_worker("worker", specialization="welder")
     solderer = await make_worker("worker", specialization="solderer")

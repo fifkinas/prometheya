@@ -2,8 +2,10 @@ import json
 import os
 import secrets
 import traceback
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
@@ -24,6 +26,7 @@ from core.role_registry import (
     supervisor_roles,
 )
 from core.schemas import SyncShiftRequest
+from core.security import permissions_for
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -136,6 +139,50 @@ SENIOR_TRADES: dict[str, frozenset[str]] = {
 }
 
 
+@dataclass(frozen=True)
+class Reach:
+    """How far one person's roster reaches, and with it their print.
+
+    Three answers, and every screen that asks «whose people are these» takes
+    them from here. Until «Л-1» there were two rules in two files. The roster
+    (`get_allowed_workers`) narrowed on the POST alone and never read a right;
+    the print route read the rights first and the post second. A senior
+    appointed before D1, still wearing the foreman bundle and its
+    VIEW_ALL_LOGS, was therefore narrowed to his trade on the panel while the
+    same bundle gave him the whole plant everywhere else — one job title
+    answering the same question two ways, which is the strangeness the owner
+    reported on 12.09.2026.
+    """
+
+    kind: Literal["plant", "trade", "no_trade"]
+    # The posts the trade itself is done under, empty unless `kind` is
+    # «trade». The trade, not its trainees: expanding it needs the dictionary,
+    # so `_trade_posts` does that where a session is in hand and this stays
+    # pure — `check-session` and the print gate both ask before they query.
+    trade: frozenset[str] = frozenset()
+
+
+def reach_of(user: Worker) -> Reach:
+    """Whose people this person may see and print for.
+
+    The read right comes first on purpose. The label on VIEW_ALL_LOGS reads
+    «Бачить явку і виробіток усіх», so its holder being shown a narrowed
+    roster was the bug and not the rule: whoever may see the whole plant's
+    output sees the whole plant's people.
+
+    Below it, a post in SENIOR_TRADES is a senior of that trade and
+    reaches it; every other post reaches nobody but its holder, because there
+    the roster is the whole visible plant and narrowing it is not something
+    this function can do.
+    """
+    if Permission.VIEW_ALL_LOGS in permissions_for(user):
+        return Reach("plant")
+    trade = SENIOR_TRADES.get(str(user.specialization or ""))
+    if trade:
+        return Reach("trade", trade)
+    return Reach("no_trade")
+
+
 async def _trade_posts(db: AsyncSession, trade: frozenset[str]) -> set[str]:
     """The posts a senior of this trade marks: the trade, and its trainees.
 
@@ -213,9 +260,16 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
         or_(Worker.id != foreman.id, Worker.can_mark_self.is_(True)),
     )
 
-    trade = SENIOR_TRADES.get(foreman.specialization or "")
-    if trade:
-        own_posts = await _trade_posts(db, trade)
+    # One reach rule for this list and for the print route it feeds («Л-1»),
+    # and the first thing it reads is the right rather than the post. This used
+    # to be `SENIOR_TRADES.get(specialization)` and nothing else, so a senior
+    # still wearing the foreman bundle — VIEW_ALL_LOGS and all, the shape every
+    # senior appointed before D1 still has — was narrowed to his trade here
+    # while every other screen handed him the plant. Now the read right is the
+    # plant everywhere, and the narrowing is what a senior WITHOUT it gets.
+    reach = reach_of(foreman)
+    if reach.kind == "trade":
+        own_posts = await _trade_posts(db, reach.trade)
         # A senior sees his own trade -- and management, which is not a trade
         # at all. Without the second half the 2026-08 decision above undid
         # itself for exactly the foremen who do the marking: whoever holds

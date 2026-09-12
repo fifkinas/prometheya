@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core.defects import DEFECT_STAGES
+from core.print_roles import print_role_for
 from core.ratelimit import RateLimit
 from core.role_registry import password_2fa_roles
 from core.schemas import AttendanceUpdate, SyncShiftRequest, WorkLogCreate
@@ -36,6 +37,7 @@ from database.models import (
     BatteryConfig,
     CellManufacturer,
     ProductionOrder,
+    Specialization,
     Worker,
 )
 from services import (
@@ -96,6 +98,11 @@ class WorkerResponse(BaseModel):
     # None means «no photograph» — the row draws initials. A number is the
     # cache key the avatar's URL carries, so replacing a photo replaces the URL.
     photo_version: int | None = None
+    # Which of the two sticker series this person's post suggests («Л-1»), so
+    # the print picker starts on it instead of blank. None means the post says
+    # nothing and whoever prints chooses — core/print_roles.py says why this is
+    # a suggestion and never a rule the route enforces.
+    print_role: str | None = None
     model_config = {"from_attributes": True}
 
 
@@ -212,6 +219,20 @@ async def check_session(worker_code: str | None = Cookie(None), db: AsyncSession
     if not worker.tg_chat_id:
         return {"status": "error", "detail": "Telegram не прив'язано"}
 
+    allowed = permissions_for(worker)
+    # How far this person may print for somebody else, decided once here («Л-1»).
+    # Two screens print for others — the panel's «Друк» tab and the worker
+    # cabinet's — and each used to work the answer out from a role code, so the
+    # same person could be offered a list of names on one screen and nothing at
+    # all on the other. `WorkerResponse.is_management` ships for the same
+    # reason: a question with one answer is answered where the data is.
+    reach = foreman_service.reach_of(worker)
+    print_for = (
+        reach.kind
+        if Permission.PRINT_FOR_OTHERS in allowed and reach.kind != "no_trade"
+        else "nobody"
+    )
+
     return {
         "status": "success",
         "worker_id": worker.unique_code,
@@ -219,7 +240,9 @@ async def check_session(worker_code: str | None = Cookie(None), db: AsyncSession
         # login — without the name it cannot render the greeting dashboards.
         "full_name": worker.full_name,
         "role": worker.system_role,
-        "permissions": [p.value for p in permissions_for(worker)],
+        "permissions": [p.value for p in allowed],
+        # «plant» | «trade» | «nobody» — see above.
+        "print_for": print_for,
         # The password was issued by a director and is known to two people. The
         # frontend holds every panel shut behind a change form until this goes
         # false; the flag rides the session answer rather than a route of its
@@ -283,12 +306,33 @@ async def get_foreman_workers(
     # One query for the whole list rather than one per person: this route is
     # the foreman tablet's roster and it is read on every screen it opens.
     photos = await photo_versions(db, [w.id for w in workers])
+    # And one query for the dictionary, for that same reason. Three columns
+    # rather than the rows: `print_role_for` needs the post, whether it is a
+    # trainee post, and which posts that trainee post feeds. Nothing else the
+    # loop already has carries any of it.
+    spec_rows = (
+        await db.execute(
+            select(
+                Specialization.code,
+                Specialization.is_trainee,
+                Specialization.trainee_next_posts,
+            )
+        )
+    ).all()
+    spec_facts: dict[str, tuple[bool, list[str] | None]] = {
+        str(code): (bool(is_trainee), next_posts) for code, is_trainee, next_posts in spec_rows
+    }
     out = []
     for w in workers:
         item = WorkerResponse.model_validate(w)
         item.spec_order = spec_rank(spec_priority, w)
         item.is_management = is_management_worker(w)
         item.photo_version = photos.get(w.id)
+        spec_code = str(w.specialization or "")
+        is_trainee, next_posts = spec_facts.get(spec_code, (False, None))
+        item.print_role = print_role_for(
+            spec_code, is_trainee=is_trainee, trainee_next_posts=next_posts
+        )
         out.append(item)
     return out
 

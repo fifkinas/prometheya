@@ -16,7 +16,14 @@ interface AdminDashboardProps {
     workerName: string;
     workerNumber: string;
     role: string;
-    onPrintClick: (targetCode?: string) => void;
+    /**
+     * Print for one of the cards, or for the reader when called bare.
+     *
+     * The name rides along since «Л-1d»: the dialog that opens next names the
+     * person on every step, and a foreman running fifty stickers answers
+     * «Хто ви сьогодні?» about somebody else entirely.
+     */
+    onPrintClick: (targetCode?: string, targetName?: string) => void;
 }
 
 /** Unsaved edits, keyed by worker id, merged over the server's copy. */
@@ -220,7 +227,7 @@ export function AdminDashboard({
                                 isSaving={savingWorkerId === w.id}
                                 specOptions={specOptions}
                                 onSave={(worker) => void handleSave(worker)}
-                                onPrint={(code) => onPrintClick(code)}
+                                onPrint={(code) => onPrintClick(code, w.full_name)}
                             />
                         ))}
                     </div>

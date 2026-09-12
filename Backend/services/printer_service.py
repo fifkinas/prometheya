@@ -15,7 +15,7 @@ from core.printer_registry import PrinterRecord, printer_for, printer_for_kind
 from core.security import Permission, permissions_for
 from core.timeutils import today_kyiv
 from database.models import BatteryConfig, BatteryLabelLine, Worker
-from services.foreman_service import SENIOR_TRADES, get_allowed_workers, on_the_floor_today
+from services.foreman_service import get_allowed_workers, on_the_floor_today, reach_of
 from services.label_render import (
     QR_INPUT_MODES_TRIED,
     UNIT_QR_BITMAP,
@@ -418,6 +418,12 @@ async def _assert_target_on_roster(
     people one 403 at a time (review of N4, 11.09.2026). A holder of
     VIEW_ALL_LOGS never reaches this function, so nothing changes for him.
     """
+    target = await _target_on_the_floor(db, target_code)
+    await _assert_on_roster(db, current_user, target)
+
+
+async def _target_on_the_floor(db: AsyncSession, target_code: str) -> Worker:
+    """The person this payroll number names, or the 404 nobody's name is in."""
     target = (
         await db.execute(
             select(Worker).where(Worker.unique_code == target_code, *on_the_floor_today())
@@ -425,7 +431,11 @@ async def _assert_target_on_roster(
     ).scalar_one_or_none()
     if target is None:
         raise HTTPException(status_code=404, detail="Працівника з таким номером не знайдено")
+    return target
 
+
+async def _assert_on_roster(db: AsyncSession, current_user: Worker, target: Worker) -> None:
+    """The 403 half: this person exists and is simply not the caller's to print for."""
     roster = await get_allowed_workers(db, current_user)
     if target.id not in {worker.id for worker in roster}:
         raise HTTPException(
@@ -455,6 +465,10 @@ async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worke
     VIEW_ALL_LOGS alone used to be the whole gate: a read right guarding a
     write, and the reason the senior, who does not hold it, had every print
     from that picker refused.
+
+    Since «Л-1» that second answer is `foreman_service.reach_of`, the one
+    function the roster itself is built from, so the list a person is shown
+    and the list they may print for cannot come apart again.
     """
     if request.role not in ALLOWED_PRINT_ROLES:
         raise HTTPException(status_code=422, detail="Невідома роль для друку етикеток")
@@ -479,25 +493,30 @@ async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worke
                     "Попросіть директора додати його вашій посаді."
                 ),
             )
-        if Permission.VIEW_ALL_LOGS not in allowed:
-            # The roster narrows only on a post that has a trade (SENIOR_TRADES);
-            # on any other post get_allowed_workers is the whole visible plant,
-            # and a bundle the director ticks this right on would print into
-            # anybody's statistics — the inflation the right exists to stop.
-            # So such a post is refused outright, before any lookup, and the
-            # sentence names the missing read right as the way to the whole
-            # plant (review of N4, 11.09.2026). Nobody loses anything by it:
-            # without VIEW_ALL_LOGS nobody printed for anyone the day before.
-            if (current_user.specialization or "") not in SENIOR_TRADES:
-                raise HTTPException(
-                    status_code=403,
-                    detail=(
-                        "Друк за іншого працівника: ваша посада не прив'язана до жодної ділянки, "
-                        "а без права «Бачить явку і виробіток усіх» друк за інших можливий лише "
-                        "для своєї ділянки. Попросіть директора додати це право вашій посаді."
-                    ),
-                )
+        reach = reach_of(current_user)
+        if reach.kind == "no_trade":
+            # A post with no trade is refused outright, before any lookup: there
+            # get_allowed_workers is the whole visible plant, and a bundle the
+            # director ticks this right on would print into anybody's
+            # statistics — the inflation the right exists to stop. The sentence
+            # names the missing read right as the way to the whole plant
+            # (review of N4, 11.09.2026). Nobody loses anything by it: without
+            # VIEW_ALL_LOGS nobody printed for anyone the day before.
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Друк за іншого працівника: ваша посада не прив'язана до жодної ділянки, "
+                    "а без права «Бачить явку і виробіток усіх» друк за інших можливий лише "
+                    "для своєї ділянки. Попросіть директора додати це право вашій посаді."
+                ),
+            )
+        if reach.kind == "trade":
             await _assert_target_on_roster(db, current_user, target_code)
+        # `plant` falls through with no on_the_floor_today filter of its own,
+        # and deliberately so: the control panel's leaderboard lists hidden and
+        # not-yet-started people with a print button on each card, and a filter
+        # here would put a 404 under a button its reader is looking at. What
+        # that branch could always do, it still can.
 
     worker, new_log = await create_print_log(
         db, target_code, request.role, request.amount, printed_by_id=current_user.id

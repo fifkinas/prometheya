@@ -27,12 +27,12 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from core.permissions import Permission
 from core.role_registry import BUILTIN_ROLES, refresh_roles
 from core.timeutils import now_kyiv, today_kyiv
-from database.models import PrintLog, Role, RolePermission
+from database.models import PrintLog, Role, RolePermission, Specialization
 from services import printer_service
 
 # asyncio_mode is `auto` (pytest.ini), so async tests need no marker of their own.
@@ -124,8 +124,24 @@ async def logs_for(db, worker) -> list[PrintLog]:
     return list(rows.scalars().all())
 
 
-async def bundle_of_the_directors_own(db, code: str, rights: list[Permission]) -> str:
-    """A bundle built in «Системні ролі», live in the registry for this test."""
+async def bundle_of_the_directors_own(
+    db,
+    code: str,
+    rights: list[Permission],
+    *,
+    is_post_base: bool = False,
+    long_session: bool = False,
+) -> str:
+    """A bundle built in «Системні ролі», live in the registry for this test.
+
+    `is_post_base` makes it instead the hidden clone a post has owned since D1
+    — the thing every senior appointed after 29.08.2026 actually wears, and
+    the reason seeding «Старший» alone reaches none of them. `long_session` is
+    what decides whether a phone is answered with a permission list at all
+    (`/foreman/check-session`); `seed_post_bundle` copies the flag onto the
+    clone, so a clone of «Старший» carries it and a clone of «Працівник» does
+    not.
+    """
     db.add(
         Role(
             code=code,
@@ -134,7 +150,8 @@ async def bundle_of_the_directors_own(db, code: str, rights: list[Permission]) -
             display_order=95,
             is_builtin=False,
             is_management=False,
-            long_session=False,
+            long_session=long_session,
+            is_post_base=is_post_base,
         )
     )
     for right in rights:
@@ -382,3 +399,189 @@ def test_the_split_took_nothing_away_and_gave_the_line_nothing():
             assert Permission.PRINT_FOR_OTHERS in record.permissions, code
     for code in ("worker", "hr"):
         assert Permission.PRINT_FOR_OTHERS not in BUILTIN_ROLES[code].permissions, code
+
+
+# --------------------------------------------------------------------------
+# «Л-1»: one reach rule, answered by the server
+# --------------------------------------------------------------------------
+# Two screens print for somebody else and both used to work out for themselves
+# how far that reached — one from the rights, one from the post. These are the
+# cases where the two used to disagree, plus the two things the server now says
+# out loud so neither screen has to guess: `print_for` on the session, and the
+# sticker each post suggests on every roster row.
+
+SENIOR_CLONE = "post_9001"
+
+
+async def trainee_post(db, code: str, next_posts: list[str] | None, label: str) -> None:
+    """A trainee row in «Довідник посад», replacing any seeded one for the code."""
+    await db.execute(delete(Specialization).where(Specialization.code == code))
+    db.add(
+        Specialization(code=code, label_uk=label, is_trainee=True, trainee_next_posts=next_posts)
+    )
+    await db.flush()
+
+
+async def senior_on_his_posts_own_bundle(db, make_worker, post: str = "senior_welder"):
+    """A senior wearing the hidden clone his post owns, which is the live shape.
+
+    The five rights are «Старший» as the image ships it, minus the one this
+    file never reads. `tg_chat_id` by hand: `make_worker` fills it in for the
+    builtin bundles it knows, and a clone is by definition not one of those —
+    without it `check-session` answers «Telegram не прив'язано» and says
+    nothing about printing at all.
+    """
+    code = await bundle_of_the_directors_own(
+        db,
+        SENIOR_CLONE,
+        [
+            Permission.PRINT_LABELS,
+            Permission.PRINT_TRAINEE_LABELS,
+            Permission.PRINT_FOR_OTHERS,
+            Permission.SUBMIT_REPORTS,
+        ],
+        is_post_base=True,
+        long_session=True,
+    )
+    return await make_worker(code, specialization=post, tg_chat_id="1000000")
+
+
+async def session_of(client, auth_cookie, worker) -> dict:
+    res = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(worker))
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+async def test_a_senior_on_his_posts_own_bundle_prints_for_his_welder(
+    client, db, make_worker, auth_cookie, queued_jobs
+):
+    """The man the owner was actually asking about.
+
+    Every senior appointed since D1 wears his post's `post_{id}` clone rather
+    than the builtin «Старший», so every test above that dresses a senior in
+    the builtin proves the rule on a bundle the plant may no longer have
+    anybody in. This one wears what he wears.
+    """
+    senior = await senior_on_his_posts_own_bundle(db, make_worker)
+    welder = await make_worker("worker", specialization="welder")
+    solderer = await make_worker("worker", specialization="solderer", full_name="Паяльниця Клон")
+
+    assert (await print_for(client, auth_cookie, senior, welder.unique_code)).status_code == 200
+    refused = await print_for(client, auth_cookie, senior, solderer.unique_code, role="solderer")
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == outside_the_roster("Паяльниця Клон")
+    assert [job["unique_code"] for job in queued_jobs()] == [welder.unique_code]
+
+
+async def test_a_view_all_logs_holder_on_a_senior_post_is_listed_the_plant(
+    client, make_worker, auth_cookie, queued_jobs
+):
+    """The senior appointed BEFORE D1, still wearing «Бригадир».
+
+    The roster used to narrow him to welders while the print route, reading
+    the rights first, let him print for the whole plant — the same man given
+    two different answers to «whose people are these» by two halves of one
+    feature. Both read `reach_of` now, so the list he is shown is the list he
+    may print for.
+    """
+    pre_d1 = await make_worker("sub_admin", specialization="senior_welder")
+    solderer = await make_worker("worker", specialization="solderer")
+
+    listed = await client.get("/api/v1/foreman/workers", headers=auth_cookie(pre_d1))
+
+    assert listed.status_code == 200, listed.text
+    assert solderer.id in {row["id"] for row in listed.json()}
+    printed = await print_for(client, auth_cookie, pre_d1, solderer.unique_code, role="solderer")
+    assert printed.status_code == 200, printed.text
+    assert [job["unique_code"] for job in queued_jobs()] == [solderer.unique_code]
+
+
+async def test_check_session_says_how_far_this_person_prints(client, db, make_worker, auth_cookie):
+    """The one flag both print screens read, in its three states.
+
+    The alternative is what the two screens did before: each decided from a
+    role code, so the same person was offered a list of names on one and
+    nothing at all on the other.
+    """
+    senior = await senior_on_his_posts_own_bundle(db, make_worker)
+    foreman = await make_worker("sub_admin", specialization="foreman")
+    # The right held on a post with no trade: the roster there is the whole
+    # visible plant, so the honest answer is nobody rather than everybody.
+    no_trade = await make_worker("senior", specialization="packer")
+
+    assert (await session_of(client, auth_cookie, senior))["print_for"] == "trade"
+    assert (await session_of(client, auth_cookie, foreman))["print_for"] == "plant"
+    assert (await session_of(client, auth_cookie, no_trade))["print_for"] == "nobody"
+
+
+async def test_the_roster_carries_the_sticker_each_post_suggests(
+    client, db, make_worker, auth_cookie
+):
+    """So the picker starts on a series instead of blank.
+
+    A trainee inherits from the trade the dictionary says they feed — the
+    same column the roster reads to decide whose list they are on. A post that
+    does neither trade answers nothing, which the screen says out loud rather
+    than guessing.
+    """
+    await trainee_post(
+        db, "trainee_solderer", ["solderer", "connector_solderer"], "Стажер паяльник"
+    )
+    foreman = await make_worker("sub_admin", specialization="foreman")
+    welder = await make_worker("worker", specialization="welder")
+    connectors = await make_worker("worker", specialization="connector_solderer")
+    trainee = await make_worker("worker", specialization="trainee_solderer")
+    packer = await make_worker("worker", specialization="packer")
+
+    listed = await client.get("/api/v1/foreman/workers", headers=auth_cookie(foreman))
+
+    assert listed.status_code == 200, listed.text
+    rows = {row["id"]: row["print_role"] for row in listed.json()}
+    assert rows[welder.id] == "welder"
+    assert rows[connectors.id] == "solderer"
+    assert rows[trainee.id] == "solderer"
+    assert rows[packer.id] is None
+
+
+async def test_a_label_role_that_is_not_the_targets_post_is_still_printed(
+    client, make_worker, auth_cookie, queued_jobs
+):
+    """The sticker series is a suggestion, never a rule.
+
+    A solderer sent to the welding bench for a morning is ordinary, and a
+    senior cannot change anybody's post himself — so a refusal here would name
+    a cause its reader has no way to repair. The post fills the picker in; the
+    person doing the printing decides.
+    """
+    senior = await make_worker("senior", specialization="senior_welder")
+    welder = await make_worker("worker", specialization="welder")
+
+    res = await print_for(client, auth_cookie, senior, welder.unique_code, role="solderer")
+
+    assert res.status_code == 200, res.text
+    assert [(job["unique_code"], job["role"]) for job in queued_jobs()] == [
+        (welder.unique_code, "solderer")
+    ]
+
+
+@pytest.mark.parametrize("state", ["hidden", "not_started"])
+async def test_the_whole_plant_branch_still_prints_for_somebody_off_the_roster(
+    client, make_worker, auth_cookie, queued_jobs, state
+):
+    """Unchanged by «Л-1», and pinned because it looks like an oversight.
+
+    The `plant` branch runs no `on_the_floor_today` filter of its own. The
+    control panel's leaderboard lists hidden and not-yet-started people with a
+    print button on each card, so a filter here would put a 404 under a button
+    its reader is looking at. The trade branch keeps the filter, where it
+    exists to stop a typed payroll number reading out the names of the
+    director's hidden people.
+    """
+    boss = await make_worker("sub_admin", specialization="foreman")
+    welder = await make_worker("worker", specialization="welder", **off_the_floor(state))
+
+    res = await print_for(client, auth_cookie, boss, welder.unique_code)
+
+    assert res.status_code == 200, res.text
+    assert [job["unique_code"] for job in queued_jobs()] == [welder.unique_code]

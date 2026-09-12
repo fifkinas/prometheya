@@ -412,6 +412,19 @@ who, whose, set/changed/cleared — and never the digits.
 
 The `Permission` enum in `core/permissions.py`, enforced with `Depends(RequirePermission(Permission.X))`. Warehouse **writes** require `MANAGE_WAREHOUSE`, not the read permission.
 
+**`print_for`, and why a phone may not get it (Л-1).** `GET /foreman/check-session` answers
+`print_for: "plant" | "trade" | "nobody"` — `PRINT_FOR_OTHERS` held AND `foreman_service.reach_of`
+not `no_trade`. It is the only thing either print screen reads to decide whether to offer a list
+of people, shipped rather than recomputed for the same reason `is_management` is: the answer is a
+right AND a post's ділянка, and the client holds only half of that. The precondition belongs to
+the route itself — a phone receives a permission list at all only when the bundle is
+`long_session` and Telegram is linked. Every builtin holding `print_for_others` is `long_session`,
+and `seed_post_bundle` copies the flag into the hidden `post_{id}` clone, so a senior appointed
+after Д1 gets the answer. A post a director creates today clones «Працівник», which is QR-only:
+ticking `print_for_others` onto it changes nothing on a phone until «Л-2a», and the dossier says
+so beside the right. See `docs/printing.md`, «Хто друкує за кого», for the reach table and the
+four refusals.
+
 Since batch Д1 (29.08.2026) access is **four layers**, and the middle two are data:
 
 1. **Rights** — the atomic verbs of `Permission`. They stay in code: they are the names of what the code actually checks, so a right that is not in the enum guards nothing. Each one needs a Ukrainian label in `PERMISSION_LABELS`, or the director is offered a checkbox with no name; a structural test fails on a right without one.

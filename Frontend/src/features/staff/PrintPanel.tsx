@@ -1,27 +1,30 @@
-import { useId, useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 
 import {
-    Avatar,
     Button,
     Card,
     Input,
     LabelPreview,
     Select,
-    Skeleton,
     TabPanel,
     Tabs,
     useToast,
 } from '@/components/ui';
 import { staffApi, type PrintRole } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
-import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import BatterySpecPrintForm from '@/features/staff/BatterySpecPrintForm';
 import BoxPrintForm from '@/features/staff/BoxPrintForm';
 import TraineePrintForm from '@/features/staff/TraineePrintForm';
+import PrintTargetList from '@/features/staff/PrintTargetList';
+import {
+    ROLES,
+    clampAmount,
+    printRoleOf,
+    roleHint,
+    type PrintFor,
+} from '@/features/staff/printTargets';
 import { useWorkersQuery } from '@/features/foreman/api/foremanQueries';
-import { compareWorkers } from '@/lib/roles';
-import type { WorkerInfo } from '@/types';
 
 /**
  * Label printing from a management dashboard.
@@ -48,237 +51,51 @@ import type { WorkerInfo } from '@/types';
  * generators started describing a layout instead of formatting a string.
  */
 
-const ROLES: { value: PrintRole; label: string }[] = [
-    { value: 'solderer', label: 'Паяльник' },
-    { value: 'welder', label: 'Зварник' },
-];
-
-const clampAmount = (raw: string): number => {
-    const digits = raw.replace(/\D/g, '');
-    if (!digits) return 1;
-    return Math.min(1000, Math.max(1, parseInt(digits, 10)));
-};
-
 /** The label kinds, in the order the tab strip shows them. */
 type PrintTab = 'worker' | 'trainee' | 'battery' | 'spec' | 'box';
 
-/**
- * Whom the worker labels are printed for: a face, the full name and «№ {code}»
- * per row, found by either of the last two.
- *
- * It was a `<Select>` of «ПІБ — № код» until «К-N8» (owner, 11.09.2026,
- * question 13 (a)): faces, names and numbers, searchable, and picking one is
- * all it does. The rows are the roster `GET /foreman/workers` already sends —
- * for a senior, the same list `print_for_others` lets him print for (his
- * trade, its trainees, management) — so no row is a person the printer route
- * will refuse him.
- *
- * Choosing only, never editing. A post is changed by the foreman or HR from
- * the dossier (`register_workers`), and nothing here suggests otherwise: the
- * row opens nothing and there is no pencil on it. The «Роль» dropdown under
- * the list says it in words too (review of «К-N8», 11.09.2026): its two
- * options are the post labels of `solderer` and `welder` letter for letter,
- * so a senior who has just tapped a face can read «Роль: Зварник» as setting
- * that man's post, when all it picks is which of the two stickers comes out.
- *
- * Ordered by `compareWorkers`, like every list of people (invariant 28). The
- * dropdown sorted by the name alone and without the 'uk' locale.
- *
- * Three states before the rows, and they are told apart (review of «К-N8»,
- * 11.09.2026): no answer yet is a skeleton, a failed load says so with the
- * server's sentence and a way to ask again, and only a roster that came back
- * empty says nobody has been added. The panel used to show that last line for
- * all three, sending a senior whose request had failed to HR for people who
- * were already there. A roster already on screen stays when a later refetch
- * fails, since it is still the list he was choosing from.
- */
-function PrintTargetList({
-    workers,
-    loadError,
-    onRetry,
-    selectedCode,
-    onSelect,
-    error,
-}: {
-    /** `undefined` until the roster has arrived. */
-    workers: WorkerInfo[] | undefined;
-    loadError: Error | null;
-    onRetry: () => void;
-    selectedCode: string;
-    onSelect: (code: string) => void;
-    error: string | null;
-}) {
-    const [query, setQuery] = useState('');
-    const labelId = useId();
-    const errorId = useId();
-
-    // Hidden people and rows without a code are nobody a label can carry.
-    const roster = useMemo(
-        () =>
-            (Array.isArray(workers) ? workers : []).filter(
-                (w: WorkerInfo) => w && !w.is_hidden && w.unique_code,
-            ),
-        [workers],
-    );
-
-    // Whom the labels will go to, looked up in the whole roster rather than
-    // the filtered rows: a search can hide the picked card, and a pick can be
-    // scrolled out of the list box, while the print button still prints for
-    // him.
-    const picked = selectedCode ? roster.find((w) => w.unique_code === selectedCode) : undefined;
-
-    const found = useMemo(() => {
-        // «№ 014» is how the number is printed, so it is also how somebody may
-        // type it.
-        const needle = query.trim().toLowerCase().replace(/^№\s*/, '');
-        const matched = needle
-            ? roster.filter(
-                  (w) =>
-                      w.full_name.toLowerCase().includes(needle) ||
-                      w.unique_code.toLowerCase().includes(needle),
-              )
-            : roster;
-        // A copy: with no needle `matched` is the memo above, and sorting it in
-        // place would reorder the list the filter reads next time.
-        return [...matched].sort(compareWorkers);
-    }, [roster, query]);
-
-    return (
-        <div
-            role="group"
-            aria-labelledby={labelId}
-            aria-describedby={error ? errorId : undefined}
-            className="flex w-full min-w-0 flex-col gap-2"
-        >
-            <span id={labelId} className="pl-2 overline">
-                Працівник
-            </span>
-
-            {/* No autofocus: on a phone the keyboard would open over the list
-                this field exists to narrow down. */}
-            <Input
-                type="search"
-                inputMode="search"
-                aria-label="Пошук працівника за прізвищем або табельним номером"
-                placeholder="Пошук: прізвище або номер…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                    // Enter in a field inside a form submits the form, which
-                    // here would print for whoever was picked before the
-                    // search. It picks the only match instead, and with more
-                    // than one on screen it leaves the choice to a tap.
-                    if (e.key !== 'Enter') return;
-                    e.preventDefault();
-                    const only = found.length === 1 ? found[0] : undefined;
-                    if (only) onSelect(only.unique_code);
-                }}
-            />
-
-            {workers === undefined && loadError ? (
-                // The server's own sentence, word for word (invariant 29), with
-                // the way to ask again directly under it. `type="button"`: a
-                // kit button inside the print form would otherwise submit it.
-                <div className="flex flex-col items-start gap-2 px-2 py-2">
-                    <p className="m-0 text-sm font-semibold text-danger">
-                        Список працівників не завантажився: {loadError.message}
-                    </p>
-                    <Button type="button" variant="secondary" size="sm" onClick={onRetry}>
-                        Спробувати ще раз
-                    </Button>
-                </div>
-            ) : workers === undefined ? (
-                <Skeleton lines={3} className="h-14 w-full" />
-            ) : roster.length === 0 ? (
-                <p className="m-0 px-2 py-4 text-sm text-ink-muted">
-                    У списку ще нікого немає. Працівників додає бригадир або відділ кадрів.
-                </p>
-            ) : found.length === 0 ? (
-                <p className="m-0 px-2 py-4 text-sm text-ink-muted">
-                    Нікого не знайдено. Спробуйте частину прізвища або табельний номер.
-                </p>
-            ) : (
-                // Its own scroll box: the director's roster is the whole plant,
-                // and the role, the run and the preview below have to stay a
-                // short scroll away on a phone. The padding keeps the focus
-                // ring of the first and last row inside the clipped box.
-                <ul
-                    aria-labelledby={labelId}
-                    className="m-0 flex max-h-[50vh] list-none flex-col gap-2 overflow-y-auto p-1"
-                >
-                    {found.map((w) => {
-                        const isSelected = w.unique_code === selectedCode;
-                        return (
-                            <li key={w.id}>
-                                {/* A 56px row with a 48px face: tapped with a
-                                    thumb, often in a glove. No `fullSrc` on
-                                    the avatar — the row is the button, and a
-                                    button inside it is markup the keyboard
-                                    cannot resolve. */}
-                                <button
-                                    type="button"
-                                    aria-pressed={isSelected}
-                                    onClick={() => onSelect(w.unique_code)}
-                                    className={`flex min-h-14 w-full items-center gap-3 rounded-md border px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                                        isSelected
-                                            ? 'border-accent bg-accent/10'
-                                            : 'border-line hover:border-line-strong hover:bg-surface-raised'
-                                    }`}
-                                >
-                                    <Avatar
-                                        name={w.full_name}
-                                        src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
-                                        size="md"
-                                    />
-                                    <span className="min-w-0 flex-1">
-                                        <span className="block truncate text-base font-semibold text-ink">
-                                            {w.full_name}
-                                        </span>
-                                        <span className="tnum block text-sm text-ink-muted">
-                                            № {w.unique_code}
-                                        </span>
-                                    </span>
-                                </button>
-                            </li>
-                        );
-                    })}
-                </ul>
-            )}
-
-            {/* Always mounted, only the sentence inside it conditional: a live
-                region inserted in the same commit as its text is routinely not
-                announced, and this line exists to be heard exactly when a
-                search has hidden the picked card (review of «К-N8»,
-                11.09.2026). Empty, it is a flex item of no height. */}
-            <p aria-live="polite" className="m-0 pl-2 text-sm text-ink">
-                {picked && (
-                    <>
-                        Обрано: <span className="font-semibold">{picked.full_name}</span>,{' '}
-                        <span className="tnum">№ {picked.unique_code}</span>
-                    </>
-                )}
-            </p>
-
-            {error && (
-                <p id={errorId} role="alert" className="pl-2 text-xs font-semibold text-danger">
-                    {error}
-                </p>
-            )}
-        </div>
-    );
-}
+// The two refusals `submit_mobile_print_job` would answer with, said here
+// before the request rather than after it («Л-1»). The tab stays in the strip
+// — it is the tab this screen is named after, and a hole in a strip reads as a
+// broken build — but its body is a sentence and no form, so nothing on screen
+// can offer a name the printer would then refuse. Word for word from
+// `printer_service.py`: one rule, said the same way wherever it is said.
+const NO_RIGHT =
+    'Друк за іншого працівника: у вас немає права «Друкує етикетки за інших». ' +
+    'Попросіть директора додати його вашій посаді.';
+const NO_TRADE =
+    "Друк за іншого працівника: ваша посада не прив'язана до жодної ділянки, " +
+    'а без права «Бачить явку і виробіток усіх» друк за інших можливий лише ' +
+    'для своєї ділянки. Попросіть директора додати це право вашій посаді.';
+const SELF_PRINT = 'Етикетку собі друкують у кабінеті: вкладка «Друк» → «Друк етикетки».';
 
 export default function PrintPanel({
     foremanCode,
     permissions = [],
+    printFor = 'nobody',
 }: {
     foremanCode: string;
     // From the session, never from a role name on the client: gating on roles
     // here is what once locked the director out of a panel built for them.
     permissions?: string[];
+    /**
+     * How far this session may print for other people, as the server computed
+     * it once in `GET /foreman/check-session` («Л-1»).
+     *
+     * Not recomputed here from `permissions`: the answer is a right AND a
+     * post's trade, and the client holds only half of that. The default is the
+     * closed one — a caller that has not been taught to thread the flag offers
+     * nothing rather than offering a list of names the print route refuses.
+     */
+    printFor?: PrintFor;
 }) {
     const toast = useToast();
-    const workersQuery = useWorkersQuery(foremanCode);
+    const canPrintForOthers = printFor !== 'nobody';
+    // No roster request at all when nobody may be printed for: the route is
+    // gated on `submit_reports`, which such a bundle may well hold, so it
+    // would answer with the plant's names and payroll numbers for a screen
+    // that can do nothing with them.
+    const workersQuery = useWorkersQuery(canPrintForOthers ? foremanCode : null);
 
     // Nothing is remembered between visits on purpose: whoever opens «Друк»
     // is holding a roll of worker labels far more often than anything else.
@@ -290,6 +107,11 @@ export default function PrintPanel({
     const [amount, setAmount] = useState('1');
     const [startFrom, setStartFrom] = useState('1');
     const [targetError, setTargetError] = useState<string | null>(null);
+
+    const picked = targetCode
+        ? workersQuery.data?.find((w) => w.unique_code === targetCode)
+        : undefined;
+    const hintedRole = printRoleOf(picked);
 
     // --- Battery labels ---
     const now = new Date();
@@ -412,65 +234,95 @@ export default function PrintPanel({
                     <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
                         Етикетки працівника
                     </h2>
-                    <p className="mb-5 text-sm text-ink-muted">
-                        Друк за працівника — без сканування QR-коду на планшеті.
-                    </p>
 
-                    <form onSubmit={submitWorker} className="flex flex-col gap-4">
-                        <PrintTargetList
-                            workers={workersQuery.data}
-                            loadError={workersQuery.error ?? null}
-                            onRetry={() => void workersQuery.refetch()}
-                            selectedCode={targetCode}
-                            onSelect={(code) => {
-                                setTargetCode(code);
-                                setTargetError(null);
-                            }}
-                            error={targetError}
-                        />
-
-                        {/* The hint is the plan's own sentence: this dropdown
-                            wears the two post names, and it decides the
-                            sticker, not the job. */}
-                        <Select
-                            label="Роль"
-                            value={role}
-                            onChange={(e) => setRole(e.target.value as PrintRole)}
-                            options={ROLES}
-                            hint="Посаду змінює бригадир або відділ кадрів."
-                        />
-
-                        <div className="flex gap-3">
-                            <Input
-                                label="Кількість"
-                                type="tel"
-                                inputMode="numeric"
-                                value={amount}
-                                onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))}
-                                onBlur={() => setAmount(String(clampAmount(amount)))}
-                                hint="1–1000"
-                            />
-                            <Input
-                                label="Почати з №"
-                                type="tel"
-                                inputMode="numeric"
-                                value={startFrom}
-                                onChange={(e) => setStartFrom(e.target.value.replace(/\D/g, ''))}
-                                onBlur={() => setStartFrom(String(clampAmount(startFrom)))}
-                                hint="Наскрізна нумерація"
-                            />
+                    {!canPrintForOthers ? (
+                        <div className="flex flex-col gap-3">
+                            <p className="m-0 text-sm font-semibold text-ink">
+                                {permissions.includes('print_for_others') ? NO_TRADE : NO_RIGHT}
+                            </p>
+                            <p className="m-0 text-sm text-ink-muted">{SELF_PRINT}</p>
                         </div>
+                    ) : (
+                        <>
+                            <p className="mb-5 text-sm text-ink-muted">
+                                Друк за працівника — без сканування QR-коду на планшеті.
+                            </p>
 
-                        <LabelPreview
-                            request={workerPreview}
-                            placeholder="Оберіть працівника, щоб побачити етикетку"
-                            caption={workerRunCaption}
-                        />
+                            <form onSubmit={submitWorker} className="flex flex-col gap-4">
+                                <PrintTargetList
+                                    workers={workersQuery.data}
+                                    loadError={workersQuery.error ?? null}
+                                    onRetry={() => void workersQuery.refetch()}
+                                    selectedCode={targetCode}
+                                    onSelect={(code) => {
+                                        setTargetCode(code);
+                                        setTargetError(null);
+                                        // Re-read on every pick: tapping
+                                        // through three welders must not carry
+                                        // the second man's hand-changed role
+                                        // onto the third.
+                                        const hinted = printRoleOf(
+                                            workersQuery.data?.find((w) => w.unique_code === code),
+                                        );
+                                        if (hinted) setRole(hinted);
+                                    }}
+                                    error={targetError}
+                                />
 
-                        <Button type="submit" size="lg" isLoading={workerPrintMut.isPending}>
-                            Друкувати етикетки
-                        </Button>
-                    </form>
+                                {/* The hint is the plan's own sentence: this
+                                    dropdown wears the two post names, and it
+                                    decides the sticker, not the job. Since
+                                    «Л-1» it also says where the value on
+                                    screen came from. */}
+                                <Select
+                                    label="Роль"
+                                    value={role}
+                                    onChange={(e) => setRole(e.target.value as PrintRole)}
+                                    options={ROLES}
+                                    hint={roleHint(hintedRole, !!picked)}
+                                />
+
+                                <div className="flex gap-3">
+                                    <Input
+                                        label="Кількість"
+                                        type="tel"
+                                        inputMode="numeric"
+                                        value={amount}
+                                        onChange={(e) =>
+                                            setAmount(e.target.value.replace(/\D/g, ''))
+                                        }
+                                        onBlur={() => setAmount(String(clampAmount(amount)))}
+                                        hint="1–1000"
+                                    />
+                                    <Input
+                                        label="Почати з №"
+                                        type="tel"
+                                        inputMode="numeric"
+                                        value={startFrom}
+                                        onChange={(e) =>
+                                            setStartFrom(e.target.value.replace(/\D/g, ''))
+                                        }
+                                        onBlur={() => setStartFrom(String(clampAmount(startFrom)))}
+                                        hint="Наскрізна нумерація"
+                                    />
+                                </div>
+
+                                <LabelPreview
+                                    request={workerPreview}
+                                    placeholder="Оберіть працівника, щоб побачити етикетку"
+                                    caption={workerRunCaption}
+                                />
+
+                                <Button
+                                    type="submit"
+                                    size="lg"
+                                    isLoading={workerPrintMut.isPending}
+                                >
+                                    Друкувати етикетки
+                                </Button>
+                            </form>
+                        </>
+                    )}
                 </Card>
             </TabPanel>
 

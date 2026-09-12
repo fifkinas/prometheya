@@ -197,7 +197,11 @@ describe('who sees the trainee card in the print panel', () => {
  */
 describe('the worker tab draws the sticker before it prints it', () => {
     it('asks for nothing until somebody is chosen', async () => {
-        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
+        // «Л-1»: the tab offers names only to a session that may print for
+        // other people, so the sticker preview needs a reach to appear at all.
+        renderWithProviders(
+            <PrintPanel foremanCode="001" permissions={['print_labels']} printFor="trade" />,
+        );
 
         await waitFor(() => expect(staffApi.previewLabel).not.toHaveBeenCalled());
         expect(screen.getByText('Оберіть працівника, щоб побачити етикетку')).toBeInTheDocument();

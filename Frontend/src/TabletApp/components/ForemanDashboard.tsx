@@ -26,6 +26,7 @@ import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 import AbsenceModal from '@/TabletApp/components/modals/AbsenceModal';
 import TraineePromotionModal from '@/TabletApp/components/modals/TraineePromotionModal';
 import PrintPanel from '@/features/staff/PrintPanel';
+import type { PrintFor } from '@/features/staff/printTargets';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import { ShiftStatusBar } from '@/TabletApp/components/ShiftStatusBar';
 
@@ -71,11 +72,18 @@ const TABS = [
 export default function ForemanDashboard({
     foremanCode,
     permissions,
+    printFor = 'nobody',
     onLogout,
     logoutLabel = 'Вийти',
 }: {
     foremanCode: string;
     permissions: string[];
+    /**
+     * How far this session prints for other people («Л-1»), straight from
+     * check-session. Threaded rather than recomputed: the answer is a right
+     * AND a post's trade, and only the server holds both.
+     */
+    printFor?: PrintFor;
     onLogout: () => void;
     /**
      * What that button actually does on this screen. A director who opened the
@@ -275,7 +283,11 @@ export default function ForemanDashboard({
                     <WorkLogsTab />
                 </TabPanel>
                 <TabPanel id="PRINT" active={foremanStep}>
-                    <PrintPanel foremanCode={foremanCode} permissions={permissions} />
+                    <PrintPanel
+                        foremanCode={foremanCode}
+                        permissions={permissions}
+                        printFor={printFor}
+                    />
                 </TabPanel>
                 <TabPanel id="STAFF" active={foremanStep}>
                     {/* False for a foreman, and true when the owner happens to

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,19 +7,24 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '@/components/ui';
 import { staffApi } from '@/api/staff.api';
 import type { WorkerInfo } from '@/types';
+import type { PrintFor } from './printTargets';
 import PrintPanel from './PrintPanel';
 
 /**
- * «К-N8» (owner, 11.09.2026, question 13 (a)): the senior's print picker is a
- * list of faces, names and numbers, searchable by either of the last two, and
- * it chooses whom to print for without offering to change anybody's post.
+ * What the panel does with a pick. The picker itself moved out in «Л-1» and is
+ * covered by `PrintTargetList.test.tsx`; what is left here is the screen around
+ * it — the sticker series it prefills, the run it sends, and the two states in
+ * which it offers no names at all.
  */
 
-// What the roster query answers: `workers` undefined is "no answer yet".
+// What the roster query answers, and what it was asked for: `workers`
+// undefined is "no answer yet", and `askedFor` is how a request that must not
+// happen is proved not to have happened.
 const roster = vi.hoisted(() => ({
     workers: [] as WorkerInfo[] | undefined,
     error: null as Error | null,
     refetch: vi.fn(),
+    askedFor: [] as (string | null)[],
 }));
 
 vi.mock('@/api/staff.api', () => ({
@@ -33,11 +38,10 @@ vi.mock('@/api/staff.api', () => ({
 }));
 
 vi.mock('@/features/foreman/api/foremanQueries', () => ({
-    useWorkersQuery: () => ({
-        data: roster.workers,
-        error: roster.error,
-        refetch: roster.refetch,
-    }),
+    useWorkersQuery: (code: string | null) => {
+        roster.askedFor.push(code);
+        return { data: roster.workers, error: roster.error, refetch: roster.refetch };
+    },
 }));
 
 const welder = (overrides: Partial<WorkerInfo> & Pick<WorkerInfo, 'id'>): WorkerInfo => ({
@@ -48,19 +52,21 @@ const welder = (overrides: Partial<WorkerInfo> & Pick<WorkerInfo, 'id'>): Worker
     is_hidden: false,
     spec_order: 3,
     photo_version: null,
+    print_role: 'welder',
     ...overrides,
 });
 
-// A senior welder's roster, in the order the server happens to send it — not
-// the order the list must draw.
 const ROSTER: WorkerInfo[] = [
     welder({ id: 5, unique_code: '014', full_name: 'Петренко Іван', photo_version: 3 }),
     welder({ id: 7, unique_code: '031', full_name: 'Шевчук Андрій' }),
-    welder({ id: 6, unique_code: '027', full_name: 'Іваненко Олена' }),
-    welder({ id: 8, unique_code: '040', full_name: 'Коваль Марія', is_hidden: true }),
-    // Management, which a senior may print for: a lower post rank than the
-    // welders and a name that sorts after all of them, so only
-    // `compareWorkers` puts this row first.
+    welder({
+        id: 6,
+        unique_code: '027',
+        full_name: 'Іваненко Олена',
+        specialization: 'connector_solderer',
+        print_role: 'solderer',
+    }),
+    // Management: a post that does neither trade, so it suggests no sticker.
     welder({
         id: 9,
         unique_code: '052',
@@ -68,12 +74,13 @@ const ROSTER: WorkerInfo[] = [
         specialization: 'shift_supervisor',
         system_role: 'shift_lead',
         spec_order: 1,
+        print_role: null,
     }),
 ];
 
 const SENIOR = ['print_labels', 'print_for_others'];
 
-function renderPanel() {
+function renderPanel(permissions: string[] = SENIOR, printFor: PrintFor = 'trade') {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -82,13 +89,15 @@ function renderPanel() {
             <ToastProvider>{children}</ToastProvider>
         </QueryClientProvider>
     );
-    return render(<PrintPanel foremanCode="090" permissions={SENIOR} />, { wrapper });
+    return render(<PrintPanel foremanCode="090" permissions={permissions} printFor={printFor} />, {
+        wrapper,
+    });
 }
 
 const searchBox = () =>
     screen.getByLabelText('Пошук працівника за прізвищем або табельним номером');
-const cards = () => within(screen.getByRole('list', { name: 'Працівник' })).getAllByRole('button');
 const card = (name: RegExp) => screen.getByRole('button', { name });
+const roleBox = () => screen.getByRole('combobox', { name: 'Роль' });
 
 // jsdom has no object URLs, and picking somebody draws their sticker.
 beforeAll(() => {
@@ -100,6 +109,7 @@ beforeEach(() => {
     vi.clearAllMocks();
     roster.workers = ROSTER;
     roster.error = null;
+    roster.askedFor = [];
     vi.mocked(staffApi.getPrintableBatteries).mockResolvedValue([]);
     vi.mocked(staffApi.previewLabel).mockResolvedValue(new Blob(['png'], { type: 'image/png' }));
     vi.mocked(staffApi.printWorkerLabels).mockResolvedValue({
@@ -108,121 +118,16 @@ beforeEach(() => {
     });
 });
 
-describe('the worker list in the print panel', () => {
-    it('draws a face, the full name and the number for everybody on the roster', () => {
-        renderPanel();
-
-        // compareWorkers: the post's rank first, so the shift supervisor
-        // leads although «Я» is the last letter; then the surname with the
-        // 'uk' locale, «І» before «П» before «Ш». Not the order the roster
-        // arrived in, and not the name-only sort the dropdown used. The
-        // hidden person is not a row.
-        expect(cards().map((c) => within(c).getByText(/№/).textContent)).toEqual([
-            '№ 052',
-            '№ 027',
-            '№ 014',
-            '№ 031',
-        ]);
-        expect(screen.queryByRole('button', { name: /Коваль/ })).not.toBeInTheDocument();
-
-        // The photograph where there is one, initials where there is not.
-        expect(card(/Петренко Іван/).querySelector('img')).toHaveAttribute(
-            'src',
-            '/api/v1/workers/5/photo?size=thumb&v=3',
-        );
-        expect(card(/Іваненко Олена/).querySelector('img')).toBeNull();
-        expect(within(card(/Іваненко Олена/)).getByText('ІО')).toBeInTheDocument();
-    });
-
-    it('narrows by the name, whatever the case', async () => {
-        const user = userEvent.setup();
-        renderPanel();
-
-        await user.type(searchBox(), 'петр');
-
-        expect(cards()).toHaveLength(1);
-        expect(cards()[0]).toHaveAccessibleName(/Петренко Іван/);
-    });
-
-    it('narrows by the number, typed bare or as it is printed', async () => {
-        const user = userEvent.setup();
-        renderPanel();
-
-        await user.type(searchBox(), '027');
-        expect(cards()).toHaveLength(1);
-        expect(cards()[0]).toHaveAccessibleName(/Іваненко Олена/);
-
-        await user.clear(searchBox());
-        await user.type(searchBox(), '№ 031');
-        expect(cards()).toHaveLength(1);
-        expect(cards()[0]).toHaveAccessibleName(/Шевчук Андрій/);
-    });
-
-    it('says what to try when nothing matches', async () => {
-        const user = userEvent.setup();
-        renderPanel();
-
-        await user.type(searchBox(), '999');
-
-        expect(screen.queryByRole('list', { name: 'Працівник' })).not.toBeInTheDocument();
-        expect(
-            screen.getByText('Нікого не знайдено. Спробуйте частину прізвища або табельний номер.'),
-        ).toBeInTheDocument();
-    });
-
-    it('says who adds people when the roster is empty', () => {
-        roster.workers = [];
-        renderPanel();
-
-        expect(
-            screen.getByText(
-                'У списку ще нікого немає. Працівників додає бригадир або відділ кадрів.',
-            ),
-        ).toBeInTheDocument();
-    });
-
-    it('says the load failed, in the server’s words, and asks again on a tap', async () => {
-        const user = userEvent.setup();
-        roster.workers = undefined;
-        roster.error = new Error('Недостатньо прав');
-        renderPanel();
-
-        expect(
-            screen.getByText('Список працівників не завантажився: Недостатньо прав'),
-        ).toBeInTheDocument();
-        // Not «nobody has been added»: the people are there, the request failed.
-        expect(screen.queryByText(/У списку ще нікого немає/)).not.toBeInTheDocument();
-
-        await user.click(screen.getByRole('button', { name: 'Спробувати ще раз' }));
-
-        expect(roster.refetch).toHaveBeenCalledTimes(1);
-        // The retry sits inside the print form and must not submit it.
-        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-        expect(staffApi.printWorkerLabels).not.toHaveBeenCalled();
-    });
-
-    it('does not call the roster empty before it has arrived', () => {
-        roster.workers = undefined;
-        renderPanel();
-
-        expect(screen.queryByText(/У списку ще нікого немає/)).not.toBeInTheDocument();
-        expect(screen.queryByRole('list', { name: 'Працівник' })).not.toBeInTheDocument();
-    });
-});
-
-describe('picking a card', () => {
-    it('prints for the person on it', async () => {
+describe('printing for the person on the card', () => {
+    it('sends the run to the printer for whoever is picked', async () => {
         const user = userEvent.setup();
         renderPanel();
 
         await user.click(card(/Шевчук Андрій/));
-        expect(card(/Шевчук Андрій/)).toHaveAttribute('aria-pressed', 'true');
-        expect(card(/Петренко Іван/)).toHaveAttribute('aria-pressed', 'false');
-
         await user.click(screen.getByRole('button', { name: 'Друкувати етикетки' }));
 
         await waitFor(() => expect(staffApi.printWorkerLabels).toHaveBeenCalledTimes(1));
-        expect(staffApi.printWorkerLabels).toHaveBeenCalledWith('031', 'solderer', 1, 1);
+        expect(staffApi.printWorkerLabels).toHaveBeenCalledWith('031', 'welder', 1, 1);
     });
 
     it('draws the chosen person’s sticker before anything is printed', async () => {
@@ -264,69 +169,60 @@ describe('picking a card', () => {
         expect(card(/Петренко Іван/)).toHaveAttribute('aria-pressed', 'true');
         expect(staffApi.printWorkerLabels).not.toHaveBeenCalled();
     });
-
-    it('is reachable from the keyboard', async () => {
-        const user = userEvent.setup();
-        renderPanel();
-
-        searchBox().focus();
-        await user.tab();
-        expect(card(/Ярошенко Богдан/)).toHaveFocus();
-        await user.keyboard('{Enter}');
-        expect(card(/Ярошенко Богдан/)).toHaveAttribute('aria-pressed', 'true');
-    });
-
-    it('keeps naming the person picked when a search hides his card', async () => {
-        const user = userEvent.setup();
-        renderPanel();
-
-        await user.click(card(/Шевчук Андрій/));
-        await user.type(searchBox(), '027');
-
-        // His card is filtered out, and the print button still prints for him,
-        // so the panel says who that is.
-        expect(screen.queryByRole('button', { name: /Шевчук Андрій/ })).not.toBeInTheDocument();
-        expect(screen.getByText(/Обрано:/)).toHaveTextContent('Обрано: Шевчук Андрій, № 031');
-
-        await user.click(screen.getByRole('button', { name: 'Друкувати етикетки' }));
-
-        await waitFor(() => expect(staffApi.printWorkerLabels).toHaveBeenCalledTimes(1));
-        expect(staffApi.printWorkerLabels).toHaveBeenCalledWith('031', 'solderer', 1, 1);
-    });
 });
 
-describe('what the senior is not offered here', () => {
-    // The four visible rows, in the order `compareWorkers` draws them.
-    const ROWS: [string, string][] = [
-        ['Ярошенко Богдан', '052'],
-        ['Іваненко Олена', '027'],
-        ['Петренко Іван', '014'],
-        ['Шевчук Андрій', '031'],
-    ];
-
-    it('gives the picker one button per person and nothing else to press', async () => {
+/**
+ * «Л-1»: the post prefills the sticker series, and never decides it.
+ *
+ * A person's task differs from their post often enough — a solderer sent to
+ * the welding bench for a morning — and a senior cannot change a post himself,
+ * so a refusal here would name a cause its reader has no way to repair.
+ */
+describe('the sticker series the post suggests', () => {
+    it('prefills from the picked card and says so', async () => {
         const user = userEvent.setup();
         renderPanel();
-
-        // Four people, four buttons in the whole picker, each named by the
-        // person on it. A pencil on a row, a control beside the picked line or
-        // a row turned into a link to the dossier would each break this.
-        const picker = screen.getByRole('group', { name: 'Працівник' });
-        expect(within(picker).getAllByRole('button')).toHaveLength(ROWS.length);
-        const rows = cards();
-        ROWS.forEach(([name, code], i) => {
-            expect(rows[i]).toHaveAccessibleName(new RegExp(`${name}.*№ ${code}`));
-        });
 
         await user.click(card(/Петренко Іван/));
 
-        // The tap picks, and that is the whole of what it does: no dossier
-        // opens and the picker grew no control.
-        expect(card(/Петренко Іван/)).toHaveAttribute('aria-pressed', 'true');
-        expect(within(picker).getAllByRole('button')).toHaveLength(ROWS.length);
-        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-        // The «ПІБ — № код» dropdown is gone and nothing took its place.
-        expect(screen.queryByRole('combobox', { name: 'Працівник' })).not.toBeInTheDocument();
+        expect(roleBox()).toHaveValue('welder');
+        expect(screen.getByText(/Роль підставлено з посади — «Зварник»\./)).toBeInTheDocument();
+    });
+
+    it('re-reads on every pick rather than carrying the last man’s answer', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+
+        await user.click(card(/Петренко Іван/));
+        expect(roleBox()).toHaveValue('welder');
+
+        // A connector solderer is a solderer: the post was split off for the
+        // pay tier, not because the sticker changed.
+        await user.click(card(/Іваненко Олена/));
+        expect(roleBox()).toHaveValue('solderer');
+    });
+
+    it('lets the value be changed, because the man may be at another bench', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+
+        await user.click(card(/Петренко Іван/));
+        await user.selectOptions(roleBox(), 'solderer');
+        await user.click(screen.getByRole('button', { name: 'Друкувати етикетки' }));
+
+        await waitFor(() => expect(staffApi.printWorkerLabels).toHaveBeenCalledTimes(1));
+        expect(staffApi.printWorkerLabels).toHaveBeenCalledWith('014', 'solderer', 1, 1);
+    });
+
+    it('says the post is silent rather than starting on a guess', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+
+        await user.click(card(/Ярошенко Богдан/));
+
+        expect(
+            screen.getByText(/Посада не каже, яка це етикетка\. Оберіть роль самі\./),
+        ).toBeInTheDocument();
     });
 
     it('says whose job the post is, on the dropdown that reads like it', () => {
@@ -334,10 +230,59 @@ describe('what the senior is not offered here', () => {
 
         // «Роль» offers «Паяльник» and «Зварник» — the post labels letter for
         // letter — so the sentence sits on it, and is read out with it.
-        const hint = screen.getByText('Посаду змінює бригадир або відділ кадрів.');
-        expect(screen.getByRole('combobox', { name: 'Роль' })).toHaveAttribute(
-            'aria-describedby',
-            hint.id,
-        );
+        const hint = screen.getByText(/Посаду змінює бригадир або відділ кадрів\./);
+        expect(roleBox()).toHaveAttribute('aria-describedby', hint.id);
+    });
+});
+
+/**
+ * The tab stays in the strip and offers nothing («Л-1»).
+ *
+ * `/foreman/workers` is gated on `submit_reports`, which such a bundle may
+ * well hold — so the roster would arrive, the panel would offer the plant's
+ * names and payroll numbers, and the print route would refuse every one of
+ * them. The refusal is said here instead, before the request.
+ */
+describe('when this session prints for nobody but itself', () => {
+    it('names the missing right and asks for nothing', () => {
+        renderPanel(['print_labels'], 'nobody');
+
+        expect(
+            screen.getByText(/у вас немає права «Друкує етикетки за інших»/),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('group', { name: 'Працівник' })).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Друкувати етикетки' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('names the missing trade when the right is held', () => {
+        renderPanel(SENIOR, 'nobody');
+
+        expect(screen.getByText(/ваша посада не прив'язана до жодної ділянки/)).toBeInTheDocument();
+    });
+
+    it('says where a person prints their own labels', () => {
+        renderPanel(SENIOR, 'nobody');
+
+        expect(
+            screen.getByText(
+                'Етикетку собі друкують у кабінеті: вкладка «Друк» → «Друк етикетки».',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('never asks the roster route for names it could not use', () => {
+        renderPanel(SENIOR, 'nobody');
+
+        expect(roster.askedFor.length).toBeGreaterThan(0);
+        expect(roster.askedFor.every((code) => code === null)).toBe(true);
+    });
+
+    it('keeps the tab in the strip, because the screen is named after it', () => {
+        renderPanel(SENIOR, 'nobody');
+
+        expect(screen.getByRole('tab', { name: 'Працівники' })).toBeInTheDocument();
+        expect(screen.getByText('Етикетки працівника')).toBeInTheDocument();
     });
 });

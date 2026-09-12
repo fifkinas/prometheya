@@ -12,6 +12,17 @@ interface PrintModalProps {
     printStartFrom: string;
     setPrintStartFrom: React.Dispatch<React.SetStateAction<string>>;
     printResultMsg: string;
+    /**
+     * Whose labels these are, or null when they are the reader's own.
+     *
+     * Every title on the dialog names the person («Л-1»). A senior printing
+     * for his welder answers «Хто ви сьогодні?» about a man who is not on the
+     * phone, and a run of fifty stickers in the wrong series is what the
+     * misreading costs.
+     */
+    targetName?: string | null;
+    /** Did the last attempt come back refused? Names the button under it. */
+    printFailed?: boolean;
     onPrint: () => void;
     onClose: () => void;
 }
@@ -41,17 +52,26 @@ export function PrintModal({
     printStartFrom,
     setPrintStartFrom,
     printResultMsg,
+    targetName = null,
+    printFailed = false,
     onPrint,
     onClose,
 }: PrintModalProps) {
     const busy = printStep === 'PRINTING';
 
-    const titles: Record<PrintStep, string> = {
-        ROLE: 'Хто ви сьогодні?',
-        AMOUNT: 'Параметри друку',
-        PRINTING: 'Друк',
-        RESULT: 'Готово',
-    };
+    const titles: Record<PrintStep, string> = targetName
+        ? {
+              ROLE: `Яку етикетку друкуємо для ${targetName}?`,
+              AMOUNT: `Скільки етикеток для ${targetName}?`,
+              PRINTING: `Друк для ${targetName}`,
+              RESULT: `Друк для ${targetName}`,
+          }
+        : {
+              ROLE: 'Хто ви сьогодні?',
+              AMOUNT: 'Параметри друку',
+              PRINTING: 'Друк',
+              RESULT: 'Готово',
+          };
 
     return (
         <Modal
@@ -175,9 +195,20 @@ export function PrintModal({
 
             {printStep === 'RESULT' && (
                 <div className="flex flex-col items-center gap-4 py-6 text-center">
-                    <p className="text-lg font-semibold text-ink">{printResultMsg}</p>
-                    <Button variant="ghost" size="sm" onClick={onClose}>
-                        Закрити
+                    <p
+                        className={`text-lg font-semibold ${printFailed ? 'text-danger' : 'text-ink'}`}
+                    >
+                        {printResultMsg}
+                    </p>
+                    {/* A refusal is read and acknowledged; a success has
+                        already closed itself by the time anybody reaches for
+                        this. The label says which of the two happened. */}
+                    <Button
+                        variant={printFailed ? 'secondary' : 'ghost'}
+                        size={printFailed ? 'lg' : 'sm'}
+                        onClick={onClose}
+                    >
+                        {printFailed ? 'Зрозуміло' : 'Закрити'}
                     </Button>
                 </div>
             )}

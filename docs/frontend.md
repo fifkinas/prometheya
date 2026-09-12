@@ -426,6 +426,16 @@ had decided about was not merely unlabelled: they were absent from the screen.
 description of `RosterPanel`, which has walked `workers` and looked attendance
 up by id since batch 12.
 
+The same rule closed the print picker in «Л-1» (12.09.2026). «Друк» exists in
+two places — the foreman panel's tab and the worker cabinet's — and both ask
+one question: for whom. `features/staff/PrintTargetList.tsx` is the single
+answer, imported by both, and the two label roles, the run clamp and the
+sentence under «Роль» travel with it rather than being written twice. Whether
+either screen offers the list at all is decided by one server flag,
+`print_for`, and not by a right the screen looks up: reach is a right AND a
+post's ділянка, so a client that recomputed it would get it wrong for exactly
+the person this batch was about.
+
 - **The roster is the list; attendance is a lookup.** Build a
   `Map<worker_id, LiveAttendanceRow>` and iterate `workers` — never the other
   way round, or the screen can only show people somebody has already touched.
@@ -777,6 +787,18 @@ afterwards (owner, 27.08.2026).
   in, so normalising on write locks nobody out.
 
 ## A refusal the person can act on
+
+### A screen that may print for nobody says so instead of offering names
+
+`/foreman/workers` is gated on `SUBMIT_REPORTS`, and every bundle that may print
+for other people already holds it — but the reverse is not true. So the panel's
+«Працівники» tab could fetch the plant's names and payroll numbers, draw them as
+cards, and have the print route refuse every single one. Since «Л-1» the tab
+stays in the strip — it is the tab the screen is named after, and a hole in a
+strip reads as a broken build — but with `print_for` at «nobody» its body is the
+server's own refusal, word for word, and one line saying where a person prints
+their own labels. No roster request is made at all: `useWorkersQuery` is handed
+`null`. A refusal said before the request beats the same refusal four taps later.
 
 ### A post change asks about the rights that come with it
 

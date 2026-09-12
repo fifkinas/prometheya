@@ -212,7 +212,7 @@ plant → Л-2d and Л-3 beside З; Л-2a after З.
 | Item | What | Status | Date |
 |---|---|---|---|
 | Л-0 | «Повернути права посади» names every right it takes, the password login with it, and why a post without a dictionary row has «Працівник» for its base | on dev | 12.09.2026 |
-| Л-1 | One reach rule on the server (`reach_of`), `print_for` in check-session, the label role prefilled from the post, the person list inline on the cabinet's «Друк» (3 taps), `PrintTargetList` shared by both screens | planned | |
+| Л-1 | One reach rule on the server (`reach_of`), `print_for` in check-session, the label role prefilled from the post, the person list inline on the cabinet's «Друк» (3 taps), `PrintTargetList` shared by both screens | on dev | 12.09.2026 |
 | Л-2a | A post that knows its trade (`specializations.leads_post_codes`), `SENIOR_TRADES` retired — after З (owner, 12.09.2026) | deferred | 12.09.2026 |
 | Л-2b | The control panel right inside «Бригадир» — not built: the panel stays per person, К-N6 keeps a hand tick across a post change (owner, 12.09.2026) | deferred | 12.09.2026 |
 | Л-2c | Pre-Д1 seniors moved off «Бригадир» onto their post's own base — data migration `c7e3a1d9b620`, stage 35, its own window after Л-1 | planned | |

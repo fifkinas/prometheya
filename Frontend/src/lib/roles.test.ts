@@ -305,6 +305,16 @@ describe('tradeGroupOf', () => {
         expect(tradeGroupOf('senior_welder')?.key).toBe('WELDERS');
     });
 
+    /**
+     * «Л-1» (12.09.2026). The server has counted a connector solderer as
+     * soldering all along (`foreman_service.SENIOR_TRADES`): a senior solderer
+     * marks these people and prints their labels. This list did not, so the two
+     * sides of one question disagreed about who is a solderer.
+     */
+    it('counts a connector solderer as a solderer, as the server always has', () => {
+        expect(tradeGroupOf('connector_solderer')?.key).toBe('SOLDERERS');
+    });
+
     it('reads a legacy Ukrainian post as the modern key it became', () => {
         expect(tradeGroupOf('Паяльщик')?.key).toBe('SOLDERERS');
     });

@@ -134,6 +134,9 @@ export default function ForemanDashboardDirect() {
         <ForemanDashboard
             foremanCode={data.worker_id}
             permissions={data.permissions ?? []}
+            // Absent on an older bundle answering a newer server, and the
+            // other way round; «nobody» is the honest reading of silence.
+            printFor={data.print_for ?? 'nobody'}
             // Back, not out: this is management visiting the foreman panel,
             // and their own session has to survive the trip.
             onLogout={() => navigate(-1)}

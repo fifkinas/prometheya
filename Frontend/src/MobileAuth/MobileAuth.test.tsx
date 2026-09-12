@@ -78,13 +78,16 @@ vi.mock('@/MobileAuth/components/Dashboard', () => ({
     Dashboard: ({
         day,
         traineePrintAction,
+        printForOthers,
     }: {
         day: string;
         traineePrintAction?: { label: string; onClick: () => void };
+        printForOthers?: { foremanCode: string };
     }) => (
         <div>
             worker-dashboard-stub
             <span>day:{day}</span>
+            {printForOthers && <span>prints-for:{printForOthers.foremanCode}</span>}
             {traineePrintAction && (
                 <button type="button" onClick={traineePrintAction.onClick}>
                     {traineePrintAction.label}
@@ -95,7 +98,7 @@ vi.mock('@/MobileAuth/components/Dashboard', () => ({
 }));
 
 /** What GET /foreman/check-session answers for whoever is on the phone. */
-function withSession(permissions: string[] | null) {
+function withSession(permissions: string[] | null, over: Record<string, unknown> = {}) {
     vi.mocked(foremanApi.checkSession).mockResolvedValue(
         permissions === null
             ? { status: 'error', detail: 'Недостатньо прав' }
@@ -105,6 +108,7 @@ function withSession(permissions: string[] | null) {
                   full_name: 'Тест Людина',
                   role: 'senior',
                   permissions,
+                  ...over,
               },
     );
 }
@@ -283,6 +287,37 @@ describe('MobileAuth as the worker cabinet', () => {
 
         expect(await screen.findByText('worker-dashboard-stub')).toBeInTheDocument();
         expect(screen.queryByText('control-panel-page')).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Л-1»: how far this session prints for other people is the server's answer,
+ * given once in check-session as `print_for` — a right AND the post's trade,
+ * and the client holds only half of that.
+ */
+describe('«Друк за працівника» in the cabinet', () => {
+    it('hands the cabinet a reach when the server says the person has one', async () => {
+        withSession(['print_labels', 'print_for_others'], { print_for: 'trade' });
+        renderWithRole('post_9001');
+
+        expect(await screen.findByText('prints-for:042')).toBeInTheDocument();
+    });
+
+    it('hands it nothing when the server says nobody', async () => {
+        withSession(['print_labels'], { print_for: 'nobody' });
+        renderWithRole('worker');
+
+        await waitFor(() => expect(foremanApi.checkSession).toHaveBeenCalled());
+        expect(screen.queryByText(/prints-for:/)).not.toBeInTheDocument();
+    });
+
+    it('reads a missing answer as nobody rather than guessing from the rights', async () => {
+        // An older bundle against a newer server, or the other way round.
+        withSession(['print_labels', 'print_for_others']);
+        renderWithRole('senior');
+
+        await waitFor(() => expect(foremanApi.checkSession).toHaveBeenCalled());
+        expect(screen.queryByText(/prints-for:/)).not.toBeInTheDocument();
     });
 });
 

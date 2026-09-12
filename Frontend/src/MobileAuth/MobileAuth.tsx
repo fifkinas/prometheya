@@ -95,6 +95,15 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
     });
     const sessionPermissions = session?.status === 'success' ? (session.permissions ?? []) : [];
     const canPrintForTrainees = sessionPermissions.includes('print_trainee_labels');
+    /**
+     * How far this session prints for other people («Л-1»).
+     *
+     * The server decides it once, from the right AND the post's trade
+     * (`foreman_service.reach_of`), and both print screens read that one
+     * answer. Absent — an older bundle, or the error answer — reads as
+     * «nobody»: no list is offered and nothing is refused.
+     */
+    const printReach = session?.status === 'success' ? (session.print_for ?? 'nobody') : 'nobody';
 
     const finishManagementLogin = async () => {
         // The 2FA poll has just set the cookie; ask the backend who it belongs
@@ -210,6 +219,8 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                         printStartFrom={printLogic.printStartFrom}
                         setPrintStartFrom={printLogic.setPrintStartFrom}
                         printResultMsg={printLogic.printResultMsg}
+                        targetName={printLogic.targetWorkerName}
+                        printFailed={printLogic.printFailed}
                         onPrint={printLogic.executePrint}
                         onClose={printLogic.resetAndClose}
                     />
@@ -249,8 +260,13 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                             workerName={workerName}
                             workerNumber={workerNumber}
                             role={role}
-                            onPrintClick={(tc) => {
+                            // «Л-1d»: the name travels with the code, so the
+                            // dialog asks «Яку етикетку друкуємо для {ПІБ}?»
+                            // instead of «Хто ви сьогодні?» about a man who is
+                            // not holding the phone.
+                            onPrintClick={(tc, name) => {
                                 printLogic.setTargetWorkerCode(tc || null);
+                                printLogic.setTargetWorkerName(tc ? (name ?? null) : null);
                                 printLogic.setIsPrintModalOpen(true);
                             }}
                         />
@@ -266,9 +282,21 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                         onDayChange={setStatsDay}
                         onPrintClick={() => {
                             printLogic.setTargetWorkerCode(null);
+                            printLogic.setTargetWorkerName(null);
                             printLogic.setIsPrintModalOpen(true);
                         }}
                         {...(panelAction ? { panelAction } : {})}
+                        {...(printReach !== 'nobody'
+                            ? {
+                                  printForOthers: {
+                                      foremanCode: workerNumber,
+                                      isPrinting:
+                                          printLogic.isPrintModalOpen &&
+                                          printLogic.printStep === 'PRINTING',
+                                      onPrint: printLogic.printFor,
+                                  },
+                              }
+                            : {})}
                         {...(canPrintForTrainees
                             ? {
                                   traineePrintAction: {

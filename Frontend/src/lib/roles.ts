@@ -199,7 +199,13 @@ export const TRADE_GROUPS: readonly TradeGroup[] = [
         key: 'SOLDERERS',
         peopleLabel: 'Паяльники',
         processLabel: 'Паяння',
-        specs: ['senior_solderer', 'solderer', 'Стажер паяльщик'],
+        // `connector_solderer` was missing here until «Л-1» (12.09.2026),
+        // while the server has counted it as soldering all along
+        // (`foreman_service.SENIOR_TRADES`): a senior solderer marks connector
+        // solderers and prints their labels, so the two sides of the same
+        // question disagreed about who is a solderer. The post was split off
+        // in batch 4 for the pay tier, not because the work changed.
+        specs: ['senior_solderer', 'solderer', 'connector_solderer', 'Стажер паяльщик'],
     },
     {
         key: 'WELDERS',

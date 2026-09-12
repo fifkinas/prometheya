@@ -46,6 +46,11 @@ export const WorkerInfoSchema = z.object({
     // here or it never arrives: zod drops what a schema does not name, so an
     // undeclared key is a face the attendance list would never draw.
     photo_version: z.number().nullable().optional(),
+    // Which of the two sticker series this person's post suggests, null when
+    // it suggests none («Л-1»). Declared for the same reason as the line
+    // above, and forgetting it would fail the same silent way: the print
+    // picker back to starting blank, with nothing refusing to compile.
+    print_role: z.string().nullable().optional(),
 });
 
 export const OrderInfoSchema = z.object({
@@ -177,6 +182,21 @@ export const SessionCheckSchema = z.object({
     // error answer, and it is read by a tablet that may be running yesterday's
     // bundle against today's server. `useUiSettings` supplies the defaults.
     ui_settings: UiSettingsSchema.optional(),
+    /**
+     * How far this person may print for somebody else — the whole plant, their
+     * own trade, or nobody («Л-1»).
+     *
+     * The server works it out once, from the right plus the reach of the post
+     * behind it, and this is the only thing either print screen reads to know
+     * whether to offer a list of people at all. Both used to decide it from a
+     * role code, which is how the same person came to be offered names on one
+     * screen and nothing on the other.
+     *
+     * Optional like the three above: this is also the error answer, and a
+     * tablet may be running yesterday's bundle against today's server. Absent
+     * reads as «nobody» — offers nothing, refuses nothing.
+     */
+    print_for: z.enum(['plant', 'trade', 'nobody']).optional(),
 });
 export type SessionCheck = z.infer<typeof SessionCheckSchema>;
 

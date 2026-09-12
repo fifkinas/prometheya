@@ -20,6 +20,7 @@ import { monthStart } from '@/features/control-panel/sections/payments/payments.
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 import { ShiftToday } from './ShiftToday';
 import { WorkerPayTab } from './WorkerPayTab';
+import { CabinetPrintTargets, type PrintForOthers } from './CabinetPrintTargets';
 
 interface DashboardProps {
     workerName: string;
@@ -54,6 +55,15 @@ interface DashboardProps {
      * deploy.
      */
     traineePrintAction?: { label: string; onClick: () => void };
+    /**
+     * «Друк за працівника» on the «Друк» tab, for a senior or a foreman («Л-1»).
+     *
+     * Absent for everybody else, and then the section does not exist — which
+     * is also why the roster request is never made from an ordinary worker's
+     * cabinet. Whether it is present is the server's answer (`print_for` in
+     * check-session), not a right this component looks up.
+     */
+    printForOthers?: PrintForOthers;
 }
 
 /**
@@ -130,6 +140,7 @@ export function Dashboard({
     onPrintClick,
     panelAction,
     traineePrintAction,
+    printForOthers,
 }: DashboardProps) {
     const logout = useLogout();
     const [profileOpen, setProfileOpen] = useState(false);
@@ -288,6 +299,16 @@ export function Dashboard({
                         </Button>
                     )}
                 </div>
+
+                {/* Below the person's own button, not above it: printing for
+                    oneself is what every holder of this phone does most days,
+                    and a senior's own labels are not a rarer errand for having
+                    a list under them. */}
+                {printForOthers && (
+                    <div className="pt-8">
+                        <CabinetPrintTargets {...printForOthers} />
+                    </div>
+                )}
             </TabPanel>
 
             <TabPanel id="instructions" active={tab}>

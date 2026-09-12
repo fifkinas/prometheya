@@ -59,6 +59,13 @@ export interface WorkerInfo {
      * and this roster is refetched on every mark any foreman makes.
      */
     photo_version?: number | null | undefined;
+    /**
+     * Which of the two sticker series this person's post suggests, or
+     * null/absent when it suggests none («Л-1»). A starting value for the
+     * print picker and never a rule: whoever is printing knows which bench
+     * this person stood at this morning, and the post does not.
+     */
+    print_role?: string | null | undefined;
 }
 
 export interface OrderInfo {
