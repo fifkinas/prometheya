@@ -13,8 +13,15 @@ cannot each grow their own version of it:
 
 * a NEVER-MUTABLE kind is always delivered. That is what keeps «вимкнено» from
   being a lie — the 2FA message, a password reset, the answer to your own ask,
-  your shift closed for you while you pressed nothing, and a background job
-  that failed. Neither the mode nor the muted list touches them;
+  your shift closed for you while you pressed nothing, a background job that
+  failed, and the alarm saying the day's timesheet never reached Drive.
+  Neither the mode nor the muted list touches them;
+* a kind carrying a RANK reaches everybody below that rank whatever they
+  asked for. One row does — the announcement from management, which a senior
+  may not decline and a foreman may (owner, 12.09.2026) — and it is the only
+  reason this file has to know WHO somebody is and not merely what they chose.
+  A preference already saved by a senior is not deleted: it stops applying,
+  and the screen drops the code the next time anything on it is saved;
 * `off` delivers nothing else at all;
 * `important` delivers the important kinds and stops the routine ones;
 * `all` delivers everything;
@@ -34,8 +41,15 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.notification_kinds import IMPORTANT, NOTIFICATION_KINDS, is_eligible, kind
+from core.notification_kinds import (
+    IMPORTANT,
+    NOTIFICATION_KINDS,
+    is_eligible,
+    kind,
+    may_mute,
+)
 from core.permissions import Permission
+from core.role_registry import role_rank
 from database.models import Worker, WorkerNotificationPrefs
 
 # The state of an account that has never opened the tab. Stated here as well as
@@ -109,17 +123,23 @@ async def save(
     return {"mode": row.mode, "muted_kinds": sorted(row.muted_kinds or [])}
 
 
-def allowed(code: str, mode: str, muted: Iterable[str]) -> bool:
+def allowed(code: str, mode: str, muted: Iterable[str], rank: int) -> bool:
     """The whole rule, on values rather than on rows, so it can be tested alone.
 
     An unknown code is delivered. A kind this release does not know is a kind
     nobody could have been offered a switch for, and inventing silence for it
     would mean a release that renames a code goes quiet on the plant.
+
+    `rank` is the reader's place on the ladder («Бригадир» is 3), and it is a
+    parameter for one row — the announcement from management, mutable from
+    FOREMAN_RANK up and delivered to everybody below it. A caller that cannot
+    resolve a role gets 0 out of `role_rank`, which fails towards DELIVERING
+    the message; that is the direction a notification rule may fail in.
     """
     entry = kind(code)
     if entry is None:
         return True
-    if not entry.mutable:
+    if not may_mute(entry, rank):
         return True
     if mode == "off":
         return False
@@ -153,7 +173,15 @@ async def filter_workers(db: AsyncSession, code: str, workers: Iterable[Worker])
     if not people:
         return []
     prefs = await _preferences(db, [w.id for w in people])
-    return [w for w in people if allowed(code, *prefs.get(w.id, (DEFAULT_MODE, DEFAULT_MUTED)))]
+    # The rank comes off the row already in hand rather than out of another
+    # query: `role_rank` reads the cached bundle registry, which every request
+    # in this process already depends on.
+    kept = []
+    for person in people:
+        mode, muted = prefs.get(person.id, (DEFAULT_MODE, DEFAULT_MUTED))
+        if allowed(code, mode, muted, role_rank(person.system_role)):
+            kept.append(person)
+    return kept
 
 
 async def filter_chats(db: AsyncSession, code: str, workers: Iterable[Worker]) -> set[str]:
@@ -189,7 +217,7 @@ async def filter_chat_ids(db: AsyncSession, code: str, chat_ids: Iterable[str]) 
     return (wanted - known) | {w.tg_chat_id for w in kept if w.tg_chat_id}
 
 
-def refusal(code: str, permissions: set[Permission]) -> str | None:
+def refusal(code: str, permissions: set[Permission], rank: int) -> str | None:
     """Why this person may not mute this kind, in the words they will read.
 
     None means the mute is allowed. The sentences live here rather than in the
@@ -210,24 +238,42 @@ def refusal(code: str, permissions: set[Permission]) -> str | None:
             f"Сповіщення «{entry.label_uk}» вам не надходить — вимикати нема чого. "
             "Зніміть його зі списку вимкнених і збережіть ще раз."
         )
+    if not may_mute(entry, rank):
+        # The note is the same words the screen writes under the fixed switch,
+        # so the sentence a refusal gives and the sentence the row already
+        # carried cannot drift into saying two different things.
+        return (
+            f"Сповіщення «{entry.label_uk}» {entry.mutable_note}. "
+            "Зніміть його зі списку вимкнених і збережіть ще раз."
+        )
     return None
 
 
-def catalogue(permissions: set[Permission]) -> list[dict]:
-    """The switches to draw for somebody holding these rights.
+def catalogue(permissions: set[Permission], rank: int) -> list[dict]:
+    """The switches to draw for somebody holding these rights, at this rank.
 
     Every kind is answered for, eligible or not, because the screen has to be
     able to say «це вам не надходить» rather than quietly draw a shorter list
     — and because the PUT refuses a mute on a kind the person is not eligible
     for, which is a rule the screen must be able to explain.
+
+    `mutable` is answered PER PERSON since 12.09.2026: the announcement from
+    management is fixed for a senior and free for a foreman. The screen needs
+    no rule of its own for that — it draws a fixed switch the way it always
+    did, and `mutable_note` is the only new thing, because «завжди надходить»
+    would be a lie on a row somebody else can switch off.
     """
-    return [
-        {
-            "code": entry.code,
-            "label_uk": entry.label_uk,
-            "importance": entry.importance,
-            "mutable": entry.mutable,
-            "eligible": is_eligible(entry, permissions),
-        }
-        for entry in NOTIFICATION_KINDS
-    ]
+    rows = []
+    for entry in NOTIFICATION_KINDS:
+        movable = may_mute(entry, rank)
+        rows.append(
+            {
+                "code": entry.code,
+                "label_uk": entry.label_uk,
+                "importance": entry.importance,
+                "mutable": movable,
+                "mutable_note": "" if movable else entry.mutable_note,
+                "eligible": is_eligible(entry, permissions),
+            }
+        )
+    return rows

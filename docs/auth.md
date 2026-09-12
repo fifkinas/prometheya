@@ -988,10 +988,10 @@ the resolve test is there so the column cannot rot again.
 | `conflict_warning` | Розбіжності у звітах за день | important | `SUBMIT_REPORTS` | yes | `conflict_watch._warn_involved_foremen` |
 | `complaint` | Скарга на ваш звіт | important | `SUBMIT_REPORTS` | yes | `foreman_service.process_complaint` |
 | `trainee_prompt` | Закінчилось стажування | routine | `SUBMIT_REPORTS` | yes | `trainee_promotions._tell_the_foremen` |
-| `broadcast` | Повідомлення від керівництва | important | `SUBMIT_REPORTS` | yes | `broadcast_service.send_telegram_broadcast` |
+| `broadcast` | Повідомлення від керівництва | important | `SUBMIT_REPORTS` | **бригадир і вище** | `broadcast_service.send_telegram_broadcast` |
 | `appeal` | Апеляція бригадира | important | `SUBMIT_REPORTS` | yes | `auth_bot.process_appeal_step` |
 | `export_done` | Табель дня вивантажено | routine | `SUBMIT_REPORTS` | yes | `export_job._notify_export_result` |
-| `export_failed` | Помилка вивантаження табеля | important | `SUBMIT_REPORTS` | yes | `export_job._notify_export_result` |
+| `export_failed` | Помилка вивантаження табеля | important | `SUBMIT_REPORTS` | **no** | `export_job._notify_export_result` |
 | `day_unlocked` | Табель за день розблоковано | important | `OVERRIDE_ATTENDANCE` | yes | `director_day_export.reopen_exported_day` |
 | `stale_shifts` | Старі зміни без вивантаження | routine | `OVERRIDE_ATTENDANCE` | yes | `shift_cleanup.cleanup_old_shifts` |
 | `defect_weekly` | Тижневий звіт про брак | routine | `ACCESS_CONTROL_PANEL` | yes | `conflict_watch.weekly_defect_report` |
@@ -1025,7 +1025,25 @@ the resolve test is there so the column cannot rot again.
   the Drive-failure alarm and the only copy of the day's paperwork that exists
   off Drive: the very «a mute took the alarm down with it» defect this item
   exists to remove. `_admin_chat_ids` filters once per kind and returns both
-  sets, and `tests/test_notification_prefs.py` pins the split.
+  sets, and `tests/test_notification_prefs.py` pins the split. **Since
+  12.09.2026 `export_failed` cannot be muted at all** (owner's decision): the
+  split stopped a mute of the evening notice from taking the alarm with it but
+  left the alarm switchable under its own name, and the evening it matters is
+  the evening nobody is expecting it.
+- **One kind is answered by the ladder rather than by the kind** (owner,
+  12.09.2026). «Повідомлення від керівництва» may be switched off from
+  `FOREMAN_RANK` (3, «Бригадир») up and not below it: a senior solderer and a
+  senior welder always hear an announcement, while a foreman, «Керівник
+  зміни», «Груп лідер», the director and the programmer may decline one. No
+  right marks that line — a senior holds `SUBMIT_REPORTS` exactly as a foreman
+  does, which is why he is in the audience at all — so `allowed()` takes a
+  rank, `catalogue()` answers `mutable` per person, and the screen writes
+  «вимикає лише бригадир і вище» under the fixed switch instead of «завжди
+  надходить». Two limits of the threshold, both written where it is defined: a
+  post's own bundle carries whatever rank the director gave that post, and a
+  senior appointed before Д1 still wears «Бригадир» outright — rank 3 — so for
+  him the rule changes nothing until Л-2c («c7e3a1d9b620») moves him onto his
+  post's base.
 - **`backup_ok` is offered where `MANAGE_SYSTEM` is held and nowhere else** —
   never a foreman. That was already true of the emitter; the catalogue now
   pins it, and `test_notification_prefs.py` fails if it drifts.

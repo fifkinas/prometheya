@@ -13,7 +13,7 @@ from core.netpolicy import (
     require_factory_lan,
 )
 from core.ratelimit import RateLimit, client_ip
-from core.role_registry import password_2fa_roles, role_label
+from core.role_registry import password_2fa_roles, role_label, role_rank
 from core.schemas import AttendanceUpdate
 from core.security import (
     COOKIE_DELETE_PARAMS,
@@ -1109,11 +1109,19 @@ def _notification_answer(current_user: Worker, prefs: dict) -> dict:
     Both routes answer with the same envelope so the screen can redraw from
     what the server stored rather than from the click it sent — which is the
     only way a refused mute can leave the switch where it was.
+
+    The rank travels beside the rights because one kind is answered by the
+    ladder: a senior may not switch off an announcement from management and a
+    foreman may (owner, 12.09.2026), so «чи можна вимкнути» is a question about
+    this person and not only about the kind.
     """
     return {
         "status": "success",
         "prefs": prefs,
-        "kinds": notification_prefs.catalogue(set(permissions_for(current_user))),
+        "kinds": notification_prefs.catalogue(
+            set(permissions_for(current_user)),
+            role_rank(current_user.system_role),
+        ),
     }
 
 
@@ -1166,8 +1174,9 @@ async def save_my_notification_prefs(
 
     if payload.muted_kinds is not None:
         held = set(permissions_for(current_user))
+        rank = role_rank(current_user.system_role)
         for code in payload.muted_kinds:
-            problem = notification_prefs.refusal(code, held)
+            problem = notification_prefs.refusal(code, held, rank)
             if problem:
                 raise HTTPException(status_code=400, detail=problem)
 

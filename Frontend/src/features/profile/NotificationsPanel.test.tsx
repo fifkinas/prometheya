@@ -23,6 +23,18 @@ const KINDS: NotificationKind[] = [
         label_uk: 'Підтвердження входу',
         importance: 'important',
         mutable: false,
+        mutable_note: '',
+        eligible: true,
+    },
+    // Fixed for THIS reader rather than for everybody: a senior may not decline
+    // an announcement from management and a foreman may (owner, 12.09.2026), so
+    // the server sends the reason down beside the row.
+    {
+        code: 'broadcast',
+        label_uk: 'Повідомлення від керівництва',
+        importance: 'important',
+        mutable: false,
+        mutable_note: 'вимикає лише бригадир і вище',
         eligible: true,
     },
     {
@@ -30,6 +42,7 @@ const KINDS: NotificationKind[] = [
         label_uk: 'Частина системи не відповідає',
         importance: 'important',
         mutable: true,
+        mutable_note: '',
         eligible: true,
     },
     {
@@ -37,6 +50,7 @@ const KINDS: NotificationKind[] = [
         label_uk: 'Бригадир здав звіт',
         importance: 'routine',
         mutable: true,
+        mutable_note: '',
         eligible: true,
     },
     // Not this person's: a foreman is never offered the backup notice.
@@ -45,6 +59,7 @@ const KINDS: NotificationKind[] = [
         label_uk: 'Бекап бази вдався',
         importance: 'routine',
         mutable: true,
+        mutable_note: '',
         eligible: false,
     },
 ];
@@ -97,6 +112,19 @@ describe('the notifications tab', () => {
         expect(screen.getByText('завжди надходить')).toBeInTheDocument();
     });
 
+    it('gives a switch fixed by rank the server’s reason, not «завжди надходить»', async () => {
+        renderPanel();
+
+        const announcement = await screen.findByRole('switch', {
+            name: /Повідомлення від керівництва/,
+        });
+        expect(announcement).toBeChecked();
+        expect(announcement).toBeDisabled();
+        // His foreman CAN switch this one off. «Завжди надходить» here would be
+        // a claim about everybody's phone made from one person's rights.
+        expect(screen.getByText('вимикає лише бригадир і вище')).toBeInTheDocument();
+    });
+
     it('sends the code of the kind that was switched off, and names it', async () => {
         const user = userEvent.setup();
         renderPanel();
@@ -131,11 +159,12 @@ describe('the notifications tab', () => {
         vi.mocked(authApi.getNotificationPrefs).mockResolvedValue(answer('off'));
         renderPanel();
 
-        // «Вимкнено» is the mode this whole tab exists to make honest. The
-        // never-mutable rows still arrive and still say so on each row; the
-        // heading above them must not go on promising the rest.
+        // «Вимкнено» is the mode this whole tab exists to make honest. The rows
+        // nobody here may switch off still arrive and still say so, each with
+        // its own reason; the heading above them must not go on promising the
+        // rest, and must not name one reason when there are two.
         expect(
-            await screen.findByText('Зараз надходять лише позначені «завжди надходить».'),
+            await screen.findByText('Зараз надходять лише ті, які ви не можете вимкнути.'),
         ).toBeVisible();
         expect(screen.queryByText('Надходять і в режимі «Лише важливі».')).not.toBeInTheDocument();
     });

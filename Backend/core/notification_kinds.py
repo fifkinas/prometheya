@@ -37,8 +37,16 @@ Four things a row states, and each one is a decision:
   everybody is eligible and nobody can be handed somebody else's.
 * `mutable` — whether the person may turn it off at all. The never-mutable set
   is what keeps «вимкнено» from being a lie: the security messages, the answer
-  to your own request, your shift closed for you while you pressed nothing, and
-  a background job that failed. Silence there is indistinguishable from calm.
+  to your own request, your shift closed for you while you pressed nothing, a
+  background job that failed, and — since 12.09.2026 — the alarm saying the
+  day's timesheet never reached Drive. Silence there is indistinguishable from
+  calm.
+* `mutable_from_rank` — a kind that PART of its audience may decline and the
+  rest may not. One row carries it: the owner's decision of 12.09.2026 that a
+  senior may not switch off an announcement from management while a foreman
+  and everybody above him may. It is the only rule in this file that depends
+  on who is asking, which is why `allowed()` takes a rank and the catalogue
+  answers `mutable` per person rather than per kind.
 * `sent_by` — the module and function that composes it. The audit column.
 
 `offered_to` is the right the audience is DERIVED from, and three emitters
@@ -51,6 +59,7 @@ no-op rather than a promise.
 from dataclasses import dataclass
 
 from core.permissions import Permission
+from core.role_registry import FOREMAN_RANK
 
 IMPORTANT = "important"
 ROUTINE = "routine"
@@ -67,6 +76,14 @@ class NotificationKind:
     mutable: bool
     sent_by: str
     audience_note: str = ""
+    # Set only where part of the audience may decline and part may not. None
+    # means the kind alone decides, which is every other row. `mutable=False`
+    # outranks it: a kind nobody may switch off is not made switchable by rank.
+    mutable_from_rank: int | None = None
+    # What the screen writes under a switch this person may not move, when the
+    # reason is their rank and not the kind. Empty everywhere else — there the
+    # screen's own «завжди надходить» is the true sentence.
+    mutable_note: str = ""
 
 
 # The order here is the order the settings screen draws them in: the security
@@ -199,14 +216,21 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="trainee_promotions._tell_the_foremen",
         audience_note="whoever stands in front of a tablet",
     ),
+    # Owner, 12.09.2026, overruling the recommendation that it be fixed for
+    # everybody: «старший пайщик» and «старший зварник» must not be able to
+    # decline an announcement from management, and a foreman and every rank
+    # above him must. Hence a rank and not a flag — see FOREMAN_RANK, which
+    # also records what that threshold cannot see on the plant today.
     NotificationKind(
         code="broadcast",
         label_uk="Повідомлення від керівництва",
         importance=IMPORTANT,
         offered_to=Permission.SUBMIT_REPORTS,
         mutable=True,
+        mutable_from_rank=FOREMAN_RANK,
+        mutable_note="вимикає лише бригадир і вище",
         sent_by="broadcast_service.send_telegram_broadcast",
-        audience_note="everyone who runs a brigade",
+        audience_note="everyone who runs a brigade; a senior may not decline it",
     ),
     NotificationKind(
         code="appeal",
@@ -238,7 +262,12 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         label_uk="Помилка вивантаження табеля",
         importance=IMPORTANT,
         offered_to=Permission.SUBMIT_REPORTS,
-        mutable=True,
+        # Never mutable, owner 12.09.2026. Splitting it out of «export_done»
+        # stopped a mute from taking the alarm down with the notice, but left
+        # the alarm switchable by its own name — and it carries the only copy
+        # of the day's timesheet that exists off Drive. The evening it matters
+        # is the evening nobody is expecting it.
+        mutable=False,
         sent_by="export_job._notify_export_result",
         audience_note="the two branches that attach the .xlsx because Drive has no copy",
     ),
@@ -388,3 +417,18 @@ def is_eligible(entry: NotificationKind, permissions: set[Permission]) -> bool:
     person themself and reach them whatever their bundle holds.
     """
     return entry.offered_to is None or entry.offered_to in permissions
+
+
+def may_mute(entry: NotificationKind, rank: int) -> bool:
+    """Whether somebody standing at this rank may switch this kind off.
+
+    Two rules, in an order that matters: a never-mutable kind stays that way
+    whatever rank reads it, and only then does the ladder answer. A rank can
+    never unlock the security set, and no row but the announcement depends on
+    who is asking at all.
+    """
+    if not entry.mutable:
+        return False
+    if entry.mutable_from_rank is None:
+        return True
+    return rank >= entry.mutable_from_rank

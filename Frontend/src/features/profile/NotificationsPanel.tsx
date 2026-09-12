@@ -40,9 +40,13 @@ const MODE_SAVED: Record<NotificationMode, string> = {
  *   * it draws only the kinds this person's RIGHTS make theirs. The catalogue
  *     comes down already cut — a foreman is never shown the backup notice —
  *     because a switch that changes nothing is worse than no switch;
- *   * the never-mutable kinds are drawn, on, and disabled, with the reason in
- *     words. Hiding them would leave «Вимкнено» reading as «nothing will ever
- *     reach me», which is not what it does and must not be what it says.
+ *   * the kinds this person may not switch off are drawn, on, and disabled,
+ *     with the reason in words — «завжди надходить» where nobody may decline
+ *     it, and the server's own sentence where the reason is this person's rank
+ *     («вимикає лише бригадир і вище» on an announcement from management,
+ *     owner 12.09.2026). Hiding them would leave «Вимкнено» reading as
+ *     «nothing will ever reach me», which is not what it does and must not be
+ *     what it says.
  */
 export default function NotificationsPanel() {
     const toast = useToast();
@@ -99,6 +103,11 @@ export default function NotificationsPanel() {
     }
 
     function row(entry: NotificationKind) {
+        // Why a fixed switch is fixed. A kind nobody may decline says so; the
+        // one kind fixed by rank carries the server's own words instead, so a
+        // senior is not told «завжди надходить» about a message his foreman
+        // can switch off.
+        const whyFixed = entry.mutable_note || 'завжди надходить';
         return (
             <Switch
                 key={entry.code}
@@ -106,7 +115,7 @@ export default function NotificationsPanel() {
                 disabled={!entry.mutable || save.isPending}
                 onChange={(next) => toggle(entry, next)}
                 label={entry.label_uk}
-                {...(entry.mutable ? {} : { description: 'завжди надходить' })}
+                {...(entry.mutable ? {} : { description: whyFixed })}
             />
         );
     }
@@ -173,7 +182,7 @@ export default function NotificationsPanel() {
                         <h3 className="m-0 text-sm font-semibold text-ink">Важливі</h3>
                         <p className="m-0 mt-0.5 text-xs text-ink-muted">
                             {mode === 'off'
-                                ? 'Зараз надходять лише позначені «завжди надходить».'
+                                ? 'Зараз надходять лише ті, які ви не можете вимкнути.'
                                 : 'Надходять і в режимі «Лише важливі».'}
                         </p>
                     </div>

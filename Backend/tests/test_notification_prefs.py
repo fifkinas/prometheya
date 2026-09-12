@@ -56,6 +56,9 @@ NEVER_SILENCED = (
     "worker_request_answer",
     "shift_closed_for_you",
     "job_failed",
+    # Owner, 12.09.2026. It carries the day's only off-Drive copy of the
+    # timesheet, and the evening it matters is the evening nobody expects it.
+    "export_failed",
 )
 
 
@@ -121,6 +124,35 @@ async def test_one_kind_can_be_switched_off_without_touching_the_rest(db, make_w
 
     assert await notification_prefs.filter_chats(db, "shift_submitted", [boss]) == set()
     assert await notification_prefs.filter_chats(db, "export_done", [boss]) == {"7100004"}
+
+
+async def test_a_senior_cannot_silence_the_announcement_and_a_foreman_can(db, make_worker):
+    """The owner, 12.09.2026, overruling the recommendation to fix it for all.
+
+    Both people are in the audience and always were: `send_telegram_broadcast`
+    addresses SUBMIT_REPORTS holders, which «Старший» has held since
+    28.08.2026. So this is a rule about who may DECLINE the announcement, not
+    about who receives it — the senior's «вимкнено» plus a mute by name is the
+    strongest refusal the screen can express, and it still reaches him.
+    """
+    senior = await make_worker("senior", tg_chat_id="7100060")
+    foreman = await make_worker("sub_admin", tg_chat_id="7100061")
+    await _prefer(db, senior, "off", muted=["broadcast"])
+    await _prefer(db, foreman, "all", muted=["broadcast"])
+
+    kept = await notification_prefs.filter_chats(db, "broadcast", [senior, foreman])
+
+    assert kept == {"7100060"}
+
+
+async def test_the_rank_rule_reaches_only_the_kind_that_carries_it(db, make_worker):
+    """A senior's other switches are untouched — the ladder is not a second
+    «вимкнено» that management can overrule kind by kind."""
+    senior = await make_worker("senior", tg_chat_id="7100062")
+    await _prefer(db, senior, "all", muted=["draft_reminder"])
+
+    assert await notification_prefs.filter_chats(db, "draft_reminder", [senior]) == set()
+    assert await notification_prefs.filter_chats(db, "broadcast", [senior]) == {"7100062"}
 
 
 async def test_a_chat_id_belonging_to_nobody_is_kept(db, make_worker):
@@ -212,6 +244,63 @@ async def test_a_kind_nobody_may_mute_is_refused_by_name(client, make_worker, au
     detail = answer.json()["detail"]
     assert "Підтвердження входу" in detail
     assert "не можна вимкнути" in detail
+
+
+async def test_a_senior_is_refused_the_announcement_switch_and_told_who_holds_it(
+    client, make_worker, auth_cookie
+):
+    """The refusal names the kind and the rule, so «чому мені не дають» is
+    answered on the screen rather than by asking the director."""
+    senior = await make_worker("senior", tg_chat_id="7100063")
+
+    answer = await client.put(
+        PREFS, json={"muted_kinds": ["broadcast"]}, headers=auth_cookie(senior)
+    )
+
+    assert answer.status_code == 400, answer.text
+    detail = answer.json()["detail"]
+    assert "Повідомлення від керівництва" in detail
+    assert "бригадир і вище" in detail
+
+
+async def test_a_foreman_may_switch_the_announcement_off(client, make_worker, auth_cookie):
+    """The other half of the owner's rule, and the reason it is a rank and not
+    a flag: the same kind, saved without complaint, one step up the ladder."""
+    foreman = await make_worker("sub_admin", tg_chat_id="7100064")
+
+    answer = await client.put(
+        PREFS, json={"muted_kinds": ["broadcast"]}, headers=auth_cookie(foreman)
+    )
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["prefs"]["muted_kinds"] == ["broadcast"]
+
+
+async def test_the_catalogue_answers_one_switch_differently_by_rank(
+    client, make_worker, auth_cookie
+):
+    """`mutable` stopped being a property of the kind alone on 12.09.2026.
+
+    The screen draws a fixed switch the way it always did; what it may not do
+    is tell a senior «завжди надходить» about a message his own foreman can
+    switch off, which is what `mutable_note` is for.
+    """
+    senior = await make_worker("senior", tg_chat_id="7100065")
+    foreman = await make_worker("sub_admin", tg_chat_id="7100066")
+
+    seen = {}
+    for person in (senior, foreman):
+        answer = await client.get(PREFS, headers=auth_cookie(person))
+        assert answer.status_code == 200, answer.text
+        seen[person.id] = {k["code"]: k for k in answer.json()["kinds"]}
+
+    assert seen[senior.id]["broadcast"]["mutable"] is False
+    assert seen[senior.id]["broadcast"]["mutable_note"] == "вимикає лише бригадир і вище"
+    assert seen[foreman.id]["broadcast"]["mutable"] is True
+    assert seen[foreman.id]["broadcast"]["mutable_note"] == ""
+    # Nobody's to decline at any rank, and the screen says so in its own words.
+    assert seen[foreman.id]["export_failed"]["mutable"] is False
+    assert seen[foreman.id]["export_failed"]["mutable_note"] == ""
 
 
 async def test_an_unknown_code_is_refused_rather_than_stored(client, make_worker, auth_cookie):
@@ -339,3 +428,23 @@ async def test_important_only_keeps_the_export_alarm(db, make_worker):
 
     assert picky.tg_chat_id not in notice
     assert picky.tg_chat_id in alarm
+
+
+async def test_the_export_alarm_cannot_be_declined_under_its_own_name(db, make_worker):
+    """Owner, 12.09.2026: the alarm is never mutable at all.
+
+    Splitting it off «export_done» stopped one mute from taking the other down
+    with it, and left the alarm switchable by name — so the person who had
+    muted the evening notice out of noise could still, one click later, mute
+    the only message that says the day's timesheet exists nowhere but this
+    Telegram attachment.
+    """
+    from services.export_job import _admin_chat_ids
+
+    quiet = await make_worker("sub_admin", tg_chat_id="7100052")
+    await _prefer(db, quiet, "off", muted=["export_done", "export_failed"])
+
+    notice, alarm = await _admin_chat_ids(db)
+
+    assert quiet.tg_chat_id not in notice
+    assert quiet.tg_chat_id in alarm

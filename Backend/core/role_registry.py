@@ -124,6 +124,21 @@ FULL_AUTHORITY_RANK = 6
 # whole reason this line is a threshold and not a list of codes.
 SUPERVISOR_RANK = 5
 
+# From here up a person runs at least a brigade; «Старший» (rank 1) and
+# «Працівник» (rank 0) sit below it. The owner, 12.09.2026: a senior solderer
+# or a senior welder must not be able to switch off an announcement from
+# management, while a foreman, «Керівник зміни», «Груп лідер», the director and
+# the programmer may. No right marks that line — a senior holds SUBMIT_REPORTS
+# exactly as a foreman does, which is why he is in the announcement's audience
+# at all — so the ladder answers it, the way SUPERVISOR_RANK answers for
+# shifts. Read by `core/notification_kinds.py` and by nothing else so far.
+#
+# Two things the number cannot know, both stated where they are read: a post's
+# own bundle carries the rank the director gave that post, and a senior
+# appointed before D1 still wears «Бригадир» outright — rank 3 — until L-2c
+# («c7e3a1d9b620») moves him onto his post's base.
+FOREMAN_RANK = 3
+
 # Every post carries its own auto-managed bundle («базові права посади»),
 # created by the D1 migration and by create_specialization, and named after
 # the dictionary row it belongs to: `post_{spec.id}`. The id and not the code,
@@ -390,8 +405,16 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # A senior's rights are a worker's rights plus three — the trainee series,
     # the foreman panel and printing for his own trade — and the bundle exists
     # to carry the password login (long_session). It is deliberately NOT
-    # management: seniors stay line workers everywhere else —
-    # «авто-явка» default rows, no elite/control-panel, absent from broadcasts.
+    # management: seniors stay line workers everywhere else — «авто-явка»
+    # default rows, no elite, no control panel.
+    #
+    # They ARE in the management announcement, and this line said «absent from
+    # broadcasts» until 12.09.2026, which was two audits out of date: the M-7
+    # finding (26.08.2026) replaced the hand-kept role pair in
+    # `broadcast_service` with «whoever holds SUBMIT_REPORTS», and the right
+    # below is exactly that. It is also why the announcement is the one
+    # notification kind a senior may not switch off — see FOREMAN_RANK above
+    # and `core/notification_kinds.py`.
     # They DO appear on «Статуси бригадирів» (and the /tv copy of it) since
     # 03.09.2026: the board asks «who may submit a shift», which SUBMIT_REPORTS
     # below answers yes to — the owner confirmed that is the point. The trainee
