@@ -307,6 +307,41 @@ has a ▶ beside it.
   It is a filter, not decoration: it narrows dozens of names before a single
   audition is paid for.
 
+## The ElevenLabs character quota («К-N14», 11.09.2026)
+
+ElevenLabs bills synthesis in characters against a monthly allowance, and when
+the allowance runs out every «Озвучити», every new or edited slot and every
+uncached audition fails until the reset. «Налаштування звуку» carries a meter
+for it, above the voice picker:
+
+- **Where the figure comes from.** `audio_pipeline.subscription()` →
+  `GET https://api.elevenlabs.io/v1/user/subscription` with the house key →
+  `character_count`, `character_limit`, `next_character_count_reset_unix`. The
+  panel reads it through `GET /api/v1/audio/quota` (MANAGE_SYSTEM, its own
+  rate-limit bucket `audio_quota`, 30 per 10 min).
+- **Cached five minutes** in Redis under `elevenlabs:quota` (TTL 300 s), and
+  never served older than that. The panel's own query cache is held to 60 s on
+  purpose: the two windows add up rather than overlap, and a longer one there
+  would put a figure approaching ten minutes old under a five-minute promise.
+- **Fail-open to unknown, never to a figure.** No answer, a refused or
+  restricted key, a missing field, a limit of zero — the panel says «Немає
+  зв'язку з ElevenLabs — залишок невідомий». A failure is not cached (the next
+  visit asks again) and no earlier figure stands in for the missing one. Redis
+  being down only means no cache. With no key at all the meter is absent: the
+  card's own sentence about the missing key already covers it.
+- **Thresholds** (the owner's question 17): amber from 80 % used, red from
+  95 %, and at red «Символи ElevenLabs майже вичерпані. Синтез нових оголошень
+  зупиниться після вичерпання.» Judged on the server (`audio_pipeline.quota_level`);
+  the panel only paints the verdict.
+- **Per slot**, the schedule prints the characters one «Озвучити» of that text
+  spends — «28 символів», the slot text's length in code points, as the
+  server's `len(slot.text)` counts it. Characters, not money: nothing in the
+  repo knows a price per character. A slot holding an uploaded recording shows
+  no count; it spent none.
+- **The suite never reaches the API.** `tests/test_audio_quota.py` replaces the
+  shared HTTP client with one that refuses every request unless a test installs
+  an answer, and swaps the Redis cache for an in-memory one.
+
 ## Known behaviour
 
 - **The sink's master volume is never touched.** It used to be: the

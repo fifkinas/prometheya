@@ -13,6 +13,8 @@ import { staffApi } from '@/api/staff.api';
 vi.mock('@/api/admin.api', () => ({
     adminApi: {
         getWorkerContacts: vi.fn(),
+        // «Змінити посаду?» names the exceptions from the rights payload.
+        getWorkerRights: vi.fn(),
         updateWorkerProfile: vi.fn(),
         uploadWorkerPhoto: vi.fn(),
         deleteWorkerPhoto: vi.fn(),
@@ -60,6 +62,7 @@ function renderCard(
     subject: StaffMember = worker,
     highlightFields?: string[],
     canArchive?: boolean,
+    canReadRights?: boolean,
 ) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -77,6 +80,7 @@ function renderCard(
             onClose={onClose}
             {...(highlightFields ? { highlightFields } : {})}
             {...(canArchive !== undefined ? { canArchive } : {})}
+            {...(canReadRights !== undefined ? { canReadRights } : {})}
         />,
         { wrapper },
     );
@@ -324,43 +328,55 @@ describe('WorkerCardModal and the photograph', () => {
 
 /**
  * Since D1 the post carries the base rights, so moving a person onto another
- * post is a rights event: the server resets their personal overlay and ends
- * their sessions. The card says so BEFORE the save — after it there would be
- * nothing left to decline — and reports the reset the server confirms.
+ * post is a rights event: the server applies the new post's base and ends
+ * their sessions. The card asks BEFORE the save — after it there would be
+ * nothing left to decline — and since «К-N6» the question is a choice: the
+ * post's rights (the default) or the person's exceptions kept, each named.
  */
-describe('WorkerCardModal post change and the rights reset that comes with it', () => {
-    /** Change the post and press «Зберегти» — the act the confirm guards. */
-    async function changePost() {
-        renderCard();
+describe('WorkerCardModal post change and the rights that come with it', () => {
+    /** Change the post and press «Зберегти» — the act the question guards. */
+    async function changePost(canReadRights?: boolean) {
+        renderCard(worker, undefined, undefined, canReadRights);
         await contactsLoaded();
         await userEvent.selectOptions(screen.getByLabelText('Посада'), 'welder');
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
     }
 
-    it('asks before the save, naming both posts and the reset', async () => {
+    const reset = (removed: number, kept: number) => ({
+        status: 'success',
+        data: {
+            rights_reset: {
+                old_role: 'post_1',
+                new_role: 'post_2',
+                new_role_label: 'Зварювальник',
+                removed_overrides: removed,
+                kept_overrides: kept,
+            },
+        },
+    });
+
+    it('asks before the save, naming the person and both answers', async () => {
         await changePost();
 
         expect(await screen.findByText('Змінити посаду?')).toBeInTheDocument();
-        expect(screen.getByText(/Права буде скинуто до базових/)).toBeInTheDocument();
+        expect(screen.getByText(/Тестовий Працівник: .+ → .+\./)).toBeInTheDocument();
         // Nothing was sent yet: the question comes first.
         expect(adminApi.updateWorkerProfile).not.toHaveBeenCalled();
+        // A viewer without assign_roles is not sent for a list the server
+        // would refuse; both answers still stand.
+        expect(adminApi.getWorkerRights).not.toHaveBeenCalled();
+        expect(
+            screen.getByRole('button', { name: 'Залишити персональні винятки' }),
+        ).toBeInTheDocument();
     });
 
-    it('saves and reports the reset once the answer is yes', async () => {
-        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({
-            status: 'success',
-            data: {
-                rights_reset: {
-                    old_role: 'post_1',
-                    new_role: 'post_2',
-                    new_role_label: 'Зварювальник',
-                    removed_overrides: 2,
-                },
-            },
-        });
+    it('applies the post’s rights on the default answer and reports the wipe', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue(reset(2, 0));
 
         await changePost();
-        await userEvent.click(await screen.findByRole('button', { name: 'Змінити посаду' }));
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Застосувати права посади' }),
+        );
 
         await waitFor(() =>
             expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(
@@ -368,11 +384,56 @@ describe('WorkerCardModal post change and the rights reset that comes with it', 
                 expect.objectContaining({ specialization: 'welder' }),
             ),
         );
+        // The default answer is an absent key, never an explicit false.
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).not.toHaveProperty(
+            'keep_overrides',
+        );
         // The toast names the base and how many personal exceptions went.
         expect(
-            await screen.findByText(/Права скинуто до базових: Зварювальник/),
+            await screen.findByText('Застосовано права посади: Зварювальник, знято винятків: 2'),
         ).toBeInTheDocument();
         await waitFor(() => expect(onClose).toHaveBeenCalled());
+    });
+
+    it('names each right that would go, and keeps them on the second answer', async () => {
+        const rights: Awaited<ReturnType<typeof adminApi.getWorkerRights>> = {
+            worker_id: 7,
+            full_name: 'Тестовий Працівник',
+            role_label: 'Паяльник',
+            long_session: false,
+            base: [],
+            granted: ['access_control_panel'],
+            revoked: [],
+            effective: ['access_control_panel'],
+            locked: [],
+            editable: true,
+            refusal: null,
+            all_permissions: [
+                { code: 'access_control_panel', label: 'Доступ до панелі керування' },
+            ],
+            viewer_permissions: [],
+        };
+        vi.mocked(adminApi.getWorkerRights).mockResolvedValue(rights);
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue(reset(0, 1));
+
+        await changePost(true);
+
+        const list = await screen.findByRole('list', { name: 'Персональні винятки' });
+        expect(list).toHaveTextContent('Доступ до панелі керування');
+        expect(list).toHaveTextContent('змінено вручну');
+        expect(adminApi.getWorkerRights).toHaveBeenCalledWith(7);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Залишити персональні винятки' }));
+
+        await waitFor(() =>
+            expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(
+                7,
+                expect.objectContaining({ specialization: 'welder', keep_overrides: true }),
+            ),
+        );
+        expect(
+            await screen.findByText('Посада змінена: персональні винятки збережено (1)'),
+        ).toBeInTheDocument();
     });
 
     it('sends nothing at all when the answer is no', async () => {

@@ -564,7 +564,9 @@ describe('how the office files a person, in «Люди»', () => {
 
         async function saveConfirmingThePost(user: User) {
             await user.click(screen.getByRole('button', { name: /Зберегти/ }));
-            await user.click(await screen.findByRole('button', { name: 'Змінити посаду' }));
+            await user.click(
+                await screen.findByRole('button', { name: 'Застосувати права посади' }),
+            );
         }
 
         async function refreshFromTheRoster(user: User) {

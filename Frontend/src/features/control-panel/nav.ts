@@ -6,6 +6,7 @@ import {
     LayoutDashboard,
     Package,
     Printer,
+    Server,
     Wallet,
     Settings,
     ShieldCheck,
@@ -43,6 +44,9 @@ export const NAV = [
     { id: 'instructions', label: 'Інструкції', icon: BookOpen, permission: 'manage_system' },
     { id: 'printers', label: 'Принтери', icon: Settings, permission: 'manage_system' },
     { id: 'audio', label: 'Звук', icon: Headphones, permission: 'manage_system' },
+    // The server itself («К-N13»): its load now, the rest of «И-1» later.
+    // MANAGE_SYSTEM, the right GET /director/host-load checks.
+    { id: 'system', label: 'Система', icon: Server, permission: 'manage_system' },
     { id: 'audit', label: 'Журнал', icon: ShieldCheck, permission: 'manage_system' },
 ] as const satisfies readonly NavItem[];
 

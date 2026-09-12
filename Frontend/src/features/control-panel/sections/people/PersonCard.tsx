@@ -181,6 +181,8 @@ export default function PersonCard({
                     onClose={d.closePasswordForm}
                 />
             )}
+            {/* «К-N6»: «Змінити посаду?» — decided in the hook, drawn here. */}
+            {d.postChangeDialog}
 
             <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                 <h2 className="min-w-0 truncate text-lg font-semibold tracking-tight text-ink">

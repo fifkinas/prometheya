@@ -30,6 +30,7 @@ import PaymentsTab from '@/features/control-panel/sections/PaymentsTab';
 import PrintPanel from '@/features/staff/PrintPanel';
 import AuditTab from '@/features/control-panel/sections/widgets/AuditTab';
 import InstructionsTab from '@/features/control-panel/sections/InstructionsTab';
+import SystemTab from '@/features/control-panel/sections/SystemTab';
 
 import { todayLocalISO } from '@/lib/date';
 import { systemRoleLabel } from '@/lib/roles';
@@ -286,6 +287,9 @@ export default function ControlPanel() {
             </TabPanel>
             <TabPanel id="audio" active={activeTab}>
                 <AudioTab />
+            </TabPanel>
+            <TabPanel id="system" active={activeTab}>
+                <SystemTab />
             </TabPanel>
             <TabPanel id="audit" active={activeTab}>
                 <AuditTab canDelete={permissions.includes('delete_action_logs')} />

@@ -110,6 +110,12 @@ class SpecUpdate(BaseModel):
     # posts-only form must not clear either of them by omission.
     employment_kind: EmploymentKind | None = None
     employed_since: date | None = None
+    # «К-N6», the owner's question 11 (11.09.2026): the answer to
+    # «Змінити посаду?». False — the default, and what every older client
+    # sends by omission — applies the new post's base and wipes the personal
+    # exceptions; True repoints the bundle and keeps both arrays. Read only
+    # when the post actually changes.
+    keep_overrides: bool = False
 
 
 class WorkerCreate(BaseModel):
@@ -699,11 +705,31 @@ async def update_worker_specialization(
     current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
 ):
     rights_reset = await admin_service.update_worker_profile(db, worker_id, data, current_user)
-    # `rights_reset` is a report, not a question: a post change resets the
-    # person's rights to the new post's base (owner decision, 29.08.2026),
-    # and the panel warned about it BEFORE sending. None when the post did
-    # not change or the move landed on the bundle already worn.
+    # `rights_reset` is a report, not a question: the question was asked
+    # BEFORE sending, and since «К-N6» its answer travels as `keep_overrides`
+    # — the new post's base with the exceptions wiped (the default), or the
+    # new base with them kept (`kept_overrides` counts those). None when the
+    # post did not change or the move landed on the bundle already worn.
     return {"status": "success", "data": {"rights_reset": rights_reset}}
+
+
+@router.post("/worker/{worker_id}/rights/apply-post-base")
+async def apply_worker_post_base(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.ASSIGN_ROLES)),
+):
+    """«Повернути права посади» — the post-change wipe without a post change.
+
+    «К-N6» (owner, 11.09.2026): once a post change may keep the personal
+    exceptions, the dossier needs a way to drop them later. ASSIGN_ROLES, the
+    right the «Права» tab is behind, plus the rank ladder in the service —
+    see `admin_rights.apply_post_base`.
+    """
+    return {
+        "status": "success",
+        "data": await admin_rights.apply_post_base(db, worker_id, current_user),
+    }
 
 
 @router.get("/worker/{worker_id}/contacts")

@@ -791,7 +791,51 @@ export interface BatteryCellPayload {
 // DIRECTOR API CLIENT
 // ==========================================
 
+const LoadLevelSchema = z.enum(['ok', 'warning', 'critical']);
+
+const HostCapacitySchema = z.object({
+    percent: z.number(),
+    level: LoadLevelSchema,
+    used_bytes: z.number(),
+    total_bytes: z.number(),
+});
+
+const DiskScopeSchema = z.enum(['container', 'host']);
+
+/**
+ * The disk in its two shapes. It is the one figure of the three a deploy can
+ * break by hand — `DISK_METRICS_PATH` and the `/:/hostfs:ro` mount are set in
+ * two different files — so a path that is not there comes back as
+ * `available: false` with the path that was tried, rather than failing the
+ * whole card.
+ */
+const HostDiskSchema = z.discriminatedUnion('available', [
+    HostCapacitySchema.extend({ available: z.literal(true), scope: DiskScopeSchema }),
+    z.object({ available: z.literal(false), scope: DiskScopeSchema, path: z.string() }),
+]);
+
+/**
+ * GET /director/host-load («К-N13»). Each figure arrives with its own level
+ * and `level` on top is the worst of the ones that were measured — the
+ * thresholds are the server's (`services/host_metrics.py`), not repeated here.
+ * `disk.scope` says whose disk it is: `container` until compose mounts the
+ * host's root.
+ */
+export const HostLoadSchema = z.object({
+    level: LoadLevelSchema,
+    cpu: z.object({ percent: z.number(), level: LoadLevelSchema }),
+    memory: HostCapacitySchema,
+    disk: HostDiskSchema,
+});
+export type HostLoad = z.infer<typeof HostLoadSchema>;
+
 export const directorApi = {
+    /** CPU, memory and disk for the «Система» card, polled every 10 s. */
+    getHostLoad: async (): Promise<HostLoad> => {
+        const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/host-load');
+        return validate(HostLoadSchema, res.data, 'director/host-load');
+    },
+
     // --- ANALYTICS AND DASHBOARDS ---
     // No adminCode in the parameters: the server identifies the user by the HttpOnly cookie.
 

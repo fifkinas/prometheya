@@ -22,6 +22,8 @@ vi.mock('@/api/admin.api', () => ({
     adminApi: {
         getWorkerRights: vi.fn(),
         setWorkerPermission: vi.fn(),
+        // «Повернути права посади» on «Права» («К-N6»).
+        applyPostBaseRights: vi.fn(),
         updateWorkerProfile: vi.fn(),
         changeWorkerPassword: vi.fn(),
         resetWorkerPassword: vi.fn(),
@@ -444,14 +446,14 @@ describe('WorkerDossierModal post change resets rights', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         expect(await screen.findByText('Змінити посаду?')).toBeInTheDocument();
-        expect(screen.getByText(/Права буде скинуто до базових/)).toBeInTheDocument();
+        expect(screen.getByText(/Тестовий Працівник: Паяльник → Зварник\./)).toBeInTheDocument();
         expect(adminApi.updateWorkerProfile).not.toHaveBeenCalled();
 
         await userEvent.click(screen.getByRole('button', { name: 'Скасувати' }));
         expect(adminApi.updateWorkerProfile).not.toHaveBeenCalled();
     });
 
-    it('saves once the answer is yes, and reports what the server reset', async () => {
+    it('applies the post’s rights on the default answer, and reports the wipe', async () => {
         vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({
             status: 'success',
             data: {
@@ -460,6 +462,7 @@ describe('WorkerDossierModal post change resets rights', () => {
                     new_role: 'post_2',
                     new_role_label: 'Зварювальник',
                     removed_overrides: 2,
+                    kept_overrides: 0,
                 },
             },
         });
@@ -467,7 +470,9 @@ describe('WorkerDossierModal post change resets rights', () => {
         await pickWelder();
 
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
-        await userEvent.click(await screen.findByRole('button', { name: 'Змінити посаду' }));
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Застосувати права посади' }),
+        );
 
         await waitFor(() => {
             expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(
@@ -475,10 +480,60 @@ describe('WorkerDossierModal post change resets rights', () => {
                 expect.objectContaining({ specialization: 'welder' }),
             );
         });
+        // The default answer is the absence of the key — what every older
+        // client sends — never an explicit false.
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).not.toHaveProperty(
+            'keep_overrides',
+        );
         expect(
-            await screen.findByText(/Права скинуто до базових: Зварювальник/),
+            await screen.findByText('Застосовано права посади: Зварювальник, знято винятків: 2'),
         ).toBeInTheDocument();
-        expect(screen.getByText(/знято особистих змін: 2/)).toBeInTheDocument();
+    });
+
+    /**
+     * «К-N6» (owner, 11.09.2026): the question names every exception that
+     * would go — read fresh from the rights payload, labels and all — and
+     * keeping them is the answer beside the default.
+     */
+    it('names each right that would go, and keeps them on the second answer', async () => {
+        vi.mocked(adminApi.getWorkerRights).mockResolvedValue(
+            rights({ granted: ['access_control_panel'], revoked: ['print_labels'] }),
+        );
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({
+            status: 'success',
+            data: {
+                rights_reset: {
+                    old_role: 'post_1',
+                    new_role: 'post_2',
+                    new_role_label: 'Зварювальник',
+                    removed_overrides: 0,
+                    kept_overrides: 2,
+                },
+            },
+        });
+        renderDossier({ canManageSystem: true });
+        await pickWelder();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        const list = await screen.findByRole('list', { name: 'Персональні винятки' });
+        expect(list).toHaveTextContent('Доступ до панелі керування');
+        expect(list).toHaveTextContent('змінено вручну');
+        expect(list).toHaveTextContent('Друкує етикетки');
+        expect(list).toHaveTextContent('знято вручну');
+        expect(screen.getByText('Персональні винятки, які зникнуть (2):')).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Залишити персональні винятки' }));
+
+        await waitFor(() => {
+            expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(
+                7,
+                expect.objectContaining({ specialization: 'welder', keep_overrides: true }),
+            );
+        });
+        expect(
+            await screen.findByText('Посада змінена: персональні винятки збережено (2)'),
+        ).toBeInTheDocument();
     });
 
     it('warns about your own session when the dossier is your own', async () => {
@@ -492,6 +547,169 @@ describe('WorkerDossierModal post change resets rights', () => {
         ).toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', { name: 'Скасувати' }));
         expect(adminApi.updateWorkerProfile).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * «Повернути права посади» («К-N6»): once a post change may keep the personal
+ * exceptions, «Права» needs a way to drop them later — one request, asked
+ * first, because once the arrays are empty nobody can say which rights were
+ * the person's own.
+ */
+describe('WorkerDossierModal gives the post’s rights back', () => {
+    it('is not offered when there is nothing to give back', async () => {
+        vi.mocked(adminApi.getWorkerRights).mockResolvedValue(rights({ has_custom_rights: false }));
+        renderDossier({ canManageSystem: true });
+        await showTab('Права');
+
+        expect(await screen.findByText(/База — за посадою/)).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Повернути права посади' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('is not offered to a viewer the server does not let edit this person', async () => {
+        vi.mocked(adminApi.getWorkerRights).mockResolvedValue(
+            rights({
+                granted: ['access_control_panel'],
+                has_custom_rights: true,
+                editable: false,
+                refusal:
+                    'Недостатньо прав: не можна редагувати права рівного або вищого за посадою',
+            }),
+        );
+        renderDossier({ canManageSystem: true });
+        await showTab('Права');
+
+        expect(await screen.findByText(/Недостатньо прав/)).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Повернути права посади' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('names what goes, then drops it in one request', async () => {
+        vi.mocked(adminApi.getWorkerRights).mockResolvedValue(
+            rights({
+                granted: ['access_control_panel'],
+                effective: ['access_control_panel'],
+                has_custom_rights: true,
+            }),
+        );
+        vi.mocked(adminApi.applyPostBaseRights).mockResolvedValue({
+            status: 'success',
+            data: { changed: true, removed_overrides: 1, sessions_ended: 1 },
+        });
+        renderDossier({ canManageSystem: true });
+        await showTab('Права');
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Повернути права посади' }),
+        );
+
+        expect(await screen.findByText('Повернути права посади?')).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                /Персональні винятки, які зникнуть \(1\): Доступ до панелі керування\./,
+            ),
+        ).toBeInTheDocument();
+        expect(adminApi.applyPostBaseRights).not.toHaveBeenCalled();
+
+        // The confirm's own button is portalled after the tab's, so it is last.
+        const buttons = screen.getAllByRole('button', { name: 'Повернути права посади' });
+        await userEvent.click(buttons.at(-1)!);
+
+        await waitFor(() => expect(adminApi.applyPostBaseRights).toHaveBeenCalledWith(7));
+        expect(
+            await screen.findByText(
+                'Застосовано права посади, знято винятків: 1. Активних сесій завершено: 1',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    /**
+     * The «К-N8» review's own person: the deviation IS the bundle. Not one
+     * checkbox on his matrix is marked, so a sentence about marks describes
+     * nothing he can see — both sentences name the move instead, and the
+     * logout warning comes from the server, which is the side that knows a
+     * bundle move ends sessions with both arrays empty.
+     */
+    it('names the bundle a person leaves when no checkbox is marked', async () => {
+        vi.mocked(adminApi.getWorkerRights).mockResolvedValue(
+            rights({
+                role_label: 'Бригадир',
+                has_custom_rights: true,
+                post_base: { label: 'Паяльник', moves_bundle: true, ends_sessions: true },
+            }),
+        );
+        renderDossier({ canManageSystem: true });
+        await showTab('Права');
+
+        expect(
+            await screen.findByText(
+                'Переводить людину з набору «Бригадир» на базу посади «Паяльник».',
+            ),
+        ).toBeInTheDocument();
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Повернути права посади' }),
+        );
+
+        expect(await screen.findByText('Повернути права посади?')).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                /Людина перейде з набору «Бригадир» на базу посади «Паяльник»\. Активні сесії/,
+            ),
+        ).toBeInTheDocument();
+    });
+
+    /**
+     * «Л-0» (12.09.2026): the one row the press can ruin. The foreman's post
+     * has no row in «Довідник посад», so «the post's base» is «Працівник» by
+     * fallback, and the press would take the plant from him and end his
+     * password login. The dialog says why, names every right, and names the
+     * password — instead of a move between two bundles that read as
+     * «Бригадир» → «Бригадир».
+     */
+    it('names what a foreman would lose, the password with it, and why', async () => {
+        vi.mocked(adminApi.getWorkerRights).mockResolvedValue(
+            rights({
+                role_label: 'Бригадир',
+                has_custom_rights: true,
+                post_base: {
+                    label: 'Працівник',
+                    post_label: 'Бригадир',
+                    post_in_dictionary: false,
+                    moves_bundle: true,
+                    ends_sessions: true,
+                    losing: [
+                        { code: 'view_all_logs', label_uk: 'Бачить явку і виробіток усіх' },
+                        { code: 'register_workers', label_uk: 'Реєструє працівників' },
+                    ],
+                    loses_password_login: true,
+                },
+            }),
+        );
+        renderDossier({ canManageSystem: true });
+        await showTab('Права');
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Повернути права посади' }),
+        );
+
+        expect(await screen.findByText('Повернути права посади?')).toBeInTheDocument();
+        const message = screen.getByText(/не має рядка в «Довіднику посад»/);
+        expect(message).toHaveTextContent(
+            'Посада «Бригадир» не має рядка в «Довіднику посад», тому правами посади є ' +
+                'набір «Працівник». Спочатку оберіть посаду з довідника, якщо це не те, що ' +
+                'ви хочете.',
+        );
+        expect(message).toHaveTextContent(
+            'Людина перейде на набір «Працівник» і втратить: Бачить явку і виробіток усіх, ' +
+                'Реєструє працівників.',
+        );
+        expect(message).toHaveTextContent('Вхід за паролем припиниться — далі лише QR.');
+        expect(message).toHaveTextContent('Активні сесії людини буде завершено');
+        expect(adminApi.applyPostBaseRights).not.toHaveBeenCalled();
     });
 });
 

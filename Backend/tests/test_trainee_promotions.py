@@ -730,7 +730,7 @@ class TestAnsweringIt:
             .all()
         )
         assert any(
-            fresh.full_name in line.description and "знято 1 особистих змін" in line.description
+            fresh.full_name in line.description and "знято винятків: 1" in line.description
             for line in lines
         )
 

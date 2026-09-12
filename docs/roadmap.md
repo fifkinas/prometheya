@@ -188,17 +188,36 @@ what it writes.
 
 | Item | What | Status | Date |
 |---|---|---|---|
-| К-N1 | Drive report uploads paused for N days (a range, not one day); backups never pause | planned | |
-| К-N5 | Retention settings: shifts, worker journal, cosmetic journal, sessions — editable, with floors; the never-purged list shown | planned | |
-| К-N6 | Post change offers «Застосувати права посади» / «Залишити персональні винятки»; «Повернути права посади» | planned | |
-| К-N8 | The senior's print list with faces (after F2) | planned | |
-| К-N11 | The two attendance switches persisted per person | planned | |
-| К-N12 | Per-announcement speech tempo | planned | |
-| К-N13 | Server load meters + the «Система» tab | planned | |
-| К-N14 | ElevenLabs character quota on the sound tab | planned | |
-| К-N15 | «Дивитися сайт очима іншого»: programmer only, read-only, 30 minutes | planned | |
-| К-N16 | Worker status «Працює / Звільнений / Не пройшов стажування», failed internship archives with its reason | planned | |
-| К-N17 | Personal notification settings (all / important / off, per kind) + recipient audit | planned | |
+| К-N1 | Drive report uploads paused for N days (a range, not one day); backups never pause | on dev | 11.09.2026 |
+| К-N5 | Retention settings: shifts, worker journal, cosmetic journal, sessions — editable, with floors; the never-purged list shown | on dev | 11.09.2026 |
+| К-N6 | Post change offers «Застосувати права посади» / «Залишити персональні винятки»; «Повернути права посади» | on dev | 12.09.2026 |
+| К-N8 | The senior's print list with faces (after F2) | on dev | 12.09.2026 |
+| К-N11 | The two attendance switches persisted per person | on dev | 11.09.2026 |
+| К-N12 | Per-announcement speech tempo | on dev | 12.09.2026 |
+| К-N13 | Server load meters + the «Система» tab | on dev (the card says «Диск контейнера» until the owner approves the `/hostfs` mount, question 16) | 12.09.2026 |
+| К-N14 | ElevenLabs character quota on the sound tab | on dev | 12.09.2026 |
+| К-N15 | «Дивитися сайт очима іншого»: programmer only, read-only, 30 minutes | on dev | 12.09.2026 |
+| К-N16 | Worker status «Працює / Звільнений / Не пройшов стажування», failed internship archives with its reason | on dev | 12.09.2026 |
+| К-N17 | Personal notification settings (all / important / off, per kind) + recipient audit | on dev | 12.09.2026 |
+
+## Batch Л — «старший, бригадир і права» (12.09.2026)
+
+The owner's three complaints of 12.09.2026: seniors cannot print for their own people, there is
+no minimal phone-shaped foreman screen, and rights read differently on different screens. Designed
+in the plan file of 12.09.2026 after a read-only workflow; the plant could not be read that day, so
+every yield figure there is a hypothesis until `print_logs` says otherwise. Order: Л-0 inside К
+wave 1's commit → Л-1 with F's `main` push → Л-2c in its own 06:30 window after Л-1 is on the
+plant → Л-2d and Л-3 beside З; Л-2a after З.
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| Л-0 | «Повернути права посади» names every right it takes, the password login with it, and why a post without a dictionary row has «Працівник» for its base | on dev | 12.09.2026 |
+| Л-1 | One reach rule on the server (`reach_of`), `print_for` in check-session, the label role prefilled from the post, the person list inline on the cabinet's «Друк» (3 taps), `PrintTargetList` shared by both screens | planned | |
+| Л-2a | A post that knows its trade (`specializations.leads_post_codes`), `SENIOR_TRADES` retired — after З (owner, 12.09.2026) | deferred | 12.09.2026 |
+| Л-2b | The control panel right inside «Бригадир» — not built: the panel stays per person, К-N6 keeps a hand tick across a post change (owner, 12.09.2026) | deferred | 12.09.2026 |
+| Л-2c | Pre-Д1 seniors moved off «Бригадир» onto their post's own base — data migration `c7e3a1d9b620`, stage 35, its own window after Л-1 | planned | |
+| Л-2d | Bundle honesty in the UI: seven fixes, `landing` / `admin_view` computed by the server, `FOREMAN_ROLES` → `runs_a_brigade` (= `submit_reports` without the panel) | planned | |
+| Л-3 | The foreman's and the senior's phone: tabs docked under the thumb and filtered by right, the roster first below `md`, one-column picker with the read-back line, chevrons on the control-panel strip and an «Оплати» list | planned | |
 
 ## Batch И — infrastructure
 

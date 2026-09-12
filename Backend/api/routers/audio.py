@@ -853,6 +853,43 @@ async def list_voices(
 
 
 @router.get(
+    "/quota",
+    dependencies=[Depends(RateLimit("audio_quota", limit=30, window=600))],
+)
+async def elevenlabs_quota(
+    _user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> dict:
+    """How much of the ElevenLabs character allowance is used («К-N14», 11.09.2026).
+
+    Three answers, and the panel draws each differently: no key at all
+    (`configured: false` — the card above already says so, the meter stays
+    away), a key but no figure (`known: false` —
+    «Немає зв'язку з ElevenLabs — залишок невідомий»), and the figure with its
+    level. Never a 503 for the
+    middle case: an unknown quota is an ordinary answer on a screen whose other
+    cards work fine without it.
+    """
+    if not audio_pipeline.is_configured():
+        return {"status": "success", "data": {"configured": False, "known": False}}
+
+    quota = await audio_pipeline.subscription()
+    if quota is None:
+        return {"status": "success", "data": {"configured": True, "known": False}}
+
+    used = audio_pipeline.quota_used_percent(quota)
+    return {
+        "status": "success",
+        "data": {
+            "configured": True,
+            "known": True,
+            **quota,
+            "used_percent": used,
+            "level": audio_pipeline.quota_level(used),
+        },
+    }
+
+
+@router.get(
     "/voices/{voice_id}/preview",
     dependencies=[Depends(RateLimit("voice_preview", limit=30, window=600))],
 )

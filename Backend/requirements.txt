@@ -8,6 +8,8 @@
 # the same freeze for the catalogue importer, bringing only et-xmlfile with it.
 # qrcode joined 11.09.2026 the same way for the unit label's bitmap QR and the
 # table-QR sheet; it has no dependencies of its own, and nothing else moved.
+# psutil joined 11.09.2026 under -c against the same freeze for the server load
+# card («К-N13»); it has no dependencies of its own, and nothing else moved.
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.3
 aiosignal==1.4.0
@@ -66,6 +68,7 @@ pooch==1.9.0
 propcache==0.5.2
 proto-plus==1.28.3
 protobuf==7.35.1
+psutil==7.2.2
 psycopg==3.3.4
 psycopg-binary==3.3.4 ; implementation_name != 'pypy'
 pyasn1==0.6.4

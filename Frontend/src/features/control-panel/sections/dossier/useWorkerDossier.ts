@@ -1,5 +1,12 @@
-import { useMemo, useState } from 'react';
+import { createElement, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import PostChangeRightsDialog from '@/features/staff/PostChangeRightsDialog';
+import {
+    fetchRightsExceptions,
+    rightsResetLine,
+    type RightsException,
+} from '@/features/staff/rightsExceptions';
 
 import { adminApi, type PhotoCrop, type StaffMember } from '@/api/admin.api';
 import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
@@ -34,6 +41,12 @@ import {
     getRoleLabel,
     normalizeRoleKey,
 } from '@/lib/roles';
+
+/** The open «Змінити посаду?» question — see `PostChangeRightsDialog`. */
+interface PostChangeQuestion {
+    /** What «Застосувати права посади» would remove; null when not readable. */
+    exceptions: RightsException[] | null;
+}
 
 export interface WorkerDossierParams {
     /** The subject as the roster currently has them — snapshotted on mount. */
@@ -127,6 +140,9 @@ export function useWorkerDossier({
         specialization: normalizeRoleKey(worker.specialization),
     });
     const [modalError, setModalError] = useState<string | null>(null);
+    // «К-N6»: the open «Змінити посаду?» question and the exceptions it names;
+    // null while nothing is being asked.
+    const [postChange, setPostChange] = useState<PostChangeQuestion | null>(null);
 
     // The assignable posts come from the server dictionary (owner decision
     // D-5), not the static list: the director adds and retires posts at
@@ -493,10 +509,15 @@ export function useWorkerDossier({
     // `finally { setIsOverriding(false) }` ran after `onClose()` had already
     // unmounted the modal.
     const saveMutation = useMutation({
-        mutationFn: () =>
+        // `keepOverrides` is the answer to «Змінити посаду?» («К-N6») and is
+        // false on every save that leaves the post alone.
+        mutationFn: (keepOverrides: boolean) =>
             adminApi.updateWorkerProfile(editData.id, {
                 unique_code: editData.unique_code,
                 specialization: editData.specialization || '',
+                // Sent only as true: an absent key is the default answer, the
+                // wipe, and what every older client sends anyway.
+                ...(keepOverrides && { keep_overrides: true }),
                 // Only when actually changed: an omitted flag means "leave it
                 // alone", and only super_admin/director may send one at all —
                 // an elite foreman's rates-only save must not trip the 403.
@@ -561,19 +582,13 @@ export function useWorkerDossier({
             // over a stored «Стажер», and once «Оновити» had moved the snapshot
             // the next save sent that withdrawal as null (review, 11.09.2026).
             setEmploymentSuggested(false);
-            // Since D1 a post change resets the personal overlay on the
-            // server; the question was already asked BEFORE the save (see
-            // handleSaveWorker). Here we only report what happened and drop
-            // the stale rights matrix from the cache.
+            // A post change applies the new post's base on the server, with
+            // the personal overlay wiped or kept as «Змінити посаду?» was
+            // answered BEFORE the save (see handleSaveWorker). Here we only
+            // report what happened and drop the stale rights matrix.
             const reset = res.data?.rights_reset;
             if (reset) {
-                toast.success(
-                    `Права скинуто до базових: ${reset.new_role_label}` +
-                        (reset.removed_overrides > 0
-                            ? ` (знято особистих змін: ${reset.removed_overrides})`
-                            : ''),
-                    8000,
-                );
+                toast.success(rightsResetLine(reset), 8000);
                 void queryClient.invalidateQueries({
                     queryKey: staffKeys.workerRights(worker.id),
                 });
@@ -682,6 +697,9 @@ export function useWorkerDossier({
         onError: (e: Error) => setModalError(e.message || 'Помилка перезапису'),
     });
 
+    const nextSpec = editData.specialization || '';
+    const postChanged = nextSpec !== normalizeRoleKey(worker.specialization);
+
     const handleSaveWorker = async () => {
         setModalError(null);
         // Refused here rather than by the server, because the fields are on
@@ -690,31 +708,42 @@ export function useWorkerDossier({
         const problem = firstError(identityProblem, contactProblem);
         if (problem) return setModalError(problem);
         // Since D1 the post carries the base rights, so changing it is a
-        // rights event, not a dictionary edit: the server resets the personal
-        // overlay and ends the person's sessions. Asked BEFORE the save —
+        // rights event, not a dictionary edit: the server applies the new
+        // post's base and ends the person's sessions. Asked BEFORE the save —
         // after it there is nothing left to decline (audit M-3 moved the old
-        // question off the «Права» button for the same reason).
-        const nextSpec = editData.specialization || '';
-        if (nextSpec !== normalizeRoleKey(worker.specialization)) {
-            const fromLabel = worker.specialization
-                ? getRoleLabel(worker.specialization)
-                : 'Без посади';
-            const toLabel = nextSpec ? getRoleLabel(nextSpec) : 'Без посади';
-            const ok = await confirm({
-                title: 'Змінити посаду?',
-                message:
-                    `${worker.full_name}: ${fromLabel} → ${toLabel}. ` +
-                    'Права буде скинуто до базових нової посади, особисті винятки зникнуть. ' +
-                    (isSelf
-                        ? 'Це ваш власний профіль — ваша сесія завершиться, увійти доведеться заново.'
-                        : 'Активні сесії людини буде завершено — увійти доведеться заново.'),
-                confirmLabel: 'Змінити посаду',
-                danger: true,
+        // question off the «Права» button for the same reason). Since «К-N6»
+        // the question is a choice with every exception named, where it used
+        // to be a yes/no over «особисті винятки зникнуть».
+        if (postChanged) {
+            setPostChange({
+                exceptions: canAssignRoles
+                    ? await fetchRightsExceptions(queryClient, worker.id)
+                    : null,
             });
-            if (!ok) return;
+            return;
         }
-        saveMutation.mutate();
+        saveMutation.mutate(false);
     };
+
+    const answerPostChange = (keepOverrides: boolean) => {
+        setPostChange(null);
+        saveMutation.mutate(keepOverrides);
+    };
+    // Built here and drawn by the frame (both of them render
+    // `postChangeDialog`), so the question is decided once for the modal and
+    // for «Люди» alike.
+    const postChangeDialog = postChange
+        ? createElement(PostChangeRightsDialog, {
+              fullName: worker.full_name,
+              fromLabel: worker.specialization ? getRoleLabel(worker.specialization) : 'Без посади',
+              toLabel: nextSpec ? getRoleLabel(nextSpec) : 'Без посади',
+              isSelf,
+              exceptions: postChange.exceptions,
+              onApply: () => answerPostChange(false),
+              onKeep: () => answerPostChange(true),
+              onCancel: () => setPostChange(null),
+          })
+        : null;
 
     /**
      * The archive: the person stops being on every roster, and keeps their
@@ -869,6 +898,12 @@ export function useWorkerDossier({
 
         isFounder,
         handleSaveWorker,
+        /**
+         * «Змінити посаду?» while it is being asked, else null («К-N6»). A
+         * ready element rather than props, so each frame draws it with one
+         * line and neither can grow its own version of the question.
+         */
+        postChangeDialog,
         isSaving: saveMutation.isPending,
         handleArchiveWorker,
         handleDeleteWorker,

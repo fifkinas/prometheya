@@ -1,6 +1,26 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, vi } from 'vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
+
+/**
+ * How long `findBy*` and `waitFor` keep looking before they give up.
+ *
+ * One second is the library's default, and it measures the RUNNER rather than
+ * the screen. On 12.09.2026 the full suite (150 files, one worker per core)
+ * failed inside «Налаштування звуку» twice in a row and on a DIFFERENT test
+ * each time, while that file on its own passed 39 of 39 — the signature of a
+ * clock, not of a defect. The card chains two requests: the voices are only
+ * fetched once the settings have answered that there is an ElevenLabs key, so
+ * the voice button waits on two resolved queries and two renders, and a loaded
+ * machine spends more than a second getting there.
+ *
+ * `testTimeout` in vitest.config.ts does not cover this — it bounds the whole
+ * test, while every `findBy*` inside it still gives up after its own second.
+ * Five seconds is the same trade that timeout made on 11.09.2026: a screen
+ * that genuinely never renders still fails, with the same element dump, only
+ * later.
+ */
+configure({ asyncUtilTimeout: 5000 });
 
 afterEach(() => {
     cleanup();

@@ -26,6 +26,9 @@ import {
 import { hasStarted, todayLocalISO } from '@/lib/date';
 import { employmentAfterPost, isTraineePost, traineePostHint } from '@/lib/employment';
 
+import PostChangeRightsDialog from './PostChangeRightsDialog';
+import { fetchRightsExceptions, rightsResetLine, type RightsException } from './rightsExceptions';
+
 /**
  * «Картка працівника» — what the HR manager opens on a person.
  *
@@ -50,6 +53,7 @@ export default function WorkerCardModal({
     onClose,
     highlightFields = [],
     canArchive = false,
+    canReadRights = false,
 }: {
     worker: StaffMember;
     onClose: () => void;
@@ -72,6 +76,13 @@ export default function WorkerCardModal({
      * there.
      */
     canArchive?: boolean;
+    /**
+     * assign_roles — whether «Змінити посаду?» can name the exceptions a post
+     * change would wipe («К-N6»). The list is read from the dossier's rights
+     * payload, which is behind that right; without it the dialog still offers
+     * both answers, only without the list. Off by default, like `canArchive`.
+     */
+    canReadRights?: boolean;
 }) {
     const missing = (field: string) => highlightFields.includes(field);
 
@@ -100,6 +111,11 @@ export default function WorkerCardModal({
     const [employmentSuggested, setEmploymentSuggested] = useState(false);
     const [employedSince, setEmployedSince] = useState(worker.employed_since ?? '');
     const [error, setError] = useState<string | null>(null);
+    // «К-N6»: the open «Змінити посаду?» question and the exceptions it names;
+    // null while nothing is being asked.
+    const [postChange, setPostChange] = useState<{
+        exceptions: RightsException[] | null;
+    } | null>(null);
     // Held locally, not read from the roster, for the same reason the rest of
     // this card is a snapshot: the roster refetches on its own schedule, and a
     // face that only appears two minutes after it was uploaded reads as an
@@ -307,9 +323,13 @@ export default function WorkerCardModal({
     };
 
     const save = useMutation({
-        mutationFn: () => {
+        // `keepOverrides` is the answer to «Змінити посаду?» («К-N6»), false
+        // on every save that leaves the post alone.
+        mutationFn: (keepOverrides: boolean) => {
             const payload: WorkerProfileUpdate = {
                 specialization,
+                // Only as true: an absent key is the default answer, the wipe.
+                ...(keepOverrides && { keep_overrides: true }),
                 // Spread, not `field: undefined` — the tsconfig sets
                 // exactOptionalPropertyTypes, and the server tells an absent
                 // key («не чіпати») from one sent as null («стерти контакт») by
@@ -335,18 +355,12 @@ export default function WorkerCardModal({
             void queryClient.invalidateQueries({ queryKey: staffKeys.incompleteWorkers() });
             void queryClient.invalidateQueries({ queryKey: staffKeys.finishedTrainees() });
             toast.success('Картку збережено');
-            // Since D1 a post change resets the personal overlay server-side.
-            // The question was asked BEFORE the save (see submit); here we
-            // only say what the server did.
+            // A post change applies the new post's base server-side, the
+            // overlay wiped or kept as «Змінити посаду?» was answered before
+            // the save (see submit); here we only say what the server did.
             const reset = res.data?.rights_reset;
             if (reset) {
-                toast.success(
-                    `Права скинуто до базових: ${reset.new_role_label}` +
-                        (reset.removed_overrides > 0
-                            ? ` (знято особистих змін: ${reset.removed_overrides})`
-                            : ''),
-                    8000,
-                );
+                toast.success(rightsResetLine(reset), 8000);
                 void queryClient.invalidateQueries({
                     queryKey: staffKeys.workerRights(worker.id),
                 });
@@ -357,23 +371,25 @@ export default function WorkerCardModal({
     });
 
     // The post carries the base rights (D1), so changing it is a rights
-    // event: the server resets personal exceptions and ends the person's
+    // event: the server applies the new post's base and ends the person's
     // sessions. Asked before the save — after it there is nothing to decline.
+    // Since «К-N6» the question names every exception and offers to keep
+    // them (`PostChangeRightsDialog`).
     const submit = async () => {
         if (specialization !== normalizeRoleKey(worker.specialization)) {
-            const ok = await confirm({
-                title: 'Змінити посаду?',
-                message:
-                    `${worker.full_name}: ${getRoleLabel(worker.specialization) || 'Без посади'} → ` +
-                    `${getRoleLabel(specialization) || 'Без посади'}. ` +
-                    'Права буде скинуто до базових нової посади, особисті винятки зникнуть. ' +
-                    'Активні сесії людини буде завершено — увійти доведеться заново.',
-                confirmLabel: 'Змінити посаду',
-                danger: true,
+            setPostChange({
+                exceptions: canReadRights
+                    ? await fetchRightsExceptions(queryClient, worker.id)
+                    : null,
             });
-            if (!ok) return;
+            return;
         }
-        save.mutate();
+        save.mutate(false);
+    };
+
+    const answerPostChange = (keepOverrides: boolean) => {
+        setPostChange(null);
+        save.mutate(keepOverrides);
     };
 
     return (
@@ -410,6 +426,21 @@ export default function WorkerCardModal({
             }
         >
             <div className="flex flex-col gap-4">
+                {postChange && (
+                    <PostChangeRightsDialog
+                        fullName={worker.full_name}
+                        fromLabel={getRoleLabel(worker.specialization) || 'Без посади'}
+                        toLabel={getRoleLabel(specialization) || 'Без посади'}
+                        // This card is never the viewer's own: HR edits people
+                        // from the calendar and «До заповнення», and her own
+                        // record is opened from the cabinet.
+                        isSelf={false}
+                        exceptions={postChange.exceptions}
+                        onApply={() => answerPostChange(false)}
+                        onKeep={() => answerPostChange(true)}
+                        onCancel={() => setPostChange(null)}
+                    />
+                )}
                 <AvatarPicker
                     name={worker.full_name}
                     src={workerPhotoUrl(worker.id, 'full', photoVersion)}

@@ -511,6 +511,12 @@ async def update_worker_profile(
             old_spec_label=post_label(old_spec) if old_spec else "Без посади",
             new_spec_label=post_label(new_spec) if new_spec else "Без посади",
             actor=current_user,
+            # «К-N6»: getattr, and it stays one. `data` is untyped here because
+            # two suites hand this their own `SpecUpdate` stub — not the
+            # router's model — and neither carries the field
+            # (tests/test_archived_access.py, tests/test_worker_archive.py).
+            # Absent is the wipe, the same answer every older client gives.
+            keep_overrides=bool(getattr(data, "keep_overrides", False)),
         )
         changes.append(f"посаду з '{old_spec or 'Без посади'}' на '{new_spec or 'Без посади'}'")
     worker.specialization = new_spec

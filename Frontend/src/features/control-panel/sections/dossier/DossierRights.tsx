@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Clock, KeyRound, ShieldAlert, UserCog } from 'lucide-react';
+import { Clock, KeyRound, RotateCcw, ShieldAlert, UserCog } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { adminApi, type WorkerRights } from '@/api/admin.api';
 import { staffKeys } from '@/api/queryKeys';
-import { Button, useToast } from '@/components/ui';
+import { Button, useConfirm, useToast } from '@/components/ui';
 import PermissionMatrix from '@/features/control-panel/sections/widgets/PermissionMatrix';
+import { rightsExceptions } from '@/features/staff/rightsExceptions';
 
 interface DossierRightsProps {
     workerId: number;
@@ -58,6 +59,30 @@ function burstLine(updated: number, ended: number): string | null {
 }
 
 /**
+ * The middle of the sentence that names the move; null when the bundle stays.
+ *
+ * The second half of what «Повернути права посади» does, and for some people
+ * the whole of it: since the «К-N8» review (11.09.2026) the button is offered
+ * to a person whose deviation IS the bundle — a senior appointed before D1,
+ * with not one marked checkbox on his matrix. A sentence about marks describes
+ * nothing on his screen, so it names the move instead.
+ */
+function bundleMove(rights: WorkerRights): string | null {
+    const base = rights.post_base;
+    if (!base?.moves_bundle) return null;
+    return `з набору «${rights.role_label}» на базу посади «${base.label}»`;
+}
+
+/** The standing sentence under the button: what a press would take away. */
+function applyBaseHint(rights: WorkerRights): string {
+    const move = bundleMove(rights);
+    const cleared = 'Знімає всі позначки «змінено вручну» і «знято вручну»';
+    if (!move) return `${cleared} — людина повертається до бази своєї посади.`;
+    if (rightsExceptions(rights).length > 0) return `${cleared} і переводить людину ${move}.`;
+    return `Переводить людину ${move}.`;
+}
+
+/**
  * The dossier's «Права» tab: the post's base plus personal checkboxes.
  *
  * Since D1 the post carries the base rights and the person carries the
@@ -81,6 +106,7 @@ export default function DossierRights({
     isReopeningFirstPassword,
 }: DossierRightsProps) {
     const toast = useToast();
+    const confirm = useConfirm();
     const queryClient = useQueryClient();
 
     // Fresh per open, like the contacts: rights are edited from two panels
@@ -197,6 +223,83 @@ export default function DossierRights({
         },
     });
 
+    // «Повернути права посади» («К-N6»): the wipe a post change makes by
+    // default, without the post change — for the exceptions somebody chose to
+    // keep across a move and no longer wants. One request for the whole
+    // overlay, not one PUT per checkbox: the journal should say what was done.
+    const applyBaseMut = useMutation({
+        mutationFn: () => adminApi.applyPostBaseRights(workerId),
+        onSuccess: (res) => {
+            const { removed_overrides, sessions_ended } = res.data;
+            void queryClient.invalidateQueries({ queryKey: staffKeys.workerRights(workerId) });
+            toast.success(
+                'Застосовано права посади' +
+                    (removed_overrides > 0 ? `, знято винятків: ${removed_overrides}` : '') +
+                    (sessions_ended > 0 ? `. Активних сесій завершено: ${sessions_ended}` : ''),
+            );
+        },
+        onError: (err: Error) => toast.error(err.message, 6000),
+    });
+
+    // Asked, because what goes is not written down anywhere else: once the
+    // two arrays are empty, nobody can tell which rights were the person's own.
+    const askThenApplyBase = async (current: WorkerRights) => {
+        const gone = rightsExceptions(current);
+        const move = bundleMove(current);
+        const base = current.post_base;
+        const parts: string[] = [];
+        // «Л-0» (12.09.2026): a post without a dictionary row has «Працівник»
+        // for its base by fallback — the foreman's case — and a dialog that did
+        // not say so read as «Бригадир» → «Бригадир» while meaning eight rights
+        // and the password gone. Said first: it is the reason for what follows.
+        if (base?.post_in_dictionary === false && base.post_label) {
+            parts.push(
+                `Посада «${base.post_label}» не має рядка в «Довіднику посад», тому правами ` +
+                    `посади є набір «${base.label}». Спочатку оберіть посаду з довідника, ` +
+                    'якщо це не те, що ви хочете.',
+            );
+        }
+        if (gone.length > 0) {
+            parts.push(
+                `Персональні винятки, які зникнуть (${gone.length}): ` +
+                    `${gone.map((e) => e.label).join(', ')}.`,
+            );
+        }
+        // The bundle's own losses, named one by one — minus the hand-granted
+        // rights the sentence above has already listed. The server answers
+        // with everything held today that the base lacks; the split into two
+        // sentences is this screen's, so no right is read twice.
+        const named = new Set(gone.map((e) => e.code));
+        const losing = (base?.losing ?? []).filter((l) => !named.has(l.code));
+        if (base && move && losing.length > 0) {
+            parts.push(
+                `Людина перейде на набір «${base.label}» і втратить: ` +
+                    `${losing.map((l) => l.label_uk).join(', ')}.`,
+            );
+        } else if (move) {
+            parts.push(`Людина перейде ${move}.`);
+        }
+        if (parts.length === 0) parts.push('Людина повернеться до бази посади.');
+        if (base?.loses_password_login) {
+            parts.push('Вхід за паролем припиниться — далі лише QR.');
+        }
+        // The server's answer and not a count made here: a bundle move ends the
+        // sessions even with both arrays empty — the «К-N8» case, where this
+        // used to be the one path that warned about nothing and logged the
+        // person off anyway — while giving back a hand-revoked right ends none.
+        // The fallback is the old rule, for a rolled-back server.
+        const endsSessions = base?.ends_sessions ?? current.granted.length > 0;
+        if (endsSessions) {
+            parts.push('Активні сесії людини буде завершено — увійти доведеться заново.');
+        }
+        const ok = await confirm({
+            title: 'Повернути права посади?',
+            message: parts.join(' '),
+            confirmLabel: 'Повернути права посади',
+        });
+        if (ok) applyBaseMut.mutate();
+    };
+
     // Whether the hour to invent a first password is still running — the
     // server's answer, not a comparison made here. A tab left open since the
     // morning holds a stale clock, and the sentence under the button is the
@@ -223,8 +326,8 @@ export default function DossierRights({
                         База — за посадою: <b>{rights.role_label}</b>
                     </p>
                     <p className="mb-3 mt-1 text-xs text-ink-muted">
-                        Галочки нижче — особисті винятки понад базу чи всупереч їй. Зміна посади
-                        знімає їх і повертає людину до бази нової посади.
+                        Галочки нижче — особисті винятки понад базу чи всупереч їй. Під час зміни
+                        посади їх можна зняти разом зі старою посадою або залишити.
                     </p>
 
                     {!rights.editable && rights.refusal && (
@@ -268,6 +371,30 @@ export default function DossierRights({
                         })}
                         onToggle={(code, enabled) => toggleMut.mutate({ code, enabled })}
                     />
+
+                    {/* Only when there is something to give back, and only to
+                        a viewer the server lets edit this person — the same
+                        `editable` the checkboxes above obey. The fallback
+                        count is for a rolled-back server without the flag. */}
+                    {rights.editable &&
+                        (rights.has_custom_rights ??
+                            rights.granted.length + rights.revoked.length > 0) && (
+                            <div className="mt-4 border-t border-line pt-3">
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    isLoading={applyBaseMut.isPending}
+                                    onClick={() => void askThenApplyBase(rights)}
+                                >
+                                    <RotateCcw size={16} aria-hidden="true" />
+                                    Повернути права посади
+                                </Button>
+                                <p className="mt-2 text-xs text-ink-muted">
+                                    {applyBaseHint(rights)}
+                                </p>
+                            </div>
+                        )}
 
                     {/* Two doors, and which one is right depends on whether the
                         person still knows their password. Neither is offered on

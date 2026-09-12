@@ -635,6 +635,35 @@ The floor as the scans describe it («З-8») lives in `src/features/control-pan
 
 The panel subscribes to the `production` topic with the dashboard, the reconciliation and the table list as its keys, so a phone taking a table moves «За столом» on «Столи» without waiting for the poll. The shop-floor side of «Столи» (codes, the QR sheet, what a switched-off table says) is in `docs/stations.md`.
 
+## «Система» in the control panel
+
+The server itself, as a section of the control panel («К-N13», 11.09.2026).
+Gated like the rest: `access_control_panel` opens the panel, `manage_system`
+shows the section (`nav.ts`), and the route behind each card checks
+MANAGE_SYSTEM again. `SystemTab.tsx` holds the cards. The first is
+`HostLoadPanel`: CPU, memory and disk as three `Meter`s, polled every 10 s from
+`GET /director/host-load`, with the thresholds (CPU and memory 75/90 %, disk
+80/90 %) and the worst-of verdict judged on the server in
+`services/host_metrics.py`. At critical it says «Сервер працює на межі. Час
+планувати другий сервер.» and nothing louder. CPU and memory are the whole
+server's only because compose sets no cgroup limits on the backend; the disk is
+the container's filesystem and is labelled «Диск контейнера» until compose
+mounts the host root (the owner's question 16: `- /:/hostfs:ro` in the backend's
+volumes together with `DISK_METRICS_PATH=/hostfs`, the variable
+`Backend/.env.example` documents) — read that module's docstring before changing
+either. Because those two are set by hand in two different files, the disk is
+read on its own: a path that is not there leaves the CPU and memory meters
+standing, replaces the third with the path that was tried and the mount to
+repair, and the verdict is the worst of what was measured. «И-1» adds the
+remaining cards and moves `KioskPasswordCard` here from «Принтери».
+
+`Meter` (`components/ui/Meter.tsx`) is the kit's primitive for a measured
+amount against a known range: label, printed value, a `success|warning|danger`
+fill, `role="meter"` with `aria-valuenow/min/max/valuetext`. It is not a
+progress bar — nothing on it is on its way to finishing. The map from a
+server-judged `ok|warning|critical` to a tone is `lib/levelTone.ts`, shared by
+the server load and the ElevenLabs quota.
+
 ## A write that was refused is never reported as done
 
 Three screens told the foreman his work was saved when it was not, each in its

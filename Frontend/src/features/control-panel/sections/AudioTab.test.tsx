@@ -40,6 +40,7 @@ vi.mock('@/api/audio.api', async (importOriginal) => {
             previewText: vi.fn(),
             uploadGong: vi.fn(),
             deleteGong: vi.fn(),
+            getQuota: vi.fn(),
         },
     };
 });
@@ -157,6 +158,15 @@ function renderTab() {
 
 beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(audioApi.getQuota).mockResolvedValue({
+        configured: true,
+        known: true,
+        character_count: 12_400,
+        character_limit: 100_000,
+        next_character_count_reset_unix: 1790812800,
+        used_percent: 12.4,
+        level: 'ok',
+    });
     vi.mocked(audioApi.getRadioStatus).mockResolvedValue(RADIO_UP);
     vi.mocked(audioApi.getSlots).mockResolvedValue(SLOTS);
     vi.mocked(audioApi.getSettings).mockResolvedValue(SETTINGS);
@@ -184,6 +194,24 @@ beforeEach(() => {
     vi.mocked(directorApi.broadcast).mockResolvedValue({
         status: 'success',
         message: 'Оголошення відтворено в цеху',
+    });
+});
+
+describe('what the announcements spend at ElevenLabs («К-N14»)', () => {
+    it('names the characters a synthesised slot costs, and nothing for an uploaded one', async () => {
+        vi.mocked(audioApi.getSlots).mockResolvedValue([SLOTS[0]!, UPLOADED]);
+        renderTab();
+
+        // «Увага! Перерва п'ять хвилин.» is 28 characters.
+        expect(await row('10:20')).toHaveTextContent('28 символів');
+        expect(await row('16:00')).not.toHaveTextContent(/символ/);
+    });
+
+    it('draws the quota meter inside «Налаштування звуку»', async () => {
+        renderTab();
+
+        const meter = await screen.findByRole('meter', { name: 'Символи ElevenLabs' });
+        expect(meter).toHaveAttribute('aria-valuenow', '12.4');
     });
 });
 

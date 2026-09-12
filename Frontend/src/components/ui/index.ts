@@ -20,6 +20,7 @@ export {
 } from './Feedback';
 export { Input, type InputProps } from './Input';
 export { LabelPreview } from './LabelPreview';
+export { Meter, type MeterProps, type MeterTone } from './Meter';
 export { Modal, type ModalProps } from './Modal';
 export { Pagination, type PaginationProps } from './Pagination';
 export { Select, type SelectOption, type SelectProps } from './Select';

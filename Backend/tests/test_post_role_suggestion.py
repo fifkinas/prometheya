@@ -129,7 +129,7 @@ async def test_the_move_wipes_the_personal_checkboxes(db, client, make_worker, a
         .all()
     )
     assert any(
-        worker.full_name in log.description and "знято 1 особистих змін" in log.description
+        worker.full_name in log.description and "знято винятків: 1" in log.description
         for log in logs
     ), "скинуті галочки не залишили сліду в журналі"
 

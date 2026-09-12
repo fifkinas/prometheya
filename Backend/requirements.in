@@ -61,6 +61,13 @@ qrcode>=8.0
 # the app does not merely reject the upload, it raises on import of the route.
 python-multipart>=0.0.9
 
+# --- Server load card («К-N13», 11.09.2026) ----------------------------------
+# services/host_metrics.py reads CPU, memory and disk through psutil rather than
+# parsing /proc by hand: cpu_percent against the previous call needs the per-state
+# tick counters diffed correctly, and psutil is the maintained code that does it.
+# No dependencies of its own.
+psutil>=5.9
+
 # --- Reading a catalogue spreadsheet («Ж-3») ---------------------------------
 # xlsxwriter above WRITES workbooks and cannot read one; pandas.read_excel would
 # need this same package underneath and would hand back a frame that has already

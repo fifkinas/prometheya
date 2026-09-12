@@ -194,21 +194,30 @@ export interface WorkerProfileUpdate {
      */
     employment_kind?: 'official' | 'unofficial' | 'trainee' | null;
     employed_since?: string | null;
+    /**
+     * The answer to «Змінити посаду?» («К-N6»). Sent only as `true` —
+     * «Залишити персональні винятки»; an absent key is the default answer,
+     * «Застосувати права посади», which wipes the exceptions.
+     */
+    keep_overrides?: boolean;
 }
 
 /**
  * What a post change did to the person's rights — a report, not a question.
  *
- * Since D1 moving somebody onto a post APPLIES that post's base and wipes
- * their personal checkboxes (owner decision, 29.08.2026); the card warns
- * BEFORE sending, and the server answers with what actually happened. Null
- * when the post did not change, or the move landed on the bundle already worn.
+ * Since D1 moving somebody onto a post APPLIES that post's base; since «К-N6»
+ * the card asks BEFORE sending whether the personal exceptions go with the
+ * old post (the default) or stay, and the server answers with what actually
+ * happened. Null when the post did not change, or the move landed on the
+ * bundle already worn.
  */
 export interface RightsReset {
     old_role: string;
     new_role: string;
     new_role_label: string;
     removed_overrides: number;
+    /** How many exceptions rode across the move; absent from an older server. */
+    kept_overrides?: number;
 }
 
 /**
@@ -250,6 +259,55 @@ export const WorkerRightsSchema = z.object({
     granted: z.array(z.string()),
     revoked: z.array(z.string()),
     effective: z.array(z.string()),
+    /**
+     * Whether the person differs from their post's base at all («К-N6») — the
+     * server's answer, because the two arrays above carry known codes only and
+     * a leftover unknown one is still something to give back. Optional, so a
+     * rolled-back server falls back to counting the arrays.
+     */
+    has_custom_rights: z.boolean().optional(),
+    /**
+     * The stored codes this release has no right for — `granted`/`revoked`
+     * above are the known ones, because the matrix cannot draw a badge on a
+     * row it has not got. A wipe takes these away too and the journal counts
+     * them, so the dialog that names what would go has to see them.
+     */
+    unknown_overrides: z
+        .object({ granted: z.array(z.string()), revoked: z.array(z.string()) })
+        .optional(),
+    /**
+     * What «Повернути права посади» would do, answered by the side that knows.
+     *
+     * The panel never sees bundle CODES, and whether a repoint ends sessions
+     * is a comparison of two bundles' rights — so both sentences under that
+     * button are written from here («К-N8» review, 11.09.2026). `label` is the
+     * post's own base; `moves_bundle` says the person would leave the bundle
+     * named by `role_label` above; `ends_sessions` is the logout warning, true
+     * for a real bundle move even when both arrays are empty and false when a
+     * bundle differs by name alone. Optional: a rolled-back server leaves the
+     * panel on its old sentence rather than on none.
+     */
+    post_base: z
+        .object({
+            label: z.string(),
+            moves_bundle: z.boolean(),
+            ends_sessions: z.boolean(),
+            /**
+             * «Л-0» (12.09.2026): what the press takes, named by the server.
+             * `losing` is every right held today that the post's base lacks,
+             * in matrix order; `loses_password_login` says the person would be
+             * back to the QR; `post_in_dictionary` false means the post has no
+             * row in «Довідник посад», so «the post's base» is «Працівник» by
+             * fallback — the foreman's case, and the reason a dialog naming
+             * only the move read as «Бригадир» → «Бригадир». All optional: a
+             * rolled-back server leaves the dialog on the move sentence.
+             */
+            post_label: z.string().optional(),
+            post_in_dictionary: z.boolean().optional(),
+            losing: z.array(z.object({ code: z.string(), label_uk: z.string() })).optional(),
+            loses_password_login: z.boolean().optional(),
+        })
+        .optional(),
     /** The break-glass pair on a «Директор» wearer — not strippable by anybody. */
     locked: z.array(z.string()),
     editable: z.boolean(),
@@ -441,6 +499,23 @@ export const adminApi = {
                 effective?: string[];
             };
         }>(`/api/v1/admin/worker/${workerId}/permissions`, { permission, enabled }),
+
+    /**
+     * «Повернути права посади» («К-N6»): every personal exception goes and the
+     * person is put back on their CURRENT post's base — the wipe a post change
+     * makes by default, without changing the post. `assign_roles` and the rank
+     * ladder, as for a checkbox. `sessions_ended` is non-zero only when
+     * something was taken away; giving back a revoked right ends nothing.
+     */
+    applyPostBaseRights: (workerId: number) =>
+        api.post<{
+            status: string;
+            data: {
+                changed: boolean;
+                removed_overrides: number;
+                sessions_ended: number;
+            };
+        }>(`/api/v1/admin/worker/${workerId}/rights/apply-post-base`),
 
     /**
      * Sets somebody else's password, having been shown their current one.

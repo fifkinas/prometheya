@@ -220,6 +220,8 @@ export default function WorkerDossierModal({
                     {d.modalError}
                 </div>
             )}
+            {/* «К-N6»: «Змінити посаду?» — decided in the hook, drawn here. */}
+            {d.postChangeDialog}
 
             <Tabs
                 tabs={tabs}

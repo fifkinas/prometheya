@@ -36,6 +36,8 @@ import {
     useToast,
 } from '@/components/ui';
 import VoicePicker from '@/features/control-panel/sections/audio/VoicePicker';
+import QuotaMeter from '@/features/control-panel/sections/audio/QuotaMeter';
+import { plural } from '@/lib/plural';
 import AudioStatusPanel from '@/features/control-panel/sections/widgets/AudioStatusPanel';
 import BroadcastPanel from '@/features/control-panel/sections/widgets/BroadcastPanel';
 
@@ -75,6 +77,17 @@ import BroadcastPanel from '@/features/control-panel/sections/widgets/BroadcastP
 
 /** What the file pickers on this screen will take. */
 const AUDIO_ACCEPT = 'audio/*';
+
+/**
+ * What one synthesis of this text spends at ElevenLabs («К-N14», 11.09.2026):
+ * characters, counted the way the server's `len(slot.text)` counts them — by
+ * code point, which `Array.from(text)` does and `text.length` does not.
+ * Characters, not money: nothing in the repo knows a price per character.
+ */
+function characterCost(text: string): string {
+    const n = Array.from(text).length;
+    return `${n} ${plural(n, 'символ', 'символи', 'символів')}`;
+}
 
 /**
  * Play bytes the browser was handed rather than a URL it can fetch.
@@ -681,6 +694,14 @@ function ScheduleCard() {
                             <div className="truncate text-sm text-ink">{slot.text}</div>
                             <div className="mt-1 flex flex-wrap items-center gap-2">
                                 {slotBadge(slot)}
+                                {/* Only on a synthesised slot: an uploaded
+                                    recording spent no characters and never
+                                    will. */}
+                                {slot.audio_source === 'tts' && (
+                                    <span className="text-xs text-ink-muted tnum">
+                                        {characterCost(slot.text)}
+                                    </span>
+                                )}
                                 {slot.chime && <Badge tone="neutral">З гонгом</Badge>}
                                 {/* Only when the slot overrides the plant-wide
                                     loudness — a badge on all seventeen rows
@@ -1085,6 +1106,8 @@ function SettingsCard() {
 
             {!isLoading && (
                 <div className="flex flex-col gap-5">
+                    {/* Above the voice, which is what spends the characters. */}
+                    {configured && <QuotaMeter />}
                     <VoicePicker
                         voices={voices}
                         value={voiceId}

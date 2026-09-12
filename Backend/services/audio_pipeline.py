@@ -29,9 +29,11 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Literal, TypedDict
 
 from core import http
 from core.logger import logger
+from core.redis_client import redis_client, redis_get_str
 
 ELEVENLABS_BASE = "https://api.elevenlabs.io/v1"
 
@@ -143,6 +145,136 @@ async def list_voices() -> list[dict[str, str]]:
             entry["gender"] = gender
         listed.append(entry)
     return listed
+
+
+# --- The character quota («К-N14», 11.09.2026) ---------------------------------
+#
+# ElevenLabs bills by characters synthesised against a monthly allowance, and
+# when the allowance runs out every «Озвучити» fails until the reset. The owner
+# wants to see that coming. Characters, not money: nothing in this repository
+# knows the price per character, so nothing here converts one into the other.
+
+QUOTA_CACHE_KEY = "elevenlabs:quota"
+# Five minutes: the panel asks on every visit to «Звук», and a figure that
+# moves only when somebody presses «Озвучити» does not need a call each time.
+QUOTA_CACHE_TTL_S = 300
+QUOTA_TIMEOUT_S = 10.0
+
+# The owner's thresholds (question 17): amber at 80 % of the allowance used,
+# red at 95 %.
+QUOTA_WARNING_PERCENT = 80.0
+QUOTA_CRITICAL_PERCENT = 95.0
+
+QuotaLevel = Literal["ok", "warning", "critical"]
+
+
+class Quota(TypedDict):
+    """The three fields of `GET /v1/user/subscription` the panel draws from."""
+
+    character_count: int
+    character_limit: int
+    next_character_count_reset_unix: int | None
+
+
+def _whole(value: object) -> int | None:
+    """An int that is really an int — JSON's `true` is one to Python."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _parse_quota(body: object) -> Quota | None:
+    """The answer's figures, or None when any of them is not a figure at all.
+
+    A limit of zero is refused rather than drawn as «100 % used»: it is an
+    account that cannot synthesise anything, or a field that changed meaning,
+    and either way the honest answer is «unknown», not an invented percent.
+    """
+    if not isinstance(body, dict):
+        return None
+    count = _whole(body.get("character_count"))
+    limit = _whole(body.get("character_limit"))
+    reset = body.get("next_character_count_reset_unix")
+    if count is None or limit is None or count < 0 or limit <= 0:
+        return None
+    return {
+        "character_count": count,
+        "character_limit": limit,
+        # The reset date is decoration; a missing one does not make the
+        # figures above it any less true.
+        "next_character_count_reset_unix": _whole(reset),
+    }
+
+
+def quota_used_percent(quota: Quota) -> float:
+    return round(quota["character_count"] / quota["character_limit"] * 100, 1)
+
+
+def quota_level(used_percent: float) -> QuotaLevel:
+    if used_percent >= QUOTA_CRITICAL_PERCENT:
+        return "critical"
+    if used_percent >= QUOTA_WARNING_PERCENT:
+        return "warning"
+    return "ok"
+
+
+async def subscription() -> Quota | None:
+    """How many characters are used of the account's allowance, or None for unknown.
+
+    Fail-open to UNKNOWN, never to a figure: no key, ElevenLabs down, a
+    restricted key that may synthesise but not read the account, an answer
+    missing a field — every one of those is None, and the panel says
+    «Немає зв'язку з ElevenLabs — залишок невідомий». A failure is not cached,
+    so the next visit asks again; a
+    success is cached for `QUOTA_CACHE_TTL_S` and never served past it, so the
+    oldest figure this function returns is five minutes old — never «the last
+    one we happened to get», which after an outage could be a month stale. The
+    panel holds its own copy for a minute only (`QuotaMeter.tsx`): the two
+    windows add up rather than overlap, and a longer one there would put a
+    figure approaching ten minutes old under a five-minute promise.
+
+    Redis is a convenience here, not a dependency: unreachable on read means
+    ask ElevenLabs, unreachable on write means answer without caching.
+    """
+    key = api_key()
+    if not key:
+        return None
+
+    try:
+        cached = await redis_get_str(QUOTA_CACHE_KEY)
+    except Exception as exc:
+        logger.warning(f"[ЗВУК] Кеш залишку символів недоступний: {exc}")
+        cached = None
+    if cached:
+        try:
+            from_cache = _parse_quota(json.loads(cached))
+        except ValueError:
+            from_cache = None
+        if from_cache is not None:
+            return from_cache
+
+    try:
+        response = await http.get_client().get(
+            f"{ELEVENLABS_BASE}/user/subscription",
+            headers={"xi-api-key": key},
+            timeout=QUOTA_TIMEOUT_S,
+        )
+        response.raise_for_status()
+        body = response.json()
+    except Exception as exc:
+        logger.warning(f"[ЗВУК] Не вдалося дізнатися залишок символів ElevenLabs: {exc}")
+        return None
+
+    quota = _parse_quota(body)
+    if quota is None:
+        logger.warning("[ЗВУК] ElevenLabs повернув залишок символів без потрібних полів")
+        return None
+
+    try:
+        await redis_client.set(QUOTA_CACHE_KEY, json.dumps(quota), ex=QUOTA_CACHE_TTL_S)
+    except Exception as exc:
+        logger.warning(f"[ЗВУК] Не вдалося закешувати залишок символів: {exc}")
+    return quota
 
 
 async def synthesize(text: str, voice_id: str, tempo: int = DEFAULT_TEMPO) -> bytes:

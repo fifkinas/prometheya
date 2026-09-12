@@ -109,6 +109,7 @@ module = [
     "xlsxwriter.*",
     "rembg.*",
     "openpyxl.*",
+    "psutil.*",
 ]
 ignore_missing_imports = true
 

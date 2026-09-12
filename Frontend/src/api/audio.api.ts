@@ -199,7 +199,33 @@ export function voicePreviewUrl(voiceId: string): string {
     return `/api/v1/audio/voices/${encodeURIComponent(voiceId)}/preview`;
 }
 
+/**
+ * GET /audio/quota («К-N14»): how much of the ElevenLabs character allowance
+ * is used. Three shapes, each drawn differently — no key at all, a key but no
+ * figure (ElevenLabs did not answer: the panel says the figure is unknown and
+ * never shows an old one), and the figure with the server's verdict on it.
+ */
+export const AudioQuotaSchema = z.union([
+    z.object({ configured: z.literal(false), known: z.literal(false) }),
+    z.object({ configured: z.literal(true), known: z.literal(false) }),
+    z.object({
+        configured: z.literal(true),
+        known: z.literal(true),
+        character_count: z.number(),
+        character_limit: z.number(),
+        next_character_count_reset_unix: z.number().nullable(),
+        used_percent: z.number(),
+        level: z.enum(['ok', 'warning', 'critical']),
+    }),
+]);
+export type AudioQuota = z.infer<typeof AudioQuotaSchema>;
+
 export const audioApi = {
+    getQuota: async (): Promise<AudioQuota> => {
+        const res = await api.get<{ status: string; data: unknown }>('/api/v1/audio/quota');
+        return validate(AudioQuotaSchema, res.data, 'audio/quota');
+    },
+
     getRadioStatus: async (): Promise<RadioStatus> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/audio/radio/status');
         return validate(RadioStatusSchema, res.data, 'audio/radio/status');

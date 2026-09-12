@@ -19,13 +19,18 @@ length reads. What changed is who owns the rows:
   (owner's decision, 29.08.2026: «сбрасываются на базовые») — that is
   `apply_post_rights`, and a guard refusing it aborts the whole card save,
   which is what keeps REGISTER_WORKERS from being a road to rank.
+- since «К-N6» (owner, 11.09.2026) the reset is the DEFAULT of a choice
+  rather than the only answer: the panel names every exception that would
+  go, and «Залишити персональні винятки» repoints the bundle with the two
+  arrays untouched (`keep_overrides`). The wipe without a post change —
+  «Повернути права посади» — is `apply_post_base`.
 
 The rank ladder is untouched on purpose: a personal checkbox never moves
 `roles.rank`, so a solderer handed the control panel is still rank 0 and may
 still edit nobody's card.
 """
 
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -87,6 +92,24 @@ def _known(codes: list[str] | None) -> list[Permission]:
     return list(ordered_permissions(decoded))
 
 
+def _unknown(codes: list[str] | None) -> list[str]:
+    """`_known`'s leftovers: stored codes this release has no right for.
+
+    The panel needs them by name («К-N6»): `granted`/`revoked` below carry the
+    known codes only, because that is what the matrix draws its badges from,
+    but a wipe takes a retired code away just as surely and `_override_count`
+    counts it. A dialog that named only the known ones would promise to remove
+    two things and be told by the journal that it removed three.
+    """
+    leftovers = []
+    for code in codes or []:
+        try:
+            Permission(code)
+        except ValueError:
+            leftovers.append(code)
+    return leftovers
+
+
 def _ordered_codes(codes: set[str]) -> list[str]:
     """Deterministic storage order: known rights first in enum order, then
     whatever unknown strings were already there, untouched — rewriting an
@@ -129,6 +152,142 @@ def _same_rights(current_code: str | None, target_code: str) -> bool:
     )
 
 
+def _base_permissions(code: str) -> set[Permission]:
+    """What a bundle alone grants, or nothing when the snapshot cannot name it.
+
+    A registry miss answers «grants nothing», which makes the caller below
+    over-warn about sessions rather than under-warn — the safe way round for a
+    sentence that promises somebody will not be logged off.
+    """
+    role = get_role(code)
+    return set(role.permissions) if role else set()
+
+
+def _override_count(worker: Worker) -> int:
+    """How many personal deviations the row carries, known codes or not.
+
+    Raw arrays on purpose: a wipe removes a code some release dropped just as
+    surely as a live one, so the count a journal line reports has to include it.
+    """
+    return len(worker.granted_permissions or []) + len(worker.revoked_permissions or [])
+
+
+class PostBasePlan(NamedTuple):
+    """What «Повернути права посади» would do to this row, worked out once.
+
+    The dossier draws the button and both of its sentences from this, and
+    `apply_post_base` acts on it — one set of predicates, so the question a
+    director is asked and the act that follows cannot drift apart. That is the
+    «К-N8» review's lesson (11.09.2026): the flag said «there is something to
+    give back» while the panel's copy described the two arrays and nothing
+    else, so for the one person the button was built for — whose deviation IS
+    the bundle — every word on the screen was about somebody else.
+    """
+
+    target: str
+    """The post's own base bundle: where the press lands."""
+
+    overrides: int
+    """Personal deviations that would go, retired codes counted (`_override_count`)."""
+
+    moves_bundle: bool
+    """`system_role` would be repointed."""
+
+    quiet: bool
+    """…and the rights, rank, session length and management flag are the same
+    on both sides, so nobody's access moves with it."""
+
+    ends_sessions: bool
+    """The person would be logged out of everything."""
+
+    losing: tuple[Permission, ...]
+    """Every right held today that the target base lacks, in matrix order —
+    the bundle's own and the hand-granted ones alike («Л-0», 12.09.2026)."""
+
+    loses_password_login: bool
+    """The current bundle signs in with a password and the target does not, so
+    the press ends the password login and leaves the person the QR («Л-0»)."""
+
+    post_in_dictionary: bool
+    """Whether `worker.specialization` has a row in «Довідник посад». Without
+    one the target is «Працівник» by fallback, and the dialog has to say why
+    — the foreman's case, since `c9d5e7f3a8b2` left `sub_admin` out."""
+
+    @property
+    def anything_to_give_back(self) -> bool:
+        """`has_custom_rights`: whether this row differs from its post's base."""
+        return self.overrides > 0 or self.moves_bundle
+
+
+async def post_base_plan(db: AsyncSession, worker: Worker) -> PostBasePlan:
+    """Read the row against its post's base. Decides, writes nothing.
+
+    There are two ways to differ and the second is why this reads the database
+    (the «К-N8» review): the two arrays, and the BUNDLE itself. A senior
+    appointed before D1 still wears `sub_admin` with no override on his row at
+    all — the one case the button exists for — and a flag that counted only
+    the arrays hid it from exactly him.
+
+    «Л-0» (12.09.2026) made the plan carry what the press takes. The dialog
+    used to name a move between two bundles and nothing else, and for a
+    foreman on free-text `sub_admin` — a post with no dictionary row, so «the
+    post's base» is «Працівник» by fallback — that read as «Бригадир» →
+    «Бригадир» while meaning the plant, the roster tools, the export and the
+    password login gone. So the row is read here rather than through
+    `default_role_for_specialization`: the same fallback, plus the fact of
+    whether the row exists, which is the sentence the dialog opens with.
+    """
+    default_code: str | None = None
+    if worker.specialization:
+        default_code = (
+            await db.execute(
+                select(Specialization.default_role_code).where(
+                    Specialization.code == worker.specialization
+                )
+            )
+        ).scalar_one_or_none()
+    target = default_code or DEFAULT_ROLE_CODE
+    overrides = _override_count(worker)
+    moves = target != worker.system_role
+    # Two clones of one bundle differ by name only. `_same_rights` is the same
+    # test `apply_post_rights` makes before its silent repoint, and it is what
+    # keeps a bundle's NAME from ending a shift's tablet session.
+    quiet = not overrides and _same_rights(worker.system_role, target)
+    # Emptying the arrays leaves the target's base standing, so what is taken
+    # away is whatever was held on top of it — a hand-REVOKED right coming back
+    # takes nothing, the same line `set_worker_permission` draws. A bundle move
+    # is a role change like any other and always ends them; the quiet repoint
+    # is not a move in any sense a cookie can tell.
+    lost = set(permissions_for(worker)) - _base_permissions(target)
+    # A registry miss on either side reads as «no password login» — the
+    # over-warning direction, as in `_base_permissions`.
+    current_role = get_role(worker.system_role)
+    target_role = get_role(target)
+    return PostBasePlan(
+        target=target,
+        overrides=overrides,
+        moves_bundle=moves,
+        quiet=quiet,
+        ends_sessions=(moves and not quiet) or bool(lost),
+        losing=ordered_permissions(lost),
+        loses_password_login=bool(current_role and current_role.long_session)
+        and not bool(target_role and target_role.long_session),
+        post_in_dictionary=default_code is not None,
+    )
+
+
+async def has_custom_rights(db: AsyncSession, worker: Worker) -> bool:
+    """Whether this person differs from their post's base at all.
+
+    «К-N6»: the dossier offers «Повернути права посади» only when there is
+    something to give back — the arrays, or a bundle that is not the post's
+    own. A bundle that differs by name alone still counts, because the press
+    does put it right; what the press does NOT do there is log anybody off,
+    and the payload's `post_base` is what tells the panel so.
+    """
+    return (await post_base_plan(db, worker)).anything_to_give_back
+
+
 async def _load_worker(db: AsyncSession, worker_id: int) -> Worker:
     worker = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
     if worker is None:
@@ -150,6 +309,7 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
     granted = _known(worker.granted_permissions)
     revoked = _known(worker.revoked_permissions)
     locked = _locked_for(worker)
+    plan = await post_base_plan(db, worker)
 
     refusal: str | None = None
     if worker.id == viewer.id:
@@ -190,6 +350,45 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         "granted": [p.value for p in granted],
         "revoked": [p.value for p in revoked],
         "effective": [p.value for p in permissions_for(worker)],
+        # The two arrays above are the KNOWN codes only — the matrix draws its
+        # badges from them and cannot draw a right it has no row for — so the
+        # leftovers travel beside them. Without these the dialog would name two
+        # exceptions while the journal reported three, and the second answer
+        # «Залишити персональні винятки» would not be offered at all to
+        # somebody whose only exception is a retired code.
+        "unknown_overrides": {
+            "granted": _unknown(worker.granted_permissions),
+            "revoked": _unknown(worker.revoked_permissions),
+        },
+        # Decided here and not by counting the two arrays in the browser: a
+        # leftover unknown one is still something «Повернути права посади»
+        # would remove, and a bundle that is not the post's own counts too.
+        "has_custom_rights": plan.anything_to_give_back,
+        # What that button would actually do, in the words the panel needs to
+        # write its two sentences («К-N8» review, 11.09.2026). The browser
+        # cannot work any of it out: it never sees the bundle CODES, and
+        # whether a repoint ends sessions is a comparison of two bundles'
+        # rights. Naming the move matters most for the very person the widened
+        # flag is for, who has no marked checkbox to point at.
+        "post_base": {
+            "label": role_label(plan.target),
+            "moves_bundle": plan.moves_bundle,
+            "ends_sessions": plan.ends_sessions,
+            # «Л-0»: what the press takes, named — every right the person holds
+            # that the target base lacks, whether the password login goes with
+            # it, and whether the post has a dictionary row at all. The last
+            # one is why the first two can surprise: a foreman on free-text
+            # `sub_admin` has no row, so his «post's base» is «Працівник», and
+            # a dialog that only named the move read as «Бригадир» →
+            # «Бригадир» while meaning eight rights and the password gone.
+            "post_label": post_label(worker.specialization),
+            "post_in_dictionary": plan.post_in_dictionary,
+            "losing": [
+                {"code": p.value, "label_uk": PERMISSION_LABELS.get(p, p.value)}
+                for p in plan.losing
+            ],
+            "loses_password_login": plan.loses_password_login,
+        },
         "locked": [p.value for p in locked],
         "editable": refusal is None,
         "refusal": refusal,
@@ -309,70 +508,25 @@ async def set_worker_permission(
     }
 
 
-async def apply_post_rights(
+async def _land_on_bundle(
     db: AsyncSession,
     worker: Worker,
+    target: str,
     *,
-    new_spec: str | None,
-    old_spec_label: str,
-    new_spec_label: str,
     actor: Worker | None,
-    keep_session: str | None = None,
-) -> dict | None:
-    """A post change resets the rights to the new post's base. No commit.
+    keep_session: str | None,
+    reason: str,
+) -> tuple[str, int]:
+    """Move the person onto `target` the way a role change does. No commit.
 
-    The owner's decision (29.08.2026): manual deviations do not survive a
-    move — «сбрасываются на базовые». So this repoints `system_role` to the
-    new post's bundle, wipes both arrays, and ends the person's sessions,
-    exactly as an ordinary role change would.
-
-    `new_spec` comes as a parameter rather than being read off the row so
-    the caller can run this — guards first — BEFORE writing anything to the
-    worker, `specialization` included: a refusal here must abort the whole
-    save with the row untouched, not count on a session rollback to unwind
-    half-written edits.
-
-    `actor is None` is the nightly promotion pass: its choices were already
-    filtered through `promotion_refusal`, which refuses any post whose base
-    outranks «Працівник», so there is no rank to check and nobody to check it
-    against. Every human path runs the same three guards as
-    `update_worker_role`, in the same order.
-
-    Returns a summary for the route's answer, or None when the move lands on
-    the bundle already worn with nothing personal to wipe.
+    Split out of `apply_post_rights` for «К-N6», so a post change (either
+    answer of the dialog) and «Повернути права посади» land on a bundle
+    through one set of steps: the version bump, the first-password hour, the
+    other sessions ended, the notice. Returns the bundle worn before and how
+    many sessions ended.
     """
-    target = await default_role_for_specialization(db, new_spec)
-    overrides = len(worker.granted_permissions or []) + len(worker.revoked_permissions or [])
-    if target == worker.system_role and not overrides:
-        return None
-
-    if not overrides and _same_rights(worker.system_role, target):
-        # Solderer to welder: two worker-clone bundles, nothing personal to
-        # wipe. The reset the owner asked for is a no-op here, and honouring
-        # it loudly would log the person off the tablet mid-shift over a
-        # renamed post. The pointer still moves — the same silent repoint
-        # the D1 migration performed — but no guard, no bump, no journal:
-        # nobody's access changed, so there is nothing to refuse or record.
-        worker.system_role = target
-        return None
-
-    if actor is not None:
-        refusal = self_role_change_refusal(actor, worker, target)
-        if refusal:
-            raise ForbiddenError(refusal)
-        assert_can_manage(actor, worker)
-        # `target` is a role CODE here, not a person — the worker is `worker`.
-        # The three-argument form is (actor, subject, role); getting it wrong
-        # would pass a string where a Worker is read and blow up only on the
-        # one branch that reads it.
-        refusal = role_grant_refusal(actor, worker, target)
-        if refusal:
-            raise ForbiddenError(refusal)
-
     old_role = worker.system_role
     worker.system_role = target
-    worker.granted_permissions = []
-    worker.revoked_permissions = []
     worker.token_version = (worker.token_version or 0) + 1
     # A post that signs in with a password leaves the person without one, the
     # same as an ordinary promotion does — so it opens the same hour. Written
@@ -400,27 +554,120 @@ async def apply_post_rights(
         # about a screen this person can no longer reach.
         worker.first_password_open_until = None
     is_self = actor is not None and worker.id == actor.id
-    await revoke_others(db, worker.id, keep_session if is_self else None, "Змінено посаду")
+    ended = await revoke_others(db, worker.id, keep_session if is_self else None, reason)
     if not is_self:
         worker.role_notice_from = old_role
         worker.role_notice_at = now_kyiv()
+    return old_role, ended
+
+
+async def apply_post_rights(
+    db: AsyncSession,
+    worker: Worker,
+    *,
+    new_spec: str | None,
+    old_spec_label: str,
+    new_spec_label: str,
+    actor: Worker | None,
+    keep_session: str | None = None,
+    keep_overrides: bool = False,
+) -> dict | None:
+    """A post change resets the rights to the new post's base. No commit.
+
+    The owner's decision (29.08.2026): manual deviations do not survive a
+    move — «сбрасываются на базовые». So this repoints `system_role` to the
+    new post's bundle, wipes both arrays, and ends the person's sessions,
+    exactly as an ordinary role change would.
+
+    `new_spec` comes as a parameter rather than being read off the row so
+    the caller can run this — guards first — BEFORE writing anything to the
+    worker, `specialization` included: a refusal here must abort the whole
+    save with the row untouched, not count on a session rollback to unwind
+    half-written edits.
+
+    `actor is None` is the nightly promotion pass: its choices were already
+    filtered through `promotion_refusal`, which refuses any post whose base
+    outranks «Працівник», so there is no rank to check and nobody to check it
+    against. Every human path runs the same three guards as
+    `update_worker_role`, in the same order.
+
+    `keep_overrides` is the dialog's other answer since «К-N6» (the owner's
+    question 11, 11.09.2026): the bundle is repointed exactly as above —
+    guards, bump, sessions — but the two arrays stay, so the person lands on
+    the new base plus the same personal deviations. The wipe stays the
+    default, which is why the parameter defaults to False and the nightly
+    pass never passes it.
+
+    Returns a summary for the route's answer, or None when the move lands on
+    the bundle already worn with nothing personal to wipe (or with the
+    deviations kept).
+    """
+    target = await default_role_for_specialization(db, new_spec)
+    overrides = _override_count(worker)
+    if target == worker.system_role and (not overrides or keep_overrides):
+        # Nothing to repoint, and either nothing to wipe or the answer was to
+        # keep it: no rights event, whatever the post's name did.
+        return None
+    # Kept only when there is something to keep: with no deviations the two
+    # answers are one act, and the journal should say the ordinary one.
+    kept = keep_overrides and overrides > 0
+
+    # A kept overlay over an equal base is the same no-op as an empty one:
+    # the effective set does not move, so there is nothing to refuse or bump.
+    if (not overrides or kept) and _same_rights(worker.system_role, target):
+        # Solderer to welder: two worker-clone bundles, nothing personal to
+        # wipe. The reset the owner asked for is a no-op here, and honouring
+        # it loudly would log the person off the tablet mid-shift over a
+        # renamed post. The pointer still moves — the same silent repoint
+        # the D1 migration performed — but no guard, no bump, no journal:
+        # nobody's access changed, so there is nothing to refuse or record.
+        worker.system_role = target
+        return None
+
+    if actor is not None:
+        refusal = self_role_change_refusal(actor, worker, target)
+        if refusal:
+            raise ForbiddenError(refusal)
+        assert_can_manage(actor, worker)
+        # `target` is a role CODE here, not a person — the worker is `worker`.
+        # The three-argument form is (actor, subject, role); getting it wrong
+        # would pass a string where a Worker is read and blow up only on the
+        # one branch that reads it.
+        refusal = role_grant_refusal(actor, worker, target)
+        if refusal:
+            raise ForbiddenError(refusal)
+
+    if not kept:
+        worker.granted_permissions = []
+        worker.revoked_permissions = []
+    old_role, _ended = await _land_on_bundle(
+        db, worker, target, actor=actor, keep_session=keep_session, reason="Змінено посаду"
+    )
 
     actor_name = actor.full_name if actor is not None else "Система"
-    wiped = f" (знято {overrides} особистих змін)" if overrides else ""
-    reset = (
-        f"Змінено посаду '{worker.full_name}': {old_spec_label} → {new_spec_label} — "
-        f"права скинуто до базових посади{wiped}"
-    )
+    if kept:
+        # The owner's sentence for the per-person journal, word for word; the
+        # plant-wide log adds who and where, because there it is one row among
+        # everybody's.
+        reset = f"Посада змінена: персональні винятки збережено ({overrides})"
+        plant_line = f"{reset} — '{worker.full_name}': {old_spec_label} → {new_spec_label}"
+    else:
+        wiped = f", знято винятків: {overrides}" if overrides else ""
+        reset = plant_line = (
+            f"Змінено посаду '{worker.full_name}': {old_spec_label} → {new_spec_label} — "
+            f"застосовано права посади{wiped}"
+        )
     db.add(
         AdminActionLog(
             admin_name=actor_name,
             action_type="Ролі",
-            description=reset,
+            description=plant_line,
         )
     )
     # A second line beside the caller's own «Профіль»/«Посади» one, and not a
     # duplicate of it: the post moved AND the person's rights were wiped back
-    # to a base, which is the half somebody reads this tab to find.
+    # to a base (or deliberately not), which is the half somebody reads this
+    # tab to find.
     worker_journal.record(
         db,
         worker_id=worker.id,
@@ -439,7 +686,114 @@ async def apply_post_rights(
         "old_role": old_role,
         "new_role": target,
         "new_role_label": role_label(target),
+        "removed_overrides": 0 if kept else overrides,
+        # How many deviations rode across the move — the panel says
+        # «Посада змінена: персональні винятки збережено ({n})» from this.
+        "kept_overrides": overrides if kept else 0,
+    }
+
+
+async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> dict:
+    """«Повернути права посади»: the wipe, without a post change. Commits.
+
+    «К-N6» (owner, 11.09.2026). Once «Залишити персональні винятки» exists,
+    a person can carry deviations across a move, and the dossier needs a way
+    to drop them later that is not «change the post to something else and
+    back». This is that: the person is put on their CURRENT post's bundle and
+    both arrays are emptied — the end state a post change's default answer
+    reaches.
+
+    ASSIGN_ROLES at the route and the ladder here, in the order
+    `set_worker_permission` uses: your own rights never, then
+    `assert_can_manage` on the person, then `role_grant_refusal` on the
+    bundle. A pre-D1 row can still wear a named bundle while its post's own
+    stands at or above the actor, and emptying two arrays must not become the
+    road onto it.
+
+    Sessions end only when something was taken away, and `post_base_plan`
+    decides that for the panel's warning and for this act in one place. A
+    moved bundle counts — it is a role change like any other — and so does a
+    hand-granted right; dropping only hand-REVOKED rights gives back and ends
+    nothing, the same line `set_worker_permission` draws.
+    """
+    worker = await _load_worker(db, worker_id)
+    if worker.id == actor.id:
+        raise ForbiddenError("Власні права може змінити лише інший керівник")
+    assert_can_manage(actor, worker)
+
+    plan = await post_base_plan(db, worker)
+    target = plan.target
+    if not plan.anything_to_give_back:
+        # `has_custom_rights` inverted, deliberately: the button is drawn on
+        # that flag, so this is a double click or a second panel that got here
+        # first — never somebody the dossier offered the button to in vain.
+        return {"changed": False, "removed_overrides": 0, "sessions_ended": 0}
+
+    if plan.quiet:
+        # The sibling's branch, for the same reason (`apply_post_rights`): the
+        # named bundle this row was appointed onto before D1 and the post's own
+        # clone carry the same rights, rank, session length and management
+        # flag, so the press changes nothing anybody can do. The pointer still
+        # moves — the same silent repoint the D1 migration performed — but no
+        # guard, no bump, no journal and nobody logged off: honouring it loudly
+        # would end a tablet session mid-shift over a bundle's name.
+        worker.system_role = target
+        await db.commit()
+        return {
+            "changed": True,
+            "removed_overrides": 0,
+            "sessions_ended": 0,
+            "new_role_label": role_label(target),
+            "effective": [p.value for p in permissions_for(worker)],
+        }
+
+    refusal = role_grant_refusal(actor, worker, target)
+    if refusal:
+        raise ForbiddenError(refusal)
+
+    worker.granted_permissions = []
+    worker.revoked_permissions = []
+    ended = 0
+    if plan.moves_bundle:
+        _old_role, ended = await _land_on_bundle(
+            db, worker, target, actor=actor, keep_session=None, reason="Змінено набір прав"
+        )
+    elif plan.ends_sessions:
+        worker.token_version = (worker.token_version or 0) + 1
+        ended = await revoke_others(db, worker.id, None, "Змінено набір прав")
+
+    post = post_label(worker.specialization) if worker.specialization else "Без посади"
+    overrides = plan.overrides
+    removed = f" — знято винятків: {overrides}" if overrides else ""
+    line = f"Повернуто права посади '{worker.full_name}' ({post}){removed}"
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type="Ролі" if plan.moves_bundle else "Доступ",
+            description=line,
+        )
+    )
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=actor.full_name,
+        action_type="rights",
+        details=line,
+    )
+    await db.commit()
+
+    logger.info(
+        "[ПРАВА] %s: права посади повернуто, знято винятків %d — %s",
+        worker.full_name,
+        overrides,
+        actor.full_name,
+    )
+    return {
+        "changed": True,
         "removed_overrides": overrides,
+        "sessions_ended": ended,
+        "new_role_label": role_label(target),
+        "effective": [p.value for p in permissions_for(worker)],
     }
 
 

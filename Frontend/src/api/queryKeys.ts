@@ -170,6 +170,12 @@ export const staffKeys = {
 
 export const directorKeys = {
     /**
+     * CPU, memory and disk for the «Система» card («К-N13»). Outside the
+     * `dashboard` prefix on purpose: a dashboard invalidation after a save has
+     * no reason to re-read the server's load, which polls on its own every 10 s.
+     */
+    hostLoad: () => ['director', 'host-load'] as const,
+    /**
      * Everything on the director's screens, for prefix invalidation.
      *
      * The dashboard key used to be `['director_dashboard', date]` — a separate
@@ -289,6 +295,12 @@ export const audioKeys = {
     /** The ElevenLabs voice list, which costs an outbound call to read. */
     voices: () => ['audio', 'voices'] as const,
     settings: () => ['audio', 'settings'] as const,
+    /**
+     * How much of the ElevenLabs character allowance is used («К-N14»). An
+     * outbound call behind a five-minute server cache, so it is read on a
+     * visit, not polled.
+     */
+    quota: () => ['audio', 'quota'] as const,
 };
 
 export const publicKeys = {

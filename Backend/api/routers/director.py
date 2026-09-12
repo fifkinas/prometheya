@@ -28,6 +28,7 @@ from services import (
     director_service,
     export_job,
     export_settings,
+    host_metrics,
     journal_retention,
     payments,
     worker_requests,
@@ -408,6 +409,24 @@ async def get_live_attendance_board(
     # 🔥 The router just calls the service
     is_empty, data = await director_service.get_live_attendance_board(db, target_date, drafts)
     return {"status": "success", "is_empty": is_empty, "data": data}
+
+
+@router.get(
+    "/host-load",
+    dependencies=[Depends(RateLimit("host_load", limit=120, window=60))],
+)
+async def get_host_load(
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> dict:
+    """CPU, memory and disk for the «Система» card («К-N13», 11.09.2026).
+
+    Polled every 10 s by the panel rather than pushed: a signal socket carries
+    no data, and a poll is one read of `/proc`. 120 a minute per address is
+    room for a dozen open panels behind the plant's one NAT address. What each
+    figure is a figure OF — the whole server, or only the container — is
+    `services/host_metrics.py`'s docstring.
+    """
+    return {"status": "success", "data": host_metrics.snapshot()}
 
 
 @router.get("/analytics/prints")
