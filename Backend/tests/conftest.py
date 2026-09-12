@@ -72,6 +72,45 @@ def a_fresh_rate_limit_budget():
 
 
 @pytest.fixture(autouse=True)
+def a_redis_pool_that_belongs_to_this_loop():
+    """The module-level redis client, emptied around every test.
+
+    `core/redis_client.py` builds one asynchronous client at import time, and
+    its pool binds each connection to the loop that first used it. `pytest.ini`
+    sets `asyncio_default_fixture_loop_scope = function`, so every test gets a
+    new loop and yesterday's connection belongs to one that is closed. Closing
+    it raises `RuntimeError: Event loop is closed` -- at SETUP, which is why the
+    failure lands on an innocent test and moves to a different one as the suite
+    grows. It has been red on dev since 08.09.2026 for this reason alone: one
+    error, zero failures, a different test name each week.
+
+    29 test files disconnect the shared pool themselves, each with its own
+    autouse copy. Nine wrap the call in `contextlib.suppress(RuntimeError)` and
+    twenty do not, which is the whole reason the failure walks: a guarded file
+    cannot report it, so it surfaces on the next unguarded one. That is the
+    observed history -- `test_complaint_guards.py` on 11.09, then
+    `test_kiosk_password_admin.py` on 12.09, with neither test changed in
+    between. This fixture runs before all of them (a conftest autouse fixture
+    is set up before a module-level one), so every copy, guarded or not, finds
+    an already-emptied pool and has nothing left to raise on. The copies can
+    then be deleted on their own, which is a separate change so that a green
+    run proves this one did it.
+
+    Synchronous, and `reset()` rather than `disconnect()`, for two separate
+    reasons. `reset()` drops the pooled connection objects without awaiting and
+    without touching the dead transport, so it cannot raise the error it is here
+    to prevent. And a synchronous fixture is safe for the suite's many non-async
+    tests: pytest-asyncio only awaits an async fixture for an async test, so an
+    async one here would be collected but never run for the rest.
+    """
+    from core.redis_client import redis_client
+
+    redis_client.connection_pool.reset()
+    yield
+    redis_client.connection_pool.reset()
+
+
+@pytest.fixture(autouse=True)
 def no_outbound_telegram(request, monkeypatch):
     """
     Nothing leaves the machine during a test run.
