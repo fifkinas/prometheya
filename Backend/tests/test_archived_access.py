@@ -192,6 +192,34 @@ async def test_an_archived_persons_cookie_is_refused_and_told_why(client, db, ma
     assert "архів" in refused.json()["detail"]
 
 
+async def test_a_failed_trainee_is_refused_without_the_word_archive(
+    client, db, make_worker, sign_in
+):
+    """The last door that still said «архів» about somebody who did not pass.
+
+    Every screen learned the owner's rule of 12.09.2026 and this refusal had
+    not — and it is the one sentence such a person ever reads about themselves,
+    because they are refused at the door rather than shown a screen.
+    """
+    from core.timeutils import now_kyiv
+    from core.worker_status import INTERNSHIP_FAILED
+
+    trainee = await make_worker(role="worker")
+    _, cookie = await sign_in(trainee)
+    await db.commit()
+
+    trainee.archived_at = now_kyiv()
+    trainee.archive_reason = INTERNSHIP_FAILED
+    await db.commit()
+
+    refused = await client.get("/api/v1/auth/profile", headers=cookie)
+    assert refused.status_code == 403
+    detail = refused.json()["detail"]
+    assert "архів" not in detail.lower(), "про стажера так не пишуть"
+    assert "Стажування не пройдено" in detail
+    assert "кадровика" in detail
+
+
 async def test_an_archived_worker_cannot_log_in_and_is_told_nothing_extra(db, make_worker):
     """Same answer as an unknown number: the login screen must not become a
     list of who has left."""

@@ -34,6 +34,7 @@ from core.sessions import (
     session_id_for_cookie,
     touch_session,
 )
+from core.worker_status import INTERNSHIP_FAILED
 from database.config import get_db
 from database.models import KioskSettings, Worker
 
@@ -916,6 +917,14 @@ def viewing_as_of(request: Request) -> ViewAsState | None:
 # to say what happened.
 ARCHIVED_ACCOUNT_DETAIL = "Обліковий запис переведено в архів. Зверніться до кадровика."
 
+# The same refusal for somebody whose trial ended badly, and it exists because
+# the word above may not be written about them (the owner, 12.09.2026, «К-N16b»).
+# This was the last door still writing it: every screen learned the rule and
+# this one did not, so the person read «в архіві» about themselves at the only
+# moment the system speaks to them directly. It carries what the other sentence
+# carries — what happened, and who can undo it.
+TRIAL_ENDED_ACCOUNT_DETAIL = "Стажування не пройдено, доступ закрито. Зверніться до кадровика."
+
 
 async def get_current_user(
     request: Request,
@@ -951,6 +960,12 @@ async def get_current_user(
     # and nothing else: every screen hid the person, and their password and
     # Telegram went on working from anywhere.
     if user.archived_at is not None:
+        # Which of the two endings, because they are not one fact and the word
+        # «архів» belongs to only one of them. A NULL reason is somebody
+        # archived before the column existed: «Звільнений» is the truth about
+        # them, so they read the sentence they have always read.
+        if user.archive_reason == INTERNSHIP_FAILED:
+            raise HTTPException(status_code=403, detail=TRIAL_ENDED_ACCOUNT_DETAIL)
         raise HTTPException(status_code=403, detail=ARCHIVED_ACCOUNT_DETAIL)
 
     # A role change bumps token_version, so a cookie minted before the change
