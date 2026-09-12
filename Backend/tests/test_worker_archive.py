@@ -16,12 +16,17 @@ when the holder is on no list anybody can look at, so the refusal names them
 and says where they went.
 """
 
+from datetime import date, timedelta
+
 import pytest
 from fastapi import HTTPException
 from sqlalchemy.future import select
 
-from database.models import AdminActionLog, Attendance, Worker, WorkLog
+from core.errors import ConflictError
+from core.timeutils import now_kyiv, today_kyiv
+from database.models import AdminActionLog, Attendance, Specialization, Worker, WorkLog
 from services.admin_service import (
+    archived_worker_card,
     create_worker_manually,
     get_leaderboard_data,
     get_public_leaderboard,
@@ -48,8 +53,16 @@ class NewWorker:
 
 
 class SpecUpdate:
-    def __init__(self, specialization="solderer", unique_code=None, full_name=None):
+    def __init__(
+        self, specialization="solderer", unique_code=None, full_name=None, starts_on=None, sent=()
+    ):
         self.specialization = specialization
+        # The start date and the contacts are the fields whose real contract is
+        # `model_fields_set` — omitted is «не чіпати» and null is a value — so
+        # the stub carries one. Empty by default, which is what every test that
+        # does not name a field means.
+        self.starts_on = starts_on
+        self.model_fields_set = set(sent)
         # None is «не чіпати» — the flags' contract, not the contacts'. There
         # is no null here: a card with no name is not a state the plant has.
         self.full_name = full_name
@@ -64,6 +77,11 @@ class SpecUpdate:
         self.is_hidden_from_rating = None
         self.stealth_until = None
         self.stealth_reason = None
+        # Read unconditionally by the save, so a stub without it turns any test
+        # that reaches the end of `update_worker_profile` into an AttributeError
+        # instead of an answer. Every test here used to stop at a conflict
+        # before that line; the start-date pair below is the first that does not.
+        self.can_mark_self = None
 
 
 # --- the number stays theirs ----------------------------------------------
@@ -266,6 +284,194 @@ async def test_restoring_somebody_who_is_not_in_the_archive_is_refused(db, make_
         await restore_worker(db, working.id, boss)
 
     assert exc.value.status_code == 409
+
+
+# --- the other ending, and the other way back («К-N16b») -------------------
+
+
+async def _failed_trainee(db, make_worker, post: str, *, trial: bool, name: str) -> int:
+    """Somebody whose trial ended badly, on a post that is or is not a trial post."""
+    db.add(
+        Specialization(
+            code=post,
+            label_uk=f"Посада {post}",
+            display_order=880,
+            is_trainee=trial,
+        )
+    )
+    await db.flush()
+    person = await make_worker(role="worker", specialization=post, full_name=name)
+    person.internship_started_on = date(2026, 9, 1)
+    person.internship_ended_on = today_kyiv()
+    person.archived_at = now_kyiv()
+    person.archive_reason = "internship_failed"
+    await db.flush()
+    return person.id
+
+
+async def test_restoring_a_failed_trainee_puts_the_trial_back_on(db, make_worker):
+    # One door, and the stored reason decides which restore this is. The stamp
+    # saying the internship ended comes off, because it is running again — and
+    # the day it STARTED does not move: the counter floors on the previous
+    # trial's last day, so the next question falls five qualifying days after
+    # THAT day rather than five days from today.
+    boss = await make_worker(role="super_admin")
+    trainee_id = await _failed_trainee(
+        db, make_worker, "trial_back", trial=True, name="Стажер Степан"
+    )
+
+    answer = await restore_worker(db, trainee_id, boss)
+
+    person = (await db.execute(select(Worker).where(Worker.id == trainee_id))).scalar_one()
+    assert person.archived_at is None
+    assert person.archive_reason is None
+    assert person.internship_ended_on is None
+    assert person.internship_started_on == date(2026, 9, 1)
+    assert answer["restored_to"] == "internship"
+    assert answer["is_trial_post"] is True
+
+
+async def test_restoring_onto_a_post_that_is_no_longer_a_trial_post_says_staff(db, make_worker):
+    # The director edited «Довідник посад» while the person was off the floor.
+    # Nothing restarts, and the answer says so — otherwise the screen promises
+    # a question that will never be asked and the card sits unfinished.
+    boss = await make_worker(role="super_admin")
+    trainee_id = await _failed_trainee(
+        db, make_worker, "packer_back", trial=False, name="Пакувальник Павло"
+    )
+
+    answer = await restore_worker(db, trainee_id, boss)
+
+    assert answer["restored_to"] == "staff"
+    assert answer["is_trial_post"] is False
+
+
+async def test_the_second_restore_of_a_failed_trainee_never_says_archive(db, make_worker):
+    # Two people pressing «Повернути на стажування» on the same row, or one
+    # pressing it twice: the second call lands after the first has already
+    # emptied the columns, and its refusal is read by somebody who is looking
+    # at a failed trainee. The guard cannot name the ending — the restore it is
+    # racing has cleared the reason — so the one sentence it prints has to be
+    # safe for a leaver, a restored trainee and a future hire alike.
+    boss = await make_worker(role="super_admin")
+    trainee_id = await _failed_trainee(
+        db, make_worker, "trial_twice", trial=True, name="Стажер Тарас"
+    )
+    await restore_worker(db, trainee_id, boss)
+
+    with pytest.raises(HTTPException) as exc:
+        await restore_worker(db, trainee_id, boss)
+
+    assert exc.value.status_code == 409
+    assert "архів" not in exc.value.detail.lower()
+    # A refusal that names no repair is how a person presses the same button a
+    # third time, so the sentence is pinned to say what to do, not only what is.
+    assert "Оновіть сторінку" in exc.value.detail
+
+
+async def test_the_card_of_a_restored_trainee_refuses_without_saying_archive(db, make_worker):
+    # The row stays on screen for the second it takes the list to refetch, and
+    # tapping the name opens the card. This 404 is what the card's empty state
+    # prints word for word, which is why it is the sentence and not the status
+    # that matters here.
+    boss = await make_worker(role="super_admin")
+    trainee_id = await _failed_trainee(
+        db, make_worker, "trial_card", trial=True, name="Стажер Остап"
+    )
+    await restore_worker(db, trainee_id, boss)
+
+    with pytest.raises(HTTPException) as exc:
+        await archived_worker_card(db, trainee_id, boss)
+
+    assert exc.value.status_code == 404
+    assert "архів" not in exc.value.detail.lower()
+
+
+async def test_archiving_a_failed_trainee_again_names_the_ending_they_had(db, make_worker):
+    # «Архівувати» pressed on a tab opened before the trial ended. Here the
+    # person is still off the roster, so the reason is still readable — and
+    # this guard, unlike the two above, can and must say which ending it was
+    # rather than reaching for the word the owner forbade about these people.
+    boss = await make_worker(role="super_admin")
+    trainee_id = await _failed_trainee(
+        db, make_worker, "trial_stale", trial=True, name="Стажер Юрій"
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await remove_worker(db, trainee_id, boss, mode="archive")
+
+    assert exc.value.status_code == 409
+    assert "архів" not in exc.value.detail.lower()
+    assert "стажування не пройдено" in exc.value.detail.lower()
+
+
+async def test_the_restore_is_filed_under_posts_and_never_says_archive(db, make_worker):
+    boss = await make_worker(role="super_admin")
+    trainee_id = await _failed_trainee(
+        db, make_worker, "trial_filed", trial=True, name="Стажер Сергій"
+    )
+
+    await restore_worker(db, trainee_id, boss)
+
+    lines = (
+        (
+            await db.execute(
+                select(AdminActionLog).where(AdminActionLog.description.contains("Стажер Сергій"))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(lines) == 1
+    # Under the category the trial's own endings are written, so a reader
+    # asking how somebody's internship went finds the whole story in one place.
+    assert lines[0].action_type == "Посади"
+    assert "архів" not in lines[0].description.lower()
+
+
+async def test_a_leavers_start_date_is_frozen(db, make_worker):
+    # A future date on somebody who has left makes `on_the_books()` true again:
+    # they reappear in «Штат» beside the people who start next Monday, and the
+    # 00:05 job then clears the reason they left without a word to anybody.
+    boss = await make_worker(role="super_admin")
+    leaver = await make_worker(role="worker")
+    await remove_worker(db, leaver.id, boss, mode="archive")
+
+    with pytest.raises(ConflictError) as refusal:
+        await update_worker_profile(
+            db,
+            leaver.id,
+            SpecUpdate(
+                specialization=leaver.specialization,
+                starts_on=today_kyiv() + timedelta(days=7),
+                sent=("starts_on",),
+            ),
+            boss,
+        )
+
+    # The repair is the button that exists for it, named in the sentence.
+    assert "Повернути" in refusal.value.detail
+
+
+async def test_a_future_hire_may_still_have_their_start_date_moved(db, make_worker):
+    # The same two columns and the case the field exists for: a hire entered
+    # for next Monday waits in the archive with no reason on them.
+    boss = await make_worker(role="super_admin")
+    hire = await make_worker(role="worker")
+    hire.archived_at = now_kyiv()
+    hire.starts_on = today_kyiv() + timedelta(days=7)
+    await db.flush()
+    later = today_kyiv() + timedelta(days=14)
+
+    await update_worker_profile(
+        db,
+        hire.id,
+        SpecUpdate(specialization=hire.specialization, starts_on=later, sent=("starts_on",)),
+        boss,
+    )
+
+    person = (await db.execute(select(Worker).where(Worker.id == hire.id))).scalar_one()
+    assert person.starts_on == later
 
 
 async def test_archiving_twice_is_refused(db, make_worker):

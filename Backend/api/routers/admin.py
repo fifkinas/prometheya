@@ -1123,8 +1123,28 @@ async def list_archived_workers(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.ARCHIVE_WORKERS)),
 ):
-    """Everyone the plant has parted with, and the number still held by each."""
+    """Everyone the plant has parted with, and the number still held by each.
+
+    Failed trainees are not on this list since «К-N16b» — they have their own,
+    below.
+    """
     return {"status": "success", "data": await admin_service.list_archived_workers(db)}
+
+
+@router.get("/workers/failed-trainees")
+async def list_failed_trainees(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.ARCHIVE_WORKERS)),
+):
+    """Everyone whose trial period ended badly, and the number each still holds.
+
+    A list of its own rather than a filter over «Архів» (owner, 12.09.2026):
+    these people did not leave the plant the way a dismissed person did, and
+    the two lists are opened by different people asking different questions.
+    The same right as the archive — whoever may see who left may see who did
+    not pass — and the same row shape, so one panel draws both.
+    """
+    return {"status": "success", "data": await admin_service.list_failed_trainees(db)}
 
 
 @router.get("/worker/{worker_id}/archived-card")

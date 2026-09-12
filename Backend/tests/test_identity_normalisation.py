@@ -106,6 +106,28 @@ class TestWhoHoldsThisNumber:
         assert "Номер не звільняється" in detail
         assert gone.full_name in detail
 
+    async def test_a_failed_trainee_holds_the_number_without_the_word_archive(
+        self, db, make_worker
+    ):
+        # «К-N16b», owner 12.09.2026: somebody whose trial ended badly is not
+        # «в архіві» on any screen, and this refusal was one of the two places
+        # that still said so. The other half of the sentence is unchanged,
+        # because it is the half the person typing needs: the number is held.
+        from core.timeutils import now_kyiv
+
+        gone = await make_worker("worker", full_name="Стажер Степан", unique_code="903")
+        gone.archived_at = now_kyiv()
+        gone.archive_reason = "internship_failed"
+        await db.flush()
+
+        detail = await code_conflict_detail(db, "903")
+
+        assert detail is not None
+        assert "не пройшла стажування" in detail
+        assert "архів" not in detail
+        assert "Номер не звільняється" in detail
+        assert gone.full_name in detail
+
 
 class TestWhoSignsInWithThisContact:
     async def test_a_free_contact_reports_nothing(self, db, make_worker):
@@ -149,3 +171,22 @@ class TestWhoSignsInWithThisContact:
         assert detail is not None
         assert "архіву" in detail
         assert gone.full_name in detail
+
+    async def test_a_failed_trainees_contact_is_not_called_an_archive(self, db, make_worker):
+        # The second of the two places, and the same rule («К-N16b»). A third
+        # set of sentences rather than a filter over the archived pair: the
+        # endings differ in Ukrainian, which is why there were two to begin with.
+        from core.timeutils import now_kyiv
+
+        gone = await make_worker("worker", full_name="Стажер Степан", phone="+380504445566")
+        gone.archived_at = now_kyiv()
+        gone.archive_reason = "internship_failed"
+        editing = await make_worker("worker")
+        await db.flush()
+
+        detail = await contact_conflict_detail(db, "phone", "+380504445566", editing.id)
+
+        assert detail == (
+            "Цей номер телефону закріплений за людиною, "
+            f"яка не пройшла стажування: {gone.full_name}"
+        )

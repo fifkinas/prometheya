@@ -41,9 +41,11 @@ from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions
 from core.role_registry import (
     BUILTIN_ROLES,
     DEFAULT_ROLE_CODE,
+    FULL_AUTHORITY_RANK,
     get_role,
     post_role_code,
     role_label,
+    role_rank,
 )
 from core.schemas import post_label
 from core.security import permissions_for
@@ -66,6 +68,7 @@ from services.admin_roles import open_first_password_window
 from services.role_service import (
     PROTECTED_PERMISSIONS,
     PROTECTED_ROLE_CODE,
+    TOP_TIER_ONLY_PERMISSIONS,
     default_role_for_specialization,
     update_role,
 )
@@ -434,6 +437,19 @@ async def set_worker_permission(
     label = PERMISSION_LABELS.get(permission, permission.value)
     if enabled and permission not in permissions_for(current_user):
         raise ForbiddenError(f"Не можна видати право, якого немає у вас: {label}")
+    if (
+        enabled
+        and permission in TOP_TIER_ONLY_PERMISSIONS
+        and role_rank(worker.system_role) < FULL_AUTHORITY_RANK
+    ):
+        # «К-N15b»: the bound `role_service` puts on a bundle, applied to the
+        # person. Only the grant is guarded — a revocation stays open on
+        # purpose, and that asymmetry is exactly what lets a director take the
+        # key off somebody without first having to move them up the ladder.
+        raise ForbiddenError(
+            f"«{label}» — ключ обслуговування: його тримає лише людина з набором прав рівня "
+            f"{FULL_AUTHORITY_RANK}. Спершу переведіть її на «Директор» або «Програміст»."
+        )
     if not enabled and permission in _locked_for(worker):
         raise ForbiddenError(f"«Директор» — аварійний доступ, це право незнімне: {label}")
 

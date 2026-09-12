@@ -137,6 +137,34 @@ async def test_nobody_grants_a_right_they_do_not_hold(db, make_worker):
     assert "немає у вас" in e.value.detail
 
 
+async def test_the_view_as_key_is_refused_to_anybody_below_the_top_tier(db, make_worker):
+    """«К-N15b», owner 12.09.2026: the key is bounded to rank 6 on a person
+    exactly as it is on a bundle, or one tick here would walk around that."""
+    director = await make_worker(role="super_admin")
+    hr = await make_worker(role="hr")
+
+    with pytest.raises(ForbiddenError) as e:
+        await set_worker_permission(db, hr.id, Permission.VIEW_AS_OTHER.value, True, director)
+    assert "ключ обслуговування" in e.value.detail
+
+    await db.refresh(hr)
+    assert Permission.VIEW_AS_OTHER.value not in (hr.granted_permissions or [])
+
+
+async def test_the_view_as_key_may_still_be_taken_off_a_top_tier_holder(db, make_worker):
+    """Only the grant is bounded. The asymmetry is the point: a director takes
+    the key off somebody without first having to move them up the ladder."""
+    director = await make_worker(role="super_admin")
+    programmer = await make_worker(role="programmer")
+
+    result = await set_worker_permission(
+        db, programmer.id, Permission.VIEW_AS_OTHER.value, False, director
+    )
+
+    assert result["changed"] is True
+    assert Permission.VIEW_AS_OTHER not in permissions_for(programmer)
+
+
 async def test_the_break_glass_pair_is_not_strippable(db, make_worker):
     """The wearer of «Директор» keeps ACCESS_CONTROL_PANEL and MANAGE_SYSTEM
     whoever asks: an emergency account that cannot reach «Системні ролі»

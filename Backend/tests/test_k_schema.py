@@ -672,7 +672,12 @@ class TestNotificationPrefs:
 
 
 class TestViewAsOther:
-    """f1b3c5e7a802, «К-N15»: one bundle may see the site as somebody else."""
+    """f1b3c5e7a802, «К-N15»: two bundles may see the site as somebody else.
+
+    One when the file was written, two since the owner answered on the evening
+    of 12.09.2026 («К-N15b»): «Директор» holds the key as well, which is also
+    what lets him untick it.
+    """
 
     RIGHT = "view_as_other"
 
@@ -691,7 +696,7 @@ class TestViewAsOther:
             for code, record in BUILTIN_ROLES.items()
             if Permission.VIEW_AS_OTHER in record.permissions
         ]
-        assert holders == migration.BUILTIN_HOLDERS == ["programmer"]
+        assert holders == migration.BUILTIN_HOLDERS == ["super_admin", "programmer"]
 
     def test_the_right_carries_the_plans_label(self):
         assert PERMISSION_LABELS[Permission.VIEW_AS_OTHER] == "Дивиться сайт очима іншого"
@@ -702,12 +707,14 @@ class TestViewAsOther:
         already knows stays where he last saw it."""
         assert list(Permission)[-1] is Permission.VIEW_AS_OTHER
 
-    async def test_only_the_programmer_was_seeded(self, db):
+    async def test_only_the_two_top_tier_bundles_were_seeded(self, db):
+        """Rank 6 and nothing below it: `role_service` refuses to put this code
+        on a lower bundle, so seeding one would plant a row nobody can use."""
         rows = await db.execute(
             text("SELECT role_code FROM role_permissions WHERE permission_code = :r"),
             {"r": self.RIGHT},
         )
-        assert set(rows.scalars().all()) == {"programmer"}
+        assert set(rows.scalars().all()) == {"super_admin", "programmer"}
 
     async def test_the_seed_may_run_twice(self, db):
         """ON CONFLICT DO NOTHING: a re-run, or a director who ticked the right
@@ -721,7 +728,7 @@ class TestViewAsOther:
         await db.execute(
             text("DELETE FROM role_permissions WHERE permission_code = :r"), {"r": self.RIGHT}
         )
-        assert await one(db, migration.BUILTIN_ARM, **arm) == 1
+        assert await one(db, migration.BUILTIN_ARM, **arm) == 2
 
     async def test_the_arm_passes_over_a_code_that_is_no_longer_builtin(self, db):
         """A row under a builtin code that is not the image's is somebody's own
@@ -731,7 +738,10 @@ class TestViewAsOther:
         await db.execute(
             text("DELETE FROM role_permissions WHERE permission_code = :r"), {"r": self.RIGHT}
         )
-        await db.execute(text("UPDATE roles SET is_builtin = false WHERE code = 'programmer'"))
+        await db.execute(
+            text("UPDATE roles SET is_builtin = false WHERE code = ANY(:codes)"),
+            {"codes": migration.BUILTIN_HOLDERS},
+        )
 
         added = await one(
             db, migration.BUILTIN_ARM, rights=migration.RIGHTS, codes=migration.BUILTIN_HOLDERS

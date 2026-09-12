@@ -113,6 +113,48 @@ function neverAnswers() {
     });
 }
 
+/**
+ * What a refused field actually says on screen.
+ *
+ * Pydantic prefixes whatever a validator raised with «Value error, », so the
+ * Ukrainian sentence written for the person arrived in the toast wearing an
+ * English apology in front of it. The strip lives in the ApiError constructor
+ * rather than in any one panel: every 422 in this system carries the same
+ * prefix, and the repair belongs where the message is first read.
+ */
+describe('reading a refused field', () => {
+    it('drops the pydantic prefix and keeps the sentence the constraint wrote', async () => {
+        vi.stubGlobal(
+            'fetch',
+            answer(422, {
+                detail: [
+                    {
+                        msg: 'Value error, Темп мовлення цього оголошення — від 60 до 110 %, або порожньо (як загальний)',
+                    },
+                ],
+            }),
+        );
+
+        await expect(api.post('/api/v1/audio/preview-text', {})).rejects.toThrow(
+            'Темп мовлення цього оголошення — від 60 до 110 %, або порожньо (як загальний)',
+        );
+    });
+
+    it('leaves a sentence that never carried the prefix alone', async () => {
+        vi.stubGlobal('fetch', answer(422, { detail: [{ msg: 'Вкажіть назву набору прав' }] }));
+
+        await expect(api.post('/api/v1/admin/roles', {})).rejects.toThrow(
+            'Вкажіть назву набору прав',
+        );
+    });
+
+    it('still reads a plain string refusal, which is most of them', async () => {
+        vi.stubGlobal('fetch', answer(403, { detail: 'Недостатньо прав' }));
+
+        await expect(api.get('/api/v1/admin/workers')).rejects.toThrow('Недостатньо прав');
+    });
+});
+
 describe('request deadline', () => {
     it('gives up on a server that accepts the connection and never answers', async () => {
         vi.useFakeTimers();

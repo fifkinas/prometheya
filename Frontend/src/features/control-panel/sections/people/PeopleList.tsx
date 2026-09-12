@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import type { StaffMember } from '@/api/admin.api';
 import { Avatar, Badge, Input } from '@/components/ui';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
+import { formatStartDate, hasStarted, todayKyivISO } from '@/lib/date';
 import { EMPLOYMENT_LABELS, EMPLOYMENT_TONE } from '@/lib/employment';
 import { compareWorkers } from '@/lib/roles';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
@@ -36,6 +37,9 @@ export default function PeopleList({
     // The roster carries the stored code and no label, so the post under each
     // name is named here — from the dictionary first, «Е5».
     const specLabel = useSpecLabels();
+    // Read once per render rather than per row: sixty people would otherwise
+    // each ask the Intl formatter what day it is in Kyiv.
+    const today = todayKyivISO();
 
     const found = useMemo(() => {
         const needle = query.trim().toLowerCase();
@@ -120,6 +124,19 @@ export default function PeopleList({
                                 <span className="font-mono text-xs text-ink-muted">
                                     {w.unique_code}
                                 </span>
+                                {/* The one status word «Штат» carries, and the
+                                    only one on any live screen («К-N16b»,
+                                    owner 12.09.2026). A hire entered for next
+                                    Monday is on this list and on no foreman's
+                                    roster, which used to read as a person who
+                                    had simply gone missing. Everybody else is
+                                    here because they work here, and a badge
+                                    saying «Працює» sixty times says nothing. */}
+                                {!hasStarted(w.starts_on, today) && w.starts_on && (
+                                    <Badge tone="info" size="sm">
+                                        Вийде {formatStartDate(w.starts_on)}
+                                    </Badge>
+                                )}
                                 {w.employment_kind && (
                                     <Badge tone={EMPLOYMENT_TONE[w.employment_kind]} size="sm">
                                         {EMPLOYMENT_LABELS[w.employment_kind]}

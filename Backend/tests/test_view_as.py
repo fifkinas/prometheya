@@ -13,11 +13,12 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from fastapi import WebSocketDisconnect
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from api.routers import websocket as websocket_module
 from api.routers.websocket import websocket_endpoint
-from core.permissions import Permission
+from core.permissions import PERMISSION_LABELS, Permission
+from core.role_registry import permissions_for_role, refresh_roles
 from core.security import (
     VIEW_AS_WRITE_REFUSAL,
     create_access_token,
@@ -25,6 +26,7 @@ from core.security import (
     verify_token_safe,
 )
 from database.models import AdminActionLog
+from services.view_as_service import ACTOR_NOT_TOP_TIER, TARGET_HOLDS_MORE
 from services.ws_manager import manager
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
@@ -74,6 +76,28 @@ async def _journal(db) -> list[AdminActionLog]:
     return list(rows.scalars().all())
 
 
+async def _plant_bundle(db, code: str, rank: int, rights: list[str]) -> None:
+    """A bundle the image does not ship, shaped like one a director invented.
+
+    By SQL on purpose: what the bounds of «К-N15b» have to survive is a row
+    that exists, not a row `role_service` would agree to create today.
+    """
+    await db.execute(
+        text(
+            "INSERT INTO roles (code, label_uk, rank, display_order, is_builtin, "
+            "is_management, long_session) VALUES (:c, :c, :r, 900, false, true, true)"
+        ),
+        {"c": code, "r": rank},
+    )
+    for right in rights:
+        await db.execute(
+            text("INSERT INTO role_permissions (role_code, permission_code) VALUES (:c, :p)"),
+            {"c": code, "p": right},
+        )
+    await db.flush()
+    await refresh_roles(db)
+
+
 async def test_entering_mints_a_cookie_and_journals_it_under_the_actor(
     client, db, make_worker, device_cookie
 ):
@@ -94,6 +118,98 @@ async def test_entering_mints_a_cookie_and_journals_it_under_the_actor(
     assert line.description == (
         f"Увійшов у режим перегляду очима Іваненко Іван ({target.unique_code})"
     )
+
+
+async def test_the_director_may_wear_a_foremans_screen(client, make_worker, device_cookie):
+    """«К-N15b», the owner's question 7: the key sits on «Директор» too.
+
+    The bundle he can see everything of is the one whose every right he already
+    holds, which is what the subset bound below is about — a foreman's.
+    """
+    director = await make_worker(role="super_admin")
+    foreman = await make_worker(role="sub_admin", full_name="Іваненко Іван")
+    headers = await device_cookie(director)
+
+    resp, token = await _enter(client, headers, foreman.id)
+
+    assert resp.status_code == 200, resp.text
+    assert token
+    seen = await client.get("/api/v1/auth/profile", headers=_both(headers, token))
+    assert seen.json()["profile"]["unique_code"] == foreman.unique_code
+
+
+async def test_a_screen_carrying_a_right_the_actor_lacks_is_refused(
+    client, db, make_worker, device_cookie
+):
+    """Rank is not a superset relation over rights.
+
+    A rank-6 bundle somebody built by hand can hold the key and still be missing
+    what a rank-4 HR manager holds — and on GET routes that screen would read
+    out exactly what the wearer's own bundle refuses him.
+    """
+    await _plant_bundle(db, "maintenance_key", 6, [Permission.VIEW_AS_OTHER.value])
+    # The fixture links Telegram for the builtin password bundles it knows by
+    # name; this one is a row the plant invented, so the second factor is
+    # passed by hand — without it the door refuses before the bound under test.
+    actor = await make_worker(role="maintenance_key", tg_chat_id="1000000")
+    hr = await make_worker(role="hr")
+    headers = await device_cookie(actor)
+
+    resp, token = await _enter(client, headers, hr.id)
+
+    missing = [
+        p
+        for p in permissions_for_role("hr")
+        if p not in set(permissions_for_role("maintenance_key"))
+    ]
+    assert missing, "the fixture stops meaning anything if HR holds nothing extra"
+    names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in missing)
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == TARGET_HOLDS_MORE.format(names=names)
+    assert token is None
+
+
+async def test_a_holder_who_is_no_longer_top_tier_is_refused_at_the_door(
+    client, db, make_worker, device_cookie
+):
+    """The overlay outlives the bundle it was granted on.
+
+    Nothing clears `granted_permissions` when somebody is moved down the ladder,
+    so the rank is re-asked here rather than trusted from the day of the grant.
+    """
+    foreman = await make_worker(role="sub_admin")
+    foreman.granted_permissions = [Permission.VIEW_AS_OTHER.value]
+    await db.flush()
+    target = await make_worker()
+    headers = await device_cookie(foreman)
+
+    resp, token = await _enter(client, headers, target.id)
+
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == ACTOR_NOT_TOP_TIER
+    assert token is None
+
+
+async def test_the_mode_dies_when_the_target_gains_a_right_the_actor_lacks(
+    client, db, make_worker, device_cookie
+):
+    """Asked on every request, not once at the door — and it dies quietly.
+
+    The actor keeps working as himself: losing the mode must never cost
+    somebody their session.
+    """
+    director = await make_worker(role="super_admin")
+    target = await make_worker()
+    headers = await device_cookie(director)
+    _, token = await _enter(client, headers, target.id)
+
+    target.granted_permissions = [Permission.DELETE_ACTION_LOGS.value]
+    await db.flush()
+
+    resp = await client.get("/api/v1/auth/profile", headers=_both(headers, token))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["profile"]["unique_code"] == director.unique_code
 
 
 async def test_a_get_is_answered_as_the_target(client, make_worker, device_cookie):
@@ -277,18 +393,38 @@ async def test_a_session_cookie_cannot_pass_as_a_view_as_cookie(
     assert resp.json()["profile"]["unique_code"] == actor.unique_code
 
 
-async def test_the_rank_ladder_refuses_somebody_higher(client, db, make_worker, device_cookie):
-    """The right alone is not a key to a superior's screen."""
-    actor = await make_worker(role="hr")
-    actor.granted_permissions = [Permission.VIEW_AS_OTHER.value]
-    await db.flush()
-    above = await make_worker(role="shift_lead")
-    headers = await device_cookie(actor)
+async def test_the_director_may_not_wear_the_programmers_screen(client, make_worker, device_cookie):
+    """«К-N15b»: the ladder stopped being the bound that decides this.
 
-    resp, _ = await _enter(client, headers, above.id)
+    Both bundles stand at the top of the ladder, so the rank comparison waves
+    the pair through and the rights comparison is what refuses: «Директор»
+    does not hold the journal key, and the mode would otherwise read the
+    journal out to him from behind a screen that may delete from it. The
+    refusal names the right standing in the way — the owner's intended answer
+    rather than a gap.
 
-    assert resp.status_code == 403
-    assert "не вищий" in resp.json()["detail"]
+    The ladder itself is now unreachable from here, and deliberately kept:
+    `ck_roles_rank` caps every bundle at 6 and the actor must already stand
+    there, so nobody can be higher. It is the sentence the dossier button
+    mirrors, and a server that stopped saying it would leave the client the
+    only place that does.
+    """
+    director = await make_worker(role="super_admin")
+    programmer = await make_worker(role="programmer")
+    headers = await device_cookie(director)
+
+    resp, token = await _enter(client, headers, programmer.id)
+
+    missing = [
+        p
+        for p in permissions_for_role("programmer")
+        if p not in set(permissions_for_role("super_admin"))
+    ]
+    assert missing == [Permission.DELETE_ACTION_LOGS]
+    names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in missing)
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == TARGET_HOLDS_MORE.format(names=names)
+    assert token is None
 
 
 async def test_yourself_and_an_archived_card_are_refused(client, db, make_worker, device_cookie):
@@ -307,7 +443,13 @@ async def test_yourself_and_an_archived_card_are_refused(client, db, make_worker
 
 
 async def test_without_the_right_the_route_is_shut(client, make_worker, device_cookie):
-    actor = await make_worker(role="super_admin")
+    """«Керівник зміни» stands one step below the key and never receives it.
+
+    This was «Директор» until the evening of 12.09.2026, when the owner put
+    the key on that bundle as well; the guard is unchanged and is asked here
+    of the highest bundle that does not hold the right.
+    """
+    actor = await make_worker(role="shift_lead")
     target = await make_worker()
     headers = await device_cookie(actor)
 

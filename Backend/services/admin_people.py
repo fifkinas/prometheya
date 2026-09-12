@@ -21,6 +21,7 @@ from core.role_registry import role_label
 from core.schemas import EMPLOYMENT_KIND_LABELS, post_label
 from core.sessions import revoke_all
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
+from core.worker_status import INTERNSHIP_FAILED
 from database.models import (
     AdminActionLog,
     Role,
@@ -165,6 +166,24 @@ _CONTACT_ARCHIVED = {
     "phone": "Цей номер телефону закріплений за працівником з архіву: {name}",
     "email": "Цю пошту закріплено за працівником з архіву: {name}",
 }
+# A third set, and not a filter over the second («К-N16b», owner 12.09.2026):
+# somebody whose trial ended badly is not in the archive on any screen, and the
+# word must not be written about them here either. The contact is held all the
+# same — the number stays theirs — so the refusal still names the holder.
+_CONTACT_FAILED_TRIAL = {
+    "phone": "Цей номер телефону закріплений за людиною, яка не пройшла стажування: {name}",
+    "email": "Цю пошту закріплено за людиною, яка не пройшла стажування: {name}",
+}
+
+# What a start date on somebody who has already left reads as. The column is
+# what «Штат» draws a future hire from, so a date written onto a leaver would
+# put them back on that screen beside people who start next Monday — and the
+# 00:05 job that clears a passed date would then wipe the reason they left,
+# silently. The repair is the button that exists for it, named here.
+_START_DATE_FROZEN = (
+    "Дату виходу можна змінити лише тому, хто працює або ще не вийшов. "
+    "Спочатку поверніть людину кнопкою «Повернути»."
+)
 
 
 async def contact_conflict_detail(
@@ -203,7 +222,12 @@ async def contact_conflict_detail(
     holder = res.scalars().first()
     if not holder:
         return None
-    template = _CONTACT_ARCHIVED if holder.archived_at is not None else _CONTACT_TAKEN
+    if holder.archived_at is None:
+        template = _CONTACT_TAKEN
+    elif holder.archive_reason == INTERNSHIP_FAILED:
+        template = _CONTACT_FAILED_TRIAL
+    else:
+        template = _CONTACT_ARCHIVED
     return template[field].format(name=holder.full_name)
 
 
@@ -588,6 +612,12 @@ async def update_worker_profile(
     # the past is stored as NULL: they are here now, and every roster reads
     # this column, so the cheapest thing it can hold is nothing.
     if "starts_on" in data.model_fields_set:
+        # Frozen once somebody has actually left («К-N16b»). A reason on the
+        # card is what tells the two archived states apart from the third: a
+        # hire entered for a future Monday also waits with `archived_at` set,
+        # carries no reason, and is exactly who this field is for.
+        if worker.archived_at is not None and worker.archive_reason is not None:
+            raise ConflictError(_START_DATE_FROZEN)
         new_start = data.starts_on
         if new_start is not None and new_start <= today_kyiv():
             new_start = None
@@ -848,6 +878,14 @@ async def code_conflict_detail(db: AsyncSession, code: str) -> str | None:
     if holder.archived_at is not None:
         when = to_kyiv(holder.archived_at)
         stamp = when.strftime("%d.%m.%Y") if when else ""
+        if holder.archive_reason == INTERNSHIP_FAILED:
+            # The word «архів» is never written about this person («К-N16b»),
+            # and the sentence still has to answer the only question being
+            # asked: who holds the number, and why it is not free.
+            return (
+                f"Табельний номер {code} закріплений за: {holder.full_name} — "
+                f"людина не пройшла стажування ({stamp}). Номер не звільняється."
+            )
         return (
             f"Табельний номер {code} закріплений за: {holder.full_name} — "
             f"працівника переведено в архів {stamp}. Номер не звільняється."

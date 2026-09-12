@@ -122,13 +122,14 @@ class TestTheProgrammerAtTheTop:
         programmer_rights = set(permissions_for_role("programmer"))
 
         assert owner_rights - programmer_rights == set()
-        # VIEW_AS_OTHER joined it on 11.09.2026 («К-N15», f1b3c5e7a802) for the
-        # same reason and on the same precedent: a maintenance key, not a
-        # management one, and the director is who the journal is a record of.
-        assert programmer_rights - owner_rights == {
-            Permission.DELETE_ACTION_LOGS,
-            Permission.VIEW_AS_OTHER,
-        }
+        # VIEW_AS_OTHER joined it on 11.09.2026 («К-N15», f1b3c5e7a802) and left
+        # again on the evening of 12.09.2026 («К-N15b», the owner's question 7).
+        # It was never the journal's case: erasing a line is a right the
+        # journal's own subject may not hold, while wearing a screen read-only
+        # writes nothing at all — and the director is who gets told
+        # «у мене цього не видно». So the journal key is once again the single
+        # right that separates these two bundles.
+        assert programmer_rights - owner_rights == {Permission.DELETE_ACTION_LOGS}
 
 
 class TestSupervisionDidNotMoveWithHer:

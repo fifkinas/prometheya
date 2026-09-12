@@ -540,6 +540,12 @@ async def month_grid(db: AsyncSession, month: date) -> dict:
                 "full_name": worker.full_name,
                 "specialization": worker.specialization,
                 "is_archived": worker.archived_at is not None,
+                # «К-N16b»: the grid goes on paying for days already worked,
+                # so the mark beside the name has to say which ending this
+                # was. «Не пройшов стажування» is not «Архів», and the owner
+                # asked that the second word never stand over the first kind
+                # of person — here the grid is the one live screen they stay on.
+                "archive_reason": worker.archive_reason,
                 "cells": {},
                 "month_hours": Decimal(0),
                 "month_amount": Decimal(0),

@@ -172,3 +172,60 @@ describe('the payroll workbook', () => {
         expect(screen.queryByRole('button', { name: /Розрахунок ЗП/ })).not.toBeInTheDocument();
     });
 });
+
+/**
+ * The grid goes on paying for days already worked, so somebody off the roster
+ * is still a row here — and the mark beside the name has to say WHICH ending
+ * it was («К-N16b»). The owner, 12.09.2026: the word «архів» is never written
+ * about a person who did not pass a trial, and this grid is the one live
+ * screen they still appear on.
+ */
+describe('the mark beside somebody who is no longer on the roster', () => {
+    const row = (over: Record<string, unknown> = {}) => ({
+        worker_id: 21,
+        full_name: 'Стажер Степан',
+        specialization: 'trainee',
+        is_archived: true,
+        archive_reason: null,
+        cells: {},
+        month_hours: 8,
+        month_amount: 760,
+        debt_days: 1,
+        debt_amount: 760,
+        ...over,
+    });
+
+    it('names the ending rather than the list for a failed trainee', async () => {
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
+            ...MONTH,
+            people: [row({ archive_reason: 'internship_failed' })],
+        });
+        renderTab();
+
+        expect(await screen.findByText('Не пройшов стажування')).toBeInTheDocument();
+        expect(screen.queryByText('Архів')).not.toBeInTheDocument();
+    });
+
+    it('still says «Архів» about a leaver, including one archived before the column existed', async () => {
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
+            ...MONTH,
+            people: [row({ worker_id: 12, full_name: 'Пішов Петро' })],
+        });
+        renderTab();
+
+        expect(await screen.findByText('Архів')).toBeInTheDocument();
+        expect(screen.queryByText('Не пройшов стажування')).not.toBeInTheDocument();
+    });
+
+    it('marks nobody who is still working', async () => {
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
+            ...MONTH,
+            people: [row({ is_archived: false })],
+        });
+        renderTab();
+
+        await waitFor(() => expect(directorApi.getPaymentsMonth).toHaveBeenCalled());
+        expect(screen.queryByText('Архів')).not.toBeInTheDocument();
+        expect(screen.queryByText('Не пройшов стажування')).not.toBeInTheDocument();
+    });
+});

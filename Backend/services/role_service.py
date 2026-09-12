@@ -69,6 +69,16 @@ PROTECTED_PERMISSIONS: tuple[Permission, ...] = (
     Permission.MANAGE_SYSTEM,
 )
 
+# Rights that may sit only on a bundle at the top of the ladder, wherever that
+# bundle came from. «К-N15b», owner 12.09.2026, in his own words:
+# «только у программиста и у директора».
+# Rank is not a superset relation over rights — two bundles on
+# neighbouring steps can each hold something the other does not — so a view-as
+# holder below the top could wear a screen carrying rights his own bundle
+# refuses him. Bounding the rank the key may sit on is what turns the subset
+# check in `view_as_service` into a bound rather than a formality.
+TOP_TIER_ONLY_PERMISSIONS: tuple[Permission, ...] = (Permission.VIEW_AS_OTHER,)
+
 # Latin lowercase, because the code is compared against string literals in
 # fourteen places in this repository and shipped inside a JWT-adjacent session
 # answer. The Ukrainian name lives in `label_uk`, which is what anyone reads.
@@ -142,6 +152,26 @@ def _assert_grants_own_rights(actor: Worker, permissions: Iterable[Permission]) 
     if missing:
         names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in missing)
         raise ForbiddenError(f"Не можна видати право, якого немає у вас: {names}")
+
+
+def _assert_top_tier_only(rank: int, permissions: Iterable[Permission]) -> None:
+    """Where a maintenance key may end up, asked about the END state.
+
+    Rank and rights are one question here, not two: ticking the key onto a
+    rank-3 bundle and walking a rank-6 bundle that holds it down to 5 leave the
+    same row in the same forbidden place, and a guard on the checkbox alone
+    would catch only the first.
+    """
+    if rank >= FULL_AUTHORITY_RANK:
+        return
+    offenders = [p for p in permissions if p in TOP_TIER_ONLY_PERMISSIONS]
+    if offenders:
+        names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in offenders)
+        raise ForbiddenError(
+            f"«{names}» — ключ обслуговування: він може стояти лише на наборі прав рівня "
+            f"{FULL_AUTHORITY_RANK}. Зніміть це право або підніміть рівень набору до "
+            f"{FULL_AUTHORITY_RANK}."
+        )
 
 
 def _assert_deletable(code: str) -> None:
@@ -314,6 +344,19 @@ def _safe_permissions(codes: Iterable[str]) -> tuple[Permission, ...]:
     return ordered_permissions(known)
 
 
+async def _stored_permission_codes(db: AsyncSession, code: str) -> list[str]:
+    """The right codes this bundle holds right now, as rows rather than as enum.
+
+    Read twice by `update_role` — once by the guard that has to know the state
+    an edit would end on before anything is written, once by the diff that does
+    the writing — and it must be the same read both times.
+    """
+    rows = await db.execute(
+        select(RolePermission.permission_code).where(RolePermission.role_code == code)
+    )
+    return list(rows.scalars().all())
+
+
 async def create_role(db: AsyncSession, data: RoleDraft, current_user: Worker) -> dict:
     code = (data.code or "").strip().lower()
     label = " ".join((data.label or "").split())
@@ -329,6 +372,7 @@ async def create_role(db: AsyncSession, data: RoleDraft, current_user: Worker) -
     permissions = _decode_permissions(data.permissions)
     _assert_rank_within_actor(current_user, data.rank)
     _assert_grants_own_rights(current_user, permissions)
+    _assert_top_tier_only(data.rank, permissions)
 
     # Appended to the end of the list. The builtin bundles sit at 10..70, so a
     # new one lands below «Працівник» until somebody reorders it — which is the
@@ -385,6 +429,21 @@ async def update_role(
         raise ForbiddenError("Це базові права посади — їх редагують у «Довіднику посад»")
     _assert_rank_within_actor(current_user, row.rank)
 
+    # «К-N15b», bound 1: asked about the state this edit would END on, and asked
+    # BEFORE the first write. Every other guard in this function refuses before
+    # anything is issued; one placed after the DELETE/INSERT below would be
+    # leaning on the rollback to undo a change it had already made. Both halves
+    # have to be resolved here — an omitted rank means the current one, an
+    # omitted rights list means the rows already stored.
+    _assert_top_tier_only(
+        row.rank if data.rank is None else data.rank,
+        (
+            _decode_permissions(data.permissions)
+            if data.permissions is not None
+            else _safe_permissions(await _stored_permission_codes(db, code))
+        ),
+    )
+
     changes: list[str] = []
     revoked = False
 
@@ -419,15 +478,7 @@ async def update_role(
         wanted = _decode_permissions(data.permissions)
         _assert_grants_own_rights(current_user, wanted)
         _assert_protected_floor_rights(code, wanted)
-        current = set(
-            (
-                await db.execute(
-                    select(RolePermission.permission_code).where(RolePermission.role_code == code)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        current = set(await _stored_permission_codes(db, code))
         wanted_codes = {p.value for p in wanted}
         added = wanted_codes - current
         removed = current - wanted_codes

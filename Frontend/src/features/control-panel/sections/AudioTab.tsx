@@ -431,8 +431,40 @@ const gainOutOfRange = (gain: number | null) => gain !== null && (gain < 100 || 
 /** The bounds of ck_audio_settings_speech_tempo, same idea. */
 const tempoOutOfRange = (tempo: number) => tempo < 60 || tempo > 110;
 
-/** The same bounds one row down: ck_announcement_slots_tempo, where empty is «як загальний». */
-const slotTempoOutOfRange = (tempo: number | null) => tempo !== null && tempoOutOfRange(tempo);
+/**
+ * The same bounds one row down: ck_announcement_slots_tempo, where empty is «як загальний».
+ *
+ * The integer check is not pedantry: the field is `type="number"` with no
+ * `step`, so a browser hands back `60.5` happily, the bounds let it through,
+ * and the only thing that refuses it is pydantic — in English, on a button
+ * that has already been paid for.
+ */
+const slotTempoOutOfRange = (tempo: number | null) =>
+    tempo !== null && (!Number.isInteger(tempo) || tempoOutOfRange(tempo));
+
+/**
+ * What the test listen will sound like, said before it is pressed.
+ *
+ * Three facts, and the button cannot state them for itself: that it plays here
+ * and not in the workshop, which speed it will use, and — for a slot holding
+ * somebody's own recording — that the speed has nothing to do with that file.
+ * The plant-wide number is named only once the settings have actually arrived;
+ * printing the `?? 100` fallback would be inventing a figure about a paid call.
+ */
+const previewHint = (
+    tempo: number | null,
+    globalTempo: number | null,
+    isUploaded: boolean,
+): string => {
+    const here = 'Звучить лише тут, у цех не піде.';
+    const speed =
+        tempo !== null
+            ? `Темп цього оголошення — ${tempo}%.`
+            : globalTempo === null
+              ? 'Темп — загальний.'
+              : `Темп — загальний, ${globalTempo}%.`;
+    return isUploaded ? `${here} ${speed} Ваш запис темп не змінює.` : `${here} ${speed}`;
+};
 
 /** What the badge beside a slot says, and why. */
 function slotBadge(slot: AnnouncementSlot) {
@@ -594,7 +626,8 @@ function ScheduleCard() {
     });
 
     const previewTextMutation = useMutation({
-        mutationFn: (text: string) => audioApi.previewText(text),
+        mutationFn: ({ text, tempo }: { text: string; tempo: number | null }) =>
+            audioApi.previewText(text, tempo),
         onSuccess: (blob) => {
             void playBlob(blob).catch(() => toast.error('Браузер не зміг відтворити запис'));
         },
@@ -840,21 +873,36 @@ function ScheduleCard() {
                             {/* Asked for on 29.08.2026 in these words:
                                 «кнопку прослушивания тестового возле поля текст».
                                 Nothing is saved and nothing reaches the workshop —
-                                this is the sentence read aloud in this browser, at
-                                the house voice and tempo, so the wording can be
-                                judged before it becomes a row. */}
+                                this is the sentence read aloud in this browser, in
+                                the house voice and at the speed showing in the
+                                editor, so the wording can be judged before it
+                                becomes a row.
+
+                                Disabled on a speed the server would refuse: the
+                                press is a paid synthesis, and a 422 spends the
+                                director's attention to say what the field already
+                                shows in red. */}
                             <Button
                                 variant="secondary"
                                 size="sm"
-                                disabled={!draft.text.trim()}
+                                disabled={!draft.text.trim() || slotTempoOutOfRange(draft.tempo)}
                                 isLoading={previewTextMutation.isPending}
-                                onClick={() => previewTextMutation.mutate(draft.text.trim())}
+                                onClick={() =>
+                                    previewTextMutation.mutate({
+                                        text: draft.text.trim(),
+                                        tempo: draft.tempo,
+                                    })
+                                }
                             >
                                 <Play size={16} aria-hidden="true" />
                                 Прослухати
                             </Button>
                             <span className="text-sm text-ink-subtle">
-                                Звучить лише тут, у цех не піде.
+                                {previewHint(
+                                    draft.tempo,
+                                    settings ? globalTempo : null,
+                                    editingSlot?.audio_source === 'upload',
+                                )}
                             </span>
                         </div>
                         <p className="mt-2 text-sm text-ink-subtle">

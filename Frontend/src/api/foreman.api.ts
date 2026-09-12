@@ -197,6 +197,19 @@ export const SessionCheckSchema = z.object({
      * reads as «nobody» — offers nothing, refuses nothing.
      */
     print_for: z.enum(['plant', 'trade', 'nobody']).optional(),
+    /**
+     * Whether this person may answer «Не пройшов стажування» («К-N16b»).
+     *
+     * The owner, 12.09.2026: brigadier and above. «Старший» holds the right
+     * that opens the tablet's question and stands below that rank, so the
+     * button he may not press is not drawn for him — the server decides it
+     * once, in the service both doors call, and ships the answer here.
+     *
+     * Optional like the fields above: this is also the error answer, and a
+     * tablet may be running yesterday's bundle. Absent reads as «may not» —
+     * the question is still asked, and the other answer is still open.
+     */
+    may_end_trial: z.boolean().optional(),
 });
 export type SessionCheck = z.infer<typeof SessionCheckSchema>;
 

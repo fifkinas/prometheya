@@ -152,21 +152,25 @@ function PromotionRow({
         mutationFn: () => staffApi.failTraineePromotion(promotion.id),
         onSuccess: (result) => {
             void queryClient.invalidateQueries({ queryKey: staffKeys.traineePromotions() });
-            // The person is in the archive now, so the panel that lists it is
-            // holding a list that is one row short.
-            void queryClient.invalidateQueries({ queryKey: directorKeys.archivedWorkers() });
+            // «Не пройшли стажування» is the list this person just joined —
+            // not «Архів», which no longer carries them at all («К-N16b»).
+            void queryClient.invalidateQueries({ queryKey: directorKeys.failedTrainees() });
             loadData();
-            toast.success(`${result.worker_name} — в архіві, стажування не пройдено`);
+            toast.success(
+                `${result.worker_name} — стажування не пройдено. Картка у вкладці «Не пройшли стажування».`,
+            );
         },
         onError: (e: Error) => toast.error(e.message || 'Не вдалося зберегти відповідь', 6000),
     });
 
     /**
-     * «Не пройшов стажування» — the ending that archives the person.
+     * «Не пройшов стажування» — the ending that takes the person off the floor.
      *
-     * The owner, 11.09.2026 (question 19): a failed trial period archives
-     * somebody the same minute, with the reason stored on them. Undoable from
-     * «Архів», and the dialog says so rather than borrowing the language of a
+     * The owner, 11.09.2026 (question 19): a failed trial ends the person's
+     * working day the same minute. On 12.09.2026 he added where they land:
+     * their own «Не пройшли стажування», never «Архів» — so the dialog names
+     * that tab and the word «архів» does not appear in it. Undoable from
+     * there, and the dialog says so rather than borrowing the language of a
      * delete — but it still asks for the surname, because this button stands
      * beside an ordinary one on a screen HR works through all day.
      */
@@ -174,11 +178,14 @@ function PromotionRow({
         const ok = await confirm({
             title: `${promotion.worker_name} не пройшов стажування?`,
             message:
-                `Картка піде в архів із причиною «Не пройшов стажування», людина зникне з явки ` +
-                `й з планшетів бригадирів, а вхід у систему для неї закриється. ` +
-                `Повернути її у штат можна тут же, у вкладці «Архів».`,
+                `Людина зникне з явки й з планшетів бригадирів, вхід у систему для неї ` +
+                `закриється. Картка залишиться у вкладці «Не пройшли стажування» — звідти ` +
+                `її можна повернути на стажування.`,
             requireText: surnameOf(promotion.worker_name),
-            confirmLabel: 'В архів',
+            // Names the act rather than the place: the place is no longer an
+            // archive, and «В архів» on this button was the last screen still
+            // saying so.
+            confirmLabel: 'Так, зняти з роботи',
             danger: true,
         });
         if (ok) failMut.mutate();

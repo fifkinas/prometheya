@@ -23,6 +23,7 @@ and check. That is the whole of the diff beyond the move.
 from services.admin_archive import (
     archived_worker_card,
     list_archived_workers,
+    list_failed_trainees,
     remove_worker,
     restore_worker,
 )
@@ -83,6 +84,7 @@ __all__ = [
     "get_worker_contacts",
     "get_workers_dataframe",
     "list_archived_workers",
+    "list_failed_trainees",
     "normalized_full_name",
     "normalized_worker_code",
     "remove_worker",

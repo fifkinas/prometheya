@@ -1138,6 +1138,40 @@ downgrade is rehearsed rather than assumed.
   failed trial beside a person who already has an open question, so the delete-instead-of-reopen
   branch is rehearsed too.
 
+### The storage did not change; the screen did (К-N16b, 12.09.2026)
+
+The owner, the same evening: «не должны в архив попадать; отдельная колонка, отдельный фильтр, в
+отдельном всём». Nothing above was rewritten for it — no migration, no new column, no third state
+— because `archived_at` **plus** a reason is exactly the pair that takes somebody off the
+attendance, off the tablets, out of the QR login and off the shop-floor board. Nine raw
+`archived_at IS NULL` predicates, the `token_version` bump and `revoke_all` in
+`admin_archive.archive()`, and `get_current_user`'s own refusal all read that pair; a third state
+would mean editing every one of them, and each edit is a place somebody could go on signing in
+after a trial ended.
+
+What changed is who reads which list:
+
+- `list_archived_workers` excludes `archive_reason = 'internship_failed'`, and
+  `list_failed_trainees` is its mirror. Both go through one private helper, so the rule about
+  future hires (`not_yet_started`) cannot drift between them.
+- `GET /admin/workers/failed-trainees` answers the second list. Restore and delete stay the
+  routes they already were — the data says which restore this is, so `restore_worker` branches on
+  the stored reason rather than taking a mode: for a failed trainee it also clears
+  `internship_ended_on` and **leaves `internship_started_on` alone**, which is what makes the next
+  question fall five qualifying days after the previous trial instead of restarting the count.
+- The word «архів» is not written about these people anywhere a person can read it: not in the
+  tablet's dialog, not in HR's, not in the journal line `_fail_promotion` writes, not on the card,
+  and not in the payments grid — where they do still appear, because the plant goes on paying for
+  days already worked, and the mark there reads «Не пройшов стажування».
+- Who may give that answer: rank ≥ `FOREMAN_RANK` (3), decided in `may_end_a_trial` in the service
+  rather than at either route, so the tablet door (`SUBMIT_REPORTS`) and the office door
+  (`REGISTER_WORKERS`) cannot disagree. `GET /foreman/check-session` ships `may_end_trial` so the
+  tablet draws the button only where the server would accept it.
+
+`outcome = 'failed'` still means «not promoted» and is still not a count of failed trials — that
+reading is `workers.archive_reason`, and it is now also what decides which of the two lists a
+person is in.
+
 ## Who wants to hear what (`worker_notification_prefs`, `e9a2b4d6f691`)
 
 Batch К, item К-N17 (owner, 11.09.2026). Being sent a notification was a matter of rights and
@@ -1186,11 +1220,16 @@ edits from «Системні ролі», so what this migration has to get righ
 `Permission.VIEW_AS_OTHER` («Дивиться сайт очима іншого») is appended to the enum, last, because
 `PERMISSION_ORDER` is declaration order and that order is the column order of the rights matrix —
 a right inserted in the middle moves every column the director already knows. It is seeded to
-**`programmer` and no other bundle**, the `DELETE_ACTION_LOGS` precedent exactly: wearing another
-person's screen is maintenance, and «Директор» is who the journal is a record *of*. `BUILTIN_ROLES`
-carries it on that one bundle too, which is the floor the application falls back to when `roles`
-cannot be read. The route it guards ships with the rest of the item; a right whose route is not
-built yet guards nothing and hands out nothing, which is the order `delete_action_logs` shipped in.
+**`super_admin` and `programmer`, and no other bundle** (owner, the evening of 12.09.2026,
+«К-N15b»: «только у программиста и у директора; отключить можно в настройках»). For one day it was
+seeded to `programmer` alone on the `DELETE_ACTION_LOGS` precedent, which is about a different
+thing: erasing a journal line is a right the journal's own subject may not hold, while wearing a
+screen read-only writes nothing — and the director is who gets told «у мене цього не видно».
+Seeding him is also the switch-off, since a right nobody holds cannot be unticked by anybody.
+`BUILTIN_ROLES` carries it on both bundles too, which is the floor the application falls back to
+when `roles` cannot be read. The route it guards ships with the rest of the item; a right whose
+route is not built yet guards nothing and hands out nothing, which is the order
+`delete_action_logs` shipped in.
 
 - **One arm, by code, and only while `is_builtin`.** A new capability rather than a split, so
   nobody could hold a piece of it yesterday and there is no per-person arm to carry (the reason
@@ -1204,11 +1243,18 @@ built yet guards nothing and hands out nothing, which is the order `delete_actio
 - **The downgrade** strips the code from `role_permissions` wherever it was ticked, the director's
   own bundles included, and from `granted_permissions` / `revoked_permissions`: one release back the
   enum has no such member, and the registry warns on an unknown code at every refresh.
+- **Rank 6 and nothing below it.** The seed plants the code only where the application would let it
+  sit: `role_service.TOP_TIER_ONLY_PERMISSIONS` refuses the tick on a bundle under rank 6 and
+  `admin_rights.set_worker_permission` refuses it on a person under rank 6 — grants only, so taking
+  the key away is never blocked. A row seeded lower would be one nobody could use, and the two
+  bounds `view_as_service` re-asks at use time (the actor still at rank 6, the target holding no
+  right the actor lacks) are written up in `docs/auth.md`.
 - `check_migration_repairs.py` stage `[30/34]` plants the three shapes the seed must leave exactly
   as found — the right already ticked onto a bundle of the director's own, one person granted it by
-  hand and one refused it — and `[34/34]` proves all three lose the code on the way back down;
+  hand and one refused it — and checks the deploy log counted **2** builtin bundles reached;
+  `[34/34]` proves all three lose the code on the way back down;
   `tests/test_k_schema.py` holds the migration's strings against the enum, runs the arm twice for
-  the conflict path, and runs it against a `programmer` row somebody has un-builtined.
+  the conflict path, and runs it against rows somebody has un-builtined.
 
 ## Indexes and performance
 

@@ -3265,26 +3265,25 @@ def verify_view_as_other(conn: psycopg.Connection, log: str) -> None:
     """What f1b3c5e7a802 seeded, and everything it left exactly as found."""
     one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
 
-    print("\n the right to see the site as somebody else -- one bundle, and nothing else touched")
+    print("\n the right to see the site as somebody else -- two bundles, nothing else touched")
     check(
         one(
             "SELECT count(*) FROM role_permissions WHERE permission_code = 'view_as_other' "
-            "AND role_code = 'programmer'"
+            "AND role_code IN ('super_admin', 'programmer')"
         )
-        == 1
-        and "«view_as_other»: 1" in log,
-        "«Програміст» holds it, and the deploy log counts the one builtin bundle the seed "
-        "reached",
+        == 2
+        and "«view_as_other»: 2" in log,
+        "«Директор» and «Програміст» hold it, and the deploy log counts the two builtin "
+        "bundles the seed reached",
     )
     check(
         one(
             "SELECT count(*) FROM role_permissions WHERE permission_code = 'view_as_other' "
-            "AND role_code IN ('super_admin', 'shift_lead', 'sub_admin', 'senior', 'hr', "
-            "'worker')"
+            "AND role_code IN ('shift_lead', 'sub_admin', 'senior', 'hr', 'worker')"
         )
         == 0,
-        "and no other builtin bundle gained it -- not «Директор», who is who the journal is "
-        "a record of",
+        "and nothing below the top of the ladder gained it -- role_service refuses this code "
+        "on a bundle under rank 6, so a row seeded lower would be one nobody could use",
     )
     check(
         one(
@@ -4330,16 +4329,21 @@ def verify(conn: psycopg.Connection) -> None:
     # off view_all_logs again, the print-for-somebody-else door that read
     # right had been guarding. +2 from a3f7d1c5e982 (11.09.2026) make
     # twenty-two: view_production and manage_production, new rights rather
-    # than a split.
+    # than a split. +1 view_as_other makes twenty-three — f1b3c5e7a802,
+    # amended in place for «К-N16b»'s sibling «К-N15b» on 12.09.2026. That
+    # one is a grant and is meant to be: the owner asked for the key on
+    # «Директор» as well as «Програміст», and a director who does not hold
+    # a right cannot untick it either, which is how he switches it off.
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'")
-        == 22,
+        == 23,
         "«Директор» kept every right it held in the hardcoded map, and gained only the "
         "trainee labels, the warehouse read, the posts dictionary, the attendance "
         "correction, the payroll export, the archive door split out of it, the "
         "two order rights a4e9c1d7b528 seeded (writing one and approving one), and "
-        "printing for others, split off view_all_logs by e3a9f6c1b724, and the two "
-        "shop-floor rights a3f7d1c5e982 seeded. "
+        "printing for others, split off view_all_logs by e3a9f6c1b724, the two "
+        "shop-floor rights a3f7d1c5e982 seeded, and the view-as key f1b3c5e7a802 "
+        "seeds onto this bundle and «Програміст» and nowhere else. "
         "b6e4d9a2c751 changed the word over this bundle and nothing inside it — this "
         "number is where a relabel that had quietly become a re-permission would show",
     )

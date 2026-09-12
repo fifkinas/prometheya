@@ -18,8 +18,9 @@ from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.role_registry import role_rank
-from core.security import VIEW_AS_EXPIRE_MINUTES, create_view_as_token
+from core.permissions import PERMISSION_LABELS
+from core.role_registry import FULL_AUTHORITY_RANK, role_rank
+from core.security import VIEW_AS_EXPIRE_MINUTES, create_view_as_token, permissions_for
 from database.models import AdminActionLog, Worker
 
 logger = logging.getLogger("prometheya.view_as")
@@ -35,31 +36,50 @@ TARGET_IS_SELF = "Це ваш власний обліковий запис — �
 TARGET_ARCHIVED = "Обліковий запис в архіві. Дивитися очима можна лише чинного співробітника."
 TARGET_ABOVE = "Дивитися очима можна лише того, хто не вищий за вас у драбині посад."
 
+# «К-N15b», owner 12.09.2026. The ladder above bounds RANK; these two bound
+# RIGHTS, which is what the mode actually hands over for half an hour.
+ACTOR_NOT_TOP_TIER = "Дивитися сайт очима іншого можуть лише «Директор» і «Програміст»."
+TARGET_HOLDS_MORE = (
+    "Дивитися очима цієї людини не можна: у неї є права, яких немає у вас — {names}. "
+    "Спершу отримайте ці права або оберіть іншого співробітника."
+)
+
 
 async def enter(
     db: AsyncSession, actor: Worker, worker_id: int, session_id: str | None
 ) -> tuple[str, Worker, datetime]:
     """Mint the cookie for one person's screen, and journal that it was minted.
 
-    The rank ladder is the same one every writer in the panel asks about, with
-    the plan's own bound: the target must stand no higher than the actor. The
-    shipped holder is «Програміст» at the top of the ladder, so in practice
-    this refuses nothing today.
+    Three bounds, and the third is the one that does the work. The rank ladder
+    is the same one every writer in the panel asks about: the target must stand
+    no higher than the actor. Since the actor's own bound below, it can no
+    longer fire on a real row — `ck_roles_rank` caps every bundle at 6 and the
+    actor must already stand there — and it is kept regardless: it is the
+    sentence the dossier's disabled button mirrors, and the cap is a constraint
+    somebody could widen rather than a law of nature.
 
-    What it bounds is RANK, and rank is not a superset relation over rights: two
-    bundles at neighbouring steps can each hold something the other does not, so
-    a holder further down the ladder could wear the screen of a lower-ranked
-    bundle and read, on GET routes, what their own bundle refuses them. That is
-    tolerable only while the right sits on «Програміст» alone. Before it is
-    ticked onto a second bundle the owner has a decision to make (open, wave 2,
-    12.09.2026): either this grows a «rights the target holds and you do not»
-    refusal, or the ladder is declared to be the whole of the bound. It is not
-    quietly one and documented as the other.
+    But rank is not a superset relation over rights — two bundles at
+    neighbouring steps can each hold something the other does not — so the
+    ladder on its own would let a holder wear a lower-ranked screen and read, on
+    GET routes, what their own bundle refuses them. The owner closed that on
+    12.09.2026 («К-N15b») with two more bounds: the actor's own bundle stands at
+    FULL_AUTHORITY_RANK, and every right the target holds is a right the actor
+    holds. `role_service` refuses to put this key on anything lower, and this
+    asks again at use time — a personal grant outlives a demotion, a post change
+    may carry the overlay across, and a row may simply predate the bound.
+
+    A director therefore cannot wear the programmer's screen, and the refusal
+    names the right standing in the way. That is the intended answer rather than
+    a gap: `delete_action_logs` is precisely the right the journal's own subject
+    may not use, in a mode or out of one.
 
     Archived people are refused because the mode would end on the first
     request anyway: `get_current_user` will not substitute an archived card,
     and a cookie that dies on use is a worse answer than a sentence.
     """
+    if role_rank(actor.system_role) < FULL_AUTHORITY_RANK:
+        raise HTTPException(status_code=403, detail=ACTOR_NOT_TOP_TIER)
+
     target = await db.get(Worker, worker_id)
     if target is None:
         raise HTTPException(status_code=404, detail=TARGET_NOT_FOUND)
@@ -69,6 +89,11 @@ async def enter(
         raise HTTPException(status_code=400, detail=TARGET_ARCHIVED)
     if role_rank(target.system_role) > role_rank(actor.system_role):
         raise HTTPException(status_code=403, detail=TARGET_ABOVE)
+    held = set(permissions_for(actor))
+    missing = [p for p in permissions_for(target) if p not in held]
+    if missing:
+        names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in missing)
+        raise HTTPException(status_code=403, detail=TARGET_HOLDS_MORE.format(names=names))
 
     token = create_view_as_token(actor, target, session_id)
     # The same clock the token carries: `create_access_token` stamps `exp` from

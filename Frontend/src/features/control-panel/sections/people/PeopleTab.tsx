@@ -1,14 +1,17 @@
 import { useState } from 'react';
-import { Archive, UserPlus, Users } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { Archive, UserPlus, UserX, Users } from 'lucide-react';
 
-import type { StaffMember } from '@/api/admin.api';
+import { adminApi, type StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow } from '@/api/director.api';
+import { directorKeys } from '@/api/queryKeys';
 import { Card, EmptyState, TabPanel, Tabs, type TabItem } from '@/components/ui';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import PeopleList from '@/features/control-panel/sections/people/PeopleList';
 import PersonCard from '@/features/control-panel/sections/people/PersonCard';
 import TraineePromotionsPanel from '@/features/control-panel/sections/people/TraineePromotionsPanel';
 import ArchivedWorkersPanel from '@/features/staff/ArchivedWorkersPanel';
+import FailedTraineesPanel from '@/features/staff/FailedTraineesPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 
 interface PeopleTabProps {
@@ -42,7 +45,7 @@ interface PeopleTabProps {
     focusWorkerId?: number | null;
 }
 
-type PeopleSectionId = 'roster' | 'register' | 'archive';
+type PeopleSectionId = 'roster' | 'register' | 'archive' | 'failed';
 
 /**
  * «Люди» — one section for everything about one person.
@@ -89,6 +92,16 @@ export default function PeopleTab({
     // save. Somebody archived while selected simply falls out of the list.
     const selected = workers.find((w) => w.id === selectedId) ?? null;
 
+    // The count beside the fourth tab's name, on the same key the panel
+    // inside it uses — so opening the tab costs no second request. Behind
+    // `canArchive`, the right the route itself asks for: without it the tab
+    // is not drawn and the query must not fire a 403 into the console.
+    const { data: failedTrainees = [] } = useQuery({
+        queryKey: directorKeys.failedTrainees(),
+        queryFn: adminApi.getFailedTrainees,
+        enabled: canArchive,
+    });
+
     const sections: TabItem[] = [
         {
             id: 'roster',
@@ -123,6 +136,21 @@ export default function PeopleTab({
                               Архів
                           </>
                       ),
+                  },
+                  {
+                      // A category of its own, beside «Архів» rather than
+                      // inside it («К-N16b», owner 12.09.2026:
+                      // «не должны в архив попадать»). The count is drawn only
+                      // when somebody is in there — a permanent «0» beside a
+                      // tab name is a number that says nothing.
+                      id: 'failed',
+                      label: (
+                          <>
+                              <UserX size={16} aria-hidden="true" />
+                              Не пройшли стажування
+                          </>
+                      ),
+                      badge: failedTrainees.length > 0 ? failedTrainees.length : undefined,
                   },
               ]
             : []),
@@ -233,6 +261,12 @@ export default function PeopleTab({
             {canArchive && (
                 <TabPanel id="archive" active={section}>
                     <ArchivedWorkersPanel canDelete={canDelete} />
+                </TabPanel>
+            )}
+
+            {canArchive && (
+                <TabPanel id="failed" active={section}>
+                    <FailedTraineesPanel canDelete={canDelete} />
                 </TabPanel>
             )}
         </div>

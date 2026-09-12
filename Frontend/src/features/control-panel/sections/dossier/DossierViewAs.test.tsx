@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiError } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
 import { viewAsApi } from '@/api/viewAs.api';
 import { ToastProvider } from '@/components/ui';
@@ -84,6 +85,41 @@ describe('DossierViewAs', () => {
         await waitFor(() => {
             expect(assign).toHaveBeenCalledWith('/');
         });
+    });
+
+    it('is drawn for a director, not only for the programmer', async () => {
+        // «К-N15b», owner 12.09.2026: the key sits on both top-tier bundles.
+        // The card reads the right off the session answer and never off a role
+        // code, so this is the same branch — what it pins is that «Директор»
+        // now arrives here holding it.
+        vi.mocked(foremanApi.checkSession).mockResolvedValue(session(['view_as_other']));
+        renderSection({ viewerRole: 'super_admin', workerRole: 'sub_admin' });
+
+        expect(await screen.findByRole('button', { name: 'Подивитися очима' })).toBeEnabled();
+    });
+
+    it('puts the server refusal in front of the reader word for word', async () => {
+        vi.mocked(foremanApi.checkSession).mockResolvedValue(session(['view_as_other']));
+        vi.mocked(viewAsApi.enter).mockRejectedValue(
+            new ApiError(403, {
+                detail:
+                    'Дивитися очима цієї людини не можна: у неї є права, яких немає у вас — ' +
+                    'Вивантажує зарплатну відомість. Спершу отримайте ці права або оберіть ' +
+                    'іншого співробітника.',
+            }),
+        );
+        const user = userEvent.setup();
+        renderSection({ viewerRole: 'super_admin', workerRole: 'hr' });
+
+        await user.click(await screen.findByRole('button', { name: 'Подивитися очима' }));
+
+        expect(
+            await screen.findByText(
+                'Дивитися очима цієї людини не можна: у неї є права, яких немає у вас — ' +
+                    'Вивантажує зарплатну відомість. Спершу отримайте ці права або оберіть ' +
+                    'іншого співробітника.',
+            ),
+        ).toBeInTheDocument();
     });
 
     it('offers nothing to press on somebody above the reader on the ladder', async () => {

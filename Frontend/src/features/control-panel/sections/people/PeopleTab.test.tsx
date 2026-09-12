@@ -32,6 +32,9 @@ vi.mock('@/api/admin.api', () => ({
         // The card's table-PIN block.
         getWorkerStationPin: vi.fn(),
         setWorkerStationPin: vi.fn(),
+        // The count beside the fourth sub-tab («К-N16b»). The tab strip asks
+        // for it, so it is read even when nobody opens that section.
+        getFailedTrainees: vi.fn(),
     },
 }));
 vi.mock('@/api/staff.api', async (importOriginal) => {
@@ -64,6 +67,9 @@ vi.mock('@/features/staff/RegisterWorkerPanel', () => ({
 }));
 vi.mock('@/features/staff/ArchivedWorkersPanel', () => ({
     default: () => <div>Архів працівників</div>,
+}));
+vi.mock('@/features/staff/FailedTraineesPanel', () => ({
+    default: () => <div>Ті, хто не пройшов стажування</div>,
 }));
 
 const person = (over: Partial<StaffMember>): StaffMember => ({
@@ -159,6 +165,7 @@ beforeEach(() => {
     vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: [] });
     vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([]);
     vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([]);
+    vi.mocked(adminApi.getFailedTrainees).mockResolvedValue([]);
     vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
     vi.mocked(directorApi.getWorkerOutput).mockResolvedValue([]);
     vi.mocked(adminApi.getWorkerJournal).mockResolvedValue([]);
@@ -210,6 +217,38 @@ describe('PeopleTab', () => {
         expect(screen.queryByText('motalnyk')).not.toBeInTheDocument();
         // Not a dictionary row — the map compiled into the bundle answers.
         expect(screen.getByText('Старший зварник')).toBeInTheDocument();
+    });
+
+    /**
+     * The one status word a live screen carries («К-N16b», owner 12.09.2026).
+     *
+     * A hire entered for next Monday is on this list and on no foreman's
+     * roster, which read as somebody who had simply gone missing. Everybody
+     * else is here because they work here, and a badge saying «Працює» sixty
+     * times says nothing — so nothing is drawn for them.
+     */
+    it('marks a hire who has not started yet, and nobody else', async () => {
+        renderTab({
+            workers: [
+                person({ id: 1, full_name: 'Іваненко Іван', starts_on: '2099-09-16' }),
+                person({ id: 2, full_name: 'Петренко Петро' }),
+            ],
+        });
+
+        const future = await screen.findByRole('button', { name: /Іваненко Іван/ });
+        expect(within(future).getByText('Вийде 16.09')).toBeInTheDocument();
+
+        const working = screen.getByRole('button', { name: /Петренко Петро/ });
+        expect(within(working).queryByText(/Вийде/)).not.toBeInTheDocument();
+        expect(within(working).queryByText('Працює')).not.toBeInTheDocument();
+    });
+
+    it('says nothing about a start date that has already passed', () => {
+        renderTab({
+            workers: [person({ id: 1, full_name: 'Іваненко Іван', starts_on: '2020-03-02' })],
+        });
+
+        expect(screen.queryByText(/Вийде/)).not.toBeInTheDocument();
     });
 
     it('orders the list by surname within one post, with Ukrainian letters in place', () => {
@@ -310,31 +349,73 @@ describe('PeopleTab', () => {
  * it then folded a second time under the same word. Owner, 26.08.2026:
  * «чтобы добраться до архива не нужно было листать в самый низ».
  */
-describe('the three sections of «Люди»', () => {
-    it('names all three at the top, before anything is scrolled', () => {
+describe('the sections of «Люди»', () => {
+    it('names every one of them at the top, before anything is scrolled', async () => {
         renderTab();
 
-        expect(
-            within(sectionTabs())
-                .getAllByRole('tab')
-                .map((t) => t.textContent),
-        ).toEqual(['Штат3', 'Новий працівник', 'Архів']);
+        await waitFor(() =>
+            expect(
+                within(sectionTabs())
+                    .getAllByRole('tab')
+                    .map((t) => t.textContent),
+                // The fourth is «К-N16b»: a category of its own, beside «Архів»
+                // and never inside it. No count beside it while it is empty.
+            ).toEqual(['Штат3', 'Новий працівник', 'Архів', 'Не пройшли стажування']),
+        );
+    });
+
+    it('counts the failed trainees beside their own tab', async () => {
+        vi.mocked(adminApi.getFailedTrainees).mockResolvedValue([
+            {
+                id: 21,
+                unique_code: '301',
+                full_name: 'Стажер Степан',
+                specialization: 'trainee',
+                system_role: 'worker',
+                archived_at: '2026-09-12T14:05:00+03:00',
+                archived_by: 'Бригадир Перший',
+                archive_reason: 'internship_failed',
+            },
+        ]);
+        renderTab();
+
+        const tab = await within(sectionTabs()).findByRole('tab', {
+            name: /Не пройшли стажування/,
+        });
+        // The tab is drawn before its count. The badge rides the same query the
+        // panel behind it uses, so it lands a tick after the strip does, and an
+        // assertion made the moment the tab exists reads the label alone.
+        await waitFor(() => expect(tab).toHaveTextContent('Не пройшли стажування1'));
     });
 
     it('reaches the archive in one tap', async () => {
         const user = userEvent.setup();
         renderTab();
 
-        await user.click(within(sectionTabs()).getByRole('tab', { name: /Архів/ }));
+        await user.click(within(sectionTabs()).getByRole('tab', { name: /^Архів/ }));
 
         expect(screen.getByText('Архів працівників')).toBeInTheDocument();
         expect(screen.queryByLabelText('Пошук працівника')).not.toBeInTheDocument();
     });
 
-    it('offers no archive to a viewer who may not archive anybody', () => {
+    it('reaches the failed trainees in one tap, without going through the archive', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.click(within(sectionTabs()).getByRole('tab', { name: /Не пройшли стажування/ }));
+
+        expect(screen.getByText('Ті, хто не пройшов стажування')).toBeInTheDocument();
+        expect(screen.queryByText('Архів працівників')).not.toBeInTheDocument();
+    });
+
+    it('offers neither list to a viewer who may not archive anybody', () => {
         renderTab({ canArchive: false });
 
         expect(within(sectionTabs()).queryByRole('tab', { name: /Архів/ })).not.toBeInTheDocument();
+        expect(
+            within(sectionTabs()).queryByRole('tab', { name: /Не пройшли стажування/ }),
+        ).not.toBeInTheDocument();
+        expect(adminApi.getFailedTrainees).not.toHaveBeenCalled();
     });
 
     it('keeps the card open after a save that worked', async () => {

@@ -321,14 +321,19 @@ export const audioApi = {
         ),
 
     /**
-     * Hear a sentence in the house voice before it becomes a slot.
+     * Hear a sentence in the house voice, at a speed, before it becomes a slot.
      *
      * A Blob and not a URL — the request is a POST, so the browser cannot
      * fetch it from an `<audio src>` on its own. Whoever plays it owns the
      * object URL and has to revoke it.
+     *
+     * `tempo` is the number showing in the editor, `null` for «як загальний».
+     * Null goes on the wire rather than the key being dropped: the server
+     * declares it optional, so the two are the same request, and a ternary
+     * that sometimes omits a key is a branch no test here can see.
      */
-    previewText: (text: string): Promise<Blob> =>
-        api.postBlob('/api/v1/audio/preview-text', { text }, { timeoutMs: 60_000 }),
+    previewText: (text: string, tempo: number | null): Promise<Blob> =>
+        api.postBlob('/api/v1/audio/preview-text', { text, tempo }, { timeoutMs: 60_000 }),
 
     getVoices: async (): Promise<Voice[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/audio/voices');

@@ -23,9 +23,20 @@ from sqlalchemy import select
 from core.errors import ConflictError, ForbiddenError
 from core.timeutils import now_kyiv, today_kyiv
 from core.worker_status import status_of
-from database.models import TraineePromotion, Worker, WorkerSession
+from database.models import (
+    AdminActionLog,
+    TraineePromotion,
+    Worker,
+    WorkerJournalEntry,
+    WorkerSession,
+)
 from services import employment_dates, trainee_promotions
-from services.admin_archive import list_archived_workers, remove_worker, restore_worker
+from services.admin_archive import (
+    list_archived_workers,
+    list_failed_trainees,
+    remove_worker,
+    restore_worker,
+)
 
 pytestmark = pytest.mark.db
 
@@ -150,7 +161,11 @@ class TestAFailedTrialPeriod:
         # No post, and the CHECK is written so a failed row may carry none.
         assert closed.chosen_spec is None
 
-    async def test_the_person_is_in_the_archive_under_that_reason(self, db, make_worker):
+    async def test_the_person_is_listed_apart_from_the_archive(self, db, make_worker):
+        # «К-N16b», owner 12.09.2026: «не должны в архив попадать», and
+        # «отдельная колонка, отдельный фильтр, в отдельном всём». Until that
+        # evening this list WAS the archive filtered by reason. The two are one
+        # predicate apart now, and neither may ever hold the other's people.
         foreman = await make_worker(role="sub_admin")
         trainee = await make_worker(
             role="worker", specialization="trial_solderer", full_name="Стажер Степан"
@@ -159,10 +174,52 @@ class TestAFailedTrialPeriod:
 
         await trainee_promotions.resolve_promotion(db, question.id, None, foreman, outcome="failed")
 
-        row = next(p for p in await list_archived_workers(db) if p["full_name"] == "Стажер Степан")
-        # The archive filtered to this reason IS the failed-trainees folder,
-        # which is why the list carries the code and not only the stamp.
+        assert await list_archived_workers(db) == []
+        [row] = await list_failed_trainees(db)
+        assert row["full_name"] == "Стажер Степан"
+        # The code stays on the row although this list holds one reason: the
+        # badge is derived from the pair by one rule, and a row carrying only a
+        # stamp would make the screen guess which word to print.
         assert row["archive_reason"] == "internship_failed"
+
+    async def test_one_line_is_written_about_it_and_it_never_says_archive(self, db, make_worker):
+        # `admin_archive.archive` writes nothing for this ending, so the trial's
+        # own door is the only writer. Two lines would be two sentences about
+        # one event, and the one from the archive would call it archiving.
+        foreman = await make_worker(role="sub_admin", full_name="Бригадир Перший")
+        trainee = await make_worker(
+            role="worker", specialization="trial_solderer", full_name="Стажер Степан"
+        )
+        trainee_id = trainee.id
+        question = await _question(db, trainee)
+
+        await trainee_promotions.resolve_promotion(db, question.id, None, foreman, outcome="failed")
+
+        logged = (
+            (
+                await db.execute(
+                    select(AdminActionLog).where(
+                        AdminActionLog.description.contains("Стажер Степан")
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        journalled = (
+            (
+                await db.execute(
+                    select(WorkerJournalEntry).where(WorkerJournalEntry.worker_id == trainee_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(logged) == 1
+        assert len(journalled) == 1
+        assert "Стажування не пройдено" in logged[0].description
+        for text in (logged[0].description, journalled[0].details):
+            assert "архів" not in text.lower()
 
     async def test_it_ends_every_device_the_person_was_signed_in_on(self, db, make_worker):
         # The two lines `admin_archive.archive` exists to hold, and the whole
@@ -277,17 +334,48 @@ class TestWhoMayEndATrialThisWay:
     lowest bundle that can mark attendance from archiving anybody who has a
     trial open. The promoted ending runs the same ladder inside
     `apply_post_rights`.
+
+    Since 12.09.2026 there is a fourth question, asked first: the owner's
+    «бригадир и выше». SUBMIT_REPORTS is what opens the tablet's list, and
+    «Старший» holds it at rank 1 — so the right alone cannot decide this, and
+    `may_end_a_trial` asks the rank instead. It lives in the service rather
+    than in either route, because the tablet door and the office door would
+    otherwise be free to answer differently about the same person.
     """
 
-    async def test_a_senior_may_still_end_an_ordinary_trainee_s_trial(self, db, make_worker):
-        # The shop floor keeps the button: this is the ordinary case the item
-        # was built for, and the guards must not cost it.
+    async def test_a_senior_may_not_end_a_trial_any_more(self, db, make_worker):
+        # Reversed by the owner on 12.09.2026: «бригадир и выше». A senior
+        # stands at rank 1 — he watches the trainee all shift and may still
+        # PROMOTE him, but the ending that closes somebody's access to the
+        # plant is not his to press. The refusal names who to call, because a
+        # senior alone on a shift otherwise has no way forward at all.
         senior = await make_worker(role="senior")
         trainee = await make_worker(role="worker", specialization="trial_solderer")
         trainee_id = trainee.id
         question = await _question(db, trainee)
 
-        await trainee_promotions.resolve_promotion(db, question.id, None, senior, outcome="failed")
+        with pytest.raises(ForbiddenError) as refusal:
+            await trainee_promotions.resolve_promotion(
+                db, question.id, None, senior, outcome="failed"
+            )
+
+        assert "бригадир або вище" in refusal.value.detail
+        # Nothing is re-read after a refusal here, and the three refusals below
+        # do not either: `resolve_promotion` rolls the session back before it
+        # re-raises, and this suite's session joins the fixture's transaction
+        # as a savepoint — so the rollback unwinds the test's own inserts and
+        # there is no row left to look at. That the trial really does end when
+        # the rank is right is the test underneath.
+        assert trainee_id is not None
+
+    async def test_a_foreman_ends_one(self, db, make_worker):
+        # The rank the rule names, and the ordinary case on the floor.
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(role="worker", specialization="trial_solderer")
+        trainee_id = trainee.id
+        question = await _question(db, trainee)
+
+        await trainee_promotions.resolve_promotion(db, question.id, None, foreman, outcome="failed")
 
         assert (await _reload(db, trainee_id)).archive_reason == "internship_failed"
 

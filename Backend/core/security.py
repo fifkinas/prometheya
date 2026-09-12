@@ -22,8 +22,10 @@ from core.passwords import hash_secret, verify_secret
 from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions  # noqa: F401
 from core.role_registry import (
     BUILTIN_ROLES,
+    FULL_AUTHORITY_RANK,
     password_2fa_roles,
     permissions_for_role,
+    role_rank,
 )
 from core.sessions import (
     adopt_legacy_cookie,
@@ -816,7 +818,7 @@ async def view_as_target(
 ) -> tuple[Worker, ViewAsClaims] | None:
     """The person this request is looking at, or None when there is no live mode.
 
-    Four questions, asked in this order on every request, and none of them is
+    Six questions, asked in this order on every request, and none of them is
     answered once at the door:
 
     - the cookie is a real, unexpired view-as token;
@@ -826,8 +828,20 @@ async def view_as_target(
     - the actor still holds `view_as_other`. Taking the right away ends every
       mode in flight on the holder's next request, which is what makes one
       tick in «Системні ролі» an actual revocation;
+    - the actor's bundle still stands at FULL_AUTHORITY_RANK («К-N15b», owner
+      12.09.2026). `role_service` will not put this key any lower, but a
+      personal grant survives a demotion and a post change can carry the
+      overlay across, so the rank is re-read rather than assumed;
     - the target is somebody who can be looked at at all: not archived, and
-      not the actor themselves.
+      not the actor themselves;
+    - the target holds no right the actor does not. Rank is not a superset
+      relation over rights, and this is the question that stops a screen from
+      handing over what the wearer's own bundle refuses him — re-asked here
+      because either side's rights can change while the cookie is alive.
+
+    A mode that fails any of them dies quietly: this returns None, the caller
+    clears the cookie, and the actor goes on working. Losing the mode must
+    never cost somebody their session.
 
     Shared by `get_current_user` and by the two session routes that read the
     cookie without going through it, so the mode cannot be live on one and
@@ -838,11 +852,16 @@ async def view_as_target(
         return None
     if claims.actor != real_user.unique_code or claims.session_id != session_id:
         return None
-    if Permission.VIEW_AS_OTHER not in permissions_for(real_user):
+    actor_rights = set(permissions_for(real_user))
+    if Permission.VIEW_AS_OTHER not in actor_rights:
+        return None
+    if role_rank(real_user.system_role) < FULL_AUTHORITY_RANK:
         return None
     res = await db.execute(select(Worker).where(Worker.unique_code == claims.target))
     target = res.scalar_one_or_none()
     if target is None or target.archived_at is not None or target.id == real_user.id:
+        return None
+    if not set(permissions_for(target)) <= actor_rights:
         return None
     return target, claims
 

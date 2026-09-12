@@ -111,10 +111,11 @@ describe('TraineePromotionsPanel', () => {
 
     /**
      * The office door to «Не пройшов стажування» («К-N16»). Same act as the
-     * tablet's, same typed surname: it archives the person, and HR works
-     * through this panel all day with the ordinary answer one button away.
+     * tablet's, same typed surname: it takes the person off the floor, and HR
+     * works through this panel all day with the ordinary answer one button
+     * away.
      */
-    it('archives a trainee who did not pass, once the surname is typed', async () => {
+    it('ends a trial that was not passed, once the surname is typed', async () => {
         vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([QUESTION]);
         vi.mocked(staffApi.failTraineePromotion).mockResolvedValue({
             status: 'success',
@@ -124,7 +125,7 @@ describe('TraineePromotionsPanel', () => {
         renderPanel();
 
         await userEvent.click(await screen.findByRole('button', { name: 'Не пройшов стажування' }));
-        const go = await screen.findByRole('button', { name: 'В архів' });
+        const go = await screen.findByRole('button', { name: 'Так, зняти з роботи' });
         expect(go).toBeDisabled();
 
         await userEvent.type(screen.getByLabelText(/Щоб підтвердити, введіть «Коваль»/), 'Коваль');
@@ -134,6 +135,33 @@ describe('TraineePromotionsPanel', () => {
             expect(staffApi.failTraineePromotion).toHaveBeenCalledWith(7);
         });
         expect(staffApi.resolveTraineePromotion).not.toHaveBeenCalled();
+    });
+
+    /**
+     * «К-N16b», owner 12.09.2026: these people are never called archived —
+     * not in the question HR is asked, and not in what it says afterwards.
+     * They have a tab of their own, and both sentences name it.
+     */
+    it('names the tab the card lands in, and never calls it an archive', async () => {
+        vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([QUESTION]);
+        vi.mocked(staffApi.failTraineePromotion).mockResolvedValue({
+            status: 'success',
+            worker_name: 'Коваль Петро',
+            outcome: 'failed',
+        });
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Не пройшов стажування' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('Не пройшли стажування');
+        expect(dialog).not.toHaveTextContent(/архів/i);
+
+        await userEvent.type(screen.getByLabelText(/Щоб підтвердити/), 'Коваль');
+        await userEvent.click(screen.getByRole('button', { name: 'Так, зняти з роботи' }));
+
+        expect(
+            await screen.findByText(/Картка у вкладці «Не пройшли стажування»/),
+        ).toBeInTheDocument();
     });
 
     it('says so instead of offering a dead dropdown when nothing qualifies', async () => {

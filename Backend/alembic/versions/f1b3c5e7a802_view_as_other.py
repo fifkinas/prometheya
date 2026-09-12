@@ -10,19 +10,33 @@ are four layers deep since «Д1» -- the post's base bundle, its rights,
 a personal grant, a personal revocation -- and reading those four off a screen
 is not the same thing as looking at the screen they add up to.
 
-This migration ships ONE thing: the right, and the single bundle that holds
-it. The route it guards (`POST /admin/view-as/{worker_id}`, a second cookie,
+This migration ships ONE thing: the right, and the two bundles that hold it.
+The route it guards (`POST /admin/view-as/{worker_id}`, a second cookie,
 GET-only, thirty minutes) arrives with the rest of the item; a right whose
 route is not built yet guards nothing and hands out nothing, which is the
 order `delete_action_logs` shipped in on 27.08.2026 as well.
 
-**Seeded to «Програміст» and to nobody else** -- the `delete_action_logs`
-precedent exactly. Wearing somebody else's screen is maintenance, the answer
-to «чому в нього цього немає», and not management: the director is who the
-journal is a record OF, and the same argument holds for a mode in which one
-person's session draws another person's site. Like every right it is data, so
-the owner can tick it onto any bundle in «Системні ролі» the day he wants it
-there; a migration may not do that for him.
+**Seeded to «Директор» and «Програміст», and to nobody else** (owner, the
+evening of 12.09.2026, «К-N15b»). His words:
+«только у программиста и у директора; отключить можно в настройках».
+The first cut of this file seeded «Програміст» alone on the
+`delete_action_logs` precedent, and that precedent turns out to be
+about a different thing. Erasing a line of the journal is a right the journal's
+own subject may not hold; wearing somebody's screen read-only writes nothing at
+all, and the person who is told «у мене цього не видно» is the director. Giving
+it to him is also what makes «отключить можно в настройках» true: a right
+nobody holds cannot be unticked by anybody, so seeding him is the switch-off as
+much as the switch-on.
+
+**Two bundles, and not one step lower.** Rank is not a superset relation over
+rights -- two bundles on neighbouring steps can each hold something the other
+does not -- so a holder below the top could wear a lower-ranked screen and
+read, on GET routes, what their own bundle refuses them. `role_service` refuses
+to put this code on a bundle under rank 6 and `view_as_service` asks again at
+use time; this file seeds only where those two would let it sit. Like every
+right it is still data, so the owner unticks it in «Системні ролі» whenever he
+wants it gone -- which is the whole of «отключить можно в настройках», and why
+this item needed no settings row and no switch of its own.
 
 **One arm, not three.** This is a new capability and not a split: nobody could
 see the site as anybody yesterday, so nobody can lose anything today, and
@@ -64,9 +78,11 @@ depends_on: str | Sequence[str] | None = None
 VIEW_AS_OTHER = "view_as_other"
 RIGHTS = [VIEW_AS_OTHER]
 
-# The one builtin bundle that ships with it. test_k_schema.py holds this list
-# against BUILTIN_ROLES, the way test_production_schema.py does for the floor.
-BUILTIN_HOLDERS = ["programmer"]
+# The two builtin bundles that ship with it, in the order BUILTIN_ROLES
+# declares them -- «Директор» before «Програміст». test_k_schema.py holds this
+# list against that iteration, the way test_production_schema.py does for the
+# floor, so the order here is load-bearing and not a preference.
+BUILTIN_HOLDERS = ["super_admin", "programmer"]
 
 # Copied in shape from a3f7d1c5e982's first arm: by code, only while the row
 # is still the image's, and counting the bundles actually reached.

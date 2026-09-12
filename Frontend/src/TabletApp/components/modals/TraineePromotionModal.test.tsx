@@ -33,17 +33,17 @@ const question = (over: Partial<TraineePromotion> = {}): TraineePromotion => ({
     ...over,
 });
 
-function show(promotions: TraineePromotion[]) {
+function show(promotions: TraineePromotion[], mayEndTrial = true) {
     const client = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
     return render(
         <QueryClientProvider client={client}>
             <ToastProvider>
-                {/* «Не пройшов стажування» asks for the surname before it
-                    archives anybody, and the dialog that asks lives here. */}
+                {/* «Не пройшов стажування» asks for the surname before it takes
+                    anybody off the floor, and the dialog that asks lives here. */}
                 <ConfirmProvider>
-                    <TraineePromotionModal promotions={promotions} />
+                    <TraineePromotionModal promotions={promotions} mayEndTrial={mayEndTrial} />
                 </ConfirmProvider>
             </ToastProvider>
         </QueryClientProvider>,
@@ -105,17 +105,17 @@ describe('TraineePromotionModal', () => {
     });
 
     /**
-     * The other ending («К-N16»). It archives the person on the spot, which is
-     * the one answer on this dialog that changes who is on the plant — hence
-     * the surname, typed off the sentence above it. The button sits beside an
-     * ordinary one on a screen pressed with a work glove on.
+     * The other ending («К-N16»). It takes the person off the floor on the
+     * spot, which is the one answer on this dialog that changes who is on the
+     * plant — hence the surname, typed off the sentence above it. The button
+     * sits beside an ordinary one on a screen pressed with a work glove on.
      */
-    it('archives a failed trainee only after the surname is typed back', async () => {
+    it('ends a trial only after the surname is typed back', async () => {
         show([question()]);
 
         await userEvent.click(await screen.findByRole('button', { name: 'Не пройшов стажування' }));
 
-        const go = await screen.findByRole('button', { name: 'В архів' });
+        const go = await screen.findByRole('button', { name: 'Так, зняти з роботи' });
         expect(go).toBeDisabled();
         expect(failTraineePromotion).not.toHaveBeenCalled();
 
@@ -131,14 +131,23 @@ describe('TraineePromotionModal', () => {
         expect(resolveTraineePromotion).not.toHaveBeenCalled();
     });
 
-    it('says the person went to the archive rather than reporting a post', async () => {
+    /**
+     * The word «архів» is not written about these people anywhere («К-N16b»,
+     * owner 12.09.2026) — not in the dialog, not in what it says afterwards.
+     * They have a list of their own, and the sentence names it.
+     */
+    it('names the list the person went to, and never calls it an archive', async () => {
         show([question()]);
 
         await userEvent.click(await screen.findByRole('button', { name: 'Не пройшов стажування' }));
-        await userEvent.type(screen.getByLabelText(/Щоб підтвердити/), 'Коваль');
-        await userEvent.click(screen.getByRole('button', { name: 'В архів' }));
+        expect(screen.getByText(/Не пройшли стажування/)).toBeInTheDocument();
+        expect(screen.queryByText(/архів/i)).not.toBeInTheDocument();
 
-        expect(await screen.findByText(/в архіві, стажування не пройдено/)).toBeInTheDocument();
+        await userEvent.type(screen.getByLabelText(/Щоб підтвердити/), 'Коваль');
+        await userEvent.click(screen.getByRole('button', { name: 'Так, зняти з роботи' }));
+
+        expect(await screen.findByText(/стажування не пройдено/)).toBeInTheDocument();
+        expect(screen.queryByText(/в архіві/)).not.toBeInTheDocument();
     });
 
     it('still offers the failed answer when the dictionary has no post left', async () => {
@@ -231,6 +240,53 @@ describe('TraineePromotionModal', () => {
 
         expect(await screen.findByText(/немає жодної придатної посади/)).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeDisabled();
+    });
+});
+
+/**
+ * Below brigadier the dialog has one answer, so it stops being a trap.
+ *
+ * The owner, 12.09.2026 (Q5-b): «Не пройшов стажування» is for a brigadier and
+ * above. A senior alone on a shift who can only promote, in front of a dialog
+ * nothing closes, gets out of it by promoting the very person the plant wanted
+ * off the job — so the missing answer has to come with a way to leave.
+ */
+describe('TraineePromotionModal when the viewer may not end a trial', () => {
+    it('does not offer the answer the server would refuse', async () => {
+        show([question()], false);
+
+        expect(await screen.findByRole('dialog')).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Не пройшов стажування' }),
+        ).not.toBeInTheDocument();
+        // Promoting is still this person's to do.
+        expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeInTheDocument();
+    });
+
+    it('says who can answer it instead', async () => {
+        show([question()], false);
+
+        expect(
+            await screen.findByText('Позначити «Не пройшов стажування» може бригадир або вище.'),
+        ).toBeInTheDocument();
+    });
+
+    it('lets the question be left for whoever may answer it', async () => {
+        show([question()], false);
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Пізніше' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        // Left, not answered: the row is still the server's to close.
+        expect(failTraineePromotion).not.toHaveBeenCalled();
+        expect(resolveTraineePromotion).not.toHaveBeenCalled();
+    });
+
+    it('offers no way out to somebody who can answer both ways', async () => {
+        show([question()]);
+
+        expect(await screen.findByRole('dialog')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Пізніше' })).not.toBeInTheDocument();
     });
 });
 

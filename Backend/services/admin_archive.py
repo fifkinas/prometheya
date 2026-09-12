@@ -21,14 +21,14 @@ from sqlalchemy.future import select
 from sqlalchemy.orm import aliased
 
 from core.plural import plural
-from core.role_registry import (
-    management_roles,
-)
+from core.role_registry import management_roles
+from core.schemas import post_label
 from core.sessions import revoke_all
 from core.timeutils import now_kyiv
 from core.worker_status import DISMISSED, INTERNSHIP_FAILED
 from database.models import (
     AdminActionLog,
+    Specialization,
     TraineePromotion,
     Worker,
 )
@@ -36,6 +36,16 @@ from services import payments, worker_journal
 from services.admin_authority import assert_can_manage, has_full_authority
 from services.employment_dates import not_yet_started
 from services.photo_service import photo_versions
+
+# «К-N16b»: the two guards that use this may not write the word «архів». Both
+# can fire about somebody who did not pass a trial, and the owner's rule of
+# 12.09.2026 is that the word is never written about those people. Neither can
+# branch on the reason the way `remove_worker` does: both fire exactly when
+# `archived_at` is NULL, which is also the moment `archive_reason` has been
+# cleared, so one sentence has to be true of a leaver, of a restored trainee
+# and of a future hire alike. It names the state and the repair — «не в архіві»
+# named neither, and left the reader with nothing to do about it.
+STALE_ROW = "{name} вже в списку працівників — цей запис застарів. Оновіть сторінку."
 
 
 async def _close_open_promotion(db: AsyncSession, worker: Worker, actor: Worker) -> bool:
@@ -86,8 +96,8 @@ async def archive(
     *,
     actor: Worker,
     reason: str = DISMISSED,
-) -> str:
-    """Put somebody in the archive and say why. No commit; returns the sentence.
+) -> bool:
+    """Put somebody in the archive and say why. No commit.
 
     Split out of `remove_worker` for «К-N16», because a trial period resolved
     as failed archives the person too (owner, 11.09.2026) and the two paths
@@ -104,6 +114,14 @@ async def archive(
     question and archives the person in ONE transaction, and half of that
     landing would leave a trainee archived with their trial still open on every
     tablet.
+
+    Nothing is written to either journal when the reason is
+    `internship_failed` («К-N16b», owner 12.09.2026). That ending has exactly
+    one writer — `trainee_promotions._fail_promotion` — because the owner asked
+    that the word «архів» never be written about somebody who did not pass a
+    trial, and two writers would be two sentences to keep in step. What comes
+    back is the one thing only this function knows: whether the tablets' open
+    question was taken down, so that single writer can say so.
     """
     name = str(worker.full_name)
     code = str(worker.unique_code)
@@ -125,18 +143,14 @@ async def archive(
     closed = await _close_open_promotion(db, worker, actor)
 
     if reason == INTERNSHIP_FAILED:
-        archived = (
-            f"Не пройшов стажування: '{name}' (№{code}) переведений(-а) в архів. "
-            f"Табельний номер {code} закріплено за ним назавжди."
-        )
-    else:
-        # Word for word what this line has said since the archive shipped: it
-        # is read back in «Журнал» on everybody who has ever left, and a
-        # reworded copy would split one event into two phrasings.
-        archived = (
-            f"Переведено в архів '{name}' (№{code}). "
-            f"Табельний номер {code} закріплено за ним назавжди."
-        )
+        return closed
+
+    # Word for word what this line has said since the archive shipped: it
+    # is read back in «Журнал» on everybody who has ever left, and a
+    # reworded copy would split one event into two phrasings.
+    archived = (
+        f"Переведено в архів '{name}' (№{code}). Табельний номер {code} закріплено за ним назавжди."
+    )
     if closed:
         archived += " Питання про стажування знято з планшетів."
 
@@ -156,7 +170,7 @@ async def archive(
         action_type="archive",
         details=archived,
     )
-    return archived
+    return closed
 
 
 async def remove_worker(
@@ -215,6 +229,20 @@ async def remove_worker(
 
     if mode == "archive":
         if worker.archived_at is not None:
+            # Unlike the two guards that share `STALE_ROW`, this one fires while
+            # the person is still off the roster, so the reason that put them
+            # there is still readable — and for a failed trial it has to be
+            # read, because the word «архів» is never written about them. The
+            # door itself is a stale tab: neither ending is listed anywhere an
+            # «Архівувати» button is drawn.
+            if worker.archive_reason == INTERNSHIP_FAILED:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"{name} — стажування не пройдено, "
+                        "і з роботи цю людину вже знято. Оновіть сторінку."
+                    ),
+                )
             raise HTTPException(status_code=409, detail=f"{name} вже в архіві")
         # «Звільнений» is what this door means and the only reason it writes.
         # A failed trial period is the other door (`resolve_promotion`), and it
@@ -281,6 +309,21 @@ async def remove_worker(
     return {"mode": "delete", "full_name": name, "unique_code": code}
 
 
+async def _post_is_a_trial_post(db: AsyncSession, code: str | None) -> bool:
+    """Whether the post somebody wears is a trainee post, per the dictionary.
+
+    Read here rather than imported from `trainee_promotions`: that module
+    imports this one, and the reverse import would close a cycle. One column
+    of one row, and a post with no dictionary row — free text from before the
+    dictionary existed — is not a trial post, which is the honest answer about
+    a card nothing will ever raise a question over.
+    """
+    if not code:
+        return False
+    found = await db.execute(select(Specialization.is_trainee).where(Specialization.code == code))
+    return bool(found.scalar_one_or_none())
+
+
 async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker) -> dict:
     """Bring somebody back out of the archive.
 
@@ -313,7 +356,15 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
             detail="Відмова: повертати керівництво з архіву може лише «Директор»!",
         )
     if worker.archived_at is None:
-        raise HTTPException(status_code=409, detail=f"{worker.full_name} не в архіві")
+        raise HTTPException(status_code=409, detail=STALE_ROW.format(name=worker.full_name))
+
+    name = str(worker.full_name)
+    code = str(worker.unique_code)
+    # «К-N16b»: one door, and the stored reason decides which restore this is.
+    # A second route taking a `mode` would let a screen assert something the
+    # column already knows, and the day a screen got it wrong somebody would
+    # be standing on the shop floor with a trial period that never restarts.
+    was_failed = worker.archive_reason == INTERNSHIP_FAILED
 
     worker.archived_at = None
     worker.archived_by_id = None
@@ -323,11 +374,39 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
     # in the shop — «Не пройшов стажування» beside a person at work. A second
     # trial period, if there is one, writes its own ending.
     worker.archive_reason = None
-    restored = f"Повернено з архіву '{worker.full_name}' (№{worker.unique_code})"
+
+    post = post_label(worker.specialization)
+    is_trial_post = await _post_is_a_trial_post(db, worker.specialization)
+    if was_failed:
+        # The trial is running again, so the stamp that says it ended comes
+        # off. `internship_started_on` deliberately does not: the counter is
+        # attendance-derived and floors on the previous trial's last day, so
+        # the next question falls five qualifying days after THAT day — not
+        # five days from today, and not from the beginning (B2).
+        worker.internship_ended_on = None
+        if is_trial_post:
+            restored = (
+                f"Повернено на стажування: '{name}' (№{code}) — посада '{post}'. "
+                f"Наступне питання про посаду — після п’яти робочих днів "
+                f"від кінця попереднього стажування."
+            )
+        else:
+            restored = (
+                f"Повернено у штат: '{name}' (№{code}). Посада '{post}' уже не "
+                f"стажерська — нового стажування не буде."
+            )
+        # Under the category the trial's own endings are written: a reader
+        # asking how somebody's internship went finds the whole story in one
+        # place, and the word «архів» is never written about them.
+        log_action, journal_action = "Посади", "post"
+    else:
+        restored = f"Повернено з архіву '{name}' (№{code})"
+        log_action, journal_action = "Архів", "archive"
+
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
-            action_type="Архів",
+            action_type=log_action,
             description=restored,
         )
     )
@@ -335,11 +414,19 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
         db,
         worker_id=worker.id,
         actor_name=current_user.full_name,
-        action_type="archive",
+        action_type=journal_action,
         details=restored,
     )
     await db.commit()
-    return {"full_name": str(worker.full_name), "unique_code": str(worker.unique_code)}
+    # The screen branches on these three, never on the sentence: a toast that
+    # parsed the wording would break the first time somebody rephrased it.
+    return {
+        "full_name": name,
+        "unique_code": code,
+        "restored_to": "internship" if was_failed and is_trial_post else "staff",
+        "post_label": post,
+        "is_trial_post": is_trial_post,
+    }
 
 
 async def archived_worker_card(db: AsyncSession, worker_id: int, current_user: Worker) -> dict:
@@ -374,7 +461,7 @@ async def archived_worker_card(db: AsyncSession, worker_id: int, current_user: W
 
     worker, archived_by = row
     if worker.archived_at is None:
-        raise HTTPException(status_code=404, detail=f"{worker.full_name} не в архіві")
+        raise HTTPException(status_code=404, detail=STALE_ROW.format(name=worker.full_name))
     assert_can_manage(current_user, worker)
 
     versions = await photo_versions(db, [worker.id])
@@ -398,22 +485,31 @@ async def archived_worker_card(db: AsyncSession, worker_id: int, current_user: W
     }
 
 
-async def list_archived_workers(db: AsyncSession) -> list[dict]:
-    """Everyone the plant has parted with, newest first.
+async def _archived_rows(db: AsyncSession, *, reason_is_failed: bool) -> list[dict]:
+    """Both archive-shaped lists, from one predicate and one row shape.
 
-    The author is resolved here rather than shipped as an id: unlike the
-    stealth card, this list is not rendered next to the roster it could look
-    the name up in — archived people are exactly the ones the roster omits.
+    «К-N16b», owner 12.09.2026: a failed trainee is a category of its own
+    everywhere, so «Архів» never lists one and the new tab lists nothing else.
+    Two queries written side by side would be two places for the future-hire
+    rule to be forgotten in, and the day one of them was, a person would be in
+    both lists or in neither. `IS DISTINCT FROM` rather than `<>`, so everybody
+    archived before the column existed — reason NULL — stays in «Архів», where
+    the plant has always found them.
     """
     author = aliased(Worker)
+    reason = (
+        Worker.archive_reason == INTERNSHIP_FAILED
+        if reason_is_failed
+        else Worker.archive_reason.is_distinct_from(INTERNSHIP_FAILED)
+    )
     res = await db.execute(
         select(Worker, author.full_name)
         .outerjoin(author, Worker.archived_by_id == author.id)
         # `not_(not_yet_started())`: a hire entered for next Monday is archived
-        # by exactly the same two columns as somebody who left, and this list
-        # is «з ким завод розпрощався». They stay in «Штат», badged with their
-        # date, and the 00:05 job takes them out of the archive that morning.
-        .where(Worker.archived_at.isnot(None), not_(not_yet_started()))
+        # by exactly the same two columns as somebody who left, and neither
+        # list is about them. They stay in «Штат», badged with their date, and
+        # the 00:05 job takes them out of the archive that morning.
+        .where(Worker.archived_at.isnot(None), not_(not_yet_started()), reason)
         .order_by(desc(Worker.archived_at))
     )
     return [
@@ -425,10 +521,35 @@ async def list_archived_workers(db: AsyncSession) -> list[dict]:
             "system_role": w.system_role,
             "archived_at": w.archived_at.isoformat() if w.archived_at else None,
             "archived_by": archived_by or "",
-            # The whole reason this list can be the «failed trainees» folder
-            # rather than a screen of its own («К-N16»): the panel filters on
-            # it, and the badge on every row is derived from the pair.
+            # Kept on the row although each list now holds one reason: the
+            # badge is derived from the pair by one rule («К-N16»), and a row
+            # that carried only a date would make the screen guess.
             "archive_reason": w.archive_reason,
         }
         for w, archived_by in res.all()
     ]
+
+
+async def list_archived_workers(db: AsyncSession) -> list[dict]:
+    """Everyone the plant has parted with, newest first.
+
+    Failed trainees are not here — they have their own list below, their own
+    tab and their own count, and the word «архів» is not written about them.
+
+    The author is resolved here rather than shipped as an id: unlike the
+    stealth card, this list is not rendered next to the roster it could look
+    the name up in — archived people are exactly the ones the roster omits.
+    """
+    return await _archived_rows(db, reason_is_failed=False)
+
+
+async def list_failed_trainees(db: AsyncSession) -> list[dict]:
+    """Everyone whose trial period ended badly, newest first.
+
+    The same row shape as «Архів» because the panel that draws it is the same
+    panel minus the filters — but a separate list, a separate count and a
+    separate tab, which is what the owner asked for on 12.09.2026: these people
+    are not «в архіві», they did not pass a trial, and the two are read by
+    different people for different reasons.
+    """
+    return await _archived_rows(db, reason_is_failed=True)

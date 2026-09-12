@@ -38,7 +38,7 @@ from core.passwords import hash_secret
 from core.redis_client import redis_client
 from core.security import create_session_token
 from core.timeutils import as_aware, now_kyiv
-from database.models import AdminActionLog, Worker
+from database.models import AdminActionLog, RolePermission, Worker
 from services.admin_rights import set_worker_permission
 from services.admin_service import update_worker_role
 
@@ -742,6 +742,65 @@ async def test_a_bundle_edit_that_reaches_the_actor_hands_back_a_cookie(
     assert resp.status_code == 200, resp.text
     assert resp.json()["data"]["session_refreshed"] is True
     assert _session_cookie(resp) is not None
+
+
+async def test_the_view_as_key_is_refused_on_a_bundle_below_the_top(
+    client, make_worker, auth_cookie
+):
+    """«К-N15b», owner 12.09.2026. Ticking a maintenance key onto «Бригадир»
+    would put a screen in front of somebody whose own bundle refuses it."""
+    director = await make_worker("super_admin")
+
+    resp = await client.put(
+        "/api/v1/admin/roles/sub_admin",
+        json={"permissions": ["print_labels", "view_as_other"]},
+        headers=auth_cookie(director),
+    )
+
+    assert resp.status_code == 403, resp.text
+    assert "ключ обслуговування" in resp.json()["detail"]
+
+
+async def test_a_bundle_holding_the_key_may_not_be_walked_down_the_ladder(
+    client, make_worker, auth_cookie
+):
+    """The other direction of the same question, which is why the guard reads
+    the rank and the rights together instead of watching the checkbox."""
+    director = await make_worker("super_admin")
+
+    resp = await client.put(
+        "/api/v1/admin/roles/programmer",
+        json={"rank": 5},
+        headers=auth_cookie(director),
+    )
+
+    assert resp.status_code == 403, resp.text
+    assert "ключ обслуговування" in resp.json()["detail"]
+
+
+async def test_the_director_may_untick_the_view_as_key(client, db, make_worker, auth_cookie):
+    """«Отключить можно в настройках» is this checkbox and no other switch.
+
+    A one-way door per bundle: the row that unticks it can no longer tick it
+    back, because the panel greys out a right the viewer does not hold. The
+    other holder puts it back.
+    """
+    director = await make_worker("super_admin")
+
+    resp = await client.put(
+        "/api/v1/admin/roles/programmer",
+        json={"permissions": ["print_labels", "manage_system", "access_control_panel"]},
+        headers=auth_cookie(director),
+    )
+
+    assert resp.status_code == 200, resp.text
+    rows = await db.execute(
+        select(RolePermission).where(
+            RolePermission.role_code == "programmer",
+            RolePermission.permission_code == "view_as_other",
+        )
+    )
+    assert rows.scalars().all() == []
 
 
 async def test_a_rename_touches_nobodys_session(client, make_worker, device_cookie):

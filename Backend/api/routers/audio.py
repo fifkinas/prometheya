@@ -64,6 +64,23 @@ class StationIn(BaseModel):
 SLOT_TEMPO_MESSAGE = "Темп мовлення цього оголошення — від 60 до 110 %, або порожньо (як загальний)"
 
 
+def _slot_tempo_or_none(value: int | None) -> int | None:
+    """The CHECK's bounds, refused at the edge and in the CHECK's words.
+
+    `ge`/`le` on the field would refuse the same values, but in pydantic's
+    English — and this is a number a director types into a panel that renders
+    the refusal straight onto the screen. The sentence is the one the database
+    would have given if the row had got that far.
+
+    Shared by the slot editor and the test listen, because the two now carry
+    the same number and a speed the preview accepted must be a speed the slot
+    can be saved with.
+    """
+    if value is not None and not (audio_pipeline.MIN_TEMPO <= value <= audio_pipeline.MAX_TEMPO):
+        raise ValueError(SLOT_TEMPO_MESSAGE)
+    return value
+
+
 class SlotIn(BaseModel):
     # A time of day, no seconds: the dispatcher wakes once a minute, and a slot
     # at 10:20:30 would be a row that fires at 10:20 and reads as a lie.
@@ -94,18 +111,7 @@ class SlotIn(BaseModel):
     @field_validator("tempo")
     @classmethod
     def _a_speed_of_its_own_or_none_at_all(cls, value: int | None) -> int | None:
-        """The CHECK's bounds, refused at the edge and in the CHECK's words.
-
-        `ge`/`le` on the field would refuse the same values, but in pydantic's
-        English — and this is a number a director types into a panel that
-        renders `detail` straight onto the screen. The sentence is the one the
-        database would have given if the row had got that far.
-        """
-        if value is not None and not (
-            audio_pipeline.MIN_TEMPO <= value <= audio_pipeline.MAX_TEMPO
-        ):
-            raise ValueError(SLOT_TEMPO_MESSAGE)
-        return value
+        return _slot_tempo_or_none(value)
 
 
 class SettingsIn(BaseModel):
@@ -132,6 +138,16 @@ class PreviewTextIn(BaseModel):
     """A sentence to hear before it becomes a slot. Same bounds as `SlotIn.text`."""
 
     text: str = Field(min_length=1, max_length=500)
+    # The speed showing in the editor, saved or not; None is «як загальний» and
+    # reads at the plant-wide `speech_tempo`, exactly as an unsaved slot would.
+    # Owner, 12.09.2026: a test listen at the house speed is the wrong answer
+    # when the announcement being written is the slow one.
+    tempo: int | None = None
+
+    @field_validator("tempo")
+    @classmethod
+    def _a_speed_of_its_own_or_none_at_all(cls, value: int | None) -> int | None:
+        return _slot_tempo_or_none(value)
 
 
 class VolumeIn(BaseModel):
@@ -735,13 +751,20 @@ async def preview_text(
     db: AsyncSession = Depends(get_db),
     _user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ) -> Response:
-    """This wording, in the house voice and at the house tempo, before it is saved.
+    """This wording, in the house voice, at the speed the editor shows, before it is saved.
 
     The owner, 29.08.2026: «кнопку прослушивания тестового возле поля текст».
     Writing an announcement is a matter of hearing how the synthesiser reads a
     particular sentence — where it puts the stress in «перекур», whether the
     tempo is right for it — and until now the only way to find out was to save
     the slot, which recorded it, listed it, and made it a thing to undo.
+
+    The speed comes from the payload and falls back to the plant-wide one.
+    The owner, 12.09.2026:
+    «в общем темпе, но если стоит кастомная скорость — с кастомной».
+    It is the slot's own number even before the row exists, which
+    is the half of «before it is saved» that was missing: a director tuning the
+    slow safety notice was hearing it at the lunch call's pace.
 
     Nothing is stored: not the slot, not the mp3, not a preview cache row. It
     shares the `audio_synthesis` bucket with «Озвучити» because it is the same
@@ -767,7 +790,9 @@ async def preview_text(
 
     try:
         audio = await audio_pipeline.synthesize(
-            payload.text.strip(), settings.voice_id, settings.speech_tempo
+            payload.text.strip(),
+            settings.voice_id,
+            announce_service.tempo_or_plant_wide(payload.tempo, settings),
         )
     except audio_pipeline.SynthesisError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

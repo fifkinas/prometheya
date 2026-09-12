@@ -210,6 +210,13 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.PRINT_FOR_OTHERS,
             Permission.VIEW_PRODUCTION,
             Permission.MANAGE_PRODUCTION,
+            # 12.09.2026, «К-N15b». The owner's words:
+            # «только у программиста и у директора».
+            # Read-only, so nothing opened this way can be written under the
+            # other person's name — and the director is the one who gets told
+            # «у мене цього не видно». It is also the only way he can switch
+            # the mode off at all: a right nobody holds cannot be unticked.
+            Permission.VIEW_AS_OTHER,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -254,10 +261,13 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.PRINT_FOR_OTHERS,
             Permission.VIEW_PRODUCTION,
             Permission.MANAGE_PRODUCTION,
-            # 11.09.2026, f1b3c5e7a802 («К-N15»): the read-only view-as, this
-            # bundle and no other — the DELETE_ACTION_LOGS precedent above,
-            # for the same reason. It is the second right that makes this
-            # bundle more than «Директор», and both are maintenance keys.
+            # 11.09.2026, f1b3c5e7a802 («К-N15»); «Директор» joined it on
+            # 12.09.2026 («К-N15b», the owner's question 7). It is NOT the
+            # DELETE_ACTION_LOGS case after all: erasing a journal line is a
+            # right the journal's own subject may not hold, while wearing a
+            # screen read-only writes nothing. So DELETE_ACTION_LOGS above is
+            # once again the single right that makes this bundle more than
+            # «Директор» — which is what the comment on this bundle says.
             Permission.VIEW_AS_OTHER,
         ],
     ),

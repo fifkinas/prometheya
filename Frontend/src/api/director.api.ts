@@ -483,6 +483,15 @@ export const PaymentsRowSchema = z.object({
     full_name: z.string(),
     specialization: z.string().nullable(),
     is_archived: z.boolean(),
+    /**
+     * WHY they are off the roster, for the mark beside the name («К-N16b»).
+     *
+     * The grid goes on paying for days already worked, so somebody who did not
+     * pass a trial is still a row here — and the owner asked that the word
+     * «Архів» never stand beside that person. Null for everybody archived
+     * before the column existed, which reads as «Архів» like any leaver.
+     */
+    archive_reason: z.string().nullable().optional(),
     /** Keyed by day-of-month as a string; a missing key means «не працював». */
     cells: z.record(
         z.string(),

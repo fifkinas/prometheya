@@ -15,6 +15,7 @@ lives in test_post_role_suggestion.py; here are the pieces around it:
 import pytest
 from sqlalchemy import select
 
+from core.errors import ForbiddenError
 from core.permissions import Permission
 from core.role_registry import BUILTIN_ROLES, refresh_roles
 from database.models import AdminActionLog, Specialization
@@ -267,6 +268,22 @@ async def test_narrowing_a_post_base_reaches_its_wearers(db, make_worker):
     assert result["changed"] is True
     await db.refresh(wearer)
     assert (wearer.token_version or 0) == 1, "звуження бази мало бампнути носіїв"
+
+
+async def test_the_view_as_key_cannot_be_ticked_onto_a_post(db, make_worker):
+    """«Права посади» goes through `update_role` too, so the rank-6 bound of
+    «К-N15b» meets it there — a post's own bundle carries the post's rank."""
+    boss = await make_worker("super_admin")
+    spec = await _spec(db, "solderer")
+
+    with pytest.raises(ForbiddenError) as e:
+        await update_post_rights(
+            db,
+            spec.id,
+            _Draft(permissions=[Permission.VIEW_AS_OTHER.value]),
+            boss,
+        )
+    assert "ключ обслуговування" in e.value.detail
 
 
 async def test_the_roles_crud_refuses_post_bundles(db, client, make_worker, auth_cookie):

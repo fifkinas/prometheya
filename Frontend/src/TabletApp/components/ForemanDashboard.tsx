@@ -73,6 +73,7 @@ export default function ForemanDashboard({
     foremanCode,
     permissions,
     printFor = 'nobody',
+    mayEndTrial = false,
     onLogout,
     logoutLabel = 'Вийти',
 }: {
@@ -84,6 +85,12 @@ export default function ForemanDashboard({
      * AND a post's trade, and only the server holds both.
      */
     printFor?: PrintFor;
+    /**
+     * Whether this session may answer «Не пройшов стажування» («К-N16b»).
+     * Straight from check-session for the same reason as `printFor`: the rule
+     * is a rank, the client knows only a permission list.
+     */
+    mayEndTrial?: boolean;
     onLogout: () => void;
     /**
      * What that button actually does on this screen. A director who opened the
@@ -185,7 +192,10 @@ export default function ForemanDashboard({
                     trainee since the sixth day, and a dialog this one can wave
                     away is a dialog that is waved away every morning. */}
                 {(traineePromotions.data?.length ?? 0) > 0 && (
-                    <TraineePromotionModal promotions={traineePromotions.data ?? []} />
+                    <TraineePromotionModal
+                        promotions={traineePromotions.data ?? []}
+                        mayEndTrial={mayEndTrial}
+                    />
                 )}
 
                 <PageHeader

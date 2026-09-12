@@ -248,13 +248,19 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
     was split off VIEW_ALL_LOGS by e3a9f6c1b724, and a split lands in every
     bundle that could already print for somebody else, this one included.
     Twenty-two the same day, with the two shop-floor rights of a3f7d1c5e982.
+
+    Twenty-three since 12.09.2026 («К-N15b», the owner's question 7): the
+    view-as key sits on this bundle and on «Програміст», and on nothing else.
+    It is counted here rather than left to the seed alone because the director
+    holding it is what lets him switch the mode off at all — a right nobody in
+    «Системні ролі» holds is a right nobody can untick.
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 22
+    assert len(director.permissions) == 23
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 

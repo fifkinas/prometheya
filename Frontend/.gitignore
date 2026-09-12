@@ -74,3 +74,8 @@ ehthumbs_vista.db
 .lighthouse/
 # Playwright (e2e/): the seed's session file, results, traces and screenshots
 e2e/.output/
+# Vitest coverage. Nothing writes this folder today: the configured reporter is
+# `text-summary`, which only prints. The line is here so that adding an `html`
+# or `lcov` reporter later, or one local `--coverage.reporter=html`, cannot put
+# a few hundred generated files in front of a commit.
+coverage/

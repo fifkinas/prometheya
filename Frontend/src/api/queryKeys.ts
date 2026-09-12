@@ -265,6 +265,16 @@ export const directorKeys = {
     /** One of them, opened: the contacts and dates the list does not carry. */
     archivedCard: (workerId: number) => ['director', 'archived-workers', workerId] as const,
     /**
+     * Everyone whose trial period ended badly — a list of its own («К-N16b»).
+     *
+     * Not a filter over `archivedWorkers` and not under its key: the owner,
+     * 12.09.2026, «не должны в архив попадать», and asked for
+     * «отдельная колонка, отдельный фильтр, в отдельном всём». The server
+     * answers the two questions with two routes, so a restore from either list
+     * invalidates exactly one of them.
+     */
+    failedTrainees: () => ['director', 'failed-trainees'] as const,
+    /**
      * Both payment screens at once.
      *
      * Settling days changes the person's tab AND the month grid they were

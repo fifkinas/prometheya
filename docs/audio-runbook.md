@@ -199,11 +199,25 @@ file's, and the repairs are different.
 
 ## Hearing a sentence before it becomes a slot
 
-`POST /audio/preview-text` reads one wording in the house voice at the house
-tempo and stores **nothing** — not the slot, not the mp3, not a preview cache
-row. Writing an announcement is a matter of hearing how the synthesiser reads a
-particular sentence, and until 29.08.2026 the only way to find out was to save
-the slot, which recorded it and made it a thing to undo.
+`POST /audio/preview-text` reads one wording in the house voice and stores
+**nothing** — not the slot, not the mp3, not a preview cache row. Writing an
+announcement is a matter of hearing how the synthesiser reads a particular
+sentence, and until 29.08.2026 the only way to find out was to save the slot,
+which recorded it and made it a thing to undo.
+
+**At which speed** (owner, 12.09.2026): the one showing in the editor. The
+request carries `tempo`, so a slot's own speed is used even before the row is
+saved; `null` means «як загальний» and reads at the plant-wide `speech_tempo`.
+The caption under the button says which of the two it will be, and names the
+plant-wide number only once the settings have loaded. The bounds are the slot
+CHECK's own 60–110, refused with the CHECK's sentence before anything is
+synthesised, and the button is disabled on a value outside them.
+
+The speed is an ffmpeg `atempo` stage applied locally **after** the synthesis,
+so it costs nothing extra and the preview and the saved recording are the same
+filter string for the same number. What it does not do is save money: trying
+three speeds is three paid calls, exactly as trying three wordings is. What it
+saves is the round trip through saving, recording and un-recording a slot.
 
 It shares the `audio_synthesis` bucket with «Озвучити»: it is the same paid
 call to the same account, and unlike a voice audition it cannot be cached,

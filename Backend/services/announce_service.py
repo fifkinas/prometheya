@@ -69,6 +69,22 @@ def audio_hash(text: str, voice_id: str | None, tempo: int) -> str:
     return hashlib.sha256(f"{voice_id or ''}\n{text}\n{tempo}".encode()).hexdigest()
 
 
+def tempo_or_plant_wide(own: int | None, settings: AudioSettings) -> int:
+    """A chosen speed, or the plant's when nobody chose one.
+
+    The rule of `effective_tempo` over a bare number rather than a stored row,
+    because the «Прослухати» button has to answer the same question about a
+    speed that is still only typed into the editor: there is no slot yet, and
+    saving one to hear it is the ceremony that button exists to remove.
+
+    Owner, 12.09.2026:
+    «в общем темпе, но если стоит кастомная скорость — с кастомной».
+    One rule, two callers, so a preview cannot promise a speed the
+    saved recording will not have.
+    """
+    return own if own is not None else settings.speech_tempo
+
+
 def effective_tempo(slot: AnnouncementSlot, settings: AudioSettings) -> int:
     """How fast THIS announcement is read — its own speed, or the plant's.
 
@@ -87,7 +103,7 @@ def effective_tempo(slot: AnnouncementSlot, settings: AudioSettings) -> int:
     global slider re-voices only the slots that never asked for a speed of
     their own.
     """
-    return slot.tempo if slot.tempo is not None else settings.speech_tempo
+    return tempo_or_plant_wide(slot.tempo, settings)
 
 
 async def get_settings(db: AsyncSession) -> AudioSettings:

@@ -44,14 +44,39 @@ function surnameOf(fullName: string): string {
  * polled (`useTraineePromotionsQuery`), so a question somebody else closed
  * disappears from this tablet on its own.
  */
-export default function TraineePromotionModal({ promotions }: { promotions: TraineePromotion[] }) {
+export default function TraineePromotionModal({
+    promotions,
+    mayEndTrial = false,
+}: {
+    promotions: TraineePromotion[];
+    /**
+     * Whether this session may give the second answer («К-N16b», owner
+     * 12.09.2026, Q5-b: brigadier and above). From check-session, never
+     * computed here — the rule is a rank, and only the server holds it.
+     *
+     * Absent reads as may-not, which is the safe direction: an older bundle
+     * answering a newer server offers «Пізніше» instead of a button the
+     * server would refuse.
+     */
+    mayEndTrial?: boolean;
+}) {
     // How many this tablet has answered in this sitting, so the counter counts
     // UP. Deriving it from the list alone would read «1 з 3», «1 з 2», «1 з 1»
     // — three questions that never appear to advance.
     const [answered, setAnswered] = useState(0);
+    /**
+     * «Пізніше», and only reachable without the right.
+     *
+     * For this sitting, not for this question: hiding one question would open
+     * the next one immediately, which is the same lock with an extra tap. It
+     * comes back on the next load of the panel, and the question itself is
+     * still in the list — the person who can answer it sees it on their own
+     * tablet, and in «Люди» all day.
+     */
+    const [postponed, setPostponed] = useState(false);
 
     const current = promotions[0];
-    if (!current) return null;
+    if (!current || postponed) return null;
 
     return (
         <PromotionQuestion
@@ -63,7 +88,9 @@ export default function TraineePromotionModal({ promotions }: { promotions: Trai
             promotion={current}
             position={answered + 1}
             total={answered + promotions.length}
+            mayEndTrial={mayEndTrial}
             onAnswered={() => setAnswered((n) => n + 1)}
+            onPostpone={() => setPostponed(true)}
         />
     );
 }
@@ -75,12 +102,16 @@ function PromotionQuestion({
     promotion,
     position,
     total,
+    mayEndTrial,
     onAnswered,
+    onPostpone,
 }: {
     promotion: TraineePromotion;
     position: number;
     total: number;
+    mayEndTrial: boolean;
     onAnswered: () => void;
+    onPostpone: () => void;
 }) {
     const toast = useToast();
     const confirm = useConfirm();
@@ -108,30 +139,34 @@ function PromotionQuestion({
     /**
      * The other ending, and the reason it is typed rather than tapped.
      *
-     * «Не пройшов стажування» archives the person on the spot (owner,
-     * 11.09.2026, question 19): they leave every roster, their account stops
-     * signing in, and the crew list a foreman is mid-way through loses a name.
-     * It is undoable — «Повернути у штат» in «Люди → Архів» — and the dialog
-     * says so, because a confirmation that overstates what it is about teaches
-     * people to click past the next one. What it asks for is the surname, off
-     * the sentence above it: this button sits beside the ordinary answer on a
+     * «Не пройшов стажування» takes the person off the floor on the spot
+     * (owner, 11.09.2026, question 19): they leave every roster, their account
+     * stops signing in, and the crew list a foreman is mid-way through loses a
+     * name. It is undoable — «Повернути на стажування» in
+     * «Люди → Не пройшли стажування» — and the dialog says so, because a
+     * confirmation that overstates what it is about teaches people to click
+     * past the next one. The word «архів» is not in it: that list is a
+     * different list, and the owner asked on 12.09.2026 that it never be
+     * written about these people. What it asks for is the surname, off the
+     * sentence above it: this button sits beside the ordinary answer on a
      * dialog pressed with a work glove on, and a reflex cannot type a name.
      */
     const handleFailed = async () => {
         const ok = await confirm({
             title: `${promotion.worker_name} не пройшов стажування?`,
             message:
-                `Картка піде в архів із причиною «Не пройшов стажування», і людина зникне ` +
-                `з явки на всіх планшетах. Повернути її у штат можна в «Люди → Архів».`,
+                `Людина зникне з явки на всіх планшетах, і вхід у систему для неї закриється. ` +
+                `Картка залишиться в «Люди → Не пройшли стажування» — звідти її можна ` +
+                `повернути на стажування.`,
             requireText: surnameOf(promotion.worker_name),
-            confirmLabel: 'В архів',
+            confirmLabel: 'Так, зняти з роботи',
             danger: true,
         });
         if (!ok) return;
         try {
             const result = await failMut.mutateAsync(promotion.id);
             onAnswered();
-            toast.success(`${result.worker_name} — в архіві, стажування не пройдено`);
+            toast.success(`${result.worker_name} — стажування не пройдено.`);
         } catch (e) {
             // Same reading as the promoted path: a 409 is another foreman
             // answering a second earlier, and the refetch is what takes the
@@ -165,19 +200,40 @@ function PromotionQuestion({
             footer={
                 <div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
                     {/* Apart from the ordinary answer, and below it on a
-                        phone: this one archives a person, and two buttons of
-                        equal weight side by side is how the wrong one gets
-                        pressed. It stays reachable when no post qualifies —
-                        that case is exactly when it is the only answer left. */}
-                    <Button
-                        variant="secondary"
-                        size="lg"
-                        className="w-full sm:w-auto"
-                        disabled={busy}
-                        onClick={() => void handleFailed()}
-                    >
-                        Не пройшов стажування
-                    </Button>
+                        phone: this one takes a person off the floor, and two
+                        buttons of equal weight side by side is how the wrong
+                        one gets pressed. It stays reachable when no post
+                        qualifies — that case is exactly when it is the only
+                        answer left.
+
+                        Below brigadier it is not the answer at all («К-N16b»,
+                        Q5-b), and then the dialog must stop blocking: a senior
+                        alone on a shift who can only promote would otherwise
+                        get out of an undismissable question by promoting the
+                        very person the plant wanted off the job. «Пізніше»
+                        leaves the question standing for whoever may answer
+                        it. */}
+                    {mayEndTrial ? (
+                        <Button
+                            variant="secondary"
+                            size="lg"
+                            className="w-full sm:w-auto"
+                            disabled={busy}
+                            onClick={() => void handleFailed()}
+                        >
+                            Не пройшов стажування
+                        </Button>
+                    ) : (
+                        <Button
+                            variant="ghost"
+                            size="lg"
+                            className="w-full sm:w-auto"
+                            disabled={busy}
+                            onClick={onPostpone}
+                        >
+                            Пізніше
+                        </Button>
+                    )}
                     <Button
                         variant="primary"
                         size="lg"
@@ -230,6 +286,15 @@ function PromotionQuestion({
                             );
                         })}
                     </div>
+                    {!mayEndTrial && (
+                        // Says who to fetch rather than leaving the missing
+                        // button unexplained: a senior who remembers this
+                        // dialog having two answers would otherwise read the
+                        // absence as a broken tablet.
+                        <p className="mt-3 text-sm text-ink-muted">
+                            Позначити «Не пройшов стажування» може бригадир або вище.
+                        </p>
+                    )}
                     {promotion.choices.length === 0 && (
                         // The dictionary named posts that no longer qualify —
                         // all retired, or all turned into trial posts of their

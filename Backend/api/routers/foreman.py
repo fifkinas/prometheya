@@ -277,6 +277,15 @@ async def check_session(
         if Permission.PRINT_FOR_OTHERS in allowed and reach.kind != "no_trade"
         else "nobody"
     )
+    # Whether this person may answer «Не пройшов стажування» when a tablet asks
+    # about a trainee («К-N16b», owner 12.09.2026: «бригадир и выше»). The rule
+    # is the service's, not this route's, because the office door to the same
+    # question is a different route behind a different right, and the two
+    # answering differently is how one screen ends up offering a button the
+    # other refuses. Read off `worker` like `permissions_for` above it: in the
+    # view-as mode this is the screen being worn, and that mode refuses every
+    # POST anyway.
+    may_end_trial = trainee_promotions.may_end_a_trial(worker)
 
     return {
         "status": "success",
@@ -288,6 +297,11 @@ async def check_session(
         "permissions": [p.value for p in allowed],
         # «plant» | «trade» | «nobody» — see above.
         "print_for": print_for,
+        # True for «Бригадир» and above. The tablet's trainee question draws its
+        # second button from this; below the rank the screen says who to call
+        # and offers a way out, rather than holding somebody in front of a
+        # question they may only half answer.
+        "may_end_trial": may_end_trial,
         # The password was issued by a director and is known to two people. The
         # frontend holds every panel shut behind a change form until this goes
         # false; the flag rides the session answer rather than a route of its

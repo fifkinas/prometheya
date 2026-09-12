@@ -629,6 +629,9 @@ describe('the schedule card', () => {
 
         expect(within(dialog).getByText('Від 60 до 110')).toBeInTheDocument();
         expect(within(dialog).getByRole('button', { name: 'Зберегти' })).toBeDisabled();
+        // The test listen carries the same number now, and pressing it is a
+        // paid synthesis: a speed the server would refuse must not cost one.
+        expect(within(dialog).getByRole('button', { name: 'Прослухати' })).toBeDisabled();
         expect(audioApi.addSlot).not.toHaveBeenCalled();
     });
 
@@ -647,6 +650,15 @@ describe('the schedule card', () => {
             within(dialog).getByText(/обраний темп почне діяти лише після кнопки/),
         ).toBeInTheDocument();
         expect(within(dialog).queryByText(/озвучує оголошення наново/)).not.toBeInTheDocument();
+        // And the test listen says the same thing about itself: it is a
+        // synthesis at whatever speed, while the row plays a file nobody here
+        // recorded.
+        // Anchored on the preview caption's own opening words: the paragraph
+        // under the tempo field says the same sentence about the SAVED
+        // recording, and an unanchored match cannot tell the two apart.
+        expect(
+            within(dialog).getByText(/Звучить лише тут.*Ваш запис темп не змінює/),
+        ).toBeInTheDocument();
     });
 
     it('lays each row out on the same grid, so nothing moves from line to line', async () => {
@@ -680,10 +692,61 @@ describe('the schedule card', () => {
         await user.type(within(dialog).getByLabelText('Текст'), 'Перекур');
         await user.click(within(dialog).getByRole('button', { name: 'Прослухати' }));
 
-        await waitFor(() => expect(audioApi.previewText).toHaveBeenCalledWith('Перекур'));
+        await waitFor(() => expect(audioApi.previewText).toHaveBeenCalledWith('Перекур', null));
         expect(audioApi.addSlot).not.toHaveBeenCalled();
         await waitFor(() => expect(play).toHaveBeenCalled());
         vi.unstubAllGlobals();
+    });
+
+    it('listens at the speed typed into the editor, before the slot is saved', async () => {
+        // Owner, 12.09.2026:
+        // «в общем темпе, но если стоит кастомная скорость — с кастомной».
+        // Tuning the slow safety notice used to mean saving it, recording it,
+        // listening, and recording it again.
+        const play = vi.fn().mockResolvedValue(undefined);
+        class FakeAudio {
+            play = play;
+            addEventListener = vi.fn();
+        }
+        vi.stubGlobal('Audio', FakeAudio);
+        vi.stubGlobal('URL', {
+            ...URL,
+            createObjectURL: () => 'blob:preview',
+            revokeObjectURL: vi.fn(),
+        });
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Оголошення$/ }));
+        const dialog = screen.getByRole('dialog');
+        await user.type(within(dialog).getByLabelText('Текст'), 'Перекур');
+        fireEvent.change(within(dialog).getByLabelText('Темп цього оголошення у відсотках'), {
+            target: { value: '70' },
+        });
+        await user.click(within(dialog).getByRole('button', { name: 'Прослухати' }));
+
+        await waitFor(() => expect(audioApi.previewText).toHaveBeenCalledWith('Перекур', 70));
+        expect(audioApi.addSlot).not.toHaveBeenCalled();
+        vi.unstubAllGlobals();
+    });
+
+    it('says which speed the test listen will use', async () => {
+        // A paid button that does not say what it will do is a button pressed
+        // twice: once to find out, once to mean it.
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Оголошення$/ }));
+        const dialog = screen.getByRole('dialog');
+
+        expect(within(dialog).getByText(/Темп — загальний, 100%/)).toBeInTheDocument();
+
+        fireEvent.change(within(dialog).getByLabelText('Темп цього оголошення у відсотках'), {
+            target: { value: '70' },
+        });
+
+        expect(within(dialog).getByText(/Темп цього оголошення — 70%/)).toBeInTheDocument();
+        expect(within(dialog).queryByText(/Темп — загальний/)).not.toBeInTheDocument();
     });
 
     it('saves the words without recording them when the switch is turned off', async () => {

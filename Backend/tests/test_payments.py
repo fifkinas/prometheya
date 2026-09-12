@@ -386,6 +386,32 @@ class TestTheArchivedAndTheGrid:
         row = next(r for r in grid["people"] if r["worker_id"] == person.id)
         assert row["is_archived"] is True
         assert row["debt_days"] == 1
+        # Nobody archived before «К-N16» carries a reason, and this fixture is
+        # that shape: the column travels to the grid as it stands, and the mark
+        # beside the name reads «Архів» from the absence rather than inventing
+        # a word. The failed-trainee case is pinned by the test below.
+        assert row["archive_reason"] is None
+
+    async def test_a_failed_trainee_is_marked_by_the_ending_not_by_the_word_archive(
+        self, db, make_worker, make_post, worked
+    ):
+        # The one live screen these people stay on, because the plant owes them
+        # for days already worked. The row says WHICH ending this was, so the
+        # mark beside the name reads «Не пройшов стажування» and never «Архів»
+        # — the word the owner asked never to write about them («К-N16b»).
+        await make_post("pay_a2b", is_high_rate=False)
+        foreman = await make_worker("sub_admin")
+        person = await make_worker("worker", specialization="pay_a2b")
+        await worked(foreman, person, days_ago(2))
+        person.archived_at = now_kyiv()
+        person.archive_reason = "internship_failed"
+        await db.flush()
+
+        grid = await payments.month_grid(db, today_kyiv())
+
+        row = next(r for r in grid["people"] if r["worker_id"] == person.id)
+        assert row["is_archived"] is True
+        assert row["archive_reason"] == "internship_failed"
 
     async def test_the_grid_cells_say_paid_or_not(self, db, make_worker, make_post, worked):
         await make_post("pay_a3", is_high_rate=False)

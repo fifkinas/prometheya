@@ -138,12 +138,30 @@ export default function ArchivedWorkerCard({ workerId, name, onClose }: Archived
 
                     {/* The number is the reason this list exists at all: the
                         refusal a director meets when reusing it names this
-                        person, and this is where they come to read why. */}
+                        person, and this is where they come to read why.
+
+                        Two endings, two sentences («К-N16b»): the card of
+                        somebody who did not pass a trial says so and never
+                        says «в архіві» — the owner, 12.09.2026, asked that the
+                        word not be written about them anywhere. The badge
+                        above is the one place the wording still stands, and it
+                        stands because it names the ending rather than a list. */}
                     <p className="m-0 rounded-lg border border-line bg-surface-raised px-4 py-3 text-sm text-ink-muted">
-                        В архіві з {formatStamp(data.archived_at)}
-                        {data.archived_by ? ` · ${data.archived_by}` : ''}. Табельний номер{' '}
-                        {data.unique_code} закріплений за цією людиною назавжди — новачку його
-                        видати не можна.
+                        {status === 'internship_failed' ? (
+                            <>
+                                Стажування не пройдено {formatStamp(data.archived_at)}
+                                {data.archived_by ? ` · ${data.archived_by}` : ''}. Табельний номер{' '}
+                                {data.unique_code} закріплений за цією людиною назавжди — новачку
+                                його видати не можна.
+                            </>
+                        ) : (
+                            <>
+                                В архіві з {formatStamp(data.archived_at)}
+                                {data.archived_by ? ` · ${data.archived_by}` : ''}. Табельний номер{' '}
+                                {data.unique_code} закріплений за цією людиною назавжди — новачку
+                                його видати не можна.
+                            </>
+                        )}
                     </p>
                 </div>
             )}

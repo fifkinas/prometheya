@@ -26,6 +26,7 @@ import {
     shiftMonth,
 } from '@/features/control-panel/sections/payments/payments.utils';
 import { todayLocalISO } from '@/lib/date';
+import { WORKER_STATUS_LABELS, WORKER_STATUS_TONE } from '@/lib/workerStatus';
 
 interface PaymentsTabProps {
     /** export_salary: the same right that opens the payroll workbook. */
@@ -228,9 +229,30 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                                             >
                                                 {shortenName(row.full_name)}
                                             </button>
+                                            {/* Still a row here, because the
+                                                grid goes on paying for days
+                                                already worked — so the mark has
+                                                to say WHICH ending this was
+                                                («К-N16b»). The owner asked that
+                                                «Архів» never stand beside
+                                                somebody who did not pass a
+                                                trial. A leaver with no stored
+                                                reason — everybody archived
+                                                before the column existed —
+                                                reads «Архів» as before. */}
                                             {row.is_archived && (
-                                                <Badge tone="neutral" size="sm" className="ml-2">
-                                                    Архів
+                                                <Badge
+                                                    tone={
+                                                        row.archive_reason === 'internship_failed'
+                                                            ? WORKER_STATUS_TONE.internship_failed
+                                                            : 'neutral'
+                                                    }
+                                                    size="sm"
+                                                    className="ml-2"
+                                                >
+                                                    {row.archive_reason === 'internship_failed'
+                                                        ? WORKER_STATUS_LABELS.internship_failed
+                                                        : 'Архів'}
                                                 </Badge>
                                             )}
                                         </td>

@@ -43,7 +43,7 @@ from core.errors import ConflictError, ForbiddenError, NotFoundError, Validation
 from core.logger import logger
 from core.permissions import Permission
 from core.plural import plural
-from core.role_registry import management_roles
+from core.role_registry import FOREMAN_RANK, management_roles, role_rank
 from core.schemas import post_label
 from core.timeutils import now_kyiv, today_kyiv
 from core.trainee_policy import QUALIFYING_DAYS, promotion_refusal, qualifying_mark
@@ -71,6 +71,35 @@ from services.telegram_service import escape_html, notify_chats
 # and the person stayed on the trainee rate.
 OUTCOME_PROMOTED = "promoted"
 OUTCOME_FAILED = "failed"
+
+TRIAL_ENDING_REFUSAL = (
+    "Відмова: позначити «Не пройшов стажування» може бригадир або вище. "
+    "Покличте бригадира — питання залишиться на планшеті."
+)
+
+
+def may_end_a_trial(actor: Worker) -> bool:
+    """Whether this person may answer that a trial period was not passed.
+
+    The owner, 12.09.2026: «бригадир и выше» — a senior may not. What this
+    guards is not a status word: the card is archived, every session is
+    revoked and the account stops signing in, so it is the one answer on the
+    tablet that pressing the other one cannot undo.
+
+    It lives in the service rather than on either route so that the tablet's
+    door (SUBMIT_REPORTS, which a senior holds) and the office's door
+    (REGISTER_WORKERS) cannot come to disagree about who may act, and
+    `/foreman/check-session` ships the same answer to the screen so the button
+    is never drawn for somebody the server would refuse.
+
+    Two alternatives were weighed, and are named here rather than forgotten:
+    `return True` — the rank ladder in `assert_can_manage` alone, which is
+    what let a senior end a trainee's employment until today; and
+    `Permission.ARCHIVE_WORKERS in permissions_for(actor)` — a right instead
+    of a rank, refused because that right is about the archive and the owner
+    asked that this ending never be called archiving.
+    """
+    return role_rank(actor.system_role) >= FOREMAN_RANK
 
 
 def _finished_trials_query() -> Select[Any]:
@@ -453,12 +482,18 @@ async def _fail_promotion(
     """«Не пройшов стажування»: the trial ends, and so does the job. No commit.
 
     The owner, 11.09.2026 (question 19, option (a)): a trial period that ended
-    badly archives the person then and there, with the reason stored on them,
-    and the archive filtered to that reason IS the list of failed trainees —
-    not a screen of its own. The alternative was considered and refused:
-    leaving the person active with a status on their card would mean the status
-    is the only thing saying they have gone, while every tablet went on
-    offering them to tomorrow's crew.
+    badly takes the person off the roster then and there, with the reason
+    stored on them. The alternative was considered and refused: leaving the
+    person active with a status on their card would mean the status is the only
+    thing saying they have gone, while every tablet went on offering them to
+    tomorrow's crew.
+
+    What changed on 12.09.2026 («К-N16b», the owner's question 5): the storage
+    is the same — `archived_at` with the reason beside it is what takes
+    somebody off the attendance, off the tablets and out of the QR login — but
+    the screen is not. These people have a tab, a count and a restore of their
+    own, «Архів» never lists them, and the word «архів» is never written about
+    them.
 
     The archive itself is `admin_archive.archive` rather than a second copy of
     it here. The payroll number staying reserved, the `token_version` bump, the
@@ -478,6 +513,13 @@ async def _fail_promotion(
         # unanswerable question off the tablets instead of leaving it there.
         raise NotFoundError("Картку працівника видалено — архівувати нікого")
     if worker.archived_at is not None:
+        # Not the failed-trial ending, despite this being the path that writes
+        # it, so the word below is allowed to stand: `archive` closes the open
+        # question itself and the partial unique index allows one per person,
+        # so by the time anybody carries `internship_failed` there is no open
+        # row left to press. What reaches this line is a row left open before
+        # «К-N16» taught archiving to close it — a dismissed leaver, about whom
+        # «архів» is the true word.
         raise ConflictError(f"{worker.full_name} вже в архіві")
 
     # The three refusals `remove_worker` runs before the identical write, and
@@ -498,24 +540,37 @@ async def _fail_promotion(
     # sentence he would read in «Люди».
     if worker.system_role in management_roles() and not has_full_authority(actor):
         raise ForbiddenError("Відмова: архівувати керівництво може лише «Директор»!")
+    # Fourth and last, and deliberately after the three above: those answer
+    # about the person on the screen, this one answers about the actor. A
+    # senior alone on a shift still sees the question and may still promote —
+    # what he may no longer do is end somebody's employment («К-N16b», owner
+    # 12.09.2026, question 5-b).
+    if not may_end_a_trial(actor):
+        raise ForbiddenError(TRIAL_ENDING_REFUSAL)
 
     # Stamped exactly as a promotion stamps it: the internship ended the day
     # somebody said so, not the day the fifth qualifying shift fell. The gap
     # between those two is real time and the card should not erase it.
     worker.internship_ended_on = today_kyiv()
-    await archive_worker(db, worker, actor=actor, reason=INTERNSHIP_FAILED)
+    closed = await archive_worker(db, worker, actor=actor, reason=INTERNSHIP_FAILED)
 
     worked_days = plural(promotion.qualifying_days, "робочий день", "робочі дні", "робочих днів")
     failed = (
-        f"Стажування не пройдено: '{worker.full_name}' — посада "
+        f"Стажування не пройдено: '{worker.full_name}' (№{worker.unique_code}) — посада "
         f"'{post_label(promotion.spec_code)}' "
         f"({promotion.qualifying_days} {worked_days}, "
-        f"з {promotion.ended_on.strftime('%d.%m.%Y')}). Переведено в архів."
+        f"з {promotion.ended_on.strftime('%d.%m.%Y')}). "
+        f"Людину знято з явки та з планшетів, сеанси завершено, вхід закрито. "
+        f"Табельний номер {worker.unique_code} закріплено за нею назавжди."
     )
-    # Two lines for two facts, and deliberately not one: `archive_worker` has
-    # already written «в архіві» into both journals, and this says what the
-    # trial period came to. A reader of «Журнал» asking why somebody left finds
-    # the first; a reader asking how the internship ended finds this one.
+    if closed:
+        failed += " Питання про стажування знято з планшетів."
+    # One line in each journal, and this is now the only writer of it
+    # («К-N16b», owner 12.09.2026). `archive_worker` writes nothing at all for
+    # this reason, so this sentence has to carry everything archiving did —
+    # the person off the attendance and the tablets, the sessions ended, the
+    # number reserved — and it carries it without the word «архів», which the
+    # owner asked never be written about somebody who did not pass a trial.
     db.add(
         AdminActionLog(
             admin_name=actor.full_name,

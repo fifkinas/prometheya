@@ -594,6 +594,20 @@ export const adminApi = {
     },
 
     /**
+     * Everyone whose trial period ended badly, newest first («К-N16b»).
+     *
+     * The same row shape as the archive and deliberately a different route:
+     * these people are not in «Архів» and the word is never written about
+     * them, so the two lists cannot be one request narrowed in the browser.
+     */
+    getFailedTrainees: async (): Promise<ArchivedWorker[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/admin/workers/failed-trainees',
+        );
+        return validateList(ArchivedWorkerSchema, res.data ?? [], 'admin/workers/failed-trainees');
+    },
+
+    /**
      * One archived person's whole card, fetched when a row is opened.
      *
      * 404 for anybody who is not in the archive — the dossier is what reads a
@@ -606,12 +620,27 @@ export const adminApi = {
         return validate(ArchivedCardSchema, res.data, 'admin/worker/archived-card');
     },
 
-    /** Puts somebody back on the roster under the number that stayed theirs. */
+    /**
+     * Puts somebody back on the roster under the number that stayed theirs.
+     *
+     * One door for both endings: the stored reason decides which restore this
+     * is, and the answer says which one happened («К-N16b»). A failed trainee
+     * comes back ONTO the trial — `restored_to: 'internship'` — unless the
+     * director has since made that post an ordinary one, which is the whole
+     * reason `is_trial_post` travels: the screen must not promise a question
+     * that will never be asked again.
+     */
     restoreWorker: (workerId: number) =>
-        api.post<{ status: string; data: { full_name: string; unique_code: string } }>(
-            `/api/v1/admin/worker/${workerId}/restore`,
-            {},
-        ),
+        api.post<{
+            status: string;
+            data: {
+                full_name: string;
+                unique_code: string;
+                restored_to: 'internship' | 'staff';
+                post_label: string;
+                is_trial_post: boolean;
+            };
+        }>(`/api/v1/admin/worker/${workerId}/restore`, {}),
 
     exportDailyShift: (targetDate: string) =>
         api.download('/api/v1/admin/export/daily_shift', `Звіт_виробництва_${targetDate}.xlsx`, {

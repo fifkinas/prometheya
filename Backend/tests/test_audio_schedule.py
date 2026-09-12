@@ -1482,6 +1482,65 @@ async def test_the_test_listen_uses_the_house_voice_and_speed(
 
 
 @pytest.mark.asyncio
+async def test_a_test_listen_reads_at_the_speed_typed_into_the_editor(
+    client, director, with_a_voice, db, monkeypatch
+):
+    """Owner, 12.09.2026: «если стоит кастомная скорость — с кастомной».
+
+    The speed is the one showing in the editor, and the row it belongs to need
+    not exist yet — tuning the slow safety notice by saving it, listening, and
+    saving again is the ceremony this button was added to remove.
+    """
+    _worker, headers = director
+    with_a_voice.speech_tempo = 100
+    await db.flush()
+    asked: list[tuple[str, int]] = []
+
+    import api.routers.audio as audio_router
+
+    async def fake(text: str, voice_id: str, tempo: int = 100) -> bytes:
+        asked.append((voice_id, tempo))
+        return MP3
+
+    monkeypatch.setattr(audio_router.audio_pipeline, "synthesize", fake)
+    monkeypatch.setattr(audio_router.audio_pipeline, "is_configured", lambda: True)
+
+    response = await client.post(
+        "/api/v1/audio/preview-text",
+        json={"text": "Увага, працює кран", "tempo": 70},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert asked == [("voice-7", 70)]
+
+
+@pytest.mark.asyncio
+async def test_a_test_listen_outside_the_speed_range_is_refused(
+    client, director, with_a_voice, counting_synthesiser
+):
+    """The bounds of the slot's own CHECK, in the CHECK's words, before the money.
+
+    A preview is a paid call to ElevenLabs, so a speed the row could never be
+    saved with must not reach it — and the refusal has to be the sentence the
+    director would have got from the editor, not pydantic's English.
+    """
+    _worker, headers = director
+
+    for out_of_range in (59, 111):
+        response = await client.post(
+            "/api/v1/audio/preview-text",
+            json={"text": "Перевірка", "tempo": out_of_range},
+            headers=headers,
+        )
+
+        assert response.status_code == 422
+        assert SLOT_TEMPO_MESSAGE in response.json()["detail"][0]["msg"]
+
+    assert counting_synthesiser == [], "a refused speed costs nothing"
+
+
+@pytest.mark.asyncio
 async def test_a_test_listen_never_reaches_the_workshop(
     client, director, with_a_voice, counting_synthesiser, speaker
 ):

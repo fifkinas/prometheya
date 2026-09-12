@@ -120,7 +120,12 @@ export class ApiError extends Error {
         // If detail is an array (a Pydantic validation error), take the first message
         const firstIssue =
             Array.isArray(detail) && detail.length > 0
-                ? (detail[0] as { msg?: string })?.msg
+                ? // pydantic prefixes whatever a validator raised with «Value
+                  // error, », and what follows it here is always the Ukrainian
+                  // sentence written for the screen — the constraint's own
+                  // words, which is what the toast has to read. Same repair as
+                  // the battery import makes on its side of the wire.
+                  (detail[0] as { msg?: string })?.msg?.replace(/^Value error, /, '')
                 : undefined;
 
         const errorMessage =

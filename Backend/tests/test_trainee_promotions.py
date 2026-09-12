@@ -36,6 +36,7 @@ from database.models import (
     Worker,
 )
 from services import trainee_promotions
+from services.admin_archive import restore_worker
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -1249,6 +1250,63 @@ def loaded_registry(monkeypatch):
     snapshot[POST_SHIFT_SUPERVISOR] = clone(POST_SHIFT_SUPERVISOR, "shift_lead")
     monkeypatch.setattr(role_registry, "_ROLES", snapshot)
     return snapshot
+
+
+class TestComingBackToAnUnfinishedTrial:
+    """The way back from a failed trial, and the day the next question counts from.
+
+    «К-N16b», owner 12.09.2026: the restore button says
+    «Повернути на стажування», and the sentence beside it promises the next
+    question after five working days from the END of the previous trial. That
+    promise is not made by the button — it is made by `_finished_trials_query`,
+    which floors every count on `max(TraineePromotion.ended_on)`. These two pin
+    the promise against the machinery, because the wording is what HR reads and
+    believes.
+    """
+
+    async def test_the_days_that_ended_the_trial_do_not_open_it_again(
+        self, db, make_worker, make_post, worked, job_session, quiet_telegram
+    ):
+        # Without the floor, the restore hands somebody a post the morning
+        # after they failed: the same five days are still on the timesheet, and
+        # the next nightly pass would count them a second time.
+        await make_post("solder_end")
+        await make_post("trial_solderer", is_trainee=True, trainee_next_posts=["solder_end"])
+        boss = await make_worker(role="super_admin")
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(specialization="trial_solderer")
+        trainee_id = trainee.id
+        await worked(foreman, trainee, 5, start=20)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        await trainee_promotions.resolve_promotion(db, row.id, None, foreman, outcome="failed")
+        await restore_worker(db, trainee_id, boss)
+
+        assert await trainee_promotions.open_promotions() == 0
+        assert await open_rows(db) == []
+
+    async def test_five_working_days_after_it_the_question_comes_back(
+        self, db, make_worker, make_post, worked, job_session, quiet_telegram
+    ):
+        # And the other half of the sentence: the trial really is running, so a
+        # second one ends the same way the first did — five days, then somebody
+        # is asked. `internship_started_on` is untouched throughout; the day
+        # that decides this is the previous trial's `ended_on`.
+        await make_post("solder_end")
+        await make_post("trial_solderer", is_trainee=True, trainee_next_posts=["solder_end"])
+        boss = await make_worker(role="super_admin")
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(specialization="trial_solderer")
+        trainee_id = trainee.id
+        await worked(foreman, trainee, 5, start=20)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        await trainee_promotions.resolve_promotion(db, row.id, None, foreman, outcome="failed")
+        await restore_worker(db, trainee_id, boss)
+
+        await worked(foreman, trainee, 5, start=1)
+
+        assert await trainee_promotions.open_promotions() == 1
 
 
 class TestTheRuleOnItsOwn:
