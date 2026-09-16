@@ -34,11 +34,11 @@ docs/language-policy.md).
 |---|---|---|---|
 | Ж-0 | Permissions `manage_orders` / `approve_orders` + seed | deployed | 05.09.2026 |
 | Ж-1b | System roles = org chart: «Керівник» → «Директор», new bundle `shift_lead` «Керівник зміни» (rank 5) with the shift supervisor moved onto it, posts «Директор»/«Керівник зміни» in the dictionary, legacy management list removed | deployed | 05.09.2026 |
-| Ж-1 | Battery constructor: article compose/parse, cells + components directories, config fields, bonus rates | on dev | 07.09.2026 |
+| Ж-1 | Battery constructor: article compose/parse, cells + components directories, config fields, bonus rates | deployed | 14.09.2026 |
 | Ж-1c | Currency code in payroll settings + per-user «показувати копійки» toggle — deferred by the owner to ship with З-7 | planned | |
-| Ж-2a | Backend for photos/3D: `catalog_media`, the upload validator with its eleven refusals, layer stamping, the material repair — see the note below | on dev | 07.09.2026 |
-| Ж-2b | The viewer on the card: lazy three.js chunk, layer switches, automatic thumbnail | on dev | 08.09.2026 |
-| Ж-3 | Generic xlsx importer with dry-run diff report, three bench-fact columns on the card | on dev | 08.09.2026 |
+| Ж-2a | Backend for photos/3D: `catalog_media`, the upload validator with its eleven refusals, layer stamping, the material repair — see the note below | deployed | 14.09.2026 |
+| Ж-2b | The viewer on the card: lazy three.js chunk, layer switches, automatic thumbnail | deployed | 14.09.2026 |
+| Ж-3 | Generic xlsx importer with dry-run diff report, three bench-fact columns on the card | deployed | 14.09.2026 |
 | Ж-4 | Multi-warehouse: warehouses, per-warehouse stocks, RETURN/TRANSFER, history, export, URL fetch | deferred | 11.09.2026 |
 | Ж-5 | Orders: state machine, external `/orders` page, control-panel approval tab. З ships `battery_units.order_id` nullable and unwritten, so this fills it later without a migration | deferred | 11.09.2026 |
 | Ж-6 | Period exports + per-person export behind `export_salary` | deferred | 11.09.2026 |
@@ -162,68 +162,65 @@ what it writes.
 | Item | What | Status | Date |
 |---|---|---|---|
 | F1 | Naming for З settled in the plan: `production_settings.current_battery_id`, `PUT /current-battery`, `GET /reconcile`, WS acks `subscribed` / `subscribe_error`, `unit_qr` at position 5 | deployed | 11.09.2026 |
-| F2 | N4: right `print_for_others` «Друкує етикетки за інших» — a senior prints for his own trade; seed reaches the post clones and every bundle that could print for others before | on dev | 11.09.2026 |
-| F3 | N2 trainee post suggests «Стажер» in «Оформлення»; N7 rights tab: one toast per burst, row disabled in flight, search above 24 rows, test timeout; N11 two switches «Присутні» / «Відсутні»; N10 repo read-deny list | on dev | 11.09.2026 |
+| F2 | N4: right `print_for_others` «Друкує етикетки за інших» — a senior prints for his own trade; seed reaches the post clones and every bundle that could print for others before | deployed | 14.09.2026 |
+| F3 | N2 trainee post suggests «Стажер» in «Оформлення»; N7 rights tab: one toast per burst, row disabled in flight, search above 24 rows, test timeout; N11 two switches «Присутні» / «Відсутні»; N10 repo read-deny list | deployed | 14.09.2026 |
 | F4 | Station kit is scanner-only for the pilot: the LAN host is plain http, so the tablet camera cannot scan (owner question 2) | planned | |
 
 ## Batch З — QR production, complete (redesigned 11.09.2026)
 
 | Item | What | Status | Date |
 |---|---|---|---|
-| З-0 | Printer verification day: native EZPL QR on `spec` first, bitmap only if `GW` prints there, the `batteries` printer as the pre-agreed third option; the owner signs the verdict | in progress (software on dev, printer day owed) | 11.09.2026 |
-| З-1 | Migration `a3f7d1c5e982`: `production_settings`, `workplaces`, `workplace_bindings`, `battery_units` (first PG sequence), append-only `stage_events`, two payroll columns, `view_production` / `manage_production`, `unit_qr` label kind | on dev | 11.09.2026 |
-| З-2 | Serials (9 digits + Luhn), `unit_qr` label, reprint never mints, table QR sheet | on dev (the label's printer verdict is З-0's) | 11.09.2026 |
-| З-3 | WS topics (signal-only, 2 s coalescing, ack frames) + `useStationChannel` | on dev | 11.09.2026 |
-| З-4 | Production router/service: units, scan, test result, defect at any stage, rework, scrap, bind/release, 23:50 binding close, dashboard, reconciliation, public `/tv` counts | on dev | 11.09.2026 |
-| З-5 | Phone binding `/w/:code`: occupant shown before displacing, move notice, off-LAN sentence | on dev (phones reach the app through the router: split DNS owed before the pilot) | 11.09.2026 |
-| З-5b | Station PIN login: migration `e7b3c9d5a216`, `POST /auth/station-login` (per-address and per-number limits), PIN set in «Мій профіль» and the dossier, the table's device ends with the seat | on dev (switched on for phase 2, after the pilot starts) | 11.09.2026 |
-| З-6 | Station pages `/station/:code`: document-level wedge scanner, assembly / weld-solder / testing layouts | on dev (instructions drawer in the З-11 frontend) | 11.09.2026 |
-| З-7 | Percent-of-norm engine: NULL norm is «не задана», mixed-article rule, rework never paid twice, bonus computed but off until reconciliation | on dev | 11.09.2026 |
-| З-8 | «Виробництво» panel replaces «Виробіток»: flow, people, reconciliation joined on `worker_id` with the foreman's own lines in the drilldown, «Столи» for tables and the current article; PersonCard «Сканування»; `/tv` count tiles | on dev | 11.09.2026 |
-| З-9 | Pilot hardware: one scanner per station, kiosk unit with `--user-data-dir`, `docs/stations.md`, assembly printer on the server's USB (udev line only) | in progress (kiosk unit and `docs/stations.md` on dev; purchases, the USB distance and the udev line owed) | 11.09.2026 |
+| З-0 | Printer verification day: native EZPL QR on `spec` first, bitmap only if `GW` prints there, the `batteries` printer as the pre-agreed third option; the owner signs the verdict | in progress (software deployed 14.09.2026; printer day owed) | 11.09.2026 |
+| З-1 | Migration `a3f7d1c5e982`: `production_settings`, `workplaces`, `workplace_bindings`, `battery_units` (first PG sequence), append-only `stage_events`, two payroll columns, `view_production` / `manage_production`, `unit_qr` label kind | deployed | 14.09.2026 |
+| З-2 | Serials (9 digits + Luhn), `unit_qr` label, reprint never mints, table QR sheet | deployed (the label's printer verdict is З-0's) | 14.09.2026 |
+| З-3 | WS topics (signal-only, 2 s coalescing, ack frames) + `useStationChannel` | deployed | 14.09.2026 |
+| З-4 | Production router/service: units, scan, test result, defect at any stage, rework, scrap, bind/release, 23:50 binding close, dashboard, reconciliation, public `/tv` counts | deployed | 14.09.2026 |
+| З-5 | Phone binding `/w/:code`: occupant shown before displacing, move notice, off-LAN sentence | deployed (phones reach the app through the router: split DNS owed before the pilot) | 14.09.2026 |
+| З-5b | Station PIN login: migration `e7b3c9d5a216`, `POST /auth/station-login` (per-address and per-number limits), PIN set in «Мій профіль» and the dossier, the table's device ends with the seat | deployed (switched on for phase 2, after the pilot starts) | 14.09.2026 |
+| З-6 | Station pages `/station/:code`: document-level wedge scanner, assembly / weld-solder / testing layouts | deployed (instructions drawer in the З-11 frontend) | 14.09.2026 |
+| З-7 | Percent-of-norm engine: NULL norm is «не задана», mixed-article rule, rework never paid twice, bonus computed but off until reconciliation | deployed | 14.09.2026 |
+| З-8 | «Виробництво» panel replaces «Виробіток»: flow, people, reconciliation joined on `worker_id` with the foreman's own lines in the drilldown, «Столи» for tables and the current article; PersonCard «Сканування»; `/tv` count tiles | deployed | 14.09.2026 |
+| З-9 | Pilot hardware: one scanner per station, kiosk unit with `--user-data-dir`, `docs/stations.md`, assembly printer on the server's USB (udev line only) | in progress (kiosk unit and `docs/stations.md` deployed 14.09.2026; purchases, the USB distance and the udev line owed) | 11.09.2026 |
 | З-10 | Dual-run rollout; exit = bind rate ≥ 95 % and ≤ 2 % per-person-per-article delta for five working days | planned (week-0 checklist in `docs/stations.md`; split DNS owed before the pilot) | 11.09.2026 |
-| З-11 | Instructions KB (was И-4): by product and by post, photos/video/3D, admin tab, station drawer | on dev | 11.09.2026 |
+| З-11 | Instructions KB (was И-4): by product and by post, photos/video/3D, admin tab, station drawer | deployed | 14.09.2026 |
 
 ## Batch К — the owner's items of 11.09.2026 (after З)
 
 | Item | What | Status | Date |
 |---|---|---|---|
-| К-N1 | Drive report uploads paused for 1–14 days from today in one press (a closed range), cancelled in one; the card names the day the files come back and says backups never pause | on dev | 12.09.2026 |
-| К-N5 | Retention windows are a row the four cleanups read at run time; `GET/PUT /director/retention-settings` and the «Зберігання даних» card with its floors and the never-purged list | on dev | 12.09.2026 |
-| К-N6 | Post change offers «Застосувати права посади» / «Залишити персональні винятки»; «Повернути права посади» | on dev | 12.09.2026 |
-| К-N8 | The senior's print list with faces (after F2) | on dev | 12.09.2026 |
-| К-N11 | The foreman's «Присутні» / «Відсутні» switches saved on the account and read back on any tablet | on dev | 12.09.2026 |
-| К-N12 | A slot may be read at its own speed, empty meaning «як загальний»; the plant-wide slider now re-voices only the slots that follow it. Amended the same evening («К-N12b», the owner's question 8): «Прослухати» reads at the tempo the editor shows — the slot's own while its field is filled, even before the row has been saved, and the plant-wide one while it is empty — and the caption under the button names which of the two it is about to use; an uploaded recording is never stretched at all, and the sentence says so rather than leaving the button to imply otherwise. The button is disabled while the typed tempo is not a whole number inside 60–110, so a paid synthesis is never spent on a refusal | on dev | 12.09.2026 |
-| К-N13 | Server load meters + the «Система» tab | on dev (the card says «Диск контейнера» until the owner approves the `/hostfs` mount, question 16) | 12.09.2026 |
-| К-N14 | ElevenLabs character quota on the sound tab | on dev | 12.09.2026 |
-| К-N15 | «Дивитися сайт очима іншого»: `POST/DELETE /admin/view-as` mint and clear a second 30-minute cookie beside the session one; `get_current_user` returns the target on GET and refuses every other method; both session routes report `viewing_as`; `/ws` refuses the cookie; two «Права» journal lines under the actor; the banner in `App.tsx` and «Подивитися очима» in the dossier. Amended the same evening («К-N15b», the owner's question 7): the key sits on «Директор» and «Програміст» and nowhere else, it cannot be ticked onto a bundle, a post or a person below rank 6, and it is re-asked at entry and on every request — the actor must still stand at rank 6 and the target may hold no right the actor lacks, or the mode dies quietly without costing the session. Switched off by unticking it in «Системні ролі», which is a one-way door per bundle: the other holder puts it back | on dev | 12.09.2026 |
-| К-N16 | One status rule «Працює / Звільнений / Не пройшов стажування» in `core/worker_status.py` and `lib/workerStatus.ts`, pinned by name on both sides; a trial answered «Не пройшов стажування» archives the person with that reason, stamps the end of the internship and closes the question; archiving anybody now closes their open trial (bug 1) and the tablets' list skips archived people (bug 2); the archive carried a «Причина» column and filtered on it. Amended the same evening («К-N16b», the owner's questions 4, 5 and 5-b): the failed trainees leave «Архів» for a fourth sub-tab of «Люди» with a count, a search, a card and a way back of their own — «Повернути на стажування» clears the end of the internship and leaves its start where it was, so the next question comes five qualifying days after the previous trial rather than from scratch; «Архів» keeps leavers only and lost both the reason chips and the per-row badge with them; the word «архів» is never written about a failed trainee, «Оплати» included, where the mark beside the name reads «Не пройшов стажування»; «Штат» badges a future hire «Вийде 16.09» and nobody else, which is the only status word left on a live screen; and the answer itself needs rank ≥ 3, with the tablet offering «Пізніше» to anybody below it instead of a question they cannot close | on dev | 12.09.2026 |
-| К-N17 | Notification preferences: «Усі / Лише важливі / Вимкнено» plus a switch per kind, over a catalogue of 30 kinds audited from every Telegram send in `Backend/`, the bot's own `bot.send_message` included (`core/notification_kinds.py`, the table in `docs/auth.md`); the filter runs at 22 call sites, a test resolves every `sent_by` name, and the never-mutable set cannot be silenced | on dev | 12.09.2026 |
-
-**Deploy note for К-N16b.** Anybody archived as a failed trainee before this ships moves out of
-«Архів» and into «Не пройшли стажування» the moment the frontend lands — no migration, just two
-queries that now split one list. The archive count drops by exactly that many, so HR is told
-beforehand rather than discovering it. Nothing about those people changes under the floor: they
-are still off the attendance, off the tablets and out of the QR login, by the same two columns
-as before.
+| К-N1 | Drive report uploads paused for 1–14 days from today in one press (a closed range), cancelled in one; the card names the day the files come back and says backups never pause | deployed | 14.09.2026 |
+| К-N5 | Retention windows are a row the four cleanups read at run time; `GET/PUT /director/retention-settings` and the «Зберігання даних» card with its floors and the never-purged list | deployed | 14.09.2026 |
+| К-N6 | Post change offers «Застосувати права посади» / «Залишити персональні винятки»; «Повернути права посади» | deployed | 14.09.2026 |
+| К-N8 | The senior's print list with faces (after F2) | deployed | 14.09.2026 |
+| К-N11 | The foreman's «Присутні» / «Відсутні» switches saved on the account and read back on any tablet | deployed | 14.09.2026 |
+| К-N12 | A slot may be read at its own speed, empty meaning «як загальний»; the plant-wide slider now re-voices only the slots that follow it. Amended the same evening («К-N12b», the owner's question 8): «Прослухати» reads at the tempo the editor shows — the slot's own while its field is filled, even before the row has been saved, and the plant-wide one while it is empty — and the caption under the button names which of the two it is about to use; an uploaded recording is never stretched at all, and the sentence says so rather than leaving the button to imply otherwise. The button is disabled while the typed tempo is not a whole number inside 60–110, so a paid synthesis is never spent on a refusal | deployed | 14.09.2026 |
+| К-N13 | Server load meters + the «Система» tab | deployed (the card says «Диск контейнера» until the owner approves the `/hostfs` mount, question 16) | 14.09.2026 |
+| К-N14 | ElevenLabs character quota on the sound tab | deployed | 14.09.2026 |
+| К-N15 | «Дивитися сайт очима іншого»: `POST/DELETE /admin/view-as` mint and clear a second 30-minute cookie beside the session one; `get_current_user` returns the target on GET and refuses every other method; both session routes report `viewing_as`; `/ws` refuses the cookie; two «Права» journal lines under the actor; the banner in `App.tsx` and «Подивитися очима» in the dossier. Amended the same evening («К-N15b», the owner's question 7): the key sits on «Директор» and «Програміст» and nowhere else, it cannot be ticked onto a bundle, a post or a person below rank 6, and it is re-asked at entry and on every request — the actor must still stand at rank 6 and the target may hold no right the actor lacks, or the mode dies quietly without costing the session. Switched off by unticking it in «Системні ролі», which is a one-way door per bundle: the other holder puts it back | deployed | 14.09.2026 |
+| К-N16 | One status rule «Працює / Звільнений / Не пройшов стажування» in `core/worker_status.py` and `lib/workerStatus.ts`, pinned by name on both sides; a trial answered «Не пройшов стажування» archives the person with that reason, stamps the end of the internship and closes the question; archiving anybody now closes their open trial (bug 1) and the tablets' list skips archived people (bug 2); the archive carried a «Причина» column and filtered on it. Amended the same evening («К-N16b», the owner's questions 4, 5 and 5-b): the failed trainees leave «Архів» for a fourth sub-tab of «Люди» with a count, a search, a card and a way back of their own — «Повернути на стажування» clears the end of the internship and leaves its start where it was, so the next question comes five qualifying days after the previous trial rather than from scratch; «Архів» keeps leavers only and lost both the reason chips and the per-row badge with them; the word «архів» is never written about a failed trainee, «Оплати» included, where the mark beside the name reads «Не пройшов стажування»; «Штат» badges a future hire «Вийде 16.09» and nobody else, which is the only status word left on a live screen; and the answer itself needs rank ≥ 3, with the tablet offering «Пізніше» to anybody below it instead of a question they cannot close. The split reached the plant with an empty list: the census of 14.09.2026 found all ten archived people carrying `archive_reason` NULL, so nobody moved out of «Архів» and its count did not drop | deployed | 14.09.2026 |
+| К-N17 | Notification preferences: «Усі / Лише важливі / Вимкнено» plus a switch per kind, over a catalogue of 30 kinds audited from every Telegram send in `Backend/`, the bot's own `bot.send_message` included (`core/notification_kinds.py`, the table in `docs/auth.md`); the filter runs at 22 call sites, a test resolves every `sent_by` name, and the never-mutable set cannot be silenced | deployed | 14.09.2026 |
 
 ## Batch Л — «старший, бригадир і права» (12.09.2026)
 
 The owner's three complaints of 12.09.2026: seniors cannot print for their own people, there is
 no minimal phone-shaped foreman screen, and rights read differently on different screens. Designed
-in the plan file of 12.09.2026 after a read-only workflow; the plant could not be read that day, so
-every yield figure there is a hypothesis until `print_logs` says otherwise. Order: Л-0 inside К
-wave 1's commit → Л-1 with F's `main` push → Л-2c in its own 06:30 window after Л-1 is on the
-plant → Л-2d and Л-3 beside З; Л-2a after З.
+in the plan file of 12.09.2026 after a read-only workflow; the plant could not be read that day,
+so every yield figure there was a hypothesis. **It was read on 14.09.2026**, and the census
+rewrote Л-2c: no senior wears «Бригадир» (both already sit on their post's own base since Д1), the
+plant's one `sub_admin` is the group leader, and the HR manager carries the post «Груп лідер»
+while wearing the `hr` bundle. Order: Л-0 inside К wave 1's commit → Л-1 with F's `main` push,
+both on the plant since 14.09.2026 → **Л-2d next** (it is what stops three client screens reading
+the literal `sub_admin` and reading a post base as rank 0) → Л-2c in its own 06:30 window after
+Л-2d is on the plant → Л-3 beside З; Л-2a after З.
 
 | Item | What | Status | Date |
 |---|---|---|---|
-| Л-0 | «Повернути права посади» names every right it takes, the password login with it, and why a post without a dictionary row has «Працівник» for its base | on dev | 12.09.2026 |
-| Л-1 | One reach rule on the server (`reach_of`), `print_for` in check-session, the label role prefilled from the post, the person list inline on the cabinet's «Друк» (3 taps), `PrintTargetList` shared by both screens | on dev | 12.09.2026 |
+| Л-0 | «Повернути права посади» names every right it takes, the password login with it, and why a post without a dictionary row has «Працівник» for its base | deployed | 14.09.2026 |
+| Л-1 | One reach rule on the server (`reach_of`), `print_for` in check-session, the label role prefilled from the post, the person list inline on the cabinet's «Друк» (3 taps), `PrintTargetList` shared by both screens | deployed | 14.09.2026 |
 | Л-2a | A post that knows its trade (`specializations.leads_post_codes`), `SENIOR_TRADES` retired — after З (owner, 12.09.2026) | deferred | 12.09.2026 |
 | Л-2b | The control panel right inside «Бригадир» — not built: the panel stays per person, К-N6 keeps a hand tick across a post change (owner, 12.09.2026) | deferred | 12.09.2026 |
-| Л-2c | Pre-Д1 seniors moved off «Бригадир» onto their post's own base — data migration `c7e3a1d9b620`, stage 35, its own window after Л-1 | planned | |
-| Л-2d | Bundle honesty in the UI: seven fixes, `landing` / `admin_view` computed by the server, `FOREMAN_ROLES` → `runs_a_brigade` (= `submit_reports` without the panel) | planned | |
+| Л-2c | Ranks follow the post: «Груп лідер»'s own base raised to rank 4 with «Бригадир»'s whole set and its one wearer seated on it; the HR manager gets the post «HR-менеджер» (owner, 14.09.2026); no senior moved — the census found none on «Бригадир» — data migration `c7e3a1d9b620`, harness stage 32 of 35, its own 06:30 window after Л-2d is on the plant | planned | |
+| Л-2d | Bundle honesty in the UI: eight fixes, `landing` / `admin_view` computed by the server, `FOREMAN_ROLES` → `runs_a_brigade` (= `submit_reports` without the panel, read off the bundle so a hand tick never changes who receives material), and the rank travelling with every staff row so a post base is no longer read as rank 0 | planned | |
 | Л-3 | The foreman's and the senior's phone: tabs docked under the thumb and filtered by right, the roster first below `md`, one-column picker with the read-back line, chevrons on the control-panel strip and an «Оплати» list | planned | |
 
 ## Batch И — infrastructure

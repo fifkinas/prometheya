@@ -954,7 +954,7 @@ somebody's own roster looks like is not an authorization question.
   person's account; a switch that changes only what the person themself sees
   would bury the entries that matter. Tests: `tests/test_ui_settings.py`.
 - **`show_present` / `show_absent` are saved by the screen that draws them**
-  (item К-N11, owner 11.09.2026, on dev 12.09.2026). The foreman's attendance
+  (item К-N11, owner 11.09.2026, on dev 12.09.2026, deployed 14.09.2026). The foreman's attendance
   tab writes the two roster switches here as they are tapped, rather than
   sending anybody to «Мій профіль» to keep a choice they are looking at. On the
   tablet they are seeded back out of the session check by
