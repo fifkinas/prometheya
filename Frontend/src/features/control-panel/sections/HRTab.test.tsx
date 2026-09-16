@@ -21,6 +21,7 @@ import HRTab from './HRTab';
 import type { StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow } from '@/api/director.api';
 import type { DashboardData } from './useDirectorData';
+import { todayLocalISO } from '@/lib/date';
 
 vi.mock('@/api/director.api', () => ({
     directorApi: { downloadAttendanceMerge: vi.fn() },
@@ -74,6 +75,7 @@ function renderTab(
     liveAttendance: LiveAttendanceRow[],
     workers: StaffMember[] = WORKERS,
     showTint = true,
+    over: { viewerRank?: number | null; attDate?: string } = {},
 ) {
     vi.mocked(foremanApi.checkSession).mockResolvedValue({
         status: 'success',
@@ -103,10 +105,11 @@ function renderTab(
         <HRTab
             data={data}
             showDrafts={false}
-            attDate={ATT_DATE}
+            attDate={over.attDate ?? ATT_DATE}
             setAttDate={vi.fn()}
             canDownload={false}
             viewerRole="hr"
+            viewerRank={over.viewerRank ?? null}
             viewerCode={null}
         />,
         { wrapper },
@@ -270,5 +273,61 @@ describe('how the plant employs somebody', () => {
         // that stays ink-coloured while the label fades.
         expect(screen.getByText(/Працює з/)).toBeInTheDocument();
         expect(screen.getByText('01.04.2019')).toBeInTheDocument();
+    });
+});
+
+/**
+ * Whose card the HR manager may open («Л-2d», fix 8).
+ *
+ * The ladder in `SYSTEM_ROLE_RANK` holds the seven builtin codes and nothing
+ * else, and most of the plant wears a post bundle that is not among them — so
+ * every card here read as rank 0 and the calendar offered a peer's card to
+ * somebody the server then answered 403. The rank rides on the row now, and
+ * the table is only the fallback for a client older than the server.
+ */
+describe('the HR calendar and the rank on the row', () => {
+    const TODAY = todayLocalISO();
+
+    it('does not offer a peer’s card, even on a bundle the ladder never heard of', () => {
+        renderTab(
+            [],
+            [
+                worker({ id: 1, full_name: 'Іваненко Іван' }),
+                // «Шпак Жанна» after «Л-2c»: the group leader's own post bundle,
+                // rank 4 — level with the HR manager, who may not edit her.
+                worker({
+                    id: 2,
+                    full_name: 'Шпак Жанна',
+                    unique_code: '028',
+                    system_role: 'post_12',
+                    role_rank: 4,
+                }),
+            ],
+            true,
+            { viewerRank: 4, attDate: TODAY },
+        );
+
+        expect(screen.getByLabelText('Картка працівника: Іваненко Іван')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Картка працівника: Шпак Жанна')).not.toBeInTheDocument();
+    });
+
+    it('falls back to the builtin ladder for a row that carries no rank', () => {
+        // Yesterday's bundle against today's server: the foreman is rank 3 by
+        // the table, the HR manager is 4, and the card stays open to her.
+        renderTab(
+            [],
+            [
+                worker({
+                    id: 2,
+                    full_name: 'Шпак Жанна',
+                    unique_code: '028',
+                    system_role: 'sub_admin',
+                }),
+            ],
+            true,
+            { viewerRank: 4, attDate: TODAY },
+        );
+
+        expect(screen.getByLabelText('Картка працівника: Шпак Жанна')).toBeInTheDocument();
     });
 });

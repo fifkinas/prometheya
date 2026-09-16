@@ -34,6 +34,13 @@ interface PeopleTabProps {
     canViewProduction: boolean;
     viewerCode: string | null;
     viewerRole: string;
+    /** The viewer's own rank, as the server answered it («Л-2d», fix 8). */
+    viewerRank?: number | null;
+    /**
+     * Whether the stealth switches on a card are live for this viewer, with the
+     * server's own sentence when they are not («Л-2d», fix 4).
+     */
+    stealthGuard?: { editable: boolean; refusal: string | null } | null;
     attDate: string;
     loadData: () => void;
     /**
@@ -82,6 +89,8 @@ export default function PeopleTab({
     canViewProduction,
     viewerCode,
     viewerRole,
+    viewerRank = null,
+    stealthGuard = null,
     attDate,
     loadData,
     focusWorkerId = null,
@@ -234,6 +243,8 @@ export default function PeopleTab({
                             canDelete={canDelete}
                             viewerCode={viewerCode}
                             viewerRole={viewerRole}
+                            viewerRank={viewerRank}
+                            stealthGuard={stealthGuard}
                             liveAttendance={liveAttendance}
                             attDate={attDate}
                             loadData={loadData}

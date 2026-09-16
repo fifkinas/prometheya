@@ -51,6 +51,9 @@ function bundle(over: Partial<Bundle> = {}): Bundle {
         is_management: false,
         long_session: false,
         is_protected: false,
+        // A system bundle unless a test says otherwise: the post bundles only
+        // arrive when the panel asks for them («Л-2d», fix 2).
+        is_post_base: false,
         locked_permissions: [],
         holders: 0,
         posts: 0,
@@ -271,6 +274,10 @@ describe('SpecializationsPanel post rights', () => {
             { code: 'delete_workers', label: 'Видаляє працівників' },
         ],
         viewer_permissions: ['print_labels', 'manage_system'],
+        // A writer unless a test says otherwise («Л-2d», fix 1): the reader
+        // who is not one is the HR manager, and she gets her own case below.
+        editable: true,
+        refusal: null,
         ...over,
     });
 
@@ -505,7 +512,7 @@ describe('SpecializationsPanel without the rights matrix', () => {
         expect(screen.queryByText('Набори прав не завантажилися')).not.toBeInTheDocument();
     });
 
-    it('creates a post and keeps the rights door shut without MANAGE_SYSTEM', async () => {
+    it('creates a post, and its rights still open for reading', async () => {
         vi.mocked(staffApi.createSpecialization).mockResolvedValue({
             status: 'success',
             data: { id: 3, value: 'фрезерувальник', label: 'Фрезерувальник' },
@@ -513,9 +520,11 @@ describe('SpecializationsPanel without the rights matrix', () => {
         renderPanel({ canEditBundles: false });
 
         await screen.findByText('Паяльщик');
-        // No «Права посади» on the rows: editing a post's base rights is
-        // MANAGE_SYSTEM's, and a button that only 403s is not a button.
-        expect(screen.queryByRole('button', { name: /Права посади/ })).not.toBeInTheDocument();
+        // «Л-2d», fix 1 opened this door: the rights of a post are read by
+        // whoever keeps the posts, and written by «Директор». Hiding the
+        // button hid the rights of a post from the one person whose whole job
+        // is posts.
+        expect(screen.getByRole('button', { name: 'Права посади: Паяльщик' })).toBeInTheDocument();
 
         await userEvent.type(screen.getByLabelText('Назва нової посади'), 'Фрезерувальник');
         await userEvent.click(screen.getByRole('button', { name: 'Додати' }));
@@ -527,13 +536,43 @@ describe('SpecializationsPanel without the rights matrix', () => {
         });
     });
 
-    it('says in the info modal that the post carries its rights, offering no editor', async () => {
+    it('opens the post’s rights greyed, with the server’s sentence and no «Зберегти»', async () => {
+        vi.mocked(staffApi.getPostRights).mockResolvedValue({
+            spec_id: 1,
+            spec_code: 'solderer',
+            role_code: 'post_1',
+            rank: 2,
+            is_management: false,
+            long_session: false,
+            holders: 7,
+            permissions: ['print_labels'],
+            all_permissions: [{ code: 'print_labels', label: 'Друкує етикетки' }],
+            viewer_permissions: ['print_labels'],
+            editable: false,
+            refusal: 'Права посади змінює «Директор». Ви бачите їх лише для перегляду.',
+        });
+        renderPanel({ canEditBundles: false });
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Права посади: Паяльщик' }),
+        );
+
+        const dialog = within(screen.getByRole('dialog'));
+        expect(await dialog.findByText(/змінює «Директор»/)).toBeInTheDocument();
+        // The level is a line, not a dropdown: this reader never fetched the
+        // bundle list, so the steps of a Select would have no names.
+        expect(dialog.getByText('Рівень:')).toBeInTheDocument();
+        expect(dialog.queryByLabelText('Рівень')).not.toBeInTheDocument();
+        expect(dialog.getByRole('switch', { name: /Друкує етикетки/ })).toBeDisabled();
+        expect(dialog.queryByRole('button', { name: 'Зберегти' })).not.toBeInTheDocument();
+    });
+
+    it('offers the rights of the post from the info dialog too', async () => {
         renderPanel({ canEditBundles: false });
 
         await userEvent.click(await screen.findByRole('button', { name: 'Про посаду: Паяльщик' }));
 
         const dialog = within(screen.getByRole('dialog'));
-        expect(dialog.getByText(/Посада сама несе базові права/)).toBeInTheDocument();
-        expect(dialog.queryByRole('button', { name: /Права посади/ })).not.toBeInTheDocument();
+        expect(dialog.getByRole('button', { name: /Права посади/ })).toBeInTheDocument();
     });
 });

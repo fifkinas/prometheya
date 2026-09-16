@@ -6,12 +6,18 @@ import { foremanApi } from '@/api/foreman.api';
 import { authKeys } from '@/api/queryKeys';
 import { viewAsApi } from '@/api/viewAs.api';
 import { Button, useToast } from '@/components/ui';
-import { SYSTEM_ROLE_RANK } from '@/lib/roles';
+import { rankOf } from '@/lib/roles';
 
 interface DossierViewAsProps {
     workerId: number;
     /** The bundle this person wears — the rank ladder is read off it. */
     workerRole: string;
+    /**
+     * That bundle's rank, as the staff row carries it («Л-2d», fix 8). The
+     * shipped table knows the seven builtins and no post bundle, so without
+     * this a foreman read as rank 0 — and so did the director on a post.
+     */
+    workerRank?: number | null;
     /** The reader's own bundle, the other half of the same ladder. */
     viewerRole: string;
 }
@@ -41,7 +47,12 @@ function refusalText(error: unknown): string {
  * read-only, it ends itself in thirty minutes, and the banner it raises
  * carries the way out.
  */
-export default function DossierViewAs({ workerId, workerRole, viewerRole }: DossierViewAsProps) {
+export default function DossierViewAs({
+    workerId,
+    workerRole,
+    workerRank = null,
+    viewerRole,
+}: DossierViewAsProps) {
     const toast = useToast();
 
     const { data: session } = useQuery({
@@ -65,9 +76,11 @@ export default function DossierViewAs({ workerId, workerRole, viewerRole }: Doss
     if (!allowed) return null;
 
     // The server's own bound, drawn before the click rather than after it: a
-    // button that only teases a 403 is not a button. The map is the shipped
-    // fallback ladder — the same one the dossier's role Select falls back to.
-    const outranked = (SYSTEM_ROLE_RANK[workerRole] ?? 0) > (SYSTEM_ROLE_RANK[viewerRole] ?? 0);
+    // button that only teases a 403 is not a button. Both ranks come from the
+    // server now — this session's off the same answer the right was read from,
+    // the subject's off the staff row — and the shipped map is what either
+    // falls back to when an older backend answered without them.
+    const outranked = rankOf(workerRank, workerRole) > rankOf(session?.rank ?? null, viewerRole);
 
     return (
         <div className="rounded-lg border border-surface-hover bg-canvas p-4">

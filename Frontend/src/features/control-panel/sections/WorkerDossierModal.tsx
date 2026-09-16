@@ -1,14 +1,25 @@
-import { Archive, FileText, Save, Trash2 } from 'lucide-react';
+import { Archive, FileText, Save, ShieldOff, Trash2 } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow, ShiftLiveStatus } from '@/api/director.api';
-import { Button, Input, Modal, Select, TabPanel, Tabs, type TabItem } from '@/components/ui';
+import {
+    Button,
+    EmptyState,
+    Input,
+    Modal,
+    Select,
+    TabPanel,
+    Tabs,
+    type TabItem,
+} from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import DossierAttendance from '@/features/control-panel/sections/dossier/DossierAttendance';
 import DossierContacts from '@/features/control-panel/sections/dossier/DossierContacts';
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
 import DossierPasswordForm from '@/features/control-panel/sections/dossier/DossierPasswordForm';
-import DossierRights from '@/features/control-panel/sections/dossier/DossierRights';
+import DossierRights, {
+    RIGHTS_TAB_REFUSAL,
+} from '@/features/control-panel/sections/dossier/DossierRights';
 import DossierStationPin from '@/features/control-panel/sections/dossier/DossierStationPin';
 import DossierViewAs from '@/features/control-panel/sections/dossier/DossierViewAs';
 import DossierVisibility from '@/features/control-panel/sections/dossier/DossierVisibility';
@@ -60,6 +71,17 @@ interface WorkerDossierModalProps {
     viewerCode: string | null;
     /** The viewer's own system role: it decides which roles the Select offers. */
     viewerRole: string;
+    /**
+     * The viewer's own rank, as the server answered it («Л-2d», fix 8). Null
+     * when the caller has no session in hand — the code lookup is the fallback.
+     */
+    viewerRank?: number | null;
+    /**
+     * Whether the stealth switches are live for this viewer, and the sentence
+     * to show when they are not — the server's own, so the greyed control and
+     * the refusal behind it cannot say two different things («Л-2d», fix 4).
+     */
+    stealthGuard?: { editable: boolean; refusal: string | null } | null;
     onClose: () => void;
     loadData: () => void;
     liveAttendance: LiveAttendanceRow[];
@@ -95,6 +117,8 @@ export default function WorkerDossierModal({
     canDelete,
     viewerCode,
     viewerRole,
+    viewerRank = null,
+    stealthGuard = null,
     onClose,
     loadData,
     liveAttendance,
@@ -106,6 +130,7 @@ export default function WorkerDossierModal({
         canEditContacts,
         viewerCode,
         viewerRole,
+        viewerRank,
         liveAttendance,
         attDate,
         loadData,
@@ -127,12 +152,17 @@ export default function WorkerDossierModal({
         // money instead of for hours, and because the question it answers —
         // «скільки ми йому винні» — is asked with the card already open.
         ...(canSeePay ? [{ id: 'pay', label: 'Оплати' }] : []),
-        // Since D1 the tab is the personal-rights matrix and nothing else,
-        // so the one right that edits the matrix is the one that opens it.
-        ...(canAssignRoles ? [{ id: 'rights', label: 'Права' }] : []),
+        // Always built («Л-2d», fix 6). Since D1 the tab is the personal-rights
+        // matrix, and it used to appear only for `assign_roles` — so a reader
+        // who came to answer «чому він цього не бачить» found four tabs on one
+        // card and five on another, with nothing saying why. It is drawn for
+        // everybody and says whose right it is; the matrix inside is still only
+        // for the holder.
+        { id: 'rights', label: 'Права' },
     ];
-    // The remembered tab may be one this viewer cannot see — «Права» is behind
-    // manage_system — so fall back rather than open on an empty dialog.
+    // The remembered tab may be one this viewer cannot see — «Оплати» is behind
+    // `export_salary` and «Сканування» behind `view_production` — so fall back
+    // rather than open on an empty dialog.
     const activeTab: DossierTabId = tabs.some((t) => t.id === storedTab) ? storedTab : 'data';
 
     // Three buttons rather than two, because «прибрати людину» is two different
@@ -294,11 +324,16 @@ export default function WorkerDossierModal({
                     <DossierViewAs
                         workerId={d.worker.id}
                         workerRole={d.worker.system_role}
+                        workerRank={d.worker.role_rank ?? null}
                         viewerRole={viewerRole}
                     />
 
                     {canManageSystem && (
-                        <DossierVisibility form={d.editData} onChange={d.patchEdit} />
+                        <DossierVisibility
+                            form={d.editData}
+                            onChange={d.patchEdit}
+                            guard={stealthGuard}
+                        />
                     )}
 
                     {actions}
@@ -337,11 +372,12 @@ export default function WorkerDossierModal({
                 </TabPanel>
             )}
 
-            {canAssignRoles && (
-                <TabPanel id="rights" active={activeTab}>
+            <TabPanel id="rights" active={activeTab}>
+                {canAssignRoles ? (
                     <DossierRights
                         workerId={d.worker.id}
                         isSelf={d.isSelf}
+                        wearsPostBundle={d.wearsPostBundle}
                         onChangePassword={d.openPasswordForm}
                         canResetPassword={d.canResetPassword}
                         onResetPassword={() => void d.handleResetPassword()}
@@ -350,8 +386,14 @@ export default function WorkerDossierModal({
                         onReopenFirstPassword={d.reopenFirstPassword}
                         isReopeningFirstPassword={d.isReopeningFirstPassword}
                     />
-                </TabPanel>
-            )}
+                ) : (
+                    <EmptyState
+                        icon={<ShieldOff size={20} aria-hidden="true" />}
+                        title="Права цієї людини змінює не ви"
+                        description={RIGHTS_TAB_REFUSAL}
+                    />
+                )}
+            </TabPanel>
         </Modal>
     );
 }

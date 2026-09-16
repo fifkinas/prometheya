@@ -283,6 +283,25 @@ export const SYSTEM_ROLE_RANK: Record<string, number> = {
 };
 
 /**
+ * The rank to judge somebody by: the server's answer, or this table.
+ *
+ * The table holds the seven builtin codes and nothing else, and most of the
+ * plant wears a post bundle («post_12» and the like) that is not among them —
+ * so every gate that read it straight saw rank 0 and offered a foreman's card
+ * to somebody the server then refused. Since «Л-2d» (fix 8) the rank rides on
+ * the row it belongs to: `role_rank` on a staff row, `rank` in check-session.
+ *
+ * The table stays as the fallback, for a phone still running yesterday's
+ * bundle against today's server: an old client keeps exactly the behaviour it
+ * had, and nothing here can read as «rank unknown, therefore rank 0» for a
+ * server that did answer.
+ */
+export const rankOf = (
+    serverRank: number | null | undefined,
+    roleCode: string | null | undefined,
+): number => serverRank ?? SYSTEM_ROLE_RANK[roleCode ?? ''] ?? 0;
+
+/**
  * Where each role sits in a list of roles, ascending — mirrors
  * ROLE_DISPLAY_ORDER in services/admin_service.py.
  *
@@ -406,6 +425,34 @@ export const isPostBundle = (role: string | null | undefined): boolean =>
  */
 export const systemRoleLabel = (role: string | null | undefined): string =>
     isPostBundle(role) ? '' : (role && SYSTEM_ROLE_LABELS[role]) || role || '';
+
+/**
+ * The same caption where the post is NOT already on screen beside it.
+ *
+ * `systemRoleLabel` answers a post bundle with nothing, which is right under a
+ * name in a roster — the post is the line above. It is wrong in a header or on
+ * a card that shows the bundle alone: there the empty string reads as a broken
+ * build, and since «Л-2c» moves the plant's foreman onto her post's own bundle
+ * it would be the first thing she sees («Л-2d», fix 8). Given the post's own
+ * name, the bundle is called by it — because that is exactly what it is.
+ *
+ * The fallback is deliberately not the raw `post_12`: a screen with no post
+ * name to hand says «Набір посади» rather than an internal code.
+ */
+export const bundleLabel = (
+    role: string | null | undefined,
+    postLabel: string | null | undefined,
+): string => (isPostBundle(role) ? postLabel?.trim() || 'Набір посади' : systemRoleLabel(role));
+
+/**
+ * Which kind of thing a rights row is, for the `Badge` beside its name.
+ *
+ * «Директор» and «Старший» exist twice over — as a POST in «Довідник посад» and
+ * as a BUNDLE in «Системні ролі» — and the two are edited on different screens
+ * by different rights. A list that shows both without saying which is which is
+ * the «rights read differently on different screens» complaint in miniature.
+ */
+export const BUNDLE_KIND_LABEL = { post: 'посада', bundle: 'набір прав' } as const;
 
 /**
  * Ukrainian → the latin code a «набір прав» is stored under.

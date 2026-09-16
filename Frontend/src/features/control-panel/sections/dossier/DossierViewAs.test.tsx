@@ -15,7 +15,9 @@ vi.mock('@/api/viewAs.api', () => ({
     viewAsApi: { current: vi.fn(), enter: vi.fn(), leave: vi.fn() },
 }));
 
-function renderSection(props: { workerRole?: string; viewerRole?: string } = {}) {
+function renderSection(
+    props: { workerRole?: string; workerRank?: number | null; viewerRole?: string } = {},
+) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -25,6 +27,7 @@ function renderSection(props: { workerRole?: string; viewerRole?: string } = {})
                 <DossierViewAs
                     workerId={7}
                     workerRole={props.workerRole ?? 'worker'}
+                    workerRank={props.workerRank ?? null}
                     viewerRole={props.viewerRole ?? 'programmer'}
                 />
             </ToastProvider>
@@ -32,13 +35,14 @@ function renderSection(props: { workerRole?: string; viewerRole?: string } = {})
     );
 }
 
-function session(permissions: string[]) {
+function session(permissions: string[], rank?: number) {
     return {
         status: 'success',
         worker_id: 'T001',
         full_name: 'Петренко Петро',
         role: 'programmer',
         permissions,
+        ...(rank === undefined ? {} : { rank }),
     };
 }
 
@@ -123,6 +127,8 @@ describe('DossierViewAs', () => {
     });
 
     it('offers nothing to press on somebody above the reader on the ladder', async () => {
+        // No rank on either side: the shipped map answers, as it does for a
+        // client older than the server that started sending one.
         vi.mocked(foremanApi.checkSession).mockResolvedValue(session(['view_as_other']));
         renderSection({ workerRole: 'shift_lead', viewerRole: 'hr' });
 
@@ -132,6 +138,18 @@ describe('DossierViewAs', () => {
                 'Дивитися очима можна лише того, хто не вищий за вас у драбині посад.',
             ),
         ).toBeInTheDocument();
+        expect(viewAsApi.enter).not.toHaveBeenCalled();
+    });
+
+    it('takes the ladder off the row, not off a map that never heard of the bundle', async () => {
+        // The director on his post's own bundle («Л-2d», fix 8): rank 6 from
+        // the server, 0 from the shipped map, which holds the seven builtin
+        // codes and nothing else. The HR manager used to be handed his screen
+        // and answered 403 by the server that had already said so.
+        vi.mocked(foremanApi.checkSession).mockResolvedValue(session(['view_as_other'], 4));
+        renderSection({ workerRole: 'post_2', workerRank: 6, viewerRole: 'hr' });
+
+        expect(await screen.findByRole('button', { name: 'Подивитися очима' })).toBeDisabled();
         expect(viewAsApi.enter).not.toHaveBeenCalled();
     });
 });

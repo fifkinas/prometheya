@@ -24,7 +24,7 @@ import {
 } from '@/components/ui';
 import { staffKeys } from '@/api/queryKeys';
 import { formatFullDate } from '@/lib/date';
-import { FULL_AUTHORITY_RANK, SYSTEM_ROLE_RANK } from '@/lib/roles';
+import { FULL_AUTHORITY_RANK, rankOf } from '@/lib/roles';
 
 /**
  * «Принтери та формати» — the machines, their rolls, and what prints on each.
@@ -249,7 +249,18 @@ function KioskPasswordCard({ canEmergencyReset }: { canEmergencyReset: boolean }
     );
 }
 
-export default function PrintersTab({ viewerRole }: { viewerRole: string }) {
+export default function PrintersTab({
+    viewerRole,
+    viewerRank = null,
+}: {
+    viewerRole: string;
+    /**
+     * The viewer's own rank, from the server («Л-2d», fix 8). The table below
+     * knows the seven builtins only, so a director appointed BY POST read as
+     * rank 0 and lost the emergency reset on the one screen that has it.
+     */
+    viewerRank?: number | null;
+}) {
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
@@ -553,7 +564,7 @@ export default function PrintersTab({ viewerRole }: { viewerRole: string }) {
                 sizes: it is device administration, and MANAGE_SYSTEM is the
                 right that opens both. */}
             <KioskPasswordCard
-                canEmergencyReset={(SYSTEM_ROLE_RANK[viewerRole] ?? 0) >= FULL_AUTHORITY_RANK}
+                canEmergencyReset={rankOf(viewerRank, viewerRole) >= FULL_AUTHORITY_RANK}
             />
 
             <Modal

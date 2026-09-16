@@ -274,18 +274,23 @@ describe('PeopleTab', () => {
         ).toEqual(['Дані', 'Явка', 'Виробіток', 'Права', 'Журнал']);
     });
 
-    it('hides «Права» and «Журнал» from a viewer who cannot hand rights out', async () => {
-        // «Права» reads `assign_roles` (D1); «Журнал» is drawn behind
-        // `manage_system`, the narrower of the two rights that reach the
-        // per-person journal endpoint. A foreman opening either tab would get
-        // «Недостатньо прав» — better not drawn.
+    it('keeps «Права» for a viewer who cannot hand any out, and hides «Журнал»', async () => {
+        // «Л-2d», fix 6: «Права» is built for every reader and its panel names
+        // whose right it is — a tab that was there on one card and gone on the
+        // next is the «rights read differently on different screens»
+        // complaint said in tabs. «Журнал» really does disappear: it reads
+        // /admin/worker/:id/journal behind `manage_system`, and an empty state
+        // there would only be a second copy of the same sentence.
         const user = userEvent.setup();
         renderTab({ canManageSystem: false });
 
         await user.click(screen.getByText('Петренко Петро'));
 
-        expect(within(personTabs()).queryByRole('tab', { name: 'Права' })).not.toBeInTheDocument();
+        expect(within(personTabs()).getByRole('tab', { name: 'Права' })).toBeInTheDocument();
         expect(within(personTabs()).queryByRole('tab', { name: 'Журнал' })).not.toBeInTheDocument();
+
+        await user.click(within(personTabs()).getByRole('tab', { name: 'Права' }));
+        expect(screen.getByText('Права цієї людини змінює не ви')).toBeInTheDocument();
     });
 
     it('shows the chosen person and not the previous one after switching', async () => {

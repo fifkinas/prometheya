@@ -186,6 +186,18 @@ export const SystemRoleSchema = z.object({
     /** «Директор» — the break-glass account; it can be edited, never deleted. */
     is_protected: z.boolean(),
     /**
+     * A post's own bundle, named after the post and edited only from its row
+     * in «Довідник посад» («Л-2d», fix 2).
+     *
+     * These rows arrive only when the panel asks for them
+     * (`include_posts=true`, MANAGE_SYSTEM), and the list draws them as a
+     * separate read-only group: most of the plant wears one, so the list in
+     * «Системні ролі» without them is a map missing the roads people drive on.
+     * Defaulted rather than required — an older server sends no such field and
+     * every row is then a system bundle, which is exactly what it used to be.
+     */
+    is_post_base: z.boolean().default(false),
+    /**
      * Rights this bundle may not be stripped of, sent rather than hardcoded
      * so the panel and `role_service.PROTECTED_PERMISSIONS` cannot drift.
      * Empty for every bundle but «Директор».
@@ -248,6 +260,17 @@ export const PostRightsSchema = z.object({
     permissions: z.array(z.string()),
     all_permissions: z.array(PermissionInfoSchema),
     viewer_permissions: z.array(z.string()),
+    /**
+     * Whether this viewer may SAVE the matrix below («Л-2d», fix 1).
+     *
+     * Reading a post's rights is `MANAGE_POSTS` and writing them is still
+     * `MANAGE_SYSTEM`, so the screen has a reader who is not a writer — the HR
+     * manager. `refusal` is the server's sentence to print instead of the save
+     * button. Defaulted to editable: an older server answers this route only to
+     * a writer, so the absence of the field means the reader is one.
+     */
+    editable: z.boolean().default(true),
+    refusal: z.string().nullable().default(null),
 });
 export type PostRights = z.infer<typeof PostRightsSchema>;
 
@@ -611,8 +634,18 @@ export const staffApi = {
      * The rights matrix: every «набір прав», the full list of rights, and the
      * two limits the server will enforce on this particular viewer.
      */
-    getSystemRoles: async (): Promise<SystemRolesPayload> => {
-        const data = await api.get<unknown>('/api/v1/admin/roles');
+    getSystemRoles: async (options?: { includePosts?: boolean }): Promise<SystemRolesPayload> => {
+        // `include_posts` is refused without MANAGE_SYSTEM, so it is asked for
+        // by the one screen that draws the post bundles and by nobody else —
+        // a caller that asked out of habit would lose the whole list to a 403.
+        // An options OBJECT rather than a bare boolean on purpose: react-query
+        // hands its own context to a bare `queryFn: staffApi.getSystemRoles`,
+        // and a positional flag would read that context as `true`.
+        const data = await api.get<unknown>(
+            options?.includePosts
+                ? '/api/v1/admin/roles?include_posts=true'
+                : '/api/v1/admin/roles',
+        );
         return validate(SystemRolesResponseSchema, data, 'admin/roles');
     },
 

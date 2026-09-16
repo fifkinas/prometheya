@@ -154,52 +154,100 @@ function renderWithRole(role: string) {
 }
 
 /**
- * The landing is chosen by the session's PERMISSIONS, not by a list of role
- * names. The role list is what stranded «Програміст» — a role holding every
- * right there is — in the worker cabinet with no way out (owner, 28.08.2026).
+ * The landing is the SERVER's answer — `landing` and `admin_view` in
+ * check-session — not a rule the phone works out for itself («Л-2d», fix 7i).
+ *
+ * It used to be worked out here, first from a list of role names, which
+ * stranded «Програміст» — a role holding every right there is — in the worker
+ * cabinet with no way out (owner, 28.08.2026); then from the permission list
+ * plus the literal `role !== 'sub_admin'`, which reads as «a line worker» for
+ * the post bundle every foreman and senior on the plant wears. Rank and rights
+ * live on the server, so the answer is given where they are.
  */
 describe('MobileAuth landing', () => {
     beforeEach(() => {
         withSession(null);
     });
 
-    it('sends whoever may open the control panel to the control panel', async () => {
-        withSession(['access_control_panel', 'view_all_logs']);
+    it('sends to the control panel whoever the server lands there', async () => {
+        withSession(['access_control_panel', 'view_all_logs'], { landing: 'control_panel' });
         renderWithRole('super_admin');
         expect(await screen.findByText('control-panel-page')).toBeInTheDocument();
     });
 
     // The regression this describe exists for.
     it('sends «Програміст» to the control panel too, though no list names it', async () => {
-        withSession(['access_control_panel', 'view_all_logs', 'delete_action_logs']);
+        withSession(['access_control_panel', 'view_all_logs', 'delete_action_logs'], {
+            landing: 'control_panel',
+        });
         renderWithRole('programmer');
         expect(await screen.findByText('control-panel-page')).toBeInTheDocument();
     });
 
     it('sends hr to the hr dashboard', async () => {
-        withSession(['view_all_logs']);
+        withSession(['view_all_logs'], { landing: 'hr' });
         renderWithRole('hr');
         expect(await screen.findByText('hr-dashboard-page')).toBeInTheDocument();
     });
 
     // The bug the older half of this file exists for: a management bundle
     // used to fall through to the plain worker dashboard with no way into the
-    // foreman panel. `sub_admin` stays a named branch — its holders get the
-    // shortcut over their cabinet, not a redirect, even when elite access
-    // puts `access_control_panel` in their session.
-    it('gives «Бригадир» the admin view with the foreman panel button', () => {
+    // foreman panel.
+    it('gives «Бригадир» the admin view with the foreman panel button', async () => {
+        withSession(['submit_reports', 'print_for_others'], {
+            landing: 'cabinet',
+            admin_view: true,
+        });
         renderWithRole('sub_admin');
-        expect(screen.getByText('admin-dashboard-stub')).toBeInTheDocument();
+        expect(await screen.findByText('admin-dashboard-stub')).toBeInTheDocument();
         expect(screen.getByText('Відкрити панель бригадира')).toBeInTheDocument();
     });
 
-    it('leaves a non-bundle code on the worker dashboard rather than guessing', async () => {
-        // `shift_supervisor` is a POST code, and the foreign key on
-        // workers.system_role refuses it: «Ж-1b» brought «Керівник зміни» back
-        // as a bundle, but under the code `shift_lead`, precisely so the two
-        // namespaces stay apart. If the old string ever reached this screen it
-        // must land somewhere honest, not in a panel whose every request the
-        // server would refuse.
+    it('gives the same admin view to a foreman on his post’s own bundle', async () => {
+        // What «Л-2c» makes of the plant's one foreman the morning after: the
+        // code becomes `post_12`, which no literal and no local rank table
+        // names. The server answers the same two flags for it, so the screen
+        // is the same screen.
+        withSession(['submit_reports', 'print_for_others'], {
+            landing: 'cabinet',
+            admin_view: true,
+            role: 'post_12',
+        });
+        renderWithRole('post_12');
+        expect(await screen.findByText('admin-dashboard-stub')).toBeInTheDocument();
+        expect(screen.getByText('Відкрити панель бригадира')).toBeInTheDocument();
+    });
+
+    it('keeps a foreman whose panel right was ticked by hand in his cabinet', async () => {
+        // Owner decision 26 of 12.09.2026: the control panel stays a personal
+        // tick, and a tick must not move a foreman's phone into a desktop
+        // screen. The server weighs rank as well as the right, and answers
+        // «cabinet» — the phone obeys it and draws the button instead.
+        withSession(['submit_reports', 'access_control_panel', 'print_for_others'], {
+            landing: 'cabinet',
+            admin_view: true,
+        });
+        renderWithRole('post_12');
+
+        expect(await screen.findByText('admin-dashboard-stub')).toBeInTheDocument();
+        expect(screen.queryByText('control-panel-page')).not.toBeInTheDocument();
+    });
+
+    it('reads a missing landing as the cabinet rather than guessing', async () => {
+        // An older server against a newer bundle. The cabinet is the screen
+        // everybody may open, so it is the safe default; guessing from the
+        // rights here is what the fix removed.
+        withSession(['access_control_panel', 'view_all_logs']);
+        renderWithRole('super_admin');
+
+        expect(await screen.findByText('worker-dashboard-stub')).toBeInTheDocument();
+        expect(screen.queryByText('control-panel-page')).not.toBeInTheDocument();
+    });
+
+    it('leaves a session it could not read on the worker dashboard', async () => {
+        // check-session answered «Недостатньо прав» (the `withSession(null)`
+        // of the `beforeEach`). A phone with no answer must land somewhere
+        // honest, not in a panel whose every request the server would refuse.
         renderWithRole('shift_supervisor');
         expect(await screen.findByText('worker-dashboard-stub')).toBeInTheDocument();
         expect(screen.queryByText('Відкрити панель бригадира')).not.toBeInTheDocument();
@@ -255,7 +303,7 @@ describe('MobileAuth landing', () => {
  */
 describe('MobileAuth as the worker cabinet', () => {
     it('shows the cabinet to a session the landing would redirect', async () => {
-        withSession(['access_control_panel']);
+        withSession(['access_control_panel'], { landing: 'control_panel' });
         vi.mocked(useWorkerAuth).mockReturnValue({
             status: 'success',
             message: '',

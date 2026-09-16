@@ -104,6 +104,33 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
      * «nobody»: no list is offered and nothing is refused.
      */
     const printReach = session?.status === 'success' ? (session.print_for ?? 'nobody') : 'nobody';
+    /**
+     * Which screen this phone opens on, decided by the server («Л-2d», fix 7i).
+     *
+     * Rank plus rights, not a role code: the three `'sub_admin'` literals that
+     * used to stand here would have sent the plant's one foreman into a desktop
+     * control panel the morning «Л-2c» moves her onto her post's own bundle.
+     * Absent — an older server, or the error answer — reads as «cabinet», the
+     * screen everybody can open.
+     */
+    const landing = session?.status === 'success' ? (session.landing ?? 'cabinet') : 'cabinet';
+    /**
+     * Whether the cabinet is the whole-plant roster instead of the one-person
+     * dashboard. The same reach that decides printing decides this: the list is
+     * for the person who may print for anybody on it.
+     */
+    const adminView = session?.status === 'success' ? (session.admin_view ?? false) : false;
+    /**
+     * The whole-plant roster, and the tab-less screen that goes with it.
+     *
+     * `/cabinet` wins over it: somebody who followed «Кабінет працівника» asked
+     * for their own day and their own labels, not for the plant list. The role
+     * literal this replaces could not tell the two apart because no holder of
+     * it ever reached `/cabinet`.
+     */
+    const plantRoster = adminView && !cabinet;
+    /** The bundle's own name, for the roster header's badge — see `bundleLabel`. */
+    const roleLabel = session?.status === 'success' ? (session.role_label ?? null) : null;
 
     const finishManagementLogin = async () => {
         // The 2FA poll has just set the cookie; ask the backend who it belongs
@@ -163,23 +190,28 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
     }
 
     if (status === 'success') {
-        // The landing is chosen by the session's permissions, not by a list of
-        // role names. A role list here is what stranded «Програміст» — every
-        // right there is, and a worker cabinet with no way out (28.08.2026) —
-        // and it is the same rule useManagementSession states: re-listing
-        // roles on the frontend once locked the director out of /director.
-        // `sub_admin` stays a named branch: its holders get the foreman
-        // shortcut over their cabinet rather than a redirect, and that is a
-        // different landing, not a different right.
-        if (!cabinet && role !== 'sub_admin') {
+        // The landing is the server's answer, not a list of role names. A role
+        // list here is what stranded «Програміст» — every right there is, and a
+        // worker cabinet with no way out (28.08.2026) — and it is the same rule
+        // useManagementSession states: re-listing roles on the frontend once
+        // locked the director out of /director.
+        //
+        // The foreman's «stay in the cabinet» arm used to be the literal
+        // `role !== 'sub_admin'`; it is now `landing === 'cabinet'`, which the
+        // server computes from rank and rights. It answers the same for every
+        // shape the plant actually wears — including a foreman whose panel
+        // right was ticked on by hand, who keeps the cabinet the literal gave
+        // him — and it keeps answering it once that foreman is moved onto a
+        // post bundle no literal can name («Л-2c»).
+        if (!cabinet) {
             // check-session is already in flight for the trainee-labels
             // button; the landing waits for the same answer instead of
             // guessing from the role and flashing the wrong screen.
             if (!sessionChecked) return <FullScreenLoader label="Перевіряємо сесію" />;
-            if (sessionPermissions.includes('access_control_panel')) {
+            if (landing === 'control_panel') {
                 return <Navigate to="/control-panel" replace />;
             }
-            if (sessionPermissions.includes('view_all_logs')) {
+            if (landing === 'hr') {
                 return <Navigate to="/hr-dashboard" replace />;
             }
         }
@@ -232,8 +264,9 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                     four screenfuls down. It now travels into the cabinet's
                     «Друк» tab, beside the button it belongs next to. The
                     foreman's admin view has no tabs, so it keeps the standing
-                    button. */}
-                {canPrintForTrainees && role === 'sub_admin' && (
+                    button — and «admin view» is now the server's word for that
+                    screen, not the role code it used to be spelled with. */}
+                {canPrintForTrainees && plantRoster && (
                     <div className="px-5 pt-5">
                         <Button
                             size="lg"
@@ -246,7 +279,7 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                     </div>
                 )}
 
-                {role === 'sub_admin' ? (
+                {plantRoster ? (
                     <div className="flex flex-col gap-4 p-5">
                         <Button
                             size="lg"
@@ -260,6 +293,11 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                             workerName={workerName}
                             workerNumber={workerNumber}
                             role={role}
+                            // The bundle's own name for the header badge: the
+                            // local map answers nothing for a post code, and a
+                            // blank badge over a name reads as a broken build.
+                            roleLabel={roleLabel}
+                            permissions={sessionPermissions}
                             // «Л-1d»: the name travels with the code, so the
                             // dialog asks «Яку етикетку друкуємо для {ПІБ}?»
                             // instead of «Хто ви сьогодні?» about a man who is

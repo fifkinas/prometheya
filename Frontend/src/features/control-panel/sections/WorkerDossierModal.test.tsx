@@ -157,6 +157,9 @@ function bundle(over: Partial<SystemRolesPayload['data'][number]> = {}) {
         is_management: false,
         long_session: false,
         is_protected: false,
+        // Never a post's own bundle: this route filters those out, and the
+        // dossier is the caller that must not ask for them.
+        is_post_base: false,
         locked_permissions: [],
         holders: 0,
         posts: 0,
@@ -562,7 +565,7 @@ describe('WorkerDossierModal gives the post’s rights back', () => {
         renderDossier({ canManageSystem: true });
         await showTab('Права');
 
-        expect(await screen.findByText(/База — за посадою/)).toBeInTheDocument();
+        expect(await screen.findByText('База:')).toBeInTheDocument();
         expect(
             screen.queryByRole('button', { name: 'Повернути права посади' }),
         ).not.toBeInTheDocument();
@@ -738,7 +741,7 @@ describe('WorkerDossierModal rights matrix', () => {
         renderDossier({ canManageSystem: true });
         await showTab('Права');
 
-        expect(await screen.findByText(/База — за посадою/)).toBeInTheDocument();
+        expect(await screen.findByText('База:')).toBeInTheDocument();
         expect(screen.getByText('Паяльщик')).toBeInTheDocument();
         expect(access()).not.toBeChecked();
 
@@ -1000,19 +1003,25 @@ describe('WorkerDossierModal rights tab gate', () => {
         renderDossier({ canAssignRoles: true, canManageSystem: false });
         await showTab('Права');
 
-        expect(await screen.findByText(/База — за посадою/)).toBeInTheDocument();
+        expect(await screen.findByText('База:')).toBeInTheDocument();
         expect(
             await screen.findByRole('switch', { name: /Доступ до панелі керування/ }),
         ).toBeInTheDocument();
     });
 
-    it('stays closed for manage_system alone, and asks the server for nothing', async () => {
+    it('names whose right it is for manage_system alone, and asks the server for nothing', async () => {
+        // «Л-2d», fix 6: the tab is built for every reader now. A tab that was
+        // simply absent on one card and present on another is the «rights read
+        // differently on different screens» complaint said in tabs — so it
+        // stays and says the rule instead of disappearing.
         renderDossier({ canManageSystem: true, canAssignRoles: false });
 
-        expect(await screen.findByRole('tab', { name: 'Дані' })).toBeInTheDocument();
-        expect(screen.queryByRole('tab', { name: 'Права' })).not.toBeInTheDocument();
-        // Both requests moved behind `assign_roles` with the tab; sending them
-        // anyway would put a red line on a working screen.
+        expect(await screen.findByRole('tab', { name: 'Права' })).toBeInTheDocument();
+        await showTab('Права');
+        expect(await screen.findByText('Права цієї людини змінює не ви')).toBeInTheDocument();
+        expect(screen.getByText(/має право «Призначає ролі»/)).toBeInTheDocument();
+        // The matrix is not drawn, so neither request is made: a tab that says
+        // whose right it is must not also fetch the rights.
         expect(staffApi.getSystemRoles).not.toHaveBeenCalled();
         expect(adminApi.getWorkerRights).not.toHaveBeenCalled();
     });
@@ -1258,7 +1267,7 @@ describe('WorkerDossierModal passwords', () => {
         renderDossier({ canManageSystem: true });
         await showTab('Права');
 
-        await screen.findByText(/База — за посадою/);
+        await screen.findByText('База:');
         expect(screen.queryByRole('button', { name: /Змінити пароль/ })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Скинути пароль/ })).not.toBeInTheDocument();
     });
@@ -1267,7 +1276,7 @@ describe('WorkerDossierModal passwords', () => {
         renderDossier({ canManageSystem: true, viewerCode: '007' });
         await showTab('Права');
 
-        await screen.findByText(/База — за посадою/);
+        await screen.findByText('База:');
         expect(screen.queryByRole('button', { name: /Змінити пароль/ })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Скинути пароль/ })).not.toBeInTheDocument();
     });
@@ -1430,17 +1439,21 @@ describe('WorkerDossierModal tabs', () => {
         expect(await screen.findByText('Історія відміток (Сьогодні)')).toBeInTheDocument();
     });
 
-    it('offers no «Права» tab to a viewer who cannot hand any out', () => {
+    it('still offers the «Права» tab to a viewer who cannot hand any out', () => {
+        // «Л-2d», fix 6 reversed the old rule: the tab used to be absent
+        // without `assign_roles`, so the same card carried four tabs for one
+        // reader and five for another with nothing saying why.
         renderDossier({ canAssignRoles: false });
 
         expect(screen.getByRole('tab', { name: 'Дані' })).toBeInTheDocument();
-        expect(screen.queryByRole('tab', { name: 'Права' })).not.toBeInTheDocument();
+        expect(screen.getByRole('tab', { name: 'Права' })).toBeInTheDocument();
     });
 
     it('falls back to «Дані» when the remembered tab is one this viewer cannot see', async () => {
         // A director's own browser, opened next by a foreman standing at it.
-        window.localStorage.setItem('director_dossier_tab', JSON.stringify('rights'));
-        renderDossier({ canAssignRoles: false });
+        // «Оплати» is the tab behind a right now that «Права» is always built.
+        window.localStorage.setItem('director_dossier_tab', JSON.stringify('pay'));
+        renderDossier({ canSeePay: false });
 
         expect(await screen.findByRole('tab', { name: 'Дані' })).toHaveAttribute(
             'aria-selected',

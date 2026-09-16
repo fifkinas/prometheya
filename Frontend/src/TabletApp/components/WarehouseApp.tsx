@@ -9,7 +9,7 @@ import { useWarehouseStore } from '@/store/useWarehouseStore';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useForemenQuery } from '@/features/staff/api/staffQueries';
 import { directorKeys } from '@/api/queryKeys';
-import { systemRoleLabel } from '@/lib/roles';
+import { bundleLabel } from '@/lib/roles';
 import { EmptyState, FullScreenLoader, useToast } from '@/components/ui';
 import { CatalogThumb } from '@/components/ui/CatalogThumb';
 import AppShell from '@/components/layout/AppShell';
@@ -30,6 +30,7 @@ export default function WarehouseApp() {
         isLoading: isAuthChecking,
         isReady,
         role,
+        roleLabel,
         permissions,
     } = useManagementSession('view_warehouse');
     const logout = useLogout();
@@ -121,7 +122,7 @@ export default function WarehouseApp() {
                 />
             }
             userName=""
-            roleLabel={systemRoleLabel(role)}
+            roleLabel={bundleLabel(role, roleLabel)}
             onLogout={() => void logout()}
             onOpenProfile={() => setProfileOpen(true)}
             permissions={permissions}

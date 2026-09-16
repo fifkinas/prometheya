@@ -30,6 +30,7 @@ import {
 } from '@/components/ui';
 import { staffApi, type ManagedSpecialization, type SystemRole } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
+import { BUNDLE_KIND_LABEL } from '@/lib/roles';
 import PostRightsModal from './PostRightsModal';
 import RoleBundleModal from './RoleBundleModal';
 
@@ -52,6 +53,22 @@ import RoleBundleModal from './RoleBundleModal';
  * fetched and then hidden is a matrix in somebody's browser.
  */
 
+/**
+ * The two kinds of row this panel draws, said in one word each («Л-2d», fix 3).
+ *
+ * Both lists below are named after the same things: since D1 a post's bundle
+ * carries the post's own label, so «Директор» the post and «Директор» the
+ * bundle sit on one screen under one word. The badge is what tells them apart
+ * on the row itself, where the heading above is out of sight.
+ */
+function KindBadge({ kind }: { kind: keyof typeof BUNDLE_KIND_LABEL }) {
+    return (
+        <Badge tone="neutral" size="sm">
+            {BUNDLE_KIND_LABEL[kind]}
+        </Badge>
+    );
+}
+
 function SortableSpecRow({
     spec,
     onInfo,
@@ -63,7 +80,12 @@ function SortableSpecRow({
 }: {
     spec: ManagedSpecialization;
     onInfo: (spec: ManagedSpecialization) => void;
-    /** Opens «Права посади» — absent for a viewer without MANAGE_SYSTEM. */
+    /**
+     * Opens «Права посади». Drawn for every reader of this panel since
+     * «Л-2d», fix 1: MANAGE_POSTS reads the post's rights and MANAGE_SYSTEM
+     * edits them, and the dialog itself says which of the two this is. It
+     * stays optional so a caller that has no editor to open may leave it out.
+     */
     onRights?: (spec: ManagedSpecialization) => void;
     retirePending: boolean;
     ratePending: boolean;
@@ -161,8 +183,18 @@ function SortableSpecRow({
 
 export default function SpecializationsPanel({
     canEditBundles = true,
+    canManageSystem = false,
 }: {
     canEditBundles?: boolean;
+    /**
+     * Whether the viewer holds `manage_system` («Л-2d», fix 2).
+     *
+     * Passed in rather than read off the roles payload, because it decides how
+     * that payload is ASKED for: the server refuses `include_posts=true` to
+     * anybody else, and a request made out of optimism would lose the whole
+     * list to a 403 instead of losing one group.
+     */
+    canManageSystem?: boolean;
 }) {
     const toast = useToast();
     const queryClient = useQueryClient();
@@ -182,9 +214,13 @@ export default function SpecializationsPanel({
     // Short staleTime, not the hour it used to be: since batch 10 the bundles
     // are editable from this very screen, and a stale matrix would offer a
     // right the director has just taken away.
+    // Post bundles ride along for a MANAGE_SYSTEM reader, under a key of their
+    // own so the dossier's shorter copy of this list is never served the
+    // longer one («Л-2d», fix 2).
+    const withPosts = canEditBundles && canManageSystem;
     const { data: rolesPayload } = useQuery({
-        queryKey: staffKeys.systemRoles(),
-        queryFn: staffApi.getSystemRoles,
+        queryKey: withPosts ? staffKeys.systemRolesWithPosts() : staffKeys.systemRoles(),
+        queryFn: () => staffApi.getSystemRoles({ includePosts: withPosts }),
         staleTime: 1000 * 60,
         enabled: canEditBundles,
     });
@@ -196,6 +232,11 @@ export default function SpecializationsPanel({
     const rolesInOrder = [...(rolesPayload?.data ?? [])].sort(
         (a, b) => a.display_order - b.display_order,
     );
+    // Two lists, not one sorted list with badges in it: a post's bundle is
+    // edited from its own row above and nowhere else, so mixing it into the
+    // editable list would be offering a click that ends in a refusal.
+    const systemBundles = rolesInOrder.filter((role) => !role.is_post_base);
+    const postBundles = rolesInOrder.filter((role) => role.is_post_base);
 
     // The prefix covers both the dictionary view and the assignable dropdowns.
     const refresh = () =>
@@ -335,7 +376,13 @@ export default function SpecializationsPanel({
                                     key={spec.id}
                                     spec={spec}
                                     onInfo={setInfoSpec}
-                                    {...(canEditBundles && { onRights: setRightsSpec })}
+                                    // Offered to every reader of this screen
+                                    // since «Л-2d» fix 1: the post's rights are
+                                    // READ on `manage_posts` — the right this
+                                    // whole panel opens on — and the dialog
+                                    // itself greys out for anybody who may not
+                                    // save them.
+                                    onRights={setRightsSpec}
                                     retirePending={retireMut.isPending}
                                     ratePending={rateMut.isPending}
                                     onRetire={(s) =>
@@ -385,7 +432,7 @@ export default function SpecializationsPanel({
                         права. Кому саме дати набір — вирішується у досьє працівника.
                     </p>
                     <div className="flex flex-col gap-2">
-                        {rolesInOrder.map((role) => (
+                        {systemBundles.map((role) => (
                             <button
                                 key={role.role}
                                 type="button"
@@ -394,6 +441,7 @@ export default function SpecializationsPanel({
                             >
                                 <span className="flex flex-wrap items-center gap-2">
                                     <span className="font-semibold text-ink">{role.label}</span>
+                                    <KindBadge kind="bundle" />
                                     {role.is_protected && (
                                         <Badge tone="warning" size="sm">
                                             Аварійний доступ
@@ -416,13 +464,60 @@ export default function SpecializationsPanel({
                                 </span>
                             </button>
                         ))}
-                        {rolesInOrder.length === 0 && (
+                        {systemBundles.length === 0 && (
                             <EmptyState
                                 title="Набори прав не завантажилися"
                                 description="Оновіть сторінку — система працює на зашитій карті прав."
                             />
                         )}
                     </div>
+
+                    {/* THE POSTS' OWN BUNDLES — read-only here («Л-2d», fix 2).
+                        Since D1 almost everybody on the plant wears one of
+                        these rather than a named bundle, so a list of seven
+                        system roles with «Бригадир» empty in it, while every
+                        foreman stands on a bundle this screen did not mention,
+                        is a map missing the roads people drive on. They are
+                        edited from the post's own row above — the button with
+                        the shield — and pressing one here says so. */}
+                    {postBundles.length > 0 && (
+                        <div className="mt-6 border-t border-line pt-5">
+                            <h3 className="mb-1 flex items-center gap-2 text-base font-semibold text-ink">
+                                <Briefcase size={16} aria-hidden="true" />
+                                Набори посад (лише перегляд)
+                            </h3>
+                            <p className="mb-4 text-xs text-ink-muted">
+                                Кожна посада має власний набір прав і зветься так само, як вона.
+                                Змінюють його у рядку посади вище, кнопкою «Права посади».
+                            </p>
+                            <div className="flex flex-col gap-2">
+                                {postBundles.map((role) => (
+                                    <button
+                                        key={role.role}
+                                        type="button"
+                                        className="flex w-full flex-col gap-1 rounded-md border border-line bg-canvas px-3 py-2.5 text-left transition-colors hover:border-accent/50"
+                                        onClick={() => setBundleEdit({ bundle: role })}
+                                    >
+                                        <span className="flex flex-wrap items-center gap-2">
+                                            <span className="font-semibold text-ink">
+                                                {role.label}
+                                            </span>
+                                            <KindBadge kind="post" />
+                                            {role.long_session && (
+                                                <Badge tone="info" size="sm">
+                                                    Вхід із паролем
+                                                </Badge>
+                                            )}
+                                        </span>
+                                        <span className="text-xs text-ink-muted">
+                                            Рівень: {role.rank} · Прав: {role.permissions.length} ·
+                                            Носять: {role.holders}
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
 
@@ -454,37 +549,39 @@ export default function SpecializationsPanel({
                             <span className="text-ink-muted">Осіб на посаді</span>
                             <span className="shrink-0 font-semibold">{infoSpec.holders ?? 0}</span>
                         </div>
+                        {/* The same button for a reader and for a writer: the
+                            dialog behind it opens read-only when the person
+                            may not save, and says whose right that is. A hint
+                            here INSTEAD of the button hid the rights of a post
+                            from the one person whose whole job is posts. */}
                         <div className="border-t border-line pt-3">
-                            {canEditBundles ? (
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => {
-                                        setRightsSpec(infoSpec);
-                                        setInfoSpec(null);
-                                    }}
-                                >
-                                    <ShieldCheck size={14} aria-hidden="true" />
-                                    Права посади
-                                </Button>
-                            ) : (
-                                <p className="text-xs text-ink-muted">
-                                    Посада сама несе базові права кожного, хто її обіймає. Змінює їх
-                                    «Директор» у «Правах посади».
-                                </p>
-                            )}
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                    setRightsSpec(infoSpec);
+                                    setInfoSpec(null);
+                                }}
+                            >
+                                <ShieldCheck size={14} aria-hidden="true" />
+                                Права посади
+                            </Button>
                         </div>
                     </div>
                 </Modal>
             )}
 
-            {/* «ПРАВА ПОСАДИ» — the post's own bundle, editable. */}
-            {rightsSpec && rolesPayload && (
+            {/* «ПРАВА ПОСАДИ» — the post's own bundle. Editable for a
+                MANAGE_SYSTEM holder, read-only for everybody else; the payload
+                is what the rank Select names its steps after, and a reader who
+                never asked for the bundle list simply gets the level as a
+                line. */}
+            {rightsSpec && (
                 <PostRightsModal
                     specId={rightsSpec.id}
                     specLabel={rightsSpec.label}
-                    payload={rolesPayload}
+                    {...(rolesPayload && { payload: rolesPayload })}
                     onClose={() => setRightsSpec(null)}
                 />
             )}

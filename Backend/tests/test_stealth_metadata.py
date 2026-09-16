@@ -274,3 +274,90 @@ async def test_the_job_says_nothing_when_nothing_expired(db, make_worker, sent):
     await stealth_expiry.expire_stealth()
 
     assert sent == []
+
+
+# --- Who may work the switches at all («Л-2d», fix 4) ------------------------
+
+
+async def test_a_switch_the_caller_may_not_work_is_refused_in_the_sentence_the_phone_was_given(
+    db, client, make_worker, auth_cookie
+):
+    """One rule, one wording.
+
+    `/foreman/check-session` ships this sentence as `guards.stealth.refusal`
+    and the dossier greys the switches with it; the save refuses with the same
+    string, imported rather than retyped, so a person who somehow reaches the
+    request is told exactly what the screen already said.
+    """
+    hr = await make_worker("hr")
+    worker = await make_worker("worker")
+
+    response = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        headers=auth_cookie(hr),
+        json=_stealth_payload(is_hidden=True),
+    )
+
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"] == "Стелс-режим змінює лише «Директор»."
+    await db.refresh(worker)
+    assert worker.is_hidden is False
+
+
+async def test_a_refused_stealth_switch_takes_nothing_else_with_it(
+    db, client, make_worker, auth_cookie
+):
+    """The reason the guard moved to the top of the save.
+
+    It used to be asked at the stealth block far below — after a post change
+    had already run `apply_post_rights`, which writes its own journal rows,
+    bumps the token and ends the person's sessions. One payload carrying both
+    a post change and a stealth flag therefore half-happened: the rights reset
+    landed, the refusal came back, and the person was signed out of a save
+    that «did not go through».
+    """
+    hr = await make_worker("hr")
+    worker = await make_worker("worker", specialization="solderer")
+    before = worker.token_version
+
+    response = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        headers=auth_cookie(hr),
+        json={"specialization": "welder", "is_hidden": True},
+    )
+
+    assert response.status_code == 403, response.text
+    await db.refresh(worker)
+    assert worker.specialization == "solderer", "the post change rode a refused save"
+    assert worker.is_hidden is False
+    # The half that cost the person their session. A refusal must leave them
+    # signed in on the phone they are holding.
+    assert worker.token_version == before
+
+
+async def test_a_switch_that_rides_along_unchanged_refuses_nobody(
+    db, client, make_worker, auth_cookie
+):
+    """«Changes stealth» is the question, not «mentions stealth».
+
+    The guard is asked before anything is staged, so it is asked about the
+    payload rather than about what the save would end up writing — and a
+    payload that carries the card's current visibility back beside the field
+    somebody did edit changes no switch. Judged by «mentions», this save would
+    come back with the stealth sentence, which names a switch nobody touched
+    and hides the edit that was actually refused: the ladder's own refusal, in
+    `test_specializations.py`, was answered this way for a whole afternoon.
+    """
+    hr = await make_worker("hr")
+    worker = await make_worker("worker", full_name="Шевченко Шевка")
+
+    response = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        headers=auth_cookie(hr),
+        json={"specialization": "welder", "full_name": "Шевченко Шевко", "is_hidden": False},
+    )
+
+    assert response.status_code == 200, response.text
+    await db.refresh(worker)
+    assert worker.full_name == "Шевченко Шевко"
+    assert worker.is_hidden is False

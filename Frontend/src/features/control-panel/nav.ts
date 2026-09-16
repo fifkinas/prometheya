@@ -56,3 +56,17 @@ export type TabId = (typeof NAV)[number]['id'];
 /** The Ukrainian name of a section, for saying where a search hit lives. */
 export const sectionLabel = (id: TabId): string =>
     NAV.find((item) => item.id === id)?.label ?? 'Панель керування';
+
+/**
+ * The sections a given set of rights opens, in nav order («Л-2d», fix 5).
+ *
+ * Two screens ask this and must not answer it differently: the panel itself,
+ * which has to say something other than a blank page when the answer is empty,
+ * and the dossier's rights matrix, where «Відкриває панель керування» has to
+ * name what it would actually open for THIS person — a right that opens a door
+ * onto nothing is the switch the owner reported as doing nothing.
+ */
+export const sectionsFor = (permissions: readonly string[]): string[] =>
+    NAV.filter((item) => !item.permission || permissions.includes(item.permission)).map(
+        (item) => item.label,
+    );

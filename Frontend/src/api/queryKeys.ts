@@ -110,6 +110,15 @@ export const staffKeys = {
     /** The «набори прав» and the rights matrix built from them (GET /admin/roles). */
     systemRoles: () => ['staff', 'system-roles'] as const,
     /**
+     * The same list with every post's own bundle in it («Л-2d», fix 2).
+     *
+     * A key of its own, nested under `systemRoles` so one prefix invalidation
+     * still refreshes both: the two answers differ, and the dossier — which
+     * names a bundle and places the viewer on the ladder — must not be handed
+     * the panel's longer list just because that screen was opened first.
+     */
+    systemRolesWithPosts: () => ['staff', 'system-roles', 'with-posts'] as const,
+    /**
      * The battery cards the print forms offer (GET /print/batteries).
      *
      * Deliberately not `directorKeys.batteries()`, though both read the same

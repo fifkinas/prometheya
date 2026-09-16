@@ -8,7 +8,7 @@ import { adminApi, type StaffMember } from '@/api/admin.api';
 import { postOptions, staffApi } from '@/api/staff.api';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { staffKeys } from '@/api/queryKeys';
-import { getRoleLabel, normalizeRoleKey, systemRoleLabel } from '@/lib/roles';
+import { bundleLabel, getRoleLabel, normalizeRoleKey } from '@/lib/roles';
 import { todayLocalISO } from '@/lib/date';
 import StaffCard, { type EditableField } from '@/MobileAuth/components/StaffCard';
 
@@ -16,6 +16,15 @@ interface AdminDashboardProps {
     workerName: string;
     workerNumber: string;
     role: string;
+    /**
+     * What that bundle is called, from the server.
+     *
+     * Null for a session answered by an older backend; the badge then falls
+     * back to the local map, which names the seven builtins.
+     */
+    roleLabel?: string | null;
+    /** This session's rights, from check-session — the gate below reads one. */
+    permissions?: string[];
     /**
      * Print for one of the cards, or for the reader when called bare.
      *
@@ -33,6 +42,8 @@ export function AdminDashboard({
     workerName,
     workerNumber,
     role,
+    roleLabel = null,
+    permissions = [],
     onPrintClick,
 }: AdminDashboardProps) {
     const logout = useLogout();
@@ -40,7 +51,20 @@ export function AdminDashboard({
     const confirm = useConfirm();
     const queryClient = useQueryClient();
 
-    const isSuperAdmin = role === 'super_admin';
+    /**
+     * Who sees the whole-plant Excel («Л-2d», fix 7iii).
+     *
+     * This was `role === 'super_admin'`, which is a name, not a right: the
+     * director on a post bundle would lose the card and the programmer never
+     * had it. `manage_system` is the same audience said as a right — today's
+     * plus the programmer.
+     *
+     * Deliberately NOT the server's own gate on this export
+     * (`download_excel`): every foreman holds that one, and this screen is a
+     * foreman's, so reading it here would put the plant's day on his phone.
+     * A narrower door than the route behind it is the safe direction.
+     */
+    const canExportPlantReport = permissions.includes('manage_system');
 
     const [search, setSearch] = useState('');
     const [reportDate, setReportDate] = useState<string>(todayLocalISO());
@@ -183,12 +207,14 @@ export function AdminDashboard({
                     screen names a bundle from rather than as a literal — one
                     place to rename a bundle, not eight.
 
-                    There is no second arm: MobileAuth draws this panel inside
-                    `role === 'sub_admin'` and hands the ordinary Dashboard to
-                    everybody else, so a caption for a director or for a
-                    «Керівник зміни» would be one nobody can reach. If the panel
-                    is ever opened to them, this line follows on its own. */}
-                <Badge tone="accent">{`${systemRoleLabel(role)} · ID ${workerNumber}`}</Badge>
+                    The map knows the seven builtins and nothing about a post
+                    bundle, and its caption for «post_12» is deliberately empty
+                    — which is right under a name in a roster and wrong here,
+                    where it would leave a bare « · ID 28» over the plant's one
+                    foreman the morning «Л-2c» moves her. The server sends the
+                    bundle's own name, which for a post clone IS the post's
+                    name, and `bundleLabel` pairs the two («Л-2d», fix 8). */}
+                <Badge tone="accent">{`${bundleLabel(role, roleLabel)} · ID ${workerNumber}`}</Badge>
             </div>
 
             {/* Search */}
@@ -235,7 +261,7 @@ export function AdminDashboard({
             </div>
 
             {/* Global Analytics Section */}
-            {isSuperAdmin && (
+            {canExportPlantReport && (
                 <Card padding="lg" className="mb-10 w-full">
                     <CardHeader
                         title={

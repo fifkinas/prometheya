@@ -44,6 +44,7 @@ from core.role_registry import (
     DEFAULT_ROLE_CODE,
     FULL_AUTHORITY_RANK,
     management_roles,
+    permissions_for_role,
     refresh_roles,
     role_rank,
     roles_snapshot,
@@ -239,36 +240,39 @@ async def _usage(db: AsyncSession, code: str) -> tuple[int, int]:
     return int(holders or 0), int(posts or 0)
 
 
-async def list_roles(db: AsyncSession) -> list[dict]:
+async def list_roles(db: AsyncSession, *, include_post_bases: bool = False) -> list[dict]:
     """Every bundle with its rights and how many people and posts rely on it.
 
     Read from the database, not from the cache: this is the screen the director
     edits, and it must show what was just saved rather than what the registry
     happened to have loaded.
 
-    Post bundles are filtered out: their screen is «Права посади» on the
-    dictionary row they belong to, and listing them here would offer every
-    post twice under two names.
+    Post bundles are filtered out by default: their screen is «Права посади» on
+    the dictionary row they belong to, and listing them beside the others would
+    offer every post twice under two names.
+
+    `include_post_bases` asks for them anyway, and the caller that does
+    («Л-2d», fix 2) draws them in a separate read-only group. The reason is
+    that most of the plant wears one: a director who opens «Системні ролі» and
+    finds «Бригадир» with nobody in it, while every foreman is on a bundle the
+    screen does not list, is looking at a map missing the roads people drive
+    on. Each row says which kind it is, so the two groups cannot be confused.
     """
     # Columns rather than the entity, here and everywhere else this module
     # reads a role it does not intend to edit — see `_load_role` for why.
-    rows = (
-        (
-            await db.execute(
-                select(
-                    Role.code,
-                    Role.label_uk,
-                    Role.rank,
-                    Role.display_order,
-                    Role.is_builtin,
-                    Role.is_management,
-                    Role.long_session,
-                ).where(Role.is_post_base.isnot(True))
-            )
-        )
-        .tuples()
-        .all()
+    query = select(
+        Role.code,
+        Role.label_uk,
+        Role.rank,
+        Role.display_order,
+        Role.is_builtin,
+        Role.is_management,
+        Role.long_session,
+        Role.is_post_base,
     )
+    if not include_post_bases:
+        query = query.where(Role.is_post_base.isnot(True))
+    rows = (await db.execute(query)).tuples().all()
     granted: dict[str, list[str]] = {}
     for role_code, permission_code in (
         await db.execute(select(RolePermission.role_code, RolePermission.permission_code))
@@ -311,6 +315,11 @@ async def list_roles(db: AsyncSession) -> list[dict]:
             "is_builtin": is_builtin,
             "is_management": is_management,
             "long_session": long_session,
+            # A post's own bundle, editable only through «Права посади» on the
+            # dictionary row that owns it. Always shipped, so a client that
+            # asked for these rows can tell the two kinds apart, and one that
+            # did not sees the field constantly false.
+            "is_post_base": bool(is_post_base),
             "is_protected": code == PROTECTED_ROLE_CODE,
             # The rights this bundle may not be stripped of. Sent rather than
             # hardcoded in the panel, so the two lists cannot drift apart.
@@ -323,7 +332,16 @@ async def list_roles(db: AsyncSession) -> list[dict]:
                 {"code": p.value, "label": PERMISSION_LABELS.get(p, p.value)} for p in visible(code)
             ],
         }
-        for code, label_uk, rank, display_order, is_builtin, is_management, long_session in rows
+        for (
+            code,
+            label_uk,
+            rank,
+            display_order,
+            is_builtin,
+            is_management,
+            long_session,
+            is_post_base,
+        ) in rows
     ]
     data.sort(key=lambda item: (item["display_order"], item["role"]))
     return data
@@ -703,3 +721,29 @@ def is_management_worker(worker: Worker) -> bool:
     reads any more.
     """
     return str(worker.system_role or "") in management_roles()
+
+
+def runs_a_brigade(role_code: str | None) -> bool:
+    """Does this bundle put somebody in charge of a brigade's materials?
+
+    The warehouse's «кому видаємо матеріал» list, and the answer to owner
+    decision 28 (12.09.2026, amended 14.09.2026): whoever files shifts for
+    other people but does not hold the control panel — foremen and seniors,
+    who receive solder, nickel strip and connectors for their own people and
+    hand them out. Shift leads and the director hold the panel in their bundle
+    and draw material through a foreman, not in person.
+
+    The client used to answer this with `FOREMAN_ROLES = new Set(['sub_admin'])`
+    — one literal role code, so a senior on his post's own bundle was invisible
+    to the warehouse, and the day the plant's one foreman moves onto hers
+    («Л-2c») the list would have emptied completely.
+
+    **The BUNDLE decides, never the person's effective set.** The control panel
+    is ticked per person (decision 26, 12.09.2026), and the plant's one foreman
+    carries exactly such a hand tick — reading `permissions_for(worker)` here
+    would drop her off the warehouse list because of a right that has nothing
+    to do with materials. A right ticked onto somebody's card changes what they
+    may open; it does not change whose brigade they run.
+    """
+    held = set(permissions_for_role(role_code))
+    return Permission.SUBMIT_REPORTS in held and Permission.ACCESS_CONTROL_PANEL not in held

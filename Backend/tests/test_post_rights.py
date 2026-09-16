@@ -416,3 +416,102 @@ async def test_seeding_a_bundle_translates_the_code_it_is_named_for(db):
     role = (await db.execute(select(Role).where(Role.code == post_role_code(spec.id)))).scalar_one()
     assert role.label_uk == ROLE_TRANSLATIONS[code]
     assert role.label_uk != code
+
+
+# --------------------------------------------------------------------------
+# «Л-2d», fix 1 — the screen has a reader who is not a writer
+# --------------------------------------------------------------------------
+
+
+async def test_hr_may_read_what_a_post_she_names_actually_grants(
+    db, client, make_worker, auth_cookie
+):
+    """Naming a post is HR's work; deciding what it may do is not.
+
+    That split stands — the PUT below is still MANAGE_SYSTEM — but it used to
+    be enforced by hiding the answer, so whoever named posts could not see
+    what the one they were naming grants. «This post does nothing» and «this
+    post opens the panel» is exactly what somebody needs before putting a
+    person on it.
+    """
+    hr = await make_worker("hr")
+    spec = await _spec(db, "solderer")
+
+    res = await client.get(
+        f"/api/v1/admin/specializations/{spec.id}/permissions", headers=auth_cookie(hr)
+    )
+
+    assert res.status_code == 200, res.text
+    data = res.json()["data"]
+    assert data["role_code"] == spec.default_role_code
+    assert Permission.PRINT_LABELS.value in data["permissions"]
+
+
+async def test_a_reader_who_may_not_save_is_told_so_before_the_form(
+    db, client, make_worker, auth_cookie
+):
+    """A read-only screen that looks editable is how somebody fills a form and
+    meets a 403 at the end of it. The server says `editable`, the client greys
+    the controls, and the sentence names who to ask."""
+    hr = await make_worker("hr")
+    spec = await _spec(db, "solderer")
+
+    res = await client.get(
+        f"/api/v1/admin/specializations/{spec.id}/permissions", headers=auth_cookie(hr)
+    )
+
+    assert res.status_code == 200, res.text
+    data = res.json()["data"]
+    assert data["editable"] is False
+    assert data["refusal"] == ("Права посади змінює «Директор». Ви бачите їх лише для перегляду.")
+
+
+async def test_the_director_is_told_he_may_save(db, client, make_worker, auth_cookie):
+    boss = await make_worker("super_admin")
+    spec = await _spec(db, "solderer")
+
+    res = await client.get(
+        f"/api/v1/admin/specializations/{spec.id}/permissions", headers=auth_cookie(boss)
+    )
+
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["editable"] is True
+    assert res.json()["data"]["refusal"] is None
+
+
+async def test_the_read_still_needs_one_of_the_two_rights(db, client, make_worker, auth_cookie):
+    """Dropping the read to MANAGE_POSTS is not opening it to the shop floor.
+
+    The refusal names both rights because either one opens the screen:
+    MANAGE_SYSTEM does not imply MANAGE_POSTS, so a bundle a director builds
+    could otherwise hold the key to the save and not to the screen.
+    """
+    foreman = await make_worker("sub_admin")
+    spec = await _spec(db, "solderer")
+
+    res = await client.get(
+        f"/api/v1/admin/specializations/{spec.id}/permissions", headers=auth_cookie(foreman)
+    )
+
+    assert res.status_code == 403, res.text
+    assert res.json()["detail"] == (
+        "Права посади бачить той, хто має право «Керує довідником посад» або «Керує системою»."
+    )
+
+
+async def test_reading_the_rights_is_not_permission_to_change_them(
+    db, client, make_worker, auth_cookie
+):
+    """The whole point of the split: HR opens the screen and the save is still
+    the director's. Asserted through the route rather than the service, because
+    it is the route's dependency that was changed."""
+    hr = await make_worker("hr")
+    spec = await _spec(db, "solderer")
+
+    res = await client.put(
+        f"/api/v1/admin/specializations/{spec.id}/permissions",
+        json={"rank": 3},
+        headers=auth_cookie(hr),
+    )
+
+    assert res.status_code == 403, res.text

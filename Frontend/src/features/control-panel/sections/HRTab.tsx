@@ -31,12 +31,12 @@ import {
     type RosterStatusFilter,
 } from './director.utils';
 import {
-    SYSTEM_ROLE_RANK,
     UNORDERED_SPEC,
     canManageRank,
     compareWorkers,
     getRoleLabel,
     normalizeRoleKey,
+    rankOf,
 } from '@/lib/roles';
 import { EMPLOYMENT_TINT, type EmploymentKind } from '@/lib/employment';
 import { useUiSettings } from '@/features/auth/hooks/useUiSettings';
@@ -68,6 +68,16 @@ interface HRTabProps {
      * screen telling her she has a right she does not have.
      */
     viewerRole: string;
+    /**
+     * The rank of that bundle, as the server computed it («Л-2d», fix 8).
+     *
+     * The code alone could not answer it: `SYSTEM_ROLE_RANK` has no row for the
+     * post bundle a foreman wears, so this screen read rank 0 for him and drew
+     * «Змінити посаду» on the card of somebody the server refuses — precisely
+     * the mismatch the rank ladder exists to prevent. `null` for an older
+     * server, and then the table decides as before.
+     */
+    viewerRank?: number | null;
     /**
      * The payroll number of whoever is looking. The calendar leaves them out
      * of their own day for the same reason the roster does — see the loop in
@@ -133,6 +143,7 @@ export default function HRTab({
     setAttDate,
     canDownload,
     viewerRole,
+    viewerRank = null,
     viewerCode,
 }: HRTabProps) {
     const { liveAttendance, workers } = data;
@@ -195,7 +206,7 @@ export default function HRTab({
      * one an HR manager holds with no other rights at all.
      */
     const roster = useMemo(() => {
-        const viewerRank = SYSTEM_ROLE_RANK[viewerRole] ?? 0;
+        const rank = rankOf(viewerRank, viewerRole);
         const result: Person[] = [];
         for (const worker of workers) {
             if (worker.is_hidden) continue;
@@ -245,7 +256,7 @@ export default function HRTab({
                 foreman: status.foreman ?? '',
                 markedClock: formatMarkClock(status.markedAt),
                 isPreliminary: status.isPreliminary,
-                canEditSpec: canManageRank(viewerRank, SYSTEM_ROLE_RANK[worker.system_role] ?? 0),
+                canEditSpec: canManageRank(rank, rankOf(worker.role_rank, worker.system_role)),
             });
         }
 
@@ -259,7 +270,7 @@ export default function HRTab({
                 { spec_order: b.specOrder, full_name: b.name, id: b.workerId },
             ),
         );
-    }, [workers, attendanceById, viewerRole, attDate, viewerCode]);
+    }, [workers, attendanceById, viewerRole, viewerRank, attDate, viewerCode]);
 
     // From `roster` and not from `visible`: closing a filter while the modal is
     // open must not close the modal underneath it.

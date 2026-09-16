@@ -80,7 +80,20 @@ export function useManagementSession(requiredPermission?: string) {
         isReady: permitted,
         workerId: data?.status === 'success' ? data.worker_id : null,
         role: data?.status === 'success' ? data.role : null,
+        // The rank of the bundle behind that code, answered by the server
+        // («Л-2d», fix 8). The screens used to look the code up in
+        // `SYSTEM_ROLE_RANK`, which has no row for the post bundle most of the
+        // plant wears, so a foreman read as rank 0 on every gate. `null` when
+        // an older server did not answer; `rankOf` falls back to the table.
+        rank: data?.status === 'success' ? (data.rank ?? null) : null,
+        // The bundle's own name, for the header badge. The local map knows the
+        // seven builtins and nothing about a post bundle, whose caption would
+        // otherwise be blank — see `bundleLabel`.
+        roleLabel: data?.status === 'success' ? (data.role_label ?? null) : null,
         permissions,
+        // What this session may NOT do, with the server's own sentence for
+        // each — see `guards` in the check-session schema.
+        guards: data?.status === 'success' ? (data.guards ?? null) : null,
         // Off the same answer, so the panel's first paint already knows how
         // this person wants their screens to look. Anything deeper in the tree
         // reads `useUiSettings`, which shares this query and cannot navigate.

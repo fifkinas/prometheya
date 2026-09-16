@@ -857,6 +857,15 @@ async def post_rights_payload(db: AsyncSession, spec_id: int, viewer: Worker) ->
 
     From the database and not the registry cache, like list_roles: this is
     the screen somebody edits, and it must show what was just saved.
+
+    The payload says whether this viewer may SAVE it, and refuses in a
+    sentence if not («Л-2d», fix 1). Reading a post's rights is now
+    `MANAGE_POSTS` and writing them is still `MANAGE_SYSTEM`, so for the first
+    time the screen has a reader who is not a writer — and a read-only screen
+    that looks editable is how somebody fills a form and meets a 403 at the end
+    of it. The honest pattern is the one `worker_rights_payload` already uses
+    for a person's own rights: the server says `editable`, the client greys the
+    controls and prints the reason beside them.
     """
     spec = (
         await db.execute(select(Specialization).where(Specialization.id == spec_id))
@@ -883,6 +892,9 @@ async def post_rights_payload(db: AsyncSession, spec_id: int, viewer: Worker) ->
         await db.execute(select(func.count(Worker.id)).where(Worker.system_role == row.code))
     ).scalar_one()
 
+    viewer_permissions = permissions_for(viewer)
+    editable = Permission.MANAGE_SYSTEM in viewer_permissions
+
     return {
         "spec_id": spec.id,
         "spec_code": spec.code,
@@ -895,7 +907,13 @@ async def post_rights_payload(db: AsyncSession, spec_id: int, viewer: Worker) ->
         "all_permissions": [
             {"code": p.value, "label": PERMISSION_LABELS.get(p, p.value)} for p in Permission
         ],
-        "viewer_permissions": [p.value for p in permissions_for(viewer)],
+        "viewer_permissions": [p.value for p in viewer_permissions],
+        # Whether the PUT behind this screen would be accepted, and the
+        # sentence to print instead of the save button when it would not.
+        "editable": editable,
+        "refusal": (
+            None if editable else "Права посади змінює «Директор». Ви бачите їх лише для перегляду."
+        ),
     }
 
 

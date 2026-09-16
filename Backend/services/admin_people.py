@@ -76,6 +76,12 @@ def normalized_worker_code(raw: str) -> str:
 PHONE_PREFIX = "+380"
 PHONE_DIGITS = 9
 
+# Why a stealth switch is refused, said once. The save route raises it and
+# `/foreman/check-session` ships it as `guards.stealth.refusal`, so the greyed
+# switch in the dossier and the 403 behind it are the same sentence — one rule
+# said one way, whichever of the two the person meets first.
+STEALTH_REFUSAL = "Стелс-режим змінює лише «Директор»."
+
 
 def normalized_phone(raw: str | None) -> str | None:
     """A typed number as the database stores it: «+380XXXXXXXXX», or None.
@@ -501,6 +507,87 @@ async def update_worker_profile(
 
     assert_can_manage(current_user, worker)
 
+    # Stealth is the DIRECTOR'S switch: it used to sit inside a super_admin-only
+    # branch, so a director toggling it in the dossier had the change silently
+    # dropped. Codes and rates above used to be super_admin-only for the same
+    # bad reason and now share this one boundary. None means "not in this
+    # payload" -- only fields the caller actually sent are judged or written.
+    # The level NUMBERS were swapped in batch 10, on the owner's instruction:
+    # they now climb with how much is hidden, so 3 is the most thorough. The
+    # columns did not move -- a number is a label on a combination of flags,
+    # and `is_hidden` alone is still what hides a person everywhere.
+    stealth_labels = {
+        "is_hidden": "рівень 3, повний",
+        "is_hidden_from_status": "рівень 1, статуси бригадирів",
+        "show_in_status_when_hidden": "рівень 2, видимий лише у статусах",
+        # Not a level at all -- a separate axis, judged by the same authority
+        # and written in the same breath. See get_public_leaderboard.
+        "is_hidden_from_rating": "поза рейтингом",
+    }
+    requested_stealth = {
+        field: value for field in stealth_labels if (value := getattr(data, field)) is not None
+    }
+    # For the flags above, None means "not in this payload". For a date and a
+    # free-text reason it cannot: None is also how the dossier says «безстроково»
+    # and «без причини». model_fields_set is the only thing that separates
+    # "sent as null" from "not sent at all".
+    sent_until = "stealth_until" in data.model_fields_set
+    sent_reason = "stealth_reason" in data.model_fields_set
+
+    # The state this payload ASKS for, computed before anything is written and
+    # read again by the stealth block at the bottom, which no longer works any
+    # of it out for itself. Judging the worker object after mutating it would
+    # leave a rejected edit sitting dirty in the session, to fail at some later
+    # flush -- far from here and unable to explain itself.
+    #
+    # Rating exclusion is deliberately not part of `is_stealthed`: it keeps a
+    # name off one board, it does not hide a person from the plant.
+    new_reason = (
+        (data.stealth_reason or "").strip() if sent_reason else (worker.stealth_reason or "")
+    )
+    new_until = data.stealth_until if sent_until else worker.stealth_until
+    is_stealthed = bool(
+        requested_stealth.get("is_hidden", worker.is_hidden)
+        or requested_stealth.get("is_hidden_from_status", worker.is_hidden_from_status)
+    )
+    # Whether any of that MOVES a switch, which is a different question from
+    # whether the payload mentions one. A save composed by hand — and the
+    # dossier itself before it learned to send only what changed — carries the
+    # card's current visibility back with the field somebody did edit; a rule
+    # read off «mentions» would then answer the stealth sentence to a foreman
+    # whose real refusal is the rank ladder, and would hide that ladder behind
+    # a switch he never touched. When the asked-for state is «not hidden», a
+    # leftover reason or deadline still counts: the block below clears both,
+    # and clearing is a change.
+    stealth_moves = any(
+        getattr(worker, field) != value for field, value in requested_stealth.items()
+    )
+    if requested_stealth or sent_until or sent_reason:
+        if is_stealthed:
+            stealth_moves = (
+                stealth_moves
+                or new_reason != (worker.stealth_reason or "")
+                or new_until != worker.stealth_until
+            )
+        else:
+            stealth_moves = stealth_moves or bool(worker.stealth_reason or worker.stealth_until)
+
+    # The second authority question of this save, asked here beside the first
+    # and before a single field is staged («Л-2d», fix 4). It used to be asked
+    # at the stealth block far below — after a post change had already run
+    # `apply_post_rights`, which writes its own journal rows, bumps the token
+    # and ends the person's sessions. One payload carrying both a post change
+    # and a stealth flag therefore half-happened: the rights reset landed, the
+    # refusal came back, and the person was signed out of a save that «did not
+    # go through». Nothing here is computed on the way down — the question is
+    # about the payload and the caller — so nothing forced it to wait.
+    #
+    # The sentence is the one `/foreman/check-session` ships as
+    # `guards.stealth.refusal`, word for word: the greyed switch and the
+    # refusal behind it are one rule and must not drift into two wordings.
+    if stealth_moves and not has_full_authority(current_user):
+        raise HTTPException(status_code=403, detail=STEALTH_REFUSAL)
+
     old_spec = worker.specialization
     new_spec = data.specialization if data.specialization else None
     # The save is composed into lists by AUDIENCE rather than into one sentence,
@@ -705,60 +792,14 @@ async def update_worker_profile(
             changes.append(f"може відмічати себе: {'Так' if data.can_mark_self else 'Ні'}")
         worker.can_mark_self = data.can_mark_self
 
-    # Stealth is the DIRECTOR'S switch: it used to sit inside a super_admin-only
-    # branch, so a director toggling it in the dossier had the change silently
-    # dropped. Codes and rates above used to be super_admin-only for the same
-    # bad reason and now share this one boundary. None means "not in this
-    # payload" -- only fields the caller actually sent are judged or written.
-    # The level NUMBERS were swapped in batch 10, on the owner's instruction:
-    # they now climb with how much is hidden, so 3 is the most thorough. The
-    # columns did not move -- a number is a label on a combination of flags,
-    # and `is_hidden` alone is still what hides a person everywhere.
-    stealth_labels = {
-        "is_hidden": "рівень 3, повний",
-        "is_hidden_from_status": "рівень 1, статуси бригадирів",
-        "show_in_status_when_hidden": "рівень 2, видимий лише у статусах",
-        # Not a level at all -- a separate axis, judged by the same authority
-        # and written in the same breath. See get_public_leaderboard.
-        "is_hidden_from_rating": "поза рейтингом",
-    }
-    requested_stealth = {
-        field: value for field in stealth_labels if (value := getattr(data, field)) is not None
-    }
-    # For the flags above, None means "not in this payload". For a date and a
-    # free-text reason it cannot: None is also how the dossier says «безстроково»
-    # and «без причини». model_fields_set is the only thing that separates
-    # "sent as null" from "not sent at all".
-    sent_until = "stealth_until" in data.model_fields_set
-    sent_reason = "stealth_reason" in data.model_fields_set
-
     # The third audience list, declared out here because the block that fills it
     # is conditional and the plant-wide log below is not. Nothing in it ever
     # reaches the per-person journal — see the note at the journal write.
     stealth_changes: list[str] = []
 
+    # The authority for this block, and every value it works on, were settled at
+    # the top of the function beside `assert_can_manage` — see the note there.
     if requested_stealth or sent_until or sent_reason:
-        if not has_full_authority(current_user):
-            raise HTTPException(
-                status_code=403, detail="Стелс-режим може змінювати лише «Директор»"
-            )
-
-        new_reason = (
-            (data.stealth_reason or "").strip() if sent_reason else (worker.stealth_reason or "")
-        )
-        new_until = data.stealth_until if sent_until else worker.stealth_until
-        # The state this payload ASKS for, computed before anything is written.
-        # Judging the worker object after mutating it would leave a rejected
-        # edit sitting dirty in the session, to fail at some later flush -- far
-        # from here and unable to explain itself.
-        #
-        # Rating exclusion is deliberately not part of the test: it keeps a
-        # name off one board, it does not hide a person from the plant.
-        is_stealthed = bool(
-            requested_stealth.get("is_hidden", worker.is_hidden)
-            or requested_stealth.get("is_hidden_from_status", worker.is_hidden_from_status)
-        )
-
         # The reason used to be mandatory here and in ck_workers_stealth_reason
         # under it. The owner dropped that in batch 13: hiding somebody is
         # usually urgent and always logged -- AdminActionLog names who did it

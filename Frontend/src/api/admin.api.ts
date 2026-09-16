@@ -20,6 +20,26 @@ export const StaffMemberSchema = z.object({
     // The backend sends "" rather than null for an unassigned post.
     specialization: z.string(),
     system_role: z.string(),
+    // The rank of that bundle, computed by the server («Л-2d», fix 8).
+    //
+    // `SYSTEM_ROLE_RANK` below knows the seven builtin codes and nothing else,
+    // and `GET /admin/roles` leaves post bundles out — so every rank gate on a
+    // management screen read a foreman or a senior, who wears their post's own
+    // bundle, as a line worker and offered buttons the server refused. Optional
+    // because a phone may be running yesterday's bundle: absent falls back to
+    // the local table, which is what every one of these sites used to do.
+    role_rank: z.number().optional(),
+    // Whether this person runs a brigade — the issue-to list of
+    // «Видача матеріалу» (owner decision 28, amended 14.09.2026): whoever files
+    // shifts for other people and does not hold the control panel, which is
+    // foremen and seniors. It replaces `FOREMAN_ROLES`, a set holding the one
+    // literal `'sub_admin'`, which was blind to every post bundle.
+    //
+    // Computed on the BUNDLE, never on the person's effective rights: the panel
+    // is ticked per person, and the plant's one foreman carries exactly such a
+    // tick — through the effective set she would vanish from the warehouse list
+    // because of a right that has nothing to do with materials.
+    runs_a_brigade: z.boolean().optional(),
     is_hidden: z.boolean(),
     // Stealth level 1: hidden only from the «Статуси бригадирів» board.
     // is_hidden above is level 3 — hidden everywhere and unmarkable.
@@ -98,6 +118,12 @@ export const StaffMemberSchema = z.object({
     // runs on: the mark is written when the shift is submitted, so a row for
     // yourself is a row nobody ever taps.
     can_mark_self: z.boolean().optional(),
+    // Whether that switch means anything for this person: the rank floor and
+    // the one excluded bundle, answered by `self_attendance` («Л-2d», fix 4).
+    // The dossier used to decide it by role name — «not `worker` and not `hr`»
+    // — which calls every post bundle management, so a welder on his post's own
+    // bundle was shown a switch that saves and then changes nothing.
+    marks_own_hours: z.boolean().optional(),
     // Which photograph is current, or null when the person has none. The
     // number, never the image: this roster is refetched every two minutes on
     // every management screen. It goes into the <img> URL, and that is what
@@ -147,9 +173,6 @@ export const ArchivedCardSchema = ArchivedWorkerSchema.extend({
     employed_since: z.string().nullable(),
 });
 export type ArchivedCard = z.infer<typeof ArchivedCardSchema>;
-
-/** Roles that may be handed material from the warehouse. */
-const FOREMAN_ROLES = new Set(['sub_admin']);
 
 /**
  * The full profile payload.
@@ -648,6 +671,19 @@ export const adminApi = {
         }),
 };
 
-/** Shared by the warehouse screen and the director's warehouse tab. */
+/**
+ * Who material may be issued to — shared by the warehouse screen and the
+ * director's warehouse tab.
+ *
+ * The server answers it per row («Л-2d», fix 7ii): whoever files shifts for
+ * other people and does not hold the control panel in their bundle, which is
+ * the foremen and the seniors. This used to be `FOREMAN_ROLES`, a set holding
+ * the single literal `'sub_admin'` — blind to every post bundle, so a senior
+ * on his post's own base was invisible to the warehouse, and the day the
+ * plant's one foreman moves onto hers («Л-2c») the list would have emptied.
+ *
+ * A row from an older server carries no answer; it is left off rather than
+ * guessed at, because the old guess is the thing being replaced.
+ */
 export const selectForemen = (staff: StaffMember[]): StaffMember[] =>
-    staff.filter((w) => FOREMAN_ROLES.has(w.system_role));
+    staff.filter((w) => w.runs_a_brigade === true);

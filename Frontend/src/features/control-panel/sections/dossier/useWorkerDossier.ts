@@ -39,6 +39,7 @@ import {
     SYSTEM_ROLE_LABELS,
     SYSTEM_ROLE_RANK,
     getRoleLabel,
+    isPostBundle,
     normalizeRoleKey,
 } from '@/lib/roles';
 
@@ -71,6 +72,17 @@ export interface WorkerDossierParams {
     viewerCode: string | null;
     /** The viewer's own system role: it decides which roles may be handed out. */
     viewerRole: string;
+    /**
+     * The viewer's own rank, as the server answered it («Л-2d», fix 8).
+     *
+     * The ladder below used to be read out of `GET /admin/roles`, which does
+     * not list post bundles — and a foreman, a senior and the group leader all
+     * wear one. Their rank came back 0, so the dossier offered them nothing and
+     * refused them everything, while the server had them at 3, 1 and 4. Null
+     * from a caller that has no session answer to hand; the old lookup is still
+     * the fallback.
+     */
+    viewerRank?: number | null;
     liveAttendance: LiveAttendanceRow[];
     /** The day the panel is showing — a reset and an override act on it. */
     attDate: string;
@@ -115,6 +127,7 @@ export function useWorkerDossier({
     canEditContacts,
     viewerCode,
     viewerRole,
+    viewerRank: serverViewerRank = null,
     liveAttendance,
     attDate,
     loadData,
@@ -162,7 +175,7 @@ export function useWorkerDossier({
     // does their naming.
     const { data: rolesPayload } = useQuery({
         queryKey: staffKeys.systemRoles(),
-        queryFn: staffApi.getSystemRoles,
+        queryFn: () => staffApi.getSystemRoles(),
         enabled: canAssignRoles,
         staleTime: 1000 * 60,
     });
@@ -409,7 +422,11 @@ export function useWorkerDossier({
     const roleRankOf = (code: string) =>
         serverRoles.find((r) => r.role === code)?.rank ?? SYSTEM_ROLE_RANK[code] ?? 0;
 
-    const viewerRank = roleRankOf(viewerRole);
+    // Whoever is reading. The server's answer first — it is the only one that
+    // knows a post bundle's rank, since `GET /admin/roles` leaves post bundles
+    // out and the shipped table has a row for the seven builtins only. The
+    // lookup stays as the fallback for a caller that has no session in hand.
+    const viewerRank = serverViewerRank ?? roleRankOf(viewerRole);
 
     // Pay is a director's business and nobody else's. The endpoint behind this
     // form writes rates only for full authority, and /admin/leaderboard now
@@ -869,6 +886,15 @@ export function useWorkerDossier({
          * the header only when non-null — «post_17» is not a title.
          */
         roleBadge,
+        /**
+         * Whether the base under the «Права» tab is the POST's own bundle
+         * («Л-2d», fix 3).
+         *
+         * The rights payload can only say the bundle's NAME, and since D1 a
+         * post's bundle carries the post's name — so the two kinds print one
+         * word. Answered here, from the role code, once for both frames.
+         */
+        wearsPostBundle: isPostBundle(worker.system_role),
         passwordFormOpen,
         openPasswordForm: () => setPasswordFormOpen(true),
         closePasswordForm: () => setPasswordFormOpen(false),

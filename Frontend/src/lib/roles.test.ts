@@ -24,6 +24,7 @@ import {
     getWorkerSpec,
     isPostBundle,
     normalizeRoleKey,
+    rankOf,
     systemRoleLabel,
     tradeGroupOf,
     TRADE_GROUPS,
@@ -141,6 +142,41 @@ describe('system role ladder', () => {
  * 6 that are genuinely different, so the column has stopped being a workaround
  * and become what the panel reads the org chart off.
  */
+/**
+ * Which rank a screen judges somebody by («Л-2d», fix 8).
+ *
+ * Every gate here used to read `SYSTEM_ROLE_RANK` straight, and that map holds
+ * the seven builtin codes and nothing else — so the post bundle most of the
+ * plant wears fell through to 0, and a foreman's card was offered to whoever
+ * the server then refused. The server answers now; the map is the fallback for
+ * a client older than the server, and never a verdict of its own.
+ */
+describe('rankOf', () => {
+    it('believes the server over the shipped map', () => {
+        // «Груп лідер» on her post's own bundle: the map has never heard of
+        // `post_12`, and the server says 4.
+        expect(rankOf(4, 'post_12')).toBe(4);
+        // Even when the map does know the code and disagrees — the row is the
+        // truth, the map is yesterday's copy of it.
+        expect(rankOf(4, 'sub_admin')).toBe(4);
+    });
+
+    it('reads a real zero as a rank, not as an unanswered question', () => {
+        // `?? `, never `||`: rank 0 is «Працівник», which is an answer.
+        expect(rankOf(0, 'sub_admin')).toBe(0);
+    });
+
+    it('falls back to the map when the server sent no rank', () => {
+        expect(rankOf(undefined, 'sub_admin')).toBe(3);
+        expect(rankOf(null, 'hr')).toBe(4);
+    });
+
+    it('answers zero for a code nobody knows, and for nothing at all', () => {
+        expect(rankOf(null, 'post_12')).toBe(0);
+        expect(rankOf(null, null)).toBe(0);
+    });
+});
+
 describe('system role display order', () => {
     it('mirrors the display_order column of BUILTIN_ROLES', () => {
         expect(SYSTEM_ROLE_ORDER).toEqual({

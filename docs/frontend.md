@@ -436,6 +436,31 @@ either screen offers the list at all is decided by one server flag,
 post's ділянка, so a client that recomputed it would get it wrong for exactly
 the person this batch was about.
 
+**«Л-2d» (16.09.2026) finished that argument for the role code itself: no screen
+works out a rank, a caption or a landing from `system_role` any more.** The code
+is `post_{spec.id}` for most of the plant, and the client's own table of role
+codes — `SYSTEM_ROLE_RANK` in `lib/roles.ts` — has a row for the seven builtins
+and for nothing else, so every rank gate read a foreman as a line worker and
+offered him buttons the server then answered 403 to. The answers now ride on the
+wire: `rank`, `role_label`, `landing`, `admin_view` and `guards` on
+check-session; `role_rank`, `runs_a_brigade` and `marks_own_hours` on every staff
+row. Three rules hold the client side together.
+
+- **`rankOf(serverRank, roleCode)` is the one reader**, and it falls back to the
+  table only when the field is absent — an old bundle cached on a phone, never a
+  present answer. It is written with `??`, not `||`: rank 0 is a real answer and
+  `||` would push a line worker back onto the table that cannot name his bundle.
+- **The warehouse's «кому видаємо» list is `runs_a_brigade` and no longer a set
+  of literals.** `FOREMAN_ROLES = {'sub_admin'}` is gone; `selectForemen` filters
+  the flag the server computed from the BUNDLE's rights, so a panel right ticked
+  onto one person's card — which the plant's one foreman carries — changes what
+  she may open and not who receives material.
+- **A caption for a post bundle comes from the row, and says which kind it is.**
+  `systemRoleLabel` still answers nothing for a `post_\d+` code, deliberately;
+  the screens that draw a person print `role_label` beside a `Badge` reading
+  «посада» or «набір прав», because «Директор» is both a post and a bundle and a
+  card that shows the word alone cannot say which one somebody is wearing.
+
 - **The roster is the list; attendance is a lookup.** Build a
   `Map<worker_id, LiveAttendanceRow>` and iterate `workers` — never the other
   way round, or the screen can only show people somebody has already touched.
@@ -814,6 +839,43 @@ strip reads as a broken build — but with `print_for` at «nobody» its body is
 server's own refusal, word for word, and one line saying where a person prints
 their own labels. No roster request is made at all: `useWorkersQuery` is handed
 `null`. A refusal said before the request beats the same refusal four taps later.
+
+### A tab that vanishes, a panel that opens empty, a switch that does nothing
+
+Three ways a screen used to answer «you may not» by saying nothing at all, all
+closed in «Л-2d» (16.09.2026). The owner's complaint was one sentence — rights
+«behave strangely» — and every instance of it was a screen that knew the rule
+and drew a hole instead of saying it.
+
+- **The «Права» tab is always built.** `WorkerDossierModal` used to leave it out
+  of the strip without `assign_roles`, so a foreman opening a card saw four tabs
+  where the office sees five and had nothing to ask about. It is drawn for
+  everybody now; without the right its body is an `EmptyState` carrying the
+  server's own rule — «Права змінює той, хто має право «Призначає ролі».» A
+  refusal names a right and the person to ask; an absence names nothing.
+- **«Права посади» opens read-only rather than not at all.** Its GET asks for
+  `MANAGE_POSTS` or `MANAGE_SYSTEM` and answers `editable` with the sentence for
+  the other case, so whoever keeps the dictionary sees what a post hands out and
+  the screen says who changes it. The PUT is unmoved.
+- **The `access_control_panel` row prints the sections it would open for THIS
+  person**, computed from NAV against their effective rights — «Відкриє розділи:
+  Огляд, Якість, Батареї, Люди», or «Жодного розділу» beside the right that
+  would open the first one. Ticking a panel right that opens nothing was the
+  purest form of the complaint: the save succeeded, the person signed in, and
+  the panel was blank. `ControlPanel` no longer falls back to `'main'` on an
+  empty `visibleNav` either — it draws an `EmptyState` listing which right opens
+  which section.
+- **A greyed stealth switch carries the sentence the save would have answered
+  with.** `guards.stealth` ships `{editable, refusal}` from the very call the
+  save makes, so the dossier greys the switches with the server's own words
+  instead of drawing live controls that refuse on press. The save asks the same
+  question first, before a single field is staged — and asks it about a switch
+  that MOVES, not about a payload that merely carries the card's current
+  visibility back, or a foreman's real refusal (the rank ladder) would come back
+  wearing the stealth sentence.
+
+Every branch above has a test, which is where this item's coverage budget went:
+`WorkerDossierModal.test.tsx`, `DossierRights.test.tsx`, `ControlPanel.test.tsx`.
 
 ### A post change asks about the rights that come with it
 

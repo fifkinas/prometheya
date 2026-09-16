@@ -4,14 +4,57 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { adminApi, type WorkerRights } from '@/api/admin.api';
 import { staffKeys } from '@/api/queryKeys';
-import { Button, useConfirm, useToast } from '@/components/ui';
+import { Badge, Button, useConfirm, useToast } from '@/components/ui';
 import PermissionMatrix from '@/features/control-panel/sections/widgets/PermissionMatrix';
+import { sectionsFor } from '@/features/control-panel/nav';
+import { BUNDLE_KIND_LABEL } from '@/lib/roles';
 import { rightsExceptions } from '@/features/staff/rightsExceptions';
+
+/**
+ * Whose right it is to change somebody's rights («Л-2d», fix 6).
+ *
+ * Exported because the frames draw this sentence where the matrix would be:
+ * the «Права» tab is built for every reader now, and a tab that quietly went
+ * missing on one card and not another was the «rights read differently on
+ * different screens» complaint said in tabs.
+ */
+export const RIGHTS_TAB_REFUSAL =
+    'Права змінює той, хто має право «Призначає ролі». Попросіть директора або відділ кадрів.';
+
+/**
+ * What the panel right actually opens for THIS person («Л-2d», fix 5).
+ *
+ * `access_control_panel` opens the door and nothing behind it: every section in
+ * the panel carries a right of its own, so somebody handed the panel alone
+ * lands on an empty shell. The row says which sections this person's other
+ * rights already open, and says so before the tick rather than after it.
+ */
+function panelHint(effective: readonly string[]): string {
+    const sections = sectionsFor(effective);
+    if (sections.length === 0) {
+        return (
+            'Жодного розділу: панель відкриється порожньою. Кожен розділ відкриває окреме ' +
+            'право — почніть із «Бачить явку і виробіток усіх».'
+        );
+    }
+    return `Відкриє розділи: ${sections.join(', ')}.`;
+}
 
 interface DossierRightsProps {
     workerId: number;
     /** Whether this dossier is the viewer's own — the password tools hide. */
     isSelf: boolean;
+    /**
+     * Whether the base below is the POST's own bundle rather than a named one
+     * («Л-2d», fix 3).
+     *
+     * The payload sends the bundle's label and nothing else, and since D1 a
+     * post's bundle is labelled after the post — so «Старший» the post and
+     * «Старший» the named bundle print the same word under the same sentence,
+     * while granting different things. The frame knows the person's role code,
+     * so it answers the question the label cannot.
+     */
+    wearsPostBundle?: boolean;
     /** Opens the form that asks for the person's current password first. */
     onChangePassword: () => void;
     /** Whether the viewer is «Директор» or «Програміст» — the server checks too. */
@@ -97,6 +140,7 @@ function applyBaseHint(rights: WorkerRights): string {
 export default function DossierRights({
     workerId,
     isSelf,
+    wearsPostBundle = false,
     onChangePassword,
     canResetPassword,
     onResetPassword,
@@ -322,10 +366,22 @@ export default function DossierRights({
                 <p className="text-sm text-ink-subtle">Завантаження…</p>
             ) : (
                 <>
-                    <p className="text-sm text-ink">
-                        База — за посадою: <b>{rights.role_label}</b>
+                    {/* The badge, not the sentence, says where the base comes
+                        from: «База — за посадою» was a half-truth for the
+                        people who wear a named bundle over their post, and
+                        those are exactly the people whose rights get argued
+                        about. */}
+                    <p className="flex flex-wrap items-center gap-2 text-sm text-ink">
+                        <span>База:</span>
+                        <b>{rights.role_label}</b>
+                        <Badge tone="neutral" size="sm">
+                            {wearsPostBundle ? BUNDLE_KIND_LABEL.post : BUNDLE_KIND_LABEL.bundle}
+                        </Badge>
                     </p>
                     <p className="mb-3 mt-1 text-xs text-ink-muted">
+                        {wearsPostBundle
+                            ? 'Права цієї посади однакові в усіх, хто її обіймає; змінюють їх у «Довіднику посад».'
+                            : 'Цей набір прав людина носить понад свою посаду; змінюють його у «Системних ролях».'}{' '}
                         Галочки нижче — особисті винятки понад базу чи всупереч їй. Під час зміни
                         посади їх можна зняти разом зі старою посадою або залишити.
                     </p>
@@ -361,8 +417,18 @@ export default function DossierRights({
                                       }
                                     : unreachable
                                       ? { description: 'Цього права немає у вас' }
-                                      : {}),
-                                ...(rights.granted.includes(code)
+                                      : // The one right that opens a door and
+                                        // nothing behind it — so the row says
+                                        // what is behind it for this person.
+                                        code === 'access_control_panel'
+                                        ? { description: panelHint(rights.effective) }
+                                        : {}),
+                                // A deviation, and only a deviation: a right
+                                // the base already carries is not «змінено вручну»
+                                // just because somebody also ticked it by hand,
+                                // and marking it that way sent readers looking
+                                // for a decision nobody made.
+                                ...(rights.granted.includes(code) && !rights.base.includes(code)
                                     ? { badge: 'змінено вручну' }
                                     : rights.revoked.includes(code)
                                       ? { badge: 'знято вручну' }

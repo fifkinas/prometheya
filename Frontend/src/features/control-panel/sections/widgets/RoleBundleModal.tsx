@@ -6,7 +6,7 @@ import { staffApi, type SystemRole, type SystemRolesPayload } from '@/api/staff.
 import { staffKeys } from '@/api/queryKeys';
 import PermissionMatrix from './PermissionMatrix';
 import { rankOptions } from './rankOptions';
-import { canManageRank, roleCodeFromLabel } from '@/lib/roles';
+import { BUNDLE_KIND_LABEL, canManageRank, roleCodeFromLabel } from '@/lib/roles';
 
 /**
  * Creating and editing one «набір прав» (batch 10).
@@ -59,7 +59,12 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
     );
 
     const isNew = bundle === null;
-    const editable = isNew || canManageRank(payload.viewer_rank, bundle.rank);
+    // A post's own bundle is read-only here whatever the reader's rank
+    // («Л-2d», fix 2): the server refuses this route for it outright
+    // («Це базові права посади — їх редагують у «Довіднику посад»»), so an
+    // editable form would be a filled form answered with a 403.
+    const isPostBase = bundle?.is_post_base === true;
+    const editable = isNew || (!isPostBase && canManageRank(payload.viewer_rank, bundle.rank));
     const usage = bundle ? bundle.holders + bundle.posts : 0;
     const locked = useMemo(() => bundle?.locked_permissions ?? [], [bundle]);
     // A protected bundle keeps its step: dropping «Директор» to rank 0 would
@@ -185,13 +190,27 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
             isOpen
             onClose={onClose}
             size="md"
-            title={isNew ? 'Новий набір прав' : `Набір прав: ${bundle.label}`}
+            title={
+                isNew
+                    ? 'Новий набір прав'
+                    : isPostBase
+                      ? `Набір посади: ${bundle.label}`
+                      : `Набір прав: ${bundle.label}`
+            }
         >
             <div className="flex flex-col gap-4">
-                {!editable && (
+                {isPostBase ? (
                     <p className="rounded-md bg-surface-raised px-3 py-2 text-sm text-ink-muted">
-                        Цей набір прав вище за ваш рівень — змінити його може лише вищий керівник.
+                        Це базові права посади «{bundle.label}» — усе, що може кожен, хто її
+                        обіймає. Змінюють їх у рядку посади, кнопкою «Права посади».
                     </p>
+                ) : (
+                    !editable && (
+                        <p className="rounded-md bg-surface-raised px-3 py-2 text-sm text-ink-muted">
+                            Цей набір прав вище за ваш рівень — змінити його може лише вищий
+                            керівник.
+                        </p>
+                    )
                 )}
 
                 {editable && bundle && locked.length > 0 && (
@@ -232,9 +251,19 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
                         <code className="rounded bg-surface-raised px-1.5 py-0.5">
                             {bundle.role}
                         </code>
-                        <Badge tone={bundle.is_builtin ? 'info' : 'neutral'} size="sm">
-                            {bundle.is_builtin ? 'Вбудований' : 'Створений вручну'}
-                        </Badge>
+                        {/* «Створений вручну» would be true of a post's bundle
+                            and would still say the wrong thing: nobody typed
+                            it, the post did — so it says which kind it is
+                            instead («Л-2d», fix 3). */}
+                        {isPostBase ? (
+                            <Badge tone="neutral" size="sm">
+                                {BUNDLE_KIND_LABEL.post}
+                            </Badge>
+                        ) : (
+                            <Badge tone={bundle.is_builtin ? 'info' : 'neutral'} size="sm">
+                                {bundle.is_builtin ? 'Вбудований' : 'Створений вручну'}
+                            </Badge>
+                        )}
                         <span>
                             Носять: {bundle.holders} · Посад за замовчуванням: {bundle.posts}
                         </span>

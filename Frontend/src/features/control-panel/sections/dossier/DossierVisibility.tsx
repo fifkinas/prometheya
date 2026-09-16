@@ -8,6 +8,16 @@ interface DossierVisibilityProps {
     /** The dossier's edit buffer — read here, written through `onChange`. */
     form: StaffMember;
     onChange: (patch: Partial<StaffMember>) => void;
+    /**
+     * Whether the stealth controls are live for this reader, with the server's
+     * own sentence when they are not («Л-2d», fix 4).
+     *
+     * The card is drawn for `manage_system`; the save route refuses stealth to
+     * anybody short of full authority, so between those two lines sat a reader
+     * who could move the switches and then lost the whole save. Null — an older
+     * session answer — leaves them live, as they were before this.
+     */
+    guard?: { editable: boolean; refusal: string | null } | null;
 }
 
 /**
@@ -17,7 +27,16 @@ interface DossierVisibilityProps {
  * these flags from super_admin and director alone, and an elite foreman saving
  * the dossier must not trip a 403.
  */
-export default function DossierVisibility({ form, onChange }: DossierVisibilityProps) {
+export default function DossierVisibility({
+    form,
+    onChange,
+    guard = null,
+}: DossierVisibilityProps) {
+    // The stealth half only. «Поза рейтингом» and «Може відмічати себе» are
+    // ordinary dossier fields that any `manage_system` holder saves, and the
+    // refusal at the top of the save route names stealth and nothing else.
+    const stealthLocked = guard ? !guard.editable : false;
+    const stealthRefusal = guard?.refusal ?? null;
     // Read from the FORM, not from the saved worker: the reason and the
     // deadline have to appear the moment a level is picked, before any save.
     // «Поза рейтингом» is not part of it — it is a separate axis, and the
@@ -39,7 +58,15 @@ export default function DossierVisibility({ form, onChange }: DossierVisibilityP
     // refuses their own mark regardless — `SELF_MARK_EXCLUDED_ROLES` in
     // services/self_attendance.py — so leaving the switch drawn would be a
     // control that saves and then does nothing.
-    const marksAnyList = form.system_role !== 'worker' && form.system_role !== 'hr';
+    //
+    // Both of those are what `self_attendance.self_mark_is_offered` says, and
+    // the server now says it on the row («Л-2d», fix 4): read by name, every
+    // post bundle answered «management», so a welder wearing his post's own
+    // bundle — which is most of the plant since «Д1» — was shown the switch and
+    // a foreman wearing his was shown it for the right reason. The name test
+    // stays as the fallback for a panel talking to an older backend.
+    const marksAnyList =
+        form.marks_own_hours ?? (form.system_role !== 'worker' && form.system_role !== 'hr');
 
     return (
         <div className="rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50">
@@ -47,7 +74,13 @@ export default function DossierVisibility({ form, onChange }: DossierVisibilityP
                 <EyeOff size={16} aria-hidden="true" />
                 Видимість (стелс-режим)
             </span>
+            {/* The server's own refusal, in place of a control that would take
+                the whole save down with it. */}
+            {stealthLocked && stealthRefusal && (
+                <p className="mb-3 text-xs text-ink-muted">{stealthRefusal}</p>
+            )}
             <Select
+                disabled={stealthLocked}
                 value={
                     form.is_hidden
                         ? form.show_in_status_when_hidden
@@ -102,6 +135,7 @@ export default function DossierVisibility({ form, onChange }: DossierVisibilityP
                     <Input
                         label="Причина (необов'язково):"
                         inputSize="sm"
+                        disabled={stealthLocked}
                         maxLength={300}
                         placeholder="Напр.: перевірка служби безпеки"
                         value={form.stealth_reason ?? ''}
@@ -111,6 +145,7 @@ export default function DossierVisibility({ form, onChange }: DossierVisibilityP
                         label="Стелс до дати (порожньо — безстроково):"
                         type="date"
                         inputSize="sm"
+                        disabled={stealthLocked}
                         min={todayLocalISO()}
                         value={form.stealth_until ?? ''}
                         // '' is how a date input says "cleared", and the

@@ -17,7 +17,9 @@ import pytest
 from sqlalchemy import text
 
 from core.permissions import PERMISSION_LABELS, Permission
+from core.role_registry import refresh_roles
 from core.security import ROLE_PERMISSIONS
+from database.models import Role, RolePermission
 
 pytestmark = pytest.mark.asyncio
 
@@ -139,3 +141,96 @@ async def test_the_order_rights_reached_whoever_runs_the_plant(db):
     runs_the_plant = holders.get("manage_system", set())
     assert runs_the_plant <= holders.get("manage_orders", set())
     assert runs_the_plant <= holders.get("approve_orders", set())
+
+
+# --------------------------------------------------------------------------
+# «Л-2d», fix 2 — the posts' own bundles, read-only, when asked for
+# --------------------------------------------------------------------------
+
+
+async def a_post_bundle(db, code: str = "post_931") -> str:
+    """The hidden clone a post has owned since D1, live for this test."""
+    db.add(
+        Role(
+            code=code,
+            label_uk="Груп лідер",
+            rank=4,
+            display_order=931,
+            is_builtin=False,
+            is_management=True,
+            long_session=True,
+            is_post_base=True,
+        )
+    )
+    db.add(RolePermission(role_code=code, permission_code=Permission.SUBMIT_REPORTS.value))
+    await db.flush()
+    await refresh_roles(db)
+    return code
+
+
+async def test_the_posts_own_bundles_are_left_out_unless_asked_for(
+    client, db, make_worker, auth_cookie
+):
+    """Their screen is «Права посади» on the dictionary row that owns them.
+
+    Listing them beside the seven builtins by default would offer every post
+    twice under two names — the «Директор» the bundle and the «Директор» the
+    post, which is the collision fix 3's badge exists for.
+    """
+    code = await a_post_bundle(db, "post_931")
+    director = await make_worker("super_admin")
+
+    res = await client.get("/api/v1/admin/roles", headers=auth_cookie(director))
+
+    assert res.status_code == 200, res.text
+    assert code not in {row["role"] for row in res.json()["data"]}
+
+
+async def test_asking_for_them_brings_them_back(client, db, make_worker, auth_cookie):
+    """Most of the plant wears one.
+
+    A director who opens «Системні ролі», finds «Бригадир» with nobody in it
+    and every foreman on a bundle the screen does not list is reading a map
+    missing the roads people drive on.
+    """
+    code = await a_post_bundle(db, "post_932")
+    director = await make_worker("super_admin")
+
+    res = await client.get("/api/v1/admin/roles?include_posts=true", headers=auth_cookie(director))
+
+    assert res.status_code == 200, res.text
+    [row] = [row for row in res.json()["data"] if row["role"] == code]
+    assert row["is_post_base"] is True
+    assert row["label"] == "Груп лідер"
+
+
+async def test_the_posts_bundles_need_the_right_that_edits_them(
+    client, db, make_worker, auth_cookie
+):
+    """ASSIGN_ROLES reads the list; these rows need MANAGE_SYSTEM.
+
+    They are «Права посади»'s subject, and that screen is the one place they
+    are edited — the refusal names the right rather than answering with a
+    shorter list, which would read as «this plant has no post bundles».
+    """
+    await a_post_bundle(db, "post_933")
+    hr = await make_worker("hr")
+
+    res = await client.get("/api/v1/admin/roles?include_posts=true", headers=auth_cookie(hr))
+
+    assert res.status_code == 403, res.text
+    assert res.json()["detail"] == "Набори посад бачить той, хто має право «Керує системою»."
+
+
+async def test_every_row_says_which_kind_it_is(client, make_worker, auth_cookie):
+    """Shipped whether or not the post bundles were asked for.
+
+    A client that asked for them tells the two groups apart by this field; one
+    that did not sees it constantly false and needs no second code path.
+    """
+    director = await make_worker("super_admin")
+
+    res = await client.get("/api/v1/admin/roles", headers=auth_cookie(director))
+
+    assert res.status_code == 200, res.text
+    assert all(row["is_post_base"] is False for row in res.json()["data"])

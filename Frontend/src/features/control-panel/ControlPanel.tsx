@@ -33,7 +33,7 @@ import InstructionsTab from '@/features/control-panel/sections/InstructionsTab';
 import SystemTab from '@/features/control-panel/sections/SystemTab';
 
 import { todayLocalISO } from '@/lib/date';
-import { systemRoleLabel } from '@/lib/roles';
+import { bundleLabel } from '@/lib/roles';
 
 export default function ControlPanel() {
     // Gate on the permission, not a role list: re-listing roles here is the
@@ -43,7 +43,14 @@ export default function ControlPanel() {
         isReady,
         workerId: adminCode,
         role,
+        // The rank of the bundle behind that code, from the server («Л-2d»,
+        // fix 8). Drilled beside `role` wherever a screen decides whose card
+        // this person may edit: the local table under `SYSTEM_ROLE_RANK` has no
+        // row for a post bundle, and most of the plant wears one.
+        rank: viewerRank,
+        roleLabel,
         permissions,
+        guards,
     } = useManagementSession('access_control_panel');
     const logout = useLogout();
 
@@ -69,6 +76,13 @@ export default function ControlPanel() {
     const visibleNav = NAV.filter(
         (item) => !item.permission || permissions.includes(item.permission),
     );
+    // Nothing at all is a state of its own, and it is reachable: every section
+    // in NAV carries a right, and `access_control_panel` opens none of them —
+    // it opens the door. Somebody handed only that (which is exactly how the
+    // panel is given out per person) used to land on «Огляд» drawn out of an
+    // empty list and read it as a broken build. Said instead, with the rights
+    // that open each section — see the EmptyState below.
+    const hasNoSection = visibleNav.length === 0;
     const activeTab: TabId = visibleNav.some((item) => item.id === storedTab)
         ? storedTab
         : (visibleNav[0]?.id ?? 'main');
@@ -180,7 +194,7 @@ export default function ControlPanel() {
                 </div>
             }
             userName={userName}
-            roleLabel={systemRoleLabel(role)}
+            roleLabel={bundleLabel(role, roleLabel)}
             onLogout={() => void logout()}
             onOpenProfile={() => setProfileOpen(true)}
             permissions={permissions}
@@ -198,8 +212,18 @@ export default function ControlPanel() {
                 onGo={goToHit}
             />
 
+            {hasNoSection && (
+                <Card padding="md" className="w-full max-w-2xl">
+                    <EmptyState
+                        icon={<AlertTriangle size={20} aria-hidden="true" />}
+                        title="Панель відкрито, але жоден розділ вам не доступний"
+                        description={`Право «Відкриває панель керування» відчиняє двері, а кожен розділ за ними відкриває окреме право: ${NAV.map((item) => item.label).join(', ')}. Попросіть директора додати потрібне право вашій посаді.`}
+                    />
+                </Card>
+            )}
+
             <TabPanel id="main" active={activeTab}>
-                {dashboardData && (
+                {!hasNoSection && dashboardData && (
                     <MainTab
                         data={dashboardData}
                         live={isLive}
@@ -214,6 +238,7 @@ export default function ControlPanel() {
                         canDelete={permissions.includes('delete_workers')}
                         goToJournal={() => setActiveTab('audit')}
                         viewerRole={role || ''}
+                        viewerRank={viewerRank}
                         viewerCode={adminCode ?? null}
                         loadData={loadData}
                         attDate={attDate}
@@ -262,6 +287,8 @@ export default function ControlPanel() {
                         canViewProduction={permissions.includes('view_production')}
                         viewerCode={adminCode ?? null}
                         viewerRole={role || ''}
+                        viewerRank={viewerRank}
+                        stealthGuard={guards?.stealth ?? null}
                         attDate={attDate}
                         loadData={loadData}
                         focusWorkerId={focusWorkerId}
@@ -283,7 +310,7 @@ export default function ControlPanel() {
                 <InstructionsTab />
             </TabPanel>
             <TabPanel id="printers" active={activeTab}>
-                <PrintersTab viewerRole={role || ''} />
+                <PrintersTab viewerRole={role || ''} viewerRank={viewerRank} />
             </TabPanel>
             <TabPanel id="audio" active={activeTab}>
                 <AudioTab />

@@ -73,24 +73,32 @@ describe('getStaff', () => {
 });
 
 describe('selectForemen', () => {
-    it('keeps only the people who may be issued materials', () => {
+    it('keeps only the people the server says run a brigade', () => {
         const roster = [
-            staffMember({ id: 1, system_role: 'worker' }),
-            staffMember({ id: 2, system_role: 'sub_admin' }),
-            staffMember({ id: 3, system_role: 'hr' }),
-            staffMember({ id: 4, system_role: 'super_admin' }),
+            staffMember({ id: 1, system_role: 'worker', runs_a_brigade: false }),
+            staffMember({ id: 2, system_role: 'sub_admin', runs_a_brigade: true }),
+            // A senior on his post's own bundle — the second shape the flag
+            // exists for, and one no list of role codes could name.
+            staffMember({ id: 5, system_role: 'post_10', runs_a_brigade: true }),
+            staffMember({ id: 3, system_role: 'hr', runs_a_brigade: false }),
+            staffMember({ id: 4, system_role: 'super_admin', runs_a_brigade: false }),
         ];
 
         const ids = selectForemen(roster).map((f) => f.id);
 
-        // Material is issued to the foreman -- whoever physically takes
-        // delivery of it in the shop. «Керівник зміни» used to belong here and
-        // was taken off when the bundle was retired (e5b2c8a41f36); «Ж-1b»
-        // brought the bundle back as `shift_lead` and deliberately did NOT put
-        // it back on this list, because who signs for a pallet is a question
-        // about the shop floor and not about rank. An ordinary worker, the HR
-        // manager and the director have no place here either.
-        expect(ids).toEqual([2]);
+        // Material is issued to whoever physically takes delivery of it in the
+        // shop: the foremen and the seniors, who receive solder and strip for
+        // their trade (owner decision 28, 12.09.2026). This used to be a set
+        // holding the literal 'sub_admin', which was blind to the post bundle
+        // both of them actually wear. An ordinary worker, the HR manager and
+        // the director have no place here.
+        expect(ids).toEqual([2, 5]);
+    });
+
+    it('drops a row an older server sent without the flag', () => {
+        // Absent is not «yes»: putting a name on the issue-to list that the
+        // server would then refuse is worse than a short list.
+        expect(selectForemen([staffMember({ id: 7, system_role: 'sub_admin' })])).toEqual([]);
     });
 
     it('returns an empty list for an empty roster', () => {

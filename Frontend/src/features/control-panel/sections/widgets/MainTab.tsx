@@ -64,6 +64,12 @@ interface MainTabProps {
     goToJournal?: (() => void) | undefined;
     /** The viewer's own system role — the dossier offers only roles below it. */
     viewerRole: string;
+    /**
+     * The rank of that role, as the server computed it («Л-2d», fix 8).
+     * `null` when the answer is missing — an older bundle against a newer
+     * server — and then the local table decides, as it always did.
+     */
+    viewerRank?: number | null;
     /** The viewer's own payroll number, so the dossier knows when it is theirs. */
     viewerCode: string | null;
     loadData: () => void;
@@ -116,6 +122,7 @@ export default function MainTab({
     canDelete,
     goToJournal,
     viewerRole,
+    viewerRank = null,
     viewerCode,
     loadData,
     attDate,
@@ -201,6 +208,7 @@ export default function MainTab({
                     canDelete={canDelete}
                     viewerCode={viewerCode}
                     viewerRole={viewerRole}
+                    viewerRank={viewerRank}
                     onClose={() => setSelectedWorkerId(null)}
                     loadData={loadData}
                     liveAttendance={liveAttendance}
@@ -347,7 +355,11 @@ export default function MainTab({
             </TabPanel>
 
             <TabPanel id="specs" active={section}>
-                <SpecializationsPanel />
+                {/* «Л-2d», fix 2: the flag decides how the bundle list is
+                    ASKED for — the posts' own bundles ride along only for a
+                    MANAGE_SYSTEM reader, and the request is refused outright
+                    for anybody else. */}
+                <SpecializationsPanel canManageSystem={canManageSystem} />
             </TabPanel>
         </div>
     );

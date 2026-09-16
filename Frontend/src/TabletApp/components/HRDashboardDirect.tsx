@@ -19,7 +19,7 @@ import { staffKeys } from '@/api/queryKeys';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
 import { formatStartDate, todayLocalISO } from '@/lib/date';
-import { SYSTEM_ROLE_RANK, canManageRank, compareWorkers, systemRoleLabel } from '@/lib/roles';
+import { bundleLabel, canManageRank, compareWorkers, rankOf } from '@/lib/roles';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
 /**
@@ -70,6 +70,8 @@ export default function HRDashboardDirect() {
         isReady,
         workerId: workerCode,
         role,
+        rank,
+        roleLabel,
         permissions,
     } = useManagementSession('view_all_logs');
 
@@ -161,7 +163,12 @@ export default function HRDashboardDirect() {
     // The same ladder the backend enforces: an HR manager may edit a worker or
     // a senior and nobody above her. A card that opened and then answered 403
     // would be the screen telling her she has a right she does not have.
-    const viewerRank = SYSTEM_ROLE_RANK[role ?? ''] ?? 0;
+    // Since «Л-2d» (fix 8) the rank rides on the answer instead of being looked
+    // up from the code: `SYSTEM_ROLE_RANK` has no row for the post bundle a
+    // foreman wears, so this screen read him as rank 0 and offered his card to
+    // an HR manager the backend then refused. The table is still the fallback
+    // for a tablet running yesterday's bundle.
+    const viewerRank = rankOf(rank, role);
 
     // Both worklists in the section, so the badge counts both: a tab saying «3»
     // that opens on four things to do is a tab nobody trusts twice.
@@ -182,7 +189,7 @@ export default function HRDashboardDirect() {
             onSelect={setActive}
             title={TITLES[active] ?? 'HR-календар'}
             userName={userName}
-            roleLabel={systemRoleLabel(role)}
+            roleLabel={bundleLabel(role, roleLabel)}
             onLogout={() => void logout()}
             onOpenProfile={() => setProfileOpen(true)}
             permissions={permissions}
@@ -207,6 +214,7 @@ export default function HRDashboardDirect() {
                     setAttDate={setAttDate}
                     canDownload={permissions.includes('download_excel')}
                     viewerRole={role || ''}
+                    viewerRank={rank}
                     viewerCode={workerCode ?? null}
                 />
             )}
@@ -277,7 +285,7 @@ export default function HRDashboardDirect() {
                                     // deliberately not unique.
                                     return canManageRank(
                                         viewerRank,
-                                        SYSTEM_ROLE_RANK[person.system_role] ?? 0,
+                                        rankOf(person.role_rank, person.system_role),
                                     ) ? (
                                         <button
                                             key={person.id}

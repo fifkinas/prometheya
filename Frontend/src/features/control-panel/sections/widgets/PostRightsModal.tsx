@@ -23,13 +23,24 @@ import { rankOptions } from './rankOptions';
  * Narrowing the bundle logs its wearers out the moment «Зберегти» is pressed
  * (the server bumps every holder), so a removal is confirmed out loud first —
  * the same words «Системні ролі» uses, because it is the same act.
+ *
+ * Since «Л-2d» fix 1 the screen has a READER who is not a writer: the rights of
+ * a post are read on `manage_posts` — the HR manager's right, and the right
+ * «Довідник посад» itself opens on — and saved on `manage_system`. Whether this
+ * viewer may save is the payload's own `editable`, and the sentence beside the
+ * greyed controls is the server's `refusal`. Nothing here decides it: a copy of
+ * that rule on this side is a copy that can drift.
  */
 
 interface PostRightsModalProps {
     specId: number;
     specLabel: string;
-    /** The bundle list — the rank Select derives its «як «Бригадир»» names from it. */
-    payload: SystemRolesPayload;
+    /**
+     * The bundle list — the rank Select derives its «як «Бригадир»» names from
+     * it. Absent for a reader who may not edit bundles and therefore never
+     * asked for the list; the level is then a line rather than a dropdown.
+     */
+    payload?: SystemRolesPayload;
     onClose: () => void;
 }
 
@@ -101,6 +112,8 @@ function PostRightsForm({
         saveMut.mutate();
     };
 
+    const editable = rights.editable;
+
     return (
         <div className="flex flex-col gap-4">
             <p className="rounded-md bg-surface-raised px-3 py-2 text-sm text-ink-muted">
@@ -108,16 +121,38 @@ function PostRightsForm({
                 права саме до цього набору; особисті винятки правляться в досьє.
             </p>
 
-            <Select
-                label="Рівень"
-                value={String(rank)}
-                options={rankOptions(payload.data, payload.viewer_rank, rank, 0)}
-                onChange={(e) => setRank(Number(e.target.value))}
-                hint="Рівень вирішує, хто кого може редагувати. Підняти посаду до свого рівня або вище не можна."
-            />
+            {/* The server's own sentence, at the top of what it refuses —
+                before the form rather than after the save. */}
+            {!editable && rights.refusal && (
+                <p className="rounded-md bg-warning/10 px-3 py-2 text-sm text-ink-muted">
+                    {rights.refusal}
+                </p>
+            )}
+
+            {/* A dropdown only where it can be used AND named: without the
+                bundle list the steps have no names, and «4» alone teaches
+                nobody anything. */}
+            {editable && payload ? (
+                <Select
+                    label="Рівень"
+                    value={String(rank)}
+                    options={rankOptions(payload.data, payload.viewer_rank, rank, 0)}
+                    onChange={(e) => setRank(Number(e.target.value))}
+                    hint="Рівень вирішує, хто кого може редагувати. Підняти посаду до свого рівня або вище не можна."
+                />
+            ) : (
+                <p className="flex flex-wrap items-baseline gap-2 text-sm text-ink">
+                    <span className="text-ink-muted">Рівень:</span>
+                    <b>{rank}</b>
+                    <span className="text-xs text-ink-muted">
+                        Рівень вирішує, хто кого може редагувати.
+                    </span>
+                </p>
+            )}
 
             <Switch
                 checked={isManagement}
+                disabled={!editable}
                 onChange={setIsManagement}
                 label="Керівна посада"
                 description="Людина зникає зі списків бригадира й авто-явки: керівник не стоїть на позиції"
@@ -125,6 +160,7 @@ function PostRightsForm({
             />
             <Switch
                 checked={longSession}
+                disabled={!editable}
                 onChange={setLongSession}
                 label="Вхід із паролем і Telegram"
                 description="Замість сканування QR на планшеті. Реєстрація на таку посаду вимагатиме телефон або пошту — інакше людина не увійде взагалі"
@@ -134,7 +170,9 @@ function PostRightsForm({
             <div className="border-t border-line pt-4">
                 <h4 className="mb-1 text-sm font-semibold text-ink">Права</h4>
                 <p className="mb-3 text-xs text-ink-muted">
-                    Видати право, якого немає у вас, не можна — такі рядки неактивні.
+                    {editable
+                        ? 'Видати право, якого немає у вас, не можна — такі рядки неактивні.'
+                        : 'Усе, що може кожен, хто обіймає цю посаду.'}
                 </p>
                 <PermissionMatrix
                     rows={rights.all_permissions.map((permission) => {
@@ -143,8 +181,10 @@ function PostRightsForm({
                             code: permission.code,
                             label: permission.label,
                             checked: granted.includes(permission.code),
-                            disabled: !held,
-                            ...(held ? {} : { description: 'Цього права немає у вас' }),
+                            disabled: !editable || !held,
+                            ...(editable && !held
+                                ? { description: 'Цього права немає у вас' }
+                                : {}),
                         };
                     })}
                     onToggle={(code, next) =>
@@ -161,9 +201,15 @@ function PostRightsForm({
                 <Button type="button" variant="ghost" onClick={onClose}>
                     Закрити
                 </Button>
-                <Button type="button" isLoading={saveMut.isPending} onClick={() => void submit()}>
-                    Зберегти
-                </Button>
+                {editable && (
+                    <Button
+                        type="button"
+                        isLoading={saveMut.isPending}
+                        onClick={() => void submit()}
+                    >
+                        Зберегти
+                    </Button>
+                )}
             </div>
         </div>
     );

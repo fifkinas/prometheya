@@ -55,6 +55,26 @@ SELF_MARK_RANK = 1
 SELF_MARK_EXCLUDED_ROLES = frozenset({"hr"})
 
 
+def self_mark_is_offered(worker: Worker) -> bool:
+    """Whether the per-person switch means anything on this person's card.
+
+    The two halves above the switch: the rank floor and the named exclusion.
+    Deliberately WITHOUT `can_mark_self`, because this is the question the
+    dossier asks before drawing that very switch — reading the switch to decide
+    whether to draw the switch would leave it off for good.
+
+    Public because the dossier used to answer it by name («not `worker` and not
+    `hr`»), which reads every post bundle as management: a welder on his post's
+    own bundle sits at rank 0 and got a switch that saves and then does nothing,
+    while a foreman on his sat at rank 3 and got the same switch for the right
+    reason. One predicate, and the card reads it («Л-2d», fix 4).
+    """
+    return (
+        role_rank(worker.system_role) >= SELF_MARK_RANK
+        and worker.system_role not in SELF_MARK_EXCLUDED_ROLES
+    )
+
+
 def may_mark_self(worker: Worker) -> bool:
     """All three: the rank's default, the named exclusion, and the person's switch.
 
@@ -63,11 +83,7 @@ def may_mark_self(worker: Worker) -> bool:
     not. The two must agree exactly, or the panel demands a mark this module
     would then refuse to record — so there is one predicate and both read it.
     """
-    return (
-        role_rank(worker.system_role) >= SELF_MARK_RANK
-        and worker.system_role not in SELF_MARK_EXCLUDED_ROLES
-        and worker.can_mark_self is True
-    )
+    return self_mark_is_offered(worker) and worker.can_mark_self is True
 
 
 async def _own_row(db: AsyncSession, worker: Worker) -> Attendance | None:

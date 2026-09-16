@@ -334,6 +334,7 @@ class RoleEdit(BaseModel):
 
 @router.get("/roles")
 async def list_system_roles(
+    include_posts: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.ASSIGN_ROLES)),
 ):
@@ -353,8 +354,20 @@ async def list_system_roles(
     `viewer_permissions` tell it which rows and which columns this particular
     director may touch — the same two guards `role_service` enforces, so the
     panel can grey a checkbox out instead of letting the save come back 403.
+
+    `?include_posts=true` adds the posts' own bundles as read-only rows
+    («Л-2d», fix 2) — most of the plant wears one, and a rights screen that
+    lists only the seven builtins hides that. It needs MANAGE_SYSTEM, the right
+    that already reads and writes «Права посади», because these rows are that
+    screen's subject and this list is not where they are edited.
     """
-    data = await role_service.list_roles(db)
+    viewer_permissions = permissions_for(current_user)
+    if include_posts and Permission.MANAGE_SYSTEM not in viewer_permissions:
+        raise HTTPException(
+            status_code=403,
+            detail="Набори посад бачить той, хто має право «Керує системою».",
+        )
+    data = await role_service.list_roles(db, include_post_bases=include_posts)
     return {
         "status": "success",
         "data": data,
@@ -362,7 +375,7 @@ async def list_system_roles(
             {"code": p.value, "label": PERMISSION_LABELS.get(p, p.value)} for p in Permission
         ],
         "viewer_rank": role_rank(current_user.system_role),
-        "viewer_permissions": [p.value for p in permissions_for(current_user)],
+        "viewer_permissions": [p.value for p in viewer_permissions],
         "full_authority_rank": FULL_AUTHORITY_RANK,
     }
 
@@ -599,14 +612,34 @@ async def update_specialization(
 async def get_specialization_permissions(
     spec_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(get_current_user),
 ):
     """«Права посади»: the post's own bundle, read fresh from the tables.
 
-    MANAGE_SYSTEM and not MANAGE_POSTS, deliberately: naming a post is HR's
-    work, deciding what it may do is not — the same split that keeps the
-    roles CRUD above the dictionary.
+    Reading is MANAGE_POSTS since «Л-2d» (fix 1); writing stays MANAGE_SYSTEM
+    on the PUT below. Naming a post is HR's work and deciding what it may do is
+    not — that split stands — but it was enforced by hiding the answer, so
+    whoever names posts could not see what the one they were naming actually
+    grants, and «this post does nothing» / «this post opens the panel» is
+    exactly what they need before they put somebody on it.
+
+    Either right opens the read, not MANAGE_POSTS alone: MANAGE_SYSTEM does not
+    imply MANAGE_POSTS (see `core/permissions.py`), so a bundle a director
+    builds could otherwise hold the key to the save and not to the screen.
+
+    The payload carries `editable` and, when false, the sentence to print
+    instead of the save controls: a reader who is not a writer must not be
+    handed a form that 403s at the end.
     """
+    held = permissions_for(current_user)
+    if Permission.MANAGE_POSTS not in held and Permission.MANAGE_SYSTEM not in held:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Права посади бачить той, хто має право «Керує довідником посад» "
+                "або «Керує системою»."
+            ),
+        )
     return {
         "status": "success",
         "data": await admin_rights.post_rights_payload(db, spec_id, current_user),

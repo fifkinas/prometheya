@@ -1,13 +1,25 @@
-import { Archive, Save, Trash2 } from 'lucide-react';
+import { Archive, Save, ShieldOff, Trash2 } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow } from '@/api/director.api';
-import { Badge, Button, Card, Input, Select, TabPanel, Tabs, type TabItem } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    Card,
+    EmptyState,
+    Input,
+    Select,
+    TabPanel,
+    Tabs,
+    type TabItem,
+} from '@/components/ui';
 import DossierAttendance from '@/features/control-panel/sections/dossier/DossierAttendance';
 import DossierContacts from '@/features/control-panel/sections/dossier/DossierContacts';
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
 import DossierPasswordForm from '@/features/control-panel/sections/dossier/DossierPasswordForm';
-import DossierRights from '@/features/control-panel/sections/dossier/DossierRights';
+import DossierRights, {
+    RIGHTS_TAB_REFUSAL,
+} from '@/features/control-panel/sections/dossier/DossierRights';
 import DossierStationPin from '@/features/control-panel/sections/dossier/DossierStationPin';
 import DossierViewAs from '@/features/control-panel/sections/dossier/DossierViewAs';
 import DossierVisibility from '@/features/control-panel/sections/dossier/DossierVisibility';
@@ -53,6 +65,16 @@ interface PersonCardProps {
     canDelete: boolean;
     viewerCode: string | null;
     viewerRole: string;
+    /**
+     * The viewer's own rank, as the server answered it («Л-2d», fix 8). Null
+     * when the caller has no session in hand — the code lookup is the fallback.
+     */
+    viewerRank?: number | null;
+    /**
+     * Whether the stealth switches are live for this viewer, and the server's
+     * own sentence when they are not («Л-2d», fix 4).
+     */
+    stealthGuard?: { editable: boolean; refusal: string | null } | null;
     liveAttendance: LiveAttendanceRow[];
     attDate: string;
     loadData: () => void;
@@ -107,6 +129,8 @@ export default function PersonCard({
     canDelete,
     viewerCode,
     viewerRole,
+    viewerRank = null,
+    stealthGuard = null,
     liveAttendance,
     attDate,
     loadData,
@@ -118,6 +142,7 @@ export default function PersonCard({
         canEditContacts,
         viewerCode,
         viewerRole,
+        viewerRank,
         liveAttendance,
         attDate,
         loadData,
@@ -150,9 +175,11 @@ export default function PersonCard({
         // The same days as «Явка», read for money. Behind export_salary, like
         // the payroll workbook and the «Оплати» section of the panel.
         ...(canSeePay ? [{ id: 'pay', label: 'Оплати' }] : []),
-        // Since D1 the tab is the personal-rights matrix and nothing else,
-        // so the one right that edits the matrix is the one that opens it.
-        ...(canAssignRoles ? [{ id: 'rights', label: 'Права' }] : []),
+        // Always built («Л-2d», fix 6). The matrix inside is still only for a
+        // holder of `assign_roles`; the tab is there for everybody, because a
+        // tab that silently goes missing on one card and not another is the
+        // «rights read differently on different screens» complaint in tabs.
+        { id: 'rights', label: 'Права' },
         // «Журнал» reads /admin/worker/:id/journal, which asks for
         // view_all_logs. The tab is still drawn behind manage_system — the
         // narrower of the two, and every bundle holding it holds the other —
@@ -306,10 +333,15 @@ export default function PersonCard({
                     <DossierViewAs
                         workerId={d.worker.id}
                         workerRole={d.worker.system_role}
+                        workerRank={d.worker.role_rank ?? null}
                         viewerRole={viewerRole}
                     />
                     {canManageSystem && (
-                        <DossierVisibility form={d.editData} onChange={d.patchEdit} />
+                        <DossierVisibility
+                            form={d.editData}
+                            onChange={d.patchEdit}
+                            guard={stealthGuard}
+                        />
                     )}
 
                     {/* «Зберегти» covers this tab and only this tab: the rights
@@ -400,11 +432,12 @@ export default function PersonCard({
                 </TabPanel>
             )}
 
-            {canAssignRoles && (
-                <TabPanel id="rights" active={activeTab}>
+            <TabPanel id="rights" active={activeTab}>
+                {canAssignRoles ? (
                     <DossierRights
                         workerId={d.worker.id}
                         isSelf={d.isSelf}
+                        wearsPostBundle={d.wearsPostBundle}
                         onChangePassword={d.openPasswordForm}
                         canResetPassword={d.canResetPassword}
                         onResetPassword={() => void d.handleResetPassword()}
@@ -413,8 +446,14 @@ export default function PersonCard({
                         onReopenFirstPassword={d.reopenFirstPassword}
                         isReopeningFirstPassword={d.isReopeningFirstPassword}
                     />
-                </TabPanel>
-            )}
+                ) : (
+                    <EmptyState
+                        icon={<ShieldOff size={20} aria-hidden="true" />}
+                        title="Права цієї людини змінює не ви"
+                        description={RIGHTS_TAB_REFUSAL}
+                    />
+                )}
+            </TabPanel>
 
             <TabPanel id="journal" active={activeTab}>
                 <PersonJournal workerId={d.worker.id} />

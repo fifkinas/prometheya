@@ -210,6 +210,59 @@ export const SessionCheckSchema = z.object({
      * the question is still asked, and the other answer is still open.
      */
     may_end_trial: z.boolean().optional(),
+    /**
+     * The rank of the bundle this person wears («Л-2d», fix 8).
+     *
+     * `SYSTEM_ROLE_RANK` in `lib/roles.ts` has a row for each of the seven
+     * builtins and none for a post bundle — which is what every foreman and
+     * senior on the plant wears — so a screen that read the rank from the code
+     * saw a line worker and offered buttons the server then refused. The rank
+     * is a fact about a bundle and is now answered where the bundles are.
+     *
+     * Optional like the fields above; absent falls back to the local table.
+     */
+    rank: z.number().optional(),
+    /**
+     * What that bundle is called («Л-2d», fix 8).
+     *
+     * The local map names the seven builtins; a post bundle it cannot name, and
+     * `systemRoleLabel('post_12')` is deliberately the empty string — right
+     * under a name in a roster, wrong in a header, where it reads as a broken
+     * build. `bundleLabel` in `lib/roles.ts` pairs the two.
+     */
+    role_label: z.string().optional(),
+    /**
+     * Which screen the phone opens on: the desktop control panel, the HR
+     * calendar, or the person's own cabinet («Л-2d», fix 7i).
+     *
+     * This was three literal comparisons against the role code `'sub_admin'`,
+     * so the day somebody is moved onto their post's own bundle («Л-2c») their
+     * phone would have opened a desktop panel. The server decides it from rank
+     * and rights, which is what the literal was standing in for.
+     *
+     * Absent reads as «cabinet» — the screen everybody can open.
+     */
+    landing: z.enum(['control_panel', 'hr', 'cabinet']).optional(),
+    /**
+     * Whether the cabinet draws the whole-plant roster with a card per person
+     * instead of the one-person dashboard («Л-2d», fix 7i). Same reach that
+     * decides printing: a person who may print for anybody on the plant is the
+     * person that list is for.
+     */
+    admin_view: z.boolean().optional(),
+    /**
+     * Rights this session does NOT hold, each with the sentence to show in
+     * place of a control that would come back 403 («Л-2d», fix 4).
+     *
+     * `refusal` is the server's own wording — the same string the save route
+     * refuses with — so the greyed switch and the error behind it cannot drift
+     * into two different sentences.
+     */
+    guards: z
+        .object({
+            stealth: z.object({ editable: z.boolean(), refusal: z.string().nullable() }).optional(),
+        })
+        .optional(),
 });
 export type SessionCheck = z.infer<typeof SessionCheckSchema>;
 

@@ -17,7 +17,7 @@ from sqlalchemy.future import select
 from core.defects import DEFECT_STAGES
 from core.print_roles import print_role_for
 from core.ratelimit import RateLimit
-from core.role_registry import password_2fa_roles
+from core.role_registry import SUPERVISOR_RANK, password_2fa_roles, role_label, role_rank
 from core.schemas import AttendanceUpdate, SyncShiftRequest, WorkLogCreate
 from core.security import (
     COOKIE_PARAMS,
@@ -50,6 +50,8 @@ from services import (
     trainee_promotions,
     ui_settings,
 )
+from services.admin_authority import has_full_authority
+from services.admin_people import STEALTH_REFUSAL
 from services.photo_service import photo_versions
 from services.role_service import is_management_worker
 from services.spec_order import spec_priority_map, spec_rank
@@ -287,6 +289,32 @@ async def check_session(
     # POST anyway.
     may_end_trial = trainee_promotions.may_end_a_trial(worker)
 
+    # The rank of the bundle this person wears, and the screen the phone opens
+    # on («Л-2d», fix 7i and fix 8). Both used to be worked out on the client
+    # from the role CODE — `SYSTEM_ROLE_RANK` has no row for a post bundle, and
+    # `MobileAuth` branched on the literal 'sub_admin' — so the day a person is
+    # moved onto their post's own base («Л-2c»), a foreman's phone would open
+    # the desktop control panel and every rank comparison would read them as a
+    # line worker. The rank is a fact about a bundle, and the bundle lives here.
+    #
+    # The landing ladder is the one the literal used to approximate: the panel
+    # is for somebody who both runs shifts (SUPERVISOR_RANK) and may open it,
+    # which is «Керівник зміни» and above; the HR calendar is for somebody who
+    # sees every log and files no shift of their own; everybody else lands in
+    # their cabinet, foremen included — a foreman's panel right (ticked by hand,
+    # per decision 26) opens a BUTTON in the cabinet, never a redirect off the
+    # phone. That is exactly what `role !== 'sub_admin'` bought, said by rank.
+    rank = role_rank(worker.system_role)
+    # Whether the dossier's stealth switches are live for this viewer, decided
+    # by the same call the save route makes.
+    stealth_editable = has_full_authority(worker)
+    if rank >= SUPERVISOR_RANK and Permission.ACCESS_CONTROL_PANEL in allowed:
+        landing = "control_panel"
+    elif Permission.VIEW_ALL_LOGS in allowed and Permission.SUBMIT_REPORTS not in allowed:
+        landing = "hr"
+    else:
+        landing = "cabinet"
+
     return {
         "status": "success",
         "worker_id": worker.unique_code,
@@ -294,9 +322,39 @@ async def check_session(
         # login — without the name it cannot render the greeting dashboards.
         "full_name": worker.full_name,
         "role": worker.system_role,
+        # What that bundle is called. For the seven builtins the client has the
+        # name already; for a post bundle it has nothing, and its caption for
+        # «post_12» is the empty string — a header that reads as a broken build
+        # to the very people «Л-2c» is about to move onto such a code. The name
+        # of a post clone IS the post's name, which is what `seed_post_bundle`
+        # copies into `roles.label_uk`.
+        "role_label": role_label(worker.system_role),
+        # The rank of that bundle, so no screen has to guess it from the code.
+        # The client's own table has a row for the seven builtins and none for a
+        # post bundle, which every foreman and senior on the plant wears.
+        "rank": rank,
         "permissions": [p.value for p in allowed],
         # «plant» | «trade» | «nobody» — see above.
         "print_for": print_for,
+        # «control_panel» | «hr» | «cabinet» — which screen the phone opens on.
+        "landing": landing,
+        # Whether the cabinet draws the whole-plant roster («Панель бригадира»
+        # with a card per person) instead of the one-person dashboard. The same
+        # reach that decides printing decides this: a person who may print for
+        # anybody on the plant is the person the plant list is for.
+        "admin_view": print_for == "plant",
+        # Rights this session does NOT hold, each with the sentence to show
+        # instead of a control that would 403. Stealth is the director's alone
+        # («Л-2d», fix 4); the switches read this rather than a role code, and
+        # the same sentence is what the save route refuses with.
+        "guards": {
+            "stealth": {
+                "editable": stealth_editable,
+                # The save route's own sentence, imported rather than retyped,
+                # and null when there is nothing to refuse.
+                "refusal": None if stealth_editable else STEALTH_REFUSAL,
+            }
+        },
         # True for «Бригадир» and above. The tablet's trainee question draws its
         # second button from this; below the rank the screen says who to call
         # and offers a way out, rather than holding somebody in front of a

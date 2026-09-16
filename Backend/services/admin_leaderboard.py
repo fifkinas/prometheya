@@ -13,16 +13,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core.logger import logger
+from core.role_registry import role_rank
 from core.timeutils import start_of_day_kyiv, today_kyiv
 from database.models import (
     PrintLog,
     Worker,
 )
+from services import self_attendance
 from services.director_analytics import worker_output_totals
 from services.employment_dates import on_the_books
 from services.photo_service import photo_versions
 from services.role_service import (
     is_management_worker,
+    runs_a_brigade,
 )
 from services.spec_order import spec_priority_map, spec_rank, worker_sort_key
 
@@ -182,11 +185,39 @@ async def get_leaderboard_data(
                 "full_name": w.full_name,
                 "specialization": w.specialization if w.specialization else "",
                 "system_role": w.system_role,
+                # The rank of that bundle, computed here because the client
+                # cannot («Л-2d», fix 8). `SYSTEM_ROLE_RANK` in the browser has
+                # a row for each of the seven builtins and none for a post
+                # bundle — which is what every foreman and senior on the plant
+                # wears — so every rank gate on a management screen read them as
+                # a line worker and offered buttons the server then refused.
+                # Free per row: the snapshot is already in memory.
+                "role_rank": role_rank(w.system_role),
+                # Whether this person runs a brigade — the issue-to list of
+                # «Видача матеріалу» (owner decision 28, amended 14.09.2026)
+                # and the only thing the client's deleted `FOREMAN_ROLES` set
+                # was ever used for. Foremen and seniors receive solder, strip
+                # and connectors for their people; shift leads and the director,
+                # whose bundles carry the control panel, do not.
+                #
+                # Read off the BUNDLE, never `permissions_for(w)`: the panel
+                # right is handed out per person (decision 26), and the plant's
+                # one foreman carries exactly such a hand tick — through the
+                # effective set she would drop off the list the day somebody
+                # ticked a box that has nothing to do with the warehouse.
+                "runs_a_brigade": runs_a_brigade(w.system_role),
                 "is_hidden": getattr(w, "is_hidden", False),
                 "is_hidden_from_status": getattr(w, "is_hidden_from_status", False),
                 "show_in_status_when_hidden": getattr(w, "show_in_status_when_hidden", False),
                 "is_hidden_from_rating": getattr(w, "is_hidden_from_rating", False),
                 "can_mark_self": getattr(w, "can_mark_self", False),
+                # Whether that switch means anything for this person: the rank
+                # floor and the named exclusion, from `self_attendance` itself
+                # («Л-2d», fix 4). The dossier used to answer it by role name —
+                # «not `worker` and not `hr`» — which reads every post bundle as
+                # management, so a welder on his post's own bundle was offered a
+                # switch that saves and then does nothing.
+                "marks_own_hours": self_attendance.self_mark_is_offered(w),
                 "starts_on": w.starts_on.isoformat() if w.starts_on else None,
                 # Labels PRINTED today. Kept under its old name because every
                 # roster in the panel reads it, and renamed nowhere on purpose:
