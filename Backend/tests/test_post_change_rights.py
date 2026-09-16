@@ -513,7 +513,9 @@ async def test_a_pre_d1_senior_keeps_his_password_and_loses_the_plant(
     """The «К-N8» person once more, now with the list: a senior welder still
     wearing «Бригадир». His post's own base is a clone of «Старший», which is
     `long_session`, so the password stays — what goes is the plant-wide part
-    of «Бригадир», which is the table «Л-2c» will move him by.
+    of «Бригадир». The plant census of 14.09.2026 found nobody in this shape,
+    so «c7e3a1d9b620» moves no senior and this button is the only thing that
+    does: the table below is what the director reads before pressing it.
 
     The registry is warmed first: the target here is a `post_{id}` row seeded by
     a migration, and a cold snapshot would make the payload over-warn about a

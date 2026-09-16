@@ -44,6 +44,14 @@ from database.models import Specialization, Worker
 # `hr` was simply missing. Absent here and kept out of the dictionary, it fell
 # through to UNKNOWN_ORDER and sank below every worker in the plant — the same
 # defect as management being nailed to the top, pointed the other way.
+# 'hr_manager' joined it in «Л-2c» («c7e3a1d9b620», 14.09.2026) for the same
+# reason as 'shift_supervisor': it is an ordinary dictionary post, and without
+# a pin its place in every roster would be whatever the director last dragged
+# it to. The bundle `hr` above and the post here are the same person read from
+# two columns, so they sit next to each other. This is a visible change for
+# one card: the head of HR carried the post «Груп лідер» until that migration
+# and sorted among the shop floor by its position; she now reads seventh, with
+# the rest of management.
 _MANAGEMENT_HEAD = {
     "programmer": 1,
     "director": 2,
@@ -51,6 +59,7 @@ _MANAGEMENT_HEAD = {
     "shift_supervisor": 4,
     "sub_admin": 5,
     "hr": 6,
+    "hr_manager": 7,
 }
 
 # Dictionary posts sort after the management heads whatever their position:

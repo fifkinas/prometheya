@@ -227,9 +227,11 @@ async def post_base_plan(db: AsyncSession, worker: Worker) -> PostBasePlan:
 
     There are two ways to differ and the second is why this reads the database
     (the «К-N8» review): the two arrays, and the BUNDLE itself. A senior
-    appointed before D1 still wears `sub_admin` with no override on his row at
-    all — the one case the button exists for — and a flag that counted only
-    the arrays hid it from exactly him.
+    appointed before D1 wears `sub_admin` with no override on his row at all —
+    the one case the button exists for — and a flag that counted only the
+    arrays hid it from exactly him. The census of 14.09.2026 found none left on
+    the plant, which is why «c7e3a1d9b620» moves no senior: this button is the
+    repair for one that turns up, and the dialog below is what it says first.
 
     «Л-0» (12.09.2026) made the plan carry what the press takes. The dialog
     used to name a move between two bundles and nothing else, and for a

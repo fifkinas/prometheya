@@ -32,9 +32,11 @@ from core.role_registry import (
     FULL_AUTHORITY_RANK,
     SUPERVISOR_RANK,
     permissions_for_role,
+    refresh_roles,
     role_rank,
     supervisor_roles,
 )
+from database.models import Role
 from services.admin_authority import (
     assert_can_manage,
     role_grant_refusal,
@@ -53,6 +55,30 @@ def refused(actor, target) -> bool:
     return False
 
 
+async def a_post_base_at_rank(db, code: str, label: str, rank: int) -> str:
+    """The hidden clone a post has owned since D1, live in the registry.
+
+    `role_rank` reads the registry and answers 0 for a code it has never seen,
+    so a bundle invented for a test has to be refreshed into it — otherwise the
+    ladder would be measured against a rank nobody holds.
+    """
+    db.add(
+        Role(
+            code=code,
+            label_uk=label,
+            rank=rank,
+            display_order=95,
+            is_builtin=False,
+            is_management=True,
+            long_session=True,
+            is_post_base=True,
+        )
+    )
+    await db.flush()
+    await refresh_roles(db)
+    return code
+
+
 class TestWhoseCardIsHersNow:
     async def test_a_foreman_is(self, make_worker):
         hr = await make_worker(role="hr")
@@ -61,13 +87,27 @@ class TestWhoseCardIsHersNow:
         assert not refused(hr, foreman)
 
     async def test_and_so_is_a_senior_on_the_foreman_bundle(self, make_worker):
-        # The real case: «Старший паяльщик» is a post, and the post hands out
-        # sub_admin. He is not a foreman by job, only by bundle, and he was
-        # the card HR most needed and could not open.
+        # A senior appointed before D1, still wearing the builtin «Бригадир»
+        # rather than his post's own base. The census of 14.09.2026 found none
+        # of these left on the plant, but rank 3 is rank 3: whoever wears that
+        # bundle is a card HR may open.
         hr = await make_worker(role="hr")
         senior_solderer = await make_worker(role="sub_admin", specialization="senior_solderer")
 
         assert not refused(hr, senior_solderer)
+
+    async def test_but_not_a_group_leader_on_the_posts_own_base(self, make_worker, db):
+        # The price of owner decision A, stated as a test: «c7e3a1d9b620» put
+        # «Груп лідер»'s own base at rank 4, and rank 4 does not clear rank 4.
+        # HR keeps every other card on the plant and loses this one.
+        base = await a_post_base_at_rank(db, "post_9612", "Груп лідер", 4)
+        hr = await make_worker(role="hr")
+        lead = await make_worker(role=base, specialization="group_leader")
+
+        assert refused(hr, lead)
+        # And she may not hand the bundle out either, which is the other half
+        # of the same rule: a peer's rights are not hers to give.
+        assert role_grant_refusal(hr, lead, base) is not None
 
     async def test_the_owner_is_not(self, make_worker):
         hr = await make_worker(role="hr")

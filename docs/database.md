@@ -109,7 +109,7 @@ Ten days later both names came back, and neither came back as the thing that had
 
 **The two posts go in with their codes spelled out — `director` and `shift_supervisor` — which is precisely what `create_specialization` cannot do.** A post made from the panel takes its code from `slugify_post_code`, and that would have turned «Директор» into `dyrektor` and «Керівник зміни» into `kerivnyk_zminy`. Both are perfectly legal codes and both are useless here: `workers.specialization` has held the strings `director` and `shift_supervisor` since before the dictionary existed. **Two people carry them, not four** — the plant's own database was read on 05.09.2026 rather than remembered, and it answered worker 4 on the post `shift_supervisor` and worker 57 on the post `director`, both wearing `super_admin` and the only two wearing it at all; the comments that said four had been counting the code-side list instead of the plant, which made the top two chairs sound like a population. The whole purpose of adding the rows was to make the dictionary and those two rows one fact instead of two. A slugged code would have created a second post standing beside the one people actually carry, the dossier would have offered it, and the plant would have finished the day with «Директор» and «Директор» a letter apart. Everything after the insert is the ordinary Д1 shape written out in raw SQL: `ON CONFLICT (code) DO NOTHING`, the un-retire repair for a row somebody had already made by hand, then the `post_{id}` base bundle cloned from the source — `super_admin` for «Директор», `shift_lead` for «Керівник зміни» — and `default_role_code` repointed at the clone. The source matters as much as the code does: a new post's base is cloned from «Працівник», and either of these two cloned from «Працівник» would demote its holder to rank 0 on the first dossier save.
 
-**The shift supervisor is moved by the migration because nothing else can move him.** Since Д1 the only thing that puts a bundle on a person is their post, and re-selecting the post somebody already holds is a no-op (`old_spec != new_spec` in `admin_people`); `PUT /admin/worker/{id}/role` still exists and no screen calls it. With «Керівник зміни» now the post he has carried all along, there is no click anywhere in the product that would take him off `super_admin`. The alternative was to leave him there, which means the org chart names a shift supervisor while the plant goes on running with two directors — the complaint the batch started from. So the migration does it, and does it as a real change of rights rather than an UPDATE of one column: `system_role` → `shift_lead`, both overlay arrays back to `'{}'`, `token_version + 1` so every cookie he holds answers 401, `role_notice_from = 'super_admin'` with `role_notice_at` beside it — the notice modal draws its date line from the second column and the ack clears both — and one `admin_action_logs` row, `action_type` «Ролі» like every other role change and signed «Система (міграція)», so the move is in the journal the audit reads rather than only in the deploy log. The predicate is `specialization = 'shift_supervisor' AND system_role = 'super_admin'`, both halves: somebody the plant put on a lower bundle on purpose while leaving him the job title is a decision, not a row to be corrected.
+**The shift supervisor is moved by the migration because nothing else can move him.** Since Д1 the only thing that puts a bundle on a person is their post, and re-selecting the post somebody already holds is a no-op (`old_spec != new_spec` in `admin_people`); `PUT /admin/worker/{id}/role` still exists and no screen calls it. With «Керівник зміни» now the post he has carried all along, there is no click anywhere in the product that would take him off `super_admin`. **That sentence expired on 11.09.2026 and the date matters more than the correction**: «К-N6» added «Повернути права посади» (`POST /admin/worker/{id}/rights/apply-post-base`), which is exactly such a click, with the «Л-0» dialog naming every right it would take. It was true when `b6e4d9a2c751` was written, and it is why `c7e3a1d9b620` — three weeks later, with the button built — moves a person only where the census proved a button would never be pressed, and leaves every other shape to a human with a dialog in front of them. The alternative was to leave him there, which means the org chart names a shift supervisor while the plant goes on running with two directors — the complaint the batch started from. So the migration does it, and does it as a real change of rights rather than an UPDATE of one column: `system_role` → `shift_lead`, both overlay arrays back to `'{}'`, `token_version + 1` so every cookie he holds answers 401, `role_notice_from = 'super_admin'` with `role_notice_at` beside it — the notice modal draws its date line from the second column and the ack clears both — and one `admin_action_logs` row, `action_type` «Ролі» like every other role change and signed «Система (міграція)», so the move is in the journal the audit reads rather than only in the deploy log. The predicate is `specialization = 'shift_supervisor' AND system_role = 'super_admin'`, both halves: somebody the plant put on a lower bundle on purpose while leaving him the job title is a decision, not a row to be corrected.
 
 **He lands on the builtin `shift_lead`, not on his post's `post_{id}` clone** — the one place this migration departs from the Д1 shape on purpose. The director keeps `super_admin` while the post «Директор» defaults to a clone of it, and the shift supervisor has to read the same way round, or «Системні ролі» lists «Керівник зміни» with zero holders while the only man doing that job is invisible on the very screen whose emptiness started the batch; a right the owner ticks on that row would then reach nobody. `specializations.default_role_code` still points at the clone — every post owning its own bundle is a CI gate, and the clone is what a FUTURE registration onto the post hands out, at whatever rights the post is edited to by then. The model comment on that column calls it a **default** and not a lock, and a person deliberately standing one bundle away from it is what that word is there to allow.
 
@@ -800,7 +800,7 @@ before it goes back on — the six have been under it since `e8b3d5f2a7c4` and `
 one statement after it is created — and the migration says so rather than leaving a reader to
 wonder why a repair-then-constrain migration has no repair. A recreate is exactly the operation
 that can silently come back covering the wrong set of columns, so `check_migration_repairs.py`
-stage `[33/34]` writes a newline into `weld_strip` at head and asserts the refusal.
+stage `[34/35]` writes a newline into `weld_strip` at head and asserts the refusal.
 
 What the plant's database prints: three columns added and no value invented. Every card comes out
 of this migration exactly as it went in.
@@ -848,7 +848,7 @@ somebody's day. Workers and workplaces are SET NULL on events and units: a perso
 deleted, or a table taken off the floor, leaves the scan standing with nobody attributed.
 
 **Repair-then-constrain, for a floor somebody started by hand** (invariant 10). The five tables are
-new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/34]`
+new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/35]`
 builds the shapes a psql session would have left:
 
 - `production_settings`: every row but `id = 1` is deleted (named in the log) before the singleton
@@ -871,7 +871,7 @@ builds the shapes a psql session would have left:
 - **One shape is refused, not repaired:** a pack whose `battery_id` is NULL or names no card. The
   card cannot be guessed and the pack cannot be dropped, so the migration stops with every such
   pack named, nothing applied, and the fix left to a person (point it at its card, or delete a
-  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/34]`.
+  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/35]`.
 - Each adopted table gets the `id` the rest relies on: a primary key on `id` (a NULL or repeated
   id renumbered past the highest first, counted in the log) and a sequence default set past the
   ids typed in by hand, so the application's first INSERT cannot land on one.
@@ -927,7 +927,7 @@ deleted takes its files with it.
 
 **Repair-then-constrain, for an instructions table somebody started by hand** (invariant 10).
 `instruction_media` is created plainly, because its rows are files the upload route decoded.
-`instructions` is adopted, and `check_migration_repairs.py` stage `[22/34]` plants a table with no
+`instructions` is adopted, and `check_migration_repairs.py` stage `[22/35]` plants a table with no
 key, TEXT columns and no `is_published`:
 
 - the `id` is made whole as in `a3f7d1c5e982`, and missing columns are added with their defaults.
@@ -962,7 +962,7 @@ hash would promise a PIN nobody can use, and a hash with no date would be a PIN 
 
 **Repair-then-constrain, for two columns somebody added by hand** (invariant 10). Two nullable
 columns are the easiest thing in the plan to add from psql, so both are adopted, and
-`check_migration_repairs.py` stage `[23/34]` plants them as TEXT and a naive TIMESTAMP with four rows:
+`check_migration_repairs.py` stage `[23/35]` plants them as TEXT and a naive TIMESTAMP with four rows:
 
 - a hash that is not a bcrypt string is cleared first. The login checks nothing else, so it never
   worked, and a hand-made value is most likely the digits themselves, which must not stay in the
@@ -976,7 +976,7 @@ columns are the easiest thing in the plan to add from psql, so both are adopted,
 - only then the CHECK.
 
 The downgrade drops the CHECK and both columns, and every PIN with them; the people stay
-(`[34/34]` checks both). The `worker_sessions` rows a PIN opened are ordinary sessions and expire on
+(`[35/35]` checks both). The `worker_sessions` rows a PIN opened are ordinary sessions and expire on
 their own. How the digits are used — the login, the rank ladder on the dossier's set, the journal —
 is `docs/auth.md`, «The table PIN».
 
@@ -1002,9 +1002,9 @@ screen that showed it would promise a pause the export never applies.
   before its start**; a valid longer range typed by hand is left alone rather than overwritten;
 - only then the CHECK.
 
-`check_migration_repairs.py` stage `[24/34]` plants the column as TEXT holding «08.09.2026» against a
+`check_migration_repairs.py` stage `[24/35]` plants the column as TEXT holding «08.09.2026» against a
 start of 10.09.2026 and asserts the end becomes the start; the other cases are in
-`tests/test_k_schema.py`. The downgrade drops the CHECK and the column (`[34/34]`); a pause running
+`tests/test_k_schema.py`. The downgrade drops the CHECK and the column (`[35/35]`); a pause running
 at that moment shrinks to its first day, which `skip_upload_date` still holds.
 
 ## How long the plant remembers (`retention_settings`, `a4c6e8f1d257`)
@@ -1033,11 +1033,11 @@ so changing one was a deploy. Four move into one row, `id = 1` pinned by
   CHECK; each column added where missing and a non-integer one read as a number where it is one; an
   empty window takes the seed and an out-of-range one is clamped into its bounds, each named in the
   log with the value it had; then NOT NULL, the defaults, the five CHECKs and row 1 if absent.
-  `check_migration_repairs.py` stage `[25/34]` plants a second row, a TEXT column, an empty window,
+  `check_migration_repairs.py` stage `[25/35]` plants a second row, a TEXT column, an empty window,
   10 days and 5000 days; `tests/test_k_schema.py` runs the repair itself over the same shapes.
 - The singleton line is new copy: «Налаштування зберігання даних зберігаються одним рядком».
 
-The downgrade drops the table (`[34/34]`): one release back every window is a constant again, and
+The downgrade drops the table (`[35/35]`): one release back every window is a constant again, and
 those constants are what the row was seeded from. Since «К-N5» shipped (12.09.2026) the four
 cleanups read the row at run time through `services/retention_settings.windows` and fall back to
 those same constants when there is no row at all — so a database one release behind, or one built
@@ -1057,9 +1057,9 @@ or the default, is both lists shown.
   non-boolean one read as a boolean where it is one (true/false, t/f, 1/0, «так»/«ні») and emptied
   where it is not; an empty switch becomes TRUE — «nobody said», not «hide this list» — while a
   deliberate FALSE stays; then NOT NULL and the default. `check_migration_repairs.py` stage
-  `[26/34]` plants a TEXT column holding «ні» and an unreadable word, and a NULL beside a deliberate
-  false, on the two settings rows stage `[9/34]` left behind.
-- The downgrade drops both columns (`[34/34]`); the tint preference beside them stays.
+  `[26/35]` plants a TEXT column holding «ні» and an unreadable word, and a NULL beside a deliberate
+  false, on the two settings rows stage `[9/35]` left behind.
+- The downgrade drops both columns (`[35/35]`); the tint preference beside them stays.
 
 ## One announcement read slower than the rest (`announcement_slots.tempo`, `c7e9b1d3f479`)
 
@@ -1083,9 +1083,9 @@ nullable per-slot override of a plant-wide knob rather than a value copied down 
   outside 60–110 is clamped into the range rather than emptied, the way `d7a3f9c2e815` clamped a
   hand-typed 150 on the global knob — the direction was somebody's decision and only the distance
   is the rule's — and each clamp is named in the deploy log with the value it had; then the CHECK.
-  `check_migration_repairs.py` stage `[27/34]` plants the column as TEXT holding 150, «повільно»,
+  `check_migration_repairs.py` stage `[27/35]` plants the column as TEXT holding 150, «повільно»,
   30 and 90 across four slots; `tests/test_k_schema.py` runs the repair itself over the same shapes.
-- The downgrade drops the CHECK and the column (`[34/34]`); one release back every announcement is
+- The downgrade drops the CHECK and the column (`[35/35]`); one release back every announcement is
   read at the plant-wide tempo again, which is what all of them were read at before.
 
 ## Why somebody left, and how a trial ended (`workers.archive_reason`, `trainee_promotions.outcome`, `d8f1a3c5e580`)
@@ -1127,14 +1127,14 @@ downgrade is rehearsed rather than assumed.
   row that still cannot satisfy the rewritten rule — no name on it, or promoted with no post — is
   **reopened**, so the question goes back onto the tablet, or deleted where that person already has
   an open question, because the partial unique index allows exactly one.
-  `check_migration_repairs.py` stage `[28/34]` plants both columns as TEXT with the words above;
+  `check_migration_repairs.py` stage `[28/35]` plants both columns as TEXT with the words above;
   the reopen path cannot be planted there (the old constraint still stands one revision below and
   would refuse the row), so it is `tests/test_k_schema.py` that runs it — and the downgrade that
   runs it for real.
 - **The downgrade** puts `c4d8b1f7a293`'s rule back word for word, which it can only do after
   reopening the failed trials: below this revision a closed row must name a post and a failed one
   names none. That is the honest way down — one release back the plant has no word for a failed
-  trial, so the question is open again while the person stays archived. Stage `[34/34]` plants a
+  trial, so the question is open again while the person stays archived. Stage `[35/35]` plants a
   failed trial beside a person who already has an open question, so the delete-instead-of-reopen
   branch is rehearsed too.
 
@@ -1206,8 +1206,8 @@ read, because that is a rule about what a kind IS rather than about the shape of
   unreadable one becomes `'all'`, which is what that account was already getting, with a log line
   naming it; `muted_kinds` arrives as a list however it was written — a real array, a
   comma-separated string, or nothing at all, which becomes the empty list. `check_migration_repairs.py`
-  stage `[29/34]` plants all five shapes; `tests/test_k_schema.py` runs the repair itself.
-- **The downgrade** drops the table, and with it every mute (`[34/34]`): one release back everybody
+  stage `[29/35]` plants all five shapes; `tests/test_k_schema.py` runs the repair itself.
+- **The downgrade** drops the table, and with it every mute (`[35/35]`): one release back everybody
   hears everything they are eligible for again, which is where this plant was before today. That is
   louder, never quieter — nothing about a rollback may silence a message somebody needs.
 
@@ -1249,12 +1249,84 @@ route is not built yet guards nothing and hands out nothing, which is the order
   the key away is never blocked. A row seeded lower would be one nobody could use, and the two
   bounds `view_as_service` re-asks at use time (the actor still at rank 6, the target holding no
   right the actor lacks) are written up in `docs/auth.md`.
-- `check_migration_repairs.py` stage `[30/34]` plants the three shapes the seed must leave exactly
+- `check_migration_repairs.py` stage `[30/35]` plants the three shapes the seed must leave exactly
   as found — the right already ticked onto a bundle of the director's own, one person granted it by
   hand and one refused it — and checks the deploy log counted **2** builtin bundles reached;
-  `[34/34]` proves all three lose the code on the way back down;
+  `[35/35]` proves all three lose the code on the way back down;
   `tests/test_k_schema.py` holds the migration's strings against the enum, runs the arm twice for
   the conflict path, and runs it against rows somebody has un-builtined.
+
+### Ranks follow the post (`c7e3a1d9b620`)
+
+Data only — no DDL, so no `CONSTRAINT_MESSAGES` line and no new table. It exists because of the
+owner's decision of 12.09.2026 («Груп лідер» one step above «Бригадир», with a brigadier's whole
+set of rights) and because of what the plant census of 14.09.2026 found when that decision was
+written against real rows.
+
+**The census is why the file looks like this.** The only live wearer of the builtin «Бригадир» was
+the group leader herself; both senior welders and solderers already wore their own post's base, so
+the «seniors off the foreman bundle» arm the 12.09 design was built around would have moved
+**nobody** and was dropped. `post_12` — «Груп лідер»'s own base — stood at rank 0 with two rights
+and **no wearers**, so raising it and stopping there would have delivered nothing either: the
+decision is only delivered by moving the person onto the row that was raised. And the head of HR
+carried the post `group_leader` while wearing the bundle `hr`, which is the dictionary telling the
+plant she is a group leader.
+
+Three steps, each idempotent, each printing its own count:
+
+1. **The post's base is raised, never lowered.** `rank` is set to 4 only `WHERE rank < 4`, the two
+   flags are OR-ed up to «Бригадир»'s (`long_session` above all — without it the phone is answered
+   with no permission list at all and the password login dies), and the rights are copied
+   `ON CONFLICT DO NOTHING` **from the live `sub_admin` row**, so what a director ticked onto
+   «Бригадир» travels with it and a right ticked onto the post by hand survives. Nothing is
+   deleted. Existing wearers of the base have their `token_version` bumped only when the rank or a
+   flag actually moved, so a second run signs nobody out. When the dictionary row is missing, is
+   pointed at a builtin bundle, or names a base that is not `post_{id}`, steps 1 and 3 are skipped
+   with a printed refusal: cutting a base out of nothing is a security decision no migration makes.
+2. **The post `hr_manager` («HR-менеджер») is seeded**, cloned from `hr` the way `b6e4d9a2c751`
+   cloned «Керівник зміни» — dictionary row `ON CONFLICT (code) DO NOTHING`, un-retire repair,
+   `post_{id}` clone carrying HR's rank, flags and nine rights, `default_role_code` repointed at
+   it. Then the relabel, by a two-column key and nothing wider: a live worker whose post is
+   `group_leader` **and** whose bundle is `hr`. `system_role` is untouched — she stays on the
+   builtin «HR-Менеджер», which is the row the owner opens in «Системні ролі» — and no token is
+   bumped, because a post label is not a right.
+3. **The group leader is seated on the base that was raised**, by the `b6e4d9a2c751` chair move:
+   `system_role`, `token_version + 1`, `role_notice_from = 'sub_admin'`, `role_notice_at = NOW()`,
+   one `admin_action_logs` row per person. One deliberate subtraction from that idiom: the two
+   personal arrays are **not** wiped. Owner decision 26 keeps the control panel a per-person tick
+   and «К-N6» was built to carry such a tick across a post change, so a deploy may not take by
+   force what a click is designed to preserve. The token is bumped even though she keeps every
+   right, because `RoleChangeNotice` reads `/auth/role-notice` once per page load with
+   `staleTime: Infinity` — without a new cookie she would never be told.
+
+Three things it deliberately does not write, and the reasons are the same ones every other
+migration in this tree gives: `worker_journal` (the dossier history of what a **human** did to a
+person), `worker_sessions.revoked_at` (the token bump already locks every cookie, and a revocation
+reason would have to be invented), and `'Права'` as an `action_type` — no such type exists, bundle
+changes write `'Ролі'` and post changes `'Посади'`.
+
+**Two live behaviours change with rank 4, and both are the price of the decision rather than a
+defect.** `trainee_policy` refuses a tablet promotion onto a post whose base outranks «Працівник»,
+so «Груп лідер» stops being a promotion target; and rank 4 does not clear rank 4, so the head of HR
+can no longer open the group leader's card, edit that post's «Права посади», or register a hire
+onto it — only «Керівник зміни» (5) and the top tier can. `docs/auth.md` states both.
+
+**The downgrade is a rehearsal step, not a rollback plan**, and it says so: the people it moved
+come back by the compound mark (`system_role` = the base **and** `role_notice_from` = `sub_admin`),
+so a hire registered onto the post since the deploy stays where the plant put him; the copied
+rights are stripped only when nobody live still wears the base, and only «Бригадир»'s set **minus**
+«Працівник»'s floor, so a rollback never leaves the post barer than it found it; the rank and the
+two flags stay, because this file never stored what they were; and a right the post held before the
+deploy that «Бригадир» also holds cannot be told from a copied one and goes with them.
+
+`check_migration_repairs.py` stage `[32/35]` is the rehearsal: it runs this migration's own
+downgrade first (`main()` reaches `head` twice before the stage, so the fixture cannot assume rank
+0), plants a base a director left at rank 2 with `export_salary` ticked onto it and five people
+around it, upgrades, reads every count, then takes it down over a base whose one remaining wearer
+has stepped off. `tests/test_ranks_follow_the_post.py` drives both halves over a savepoint for the
+shapes the harness cannot hold at once — a rank set to 5 by hand, a flag already true, a
+`default_role_code` repointed at a builtin bundle — and pins the two constants against
+`BUILTIN_ROLES`, so the day the shipped foreman set moves, that file fails rather than the plant.
 
 ## Indexes and performance
 

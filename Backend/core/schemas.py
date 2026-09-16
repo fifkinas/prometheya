@@ -35,6 +35,11 @@ ROLE_TRANSLATIONS = {
     "product_engineer": "Продукт інженер",
     "programmer": "Програміст",
     "shift_supervisor": "Керівник зміни",
+    # The POST, seeded by «c7e3a1d9b620» (14.09.2026) so the dictionary stops
+    # calling the head of HR a group leader. Lowercase «м» against the bundle
+    # «HR-Менеджер» below on purpose: one is the job, the other the set of
+    # rights, and they are read on different screens.
+    "hr_manager": "HR-менеджер",
     "director": "Директор",
     "worker": "Різноробочий",
     "sub_admin": "Бригадир",

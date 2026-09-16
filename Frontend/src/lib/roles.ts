@@ -87,6 +87,10 @@ export const SPECIALIZATIONS = [
     { value: 'shift_supervisor', label: 'Керівник зміни' },
     { value: 'sub_admin', label: 'Бригадир' },
     { value: 'group_leader', label: 'Груп лідер' },
+    // The post, seeded by «c7e3a1d9b620» (14.09.2026); the row below it is the
+    // rights bundle of the same name. The capital «М» on one and not the other
+    // is what tells them apart on a screen that can show either.
+    { value: 'hr_manager', label: 'HR-менеджер' },
     { value: 'hr', label: 'HR-Менеджер' },
     { value: 'product_engineer', label: 'Продукт інженер' },
     { value: 'industrial_engineer', label: 'Індастріал інженер' },
@@ -130,6 +134,7 @@ export const ROLE_TRANSLATIONS: Record<string, string> = {
     senior_solderer: 'Ст. паяльник',
     senior_welder: 'Ст. зварник',
     group_leader: 'Груп лідер',
+    hr_manager: 'HR-менеджер',
     programmer: 'Програміст',
     shift_supervisor: 'Керівник зміни',
     director: 'Директор',

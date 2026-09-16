@@ -196,6 +196,14 @@ BEFORE_NOTIFICATION_PREFS = "d8f1a3c5e580"
 # See VIEW_AS_OTHER_BY_HAND.
 BEFORE_VIEW_AS_OTHER = "e9a2b4d6f691"
 
+# f1b3c5e7a802 is the last revision before c7e3a1d9b620 raises the group
+# leader's post to rank 4, gives it «Бригадир»'s rights and seats its one
+# wearer on it. Like the revision above it adds no column -- what it writes is
+# a rank, rows of `role_permissions`, one post and one person's bundle, so what
+# has to be rehearsed is the raise-only and copy-only promises, and the four
+# shapes it must leave alone. See RANKS_BY_HAND.
+BEFORE_RANKS_FOLLOW_THE_POST = "f1b3c5e7a802"
+
 failures: list[str] = []
 
 
@@ -1393,7 +1401,7 @@ INSERT INTO battery_configs (id, name, norm, is_active) VALUES
 #   * a sixth pack, `100017`, which pads to a serial whose check digit is
 #     wrong: every station would refuse it, so it is re-minted, not kept;
 #   * two of the five name no battery card -- one a card that does not exist,
-#     one none at all. That is refused, not repaired, so [21/34] reaches the floor
+#     one none at all. That is refused, not repaired, so [21/35] reaches the floor
 #     twice: the refusal, then the deploy once a person has pointed both packs
 #     at their card (PACKS_GIVEN_THEIR_CARD).
 #
@@ -1689,6 +1697,69 @@ UPDATE workers SET revoked_permissions = ARRAY['view_as_other']::varchar[] WHERE
 
 
 # --------------------------------------------------------------------------
+# Applied at f1b3c5e7a802, just below c7e3a1d9b620.
+#
+# The stage resets the group leader's post base ITSELF rather than assuming
+# what it holds: `main()` reaches head twice before this point, so by the time
+# the fixture runs the migration has already raised that row once. Rank 2, both
+# flags false and a hand-ticked `export_salary` beside the two rights of
+# «Працівник» are what a director could have left there from «Права посади» --
+# and every one of them is a promise this file makes: raise, never lower; raise
+# a flag, never clear one; add rights, never take one away.
+#
+# The base is always addressed through `specializations.default_role_code`
+# rather than as `post_12`: dev, this harness and the plant carry different
+# dictionary ids for the same row, and the migration derives the code the same
+# way.
+#
+# Five people, and four of them exist to be left exactly as found:
+#   * 9791 -- the plant's own shape («Шпак Жанна»): the post «Груп лідер» on
+#     builtin «Бригадир», with one right granted by hand and one refused by
+#     hand. She is the only mover, and both arrays have to survive her move.
+#   * 9792 -- the head of HR carrying that same post on the `hr` bundle
+#     («Сайкевич Галина»). Her post is relabelled and NOTHING else: no bundle
+#     change, no token bump, no notice.
+#   * 9793 -- already on the post's own base, moved there from the dossier
+#     before the window. He gains the rank and the rights with the row, so his
+#     token is bumped, but no second notice is stamped over the first.
+#   * 9794 -- a solderer somebody deliberately seated on «Бригадир». A
+#     migration about one post does not sweep up a decision about another.
+#   * 9796 -- archived on «Бригадир». The archive is not re-organised at 06:30.
+# Each carries a `unique_code`, because the two journal rows are found by
+# number: `b6e4d9a2c751` signs the same admin_name on this database.
+# --------------------------------------------------------------------------
+RANKS_BY_HAND = """
+UPDATE roles SET rank = 2, is_management = false, long_session = false
+ WHERE code = (SELECT default_role_code FROM specializations WHERE code = 'group_leader');
+DELETE FROM role_permissions
+ WHERE role_code = (SELECT default_role_code FROM specializations WHERE code = 'group_leader');
+INSERT INTO role_permissions (role_code, permission_code)
+SELECT s.default_role_code, p FROM specializations s,
+    unnest(ARRAY['print_labels', 'view_own_logs', 'export_salary']) AS p
+ WHERE s.code = 'group_leader';
+UPDATE roles SET rank = 2
+ WHERE code = (SELECT default_role_code FROM specializations WHERE code = 'assembler');
+INSERT INTO workers
+    (id, full_name, unique_code, system_role, specialization, is_hidden, token_version,
+     granted_permissions, revoked_permissions, archived_at) VALUES
+    (9791, 'Груп Лідер Живий', 'L2C-01', 'sub_admin', 'group_leader', false, 7,
+     ARRAY['access_control_panel']::varchar[], ARRAY['delete_workers']::varchar[], NULL),
+    (9792, 'Кадровик З Посадою', 'L2C-02', 'hr', 'group_leader', false, 3,
+     '{}', '{}', NULL),
+    (9794, 'Бригадир Вручну', 'L2C-04', 'sub_admin', 'solderer', false, 1,
+     '{}', '{}', NULL),
+    (9796, 'Груп Лідер В Архіві', 'L2C-06', 'sub_admin', 'group_leader', false, 1,
+     '{}', '{}', TIMESTAMPTZ '2026-09-01 10:00+03');
+INSERT INTO workers
+    (id, full_name, unique_code, system_role, specialization, is_hidden, token_version,
+     granted_permissions, revoked_permissions, archived_at)
+SELECT 9793, 'Груп Лідер Заздалегідь', 'L2C-03', s.default_role_code, 'group_leader',
+       false, 5, '{}', '{}', NULL
+  FROM specializations s WHERE s.code = 'group_leader';
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade, and the only place the reopen path runs
 # against real rows: below d8f1a3c5e580 a closed trial must name a post, and a
 # failed one names none. 9784 belongs to somebody who ALREADY has an open
@@ -1739,7 +1810,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/34] schema at {BEFORE}")
+        print(f"[1/35] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -1748,11 +1819,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/34] seeding a thoroughly broken database")
+        print("[2/35] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/34] alembic upgrade {MIDPOINT}")
+        print(f"[3/35] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -1761,12 +1832,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/34] drifting the schema the way production has drifted before")
+        print("[4/35] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/34] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/35] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -1784,7 +1855,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/34] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/35] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -1803,7 +1874,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/34] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/35] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -1817,7 +1888,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/34] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/35] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -1831,7 +1902,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/34] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/35] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -1845,7 +1916,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/34] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/35] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -1860,7 +1931,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/34] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/35] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -1876,7 +1947,7 @@ def main() -> int:
             PRICING_BEFORE = pricing_census(conn)
 
         print(
-            f"[12/34] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            f"[12/35] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
             "for the internship-date backfill to read"
         )
         subprocess.run(
@@ -1890,7 +1961,7 @@ def main() -> int:
             conn.execute(INTERNSHIP_HISTORY)
 
         print(
-            f"[13/34] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
+            f"[13/35] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
             "with no password, only one of which should be handed a grace window"
         )
         subprocess.run(
@@ -1904,14 +1975,14 @@ def main() -> int:
             conn.execute(PASSWORDLESS_MANAGERS)
 
         print(
-            f"[14/34] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
+            f"[14/35] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
             "weight was typed eight different ways, three of them unreadable"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(WEIGHTS_AS_TYPED)
 
         print(
-            f"[15/34] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
+            f"[15/35] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
             "wearing the bundle at the top with a hand-made right in each of his two "
             "overlay arrays, the director beside him under the other job title, and a "
             "stranger already sitting under the code the new bundle wants"
@@ -1936,7 +2007,7 @@ def main() -> int:
         # refusal at all. Pass one is the refusal; then the database is walked
         # back down and the stranger cleared, the way the refusal tells a human
         # to clear it; pass two is the deploy, and it is the one verify() reads.
-        print("[16/34] alembic upgrade head, over the stranger")
+        print("[16/35] alembic upgrade head, over the stranger")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -1951,12 +2022,12 @@ def main() -> int:
             print("Refusing to touch one row is not the same as refusing to deploy.")
             return 1
 
-        print("[17/34] checking what the refusal protected")
+        print("[17/35] checking what the refusal protected")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_refusal(conn)
 
         print(
-            f"[18/34] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
+            f"[18/35] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
             "by hand and the post typed in by hand — the two things the refusal asks "
             "a human for"
         )
@@ -1996,7 +2067,7 @@ def main() -> int:
         # the captured cells — which is the log a director compares against the
         # staging rehearsal before the push to `main`.
         print(
-            f"[19/34] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
+            f"[19/35] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
             "cards named nine different ways and two specification lines, one of them "
             "naming a card that does not exist, and five people whose rights are not "
             "their bundle's"
@@ -2019,7 +2090,7 @@ def main() -> int:
             conn.execute(OVERLAYS_BEFORE_THE_SPLIT)
 
         print(
-            f"[20/34] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
+            f"[20/35] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
             "somebody started by hand: two settings rows under one id, tables with no key, "
             "a table code in Ukrainian and two that differ by case, six packs with short "
             "serials (one with a wrong check digit, two with no card), two post bundles"
@@ -2039,7 +2110,7 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(PRODUCTION_BY_HAND)
 
-        # The floor is reached twice here too, for the reason [16/34] gives:
+        # The floor is reached twice here too, for the reason [16/35] gives:
         # two packs name no card, which a3f7d1c5e982 refuses outright, and the
         # refusal and the deploy cannot both be true of one database. Pass one
         # must stop with both packs named and leave the floor as it found it;
@@ -2047,7 +2118,7 @@ def main() -> int:
         # stop at a3f7d1c5e982 rather than head, so the instructions somebody
         # typed in by hand can go in above the floor and below c6e2a8d4f175.
         print(
-            f"[21/34] alembic upgrade {BEFORE_INSTRUCTIONS}, over two packs with no card, "
+            f"[21/35] alembic upgrade {BEFORE_INSTRUCTIONS}, over two packs with no card, "
             "then again"
         )
         result = subprocess.run(
@@ -2089,7 +2160,7 @@ def main() -> int:
             return 1
 
         print(
-            "[22/34] four instructions somebody typed in by hand -- one addressed to nobody "
+            "[22/35] four instructions somebody typed in by hand -- one addressed to nobody "
             "under a blank title, one nameless on a card, one on a card that does not "
             f"exist, one filed properly -- then alembic upgrade {BEFORE_STATION_PIN}"
         )
@@ -2113,7 +2184,7 @@ def main() -> int:
         # The instructions stop one revision short of head so the table PIN
         # somebody added by hand can go in above them and below e7b3c9d5a216.
         print(
-            "[23/34] a table PIN started by hand -- a hash with no date, a date with no "
+            "[23/35] a table PIN started by hand -- a hash with no date, a date with no "
             "hash, the digits in clear, one done properly -- then alembic upgrade "
             f"{BEFORE_SKIP_RANGE}"
         )
@@ -2137,7 +2208,7 @@ def main() -> int:
         # Batch «К» from here, one stage per migration in the chain order, each
         # planting its own hand-made damage one revision short of the next.
         print(
-            "[24/34] a Drive pause end added by hand as text, typed before its start "
+            "[24/35] a Drive pause end added by hand as text, typed before its start "
             f"-- then alembic upgrade {BEFORE_RETENTION}"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -2158,7 +2229,7 @@ def main() -> int:
         skip_range_log = result.stdout
 
         print(
-            "[25/34] a retention row started by hand -- a second row, a TEXT column, an "
+            "[25/35] a retention row started by hand -- a second row, a TEXT column, an "
             "empty window, one under its floor and one over its ceiling -- then alembic "
             f"upgrade {BEFORE_WORKER_UI_TOGGLES}"
         )
@@ -2180,7 +2251,7 @@ def main() -> int:
         retention_log = result.stdout
 
         print(
-            "[26/34] the roster's two list switches added by hand -- one TEXT holding "
+            "[26/35] the roster's two list switches added by hand -- one TEXT holding "
             "«ні» and a word nobody can read, one with a NULL -- then alembic upgrade "
             f"{BEFORE_SLOT_TEMPO}"
         )
@@ -2201,7 +2272,7 @@ def main() -> int:
             return 1
 
         print(
-            "[27/34] a per-announcement tempo added by hand as text -- one past the "
+            "[27/35] a per-announcement tempo added by hand as text -- one past the "
             "ceiling, one under the floor, one a word nobody can read -- then alembic "
             f"upgrade {BEFORE_ARCHIVE_REASON}"
         )
@@ -2223,7 +2294,7 @@ def main() -> int:
         slot_tempo_log = result.stdout
 
         print(
-            "[28/34] an archive reason and a trial result added by hand -- two words "
+            "[28/35] an archive reason and a trial result added by hand -- two words "
             "typed in Ukrainian, a reason on somebody who works here, a word neither "
             f"column knows -- then alembic upgrade {BEFORE_NOTIFICATION_PREFS}"
         )
@@ -2245,7 +2316,7 @@ def main() -> int:
         archive_reason_log = result.stdout
 
         print(
-            "[29/34] a notification table started by hand -- no key, one person saved "
+            "[29/35] a notification table started by hand -- no key, one person saved "
             "twice, a mode nothing recognises, a list typed as a string, a row for "
             f"nobody -- then alembic upgrade {BEFORE_VIEW_AS_OTHER}"
         )
@@ -2267,7 +2338,7 @@ def main() -> int:
         notification_prefs_log = result.stdout
 
         print(
-            "[30/34] the right to see the site as somebody else already ticked onto a "
+            "[30/35] the right to see the site as somebody else already ticked onto a "
             "bundle of the director's own, granted to one person by hand and refused to "
             "another -- then alembic upgrade head"
         )
@@ -2288,7 +2359,7 @@ def main() -> int:
             return 1
         view_as_other_log = result.stdout
 
-        print("[31/34] checking what it did")
+        print("[31/35] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             # First: it puts the export row back the way verify() expects it.
             verify_skip_range(conn, skip_range_log)
@@ -2303,26 +2374,102 @@ def main() -> int:
             verify_instructions(conn, instructions_log)
             verify_station_pin(conn, station_pin_log)
 
+        # c7e3a1d9b620 is a data migration over rows every other stage has
+        # already left at head, so this one goes down before it goes up: the
+        # two `alembic upgrade head` calls above have run it twice already, and
+        # a fixture that assumed rank 0 would be describing a database nobody
+        # has. Down to f1b3c5e7a802 -- which is this file's own downgrade,
+        # rehearsed before the fixture is planted rather than after -- then the
+        # hand-made shapes, then up.
+        print(
+            f"[32/35] alembic downgrade {BEFORE_RANKS_FOLLOW_THE_POST}, then a group "
+            "leader's post base a director left at rank 2 with a right of his own on "
+            "it, five people around it -- then alembic upgrade head"
+        )
+        result = subprocess.run(
+            ["alembic", "downgrade", BEFORE_RANKS_FOLLOW_THE_POST],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: c7e3a1d9b620 could not be taken back down over its own work.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(RANKS_BY_HAND)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: the group leader could not be seated on the post's own base.")
+            print("On the plant's server that is the backend refusing to start.")
+            return 1
+        ranks_log = result.stdout
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            verify_ranks_follow_the_post(conn, ranks_log)
+
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            # The person somebody had already seated on the base from the
+            # dossier steps off BEFORE the rollback: while he stands there the
+            # downgrade keeps the rights where they are -- a rollback never
+            # strips rights from under a live person -- and that branch is
+            # pinned in pytest. Here the other branch is the one read.
+            conn.execute("UPDATE workers SET system_role = 'worker' WHERE id = 9793")
+        result = subprocess.run(
+            ["alembic", "downgrade", BEFORE_RANKS_FOLLOW_THE_POST],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            check(False, "c7e3a1d9b620 comes back down over a seated group leader")
+        else:
+            with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_ranks_follow_the_post_downgrade(conn)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: head could not be reached again after the rank rehearsal.")
+            return 1
+
         # Still at head. c4d7e9a2f318 adds a table and nothing else, so there
         # is no repair to rehearse and no earlier revision to damage -- what
         # there is instead is eight rules that have never met a row. They meet
         # eleven here.
         print(
-            "[32/34] a battery card, a cell and a material at head, then every media "
+            "[33/35] a battery card, a cell and a material at head, then every media "
             "row the catalogue must refuse and the four it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(CATALOG_MEDIA_OWNERS)
             verify_catalog_media(conn)
 
-        # Still at head, and the same shape of stage as [32/34] above:
+        # Still at head, and the same shape of stage as [33/35] above:
         # d5c9b3e7a142 adds three columns to a table that already exists, so
         # there is no earlier revision to damage and no repair to rehearse.
         # What there is instead is three rules that have never met a row, and
         # a fourth that was rewritten to cover a seventh column -- the one
         # thing in this migration that can silently stop biting.
         print(
-            "[33/34] a battery card at head, then every bench fact the card must "
+            "[34/35] a battery card at head, then every bench fact the card must "
             "refuse and the three it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -2330,7 +2477,7 @@ def main() -> int:
             verify_bench_facts(conn)
 
         print(
-            f"[34/34] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
+            f"[35/35] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
             f"{BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -2359,6 +2506,7 @@ def main() -> int:
             check(False, "a3f7d1c5e982 comes back down over a floor with a scan on it")
         else:
             with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_ranks_follow_the_post_downgrade(conn)
                 verify_view_as_other_downgrade(conn)
                 verify_notification_prefs_downgrade(conn)
                 verify_archive_reason_downgrade(conn)
@@ -3318,6 +3466,212 @@ def verify_view_as_other_downgrade(conn: psycopg.Connection) -> None:
         )
         == 0,
         "and out of both personal arrays, which is where a tick in the dossier puts it",
+    )
+
+
+def verify_ranks_follow_the_post(conn: psycopg.Connection, log: str) -> None:
+    """c7e3a1d9b620: the raise, the seat, the post -- and what it left alone."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    base = one("SELECT default_role_code FROM specializations WHERE code = 'group_leader'")
+
+    print("\n the group leader's own base, raised to rank 4 and never lowered")
+    check(
+        one(
+            "SELECT rank = 4 AND is_management AND long_session AND is_post_base "
+            f"AND NOT is_builtin FROM roles WHERE code = '{base}'"
+        ),
+        "rank 4 -- one step above «Бригадир» -- with both flags raised to the foreman's: "
+        "without long_session the phone is answered with no permission list at all and "
+        "the password login dies, so the flags travel with the rank",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions f WHERE f.role_code = 'sub_admin' "
+            f"AND NOT EXISTS (SELECT 1 FROM role_permissions b WHERE b.role_code = '{base}' "
+            "AND b.permission_code = f.permission_code)"
+        )
+        == 0
+        and "піднято до рівня 4: 1" in log
+        and "скопійовано з «Бригадир» на «Груп лідер»: 11" in log,
+        "it holds «Бригадир»'s whole set, and the deploy log counts the eleven rights "
+        "that were not already there -- the copy reads the LIVE foreman row, so what a "
+        "director ticked onto «Бригадир» travels with it",
+    )
+    check(
+        one(
+            f"SELECT count(*) FROM role_permissions WHERE role_code = '{base}' "
+            "AND permission_code = 'export_salary'"
+        )
+        == 1,
+        "and the right somebody ticked onto the post by hand is still there: this "
+        "migration adds, it never deletes",
+    )
+    check(
+        one("SELECT rank FROM roles WHERE code = 'sub_admin'") == 3
+        and one("SELECT count(*) FROM role_permissions WHERE role_code = 'sub_admin'") == 13,
+        "«Бригадир» itself is untouched -- the group leader was raised beside him, not "
+        "out of him",
+    )
+    check(
+        one(
+            "SELECT rank FROM roles WHERE code = "
+            "(SELECT default_role_code FROM specializations WHERE code = 'assembler')"
+        )
+        == 2,
+        "and another post's base is still where the fixture left it: the predicate names "
+        "one dictionary row and reaches no other",
+    )
+
+    print("\n one person moves, four do not")
+    check(
+        one(f"SELECT system_role = '{base}' FROM workers WHERE id = 9791")
+        and one("SELECT token_version FROM workers WHERE id = 9791") == 8
+        and one("SELECT role_notice_from FROM workers WHERE id = 9791") == "sub_admin"
+        and one("SELECT role_notice_at IS NOT NULL FROM workers WHERE id = 9791")
+        and "Переведено на набір своєї посади: 1" in log,
+        "the group leader sits on her post's own base, every cookie she holds is locked "
+        "out, and the notice is stamped so her next sign-in says «Бригадир → Груп лідер» "
+        "once",
+    )
+    check(
+        one("SELECT granted_permissions FROM workers WHERE id = 9791")
+        == ["access_control_panel"]
+        and one("SELECT revoked_permissions FROM workers WHERE id = 9791")
+        == ["delete_workers"],
+        "and both personal deviations survive the move: owner decision 26 keeps the "
+        "control panel a per-person tick, so a deploy may not take by force what «К-N6» "
+        "was built to preserve across a post change",
+    )
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9792") == "hr"
+        and one("SELECT specialization FROM workers WHERE id = 9792") == "hr_manager"
+        and one("SELECT token_version FROM workers WHERE id = 9792") == 3
+        and one("SELECT role_notice_from IS NULL FROM workers WHERE id = 9792")
+        and "Переведено на посаду «HR-менеджер»: 1" in log,
+        "the head of HR is relabelled and nothing more -- same bundle, same nine rights, "
+        "same session: a post label is not a right, and the notice speaks about bundles",
+    )
+    check(
+        one(f"SELECT system_role = '{base}' FROM workers WHERE id = 9793")
+        and one("SELECT token_version FROM workers WHERE id = 9793") == 6
+        and one("SELECT role_notice_from IS NULL FROM workers WHERE id = 9793"),
+        "somebody already seated from the dossier is signed out too -- the rank and the "
+        "rights moved under him -- but no second notice is stamped over the first",
+    )
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9794") == "sub_admin"
+        and one("SELECT token_version FROM workers WHERE id = 9794") == 1
+        and one("SELECT system_role FROM workers WHERE id = 9796") == "sub_admin"
+        and one("SELECT token_version FROM workers WHERE id = 9796") == 1,
+        "a solderer somebody deliberately seated on «Бригадир» and an archived group "
+        "leader are both left exactly as found: the predicate is the post AND the "
+        "bundle AND a live card",
+    )
+
+    print("\n and the head of HR gets a post that says so")
+    check(
+        one(
+            "SELECT NOT is_retired AND default_role_code = 'post_' || id::text "
+            "FROM specializations WHERE code = 'hr_manager'"
+        ),
+        "«HR-менеджер» is in «Довідник посад», assignable, and owns its own hidden "
+        "bundle like every post since D1",
+    )
+    check(
+        one(
+            "SELECT r.rank = 4 AND r.is_post_base AND r.is_management AND r.long_session "
+            "FROM roles r JOIN specializations s ON r.code = s.default_role_code "
+            "WHERE s.code = 'hr_manager'"
+        )
+        and one(
+            "SELECT count(*) FROM role_permissions rp JOIN specializations s "
+            "ON rp.role_code = s.default_role_code WHERE s.code = 'hr_manager'"
+        )
+        == 9,
+        "and that bundle is a clone of «HR-Менеджер», not of «Працівник»: the post has "
+        "to hand out what its one wearer already holds, or the first dossier save would "
+        "demote the head of HR to a line worker",
+    )
+
+    print("\n signed in the journal a deploy signs, and in no other")
+    check(
+        one(
+            "SELECT count(*) FROM admin_action_logs WHERE admin_name = 'Система (міграція)' "
+            "AND action_type = 'Ролі' AND description LIKE '%L2C-01%'"
+        )
+        == 1
+        and one(
+            "SELECT count(*) FROM admin_action_logs WHERE admin_name = 'Система (міграція)' "
+            "AND action_type = 'Посади' AND description LIKE '%L2C-02%'"
+        )
+        == 1,
+        "one «Ролі» line for the bundle that moved and one «Посади» line for the post "
+        "that was relabelled, found by payroll number because b6e4d9a2c751 signs the "
+        "same name on this database",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM worker_journal WHERE actor_name = 'Система (міграція)'"
+        )
+        == 0,
+        "and not one worker_journal row: that table is the dossier history of what a "
+        "human did to a person, and no migration in this tree has ever written it",
+    )
+
+
+def verify_ranks_follow_the_post_downgrade(conn: psycopg.Connection) -> None:
+    """c7e3a1d9b620 taken back down, and the three things that cannot come back.
+
+    Called twice -- once by the stage of its own and once by the final block,
+    which walks the whole chain down past it -- so nothing here pins an exact
+    `token_version`: every pass through the downgrade bumps it again, which is
+    the point of bumping it.
+    """
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    base = one("SELECT default_role_code FROM specializations WHERE code = 'group_leader'")
+
+    print("\n the group leader back on «Бригадир», and the row she stood on left standing")
+    check(
+        one("SELECT system_role FROM workers WHERE id = 9791") == "sub_admin"
+        and one("SELECT token_version FROM workers WHERE id = 9791") >= 9
+        and one("SELECT role_notice_from IS NULL FROM workers WHERE id = 9791"),
+        "found by the mark the upgrade left -- the bundle it wrote AND the notice it "
+        "stamped -- and signed out again, because a rollback is a rights change too",
+    )
+    check(
+        one(f"SELECT count(*) FROM role_permissions WHERE role_code = '{base}'") == 3
+        and one(
+            f"SELECT count(*) FROM role_permissions WHERE role_code = '{base}' "
+            "AND permission_code = 'export_salary'"
+        )
+        == 1,
+        "the eleven copied rights are gone and the three the post had before the deploy "
+        "stay: «Бригадир»'s set MINUS «Працівник»'s floor, so a rollback never leaves a "
+        "post barer than it found it",
+    )
+    check(
+        one(f"SELECT rank = 4 AND is_management AND long_session FROM roles WHERE code = '{base}'"),
+        "the rank and the two flags stay, and the deploy log says so: this file never "
+        "stored what they were before, and inventing rank 0 would be the demotion the "
+        "rollback exists to avoid",
+    )
+    check(
+        one("SELECT specialization FROM workers WHERE id = 9792") == "group_leader"
+        and one("SELECT system_role FROM workers WHERE id = 9792") == "hr",
+        "the head of HR carries «Груп лідер» again -- reversed by the same two-column "
+        "key that wrote it, so a hire registered onto the post since keeps it",
+    )
+    check(
+        one("SELECT count(*) FROM specializations WHERE code = 'hr_manager'") == 0
+        and one(
+            "SELECT count(*) FROM roles WHERE is_post_base AND NOT EXISTS "
+            "(SELECT 1 FROM specializations s WHERE 'post_' || s.id = roles.code)"
+        )
+        == 0,
+        "and the post goes with its bundle, in the order the RESTRICT foreign keys "
+        "police: nobody carries it, nobody wears it, nothing points at it",
     )
 
 
@@ -4766,12 +5120,17 @@ def verify(conn: psycopg.Connection) -> None:
     check(
         one(
             "SELECT count(*) FROM role_permissions rp WHERE rp.permission_code = 'view_all_logs' "
-            "AND rp.role_code <> 'hr' AND NOT EXISTS (SELECT 1 FROM role_permissions w "
+            "AND rp.role_code <> 'hr' AND rp.role_code IS DISTINCT FROM "
+            "(SELECT default_role_code FROM specializations WHERE code = 'hr_manager') "
+            "AND NOT EXISTS (SELECT 1 FROM role_permissions w "
             "WHERE w.role_code = rp.role_code AND w.permission_code = 'view_warehouse')"
         )
         == 0,
         "every other holder of view_all_logs kept the screen it already opened — the "
-        "split renamed a capability and was not allowed to take one away",
+        "split renamed a capability and was not allowed to take one away. The one other "
+        "exception is «HR-менеджер»'s hidden bundle, which c7e3a1d9b620 clones from "
+        "«HR-Менеджер» itself: a post base that hands out exactly what its one wearer "
+        "already holds inherits her exception too, and did not lose a door either",
     )
     check(
         one(

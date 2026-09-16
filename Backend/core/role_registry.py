@@ -133,10 +133,12 @@ SUPERVISOR_RANK = 5
 # at all — so the ladder answers it, the way SUPERVISOR_RANK answers for
 # shifts. Read by `core/notification_kinds.py` and by nothing else so far.
 #
-# Two things the number cannot know, both stated where they are read: a post's
-# own bundle carries the rank the director gave that post, and a senior
-# appointed before D1 still wears «Бригадир» outright — rank 3 — until L-2c
-# («c7e3a1d9b620») moves him onto his post's base.
+# One thing the number cannot know, stated where it is read: a post's own
+# bundle carries the rank the director gave that post. «Груп лідер»'s base
+# stands at 4 since L-2c («c7e3a1d9b620»), so its wearer declines the broadcast
+# by rank the way a foreman does. The pre-D1 senior on «Бригадир» outright is
+# gone — the census of 14.09.2026 found none — and the repair for one found
+# anywhere else is «Повернути права посади», not a migration.
 FOREMAN_RANK = 3
 
 # Every post carries its own auto-managed bundle («базові права посади»),
