@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '@/api/client';
@@ -52,6 +52,14 @@ const BIND_OFF_LAN =
 const REFRESH_MS = 30_000;
 
 /**
+ * How long the card stays before the cabinet opens by itself («М-5»).
+ *
+ * Long enough to read the table's name and to press «Залишитися тут», short
+ * enough that nobody standing at a bench thinks the phone has stopped.
+ */
+const HANDOVER_MS = 1200;
+
+/**
  * The server's own sentence when it sent one, else the contract's sentence for
  * the same refusal. `ApiError` falls back to «API Error: 404» when a proxy
  * answered instead of the backend, and that is not something to show a worker.
@@ -77,6 +85,7 @@ function retryTransient(failures: number, error: unknown): boolean {
 
 export default function WorkplaceBindScreen() {
     const { code = '' } = useParams<{ code: string }>();
+    const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const sessionId = searchParams.get('session');
     const queryClient = useQueryClient();
@@ -132,6 +141,25 @@ export default function WorkplaceBindScreen() {
      * otherwise never be recognised as one's own.
      */
     const [selfId, setSelfId] = useState<number | null>(null);
+    /**
+     * The cabinet is opening, because this phone took the table just now.
+     *
+     * Armed here and nowhere else. The bound card below is reached by every
+     * already-bound person on a plain load, on a focus refetch, on the
+     * 30-second poll, and by re-scanning one's own sticker — the server answers
+     * `bound` to all of them without a tap. A redirect on that branch would
+     * throw a person off this screen every time they looked at it.
+     */
+    const [handingOver, setHandingOver] = useState(false);
+
+    useEffect(() => {
+        if (!handingOver) return;
+        const timer = setTimeout(
+            () => navigate('/cabinet?from=table', { replace: true }),
+            HANDOVER_MS,
+        );
+        return () => clearTimeout(timer);
+    }, [handingOver, navigate]);
 
     const bindMutation = useMutation({
         /** `false`: take a free table. A number: displace that person, and only them. */
@@ -154,6 +182,7 @@ export default function WorkplaceBindScreen() {
             setDialogSeenId(null);
             setMovedFrom(result.moved_from);
             if (result.binding) {
+                setHandingOver(true);
                 setSelfId(result.binding.worker_id);
                 queryClient.setQueryData<PhoneWorkplace>(queryKey, {
                     workplace: result.workplace,
@@ -168,6 +197,9 @@ export default function WorkplaceBindScreen() {
     const releaseMutation = useMutation({
         mutationFn: () => productionApi.release(),
         onSuccess: (result) => {
+            // Let go during the hand-off: there is no table to open a cabinet
+            // tab for any more, so the phone stays where the person tapped.
+            setHandingOver(false);
             setMovedFrom(null);
             if (result.released && result.workplace?.code === code) {
                 const workplace = result.workplace;
@@ -356,6 +388,9 @@ export default function WorkplaceBindScreen() {
                             : staleReason
                     }
                     onRelease={() => releaseMutation.mutate()}
+                    handingOver={handingOver}
+                    onStay={() => setHandingOver(false)}
+                    onOpenCabinet={() => navigate('/cabinet?from=table')}
                 />
             </Screen>
         );

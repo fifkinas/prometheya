@@ -1,6 +1,10 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { CalendarDays, Printer, SlidersHorizontal, TrendingDown, TrendingUp } from 'lucide-react';
 
+import { authApi } from '@/api/authService';
+import { authKeys } from '@/api/queryKeys';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import { ChunkUnavailable } from '@/features/instructions/ChunkUnavailable';
 import MyProfileModal from '@/features/profile/MyProfileModal';
@@ -20,6 +24,8 @@ import { monthStart } from '@/features/control-panel/sections/payments/payments.
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 import { ShiftToday } from './ShiftToday';
 import { WorkerPayTab } from './WorkerPayTab';
+import { MyProductionBlock } from './MyProductionBlock';
+import { TableTab } from './TableTab';
 import { CabinetPrintTargets, type PrintForOthers } from './CabinetPrintTargets';
 
 interface DashboardProps {
@@ -129,6 +135,19 @@ const TABS: TabItem[] = [
     { id: 'instructions', label: 'Інструкції' },
 ];
 
+/**
+ * The strip, with «Стіл» in it while the person is standing at a table («М-5»).
+ *
+ * The first tab in this cabinet that is not always there, and it is the
+ * server's answer that decides — a binding, not a post code. Second, right
+ * after «Огляд»: for whoever is bound, the table is the screen they came to
+ * the phone for, and «Оплата» is not.
+ */
+function tabsFor(bound: boolean): TabItem[] {
+    if (!bound) return TABS;
+    return [...TABS.slice(0, 1), { id: 'table', label: 'Стіл' }, ...TABS.slice(1)];
+}
+
 export function Dashboard({
     workerName,
     workerNumber,
@@ -144,7 +163,31 @@ export function Dashboard({
 }: DashboardProps) {
     const logout = useLogout();
     const [profileOpen, setProfileOpen] = useState(false);
-    const [tab, setTab] = useState<string>('overview');
+    /**
+     * The tab the person has chosen, or null while they have chosen none.
+     *
+     * Null rather than «overview» because two things outside this screen can
+     * decide the tab — the hand-off from `/w/:code` and the table itself going
+     * away — and a stored choice would have to be corrected after the fact.
+     * Derived below instead, so there is nothing to correct.
+     */
+    const [tab, setTab] = useState<string | null>(null);
+    const [params, setParams] = useSearchParams();
+    /**
+     * Which table this person holds, if any.
+     *
+     * Polled rather than pushed: the cabinet cannot subscribe to a
+     * `station:<code>` topic — that channel asks for the kiosk cookie, which a
+     * phone never carries — so a person displaced at the bench learns it here,
+     * within half a minute, or the moment they look at the phone again.
+     */
+    const table = useQuery({
+        queryKey: authKeys.myTable(),
+        queryFn: () => authApi.getMyTable(),
+        refetchInterval: 30_000,
+        refetchOnWindowFocus: true,
+    });
+    const bound = table.data?.binding != null;
     /**
      * The month «Оплата» is drawing, held here rather than inside the tab.
      *
@@ -175,6 +218,32 @@ export function Dashboard({
         onDayChange(picked);
         setPayMonth(monthStart(picked));
     };
+
+    /*
+     * `/w/:code` sends a person here with `?from=table` the moment they take a
+     * table. Read once, at mount, and then kept: the parameter is dropped from
+     * the URL below, so a reload or a back-button days later does not drag
+     * anybody onto «Стіл» again, and the answer that is still arriving from
+     * the server must not be undone by the stripping.
+     */
+    const [handedOver] = useState(() => params.get('from') === 'table');
+
+    useEffect(() => {
+        if (params.get('from') !== 'table') return;
+        const next = new URLSearchParams(params);
+        next.delete('from');
+        setParams(next, { replace: true });
+    }, [params, setParams]);
+
+    /*
+     * Where the strip actually is. The hand-off opens «Стіл» as soon as the
+     * server confirms a table — never before, because a tab that is not in the
+     * strip yet has no panel to draw. A table let go, at this tab's own button
+     * or by somebody taking the bench at the wall, falls back to «Огляд»,
+     * which every cabinet has.
+     */
+    const chosen = tab ?? (handedOver && bound ? 'table' : 'overview');
+    const active = chosen === 'table' && !bound ? 'overview' : chosen;
 
     return (
         // Phone first, and the desktop gets the same screen rather than a
@@ -219,15 +288,15 @@ export function Dashboard({
             </Card>
 
             <Tabs
-                tabs={TABS}
-                active={tab}
+                tabs={tabsFor(bound)}
+                active={active}
                 onChange={setTab}
                 size="lg"
                 fill
                 label="Розділи кабінету"
             />
 
-            <TabPanel id="overview" active={tab}>
+            <TabPanel id="overview" active={active}>
                 <div className="flex flex-col gap-5 pt-5">
                     {/* The refusal, before anything that would be drawn empty
                         because of it. A refused day («Цей день ще не настав»)
@@ -276,14 +345,24 @@ export function Dashboard({
                             />
                         </div>
                     </section>
+
+                    {/* The other book, under the foreman's: what this person's
+                        own scans came to on the day above. */}
+                    <MyProductionBlock day={day} />
                 </div>
             </TabPanel>
 
-            <TabPanel id="pay" active={tab}>
+            {table.data?.binding && (
+                <TabPanel id="table" active={active}>
+                    <TableTab table={table.data} onReleased={() => setTab('overview')} />
+                </TabPanel>
+            )}
+
+            <TabPanel id="pay" active={active}>
                 <WorkerPayTab month={payMonth} onMonthChange={setPayMonth} />
             </TabPanel>
 
-            <TabPanel id="print" active={tab}>
+            <TabPanel id="print" active={active}>
                 {/* The one thing this screen exists for, thumb-sized and alone
                     on its own tab — where a hand holding a phone reaches it in
                     one tap instead of scrolling past a month of days. */}
@@ -311,7 +390,7 @@ export function Dashboard({
                 )}
             </TabPanel>
 
-            <TabPanel id="instructions" active={tab}>
+            <TabPanel id="instructions" active={active}>
                 <div className="pt-5">
                     <Suspense fallback={<Skeleton lines={5} />}>
                         <EmbeddedInstructions />

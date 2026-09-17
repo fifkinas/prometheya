@@ -1,0 +1,354 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { TableTab } from './TableTab';
+import { authApi, type MyProduction, type MyTable } from '@/api/authService';
+import {
+    productionApi,
+    type CreateUnitsResult,
+    type StationBattery,
+    type TablePrinter,
+} from '@/api/production.api';
+
+/**
+ * «Стіл»: the tab that puts a printer an arm's length from the person («М-5»).
+ *
+ * Three things here are worth a test and the rest is layout. The pack that
+ * prints must be the one on screen — a phone that prints somebody else's
+ * article writes a serial onto the wrong pack, and nothing downstream can tell.
+ * A run that came out half-printed must be finished as ONE run: k reprints
+ * would put k «Передрук» rows into this person's own scan list for labels that
+ * never existed. And a table that is not an assembly bench must not be handed
+ * a form it cannot use — a welder has no print route at all, so the refusal
+ * would arrive only after he pressed.
+ */
+
+vi.mock('@/api/authService', () => ({
+    authApi: { getMyProduction: vi.fn() },
+}));
+
+vi.mock('@/api/production.api', () => ({
+    productionApi: {
+        getMyTableBatteries: vi.fn(),
+        createMyTableUnits: vi.fn(),
+        finishMyTableRun: vi.fn(),
+        reprintMyTableUnit: vi.fn(),
+        release: vi.fn(),
+    },
+}));
+
+const ONLINE: TablePrinter = {
+    label_uk: 'Принтер столу «Складання 1»',
+    own: true,
+    state: 'ok',
+    detail: null,
+    last_seen_at: '2026-09-17T09:59:40+03:00',
+};
+
+const CURRENT = {
+    id: 5,
+    name: 'PRO-6S3P-21700-EVE50E-01',
+    display_name: null,
+    norm: 12,
+    norm_weld: null,
+};
+
+const PACKS: StationBattery[] = [
+    {
+        id: '5',
+        name: 'PRO-6S3P-21700-EVE50E-01',
+        norm: 12,
+        weight: null,
+        manufacturer: 'EVE',
+        cell_code: 'EVE50E',
+        display_name: null,
+        norm_weld: null,
+    },
+    {
+        id: '9',
+        name: 'PRO-8S4P-21700-50S-01',
+        norm: 9,
+        weight: null,
+        manufacturer: 'EVE',
+        cell_code: '50S',
+        display_name: null,
+        norm_weld: null,
+    },
+];
+
+function table(over: Partial<MyTable> = {}): MyTable {
+    return {
+        binding: {
+            workplace: {
+                id: 1,
+                code: '1_2',
+                station_kind: 'assembly',
+                label_uk: 'Складання 1',
+                is_active: true,
+                display_order: 10,
+            },
+            bound_at: '2026-09-17T07:12:00+03:00',
+            moved_from: null,
+        },
+        printer: ONLINE,
+        current_battery: CURRENT,
+        ...over,
+    };
+}
+
+function run(over: Partial<CreateUnitsResult> = {}): CreateUnitsResult {
+    return {
+        units: [{ serial: '0000000001' }, { serial: '0000000002' }, { serial: '0000000003' }],
+        battery: CURRENT,
+        run_id: 77,
+        printer_label: 'Принтер столу «Складання 1»',
+        printed: ['0000000001', '0000000002', '0000000003'],
+        unprinted: [],
+        detail: null,
+        ...over,
+    };
+}
+
+function day(over: Partial<MyProduction> = {}): MyProduction {
+    return {
+        date: '2026-09-17',
+        counts: { assembled: 0, welded: 2, soldered: 0, tested_ok: 0, tested_defect: 0 },
+        assembled_by_battery: [],
+        events: [
+            {
+                serial: '0000000041',
+                battery_name: 'PRO-6S3P-21700-EVE50E-01',
+                stage: 'welded',
+                workplace_code: '2_1',
+                scanned_at: '2026-09-17T08:20:00+03:00',
+                defect_reason: null,
+                defect_stage: null,
+            },
+            {
+                serial: '0000000042',
+                battery_name: 'PRO-6S3P-21700-EVE50E-01',
+                stage: 'welded',
+                workplace_code: '3_3',
+                scanned_at: '2026-09-17T08:41:00+03:00',
+                defect_reason: null,
+                defect_stage: null,
+            },
+        ],
+        norm: { percent: null, without_norm: 0, source: 'scans', tasks: [] },
+        ...over,
+    };
+}
+
+function renderTab(value: MyTable = table(), onReleased = vi.fn()) {
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const view = render(
+        <QueryClientProvider client={queryClient}>
+            <TableTab table={value} onReleased={onReleased} />
+        </QueryClientProvider>,
+    );
+    return { ...view, onReleased };
+}
+
+describe('TableTab', () => {
+    beforeEach(() => {
+        // Counts, not only implementations: two of these assertions are that a
+        // call did NOT happen, and a tally carried over from the test before
+        // would make them pass or fail for the wrong reason.
+        vi.clearAllMocks();
+        vi.mocked(productionApi.getMyTableBatteries).mockResolvedValue(PACKS);
+        vi.mocked(productionApi.createMyTableUnits).mockResolvedValue(run());
+        vi.mocked(productionApi.finishMyTableRun).mockReset();
+        vi.mocked(productionApi.reprintMyTableUnit).mockReset();
+        vi.mocked(productionApi.release).mockResolvedValue(undefined as never);
+        vi.mocked(authApi.getMyProduction).mockResolvedValue(day());
+    });
+
+    it('prints the pack the plant is on, one label, without a pick', async () => {
+        renderTab();
+
+        // The default is the point: the assembler's ordinary run is one label
+        // of the current article, so the button is pressable on arrival.
+        const print = await screen.findByRole('button', { name: 'Друкувати 1 етикетки' });
+        await userEvent.click(print);
+
+        await waitFor(() => expect(productionApi.createMyTableUnits).toHaveBeenCalledWith(5, 1));
+    });
+
+    it('prints the pack picked by hand, in the number typed beside it', async () => {
+        renderTab();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'PRO-8S4P-21700-50S-01' }));
+        const quantity = screen.getByLabelText('Кількість етикеток');
+        await userEvent.clear(quantity);
+        await userEvent.type(quantity, '4');
+        await userEvent.click(screen.getByRole('button', { name: 'Друкувати 4 етикеток' }));
+
+        await waitFor(() => expect(productionApi.createMyTableUnits).toHaveBeenCalledWith(9, 4));
+    });
+
+    it('refuses a run longer than the roll before anything is asked of the server', async () => {
+        renderTab();
+
+        const quantity = await screen.findByLabelText('Кількість етикеток');
+        await userEvent.clear(quantity);
+        await userEvent.type(quantity, '250');
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Не більше 200 етикеток за раз.',
+        );
+        expect(screen.getByRole('button', { name: 'Друкувати етикетки' })).toBeDisabled();
+        expect(productionApi.createMyTableUnits).not.toHaveBeenCalled();
+    });
+
+    it("holds the server's refusal under the button that caused it", async () => {
+        vi.mocked(productionApi.createMyTableUnits).mockRejectedValue(
+            new Error(
+                "Принтер столу «Складання 1» не на зв'язку (востаннє о 09:12). " +
+                    'Перевірте, чи увімкнений ПК столу і принтер.',
+            ),
+        );
+        renderTab();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Друкувати 1 етикетки' }));
+
+        // In place and not a toast: this sentence names a cable and a roll, and
+        // a person standing at the bench has to be able to read it twice.
+        const refusal = await screen.findByRole('alert');
+        expect(refusal).toHaveTextContent('Перевірте, чи увімкнений ПК столу і принтер.');
+    });
+
+    it('finishes a half-printed run as one run, never as a reprint per label', async () => {
+        vi.mocked(productionApi.createMyTableUnits).mockResolvedValue(
+            run({
+                printed: ['0000000001'],
+                unprinted: ['0000000002', '0000000003'],
+                detail:
+                    'Надруковано 1 із 3. Принтер перестав відповідати після етикетки 0000000001. ' +
+                    'Натисніть «Надрукувати решту», коли принтер відповість.',
+            }),
+        );
+        vi.mocked(productionApi.finishMyTableRun).mockResolvedValue({
+            run_id: 78,
+            printer_label: 'Принтер столу «Складання 1»',
+            printed: ['0000000002', '0000000003'],
+            unprinted: [],
+            detail: null,
+        });
+        renderTab();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Друкувати 1 етикетки' }));
+        const rest = await screen.findByRole('button', { name: 'Надрукувати решту' });
+        expect(screen.getByText(/Надруковано 1 із 3/)).toBeInTheDocument();
+
+        await userEvent.click(rest);
+
+        await waitFor(() => expect(productionApi.finishMyTableRun).toHaveBeenCalledWith(77));
+        expect(productionApi.finishMyTableRun).toHaveBeenCalledTimes(1);
+        // A label that never came out has nothing to reprint, and k «Передрук»
+        // rows would tell this person they printed it twice.
+        expect(productionApi.reprintMyTableUnit).not.toHaveBeenCalled();
+        expect(await screen.findByText('Решту надруковано.')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Надрукувати решту' })).toBeNull();
+    });
+
+    it('reprints one serial when the label that came out was damaged', async () => {
+        vi.mocked(productionApi.reprintMyTableUnit).mockResolvedValue({
+            serial: '0000000002',
+            run_id: 79,
+            printer_label: 'Принтер столу «Складання 1»',
+            printed: ['0000000002'],
+            unprinted: [],
+            detail: null,
+        });
+        renderTab();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Друкувати 1 етикетки' }));
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Передрукувати 0000000002' }),
+        );
+
+        await waitFor(() =>
+            expect(productionApi.reprintMyTableUnit).toHaveBeenCalledWith('0000000002'),
+        );
+        expect(
+            await screen.findByText('Надіслано ще раз: Принтер столу «Складання 1»'),
+        ).toBeInTheDocument();
+    });
+
+    it('names the machine the paper comes out of, in the words the server chose', async () => {
+        renderTab(
+            table({
+                printer: {
+                    ...ONLINE,
+                    state: 'agent_offline',
+                    detail: "Принтер столу «Складання 1» не на зв'язку (востаннє о 09:12).",
+                },
+            }),
+        );
+
+        expect(
+            await screen.findByText(
+                "Принтер столу «Складання 1» не на зв'язку (востаннє о 09:12).",
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('gives a welder their own scans at this table and no print form', async () => {
+        renderTab(
+            table({
+                binding: {
+                    workplace: {
+                        id: 4,
+                        code: '2_1',
+                        station_kind: 'welding',
+                        label_uk: 'Зварювання 1',
+                        is_active: true,
+                        display_order: 20,
+                    },
+                    bound_at: '2026-09-17T07:05:00+03:00',
+                    moved_from: null,
+                },
+                printer: null,
+            }),
+        );
+
+        expect(await screen.findByText('0000000041')).toBeInTheDocument();
+        // The other scan of the same day belongs to another bench: this block
+        // answers «що я зробив ТУТ», and mixing the two makes the figure
+        // useless to the person checking their own stand.
+        expect(screen.queryByText('0000000042')).toBeNull();
+        expect(screen.queryByRole('button', { name: /Друкувати/ })).toBeNull();
+        expect(productionApi.getMyTableBatteries).not.toHaveBeenCalled();
+    });
+
+    it('says which table the person was moved off, and keeps saying it', async () => {
+        const seated = table();
+        renderTab(
+            table({
+                binding: {
+                    ...seated.binding!,
+                    moved_from: { code: '1_1', label_uk: 'Складання 2' },
+                },
+            }),
+        );
+
+        // A notice, not a toast: the bind screen hands the person straight to
+        // the cabinet, so a three-second toast would expire in transit.
+        expect(await screen.findByRole('status')).toHaveTextContent(
+            'Вас переміщено зі столу «Складання 2».',
+        );
+    });
+
+    it('tells the cabinet when the table is let go', async () => {
+        const { onReleased } = renderTab();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Звільнити стіл' }));
+
+        await waitFor(() => expect(productionApi.release).toHaveBeenCalled());
+        await waitFor(() => expect(onReleased).toHaveBeenCalled());
+    });
+});

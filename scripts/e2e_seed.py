@@ -43,15 +43,23 @@ PEOPLE = {
     "holder": ("e2e_912", "e2e_Зварник Перший", "worker", "welder", None),
     "taker": ("e2e_913", "e2e_Зварник Другий", "worker", "welder", None),
     "reader": ("e2e_914", "e2e_Зварник Читач", "worker", "welder", None),
+    # «М»: the phone print flow. A person of their own, because a worker holds
+    # one table at a time -- an assembler bound here would take the welders off
+    # whichever table the flow before it left them on.
+    "assembler": ("e2e_915", "e2e_Складальник Перший", "worker", "assembler", None),
 }
 
 # key -> (code, station_kind, label_uk). `bind` is a table of its own so the
-# displacement flow never touches the table the scan flow credits.
+# displacement flow never touches the table the scan flow credits, and `print`
+# is a second assembly table for the same reason: the phone flow points it at a
+# printer of its own («М»), and a table with an agent printer prints nothing
+# until that agent answers -- which would take the wall's assembly flow with it.
 WORKPLACES = {
     "weld": ("e2e_weld", "welding", "e2e_Зварка"),
     "solder": ("e2e_solder", "soldering", "e2e_Паяння"),
     "assembly": ("e2e_asm", "assembly", "e2e_Складання"),
     "bind": ("e2e_bind", "welding", "e2e_Зварка 2"),
+    "print": ("e2e_asm2", "assembly", "e2e_Складання 2"),
 }
 
 BATTERY_NAME = "e2e_battery"
@@ -84,8 +92,11 @@ async def seed(kiosk_password: str) -> dict:
             db.add(person)
             people[key] = person
 
-        for code, kind, label in WORKPLACES.values():
-            db.add(Workplace(code=code, station_kind=kind, label_uk=label))
+        places: dict[str, Workplace] = {}
+        for key, (code, kind, label) in WORKPLACES.items():
+            place = Workplace(code=code, station_kind=kind, label_uk=label)
+            db.add(place)
+            places[key] = place
 
         battery = BatteryConfig(name=BATTERY_NAME, norm=10, norm_weld=10)
         db.add(battery)
@@ -116,8 +127,11 @@ async def seed(kiosk_password: str) -> dict:
         return {
             "battery": {"id": battery.id, "name": battery.name},
             "workplaces": {
-                key: {"code": code, "label": label}
-                for key, (code, _kind, label) in WORKPLACES.items()
+                # The id as well as the code: the panel routes «М» sets up with
+                # address a table by id, the way every screen that holds a
+                # session does.
+                key: {"id": place.id, "code": place.code, "label": place.label_uk}
+                for key, place in places.items()
             },
             "people": {
                 key: {

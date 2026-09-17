@@ -51,6 +51,7 @@ class PrinterRecord:
         "is_active",
         "label_uk",
         "speed",
+        "transport",
         "usb_serial",
         "width_mm",
     )
@@ -68,6 +69,7 @@ class PrinterRecord:
         speed: int,
         is_active: bool = True,
         graphic_invert: bool = False,
+        transport: str = "usb",
     ) -> None:
         self.code = code
         self.label_uk = label_uk
@@ -84,6 +86,12 @@ class PrinterRecord:
         # the printer card so a first test print that comes out as a black
         # rectangle costs one label instead of a deploy.
         self.graphic_invert = graphic_invert
+        # How the bytes reach this machine: `usb` is a device node on the
+        # factory server, `agent` is a printer standing on a station PC that
+        # dials out for its jobs. Last and defaulted because BUILTIN_PRINTERS
+        # calls this constructor positionally, and the three machines in the
+        # image are all on the server's own USB.
+        self.transport = transport
 
 
 class LabelKindRecord:
@@ -177,6 +185,7 @@ async def refresh_printers(db: AsyncSession) -> None:
                     Printer.speed,
                     Printer.is_active,
                     Printer.graphic_invert,
+                    Printer.transport,
                 )
             )
         ).all()
@@ -200,7 +209,20 @@ async def refresh_printers(db: AsyncSession) -> None:
 
     _printers.clear()
     for row in printer_rows:
-        code, label_uk, serial, device, width, height, gap, dark, speed, active, invert = row
+        (
+            code,
+            label_uk,
+            serial,
+            device,
+            width,
+            height,
+            gap,
+            dark,
+            speed,
+            active,
+            invert,
+            transport,
+        ) = row
         _printers[code] = PrinterRecord(
             code=code,
             label_uk=label_uk,
@@ -213,6 +235,7 @@ async def refresh_printers(db: AsyncSession) -> None:
             speed=speed,
             is_active=bool(active),
             graphic_invert=bool(invert),
+            transport=transport,
         )
 
     if kind_rows:

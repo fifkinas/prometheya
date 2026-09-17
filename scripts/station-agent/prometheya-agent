@@ -1,0 +1,8 @@
+#!/bin/sh
+# /usr/local/bin/prometheya-agent -- two lines so the unit and the installer
+# both have one name to type instead of a path into /usr/local/lib.
+#
+#     sudo -u printagent prometheya-agent enroll AB3K-7XQ2
+#     systemctl enable --now prometheya-print-agent
+#
+exec /usr/bin/python3 /usr/local/lib/prometheya-agent/agent.py "$@"

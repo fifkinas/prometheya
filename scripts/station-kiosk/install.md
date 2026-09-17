@@ -8,6 +8,27 @@ One mini-PC, one monitor, one scanner, one table. The unit in this folder, `stat
 - **The PC is on the plant's network**, on an Ethernet run to the switch (Wi-Fi only as the fallback), with a `192.168.0.x` address. Any other network and the station answers «Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції.»
 - **The brigadier is there**, with the tablet password and a USB keyboard. The first start asks for the password once.
 
+## 0. The BIOS, before Debian
+
+Four settings, on the PC's own setup screen (every vendor labels them differently — these are what
+to look for, not the exact words):
+
+- **After a power failure: power on.** The default on most boxes is «stay off», which means a
+  station that was fine at 17:00 is a dark screen at 06:30 after a cut in the night, and somebody
+  has to walk round the plant pressing buttons. This is the one setting that must not be skipped.
+- **Boot order: the internal disk first.** Otherwise a USB stick left in a port stops the boot at a
+  prompt nobody is standing in front of.
+- **Deep sleep / suspend: off**, if the box offers it in firmware. The systemd side is masked in
+  step 7; do both, because a firmware sleep does not ask the operating system first.
+- **A setup password**, so that the boot order cannot be changed at the table. Write it where the
+  plant's other passwords are kept, not on a note under the PC — a station with a setup password
+  nobody knows is a station that has to be opened to be repaired.
+
+Secure Boot needs no decision: Debian 12 boots with it on.
+
+Keep the installer's USB stick and the Debian image: a station is rebuilt from this page in about
+half an hour, and that is the recovery plan for a dead disk.
+
 ## 1. The operating system
 
 Debian 12 or later, minimal: in the installer's software selection untick every desktop environment and keep «standard system utilities» (add «SSH server» if the programmer manages the PC over the network).
@@ -87,7 +108,114 @@ The unit waits for nothing but the network. Until the autologin has put X on dis
 
 The monitor shows the station's lock: «Станцію заблоковано. Введіть пароль планшета.» above the tablet's own unlock card («Планшет заблоковано»). The brigadier types the tablet password with the keyboard and presses «Розблокувати». The screen moves on to the station by itself.
 
-## 7. Acceptance, before the PC goes to its table
+## 7. The box itself
+
+Everything above makes the station work. This section makes it stay working, and keeps it from
+being a way into the plant's network. The commands run as root on the PC.
+
+**A way in for the programmer, keys only.** The `station` user is not it — it has no password and
+no `sudo`. The account to use is the ordinary administrator Debian's installer created. From the
+programmer's own laptop, once:
+
+```bash
+ssh-copy-id -i ~/.ssh/id_ed25519_prometheya_srv.pub <admin>@192.168.0.<station>
+```
+
+Then, on the PC, a drop-in rather than an edit of `/etc/ssh/sshd_config` (an edit is what a package
+upgrade asks about and what somebody answers wrongly at 06:30):
+
+```bash
+cat > /etc/ssh/sshd_config.d/10-station.conf <<'EOF'
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AllowUsers <admin>
+EOF
+sshd -t && systemctl restart ssh
+```
+
+`sshd -t` before the restart is not decoration: a syntax error plus a restart is a station that can
+only be repaired with a keyboard at the table. **Do not lock yourself out** — keep the current
+session open and open a second one to prove the key works before closing the first.
+
+**The firewall: out, not in.** A station calls the server and nothing calls a station, except the
+programmer's SSH. `/etc/nftables.conf`:
+
+```nft
+#!/usr/sbin/nft -f
+flush ruleset
+
+table inet filter {
+  chain input {
+    type filter hook input priority 0; policy drop;
+    ct state established,related accept
+    iif lo accept
+    ip protocol icmp accept
+    # The programmer, from the office subnet only. Drop this rule on a station
+    # nobody administers over the network.
+    ip saddr 192.168.0.0/24 tcp dport 22 accept
+  }
+  chain forward {
+    type filter hook forward priority 0; policy drop;
+  }
+  chain output {
+    type filter hook output priority 0; policy accept;
+  }
+}
+```
+
+```bash
+systemctl enable --now nftables
+nft list ruleset
+```
+
+Output is left open on purpose: the station talks to the server, to DNS, to NTP and to Debian's
+mirrors, and a station that cannot reach `deb.debian.org` stops getting security updates silently.
+
+**Security updates, but never a reboot during a shift:**
+
+```bash
+apt install --no-install-recommends unattended-upgrades
+cat > /etc/apt/apt.conf.d/52-station <<'EOF'
+Unattended-Upgrade::Automatic-Reboot "false";
+EOF
+systemctl enable --now unattended-upgrades
+```
+
+The reboot stays the brigadier's, between shifts, and Chromium is upgraded by hand with it («Day-to-day»).
+
+**Never sleep.** A station that suspends stops recording scans and looks switched off:
+
+```bash
+systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+```
+
+The X side of this is step 4's `-s 0 -dpms`; both are needed, they answer to different things.
+
+**Bound the journal**, so that months of Chromium chatter cannot fill a small disk:
+
+```bash
+sed -i 's/^#\?SystemMaxUse=.*/SystemMaxUse=200M/' /etc/systemd/journald.conf
+systemctl restart systemd-journald
+```
+
+**Lock the screen to the kiosk.** Without this, `Ctrl+Alt+F2` at the table drops to a text login
+and `Ctrl+Alt+Backspace` kills X:
+
+```bash
+install -d /etc/X11/xorg.conf.d
+cat > /etc/X11/xorg.conf.d/10-kiosk.conf <<'EOF'
+Section "ServerFlags"
+    Option "DontVTSwitch" "true"
+    Option "DontZap"      "true"
+EndSection
+EOF
+```
+
+It locks the programmer out of the console too — that is the trade, and it is why SSH is set up
+first. To undo it: remove the file over SSH and `systemctl restart lightdm`.
+
+## 8. Acceptance, before the PC goes to its table
 
 Each of these is part of the pilot's hardware acceptance (plan, «Hardware acceptance (З)»):
 
@@ -96,6 +224,7 @@ Each of these is part of the pilot's hardware acceptance (plan, «Hardware accep
 3. A printed `unit_qr` label, read at bench distance with this station's scanner, arrives as exactly ten digits followed by Enter. The station either records it or refuses it with a sentence that names the pack. «Номер виробу — рівно 10 цифр. Відскануйте етикетку ще раз.» for a label that is fine means the scanner adds a prefix or suffix of its own: set it back to no prefix and an Enter (CR) suffix.
 4. Unplug the network cable: the header badge says «Немає зв'язку» and the last screen stays up. Plug it back: the station recovers within half a minute without a touch.
 5. **Pull the PC's power plug** — not `reboot`: a clean shutdown is not what is being tested — and plug it back in. The station comes back without the password, and no bar or bubble offering to restore pages covers any part of it. The unit carries `--disable-session-crashed-bubble` for exactly this, but current Chromium is reported to ignore that flag in kiosk mode (Chromium issue 41150021), so this step is where it is found out. If such a bar appears, the PC does not go to its table: record it for the owner, because the plan fixes the command line and replacing the flag (for example with `--hide-crash-restore-bubble`) is the owner's decision.
+6. The hardening of step 7, from the programmer's laptop: `ssh <admin>@<ip>` lands with the key, `ssh -o PreferredAuthentications=password <admin>@<ip>` is refused, and `nmap` (or a plain `telnet <ip> 5900`) finds nothing open but 22. On the PC: `systemctl is-enabled nftables unattended-upgrades` answers `enabled` twice, `systemctl is-enabled sleep.target` answers `masked`, and `Ctrl+Alt+F2` at the keyboard does not leave the kiosk. A station that fails any of these goes to its table anyway if the shop needs it — but the line is written down and repaired over SSH, not forgotten.
 
 ## Day-to-day
 

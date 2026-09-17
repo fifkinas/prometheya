@@ -1,0 +1,46 @@
+# prometheya-print-agent.service -- the printer beside one table (batch «М», item «М-2», 17.09.2026).
+#
+# One PC, one printer, one service. Installing it: scripts/station-agent/install.md.
+# What it does and why it dials out instead of listening: Backend/station_agent/agent.py
+# and docs/printing.md.
+#
+# There is no instance name here, unlike station-kiosk@.service: the agent has
+# no station code of its own. Which printer it is allowed to print on is
+# decided entirely by the key it enrolled with, and that is a fact on the
+# server, not a string on this disk.
+
+[Unit]
+Description=Prometheya station print agent
+After=network-online.target
+Wants=network-online.target
+# Never give up. A station that stops trying is a table that cannot print, and
+# nobody standing at that table can type `systemctl reset-failed`.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=printagent
+Group=printagent
+# Debian's udev gives /dev/usb/lp* to group `lp`, mode 0660. This is the whole
+# permission the agent needs, and it is why the unit declares no DeviceAllow=:
+# that line switches a unit to a closed device policy, and one mis-named class
+# (there is no `usb_lp` in /proc/devices -- major 180 registers as `usb`) or a
+# symlink absent while the printer is unplugged would leave the agent with no
+# device at all, which is worse than the rule it was meant to tighten.
+SupplementaryGroups=lp
+ExecStart=/usr/local/bin/prometheya-agent run
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# The key and the config are read, never written, by the running service.
+# `enroll` is run by hand as this user with the unit stopped (install.md).
+ReadOnlyPaths=/etc/prometheya-agent
+# PrivateDevices= stays OFF: it would hide /dev/usb/lp* -- the one device this
+# service exists to write to. ProtectSystem=strict leaves /dev alone.
+
+[Install]
+WantedBy=multi-user.target

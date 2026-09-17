@@ -118,6 +118,7 @@ function renderScreen(auth: Partial<ReturnType<typeof useWorkerAuth>> = {}) {
                 <MemoryRouter initialEntries={['/w/W-03']}>
                     <Routes>
                         <Route path="/w/:code" element={<WorkplaceBindScreen />} />
+                        <Route path="/cabinet" element={<div>cabinet-stub</div>} />
                     </Routes>
                 </MemoryRouter>
             </ToastProvider>
@@ -433,5 +434,95 @@ describe('WorkplaceBindScreen', () => {
         renderScreen();
         await screen.findByRole('button', { name: 'Зайняти стіл' });
         expect(vi.mocked(useStationChannel).mock.calls.at(-1)?.[2]).toBe(true);
+    });
+});
+
+/**
+ * The hand-off to the cabinet («М-5»).
+ *
+ * The bound card is reached by four paths that involve no tap at all — a plain
+ * load, a focus refetch, the 30-second poll, and re-scanning one's own sticker,
+ * which the server answers `bound` without changing anything. A redirect armed
+ * on that card would throw a person off this screen every time they looked at
+ * their own table. So it is armed on the tap and nowhere else, and these cases
+ * pin both halves of that: the tap opens the cabinet, and nothing else does.
+ *
+ * Real timers, and the negative cases really wait: the card's 1.2 s is what
+ * makes «Залишитися тут» pressable, and a faked clock would prove nothing
+ * about a screen whose whole behaviour here is when it moves.
+ */
+describe('WorkplaceBindScreen handing the phone over to the cabinet', () => {
+    /** Past the card's own wait, so «did not open the cabinet» is a fact. */
+    const pastTheWait = () => new Promise((resolve) => setTimeout(resolve, 1_500));
+
+    const takesTheTable = () => {
+        // Free on arrival, this person's afterwards: the screen re-reads the
+        // table the moment the bind returns, and a mock that kept answering
+        // «вільний» would take the card away before the second is up.
+        vi.mocked(productionApi.getWorkplaceForPhone)
+            .mockResolvedValueOnce(answers())
+            .mockResolvedValue(answers({ occupant: ME }));
+        vi.mocked(productionApi.bind).mockResolvedValue({
+            result: 'bound',
+            binding: ME,
+            workplace: TABLE,
+            occupant: null,
+            moved_from: null,
+        });
+    };
+
+    it('leaves a person who was already bound on the table, with the cabinet one tap away', async () => {
+        vi.mocked(productionApi.getWorkplaceForPhone).mockResolvedValue(answers({ occupant: ME }));
+
+        renderScreen();
+
+        // The card of somebody who simply opened the page: an offer, not a
+        // countdown.
+        expect(await screen.findByRole('button', { name: 'Відкрити кабінет' })).toBeInTheDocument();
+        expect(screen.queryByText('Відкриваємо ваш кабінет…')).not.toBeInTheDocument();
+        await pastTheWait();
+        expect(screen.queryByText('cabinet-stub')).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Відкрити кабінет' }));
+        expect(await screen.findByText('cabinet-stub')).toBeInTheDocument();
+    });
+
+    it('opens the cabinet by itself once the table has been taken', async () => {
+        takesTheTable();
+        renderScreen();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Зайняти стіл' }));
+
+        expect(await screen.findByText('Відкриваємо ваш кабінет…')).toBeInTheDocument();
+        // Not instantly: the table's name has to be readable and
+        // «Залишитися тут» has to be pressable before the screen changes under
+        // the thumb.
+        expect(screen.queryByText('cabinet-stub')).toBeNull();
+
+        expect(await screen.findByText('cabinet-stub', {}, { timeout: 3_000 })).toBeInTheDocument();
+    });
+
+    it('stays on the table when the person says so inside that second', async () => {
+        takesTheTable();
+        renderScreen();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Зайняти стіл' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Залишитися тут' }));
+
+        await pastTheWait();
+        expect(screen.queryByText('cabinet-stub')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Відкрити кабінет' })).toBeInTheDocument();
+    });
+
+    it("never opens the cabinet for a phone looking at somebody else's table", async () => {
+        vi.mocked(productionApi.getWorkplaceForPhone).mockResolvedValue(
+            answers({ occupant: COLLEAGUE }),
+        );
+
+        renderScreen();
+
+        expect(await screen.findByText('Петренко Олена')).toBeInTheDocument();
+        await pastTheWait();
+        expect(screen.queryByText('cabinet-stub')).toBeNull();
     });
 });

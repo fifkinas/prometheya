@@ -97,6 +97,35 @@ export const CurrentBatterySchema = z.object({
 });
 export type CurrentBattery = z.infer<typeof CurrentBatterySchema>;
 
+/**
+ * Which machine this table's labels come off, and whether it will print now
+ * («М-5»). Null for a table that mints nothing — a welder has no print button,
+ * and naming a printer beside it would name a thing he cannot use.
+ *
+ * `own` false means the plant's machine in the server room prints for this
+ * table; the label is that machine's real name, so nobody waits at the wrong
+ * room. The three `agent_*` states each name their own repair on screen: the
+ * enrolment is missing, the table's PC is off the network, or the PC is up and
+ * does not see the printer.
+ */
+export const PrinterStateSchema = z.enum([
+    'ok',
+    'none',
+    'agent_pending',
+    'agent_offline',
+    'agent_no_device',
+]);
+export type PrinterState = z.infer<typeof PrinterStateSchema>;
+
+export const TablePrinterSchema = z.object({
+    label_uk: z.string(),
+    own: z.boolean(),
+    state: PrinterStateSchema,
+    detail: z.string().nullable(),
+    last_seen_at: z.string().nullable(),
+});
+export type TablePrinter = z.infer<typeof TablePrinterSchema>;
+
 export const UnitViewSchema = z.object({
     id: z.number().int(),
     serial: z.string(),
@@ -147,6 +176,7 @@ export const StationViewSchema = z.object({
     current_battery: CurrentBatterySchema.nullable(),
     today: EventCountsSchema.extend({ assembled: z.number().int() }),
     last_scan: ScanEventSchema.nullable(),
+    printer: TablePrinterSchema.nullable(),
 });
 export type StationView = z.infer<typeof StationViewSchema>;
 
@@ -198,24 +228,78 @@ export const ReleaseResultSchema = z.object({
 });
 export type ReleaseResult = z.infer<typeof ReleaseResultSchema>;
 
+/**
+ * What a run of labels actually did («М-1»).
+ *
+ * Printing stopped being fire-and-forget the moment a printer stood on a
+ * table's own PC: `printed` is the serials the machine acknowledged, and
+ * `unprinted` the ones it owes. `printed` is null for the three machines in
+ * the server room — they never acknowledge anything, and a number nobody
+ * measured is not one to draw.
+ *
+ * `run_id` is what «Надрукувати решту» is pressed with, so the screen holds a
+ * number instead of searching for its own run afterwards.
+ */
+const RunOutcomeSchema = {
+    run_id: z.number().int(),
+    printer_label: z.string(),
+    printed: z.array(z.string()).nullable(),
+    unprinted: z.array(z.string()),
+    detail: z.string().nullable(),
+};
+
 export const CreateUnitsResultSchema = z.object({
     units: z.array(z.object({ serial: z.string() })),
     battery: CurrentBatterySchema,
-    printer_label: z.string(),
+    ...RunOutcomeSchema,
 });
 export type CreateUnitsResult = z.infer<typeof CreateUnitsResultSchema>;
 
 export const ReprintResultSchema = z.object({
     serial: z.string(),
-    printer_label: z.string(),
+    ...RunOutcomeSchema,
 });
 export type ReprintResult = z.infer<typeof ReprintResultSchema>;
+
+/** «Надрукувати решту»: the retry is a run of its own, with its own id. */
+export const FinishRunResultSchema = z.object(RunOutcomeSchema);
+export type FinishRunResult = z.infer<typeof FinishRunResultSchema>;
 
 /** A row of «Робочі місця»: the table and whoever holds it now. */
 export const WorkplaceWithBindingSchema = WorkplaceSchema.extend({
     binding: BoundWorkerSchema.nullable(),
+    /**
+     * The machine this table's unit labels come off, or null for the plant's
+     * own («М-6»). Named as well as pointed at, so a select can draw a printer
+     * that has since been switched off instead of an empty box beside a table
+     * that does print.
+     */
+    printer_id: z.number().int().nullable(),
+    printer_label: z.string().nullable(),
 });
 export type WorkplaceWithBinding = z.infer<typeof WorkplaceWithBindingSchema>;
+
+/**
+ * The machines a table may be pointed at, and the one that prints without a pointer.
+ *
+ * Deliberately thinner than the printers tab's own row: no key, no hostname,
+ * no heartbeat. Choosing where a table prints is `manage_production`; the
+ * agent behind that printer belongs to `manage_system`, and the two screens
+ * carry exactly what their right pays for.
+ */
+export const TablePrinterChoiceSchema = z.object({
+    id: z.number().int(),
+    label_uk: z.string(),
+    is_active: z.boolean(),
+});
+export type TablePrinterChoice = z.infer<typeof TablePrinterChoiceSchema>;
+
+export const TablePrinterChoicesSchema = z.object({
+    printers: z.array(TablePrinterChoiceSchema),
+    /** What prints for a table without a printer of its own. Null when nothing does. */
+    fallback_label: z.string().nullable(),
+});
+export type TablePrinterChoices = z.infer<typeof TablePrinterChoicesSchema>;
 
 export const ProductionSettingsSchema = z.object({
     current_battery: CurrentBatterySchema.nullable(),
@@ -234,7 +318,10 @@ export const DashboardPersonSchema = z.object({
     post_label: z.string().nullable(),
     photo_version: z.number().int().nullable(),
     workplace_code: z.string().nullable(),
-    counts: EventCountsSchema,
+    // `assembled` is not a scan — it is the packs whose labels this person
+    // printed («М-5»). Until then whoever fills the cell holders had a row of
+    // dashes on this board, because assembly leaves no `stage_event` behind.
+    counts: EventCountsSchema.extend({ assembled: z.number().int() }),
     last_scan_at: z.string().nullable(),
     norm: z.object({
         percent: z.number().nullable(),
@@ -453,12 +540,18 @@ export interface CreateWorkplaceBody {
     display_order?: number;
 }
 
-/** Only the keys that changed: an absent key is «не чіпати» on this route. */
+/**
+ * Only the keys that changed: an absent key is «не чіпати» on this route.
+ *
+ * `printer_id: null` is the exception and a real answer — it detaches the
+ * table's own printer and sends its labels back to the plant's machine.
+ */
 export type UpdateWorkplaceBody = Partial<{
     station_kind: StationKind | null;
     label_uk: string;
     is_active: boolean;
     display_order: number;
+    printer_id: number | null;
 }>;
 
 export interface DefectBody {
@@ -480,6 +573,17 @@ const unitPath = (serial: string): string => `${BASE}/units/${encodeURIComponent
  * `version` exists for the screen that has just added a table and needs the
  * browser to fetch the sheet again rather than show the one it already has.
  */
+/**
+ * One table's own sticker («М-4»), for a code that wore out on the floor.
+ *
+ * A URL and not a call: the browser opens the PNG in a tab and the office
+ * printer does the rest. No version parameter — the route answers `no-store`,
+ * because a table renamed a minute ago must be on the card printed now.
+ */
+export function workplaceQrUrl(id: number): string {
+    return `${BASE}/workplaces/${encodeURIComponent(String(id))}/qr.png`;
+}
+
 export function qrSheetUrl(version?: string | number): string {
     const tail = version === undefined ? '' : `?v=${encodeURIComponent(String(version))}`;
     return `${BASE}/workplaces/qr-sheet.png${tail}`;
@@ -543,6 +647,12 @@ export const productionApi = {
         return validate(ReleaseResultSchema, res.data, 'production/release');
     },
 
+    /** Which printers a table may be sent to, and what prints when none is chosen. */
+    getTablePrinters: async (): Promise<TablePrinterChoices> => {
+        const res = await api.get<Envelope>(`${BASE}/printers`);
+        return validate(TablePrinterChoicesSchema, res.data, 'production/printers');
+    },
+
     getWorkplaces: async (): Promise<WorkplaceWithBinding[]> => {
         const res = await api.get<Envelope>(`${BASE}/workplaces`);
         return validateList(WorkplaceWithBindingSchema, res.data ?? [], 'production/workplaces');
@@ -562,6 +672,7 @@ export const productionApi = {
     },
 
     qrSheetUrl,
+    workplaceQrUrl,
 
     getSettings: async (): Promise<ProductionSettings> => {
         const res = await api.get<Envelope>(`${BASE}/settings`);
@@ -641,5 +752,57 @@ export const productionApi = {
     getWorkplaceForPhone: async (code: string): Promise<PhoneWorkplace> => {
         const res = await api.get<Envelope>(`${BASE}/workplace/${encodeURIComponent(code)}`);
         return validate(PhoneWorkplaceSchema, res.data, 'production/workplace');
+    },
+
+    /**
+     * «Надрукувати решту» at the wall: the run is addressed by its id and the
+     * table by the station's own cookie, so anybody standing there may finish
+     * a run somebody else started and then walked away from.
+     */
+    finishRun: async (runId: number, workplaceCode: string): Promise<FinishRunResult> => {
+        const res = await api.post<Envelope>(`${BASE}/runs/${runId}/finish`, {
+            workplace_code: workplaceCode,
+        });
+        return validate(FinishRunResultSchema, res.data, 'production/runs/finish');
+    },
+
+    // ---------------------------------------------------------------------
+    // The phone, at the table its holder is standing at («М-5»)
+    //
+    // No workplace code travels in any of these: the caller's own open binding
+    // IS the table, so there is nothing on the wire to point at somebody
+    // else's bench. The gate is the factory LAN plus the worker cookie — the
+    // same one `/bind` asks for, because paper is at stake here too.
+    // ---------------------------------------------------------------------
+
+    /** The picker's cards for the phone — the very list the wall reads. */
+    getMyTableBatteries: async (): Promise<StationBattery[]> => {
+        const res = await api.get<Envelope>(`${BASE}/my-table/batteries`);
+        return validateList(StationBatterySchema, res.data ?? [], 'production/my-table/batteries');
+    },
+
+    createMyTableUnits: async (
+        batteryId: number | null,
+        quantity: number,
+    ): Promise<CreateUnitsResult> => {
+        const res = await api.post<Envelope>(`${BASE}/my-table/units`, {
+            battery_id: batteryId ?? undefined,
+            quantity,
+        });
+        return validate(CreateUnitsResultSchema, res.data, 'production/my-table/units');
+    },
+
+    /** One label again, for a sticker that came out and got scuffed. */
+    reprintMyTableUnit: async (serial: string): Promise<ReprintResult> => {
+        const res = await api.post<Envelope>(
+            `${BASE}/my-table/units/${encodeURIComponent(serial)}/reprint`,
+        );
+        return validate(ReprintResultSchema, res.data, 'production/my-table/reprint');
+    },
+
+    /** The run's own author finishing it, at the table it was run at. */
+    finishMyTableRun: async (runId: number): Promise<FinishRunResult> => {
+        const res = await api.post<Envelope>(`${BASE}/my-table/runs/${runId}/finish`);
+        return validate(FinishRunResultSchema, res.data, 'production/my-table/runs/finish');
     },
 };

@@ -22,7 +22,9 @@ from core.serials import serial_is_wellformed
 from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import BatteryConfig, BatteryUnit, StageEvent, Workplace
+from database.models import LabelRun as LabelRunRow
 from services import unit_labels
+from services.unit_labels import LabelRun
 from services.ws_manager import manager
 
 pytestmark = pytest.mark.db
@@ -44,12 +46,16 @@ def quiet_topics(monkeypatch):
 
 @pytest.fixture
 def printer(monkeypatch) -> list[tuple[list[str], str, object]]:
-    """What would have been queued: (serials, article, made_on) per call."""
+    """What would have been queued: (serials, article, made_on) per call.
+
+    Answers what a printer on this server's own USB answers: `printed` is None,
+    because nothing there acks and a number nobody measured is not written down.
+    """
     calls: list[tuple[list[str], str, object]] = []
 
-    async def queue(db, serials, battery, made_on):
+    async def queue(db, serials, battery, made_on, printer=None):
         calls.append((list(serials), battery.name, made_on))
-        return PRINTER_LABEL
+        return LabelRun("spec", PRINTER_LABEL, None, [], None)
 
     monkeypatch.setattr(unit_labels, "queue_unit_labels", queue)
     return calls
@@ -167,7 +173,7 @@ async def test_a_printer_that_refuses_leaves_no_packs_behind(db, monkeypatch):
     # Committed, so the service's rollback cannot take the table and card with it.
     await db.commit()
 
-    async def refuse(db, serials, battery, made_on):
+    async def refuse(db, serials, battery, made_on, printer=None):
         raise HTTPException(status_code=503, detail="Пристрій не існує на сервері.")
 
     monkeypatch.setattr(unit_labels, "queue_unit_labels", refuse)
@@ -232,7 +238,24 @@ async def test_a_reprint_repeats_the_serial_and_records_the_event(db, printer):
 
     result = await production.reprint_unit(db, minted["serial"], table.code)
 
-    assert result == {"serial": minted["serial"], "printer_label": PRINTER_LABEL}
+    # Since «М-1» a reprint answers what the run did, not only where it went:
+    # `printed` is None here because a server printer never acks.
+    # A reprint is a run of its own, so it answers a row id of its own — the
+    # one «Надрукувати решту» would press if this label had not come out.
+    run_id = result.pop("run_id")
+    assert (
+        run_id
+        == (
+            await db.execute(select(func.max(LabelRunRow.id)).where(LabelRunRow.requested == 1))
+        ).scalar_one()
+    )
+    assert result == {
+        "serial": minted["serial"],
+        "printer_label": PRINTER_LABEL,
+        "printed": None,
+        "unprinted": [],
+        "detail": None,
+    }
     assert printer == [([minted["serial"]], battery.name, today_kyiv())]
     assert len(await units_of(db, battery.id)) == 1
     [event] = (
@@ -272,7 +295,15 @@ async def test_the_units_route_answers_the_envelope(client, db, printer):
 
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
-    assert set(data) == {"units", "battery", "printer_label"}
+    assert set(data) == {
+        "units",
+        "battery",
+        "run_id",
+        "printer_label",
+        "printed",
+        "unprinted",
+        "detail",
+    }
     assert len(data["units"]) == 2
     assert data["battery"]["name"] == battery.name
 

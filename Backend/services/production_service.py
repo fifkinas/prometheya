@@ -50,6 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.defects import DEFECT_STAGES, QC_STAGE, clean_reason
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
+from core.printer_registry import PrinterRecord, printer_for, printer_for_kind
 from core.schemas import post_label
 from core.serials import SERIAL_RE, serial_is_wellformed
 from core.serials import mint_serial as _mint_serial
@@ -62,6 +63,8 @@ from database.models import (
     BatteryUnit,
     CellManufacturer,
     DefectReason,
+    LabelRun,
+    Printer,
     ProductionSettings,
     StageEvent,
     TaskType,
@@ -73,8 +76,10 @@ from database.models import (
 )
 from services import unit_labels
 from services.defect_service import get_defect_reasons
+from services.print_agent_service import agent_for_printer, agent_state, not_ready_detail
+from services.printer_service import PROBE_SERIAL, TRANSPORT_AGENT
 from services.station_pin import STATION_SESSION_LABEL
-from services.workplace_qr import render_qr_sheet
+from services.workplace_qr import render_qr_card, render_qr_sheet
 from services.ws_manager import manager
 
 ScanSource = Literal["station", "handheld", "manual"]
@@ -90,9 +95,16 @@ JOURNAL_ACTION = "Виробництво"
 # few hundred and a typo of 2000 must not empty it.
 MAX_UNITS_PER_RUN = 200
 
-# Where a table's QR points when FRONTEND_URL is unset. The sticker is scanned
+# Where a table's QR points when PUBLIC_BASE_URL is unset. The sticker is scanned
 # by a phone camera, so it has to be the address the phones actually open.
 DEFAULT_PUBLIC_BASE_URL = "https://svarog.net.ua"
+
+# The audit row a table sticker leaves («М-4», 17.09.2026). There is no printer
+# code to record: the panel renders a PNG and hands it to the browser, and the
+# office printer that takes it from there is a machine this system has never
+# heard of — so the column names the browser, which is the last thing we know.
+WORKPLACE_QR_KIND = "workplace_qr"
+WORKPLACE_QR_PRINTER = "browser"
 
 # The two stages a plain scan records, by the kind of table it happens at.
 _SCAN_STAGE = {"welding": "welded", "soldering": "soldered"}
@@ -160,6 +172,10 @@ INACTIVE_BATTERY = (
     "Картку «{name}» знято з виробництва. Виберіть іншу батарею або поверніть картку в довіднику."
 )
 QUANTITY_RANGE = "Кількість етикеток — від 1 до 200 за раз."
+TABLE_TAKEN = "Ваш стіл зайняв інший працівник. Відскануйте код стола ще раз."
+NO_SUCH_RUN = "Такого запуску друку немає."
+RUN_ALREADY_WHOLE = "Цей запуск уже завершено — ненадрукованих етикеток немає."
+NOTHING_PRINTED = "Жодної етикетки не надруковано. {cause} Номери не створено — спробуйте ще раз."
 UNKNOWN_DEFECT_REASON = "Причини браку «{reason}» немає в довіднику. Виберіть причину зі списку."
 UNKNOWN_DEFECT_STAGE = "Етапу браку «{stage}» немає в списку. Виберіть етап зі списку."
 REWORK_ONLY_DEFECT = "На повторний прохід відкривають лише виріб у браку."
@@ -167,10 +183,31 @@ SCRAP_ONLY_DEFECT = "Списати можна лише виріб у браку
 WORKPLACE_LABEL_EMPTY = "Вкажіть назву столу."
 WORKPLACE_LABEL_LONG = "Назва столу — не довше 80 символів."
 WORKPLACE_NOT_FOUND = "Стіл не знайдено. Оновіть сторінку."
+PRINTER_NOT_FOUND = "Такого принтера немає — оберіть принтер зі списку."
+PRINTER_NOT_AGENT = (
+    "Принтер «{label}» підключений до сервера. Столу призначають лише принтер "
+    "з агентом на його власному ПК."
+)
+TABLE_PRINTS_NOTHING = (
+    "Стіл «{label}» не друкує етикеток виробів — власний принтер ставлять столу збирання."
+)
 TOO_MANY_TABLES = (
     "На аркуш A4 вміщується не більше 35 столів, а увімкнених — {count}. "
     "Вимкніть столи, яких немає в цеху, і сформуйте аркуш знову."
 )
+NOT_BOUND = "Ви не закріплені за жодним столом. Відскануйте QR стола своїм телефоном."
+PHONE_NOT_ASSEMBLY = "Стіл «{label}» не збирає пакети — етикетки друкують лише за столом збирання."
+NOT_YOUR_UNIT = "Цей виріб друкували не ви — передрукувати може лише той, хто його зробив."
+NO_LABEL_PRINTER = (
+    "Принтер для етикеток виробів не налаштовано. "
+    "Попросіть директора призначити принтер у розділі «Принтери»."
+)
+
+# What the phone says about the machine it is about to print on. The three
+# other words are `print_agent_service`'s own probe states, so the tab and the
+# panel's printer card name one state one way.
+PRINTER_READY = "ok"
+PRINTER_NONE = "none"
 
 
 class _SamePassError(Exception):
@@ -329,6 +366,21 @@ async def _workplace(db: AsyncSession, code: str) -> Workplace:
 
 async def _active_workplace(db: AsyncSession, code: str) -> Workplace:
     workplace = await _workplace(db, code)
+    if not workplace.is_active:
+        raise ConflictError(INACTIVE_WORKPLACE.format(label=workplace.label_uk))
+    return workplace
+
+
+async def _active_workplace_by_id(db: AsyncSession, workplace_id: int | None) -> Workplace:
+    """The same check for a table a stored row points at rather than names.
+
+    `label_runs.workplace_id` is SET NULL, so a table deleted since the run
+    leaves the run standing with nowhere to print: that is a 404 about the run,
+    not a crash about a missing row.
+    """
+    workplace = await db.get(Workplace, workplace_id) if workplace_id is not None else None
+    if workplace is None:
+        raise NotFoundError(NO_SUCH_RUN)
     if not workplace.is_active:
         raise ConflictError(INACTIVE_WORKPLACE.format(label=workplace.label_uk))
     return workplace
@@ -701,17 +753,94 @@ async def set_current_battery(
 # =============================================================================
 
 
+async def _printer_for_table(db: AsyncSession, workplace: Workplace) -> PrinterRecord | None:
+    """The machine this table's labels come off, or None for the plant's own.
+
+    A NULL pointer is «this table has no printer of its own» — every table
+    before «М-1», and every table that goes on sharing the machine in the
+    server room. The FK nulls the pointer when a printer card is deleted, so
+    the only way past the lookup is a registry cache older than the card: that
+    falls back the same way rather than refusing, because paper somewhere beats
+    no paper, and the panel is where a pointer is repaired.
+    """
+    if workplace.printer_id is None:
+        return None
+    row = await db.get(Printer, workplace.printer_id)
+    if row is None:
+        return None
+    try:
+        return printer_for(str(row.code))
+    except KeyError:
+        logger.warning(
+            "[PRODUCTION] Workplace %s points at printer %s, which the registry does not know",
+            workplace.code,
+            row.code,
+        )
+        return None
+
+
+async def _record_label_run(
+    db: AsyncSession,
+    *,
+    workplace: Workplace,
+    printer_code: str,
+    run: unit_labels.LabelRun,
+    requested: int,
+    actor_id: int | None,
+    source: str,
+) -> LabelRun:
+    """One row per run, never per label. «М-1», 17.09.2026.
+
+    Nothing recorded a unit-label run before this: `create_print_log` is the
+    staff-badge path and means what it means. The question this row answers is
+    «who printed three hundred labels at three in the morning», and the second
+    one, for a run that stopped half-way, is which serials still owe paper —
+    `unprinted` is what «Надрукувати решту» reads.
+    """
+    row = LabelRun(
+        workplace_id=workplace.id,
+        printer_code=printer_code,
+        label_kind=unit_labels.UNIT_QR_KIND,
+        actor_worker_id=actor_id,
+        requested=requested,
+        printed=None if run.printed is None else len(run.printed),
+        unprinted=run.unprinted or None,
+        source=source,
+        created_at=now_kyiv(),
+    )
+    db.add(row)
+    await db.flush()
+    return row
+
+
 async def create_units(
-    db: AsyncSession, workplace_code: str, battery_id: int | None, quantity: int
+    db: AsyncSession,
+    workplace_code: str,
+    battery_id: int | None,
+    quantity: int,
+    actor: Worker | None = None,
+    source: str = "station",
 ) -> dict[str, Any]:
-    """Mint `quantity` serials at an assembly table and queue one label each.
+    """Mint `quantity` serials at an assembly table and print one label each.
 
     One `nextval` per unit, never a Python max+1: two assembly stations minting
     in the same second must not collide on the unique index. The labels are
-    queued BEFORE the commit, so a printer refusal (404/409/503/422 from
+    printed BEFORE the commit, so a printer refusal (404/409/503/422 from
     `unit_labels`) rolls the units back; the sequence numbers it burnt are
     gone, which is right for a serial. `created_by_id` is whoever holds the
     assembly table, when anybody does.
+
+    **The transaction is open across the run, and on a station printer that is
+    minutes, not milliseconds** («М-1», 17.09.2026). The rows are this run's
+    own — nothing else writes a serial before its commit — the caller's binding
+    is read without a row lock so a displacing bind never waits on paper, and
+    one assembly table prints at a time. The cost is one pooled connection for
+    at most `RUN_BUDGET_SECONDS`.
+
+    `actor` is the phone's session on the cabinet path, where the person who
+    presses the button is by definition the person bound to the table; the
+    comparison below is what turns the race — somebody displaced them while the
+    labels were being drawn — into a sentence instead of a wrong credit.
     """
     if not 1 <= quantity <= MAX_UNITS_PER_RUN:
         raise ValidationError(QUANTITY_RANGE)
@@ -732,6 +861,9 @@ async def create_units(
         raise ConflictError(INACTIVE_BATTERY.format(name=battery.name))
 
     maker = await _credited_worker(db, workplace.id)
+    if actor is not None and (maker is None or maker.id != actor.id):
+        raise ConflictError(TABLE_TAKEN)
+    printer = await _printer_for_table(db, workplace)
     serials: list[str] = []
     for _ in range(quantity):
         n = (await db.execute(sa_text("SELECT nextval('battery_unit_serial_seq')"))).scalar_one()
@@ -755,10 +887,29 @@ async def create_units(
 
     snapshot = battery_dict(battery)
     try:
-        printer_label = await unit_labels.queue_unit_labels(db, serials, battery, today_kyiv())
+        run = await unit_labels.queue_unit_labels(db, serials, battery, today_kyiv(), printer)
     except HTTPException:
         await db.rollback()
         raise
+    if run.printed is not None and not run.printed:
+        # Not one label came out, so there is nothing in the shop carrying any
+        # of these numbers: the honest end is the one the caller already gets
+        # from a refusal -- the units go, the sequence numbers stay burnt.
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=NOTHING_PRINTED.format(cause=run.detail or ""))
+    run_row = await _record_label_run(
+        db,
+        workplace=workplace,
+        printer_code=run.printer_code,
+        run=run,
+        requested=len(serials),
+        actor_id=maker.id if maker is not None else None,
+        source=source,
+    )
+    # Read before the commit, like the serial below it: the session expires
+    # every instance on commit, and the id is what «Надрукувати решту» is
+    # addressed by — a second query for a number already in hand.
+    run_id = run_row.id
     await db.commit()
 
     logger.info(
@@ -771,23 +922,131 @@ async def create_units(
     return {
         "units": [{"serial": serial} for serial in serials],
         "battery": snapshot,
-        "printer_label": printer_label,
+        "run_id": run_id,
+        "printer_label": run.printer_label,
+        "printed": run.printed,
+        "unprinted": run.unprinted,
+        "detail": run.detail,
     }
 
 
-async def reprint_unit(db: AsyncSession, serial: str, workplace_code: str) -> dict[str, Any]:
+async def finish_run(
+    db: AsyncSession,
+    run_id: int,
+    workplace_code: str | None = None,
+    actor: Worker | None = None,
+) -> dict[str, Any]:
+    """Print the labels a run did not manage, and nothing else. «М-1», 17.09.2026.
+
+    This is «Надрукувати решту», and it is deliberately ONE call rather than a
+    reprint per serial: a reprint writes a `stage_events(stage='reprint')` row,
+    and a label that never came out the first time has nothing to reprint — k
+    false rows would land in the person's own scan list and say they printed
+    something twice when they printed it once.
+
+    The retry is a run of its own, with its own row, because that is what it
+    is: a second press of a button, minutes later, possibly by somebody else.
+    The original row keeps only what is still owed, so a table that has to be
+    asked three times leaves three rows and one shrinking debt, not three
+    debts.
+
+    Addressed by table for the wall and by person for the phone: on the wall
+    anybody standing at that station may finish its run; on a phone only the
+    person whose run it was, at the table it was run at.
+    """
+    run_row = await db.get(LabelRun, run_id)
+    if run_row is None:
+        raise NotFoundError(NO_SUCH_RUN)
+    if workplace_code is not None:
+        workplace = await _active_workplace(db, workplace_code)
+        if run_row.workplace_id != workplace.id:
+            raise NotFoundError(NO_SUCH_RUN)
+    else:
+        if actor is None or run_row.actor_worker_id != actor.id:
+            raise NotFoundError(NO_SUCH_RUN)
+        binding = await _open_binding_of(db, actor.id)
+        if binding is None or binding.workplace_id != run_row.workplace_id:
+            raise NotFoundError(NO_SUCH_RUN)
+        workplace = await _active_workplace_by_id(db, run_row.workplace_id)
+
+    owed: list[str] = list(run_row.unprinted or [])
+    if not owed:
+        raise ConflictError(RUN_ALREADY_WHOLE)
+
+    units = list(
+        (await db.execute(select(BatteryUnit).where(BatteryUnit.serial.in_(owed)))).scalars().all()
+    )
+    # A serial with no row left is a unit somebody deleted between the two
+    # presses. It is dropped rather than printed: a label for a number the
+    # database no longer holds scans as «не знайдено» at the next table.
+    by_battery: dict[int, list[BatteryUnit]] = {}
+    for unit in units:
+        by_battery.setdefault(unit.battery_id, []).append(unit)
+
+    printer = await _printer_for_table(db, workplace)
+    printed: list[str] = []
+    still: list[str] = []
+    detail: str | None = None
+    printer_code = printer.code if printer is not None else ""
+    printer_label = printer.label_uk if printer is not None else ""
+    for battery_id, group in by_battery.items():
+        battery = await db.get(BatteryConfig, battery_id)
+        assert battery is not None  # noqa: S101 — battery_id is RESTRICT, NOT NULL
+        serials = [u.serial for u in group]
+        made_on = min(to_kyiv(u.created_at).date() for u in group)
+        run = await unit_labels.queue_unit_labels(db, serials, battery, made_on, printer)
+        printer_code, printer_label = run.printer_code, run.printer_label
+        printed.extend(run.printed if run.printed is not None else serials)
+        still.extend(run.unprinted)
+        detail = detail or run.detail
+
+    run_row.unprinted = still or None
+    retry = await _record_label_run(
+        db,
+        workplace=workplace,
+        printer_code=printer_code,
+        run=unit_labels.LabelRun(printer_code, printer_label, printed, still, detail),
+        requested=len(owed),
+        actor_id=actor.id if actor is not None else run_row.actor_worker_id,
+        source=run_row.source,
+    )
+    # The retry is a run of its own, so the button that finishes IT is
+    # addressed by the new row — a table asked three times leaves three rows
+    # and the screen always holds the latest debt, never the first one.
+    retry_id = retry.id
+    await db.commit()
+
+    await _notify([_station_topic(workplace.code), "production"], "units")
+    return {
+        "run_id": retry_id,
+        "printer_label": printer_label,
+        "printed": printed,
+        "unprinted": still,
+        "detail": detail,
+    }
+
+
+async def reprint_unit(
+    db: AsyncSession, serial: str, workplace_code: str, source: str = "station"
+) -> dict[str, Any]:
     """Print the SAME serial again and record that it happened. Never mints.
 
     The label is dated with the day the pack was made, not today. Any active
     table may ask: a label too scuffed to scan is found at welding or at the
     testing table as often as at assembly, and the event records where.
+
+    It comes off the ASKING table's machine («М-1», 17.09.2026), not the one
+    that printed it first: the person holding the scuffed label is standing at
+    welding, and a replacement that appears in the server room is a walk they
+    have to make instead of the work they were doing.
     """
     workplace = await _active_workplace(db, workplace_code)
     unit = await _unit_for_update(db, serial)
     battery = await db.get(BatteryConfig, unit.battery_id)
     assert battery is not None  # noqa: S101 — battery_id is RESTRICT, NOT NULL
-    printer_label = await unit_labels.queue_unit_labels(
-        db, [unit.serial], battery, to_kyiv(unit.created_at).date()
+    printer = await _printer_for_table(db, workplace)
+    run = await unit_labels.queue_unit_labels(
+        db, [unit.serial], battery, to_kyiv(unit.created_at).date(), printer
     )
 
     worker = await _credited_worker(db, workplace.id)
@@ -803,11 +1062,28 @@ async def reprint_unit(db: AsyncSession, serial: str, workplace_code: str) -> di
             source="station",
         )
     )
+    run_row = await _record_label_run(
+        db,
+        workplace=workplace,
+        printer_code=run.printer_code,
+        run=run,
+        requested=1,
+        actor_id=worker.id if worker is not None else None,
+        source=source,
+    )
     unit_serial = unit.serial
+    run_id = run_row.id
     await db.commit()
 
     await _notify([_station_topic(workplace.code), "production"], "units")
-    return {"serial": unit_serial, "printer_label": printer_label}
+    return {
+        "serial": unit_serial,
+        "run_id": run_id,
+        "printer_label": run.printer_label,
+        "printed": run.printed,
+        "unprinted": run.unprinted,
+        "detail": run.detail,
+    }
 
 
 # =============================================================================
@@ -1220,6 +1496,10 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
     label, not a scan: it is in neither (review of 11.09.2026 — the tile and
     the counts disagreed). An inactive table is returned, not refused — its
     screen says it is switched off.
+
+    `printer` is the same object the phone's «Стіл» tab reads («М-5»,
+    17.09.2026) and is null for every table but assembly: the wall screen and
+    the phone standing at one table must not describe its printer differently.
     """
     workplace = await _workplace(db, code)
     binding = await _open_binding_at(db, workplace.id)
@@ -1254,6 +1534,7 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
         "workplace": workplace_dict(workplace),
         "binding": await _bound_worker(db, binding),
         "current_battery": battery_dict(battery) if battery else None,
+        "printer": await printer_state(db, workplace),
         "today": {
             "assembled": int(assembled),
             "welded": int(counted.get("welded", 0)),
@@ -1323,6 +1604,189 @@ async def phone_workplace(db: AsyncSession, worker: Worker, code: str) -> dict[s
 
 
 # =============================================================================
+# The table a person holds, read and used from their own phone («М-5», 17.09.2026)
+# =============================================================================
+
+
+async def printer_state(db: AsyncSession, workplace: Workplace) -> dict[str, Any] | None:
+    """Which machine this table's labels come off, and whether it will print now.
+
+    None for a table that mints nothing: only assembly prints unit labels, and
+    a welder shown a printer line would be shown a thing he has no button for.
+
+    `own` false means the table has no printer of its own and the plant's
+    machine in the server room prints for it — true of every table before
+    «М-1». The tab says whose paper it is, so nobody waits at the wrong room.
+
+    A `usb` printer is deliberately NOT probed here. Its state is a stat() of a
+    device node on this server, and a phone asking every thirty seconds would
+    pay for an answer its holder cannot act on: nobody standing at a table can
+    repair a machine in the server room. A station printer is the opposite —
+    the PC is an arm's length away and the sentence names the cable or the
+    switch the person can go and check.
+    """
+    if workplace.station_kind != "assembly":
+        return None
+
+    printer = await _printer_for_table(db, workplace)
+    own = printer is not None
+    if printer is None:
+        try:
+            printer = printer_for_kind(unit_labels.UNIT_QR_KIND)
+        except KeyError:
+            return {
+                "label_uk": "",
+                "own": False,
+                "state": PRINTER_NONE,
+                "detail": NO_LABEL_PRINTER,
+                "last_seen_at": None,
+            }
+    if printer.transport != TRANSPORT_AGENT:
+        return {
+            "label_uk": printer.label_uk,
+            "own": own,
+            "state": PRINTER_READY,
+            "detail": None,
+            "last_seen_at": None,
+        }
+
+    agent = await agent_for_printer(db, printer)
+    state = agent_state(agent)["state"]
+    return {
+        "label_uk": printer.label_uk,
+        "own": own,
+        "state": PRINTER_READY if state == PROBE_SERIAL else state,
+        "detail": not_ready_detail(printer.label_uk, agent, state),
+        "last_seen_at": _iso(agent.last_seen_at) if agent is not None else None,
+    }
+
+
+async def _my_table(db: AsyncSession, worker: Worker) -> tuple[WorkplaceBinding, Workplace]:
+    """The table this person holds, or the sentence that sends them to scan one.
+
+    The binding is the authorisation for everything below it: a person prints
+    at the table he is standing at, and he is standing where he scanned. There
+    is no table picker on the phone and nothing to pick wrong.
+    """
+    binding = await _open_binding_of(db, worker.id)
+    if binding is None:
+        raise ConflictError(NOT_BOUND)
+    workplace = await _active_workplace_by_id(db, binding.workplace_id)
+    return binding, workplace
+
+
+async def _moved_from(
+    db: AsyncSession, worker_id: int, bound_at: datetime
+) -> dict[str, str] | None:
+    """The table this person was moved off in the very move that seated them here.
+
+    `bind_worker` closes the old binding as `moved` at the same instant it
+    opens the new one, so the pair is keyed by that instant and nothing else:
+    an earlier table left for lunch (`left`) or taken by somebody else
+    (`displaced`) is a different fact and is not this one.
+
+    It rides in the cabinet's own read because the bind screen now hands the
+    person straight to their cabinet: the notice would otherwise live for the
+    second and a bit that the card is on screen, which is no notice at all.
+    """
+    previous = (
+        await db.execute(
+            select(Workplace)
+            .join(WorkplaceBinding, WorkplaceBinding.workplace_id == Workplace.id)
+            .where(
+                WorkplaceBinding.worker_id == worker_id,
+                WorkplaceBinding.release_reason == "moved",
+                WorkplaceBinding.released_at == bound_at,
+            )
+        )
+    ).scalar_one_or_none()
+    return _workplace_ref(previous) if previous is not None else None
+
+
+async def my_table(db: AsyncSession, worker: Worker) -> dict[str, Any]:
+    """What the cabinet's «Стіл» tab is built from, or `binding: null` for nobody.
+
+    Not a refusal when the person holds no table: the cabinet asks this on
+    every load, and «you hold no table» is an ordinary answer that simply
+    leaves the tab out. The refusals live on the buttons.
+    """
+    binding = await _open_binding_of(db, worker.id)
+    if binding is None:
+        return {"binding": None, "printer": None, "current_battery": None}
+
+    workplace = await db.get(Workplace, binding.workplace_id)
+    if workplace is None:  # pragma: no cover - the FK is CASCADE
+        return {"binding": None, "printer": None, "current_battery": None}
+
+    battery = await current_battery(db) if workplace.station_kind == "assembly" else None
+    return {
+        "binding": {
+            "workplace": workplace_dict(workplace),
+            "bound_at": _iso(binding.bound_at),
+            "moved_from": await _moved_from(db, worker.id, binding.bound_at),
+        },
+        "printer": await printer_state(db, workplace),
+        "current_battery": battery_dict(battery) if battery is not None else None,
+    }
+
+
+async def my_table_units(
+    db: AsyncSession, worker: Worker, battery_id: int | None, quantity: int
+) -> dict[str, Any]:
+    """Mint and print from the phone, at the table this person holds.
+
+    The kind is checked here as well as inside `create_units` so the refusal
+    names the table the person is actually standing at, instead of the station
+    sentence, which is written for a screen bolted to a wall and can never be
+    at the wrong table.
+    """
+    _binding, workplace = await _my_table(db, worker)
+    if workplace.station_kind != "assembly":
+        raise ConflictError(PHONE_NOT_ASSEMBLY.format(label=workplace.label_uk))
+    return await create_units(
+        db, workplace.code, battery_id, quantity, actor=worker, source="phone"
+    )
+
+
+async def my_table_reprint(db: AsyncSession, worker: Worker, serial: str) -> dict[str, Any]:
+    """Reprint one label this person's own hands made, off the printer beside them.
+
+    Ownership is `battery_units.created_by_id` — a unit carries no table, and
+    none is added: the pack moves from table to table and the one fact that
+    does not move is who made it. A serial somebody else made is answered 404
+    rather than refused by right: on a phone, «this is not yours» is the whole
+    of what the person needs to know, and the number itself is not a secret
+    the wall station keeps either.
+
+    A serial that exists nowhere falls through to `reprint_unit`, which owns
+    the «Виріб з номером … не знайдено» sentence and the well-formedness
+    check; two places telling a person the same number is wrong would tell it
+    in two different ways.
+    """
+    _binding, workplace = await _my_table(db, worker)
+    made_by = (
+        await db.execute(
+            select(BatteryUnit.created_by_id).where(BatteryUnit.serial == _clean_serial(serial))
+        )
+    ).scalar_one_or_none()
+    if made_by is not None and made_by != worker.id:
+        raise NotFoundError(NOT_YOUR_UNIT)
+    return await reprint_unit(db, serial, workplace.code, source="phone")
+
+
+async def my_table_batteries(db: AsyncSession, worker: Worker) -> list[dict[str, Any]]:
+    """The picker's cards for the phone — the wall's own list, through the same call.
+
+    Not a list of its own: the station route sits behind the kiosk cookie a
+    phone never holds, and the foreman's and the print panel's lists sit
+    behind rights an assembler does not have. One reader means the wall and
+    the phone at one table can never offer two different catalogues.
+    """
+    await _my_table(db, worker)
+    return await station_batteries(db)
+
+
+# =============================================================================
 # Workplaces (VIEW to list, MANAGE to change)
 # =============================================================================
 
@@ -1344,7 +1808,7 @@ def _clean_kind(value: str | None) -> str | None:
 
 
 async def list_workplaces(db: AsyncSession) -> list[dict[str, Any]]:
-    """Every table in sheet order, with whoever holds it."""
+    """Every table in sheet order, with whoever holds it and what it prints on."""
     workplaces = (
         (await db.execute(select(Workplace).order_by(Workplace.display_order, Workplace.id)))
         .scalars()
@@ -1362,7 +1826,55 @@ async def list_workplaces(db: AsyncSession) -> list[dict[str, Any]]:
         binding.workplace_id: bound_worker_dict(binding, worker, version)
         for binding, worker, version in rows
     }
-    return [{**workplace_dict(wp), "binding": held.get(wp.id)} for wp in workplaces]
+    # The printer is named, not only pointed at: the panel's select has to draw
+    # a machine that is switched off or gone from the registry as well, and a
+    # bare id would draw an empty box beside a table that does print.
+    printers = {row.id: row.label_uk for row in (await db.execute(select(Printer))).scalars().all()}
+    return [
+        {
+            **workplace_dict(wp),
+            "binding": held.get(wp.id),
+            "printer_id": wp.printer_id,
+            "printer_label": printers.get(wp.printer_id) if wp.printer_id else None,
+        }
+        for wp in workplaces
+    ]
+
+
+async def list_table_printers(db: AsyncSession) -> dict[str, Any]:
+    """The machines a table may be pointed at, and the one that prints when none is.
+
+    A route of its own rather than the printers tab's list, because the two
+    screens hold two different rights: pointing a table at a printer is
+    production administration, while the agent's key, its enrolment and its
+    revoking are system administration. A shift lead who moves a printer from
+    one table to the next never learns a key.
+
+    `fallback_label` is the machine that prints for every table without one of
+    its own -- the panel names it in the confirmation, so «no printer» never
+    reads as «no printing».
+    """
+    printers = (
+        (
+            await db.execute(
+                select(Printer)
+                .where(Printer.transport == TRANSPORT_AGENT)
+                .order_by(Printer.label_uk)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    try:
+        fallback = printer_for_kind(unit_labels.UNIT_QR_KIND).label_uk
+    except KeyError:
+        fallback = None
+    return {
+        "printers": [
+            {"id": row.id, "label_uk": row.label_uk, "is_active": row.is_active} for row in printers
+        ],
+        "fallback_label": fallback,
+    }
 
 
 async def create_workplace(
@@ -1394,6 +1906,31 @@ async def create_workplace(
     return view
 
 
+async def _point_at_printer(db: AsyncSession, workplace: Workplace, printer_id: int | None) -> str:
+    """Send this table's unit labels to a machine of its own, or back to the plant's.
+
+    NULL is a real answer and the default one: the table goes on printing
+    wherever `unit_qr` points, which for most of the plant is the machine in the
+    server room. Only an agent printer may be named here -- pointing a table at
+    one of the server's three USB machines would look like a table printer on
+    screen and come out of the server room in fact, which is the one confusion
+    this whole batch exists to end.
+    """
+    if printer_id is None:
+        workplace.printer_id = None
+        return "без власного принтера"
+
+    if workplace.station_kind != "assembly":
+        raise ConflictError(TABLE_PRINTS_NOTHING.format(label=workplace.label_uk))
+    printer = await db.get(Printer, printer_id)
+    if printer is None:
+        raise NotFoundError(PRINTER_NOT_FOUND)
+    if printer.transport != "agent":
+        raise ConflictError(PRINTER_NOT_AGENT.format(label=printer.label_uk))
+    workplace.printer_id = printer.id
+    return f"принтер «{printer.label_uk}»"
+
+
 async def update_workplace(
     db: AsyncSession, actor: Worker, workplace_id: int, changes: dict[str, Any]
 ) -> dict[str, Any]:
@@ -1420,9 +1957,18 @@ async def update_workplace(
     if "display_order" in changes and changes["display_order"] is not None:
         workplace.display_order = int(changes["display_order"])
         said.append(f"порядок {workplace.display_order}")
+    if "printer_id" in changes:
+        said.append(await _point_at_printer(db, workplace, changes["printer_id"]))
     await db.flush()
 
-    view = workplace_dict(workplace)
+    view = {
+        **workplace_dict(workplace),
+        "printer_id": workplace.printer_id,
+        "printer_label": None,
+    }
+    if workplace.printer_id is not None:
+        printer = await db.get(Printer, workplace.printer_id)
+        view["printer_label"] = printer.label_uk if printer else None
     if said:
         _journal(db, actor, f"Змінено стіл {workplace.code}: " + ", ".join(said))
     await db.commit()
@@ -1433,8 +1979,48 @@ async def update_workplace(
 
 
 def qr_base_url() -> str:
-    """The address a table's QR opens: the frontend's public origin."""
-    return os.getenv("FRONTEND_URL", "").strip() or DEFAULT_PUBLIC_BASE_URL
+    """The address a table's QR opens: the plant's public origin, over https.
+
+    `PUBLIC_BASE_URL` and not `FRONTEND_URL` since «М-4» (17.09.2026). The repo
+    answers `FRONTEND_URL` three different ways — the LAN address in
+    `.env.example`, the public name in the code default, a GitHub secret in the
+    deploy — and a sticker bakes in whichever it was on the day it was printed.
+    A phone camera opens exactly what the symbol says, and inside the plant the
+    router's split DNS points the public name at 192.168.0.109, so one name is
+    right in both places and a LAN address never reaches paper.
+    """
+    return os.getenv("PUBLIC_BASE_URL", "").strip() or DEFAULT_PUBLIC_BASE_URL
+
+
+async def qr_card_png(db: AsyncSession, workplace_id: int, actor: Worker) -> bytes:
+    """One table's own card, for a sticker that has worn out («М-4», 17.09.2026).
+
+    The row it leaves says `printed = 1` because one card was rendered and
+    handed to the browser, which is the whole of what this path can honestly
+    claim: whether the office printer put ink on paper is a fact nobody here is
+    told. `printer_code` names the browser for the same reason — the machine
+    that prints a sticker is not a machine this system has ever heard of.
+    """
+    workplace = await db.get(Workplace, workplace_id)
+    if workplace is None:
+        raise NotFoundError(WORKPLACE_NOT_FOUND)
+
+    png = await asyncio.to_thread(render_qr_card, workplace.code, workplace.label_uk, qr_base_url())
+    db.add(
+        LabelRun(
+            workplace_id=workplace.id,
+            printer_code=WORKPLACE_QR_PRINTER,
+            label_kind=WORKPLACE_QR_KIND,
+            actor_worker_id=actor.id,
+            requested=1,
+            printed=1,
+            unprinted=None,
+            source="panel",
+            created_at=now_kyiv(),
+        )
+    )
+    await db.commit()
+    return png
 
 
 async def qr_sheet_png(db: AsyncSession) -> bytes:

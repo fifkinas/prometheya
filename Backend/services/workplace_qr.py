@@ -29,6 +29,11 @@ to 80 characters, which no cell holds on one line at that size, so a long
 name wraps to two lines and past that is cut with an ellipsis; the code under
 it, 16 characters at most, always fits one line. Nothing is ever drawn past
 the cell's padding, so a long name cannot reach the neighbouring card.
+
+Since «М-4» (17.09.2026) a table also prints alone: `render_qr_card` draws one
+100 mm card with the name above the symbol and the code under it, which is what
+the panel reprints when a sticker on the floor has worn out. The sheet lays out
+a shop, the card repairs a table.
 """
 
 from __future__ import annotations
@@ -63,6 +68,27 @@ CUT_LINE_GREY = 170
 # smaller type wraps to a second line instead (`fit_text`).
 TEXT_MIN_PX = 24
 ELLIPSIS = "…"
+
+# One table on its own card («М-4», 17.09.2026). The sheet above is what a new
+# shop floor is laid out with; this is what a single worn sticker is replaced
+# by. 100 mm square is the largest card an A4 page holds with room to cut round
+# it, and it is the size of the laminating pouches the office already buys.
+CARD_MM = 100
+CARD_PADDING_MM = 8
+
+# The cut line is drawn inside the image, not along its edge: a browser prints
+# a PNG with a page margin of its own, so a line on the very edge is what the
+# printer trims away and there is nothing left to cut along.
+CARD_BORDER_MM = 3
+
+# The card has room for type the sheet has not. The name is read from a step
+# away; the code is read out loud when a camera will not see the symbol, so on
+# a card it is the largest thing after the symbol itself.
+CARD_LABEL_MM = 7
+CARD_CODE_MM = 11
+
+# The paper between the type and what it names, above and below the symbol.
+CARD_AIR_MM = 3
 
 _PROBE = ImageDraw.Draw(Image.new("L", (1, 1)))
 
@@ -233,4 +259,63 @@ def render_qr_sheet(workplaces: list[tuple[str, str]], base_url: str) -> bytes:
 
     buffer = io.BytesIO()
     page.save(buffer, format="PNG", dpi=(DPI, DPI), optimize=True)
+    return buffer.getvalue()
+
+
+def render_qr_card(code: str, label: str, base_url: str) -> bytes:
+    """The PNG of one table's card: the name above the symbol, the code under it.
+
+    «М-4», 17.09.2026. A sticker on a table is handled every shift and wears
+    out one at a time, so the panel reprints one card rather than the whole
+    sheet. The code is the same string it always was — `workplaces.code` never
+    changes — so a fresh card reads exactly like the one it replaces and the
+    table needs no other repair.
+
+    The layout is the sheet's cell turned the other way up: the name goes above
+    the symbol, because what a person checks before scanning is that they are
+    at the right table, and the code goes under it in the largest type the card
+    holds, because that is what is read out loud when a camera will not see the
+    symbol. Everything else — the quiet zone, the two-line name, the floor
+    under the type — is `fit_text` and `QUIET_MODULES`, shared with the sheet.
+    """
+    side = _px(CARD_MM)
+    card = Image.new("L", (side, side), 255)
+    draw = ImageDraw.Draw(card)
+
+    border = _px(CARD_BORDER_MM)
+    draw.rectangle(
+        (border, border, side - border - 1, side - border - 1),
+        outline=CUT_LINE_GREY,
+        width=3,
+    )
+
+    padding = border + _px(CARD_PADDING_MM)
+    inner = side - 2 * padding
+    air = _px(CARD_AIR_MM)
+
+    label_font, label_lines = fit_text(label, True, _px(CARD_LABEL_MM), inner)
+    code_font, code_lines = fit_text(code, True, _px(CARD_CODE_MM), inner)
+    top_band = len(label_lines) * line_height(label_font) + air
+    bottom_band = len(code_lines) * line_height(code_font) + air
+
+    url = f"{base_url.rstrip('/')}/w/{code}"
+    room = inner - top_band - bottom_band
+    modules = len(qr_matrix(url, QUIET_MODULES))
+    module = max(min(inner, room) // modules, 1)
+    symbol = qr_image(url, module, QUIET_MODULES)
+
+    centre_x = side // 2
+    symbol_top = padding + top_band + (room - symbol.height) // 2
+    card.paste(symbol.convert("L"), (centre_x - symbol.width // 2, symbol_top))
+
+    step = line_height(label_font)
+    for index, line in enumerate(label_lines):
+        _centred(draw, line, label_font, centre_x, padding + index * step)
+    step = line_height(code_font)
+    code_top = side - padding - bottom_band + air
+    for index, line in enumerate(code_lines):
+        _centred(draw, line, code_font, centre_x, code_top + index * step)
+
+    buffer = io.BytesIO()
+    card.save(buffer, format="PNG", dpi=(DPI, DPI), optimize=True)
     return buffer.getvalue()

@@ -112,6 +112,16 @@ services:
     # The image's own ENTRYPOINT and CMD: prestart.sh, then one uvicorn with
     # no --workers, exactly as the plant runs it.
     environment: *backend-env
+    # Loopback only, and only for the print agent of batch «М»: the agent
+    # dials the backend itself, and on the plant it does so over https, which
+    # nginx stamps as X-Forwarded-Proto and the agent routes check. This stack
+    # serves no certificate, so through 3099 that header reads `http` and every
+    # agent request is refused by design. A direct connection carries no such
+    # header -- the case the routes allow, for a developer's own uvicorn -- so
+    # the flow's agent double reaches the backend here. Nothing else may:
+    # a browser in Frontend/e2e/ goes through 3099, as a phone does.
+    ports:
+      - "127.0.0.1:8099:8000"
     healthcheck:
       # /health is 200 only when the database, Redis and the scheduler are up.
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]

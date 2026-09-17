@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { MemoryRouter, useSearchParams } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Dashboard } from './Dashboard';
+import { authApi, type MyProduction, type MyTable } from '@/api/authService';
+import { productionApi } from '@/api/production.api';
 import type { WorkerStats } from '@/api/stats.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
@@ -17,6 +19,35 @@ import { ConfirmProvider, ToastProvider } from '@/components/ui';
  * strip, so switching tabs cannot change or hide which day is on screen; the
  * panels unmount, so the day has to live above them.
  */
+
+// Everything of the cabinet's own is real here; only what would reach the
+// network is replaced, because the table tab is drawn from the server's answer
+// about the table and from nothing else.
+vi.mock('@/api/authService', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/authService')>();
+    return {
+        ...actual,
+        authApi: { ...actual.authApi, getMyTable: vi.fn(), getMyProduction: vi.fn() },
+    };
+});
+
+// Partial on both sides: `authService` parses its own answers with schemas
+// this module exports, so a bare factory here would take the cabinet's whole
+// contract away from it.
+vi.mock('@/api/production.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/production.api')>();
+    return {
+        ...actual,
+        productionApi: {
+            ...actual.productionApi,
+            getMyTableBatteries: vi.fn(),
+            createMyTableUnits: vi.fn(),
+            finishMyTableRun: vi.fn(),
+            reprintMyTableUnit: vi.fn(),
+            release: vi.fn(),
+        },
+    };
+});
 
 vi.mock('@/MobileAuth/components/WorkerPayTab', () => ({
     WorkerPayTab: ({ month }: { month: string }) => <div>pay-tab-stub {month}</div>,
@@ -61,7 +92,16 @@ const stats: WorkerStats = {
     },
 };
 
-function renderCabinet(over: Partial<React.ComponentProps<typeof Dashboard>> = {}) {
+/** What is left in the address bar, so the hand-off can be shown to clean up after itself. */
+function QueryProbe() {
+    const [params] = useSearchParams();
+    return <span data-testid="query">{params.toString()}</span>;
+}
+
+function renderCabinet(
+    over: Partial<React.ComponentProps<typeof Dashboard>> = {},
+    route = '/cabinet',
+) {
     const onDayChange = vi.fn();
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -70,7 +110,8 @@ function renderCabinet(over: Partial<React.ComponentProps<typeof Dashboard>> = {
         <QueryClientProvider client={queryClient}>
             <ToastProvider>
                 <ConfirmProvider>
-                    <MemoryRouter>
+                    <MemoryRouter initialEntries={[route]}>
+                        <QueryProbe />
                         <Dashboard
                             workerName="Тест Людина"
                             workerNumber="042"
@@ -316,5 +357,154 @@ describe('Dashboard when the counters could not be read', () => {
 
         expect(screen.queryByText('Спробувати ще раз')).not.toBeInTheDocument();
         expect(screen.queryByText('Дані за цей день не показані')).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * The tab that exists only while the person is standing at a table («М-5»).
+ *
+ * It is the first tab in this cabinet decided by the server rather than by the
+ * build, so three things have to hold. It appears and disappears with the
+ * binding — a selected tab whose panel has gone draws a blank screen under a
+ * live thumb. The bind screen's hand-off opens it once and then lets go of the
+ * address bar, or a reload days later drags the person back onto a table they
+ * left. And the cabinet opens no websocket: `station:<code>` asks for the
+ * kiosk cookie, which no phone carries, so a subscription here would knock on
+ * `/ws` every three seconds for as long as the screen is open and be refused
+ * every time.
+ */
+describe('Dashboard while a table is held', () => {
+    const TABLE: MyTable = {
+        binding: {
+            workplace: {
+                id: 1,
+                code: '1_2',
+                station_kind: 'assembly',
+                label_uk: 'Складання 1',
+                is_active: true,
+                display_order: 10,
+            },
+            bound_at: '2026-09-17T07:12:00+03:00',
+            moved_from: null,
+        },
+        printer: {
+            label_uk: 'Принтер столу «Складання 1»',
+            own: true,
+            state: 'ok',
+            detail: null,
+            last_seen_at: '2026-09-17T09:59:40+03:00',
+        },
+        current_battery: {
+            id: 5,
+            name: 'PRO-6S3P-21700-EVE50E-01',
+            display_name: null,
+            norm: 12,
+            norm_weld: null,
+        },
+    };
+
+    const FREE: MyTable = { binding: null, printer: null, current_battery: null };
+
+    const DAY: MyProduction = {
+        date: '2026-09-03',
+        counts: { assembled: 0, welded: 0, soldered: 0, tested_ok: 0, tested_defect: 0 },
+        assembled_by_battery: [],
+        events: [],
+        norm: { percent: null, without_norm: 0, source: 'scans', tasks: [] },
+    };
+
+    let sockets: string[];
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(authApi.getMyTable).mockResolvedValue(FREE);
+        vi.mocked(authApi.getMyProduction).mockResolvedValue(DAY);
+        vi.mocked(productionApi.getMyTableBatteries).mockResolvedValue([]);
+        vi.mocked(productionApi.release).mockResolvedValue(undefined as never);
+        sockets = [];
+        vi.stubGlobal(
+            'WebSocket',
+            class {
+                constructor(url: string) {
+                    sockets.push(url);
+                }
+                close() {}
+                addEventListener() {}
+                removeEventListener() {}
+            },
+        );
+    });
+
+    it('draws four tabs for a person at no table and five for a person at one', async () => {
+        const { unmount } = renderCabinet();
+        await waitFor(() => expect(authApi.getMyTable).toHaveBeenCalled());
+        expect(screen.queryByRole('tab', { name: 'Стіл' })).toBeNull();
+        expect(screen.getAllByRole('tab')).toHaveLength(4);
+        unmount();
+
+        vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
+        renderCabinet();
+
+        expect(await screen.findByRole('tab', { name: 'Стіл' })).toBeInTheDocument();
+        // Second, not last: whoever came here from the bench came for the
+        // table, and «Оплата» is not what they are holding the phone for.
+        expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+            'Огляд',
+            'Стіл',
+            'Оплата',
+            'Друк',
+            'Інструкції',
+        ]);
+    });
+
+    it('opens on the table when the bind screen hands the person over, and lets the address go', async () => {
+        vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
+        renderCabinet({}, '/cabinet?from=table');
+
+        const tab = await screen.findByRole('tab', { name: 'Стіл' });
+        await waitFor(() => expect(tab).toHaveAttribute('aria-selected', 'true'));
+        // The parameter did its one job. Left in place, a reload or the back
+        // button a week later would open the table tab for somebody standing
+        // nowhere near a bench.
+        await waitFor(() => expect(screen.getByTestId('query')).toHaveTextContent(''));
+    });
+
+    it('opens on the shift for a person whose cabinet was not opened from a table', async () => {
+        vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
+        renderCabinet();
+
+        expect(await screen.findByRole('tab', { name: 'Стіл' })).toHaveAttribute(
+            'aria-selected',
+            'false',
+        );
+        expect(screen.getByRole('tab', { name: 'Огляд' })).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('falls back to the shift when the table is let go from the tab itself', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
+        renderCabinet({}, '/cabinet?from=table');
+
+        await screen.findByRole('tab', { name: 'Стіл' });
+        vi.mocked(authApi.getMyTable).mockResolvedValue(FREE);
+        await user.click(await screen.findByRole('button', { name: 'Звільнити стіл' }));
+
+        // Not merely «the tab went»: the strip would otherwise be left with a
+        // selected id that has no panel behind it any more.
+        await waitFor(() => expect(screen.queryByRole('tab', { name: 'Стіл' })).toBeNull());
+        expect(screen.getByRole('tab', { name: 'Огляд' })).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('never opens a websocket, at any tab', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
+        renderCabinet({}, '/cabinet?from=table');
+
+        await screen.findByRole('tab', { name: 'Стіл' });
+        for (const name of ['Огляд', 'Стіл']) {
+            await user.click(screen.getByRole('tab', { name }));
+        }
+
+        expect(sockets).toEqual([]);
     });
 });

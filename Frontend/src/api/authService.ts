@@ -8,7 +8,14 @@ import {
     type WorkerRequest,
     type WorkerRequestKind,
 } from '@/api/payments.schema';
-import { BindResultSchema, type BindResult } from '@/api/production.api';
+import {
+    BindResultSchema,
+    CurrentBatterySchema,
+    TablePrinterSchema,
+    WorkplaceRefSchema,
+    WorkplaceSchema,
+    type BindResult,
+} from '@/api/production.api';
 import {
     NotificationPrefsEnvelope,
     type NotificationMode,
@@ -196,8 +203,97 @@ export const MyPaySchema = z.object({
 });
 export type MyPay = z.infer<typeof MyPaySchema>;
 
+/**
+ * The table this person holds, read from their own phone («М-5»).
+ *
+ * `binding: null` is an answer and not a refusal: the cabinet asks this on
+ * every load, and «you hold no table» simply leaves the tab out. The refusals
+ * live on the buttons, where paper is at stake.
+ *
+ * `moved_from` names the table the person was moved OFF in the very move that
+ * seated them here — the bind screen hands them to the cabinet now, so the
+ * notice would otherwise live for the second the card is on screen.
+ */
+export const MyTableSchema = z.object({
+    binding: z
+        .object({
+            workplace: WorkplaceSchema,
+            bound_at: z.string().nullable(),
+            moved_from: WorkplaceRefSchema.nullable(),
+        })
+        .nullable(),
+    printer: TablePrinterSchema.nullable(),
+    current_battery: CurrentBatterySchema.nullable(),
+});
+export type MyTable = z.infer<typeof MyTableSchema>;
+
+/**
+ * One person's own scanned day: the counts, the articles, the scans, the norm.
+ *
+ * `assembled` is the count that existed nowhere before «М-5» — a pack is
+ * minted, not scanned, so whoever fills the cell holders had no figure under
+ * any read path. It carries no norm and no pay, and `assembled_by_battery`
+ * beside it is the owner's «which models».
+ *
+ * Two books, and the phone labels them as two: «Огляд» keeps showing the
+ * foreman's `pieces` and this block shows the scans. They are allowed to
+ * differ — that gap is what «Звірка» exists to measure.
+ */
+export const MyProductionSchema = z.object({
+    date: z.string(),
+    counts: z.object({
+        assembled: z.number().int(),
+        welded: z.number().int(),
+        soldered: z.number().int(),
+        tested_ok: z.number().int(),
+        tested_defect: z.number().int(),
+    }),
+    assembled_by_battery: z.array(
+        z.object({
+            battery_id: z.number().int(),
+            battery_name: z.string(),
+            count: z.number().int(),
+        }),
+    ),
+    events: z.array(
+        z.object({
+            serial: z.string(),
+            battery_name: z.string(),
+            stage: z.string(),
+            workplace_code: z.string().nullable(),
+            scanned_at: z.string(),
+            defect_reason: z.string().nullable(),
+            defect_stage: z.string().nullable(),
+        }),
+    ),
+    norm: z.object({
+        percent: z.number().nullable(),
+        without_norm: z.number().int(),
+        source: z.enum(['scans', 'foreman']),
+        tasks: z.array(
+            z.object({
+                task: z.string(),
+                percent: z.number().nullable(),
+                without_norm: z.number().int(),
+                over_norm_units: z.number().int(),
+                articles: z.array(
+                    z.object({
+                        battery_name: z.string(),
+                        count: z.number().int(),
+                        norm: z.number().int().nullable(),
+                        percent: z.number().nullable(),
+                    }),
+                ),
+            }),
+        ),
+    }),
+});
+export type MyProduction = z.infer<typeof MyProductionSchema>;
+
 const ProfileEnvelope = z.object({ status: z.string(), profile: ProfileSchema });
 const MyPayEnvelope = z.object({ status: z.string(), data: MyPaySchema });
+const MyTableEnvelope = z.object({ status: z.string(), data: MyTableSchema });
+const MyProductionEnvelope = z.object({ status: z.string(), data: MyProductionSchema });
 const MyRequestsEnvelope = z.object({
     status: z.string(),
     requests: z.array(WorkerRequestSchema),
@@ -362,6 +458,30 @@ export const authApi = {
             `/api/v1/auth/profile/pay?month=${encodeURIComponent(month)}`,
         );
         return validate(MyPayEnvelope, data, 'auth/profile/pay').data;
+    },
+
+    /**
+     * The table the caller holds, its printer, and what the plant is making.
+     *
+     * Asked on every load of the cabinet, which is why it answers instead of
+     * refusing when the person holds no table. No worker id, like everything
+     * else under `/profile`.
+     */
+    getMyTable: async (): Promise<MyTable> => {
+        const data = await api.get<unknown>('/api/v1/auth/profile/table');
+        return validate(MyTableEnvelope, data, 'auth/profile/table').data;
+    },
+
+    /**
+     * The caller's own scanned day. The date is the one the cabinet's picker
+     * is showing, so «Дані за день» governs this block like it governs the
+     * counters above it.
+     */
+    getMyProduction: async (day: string): Promise<MyProduction> => {
+        const data = await api.get<unknown>(
+            `/api/v1/auth/profile/production?date=${encodeURIComponent(day)}`,
+        );
+        return validate(MyProductionEnvelope, data, 'auth/profile/production').data;
     },
 
     /** The caller's own asks, newest first, each with the office's answer on it. */

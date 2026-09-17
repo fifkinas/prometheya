@@ -170,7 +170,7 @@ what it writes.
 
 | Item | What | Status | Date |
 |---|---|---|---|
-| З-0 | Printer verification day: native EZPL QR on `spec` first, bitmap only if `GW` prints there, the `batteries` printer as the pre-agreed third option; the owner signs the verdict | in progress (software deployed 14.09.2026; printer day owed) | 11.09.2026 |
+| З-0 | Printer verification day: native EZPL QR on `spec` first, bitmap only if `GW` prints there, the `batteries` printer as the pre-agreed third option; the owner signs the verdict | in progress (software deployed 14.09.2026; printer day owed — and since «М» it is re-run on the station's own Godex through its agent, because the verdict is per machine) | 11.09.2026 |
 | З-1 | Migration `a3f7d1c5e982`: `production_settings`, `workplaces`, `workplace_bindings`, `battery_units` (first PG sequence), append-only `stage_events`, two payroll columns, `view_production` / `manage_production`, `unit_qr` label kind | deployed | 14.09.2026 |
 | З-2 | Serials (9 digits + Luhn), `unit_qr` label, reprint never mints, table QR sheet | deployed (the label's printer verdict is З-0's) | 14.09.2026 |
 | З-3 | WS topics (signal-only, 2 s coalescing, ack frames) + `useStationChannel` | deployed | 14.09.2026 |
@@ -180,7 +180,7 @@ what it writes.
 | З-6 | Station pages `/station/:code`: document-level wedge scanner, assembly / weld-solder / testing layouts | deployed (instructions drawer in the З-11 frontend) | 14.09.2026 |
 | З-7 | Percent-of-norm engine: NULL norm is «не задана», mixed-article rule, rework never paid twice, bonus computed but off until reconciliation | deployed | 14.09.2026 |
 | З-8 | «Виробництво» panel replaces «Виробіток»: flow, people, reconciliation joined on `worker_id` with the foreman's own lines in the drilldown, «Столи» for tables and the current article; PersonCard «Сканування»; `/tv` count tiles | deployed | 14.09.2026 |
-| З-9 | Pilot hardware: one scanner per station, kiosk unit with `--user-data-dir`, `docs/stations.md`, assembly printer on the server's USB (udev line only) | in progress (kiosk unit and `docs/stations.md` deployed 14.09.2026; purchases, the USB distance and the udev line owed) | 11.09.2026 |
+| З-9 | Pilot hardware: one scanner per station, kiosk unit with `--user-data-dir`, `docs/stations.md`. **The assembly printer goes on the assembly PC through the print agent («М»)** — the server-USB plan, its udev line and the bench-to-server cable are withdrawn (owner, 17.09.2026); the three mini-PCs are assembly, welding and soldering, so the pilot has no testing station | in progress (kiosk unit and `docs/stations.md` deployed 14.09.2026; purchases owed) | 11.09.2026 |
 | З-10 | Dual-run rollout; exit = bind rate ≥ 95 % and ≤ 2 % per-person-per-article delta for five working days | planned (week-0 checklist in `docs/stations.md`; split DNS owed before the pilot) | 11.09.2026 |
 | З-11 | Instructions KB (was И-4): by product and by post, photos/video/3D, admin tab, station drawer | deployed | 14.09.2026 |
 
@@ -222,6 +222,28 @@ in its own 06:30 window now that Л-2d is on the plant → Л-3 beside З; Л-2a
 | Л-2c | Ranks follow the post: «Груп лідер»'s own base raised to rank 4 with «Бригадир»'s whole set and its one wearer seated on it, both personal deviations kept; the HR manager gets the post «HR-менеджер» (owner, 14.09.2026) and is pinned seventh in `_MANAGEMENT_HEAD`; no senior moved — the census found none on «Бригадир». Data migration `c7e3a1d9b620`, harness stage `[32/35]`, `tests/test_ranks_follow_the_post.py`. HR loses three doors on that one card — rank 4 does not clear rank 4. Deployed off its window at the owner's word mid-shift; the plant printed `піднято до рівня 4: 1`, `Прав скопійовано з «Бригадир» на «Груп лідер»: 11`, `Посаду «HR-менеджер» додано: 1`, `Набір прав посади «HR-менеджер» створено (post_31), прав: 9`, `Переведено на посаду «HR-менеджер»: 1`, `Переведено на набір своєї посади: 1` and every other count 0, and the deployed code then answered rank 4 / 14 rights / `AdminDashboard` for Шпак Жанна and rank 4 / 9 rights / `hr` for Сайкевич Галина, with `can_manage` false in both directions | deployed | 17.09.2026 |
 | Л-2d | Bundle honesty in the UI: eight fixes, `landing` / `admin_view` computed by the server, `FOREMAN_ROLES` → `runs_a_brigade` (= `submit_reports` without the panel, read off the bundle so a hand tick never changes who receives material), and the rank travelling with every staff row so a post base is no longer read as rank 0. No migration of its own | deployed | 17.09.2026 |
 | Л-3 | The foreman's and the senior's phone, all four parts. **(a)** one docked tablist moved by CSS, `--dock-h` shared by the dock, the column's padding and the save bar, the shift chrome gated on `submit_reports`, the roster and shift queries silenced for a visitor who only prints, and `Tabs.scrollHint` (live on the control panel's mobile strip and on «Друк»). **(b)** the attendance rail is `hidden` below `md` and its presence switches and post groups move into the bottom sheet the tab already had, «Всі фільтри» carries a badge of what is hiding people, and the two states that had no way back on a phone — «Обидва списки вимкнено» and «Показати всіх» — now offer one; the shared constants live in `tabs/rosterFilters.ts`. **(c)** the worker picker is one column below `sm` with the payroll number in front of an untruncated name, and «Записуємо: …» says the row back in an `aria-live` line before «Додати» writes it, naming one missing value at a time until it can. **(d)** «Оплати» draws a list instead of thirty-one day columns below `sm`, both figures captioned, the tap opening the same calendar the table opens | on dev | 17.09.2026 |
+
+## Batch М — the table, the phone and the printer beside it (17.09.2026)
+
+The owner's shop floor, described on 17.09.2026: a person scans the table's sticker with their own
+phone, lands in their own cabinet, and the one who fills cell holders picks the pack, types how
+many labels and prints — on the printer at their own table, driven by that table's PC. And, in
+capitals: the assembly printer on the **server's** USB is a terrible idea. Designed on Fable the
+same day against a read-only workflow and a refuter pass; the design is in the plan file. Two
+owner steps are prerequisites and not code: split DNS on the router, then `COOKIE_SECURE=true`
+with the tablets and stations moved to the https name in the same hour.
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| М-1 | The print agent's server half: `/agent/enroll`, `/agent/poll` and `/agent/jobs/{id}/ack` behind https + factory LAN + a per-device bearer, the `agent` branch in `_attempt_print`, presence read off the `print_agents` row instead of a device node, the awaited run with fail-fast, a 240 s budget and the partial-run sentence, `label_runs` | on dev | 18.09.2026 |
+| М-2 | The agent itself (`Backend/station_agent/agent.py`, standard library only): long-poll, a non-blocking device write with a 10 s deadline, backoff that never re-enrols, the systemd unit, the station-side udev rule, `scripts/station-agent/install.md` | on dev | 18.09.2026 |
+| М-3 | Migration `d4f8b2c6e910`: `printers.transport`, `print_agents`, `workplaces.printer_id`, `label_runs`; eleven constraint messages, harness stage 35 of 36 | on dev | 18.09.2026 |
+| М-4 | One table's own sticker, reprintable any time: `GET /production/workplaces/{id}/qr.png`; the QR payload moves from `FRONTEND_URL` to `PUBLIC_BASE_URL`, so a LAN address never lands on paper | on dev | 18.09.2026 |
+| М-5 | The phone: `/auth/profile/table` and `/auth/profile/production`, the cabinet's fifth tab «Стіл» (print at an assembly table, that table's counts elsewhere), the bind→cabinet redirect armed by the tap and by nothing else, «зібрано» counted per person and per article | on dev | 18.09.2026 |
+| М-6 | The panel: «Принтери столів» (five states, the enrolment code shown once, revoke, test print through the agent), the table's «Принтер» select and its «Наклейка» link | on dev | 18.09.2026 |
+| М-7 | The security model written down: three identity classes, what an agent may and may not do, the threats and where each is answered | on dev (the two owner steps owed) | 18.09.2026 |
+| М-8 | Tests: the agent protocol and its refusals, the partial run and the finish route, the phone's own routes, the sticker, the agent loop, one Playwright flow against a MOCK agent double | on dev | 18.09.2026 |
+| М-9 | Docs: `printing.md` «The printer on the table's own PC», `stations.md` corrected to the real pilot, `auth.md`'s third identity class, `database.md`, this table, and the owner's Russian «Агент печати» page | on dev | 18.09.2026 |
 
 ## Batch И — infrastructure
 

@@ -1,7 +1,16 @@
 import logging
 from datetime import date, timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Request, Response
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Cookie,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -52,6 +61,7 @@ from services import (
     payments,
     production_service,
     self_attendance,
+    self_production,
     self_profile,
     station_pin,
     ui_settings,
@@ -835,6 +845,44 @@ async def mark_my_attendance(
     # announced, instead of waiting out the 15-second refetch.
     await manager.notify_dashboard("attendance")
     return {"status": "success", "attendance": state}
+
+
+# --------------------------------------------------------------------------
+# «Стіл» and «Виробництво за сканами»: the floor, from the person's own phone
+# --------------------------------------------------------------------------
+# «М-5», 17.09.2026. Reads, and self-scoped like the rest of /profile — no
+# worker id, no table code, the cookie is the identity. On `get_current_user`
+# alone rather than the BIND gate: a person at home may read what their day
+# came to, the way «Оплата» has been readable off the plant since 03.09.2026.
+# The writes are the other half, behind the LAN gate in the production router,
+# and it is the «Друкувати» button that refuses off the factory network.
+
+
+@router.get("/profile/table", dependencies=[Depends(RateLimit("my_table", limit=240, window=600))])
+async def my_table(
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The table this person holds, its printer and the pack it is building.
+
+    `binding: null` is an ordinary answer, not a refusal: the cabinet asks on
+    every load and simply leaves the «Стіл» tab out when nobody holds a table.
+    """
+    return {"status": "success", "data": await production_service.my_table(db, current_user)}
+
+
+@router.get(
+    "/profile/production",
+    dependencies=[Depends(RateLimit("my_production", limit=240, window=600))],
+)
+async def my_production(
+    day: date | None = Query(None, alias="date"),
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Your own day by the scans: five counts, the articles behind them, the norm."""
+    data = await self_production.own_production(db, current_user, day or today_kyiv())
+    return {"status": "success", "data": data}
 
 
 # --------------------------------------------------------------------------

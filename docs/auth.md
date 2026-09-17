@@ -408,6 +408,76 @@ who, whose, set/changed/cleared — and never the digits.
   calls `assert_can_manage`, so HR sets a line worker's PIN and not a
   director's. Bucket `worker_station_pin` (60/600).
 
+## The print agent — a credential held by a machine («М»)
+
+Until 17.09.2026 this system knew two kinds of caller: a person (a worker's QR
+session, a manager's password session, a table PIN) and a station screen (the
+kiosk cookie, one shared password for the whole plant, a year long). Batch «М»
+adds a third, because the printer at the assembly bench hangs off that table's
+own PC and something on that PC has to be allowed to ask the server for work.
+
+**It is a device credential, not a person's.** Per machine, hashed at rest,
+revocable one at a time, good for exactly one printer and its own job ids.
+Nothing about it is in this repository, in `.env` or in a GitHub secret — like
+an SSH host key, it is created where it lives:
+`/etc/prometheya-agent/agent.key`, mode 0600, owned by the `printagent` system
+user.
+
+| Route (`/api/v1/agent/…`) | Who may call it | What it is allowed to do |
+| --- | --- | --- |
+| `POST /enroll` | factory LAN, https, a valid enrolment code | trade the code once for `{agent_id, key}`; the key is answered once and never again |
+| `POST /poll` | factory LAN, https, `Authorization: Bearer <key>` | report the printer it sees, and receive at most one job for **its own** printer |
+| `POST /jobs/{id}/ack` | the same | say `printed` or `failed` for a job id **this** agent was issued; any other id is a 404 |
+
+That is the whole surface. An agent cannot mint a unit, record a scan, bind a
+table, read a person, list anything, or reach a second printer. The server, for
+its part, never executes what the agent sends: the printer report is stored as
+JSON capped at 1 KiB with three known keys and is only ever drawn as a badge.
+
+**Both halves refuse plain http.** The port-80 vhost proxies `/api/` as well,
+so each agent route reads `X-Forwarded-Proto` — nginx stamps it itself on both
+vhosts, so it cannot be forged through the proxy — and refuses anything but
+`https` in a sentence naming the config file to fix; an absent header is a
+developer's own uvicorn and passes. The agent refuses a `server` that does not
+begin with `https://` before it sends a byte. So a key and an enrolment code
+cannot cross the LAN in the clear, split DNS or not. Both routes also pass
+`require_factory_lan` with the agent's own refusal rather than the worker-login
+one, so a mini-PC that leaves the plant cannot print from a café.
+
+**The key** is 32 bytes from `secrets`, urlsafe-base64; the server keeps
+`sha256(key)` and looks the agent up by that hash. bcrypt is for a secret a
+human chose — against 256 random bits a slow hash buys nothing, and this is the
+mirror image of `worker_sessions.jti`, which is random and *not* secret and
+therefore stored as it is.
+
+**The enrolment code** is two groups of four from a 30-symbol alphabet with no
+look-alikes (about 39 bits): held in Redis under its own hash for 15 minutes,
+consumed with `GETDEL`, single use, LAN-only, https-only, ten attempts per ten
+minutes per address. It is minted in the panel by a `MANAGE_SYSTEM` holder and
+shown once. A row whose agent has not enrolled yet has no key at all, answers
+401 to any bearer, and refuses a print run with a sentence that says so rather
+than failing at the machine.
+
+**Revocation** is a column, not a deletion: the next poll answers 401, the
+agent stops polling and says why in its log. Re-enrolment reuses the same row —
+a fresh code, the new hash overwriting the old — so the printer keeps its card
+and the tables keep pointing at it; the history lives in the «Принтери» journal
+rows. Every enrol, revoke and code mint is an `AdminActionLog` line.
+
+**What the batch demands of the plant.** Split DNS on the router (so the public
+name resolves to `192.168.0.109` inside the plant and the plant's own
+certificate covers every LAN client) and then `COOKIE_SECURE=true`, after which
+the wall tablets and the stations move to the https name in the same hour — a
+`Secure` cookie is not stored over plain http. There is no internal CA and no
+mTLS: the certificate the plant already serves is what every client verifies,
+against the system trust store, with nothing installed on a phone.
+
+**The counter-example, kept in view.** `PRINT_AGENT_URL`
+(`services/export_job.py`) has this server POST the evening workbook *into* an
+office Windows box: inbound, unauthenticated, plain http, one address in an env
+var. It is untouched by this batch and named here so that nobody reads it as
+the house pattern — the print agent inverts every one of those four decisions.
+
 ## Authorization
 
 The `Permission` enum in `core/permissions.py`, enforced with `Depends(RequirePermission(Permission.X))`. Warehouse **writes** require `MANAGE_WAREHOUSE`, not the read permission.

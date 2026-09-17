@@ -545,10 +545,80 @@ async def delete_printer(
     return {"status": "success"}
 
 
+# The four station-printer routes below share one bucket. It is a ceiling on
+# a screen a director opens by hand, not a pace: minting codes in a loop is the
+# one thing here worth rate-limiting at all, and the enrol route has its own
+# bucket on the agent's side of the wire.
+_printer_admin_rate = Depends(RateLimit("printer_admin", limit=60, window=600))
+
+
+class StationPrinterDraft(BaseModel):
+    """«Додати принтер столу»: one table and one roll, and nothing else to get wrong."""
+
+    workplace_id: int
+    roll: str = "58x40"
+
+
+@router.get("/printers/agents", dependencies=[_printer_admin_rate])
+async def list_station_printers(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """The «Принтери столів» card: every station printer, its PC and its tables."""
+    return {"status": "success", "data": await printer_admin_service.list_station_printers(db)}
+
+
+@router.post("/printers/agents", dependencies=[_printer_admin_rate])
+async def create_station_printer(
+    data: StationPrinterDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Create the printer beside a table and the code that enrols its agent.
+
+    The code is in this response and nowhere else -- it is not stored in
+    readable form and cannot be shown again, which is why the panel prints it
+    once beside the two lines the installer types.
+    """
+    return {
+        "status": "success",
+        "data": await printer_admin_service.create_station_printer(
+            db, data.workplace_id, data.roll, current_user
+        ),
+    }
+
+
+@router.post("/printers/agents/{agent_id}/revoke", dependencies=[_printer_admin_rate])
+async def revoke_print_agent(
+    agent_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Stop that station printing. Reversible with a new code, not by undoing this."""
+    return {
+        "status": "success",
+        "data": await printer_admin_service.revoke_agent(db, agent_id, current_user),
+    }
+
+
+@router.post("/printers/agents/{agent_id}/enrollment-code", dependencies=[_printer_admin_rate])
+async def new_print_agent_code(
+    agent_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """A fresh enrolment code for the same printer -- after a revoke, or a lost key."""
+    return {
+        "status": "success",
+        "data": await printer_admin_service.new_enrollment_code(db, agent_id, current_user),
+    }
+
+
 @router.post("/printers/{code}/test")
 async def test_print(
     code: str,
     unit_qr_mode: Literal["native", "bitmap"] | None = None,
+    db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
     """One label at one machine, and the truth about what happened.
@@ -562,7 +632,7 @@ async def test_print(
     label in one render mode on this machine, so the verdict in
     docs/printing.md is read off paper and not off a job file.
     """
-    return {"status": "success", **await printer_service.queue_test_print(code, unit_qr_mode)}
+    return {"status": "success", **await printer_service.queue_test_print(db, code, unit_qr_mode)}
 
 
 @router.put("/label-kinds/{code}")

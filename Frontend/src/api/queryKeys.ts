@@ -63,6 +63,24 @@ export const authKeys = {
      * cached answer — rates included — must never be served to a phone.
      */
     myPay: (month: string) => ['auth', 'my-pay', month] as const,
+    /**
+     * The table the caller is standing at (GET /auth/profile/table, «М-5»).
+     *
+     * No worker id and no table code: the route answers from the binding the
+     * cookie's owner holds, and a key naming a table would invite the cabinet
+     * to ask about somebody else's bench. The cabinet polls it, so releasing a
+     * table from the wall drops the tab within half a minute.
+     */
+    myTable: () => ['auth', 'my-table'] as const,
+    /**
+     * The caller's own scanned day (GET /auth/profile/production, «М-5»).
+     *
+     * Keyed by the day drawn, like `myPay` is keyed by its month: the server
+     * computes each day, so two days are two answers and never one filtered
+     * twice. Deliberately not a sibling of `productionKeys.workerScans` — that
+     * one is management's door and carries the whole plant's rights with it.
+     */
+    myProduction: (day: string) => ['auth', 'my-production', day] as const,
     /** The caller's own asks and the office's answers (GET /auth/profile/requests). */
     myRequests: () => ['auth', 'my-requests'] as const,
     /** Whether the caller has a table PIN, and since when (GET /auth/station-pin). */
@@ -129,6 +147,15 @@ export const staffKeys = {
     printableBatteries: () => ['staff', 'printable-batteries'] as const,
     /** The printer cards and the label-to-printer assignment (GET /admin/printers). */
     printers: () => ['staff', 'printers'] as const,
+    /**
+     * The station printers and their agents («М-6»).
+     *
+     * Nested under `printers`, so saving a card refreshes both: the two answers
+     * describe the same machines from two sides, and a card that says
+     * «на зв'язку» beside a list that says «відкликано» is the disagreement
+     * this key placement exists to prevent.
+     */
+    stationPrinters: () => ['staff', 'printers', 'agents'] as const,
     /** Whether the wall tablets have a password, and when it last moved. */
     kioskPassword: () => ['staff', 'kiosk-password'] as const,
     /**
@@ -368,6 +395,9 @@ export const productionKeys = {
     /** One table's screen, per workplace code — a `station:<code>` topic moves only it. */
     station: (code: string) => ['production', 'station', code] as const,
     workplaces: () => ['production', 'workplaces'] as const,
+    /** The printers a table may be pointed at («М-6»). Not `staffKeys.printers` —
+        that one is the system tab's list and asks for a different right. */
+    tablePrinters: () => ['production', 'printers'] as const,
     /** The current battery. */
     settings: () => ['production', 'settings'] as const,
     /** The assembly station's article picker (GET /production/batteries). */

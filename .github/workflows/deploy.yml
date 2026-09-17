@@ -296,6 +296,14 @@ jobs:
           # falls back to its default (loopback + 192.168.0.0/24) — loudly.
           echo "FACTORY_LAN_CIDRS=${{ vars.FACTORY_LAN_CIDRS || secrets.FACTORY_LAN_CIDRS }}" >> ./Backend/.env
 
+          # What a table's QR sticker points at (docs/stations.md, «М-4»). A
+          # sticker is laminated and taped to a table for years, so it must
+          # carry the public name and not whatever FRONTEND_URL happened to be:
+          # a phone camera opens the string literally, and inside the plant the
+          # router's split DNS answers that name with 192.168.0.109. Unset, the
+          # code falls back to https://svarog.net.ua.
+          echo "PUBLIC_BASE_URL=${{ vars.PUBLIC_BASE_URL || secrets.PUBLIC_BASE_URL }}" >> ./Backend/.env
+
           # How the unit QR label is drawn (docs/printing.md, «Unit QR label»):
           # `native` EZPL QR unless the printer day's verdict says `bitmap`. It
           # lives here because this step rewrites .env on every deploy — a value

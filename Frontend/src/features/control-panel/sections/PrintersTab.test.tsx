@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import PrintersTab from './PrintersTab';
+import { productionApi } from '@/api/production.api';
 import { staffApi, type PrintersPayload } from '@/api/staff.api';
 
 vi.mock('@/api/staff.api', () => ({
@@ -20,7 +21,16 @@ vi.mock('@/api/staff.api', () => ({
         getKioskPassword: vi.fn(),
         changeKioskPassword: vi.fn(),
         resetKioskPassword: vi.fn(),
+        // «Принтери столів» sits on this tab and asks for its own list («М-6»).
+        getStationPrinters: vi.fn(),
+        addStationPrinter: vi.fn(),
+        newEnrollmentCode: vi.fn(),
+        revokePrintAgent: vi.fn(),
     },
+}));
+
+vi.mock('@/api/production.api', () => ({
+    productionApi: { getWorkplaces: vi.fn() },
 }));
 
 /** Two machines that ship inside the image, and one somebody added on the screen. */
@@ -39,6 +49,7 @@ const PAYLOAD: PrintersPayload = {
             speed: 5,
             is_active: true,
             graphic_invert: false,
+            transport: 'usb' as const,
             is_builtin: true,
             label_kinds: ['Наклейка працівника'],
             probe: { state: 'serial' as const, device: '/dev/usb/lp0' },
@@ -55,6 +66,7 @@ const PAYLOAD: PrintersPayload = {
             speed: 4,
             is_active: true,
             graphic_invert: false,
+            transport: 'usb' as const,
             is_builtin: true,
             label_kinds: ['Коробка'],
             probe: { state: 'missing' as const, device: '/dev/godex_spec' },
@@ -71,6 +83,7 @@ const PAYLOAD: PrintersPayload = {
             speed: 4,
             is_active: false,
             graphic_invert: false,
+            transport: 'usb' as const,
             is_builtin: false,
             label_kinds: [],
             probe: { state: 'mock' as const, device: 'MOCK' },
@@ -123,6 +136,8 @@ beforeEach(() => {
     });
     vi.mocked(staffApi.changeKioskPassword).mockResolvedValue({ status: 'success' });
     vi.mocked(staffApi.resetKioskPassword).mockResolvedValue({ status: 'success' });
+    vi.mocked(staffApi.getStationPrinters).mockResolvedValue([]);
+    vi.mocked(productionApi.getWorkplaces).mockResolvedValue([]);
 });
 
 describe('PrintersTab', () => {
@@ -461,5 +476,86 @@ describe('the tablets password', () => {
         await waitFor(() => {
             expect(staffApi.resetKioskPassword).toHaveBeenCalledWith('Нова-2026');
         });
+    });
+});
+
+/**
+ * A machine on a table's own PC («М-6»).
+ *
+ * Every other row on this tab is described by a device node this server can
+ * look at. These are described by a PC that calls in, so a row that only said
+ * «не знайдено» would send somebody to the server room to look for a cable
+ * that is two hundred metres away. The three silences are three different
+ * errands — nobody has enrolled it, the PC is off, the PC is up and the
+ * printer is not — and the badge says which end of the cable the machine hangs
+ * off at all.
+ */
+describe('a printer that hangs off a station PC', () => {
+    const station = (over: Partial<PrintersPayload['printers'][number]>) => ({
+        code: 'st_1_2',
+        label_uk: 'Принтер столу «Складання 1»',
+        usb_serial: '',
+        device_fallback: 'MOCK',
+        width_mm: 58,
+        height_mm: 40,
+        gap_mm: 3,
+        darkness: 12,
+        speed: 4,
+        is_active: true,
+        graphic_invert: false,
+        transport: 'agent' as const,
+        is_builtin: false,
+        label_kinds: ['Етикетка виробу'],
+        probe: { state: 'agent_pending' as const, device: '' },
+        ...over,
+    });
+
+    function withStations(...printers: PrintersPayload['printers']) {
+        vi.mocked(staffApi.getPrinters).mockResolvedValue({ ...PAYLOAD, printers });
+    }
+
+    it('turns each of the three silences into the errand that ends it', async () => {
+        withStations(
+            station({}),
+            station({
+                code: 'st_1_3',
+                label_uk: 'Принтер столу «Складання 2»',
+                probe: { state: 'agent_offline', device: '' },
+            }),
+            station({
+                code: 'st_1_4',
+                label_uk: 'Принтер столу «Складання 3»',
+                probe: { state: 'agent_no_device', device: '/dev/godex_assembly' },
+            }),
+        );
+        renderTab();
+
+        expect(
+            await screen.findByText('Очікує реєстрації: агент на ПК столу ще не ввів код'),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText('ПК столу не на зв’язку — перевірте живлення і мережу ПК'),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText('ПК столу на зв’язку, але не бачить принтер (/dev/godex_assembly)'),
+        ).toBeInTheDocument();
+    });
+
+    it('says the device is the station PC business, not a serial this server would know', async () => {
+        withStations(station({}));
+        renderTab();
+
+        expect(await screen.findByText('Пристрій обирає ПК столу')).toBeInTheDocument();
+        // The serial column of a server printer would name a machine this
+        // server has never seen.
+        expect(screen.queryByText(/Серійний/)).toBeNull();
+    });
+
+    it('names which end of the cable every machine hangs off', async () => {
+        withStations(...PAYLOAD.printers, station({}));
+        renderTab();
+
+        expect(await screen.findByText('агент столу')).toBeInTheDocument();
+        expect(screen.getAllByText('USB сервера')).toHaveLength(PAYLOAD.printers.length);
     });
 });

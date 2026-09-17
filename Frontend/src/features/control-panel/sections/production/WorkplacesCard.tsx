@@ -1,6 +1,6 @@
 import { useState, type SyntheticEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, Plus, Table2 } from 'lucide-react';
+import { ExternalLink, Plus, QrCode, Table2 } from 'lucide-react';
 
 import {
     productionApi,
@@ -17,6 +17,7 @@ import {
     Select,
     Skeleton,
     Switch,
+    useConfirm,
     useToast,
     type SelectOption,
 } from '@/components/ui';
@@ -56,6 +57,7 @@ interface Draft {
 export default function WorkplacesCard() {
     const queryClient = useQueryClient();
     const toast = useToast();
+    const confirm = useConfirm();
 
     const [code, setCode] = useState('');
     const [label, setLabel] = useState('');
@@ -66,6 +68,14 @@ export default function WorkplacesCard() {
     const { data, isPending, isError, error, dataUpdatedAt } = useQuery({
         queryKey: productionKeys.workplaces(),
         queryFn: () => productionApi.getWorkplaces(),
+    });
+
+    // Which machines a table may be sent to, and what prints for a table that
+    // names none. Both come from one route so the select and the sentence that
+    // warns about emptying it can never disagree.
+    const choices = useQuery({
+        queryKey: productionKeys.tablePrinters(),
+        queryFn: () => productionApi.getTablePrinters(),
     });
 
     // Every change moves the stations too — a renamed table's header, a table
@@ -115,7 +125,56 @@ export default function WorkplacesCard() {
         onSettled: refresh,
     });
 
+    // Its own mutation for the same reason `toggle` is not `save`: a printer
+    // chosen on one row must not close the editor open on another and drop
+    // whatever was typed into it.
+    const point = useMutation({
+        mutationFn: ({ id, printerId }: { id: number; printerId: number | null }) =>
+            productionApi.updateWorkplace(id, { printer_id: printerId }),
+        onMutate: () => setFailure(null),
+        onError: (err) => setFailure(stationErrorText(err)),
+        onSettled: () => {
+            void refresh();
+            // «Принтери столів» lists which tables each printer serves.
+            void queryClient.invalidateQueries({ queryKey: productionKeys.tablePrinters() });
+        },
+    });
+
     const togglingId = toggle.isPending ? toggle.variables?.id : undefined;
+    const pointingId = point.isPending ? point.variables?.id : undefined;
+
+    const fallbackLabel = choices.data?.fallback_label ?? null;
+    const printerOptions: SelectOption[] = [
+        { value: '', label: 'Без власного принтера' },
+        ...(choices.data?.printers ?? []).map((printer) => ({
+            value: String(printer.id),
+            label: printer.is_active ? printer.label_uk : `${printer.label_uk} (вимкнений)`,
+        })),
+    ];
+
+    /**
+     * Point this table at a machine, or take its machine away.
+     *
+     * Choosing a printer is reversible and asks nothing. Emptying the field is
+     * reversible too, but it does not read as what it does: the labels do not
+     * stop, they start coming out in the server room, and whoever is standing
+     * at the table finds that out by walking there. So the empty option names
+     * the machine that would print instead, and waits for a yes.
+     */
+    const pointAtPrinter = async (workplace: WorkplaceWithBinding, value: string) => {
+        const printerId = value === '' ? null : Number(value);
+        if (printerId === null && workplace.printer_id !== null) {
+            const yes = await confirm({
+                title: `Зняти принтер зі столу «${workplace.label_uk}»?`,
+                message: fallbackLabel
+                    ? `Етикетки столу «${workplace.label_uk}» друкуватиме «${fallbackLabel}» у серверній — по них треба буде ходити.`
+                    : `Етикетки столу «${workplace.label_uk}» не буде на чому друкувати: жодному принтеру не призначено наклейку «Етикетка виробу».`,
+                confirmLabel: 'Зняти принтер',
+            });
+            if (!yes) return;
+        }
+        point.mutate({ id: workplace.id, printerId });
+    };
 
     const submitNew = (event: SyntheticEvent) => {
         event.preventDefault();
@@ -180,7 +239,7 @@ export default function WorkplacesCard() {
                 </p>
             ) : (
                 <div className="overflow-x-auto rounded-md border border-line">
-                    <table className="w-full min-w-[720px] border-collapse text-sm">
+                    <table className="w-full min-w-[900px] border-collapse text-sm">
                         <thead className="bg-surface-raised">
                             <tr className="text-left text-xs uppercase tracking-wide text-ink-muted">
                                 <th scope="col" className="px-3 py-2 font-semibold">
@@ -197,6 +256,9 @@ export default function WorkplacesCard() {
                                 </th>
                                 <th scope="col" className="px-3 py-2 font-semibold">
                                     За столом
+                                </th>
+                                <th scope="col" className="px-3 py-2 font-semibold">
+                                    Принтер
                                 </th>
                                 <th scope="col" className="px-3 py-2">
                                     <span className="sr-only">Дії</span>
@@ -293,6 +355,40 @@ export default function WorkplacesCard() {
                                                 <span className="text-ink-subtle">нікого</span>
                                             )}
                                         </td>
+                                        <td className="px-3 py-2">
+                                            {/* Only a table that mints labels
+                                                has anywhere to print them: the
+                                                server refuses the pointer on
+                                                every other kind, and a select
+                                                on all of them would be sixty
+                                                boxes offering one refusal. */}
+                                            {workplace.station_kind === 'assembly' ? (
+                                                <Select
+                                                    selectSize="sm"
+                                                    aria-label={`Принтер столу ${workplace.code}`}
+                                                    options={printerOptions}
+                                                    disabled={
+                                                        pointingId === workplace.id ||
+                                                        choices.isPending
+                                                    }
+                                                    value={
+                                                        workplace.printer_id === null
+                                                            ? ''
+                                                            : String(workplace.printer_id)
+                                                    }
+                                                    onChange={(e) =>
+                                                        void pointAtPrinter(
+                                                            workplace,
+                                                            e.target.value,
+                                                        )
+                                                    }
+                                                />
+                                            ) : (
+                                                <span className="text-xs text-ink-subtle">
+                                                    не друкує етикетки виробів
+                                                </span>
+                                            )}
+                                        </td>
                                         <td className="px-3 py-2 text-right">
                                             {draft ? (
                                                 <span className="flex justify-end gap-2">
@@ -314,22 +410,44 @@ export default function WorkplacesCard() {
                                                     </Button>
                                                 </span>
                                             ) : (
-                                                <Button
-                                                    size="sm"
-                                                    variant="secondary"
-                                                    aria-label={`Змінити стіл ${workplace.code}`}
-                                                    onClick={() =>
-                                                        setEditing({
-                                                            id: workplace.id,
-                                                            draft: {
-                                                                label: workplace.label_uk,
-                                                                kind: workplace.station_kind ?? '',
-                                                            },
-                                                        })
-                                                    }
-                                                >
-                                                    Змінити
-                                                </Button>
+                                                <span className="flex justify-end gap-2">
+                                                    {/* A plain link, like the
+                                                        sheet above: the PNG
+                                                        opens in a tab and the
+                                                        office printer does the
+                                                        rest. One table, for a
+                                                        sticker that wore out. */}
+                                                    <a
+                                                        href={productionApi.workplaceQrUrl(
+                                                            workplace.id,
+                                                        )}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        aria-label={`Наклейка столу ${workplace.code}`}
+                                                        className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-sm font-semibold text-ink hover:border-line-strong"
+                                                    >
+                                                        <QrCode size={14} aria-hidden="true" />
+                                                        Наклейка
+                                                    </a>
+                                                    <Button
+                                                        size="sm"
+                                                        variant="secondary"
+                                                        aria-label={`Змінити стіл ${workplace.code}`}
+                                                        onClick={() =>
+                                                            setEditing({
+                                                                id: workplace.id,
+                                                                draft: {
+                                                                    label: workplace.label_uk,
+                                                                    kind:
+                                                                        workplace.station_kind ??
+                                                                        '',
+                                                                },
+                                                            })
+                                                        }
+                                                    >
+                                                        Змінити
+                                                    </Button>
+                                                </span>
                                             )}
                                         </td>
                                     </tr>

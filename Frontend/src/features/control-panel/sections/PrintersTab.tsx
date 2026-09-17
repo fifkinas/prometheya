@@ -23,6 +23,7 @@ import {
     useToast,
 } from '@/components/ui';
 import { staffKeys } from '@/api/queryKeys';
+import StationPrintersCard from './printers/StationPrintersCard';
 import { formatFullDate } from '@/lib/date';
 import { FULL_AUTHORITY_RANK, rankOf } from '@/lib/roles';
 
@@ -89,14 +90,34 @@ const probeText = (probe: PrinterProbe): string => {
             return `Пристрою ${probe.device} немає — не створено правило udev`;
         case 'mock':
             return 'Емуляція: наклейка не виходить із принтера';
+        // The three below are a station printer, where the answer comes from
+        // the agent's own heartbeat rather than from the server's filesystem:
+        // nobody has enrolled it yet, the station PC stopped calling, or it
+        // calls and does not see the printer. Three different errands.
+        case 'agent_pending':
+            return 'Очікує реєстрації: агент на ПК столу ще не ввів код';
+        case 'agent_offline':
+            return 'ПК столу не на зв’язку — перевірте живлення і мережу ПК';
+        case 'agent_no_device':
+            return `ПК столу на зв’язку, але не бачить принтер (${probe.device || 'пристрій не названо'})`;
     }
 };
 
 /** Semantic tokens, never colour-named ones (invariant 17). */
 const probeColour = (state: PrinterProbe['state']): string => {
-    if (state === 'missing') return 'text-danger';
-    if (state === 'mock') return 'text-warning';
+    if (state === 'missing' || state === 'agent_offline' || state === 'agent_no_device') {
+        return 'text-danger';
+    }
+    // «Очікує реєстрації» is an install step somebody still owes, not a
+    // breakage: the printer has never worked yet, so red would be a lie.
+    if (state === 'mock' || state === 'agent_pending') return 'text-warning';
     return 'text-success';
+};
+
+/** Which end of the cable the machine hangs off — «М-6». */
+const TRANSPORT_LABELS: Record<PrinterCard['transport'], string> = {
+    usb: 'USB сервера',
+    agent: 'агент столу',
 };
 
 /**
@@ -449,7 +470,13 @@ export default function PrintersTab({
                                 , зазор {printer.gap_mm} мм
                             </span>
                             <span className="truncate text-xs text-ink-subtle">
-                                Серійний {printer.usb_serial} · {printer.device_fallback}
+                                {/* An agent printer has no server-side device:
+                                    the station PC picks the node by its own udev
+                                    rule, and the serial on this card would name
+                                    a machine this server has never seen. */}
+                                {printer.transport === 'agent'
+                                    ? 'Пристрій обирає ПК столу'
+                                    : `Серійний ${printer.usb_serial} · ${printer.device_fallback}`}
                             </span>
                             {printer.probe && (
                                 <span
@@ -461,6 +488,12 @@ export default function PrintersTab({
                             <span className="flex flex-wrap gap-1 pt-1">
                                 <Badge tone={printer.is_active ? 'success' : 'danger'} size="sm">
                                     {printer.is_active ? 'Увімкнений' : 'Вимкнений'}
+                                </Badge>
+                                <Badge
+                                    tone={printer.transport === 'agent' ? 'info' : 'neutral'}
+                                    size="sm"
+                                >
+                                    {TRANSPORT_LABELS[printer.transport]}
                                 </Badge>
                                 {printer.label_kinds.map((kind) => (
                                     <Badge key={kind} tone="neutral" size="sm">
@@ -559,6 +592,13 @@ export default function PrintersTab({
                     </div>
                 </Card>
             )}
+
+            {/* Below the server's own machines and above the tablet password,
+                because that is the order somebody works in: the three printers
+                in the server room are the plant's, and a table's printer is an
+                addition to them that answers a different question — whether
+                that table's PC is talking to us at all. */}
+            <StationPrintersCard />
 
             {/* On this tab rather than its own, by the same logic as the roll
                 sizes: it is device administration, and MANAGE_SYSTEM is the

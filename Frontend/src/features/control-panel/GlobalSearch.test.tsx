@@ -154,6 +154,7 @@ beforeEach(() => {
                 speed: 4,
                 is_active: true,
                 graphic_invert: false,
+                transport: 'usb' as const,
                 is_builtin: true,
                 label_kinds: ['Бейдж'],
             },

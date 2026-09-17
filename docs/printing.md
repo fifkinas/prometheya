@@ -383,4 +383,165 @@ Scan each label with the wedge scanner the stations will use, not with a phone: 
 
 ### Where the assembly printer stands
 
-The assembly table's Godex stands at the assembly bench and is cabled to the **factory server's** USB, not to the bench's PC: the server's queue drives it like the other three, and there is no second print stack on a mini-PC to keep alive. Nothing in `docker-compose.yml` changes — the read-only `/dev` bind mount and the `usbmisc` cgroup rule above already cover any USB printer node. The only host change is one line in `99-godex.rules` keyed on the new machine's serial, and it is **proposed, owner approval pending**. The run from the bench to the server is the one physical risk: passive USB dies past about 5 m, and beyond that it takes an active repeater cable. The cable, the proposed udev line and the card are in `docs/stations.md`, «The assembly printer on the server's USB».
+At the assembly bench, cabled to the **assembly PC's** USB — not to the server. The owner refused
+the server run on 17.09.2026, in capitals: the people who press «Друкувати» stand at the table,
+and that cable would have crossed the shop floor to a machine in another room (passive USB dies
+past about 5 m, so it would also have needed an active repeater). The server-side line proposed
+for `99-godex.rules` is withdrawn with the cable, and the server's `/dev` mount, its cgroup rule
+and its three existing udev rules are untouched. The rule that matters now lives on the station
+(`scripts/station-agent/99-godex.rules`), and what drives the machine is the print agent below.
+The bench side is in `docs/stations.md`.
+
+## The printer on the table's own PC («М»)
+
+`printers.transport` says which end of the cable a machine hangs off: `usb` for the three in the
+server room, which the queue writes to through `/dev` as it always has, and `agent` for a printer
+on a station PC, which the queue hands to a program running beside it. Everything above this
+section describes `usb` and is unchanged by «М» — the same queue, the same drain task per
+printer, the same EZPL bytes, the same «no retries, ever». What follows is the second branch, and
+only the second branch.
+
+### The station dials out; the server never dials in
+
+The agent (`Backend/station_agent/agent.py`, standard library only) long-polls
+`https://svarog.net.ua/api/v1/agent/…`. Three routes, and nothing else exists for it:
+
+| Route | What it does |
+|---|---|
+| `POST /agent/enroll` | trades a one-time enrolment code for `{agent_id, key}`; the key is answered **once** and never again |
+| `POST /agent/poll` | the heartbeat and the fetch in one call — records `last_seen_at` and the printer report, holds up to `POLL_HOLD_SECONDS` (25 s), and answers `{jobs: […]}` the instant a job is queued |
+| `POST /agent/jobs/{id}/ack` | `printed` or `failed` with the agent's own text; a job id not issued to **this** agent is a 404 and not a hint |
+
+The old `PRINT_AGENT_URL` box (`services/export_job.py`) is the opposite of every one of those
+decisions — the server POSTs the evening workbook *into* an office Windows machine over plain
+http with no authentication at all. It is untouched by this batch and named here so that nobody
+reads it as the pattern.
+
+**https is checked, not assumed.** The port-80 vhost proxies `/api/` too (`Frontend/nginx.conf`),
+so each agent route reads `X-Forwarded-Proto` — nginx stamps that header itself on both vhosts, so
+a client cannot forge it through the proxy — and refuses plain http in one sentence naming the
+file to fix. An **absent** header passes, which is a developer's own uvicorn and never a station.
+The agent refuses a `server` that does not start with `https://` before it sends anything, so
+neither a key nor an enrolment code can cross the LAN in the clear even while split DNS is still
+missing. Both routes also pass `require_factory_lan`, with the agent's own refusal rather than the
+worker-login one: a mini-PC that walks out of the plant cannot print from a café.
+
+**The key** is 32 random bytes, urlsafe-base64; the server stores `sha256(key)` and nothing else.
+bcrypt is deliberately not used — it is for a secret a human chose, and this one is 256 bits out
+of `secrets`, where a slow hash buys nothing against a preimage nobody can guess. **The enrolment
+code** is two groups of four from a 30-symbol alphabet with no look-alikes (about 39 bits), held
+in Redis under its own hash for 15 minutes and consumed with `GETDEL` — single use, LAN-only,
+https-only, ten attempts per ten minutes per address. Revocation is a column: the next poll
+answers 401 and the agent stops. Re-enrolment reuses the same row, so the printer keeps its card
+and the `workplaces.printer_id` pointers at it; the history is the «Принтери» journal rows, not
+the table.
+
+### One pipeline, one branch
+
+`_attempt_print` is where the two transports part. `usb` goes to `get_printer_port_by_serial` and
+`send_to_hardware` byte for byte as before. `agent` goes to
+`print_agent_service.dispatch(printer.code, ezpl, title)`, which puts the job on that agent's
+in-memory outbox, wakes its `asyncio.Event`, and awaits the ack future for `ACK_TIMEOUT_SECONDS`
+(15 s) — above the agent's own 10 s write deadline, so a printer that stops taking bytes is
+reported by the agent's own sentence and the server's timeout is left for a cable pulled or a PC
+rebooted mid-run. A `failed` ack raises the agent's text; the one text the server owns a sentence
+for is a stalled write, because «paper, head cover, pause» is a thing to do at the machine and
+`write stalled` is not. Because the drain task is sequential per printer, one outstanding job per
+agent is the invariant — the agent never sees two.
+
+**A printer switched off in the panel mid-run** used to resolve a pending job's future with a bare
+`True`: the serial was committed as printed and no print was attempted. It now resolves with a
+`PrintError` naming the switch, so that serial lands among the owed ones where a person can see
+it. The websocket path is unchanged.
+
+### Presence is a row, not a device node
+
+`probe_printer` is untouched — it is a synchronous two-string function that reads this server's
+filesystem in a worker thread, and a machine two hundred metres away is not on it. Presence of an
+agent printer is `print_agent_service.probe_agent_printer`, which answers the same
+`{state, device}` shape out of the `print_agents` row, so nothing in memory decides it and a
+backend restart changes no answer:
+
+| State | Meaning | What the card says |
+|---|---|---|
+| `agent_pending` | a row in the panel, no agent has enrolled yet | «Очікує реєстрації: агент на ПК столу ще не ввів код» |
+| `agent_offline` | revoked, or no poll for `OFFLINE_AFTER_SECONDS` (40 s — one missed hold plus slack) | «ПК столу не на зв'язку — перевірте живлення і мережу ПК» |
+| `agent_no_device` | the PC answers and reports no printer | «ПК столу на зв'язку, але не бачить принтер (…)» |
+| `ok` | the PC answers and names the device it sees | the device the **station** reported, never one this server looked at |
+
+Four callers branch on `printer.transport` **before** their `to_thread(probe_printer, …)` call:
+`unit_labels.queue_unit_labels`, `queue_test_print`, `printer_admin_service.list_printers` and the
+phone's `/auth/profile/table`. `device_fallback` is never consulted for an `agent` row — the
+station's PC chooses the node, and the edit routes refuse to pretend otherwise («Принтер столу
+підключений через агент — пристрій обирає ПК столу, не сервер.»). A run is refused on all three
+bad states before a single serial is minted, in a sentence that names the cause and the errand:
+nothing is queued for later, because a label that prints at 06:00 with nobody there is paper on
+the floor.
+
+### A run that is awaited, and a run that stops half-way
+
+For an `agent` printer `queue_unit_labels` stops being fire-and-forget: one job per serial with a
+`result` future, awaited in order, and the caller learns what came out. Three bounds keep a run
+inside nginx's `proxy_read_timeout` (300 s): **fail-fast** — the first failure or timeout aborts
+the run, and its still-queued jobs are resolved with the abort instead of paying 15 s each; a
+**wall-clock budget** of `RUN_BUDGET_SECONDS` (240 s); and the 200-label cap the route already
+had. The mint transaction stays open across the run — the rows are the run's own, the caller's
+binding is read without `lock=True` so that a displacing bind never waits on a print, and the cost
+is one pooled connection for at most four minutes. That is said out loud here because the code's
+own «queued before the commit» line reads like a millisecond.
+
+A run that stops half-way commits what came out and **owes** the rest. The answer carries
+`printed`, `unprinted` and one sentence:
+
+> Надруковано {k} із {n}. {cause} Натисніть «Надрукувати решту», коли принтер відповість.
+
+with the cause the run actually met — the printer stopped answering after label {serial} (the last
+one that **did** come out, which is where a person finds their place in the stack), the printer is
+not taking data, or the run took longer than four minutes. «Надрукувати решту» is **one route**
+(`POST …/runs/{id}/finish`, on the phone and on the wall), not k reprints: it re-dispatches the
+owed serials as a run of their own, shrinks the original row's `unprinted`, and writes **no**
+`stage_event`. k reprints would have written k false «reprint» rows into that person's own scan
+list for labels that never came out once. The per-row «Передрукувати» stays the real reprint, for
+a label that came out and got damaged — and both reprint entry points now resolve the printer from
+the **asking** table, so a scuffed label reprinted at welding comes off the machine the person is
+standing at.
+
+Zero acks roll the whole run back, sequence numbers burnt — which is what a serial sequence is
+for.
+
+### Two orphans and one blind spot, written down rather than papered over
+
+- **The ack that never arrives.** The label is on the roll, the network dies before the ack. If no
+  other ack of that run arrived, the transaction rolls back and the serial on that piece of paper
+  is in no table: scanned later it answers «Виріб … не знайдено», and the person bins it and
+  prints again.
+- **A backend restart mid-run.** The outboxes are in memory and die with the process; the request
+  dies with it too, so the phone shows a connection error rather than a sentence. Nothing was
+  committed. Same repair.
+- **A blocking write can hang forever.** `send_to_hardware` opens the node and writes; a Godex out
+  of paper, head open or paused stops taking bytes, and the write never returns. The agent closes
+  this for itself — `O_WRONLY | O_NONBLOCK` and a `select()` deadline per chunk — but the server's
+  own three printers still have it, and «М» did not touch that path. Recorded here as a known gap,
+  not as a fix.
+
+A late ack for a job whose id has already timed out is dropped, so a label that comes out late
+duplicates a serial the run reported as owed — the physical outcome of any reprint: one of the two
+is discarded. Printed paper is never re-sent by the server.
+
+### The test print is З-0's diagnostic on the machine that matters
+
+`queue_test_print` branches on `transport` the same way, so «Тестовий друк» and the
+`?unit_qr_mode=native|bitmap` parameter above run **on the station's own Godex through its
+agent**. That is where З-0's verdict has to be taken: the render question is per machine (the
+21.08.2026 blank-label incident was one printer, not a family), and the machine that will print
+every unit label at the assembly bench is this one.
+
+### What is recorded
+
+`label_runs` holds one row per run, never per label: the table, the printer code, the label kind,
+the person who asked (NULL for a kiosk with nobody bound), `requested`, `printed` (NULL for a
+`usb` run — the server's own machines never ack, and a number nobody measured is not written),
+`unprinted` (NULL once the run is complete) and `source` (`station`, `phone` or `panel`). It
+answers «who printed 300 labels at 03:00», which nothing could answer before: `create_print_log`
+is only ever called from the staff-badge path. `PrintLog` is untouched and still means what it
+meant.

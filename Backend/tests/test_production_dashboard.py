@@ -177,7 +177,13 @@ async def test_a_person_carries_counts_the_whole_day_norm_and_the_last_scan(
     assert person["post_label"] == post_label(worker.specialization)
     assert person["photo_version"] is None
     assert person["workplace_code"] is None
-    assert person["counts"] == {"welded": 3, "soldered": 1, "tested_ok": 0, "tested_defect": 0}
+    assert person["counts"] == {
+        "assembled": 0,
+        "welded": 3,
+        "soldered": 1,
+        "tested_ok": 0,
+        "tested_defect": 0,
+    }
     assert person["norm"] == {"percent": 100.0, "without_norm": 0}
     assert datetime.fromisoformat(person["last_scan_at"]) == at(40)
 
@@ -236,7 +242,13 @@ async def test_a_defect_marked_at_the_panel_names_its_finder_but_puts_him_on_no_
     assert all(p["worker_id"] != manager.id for p in board["people"])
     assert [e["id"] for e in day["events"]] == [event.id]
     assert day["events"][0]["source"] == "manual"
-    assert day["counts"] == {"welded": 0, "soldered": 0, "tested_ok": 0, "tested_defect": 0}
+    assert day["counts"] == {
+        "assembled": 0,
+        "welded": 0,
+        "soldered": 0,
+        "tested_ok": 0,
+        "tested_defect": 0,
+    }
 
 
 async def test_a_serial_typed_in_at_a_table_counts_like_a_scan(
@@ -314,7 +326,13 @@ async def test_a_persons_day_lists_the_events_newest_first(
     assert [e["id"] for e in data["events"]] == [newer.id, older.id]
     assert data["events"][0]["worker_name"] == worker.full_name
     assert data["events"][0]["battery_name"] == card.name
-    assert data["counts"] == {"welded": 1, "soldered": 0, "tested_ok": 1, "tested_defect": 0}
+    assert data["counts"] == {
+        "assembled": 0,
+        "welded": 1,
+        "soldered": 0,
+        "tested_ok": 1,
+        "tested_defect": 0,
+    }
 
 
 async def test_the_norms_route_answers_the_persons_norm_day(

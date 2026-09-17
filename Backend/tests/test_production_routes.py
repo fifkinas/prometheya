@@ -56,6 +56,7 @@ PANEL_ROUTES = [
     ("POST", "/workplaces", {"code": "x", "station_kind": None, "label_uk": "x"}),
     ("PUT", "/workplaces/1", {"label_uk": "x"}),
     ("GET", "/workplaces/qr-sheet.png", None),
+    ("GET", "/workplaces/1/qr.png", None),
     ("GET", "/settings", None),
     ("PUT", "/current-battery", {"battery_id": None}),
     ("POST", "/units/0000000000/defect", {}),
@@ -153,7 +154,14 @@ async def test_a_station_with_a_valid_cookie_reads_its_screen(client, db, monkey
 
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
-    assert set(data) == {"workplace", "binding", "current_battery", "today", "last_scan"}
+    assert set(data) == {
+        "workplace",
+        "binding",
+        "current_battery",
+        "today",
+        "last_scan",
+        "printer",
+    }
     assert set(data["today"]) == {"assembled", "welded", "soldered", "tested_ok", "tested_defect"}
 
 
@@ -202,6 +210,10 @@ async def test_the_shift_lead_views_and_manages(client, db, make_worker, auth_co
     assert settings.status_code == 200, settings.text
     assert set(settings.json()["data"]) == {"current_battery"}
     row = listed.json()["data"][0]
+    # «М-6» widened the row: the panel now chooses which machine a table prints
+    # on, so the table has to say which one it points at and what that machine
+    # is called. The set is pinned rather than sampled because the card reads
+    # every key of it.
     assert set(row) == {
         "id",
         "code",
@@ -210,6 +222,8 @@ async def test_the_shift_lead_views_and_manages(client, db, make_worker, auth_co
         "is_active",
         "display_order",
         "binding",
+        "printer_id",
+        "printer_label",
     }
 
 
@@ -222,6 +236,14 @@ def test_the_rate_limits_are_the_contracts():
         ("POST", f"{API}/bind"): ("production_bind", 30, 600),
         # The plan's router table puts the bind bucket on both phone writes.
         ("POST", f"{API}/release"): ("production_bind", 30, 600),
+        # One table's sticker: its own bucket, because every call renders a
+        # 100 mm page at 300 dpi and writes an audit row («М-4»).
+        ("GET", f"{API}/workplaces/{{workplace_id}}/qr.png"): ("workplace_qr", 60, 600),
+        # The phone's own table («М-5»): one bucket for the three writes, a
+        # third of the wall's, because one person at one table presses them.
+        ("POST", f"{API}/my-table/units"): ("my_table_units", 30, 600),
+        ("POST", f"{API}/my-table/units/{{serial}}/reprint"): ("my_table_units", 30, 600),
+        ("POST", f"{API}/my-table/runs/{{run_id}}/finish"): ("my_table_units", 30, 600),
     }
 
     def limiters(dependant):

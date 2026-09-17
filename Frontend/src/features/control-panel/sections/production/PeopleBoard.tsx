@@ -3,8 +3,24 @@ import { EVENT_STAGE_LABELS } from '@/features/production/stageLabels';
 import NormBar from './NormBar';
 import { kyivClock } from './kyivClock';
 
-/** The four scans a person's row counts, in the order a pack meets them. */
-const COUNTED = ['welded', 'soldered', 'tested_ok', 'tested_defect'] as const;
+/** A person's day, in the order a pack meets it. */
+const COUNTED = ['assembled', 'welded', 'soldered', 'tested_ok', 'tested_defect'] as const;
+
+/**
+ * The column headings.
+ *
+ * The four scan stages keep their one Ukrainian word from `EVENT_STAGE_LABELS`
+ * — this board and the station must not call a stage by two names. «Зібрано»
+ * is spelled here because minting is not a scan stage and has no row in that
+ * map.
+ */
+const COLUMN_LABELS: Record<(typeof COUNTED)[number], string> = {
+    assembled: 'Зібрано',
+    welded: EVENT_STAGE_LABELS.welded,
+    soldered: EVENT_STAGE_LABELS.soldered,
+    tested_ok: EVENT_STAGE_LABELS.tested_ok,
+    tested_defect: EVENT_STAGE_LABELS.tested_defect,
+};
 
 interface PeopleBoardProps {
     people: DashboardPerson[];
@@ -15,7 +31,7 @@ interface PeopleBoardProps {
 /**
  * Who scanned what on the chosen day («З-8»).
  *
- * One row per person with the counts of their own scans and one norm bar.
+ * One row per person with the counts of their own day and one norm bar.
  * The bar is the server's single figure for the day, welding and soldering
  * blended: whether it should be one bar per task is an open owner question,
  * and the board draws what the API gives rather than splitting it here.
@@ -23,6 +39,10 @@ interface PeopleBoardProps {
  * Manual events are not in these counts (a defect marked at a desk belongs to
  * the desk's user, not to a table), so a row agrees with the person's own
  * «Сканування» tab.
+ *
+ * «Зібрано» carries no norm and feeds no bar: assembly has no norm in the
+ * dictionary, and a figure under a bar that cannot move would read as a target
+ * missed.
  */
 export default function PeopleBoard({ people, unattributed }: PeopleBoardProps) {
     return (
@@ -33,7 +53,7 @@ export default function PeopleBoard({ people, unattributed }: PeopleBoardProps) 
                 </p>
             ) : (
                 <div className="max-h-[480px] overflow-auto rounded-md border border-line">
-                    <table className="w-full min-w-[720px] border-collapse text-sm">
+                    <table className="w-full min-w-[800px] border-collapse text-sm">
                         <thead className="sticky top-0 z-10 bg-surface-raised">
                             <tr className="text-left text-xs uppercase tracking-wide text-ink-muted">
                                 <th scope="col" className="px-3 py-2 font-semibold">
@@ -45,7 +65,7 @@ export default function PeopleBoard({ people, unattributed }: PeopleBoardProps) 
                                         scope="col"
                                         className="px-3 py-2 text-right font-semibold"
                                     >
-                                        {EVENT_STAGE_LABELS[stage]}
+                                        {COLUMN_LABELS[stage]}
                                     </th>
                                 ))}
                                 <th scope="col" className="px-3 py-2 font-semibold">

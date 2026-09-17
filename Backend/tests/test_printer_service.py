@@ -517,7 +517,7 @@ async def test_a_test_print_names_a_card_mistake_and_not_a_dead_machine(monkeypa
     )
     try:
         with pytest.raises(HTTPException) as raised:
-            await queue_test_print("ghost")
+            await queue_test_print(None, "ghost")
     finally:
         registry.reset_printers()
 
@@ -552,7 +552,7 @@ async def test_a_test_print_refuses_a_device_that_is_not_there():
     )
     try:
         with pytest.raises(HTTPException) as raised:
-            await queue_test_print("ghost")
+            await queue_test_print(None, "ghost")
     finally:
         registry.reset_printers()
 

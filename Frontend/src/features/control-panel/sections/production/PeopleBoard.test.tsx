@@ -15,7 +15,13 @@ describe('PeopleBoard', () => {
                         full_name: 'Шевченко Іван',
                         post_label: 'Паяльник',
                         workplace_code: 'sold_1',
-                        counts: { welded: 0, soldered: 31, tested_ok: 0, tested_defect: 2 },
+                        counts: {
+                            assembled: 0,
+                            welded: 0,
+                            soldered: 31,
+                            tested_ok: 0,
+                            tested_defect: 2,
+                        },
                         norm: { percent: null, without_norm: 31 },
                     }),
                 ]}

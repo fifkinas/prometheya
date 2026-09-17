@@ -1,0 +1,226 @@
+import { expect, test, type APIRequestContext } from '@playwright/test';
+
+import { desk, phone, readSeed } from './fixtures.ts';
+import { BACKEND_URL } from './stack.ts';
+
+/**
+ * POLL_HOLD_SECONDS in Backend/services/print_agent_service.py: how long the
+ * server holds a poll before answering «nothing yet». Copied, not imported —
+ * this file cannot reach Python — and it matters here only as the worst case
+ * the double waits out when the flow asks it to stop. Change both or neither.
+ */
+const POLL_HOLD_MS = 25_000;
+
+interface AgentJob {
+    id: string;
+    /** The serial the label is for: `dispatch` titles a unit job with it. */
+    title: string;
+    ezpl_b64: string;
+}
+
+/**
+ * The print agent of «М-2», as much of it as this flow needs: it polls, it is
+ * handed one job at a time, and it says whether paper came out.
+ *
+ * It talks to the backend directly rather than through nginx, for the reason
+ * docker-compose.e2e.yml gives at its published port: the agent routes refuse a
+ * request stamped `X-Forwarded-Proto: http`, and this stack serves no
+ * certificate. Everything else is the real protocol — the enrolment code traded
+ * once for a key, the bearer on every call, one ack per job — so what this flow
+ * proves about the server half is true of the station PC too.
+ *
+ * What it does NOT do is write to a device: there is no printer on a CI box,
+ * and the whole point of the ack contract is that the server learns what
+ * happened from the PC beside the table rather than from a device node of its
+ * own.
+ */
+class StationAgent {
+    /** The serials it was handed, in the order the pipeline dispatched them. */
+    readonly handled: string[] = [];
+
+    private readonly scripted: ('printed' | 'failed')[] = [];
+    private stopped = false;
+    private failure: Error | null = null;
+    private loop: Promise<void> | null = null;
+    // Assigned in the body, not as constructor parameters: this directory is
+    // compiled with `erasableSyntaxOnly`, and a parameter property is not.
+    private readonly api: APIRequestContext;
+    private readonly key: string;
+
+    private constructor(api: APIRequestContext, key: string) {
+        this.api = api;
+        this.key = key;
+    }
+
+    /** Trade the panel's one-time code for the key this station would keep. */
+    static async enrol(api: APIRequestContext, code: string): Promise<StationAgent> {
+        const response = await api.post(`${BACKEND_URL}/api/v1/agent/enroll`, {
+            data: { code, hostname: 'e2e-asm-pc', agent_version: 'e2e' },
+        });
+        expect(response.status(), await response.text()).toBe(200);
+        const body = (await response.json()) as { data: { agent_id: number; key: string } };
+        expect(body.data.key.length).toBeGreaterThan(20);
+        return new StationAgent(api, body.data.key);
+    }
+
+    /** What the next jobs answer, in order. Anything past the script prints. */
+    answer(...statuses: ('printed' | 'failed')[]): void {
+        this.scripted.push(...statuses);
+    }
+
+    start(): void {
+        this.loop = this.run().catch((error: unknown) => {
+            this.failure = error instanceof Error ? error : new Error(String(error));
+        });
+    }
+
+    /** Let the poll in flight finish, then re-raise whatever the loop met. */
+    async stop(): Promise<void> {
+        this.stopped = true;
+        await this.loop;
+        if (this.failure) throw this.failure;
+    }
+
+    private get headers(): Record<string, string> {
+        return { authorization: `Bearer ${this.key}` };
+    }
+
+    private async run(): Promise<void> {
+        while (!this.stopped) {
+            const polled = await this.api.post(`${BACKEND_URL}/api/v1/agent/poll`, {
+                headers: this.headers,
+                data: {
+                    printer: { present: true, device: '/dev/godex_e2e', serial: 'E2E-GODEX' },
+                    agent_version: 'e2e',
+                },
+                // The server holds the request itself; this is only a net under
+                // it, so an abort never races a job out of the outbox.
+                timeout: POLL_HOLD_MS + 20_000,
+            });
+            if (polled.status() !== 200) {
+                throw new Error(`poll: ${String(polled.status())} ${await polled.text()}`);
+            }
+            const { data } = (await polled.json()) as { data: { jobs: AgentJob[] } };
+            for (const job of data.jobs) {
+                // Bytes, not an empty job: the label is rendered before the
+                // serial is committed, and an empty payload would mean the run
+                // reported paper for nothing.
+                expect(Buffer.from(job.ezpl_b64, 'base64').byteLength).toBeGreaterThan(0);
+                const status = this.scripted.shift() ?? 'printed';
+                this.handled.push(job.title);
+                const acked = await this.api.post(
+                    `${BACKEND_URL}/api/v1/agent/jobs/${job.id}/ack`,
+                    {
+                        headers: this.headers,
+                        data: {
+                            status,
+                            error: status === 'failed' ? 'e2e: у принтері скінчився папір' : '',
+                        },
+                    },
+                );
+                if (acked.status() !== 200) {
+                    throw new Error(`ack: ${String(acked.status())} ${await acked.text()}`);
+                }
+            }
+        }
+    }
+}
+
+test('an assembler prints from their own phone, and finishes a run the printer dropped', async ({
+    browser,
+    request,
+}) => {
+    const seed = readSeed();
+    const table = seed.workplaces.print;
+    const assembler = seed.people.assembler;
+
+    // The setup is «Додати принтер столу», through the routes the panel's card
+    // calls rather than through the card: the card has its own component tests,
+    // and what this flow exists to prove starts at the phone. Three rows and one
+    // secret in one press — the printer, its agent, and the pointer that makes
+    // this table print on it.
+    const office = await desk(browser, seed.people.admin.cookie);
+    const created = await office.request.post('/api/v1/admin/printers/agents', {
+        data: { workplace_id: table.id, roll: '58x40' },
+    });
+    expect(created.status(), await created.text()).toBe(200);
+    const printer = (
+        (await created.json()) as {
+            data: { printer_code: string; printer_label: string; enrollment_code: string };
+        }
+    ).data;
+    expect(printer.printer_code).toBe(`st_${table.code}`);
+    await office.context().close();
+
+    const agent = await StationAgent.enrol(request, printer.enrollment_code);
+    agent.start();
+
+    try {
+        // The scan. A phone on the factory network, the sticker on the table,
+        // and one button — and then the screen hands the person to their own
+        // cabinet instead of leaving them on a card that says «Ви за столом».
+        const worker = await phone(browser, assembler.cookie);
+        await worker.goto(`/w/${table.code}`);
+        await worker.getByRole('button', { name: 'Зайняти стіл' }).click();
+        await expect(worker.getByText('Відкриваємо ваш кабінет…')).toBeVisible();
+        // The parameter that opened the tab is gone: a reload days later must
+        // not drag somebody back onto a table they left.
+        await expect(worker).toHaveURL(/\/cabinet$/);
+
+        const tableTab = worker.getByRole('tab', { name: 'Стіл' });
+        await expect(tableTab).toHaveAttribute('aria-selected', 'true');
+        await expect(worker.getByText(`Код ${table.code}`)).toBeVisible();
+        // Named before anything is pressed: this is the machine an arm's length
+        // away, and the flow has just enrolled its agent.
+        await expect(worker.getByText(printer.printer_label).first()).toBeVisible();
+
+        // A run of two, both confirmed by the PC beside the table.
+        await worker.getByLabel('Кількість етикеток').fill('2');
+        await worker.getByRole('button', { name: 'Друкувати 2 етикеток' }).click();
+        await expect(worker.getByText(`Надіслано на друк: ${printer.printer_label}`)).toBeVisible();
+        await expect(worker.getByRole('button', { name: 'Надрукувати решту' })).toHaveCount(0);
+
+        const reprints = worker.getByRole('button', { name: /^Передрукувати \d{10}$/ });
+        const serialsOf = async (): Promise<string[]> =>
+            reprints.evaluateAll((buttons) =>
+                buttons.map((button) =>
+                    (button.getAttribute('aria-label') ?? '').replace('Передрукувати ', ''),
+                ),
+            );
+        await expect(reprints).toHaveCount(2);
+        // The two halves meet here: the numbers on the phone are the numbers the
+        // agent was handed, in the same order, and nothing else was printed.
+        expect(agent.handled).toEqual(await serialsOf());
+        const printedFirstRun = agent.handled.length;
+
+        // The roll runs out on the second label of the next run. What came out
+        // is kept, what did not is owed, and the sentence names the label the
+        // printer stopped on rather than leaving the person to count paper.
+        agent.answer('printed', 'failed');
+        await worker.getByRole('button', { name: 'Друкувати 2 етикеток' }).click();
+        const owed = worker.getByRole('button', { name: 'Надрукувати решту' });
+        await expect(owed).toBeVisible();
+        await expect(reprints).toHaveCount(2);
+        const second = await serialsOf();
+        // The label named is the last one that DID come out, which is where the
+        // person finds the place in the stack the run stopped at.
+        const lastOut = second[0] ?? '';
+        await expect(
+            worker.getByText(
+                `Надруковано 1 із 2. Принтер перестав відповідати після етикетки ${lastOut}.`,
+            ),
+        ).toBeVisible();
+
+        // One press, one route: the label that never came out is printed, and
+        // it is the only one. A reprint per serial would have printed both and
+        // written two `reprint` rows into this person's own scan list.
+        await owed.click();
+        await expect(owed).toBeHidden();
+        await expect(worker.getByText('Решту надруковано.')).toBeVisible();
+        expect(agent.handled.slice(printedFirstRun)).toEqual([...second, second[1]]);
+
+        await worker.context().close();
+    } finally {
+        await agent.stop();
+    }
+});

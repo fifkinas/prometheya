@@ -10,6 +10,9 @@ Three kinds of caller, three gates:
 - **BIND** — a worker's own phone, after scanning a table's QR. The factory LAN
   AND the worker's signed cookie; the LAN is asked first, so an internet
   client learns nothing about the cookie.
+  Since «М-5» (17.09.2026) the same gate carries the `my-table` family: the
+  phone mints, reprints and finishes a run at the table its holder is bound
+  to, and names no table in any body.
 - **VIEW / MANAGE** — the panel, by permission.
 
 The board (dashboard, reconciliation, per-worker scans and norms) is the other
@@ -74,6 +77,8 @@ _station = Depends(station_gate)
 _units_rate = Depends(RateLimit("production_units", limit=60, window=600))
 _scan_rate = Depends(RateLimit("production_scan", limit=600, window=600))
 _bind_rate = Depends(RateLimit("production_bind", limit=30, window=600))
+_card_rate = Depends(RateLimit("workplace_qr", limit=60, window=600))
+_my_table_rate = Depends(RateLimit("my_table_units", limit=30, window=600))
 _view = RequirePermission(Permission.VIEW_PRODUCTION)
 _manage = RequirePermission(Permission.MANAGE_PRODUCTION)
 
@@ -110,6 +115,13 @@ class TestResultBody(BaseModel):
     defect_stage: str | None = None
 
 
+class MyUnitsBody(BaseModel):
+    """The phone's mint. No `workplace_code`: the caller's binding is the table."""
+
+    battery_id: int | None = None
+    quantity: int
+
+
 class BindBody(BaseModel):
     workplace_code: str
     displace: bool = False
@@ -130,6 +142,10 @@ class WorkplaceUpdateBody(BaseModel):
     label_uk: str | None = None
     is_active: bool | None = None
     display_order: int | None = None
+    # Null is a real answer here and not «не чіпати»: the key's presence is what
+    # the route reads (`model_fields_set`), so sending null detaches the table's
+    # own printer and sends its labels back to the plant's machine.
+    printer_id: int | None = None
 
 
 class CurrentBatteryBody(BaseModel):
@@ -171,6 +187,16 @@ async def create_units(body: UnitsBody, db: AsyncSession = Depends(get_db)) -> d
 @router.post("/units/{serial}/reprint", dependencies=[_station, _units_rate])
 async def reprint_unit(serial: str, body: ReprintBody, db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(await production.reprint_unit(db, serial, body.workplace_code))
+
+
+@router.post("/runs/{run_id}/finish", dependencies=[_station, _units_rate])
+async def finish_run(run_id: int, body: ReprintBody, db: AsyncSession = Depends(get_db)) -> dict:
+    """«Надрукувати решту» at the wall. One call for the whole remainder.
+
+    Not k reprints («М-1», 17.09.2026): a reprint is an event in the person's
+    own scan list, and a label that never came out has nothing to repeat.
+    """
+    return _ok(await production.finish_run(db, run_id, workplace_code=body.workplace_code))
 
 
 @router.post("/scan", dependencies=[_station, _scan_rate])
@@ -220,6 +246,40 @@ async def release(db: AsyncSession = Depends(get_db), user: Worker = Depends(bin
     return _ok(await production.release_binding(db, user, "left"))
 
 
+# --- The phone's own table («М-5», 17.09.2026). Same BIND gate, and the
+# binding itself is the authorisation: no table travels in a body, so no
+# request can name a table the caller is not standing at. ---
+
+
+@router.get("/my-table/batteries")
+async def get_my_table_batteries(
+    db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
+) -> dict:
+    return _ok(await production.my_table_batteries(db, user))
+
+
+@router.post("/my-table/units", dependencies=[_my_table_rate])
+async def create_my_table_units(
+    body: MyUnitsBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
+) -> dict:
+    return _ok(await production.my_table_units(db, user, body.battery_id, body.quantity))
+
+
+@router.post("/my-table/units/{serial}/reprint", dependencies=[_my_table_rate])
+async def reprint_my_table_unit(
+    serial: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
+) -> dict:
+    return _ok(await production.my_table_reprint(db, user, serial))
+
+
+@router.post("/my-table/runs/{run_id}/finish", dependencies=[_my_table_rate])
+async def finish_my_table_run(
+    run_id: int, db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
+) -> dict:
+    """«Надрукувати решту» from the phone — the run's own author, at its own table."""
+    return _ok(await production.finish_run(db, run_id, actor=user))
+
+
 # =============================================================================
 # VIEW / MANAGE (the panel)
 # =============================================================================
@@ -228,6 +288,18 @@ async def release(db: AsyncSession = Depends(get_db), user: Worker = Depends(bin
 @router.get("/workplaces", dependencies=[Depends(_view)])
 async def get_workplaces(db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(await production.list_workplaces(db))
+
+
+@router.get("/printers", dependencies=[Depends(_manage)])
+async def get_table_printers(db: AsyncSession = Depends(get_db)) -> dict:
+    """The printers a table may be pointed at, for the «Столи» card's select.
+
+    `manage_production`, not `manage_system`: choosing which machine a table
+    prints on is a shop-floor decision, while enrolling and revoking its agent
+    is not. The answer carries no key, no hostname and no heartbeat -- those
+    live on «Принтери столів», behind the other right.
+    """
+    return _ok(await production.list_table_printers(db))
 
 
 @router.post("/workplaces")
@@ -246,6 +318,20 @@ async def get_qr_sheet(db: AsyncSession = Depends(get_db)) -> Response:
     """The laminated sheet: not enveloped, and never cached — a table added a
     minute ago must be on the sheet printed now."""
     png = await production.qr_sheet_png(db)
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/workplaces/{workplace_id}/qr.png", dependencies=[_card_rate])
+async def get_qr_card(
+    workplace_id: int, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> Response:
+    """One table's card, for a sticker that wore out on the floor.
+
+    Not enveloped and never cached, like the sheet: a name edited a minute ago
+    must be on the card printed now. Rate-limited on its own bucket because
+    every call renders a 100 mm page at 300 dpi and writes an audit row.
+    """
+    png = await production.qr_card_png(db, workplace_id, user)
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 

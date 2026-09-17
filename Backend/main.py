@@ -18,6 +18,7 @@ from api.routers import (
     director,
     foreman,
     instructions,
+    print_agent,
     production,
     production_reads,
     public,
@@ -410,6 +411,27 @@ CONSTRAINT_MESSAGES = {
     "ck_workers_station_pin_pair": (
         "Пароль для входу за столом збережено неповно. Задайте пароль заново у картці працівника."
     ),
+    # Batch «М»: the printer that stands at a table instead of in the server
+    # room, the PC that owns it, and the record of every print run. Two of
+    # these are read by an installer standing at a station rather than by a
+    # director at a desk, so they name the file or the button to go to next.
+    "ck_printers_transport": "Спосіб підключення принтера — «usb» або «agent»",
+    "uq_print_agents_printer": "У цього принтера вже є рядок агента — другий не потрібен",
+    "uq_print_agents_key_hash": "Такий ключ агента вже зареєстровано",
+    "ck_print_agents_key_hash_len": "Ключ агента зберігається як хеш із 64 символів",
+    "ck_print_agents_enrolled_pair": (
+        "Зареєстрований агент має ключ і дату реєстрації разом, незареєстрований — жодного"
+    ),
+    "ck_print_agents_revoked_pair": (
+        "Відкликання агента має називати, хто відкликав, а чинний агент — ні"
+    ),
+    "fk_print_agents_printer": (
+        "Принтер столу має чинного агента — спершу відкличте його, потім видаліть принтер"
+    ),
+    "fk_workplaces_printer": "Такого принтера немає — оберіть принтер зі списку",
+    "ck_label_runs_requested": "За один запуск друкують від 1 до 200 етикеток",
+    "ck_label_runs_printed": "Надрукованих етикеток не може бути більше, ніж замовлених",
+    "ck_label_runs_source": "Невідоме джерело друку",
 }
 
 
@@ -543,6 +565,11 @@ app.include_router(catalog_media.router)
 app.include_router(instructions.router)
 app.include_router(production.router)
 app.include_router(production_reads.router)
+# «М-1»: the three routes a station's print agent speaks. Its own router rather
+# than a corner of the production one, because its caller is neither a person
+# nor a station screen -- it is a program on a shop-floor PC, and every route it
+# may reach should be visible in one file.
+app.include_router(print_agent.router)
 # «К-N15»: entering and leaving «режим перегляду очима іншого». Its own router
 # under the /admin prefix — see api/routers/view_as.py.
 app.include_router(view_as.router)

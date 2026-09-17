@@ -11,17 +11,17 @@ Batch «З» (11.09.2026) puts a PC with a monitor and a barcode scanner at each
 - **Four kinds of table** (`workplaces.station_kind`):
   - `assembly` — picks the article and the number of labels (1–200), mints the serials and prints one `unit_qr` label per pack. It scans nothing, so it needs no scanner.
   - `welding`, `soldering` — a scan records the stage. The order is enforced: soldering refuses a pack that was not welded.
-  - `testing` («ВТК») — a scan, then «Готово» or «Брак» (the defect with its reason and stage). A pack that is already ready is accepted here as a second check; welding and soldering refuse it.
+  - `testing` («ВТК») — a scan, then «Готово» or «Брак» (the defect with its reason and stage). A pack that is already ready is accepted here as a second check; welding and soldering refuse it. **The pilot has no testing station** (owner, 17.09.2026): the three mini-PCs stand at assembly, welding and soldering, so packs stop at «спаяно», the «готово» tile on `/tv` reads 0 for the whole pilot, and the combo scanner bought for this table waits with it.
 - **It survives a backend that is still booting.** The `/station/:code` chunk is in the service-worker precache (`vite.config.ts`, the comment by `globIgnores`), so a Chromium that restarted while the server was down paints its station from the cache and keeps retrying. A 5xx shows «Сервер тимчасово не відповідає. Спробуйте ще раз.»; a failed poll behind a screen that already loaded keeps that screen and turns the header badge to «Немає зв'язку». The station polls every 30 s and refetches at once on a `station:<code>` push.
 
 ## One scanner per station
 
-The pilot has three scanners and each belongs to one table. A scanner is never shared between two stations: the page reads it as a keyboard, so whichever PC it is plugged into or paired with is the table the scan lands on.
+The pilot has three scanners and two tables that scan. A scanner is never shared between two stations: the page reads it as a keyboard, so whichever PC it is plugged into or paired with is the table the scan lands on. Assembly scans nothing and needs none; testing has no PC in the pilot, so its scanner is set up and put aside rather than left plugged into a table whose scans it would then read.
 
 | Scanner                           | Table                 | Status     |
 | --------------------------------- | --------------------- | ---------- |
 | Wired XB-D30                      | soldering             | bought     |
-| Combo (stationary and handheld)   | testing               | bought     |
+| Combo (stationary and handheld)   | testing — no PC yet   | bought     |
 | Handheld                          | welding               | bought     |
 | Spare, configured like the others | kept by the brigadier | **to buy** |
 
@@ -42,17 +42,21 @@ A mini-PC running Debian, logged into an unprivileged `station` user by LightDM,
 | `--noerrdialogs`                            | An error dialog over a kiosk is a screen nobody can close without a mouse and the know-how.                                                                                                                                                                                                                                                                                                                                                                                             |
 | `--disable-session-crashed-bubble`          | Meant to keep Chromium's offer to restore pages after a power cut off the station, where it would sit until clicked. Current Chromium is reported to ignore the flag in kiosk mode (Chromium issue 41150021), so the acceptance in `scripts/station-kiosk/install.md` pulls the plug and looks. If the offer appears, replacing the flag is the owner's decision: the plan fixes this command line.                                                                                     |
 | `--password-store=basic`                    | Without it Chromium asks the desktop keyring for a password on every start, in a dialog the kiosk has no way to answer.                                                                                                                                                                                                                                                                                                                                                                 |
-| `http://192.168.0.109/station/%i`           | See below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `http://192.168.0.109/station/%i`           | See below — and «М» replaces it with `https://svarog.net.ua/station/%i` on the day split DNS goes on the router.                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 `Restart=always` and `RestartSec=5` bring a crashed or closed Chromium back within five seconds, and `StartLimitIntervalSec=0` means the unit never gives up.
 
-**Why the address is the server's LAN IP over plain http, and not the public name.** The STATION gate asks whether the request came from `192.168.0.0/24`. A request to `192.168.0.109` goes straight across the switch and arrives from the PC's own `192.168.0.x` address. The public name `svarog.net.ua` resolves to the router's WAN address; a request to it leaves through the router and comes back hairpinned, carrying the router's WAN address as its source (measured 19.08.2026, `docs/auth.md`, «The factory-LAN policy»). Every station on that address would say «Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції.» Port 80 is right for the bare IP: nginx's `default_server` serves the whole site over plain http to any host name other than the public one (`Frontend/nginx.conf`). Port 3000 reaches the same nginx, but it is a different origin, with its own service worker and precache: use the unit's address and do not bookmark the other.
+**Why the address was the server's LAN IP over plain http, and not the public name.** Batch «М» ends this: split DNS on the router and `COOKIE_SECURE=true` are its prerequisites, and with them every station moves to `https://svarog.net.ua/station/<code>` (`docs/printing.md`, «The printer on the table's own PC»; the print agent refuses plain http outright). Until that day the reasoning below is why the bare IP is what the unit holds.
+
+ The STATION gate asks whether the request came from `192.168.0.0/24`. A request to `192.168.0.109` goes straight across the switch and arrives from the PC's own `192.168.0.x` address. The public name `svarog.net.ua` resolves to the router's WAN address; a request to it leaves through the router and comes back hairpinned, carrying the router's WAN address as its source (measured 19.08.2026, `docs/auth.md`, «The factory-LAN policy»). Every station on that address would say «Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції.» Port 80 is right for the bare IP: nginx's `default_server` serves the whole site over plain http to any host name other than the public one (`Frontend/nginx.conf`). Port 3000 reaches the same nginx, but it is a different origin, with its own service worker and precache: use the unit's address and do not bookmark the other.
 
 **Check before the pilot: `COOKIE_SECURE`.** The kiosk cookie carries the `Secure` flag whenever `COOKIE_SECURE=true` (`KIOSK_COOKIE_PARAMS` in `core/security.py`), and a browser does not store a `Secure` cookie that arrives over plain http. On such a plant the unlock answers success, the next request goes out without a cookie, and the station is back at «Станцію заблоковано. Введіть пароль планшета.» — every time, on every station. `deploy.yml` defaults the variable to `false`; `docs/https-runbook.md` step 4 switches it to `true` once the plant is on HTTPS. Which value the plant runs is read from the repository's GitHub Variables, not from this file. If it is `true`, the station address has to become `https://svarog.net.ua/station/<code>`, and that only works once the split DNS below is in place — the certificate names `svarog.net.ua`, so https to the bare IP fails it.
 
 ## Phones at the tables (`/w/<code>`)
 
-Each table has a laminated QR of `<FRONTEND_URL>/w/<code>` (`production_service.qr_base_url`, `https://svarog.net.ua` when the variable is unset). A worker scans it with the phone camera and lands on `/w/<code>` (`features/workplace/WorkplaceBindScreen.tsx`), an ordinary signed-in route: the worker's own QR session, not the kiosk's. The phone names whoever holds the table now before offering anything. A free table offers «Зайняти стіл»; an occupied one opens «Стіл «…» зайнятий» with «Пересісти сюди» and «Скасувати»; a worker already bound elsewhere is told that the other table will be freed. «Звільнити стіл» asks nothing first, because it is undone by scanning the QR again.
+Each table has a laminated QR of `<PUBLIC_BASE_URL>/w/<code>` (`production_service.qr_base_url`, `https://svarog.net.ua` when the variable is unset). The variable is its own since «М-4»: `FRONTEND_URL` is answered three different ways in this repository — the LAN address in `.env.example`, the public name in the code default, a GitHub secret in the deploy — and a sticker bakes in whichever it was the day it was printed. A phone camera opens exactly what the symbol says, so the symbol says the public name and the router's split DNS keeps it inside the plant. A worker scans it with the phone camera and lands on `/w/<code>` (`features/workplace/WorkplaceBindScreen.tsx`), an ordinary signed-in route: the worker's own QR session, not the kiosk's. The phone names whoever holds the table now before offering anything. A free table offers «Зайняти стіл»; an occupied one opens «Стіл «…» зайнятий» with «Пересісти сюди» and «Скасувати»; a worker already bound elsewhere is told that the other table will be freed. «Звільнити стіл» asks nothing first, because it is undone by scanning the QR again.
+
+**After the tap, the phone opens the person's own cabinet** («М», 17.09.2026). «Зайняти стіл» says «Відкриваємо ваш кабінет…», waits a second and a fifth so the table's name can be read, and goes to `/cabinet` on the «Стіл» tab; «Залишитися тут» inside that second cancels it. The redirect is armed by the tap and by nothing else: a person who was already bound — opening the page again, a focus refetch, the 30-second poll, or a second scan of their own sticker — stays on the card, with «Відкрити кабінет» to go there deliberately. A displaced person never redirects. The «Стіл» tab is the fifth tab of the cabinet and exists only while the person holds a table: it names the table, the printer beside it and its state, and at an assembly table it is where the labels are printed — the article, the quantity and «Друкувати», on the phone, on the printer at that table. The other kinds show that table's own counts and the last scans. «Звільнити стіл» is there too, and the tab disappears with the next answer.
 
 The phone's three routes — `GET /api/v1/production/workplace/{code}`, `POST /bind` and `POST /release` — pass the BIND gate (`bind_gate` in `api/routers/production.py`), which checks the factory LAN first and then a signed-in worker. Off the LAN the phone says «Заводська мережа не бачить цей телефон. Підключіться до заводського Wi-Fi і відскануйте код ще раз.»
 
@@ -127,9 +131,12 @@ One `workplaces` row per station, made on the control panel: «Огляд» → 
   - The code is lower-case latin, digits and underscore, at most 16 characters (the server trims and lower-cases it first). It is what the unit's instance name, the station's address and the table's QR all carry, so **it is never renamed**: neither the screen nor the update route offers it. A table that leaves the floor is switched off, not recoded.
   - The name is the table's name as the workers know it, at most 80 characters, drawn on the station's header and under the table's QR.
   - «Етап» is the `station_kind`: one of the four kinds above, or «Без етапу» for a table that records no stage.
+- **The table's printer.** «Принтер» on a row points an assembly table at the machine beside it (`docs/printing.md`, «The printer on the table's own PC»). Several tables may share one machine standing between them. Emptying the field does not stop the labels — it moves them to the plant-wide `unit_qr` printer in the server room — so that one direction asks first and names where the paper would come out.
 - **Changing one.** «Змінити» on a row edits the name and the stage, then «Зберегти» or «Скасувати». The «Увімкнено» switch turns a table off or back on at once; a table switched off refuses every scan (the sentence is under «When a station refuses») and drops off the QR sheet. «За столом» shows who holds each table now.
 - Every creation and change lands in the journal («Додано стіл …», «Змінено стіл …»).
 - **The order** of the list and of the QR sheet is `display_order`, which the screen does not set: a table added there goes last (9999, then by id). Moving one is the only thing left to the API: `PUT /api/v1/production/workplaces/{id}` with `{"display_order": n}`, from a `MANAGE_PRODUCTION` session.
+
+**One table's own sticker.** «Наклейка» on a row opens `/api/v1/production/workplaces/{id}/qr.png`: that table's card alone, 100 × 100 mm at 300 dpi, the QR with the table's name above it and its code in large type underneath — the code is what a person reads out loud when the symbol is scuffed. It is for the sticker that wore out or got soaked, one table at a time, and it is printed on the office printer and taped or laminated like the sheet. Nothing is stored: the code is the stored thing, so any table's sticker can be printed again at any time, and a new one is read exactly like the old one.
 
 **The QR sheet.** «Відкрити аркуш QR-кодів» at the top of «Столи» opens `/api/v1/production/workplaces/qr-sheet.png` in a new tab, versioned by when the list was last read, so a table added a moment ago is on it: one A4 PNG at 300 dpi with a card per **active** table, in `display_order`, at most 35 of them (`docs/printing.md`, «The table-QR sheet»). Print it on the office printer at 100 % — actual size, not «fit to page» — laminate it in a pouch, and cut on the grey lines. Before a card goes on its table, scan it with a worker's phone and check that it opens that table. Fix it where a phone reaches it without leaning over the work. Adding a table later redraws the whole sheet; only the new card needs laminating.
 
@@ -137,9 +144,9 @@ One `workplaces` row per station, made on the control panel: «Огляд» → 
 
 | Item                                              | Status                  | Note                                                                                                                    |
 | ------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| 3 mini-PCs                                        | bought                  | welding, soldering, testing                                                                                             |
+| 3 mini-PCs                                        | bought                  | assembly, welding, soldering (owner, 17.09.2026)                                                                        |
 | Wired scanner XB-D30                              | bought                  | soldering                                                                                                               |
-| Combo scanner (stationary and handheld)           | bought                  | testing                                                                                                                 |
+| Combo scanner (stationary and handheld)           | bought                  | testing — waits for a fourth PC                                                                                         |
 | Handheld scanner                                  | bought                  | welding                                                                                                                 |
 | 3 monitors and mounts                             | to buy                  |                                                                                                                         |
 | 1 spare scanner                                   | to buy                  | set up like the others, kept by the brigadier                                                                           |
@@ -147,33 +154,42 @@ One `workplaces` row per station, made on the control panel: «Огляд» → 
 | `unit_qr` label stock                             | to buy                  | the roll follows the printer day's verdict: 58 × 40 on `spec`, or 65 × 20 if the third option wins (`docs/printing.md`) |
 | Laminating pouches                                | to buy                  | A4, for the QR sheet                                                                                                    |
 | A UPS for the server and the switch               | to buy                  | `docs/ups-runbook.md`                                                                                                   |
-| A USB cable from the assembly bench to the server | to buy, after measuring | see below                                                                                                               |
+| A USB cable, bench to the assembly PC             | to buy                  | a plain 2 m printer cable — the PC stands at the bench (see below)                                                      |
 
 **Owed — none of these is on either of the plan's lists; each was found while writing this document and needs the owner's answer before the pilot:**
 
 - **The assembly printer itself.** The plan speaks of «the new printer's serial» for the assembly Godex, and neither list says whether that fourth machine is bought.
-- **A screen for the assembly table.** The three mini-PCs go to the three scanning tables. Assembly scans nothing, but it picks the article, sets the quantity and prints, so it needs a screen of its own — the plan's question 6 already speaks of «the assembly mini-PC».
+- **A fourth mini-PC, for testing.** Answered for the pilot rather than owed: there is none, and the ВТК table waits (above). A screen for assembly is no longer owed either — that table has one of the three PCs.
 - **A pointer at assembly and testing.** The plan lists «3 monitors + mounts» and does not say touch. Welding and soldering run on the scanner alone, but assembly (the article, the quantity, «Передрукувати») and testing («Готово», «Брак», the reason and the stage) are driven by buttons: a mouse each, or touch monitors for those two tables.
 - **One USB keyboard for the brigadier**, for the unlock after a reboot, a new instance or a password rotation.
 - **A way for a worker to type digits at every station**, for «Увійти паролем». The table PIN is a payroll number and 4–6 digits typed at the station, by the worker, every day, since the 23:50 close ends every seat. Welding and soldering run on the scanner alone, and a scanner cannot type them, so without a keyboard, a numeric keypad or a touch monitor at those tables the PIN is usable only where the brigadier's keyboard happens to be.
 
-## The USB run from the assembly bench
+## The assembly printer on the assembly PC
 
-The assembly Godex is cabled to the **factory server's** USB, not to a PC at the bench (below), so the cable runs from the bench to wherever the server stands. **Passive USB 2.0 is specified to 5 m and dies past about that**: the printer drops off the bus, usually under load, which here means in the middle of a run of labels. Measure the route the cable will actually take — along the walls and trays, not the straight line — before buying. Up to 5 m, a plain cable; beyond it, an active repeater cable (an extension with a powered repeater in it), or a USB-over-Ethernet extender for the longest runs. **The distance is not measured yet**; write it here once it is.
+**The server's USB is not where it goes.** The owner refused that on 17.09.2026, in capitals: the
+printer belongs on the PC of the people who print, not on a machine in another room. The cable
+from the bench to the server is withdrawn with it, and so is the active repeater that distance
+would have needed — the assembly PC stands at the bench, so the cable is the printer's own two
+metres.
 
-## The assembly printer on the server's USB
-
-The label machine for assembly stands at the assembly bench and plugs into the server, so the server's print queue drives it exactly like the other three and there is no second print stack on a mini-PC to keep alive (the alternative the plan's question 6 turned down).
-
-- **Nothing in `docker-compose.yml` changes.** The `/dev:/dev:ro` bind mount and the `usbmisc` device-cgroup rule (major 180) already cover every USB printer node the kernel creates (`docs/printing.md`, «Finding a printer»). The `/dev` mount is not touched.
-- The serial scan finds the machine without any host change: plugged in, it appears on «Принтери та формати» as «Принтер без картки», and «Створити картку» opens the new card with its serial already filled in. Give it `device_fallback` `/dev/godex_assembly` by the house convention. Run the printer day's `unit_qr` diagnostic on this machine too before `unit_qr` is sent to it with the label-kind dropdown: the verdict is per machine.
-- **The only host change is one udev line** on the server, in `/etc/udev/rules.d/99-godex.rules`, keyed on the new printer's USB serial — **proposed, owner approval pending** (plan, question 6):
-
-  ```
-  SUBSYSTEM=="usbmisc", KERNEL=="lp*", ATTRS{serial}=="<the new printer's serial>", SYMLINK+="godex_assembly"
-  ```
-
-  The three lines already in that file are on the server and not in this repository: copy their exact form and change only the serial and the name. Then `udevadm control --reload && udevadm trigger` and `ls -l /dev/godex_assembly`. The line is a resilience step, not a precondition: a card with the right serial prints before any rule exists.
+- **A Godex on the assembly PC's USB**, and a small program beside it — the print agent
+  (`Backend/station_agent/agent.py`). It polls the server over https, is handed one label at a
+  time, writes it to the device and says whether paper came out. The server never dials into the
+  station. How the two halves talk, what they refuse and what is recorded is in `docs/printing.md`,
+  «The printer on the table's own PC»; installing it is `scripts/station-agent/install.md`.
+- **Nothing on the server changes.** Its `/dev` bind mount, its device-cgroup rule and the three
+  udev lines already in `/etc/udev/rules.d/99-godex.rules` are untouched. The proposed fourth line
+  there, for an assembly Godex on the server, is withdrawn.
+- **One udev line on the station** instead — `scripts/station-agent/99-godex.rules`, keyed on that
+  printer's USB serial, so the node has a stable name and the group the agent runs in can open it.
+  The install page has the commands.
+- **The card is made in the panel first**, on «Принтери» → «Принтери столів»: pick the assembly
+  table, pick the roll, and the panel creates the printer, its agent row and the table's pointer at
+  it, then shows a one-time enrolment code that is typed once on the station. Until the agent
+  enrols, the card reads «очікує реєстрації» and a print run is refused with that sentence — no
+  serial is minted.
+- **Run the `unit_qr` diagnostic on this machine**, through its agent, before the first real run:
+  the render verdict is per machine (`docs/printing.md`, «Running the diagnostic»).
 
 ## Rollout, week 0
 
@@ -182,8 +198,8 @@ Before any worker binds a table (plan, «З-10»):
 1. Migrations on staging, then production, with the `down` rehearsed (`docs/staging.md`).
 2. Printers on `MOCK` on staging; the real ones only on the plant.
 3. One `workplaces` row per pilot station, the QR sheet printed, laminated and on the tables.
-4. The split DNS on the router, and the `COOKIE_SECURE` value checked, as above.
-5. Each station installed and passing the acceptance in `scripts/station-kiosk/install.md`: the kiosk cookie survives a Chromium restart and a reboot.
+4. The split DNS on the router, then `COOKIE_SECURE=true`, then — between shifts, with the brigadier present — the wall tablets and every station moved to the https name. A `Secure` cookie is not stored over plain http, so a tablet left on `http://192.168.0.109` asks for the password every minute: this is the one step of the batch with a shop-floor blast radius.
+5. Each station installed and passing the acceptance in `scripts/station-kiosk/install.md`: the kiosk cookie survives a Chromium restart and a reboot; and, at assembly, the print agent installed and enrolled (`scripts/station-agent/install.md`), its card reading «на зв'язку · принтер видно», «Тестовий друк» printing on it.
 6. On staging: the 23:50 `close_open_bindings` job observed once, and a kiosk-password rotation showing «Пароль планшета змінено. Попросіть бригадира ввести новий.» on every station.
 7. A `unit_qr` printed at assembly and read by every scanner at bench distance. **The exit from week 0: a serial printed at assembly scans clean at welding.**
 

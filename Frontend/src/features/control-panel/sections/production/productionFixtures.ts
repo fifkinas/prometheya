@@ -32,7 +32,7 @@ export const person = (over: Partial<DashboardPerson> = {}): DashboardPerson => 
     post_label: 'Зварник',
     photo_version: null,
     workplace_code: 'weld_1',
-    counts: { welded: 12, soldered: 0, tested_ok: 0, tested_defect: 0 },
+    counts: { assembled: 0, welded: 12, soldered: 0, tested_ok: 0, tested_defect: 0 },
     last_scan_at: '2026-09-11T09:40:00Z',
     norm: { percent: 80, without_norm: 0 },
     ...over,

@@ -2369,6 +2369,18 @@ class Printer(Base):
         Boolean, default=False, server_default=sa_text("false"), nullable=False
     )
 
+    # How the bytes reach the machine. `usb` is every printer this repository
+    # has ever had: the backend opens a device node on the factory server and
+    # writes to it. `agent` is a printer standing on a station PC, whose bytes
+    # leave through the long-poll that PC dials -- the owner, 17.09.2026, on the
+    # alternative of a USB cable across the shop to the server: «Подключается в USB сервера ЭТО УЖАСТНАЯ ИДЕЯ».
+    # `usb_serial` and `device_fallback` keep their meaning for `usb` and are
+    # ignored for `agent`: the device is chosen by the station's own PC, and
+    # this server has never seen that node.
+    transport: Mapped[str] = mapped_column(
+        String(8), nullable=False, server_default=sa_text("'usb'")
+    )
+
     __table_args__ = (
         # Named, because label_kinds.printer_code points at it and because a
         # duplicate has to reach CONSTRAINT_MESSAGES as Ukrainian, not a 500.
@@ -2382,6 +2394,7 @@ class Printer(Base):
         CheckConstraint("gap_mm BETWEEN 0 AND 20", name="ck_printers_gap"),
         CheckConstraint("darkness BETWEEN 0 AND 20", name="ck_printers_darkness"),
         CheckConstraint("speed BETWEEN 1 AND 10", name="ck_printers_speed"),
+        CheckConstraint("transport IN ('usb', 'agent')", name="ck_printers_transport"),
     )
 
 
@@ -2416,6 +2429,80 @@ class LabelKind(Base):
     printer: Mapped["Printer"] = relationship("Printer")
 
     __table_args__ = (UniqueConstraint("code", name="uq_label_kinds_code"),)
+
+
+# 🔥 ENTITY 17: the station PC that owns a printer of its own
+class PrintAgent(Base):
+    """The PC standing at a table, and the key it prints with.
+
+    Batch «М». Until now every printer was a device node on the factory server
+    and the whole queue was one in-process pipeline. A printer that stands at
+    an assembly table is on that table's PC, and the server reaches it the only
+    way a server should reach a machine on the floor: it does not. The station
+    dials out, holds a long-poll open, and is handed the bytes to write.
+
+    One row per printer by construction (`uq_print_agents_printer`) -- a revoke
+    and a fresh enrolment reuse this row rather than growing a history, because
+    the history of who revoked what and when is the «Принтери» journal, which
+    outlives the row and cannot be rewritten by the next enrolment.
+
+    `key_hash` is `sha256` of the key the agent was given, 64 hex characters,
+    and the key itself is never stored anywhere on this side. A 256-bit random
+    secret does not need bcrypt: bcrypt buys time against a dictionary, and
+    there is no dictionary to walk. NULL means «the panel made this row and no
+    agent has enrolled yet» -- a state, not a defect, which is why the pair
+    CHECK ties the hash and the enrolment date together instead of demanding
+    both. `registered_*` is the panel's act, `enrolled_*` the agent's.
+
+    RESTRICT on the printer: deleting a machine an agent is still holding a key
+    for would leave that key valid against nothing. Revoke first, then delete
+    -- the sentence the constraint carries says exactly that.
+    """
+
+    __tablename__ = "print_agents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    printer_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("printers.id", name="fk_print_agents_printer", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    # The hostname the agent reported at enrolment; empty until it does.
+    label_uk: Mapped[str] = mapped_column(String(80), nullable=False, server_default=sa_text("''"))
+
+    registered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    registered_by_name: Mapped[str] = mapped_column(String, nullable=False)
+
+    key_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Written by every poll, so «is that PC alive» is a column and not a fact
+    # held in one process's memory that a restart forgets.
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_report: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    agent_version: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by_name: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    printer: Mapped["Printer"] = relationship("Printer")
+
+    __table_args__ = (
+        UniqueConstraint("printer_id", name="uq_print_agents_printer"),
+        UniqueConstraint("key_hash", name="uq_print_agents_key_hash"),
+        CheckConstraint(
+            "key_hash IS NULL OR key_hash ~ '^[0-9a-f]{64}$'",
+            name="ck_print_agents_key_hash_len",
+        ),
+        CheckConstraint(
+            "(key_hash IS NULL) = (enrolled_at IS NULL)", name="ck_print_agents_enrolled_pair"
+        ),
+        CheckConstraint(
+            "(revoked_at IS NULL) = (revoked_by_name IS NULL)", name="ck_print_agents_revoked_pair"
+        ),
+    )
 
 
 # =============================================================================
@@ -2492,6 +2579,18 @@ class Workplace(Base):
     # idea: a table added without a place goes to the end of the sheet.
     display_order: Mapped[int] = mapped_column(
         Integer, default=9999, server_default=sa_text("9999"), nullable=False
+    )
+
+    # The printer that stands at this table. NULL is «no printer of its own» --
+    # the plant-wide `printer_for_kind('unit_qr')`, which is how every table
+    # printed before this column existed. SET NULL rather than RESTRICT: a
+    # printer that is dismantled leaves the table standing, printing where the
+    # plant prints, and the panel says so. Several tables may point at one
+    # machine standing between them.
+    printer_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("printers.id", name="fk_workplaces_printer", ondelete="SET NULL"),
+        nullable=True,
     )
 
     __table_args__ = (
@@ -2725,6 +2824,65 @@ class StageEvent(Base):
             unique=True,
             postgresql_where=sa_text("stage IN ('welded', 'soldered')"),
         ),
+    )
+
+
+class LabelRun(Base):
+    """One press of a print button: who asked, where, how many, on what machine.
+
+    Batch «М». One row per RUN, never per label -- 200 labels are one row with
+    `requested = 200`, because the question this table exists to answer is «who
+    printed three hundred labels at three in the morning», and a row per label
+    would answer it three hundred times. The labels themselves are on packs in
+    the shop; these rows are the only record that anybody printed at all.
+
+    `printed` is NULL for a run on a `usb` printer: the server writes to a
+    device node and is never told what came out, and a number nobody measured
+    is not written down. An agent run is acknowledged label by label, so there
+    the count is real. `unprinted` holds the serials an agent run did not
+    confirm -- what «Надрукувати решту» reads, and NULL once the run is whole.
+
+    `printer_code` is a text copy rather than a foreign key, the
+    `work_logs.defect_reason` rule: renaming or retiring a printer must not
+    rewrite what a person did last March. Both worker links are SET NULL for
+    the same reason the events' are -- a card deleted leaves the run standing.
+    """
+
+    __tablename__ = "label_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    workplace_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workplaces.id", name="fk_label_runs_workplace", ondelete="SET NULL"),
+        nullable=True,
+    )
+    actor_worker_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_label_runs_actor", ondelete="SET NULL"),
+        nullable=True,
+    )
+    printer_code: Mapped[str] = mapped_column(String(40), nullable=False)
+    label_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+
+    requested: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    printed: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    unprinted: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+
+    # Which screen pressed the button: the wall station, a phone in the
+    # cabinet, or the control panel reprinting a table's sticker.
+    source: Mapped[str] = mapped_column(String(8), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("requested BETWEEN 1 AND 200", name="ck_label_runs_requested"),
+        CheckConstraint(
+            "printed IS NULL OR printed BETWEEN 0 AND requested", name="ck_label_runs_printed"
+        ),
+        CheckConstraint("source IN ('station', 'phone', 'panel')", name="ck_label_runs_source"),
+        Index("ix_label_runs_created", "created_at"),
+        Index("ix_label_runs_actor_created", "actor_worker_id", "created_at"),
     )
 
 

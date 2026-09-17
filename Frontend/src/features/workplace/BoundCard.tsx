@@ -14,6 +14,16 @@ interface BoundCardProps {
     /** The refusal of `/release`, in the server's words. */
     error: string | null;
     onRelease: () => void;
+    /**
+     * The cabinet is opening by itself, because the table was just taken on
+     * this screen («М-5»). Never true for a phone that merely re-read a table
+     * it already held: that person came here on purpose.
+     */
+    handingOver?: boolean;
+    /** Stop the hand-off and stay on the card. */
+    onStay?: () => void;
+    /** Open the cabinet now — the «Стіл» tab is where the table's own work is. */
+    onOpenCabinet: () => void;
 }
 
 /**
@@ -27,6 +37,12 @@ interface BoundCardProps {
  * «Звільнити стіл» asks nothing first: leaving is undone by scanning the QR
  * again, and a confirmation on a reversible step only teaches people to tap
  * through the one that matters.
+ *
+ * Since «М-5» the card is a doorway rather than a destination: the person who
+ * has just taken the table is carried on to their cabinet, where the «Стіл»
+ * tab prints labels and the day's own numbers are. The second and a bit before
+ * that happens is not decoration — it is long enough to read which table was
+ * taken, and to stay here instead if that is what was wanted.
  */
 export function BoundCard({
     workplace,
@@ -35,6 +51,9 @@ export function BoundCard({
     isReleasing,
     error,
     onRelease,
+    handingOver = false,
+    onStay,
+    onOpenCabinet,
 }: BoundCardProps) {
     return (
         <>
@@ -80,10 +99,25 @@ export function BoundCard({
                     </p>
                 )}
 
+                {handingOver ? (
+                    <div className="mt-6 flex flex-col gap-3">
+                        <p role="status" className="text-base font-semibold text-ink">
+                            Відкриваємо ваш кабінет…
+                        </p>
+                        <Button variant="secondary" size="xl" onClick={onStay}>
+                            Залишитися тут
+                        </Button>
+                    </div>
+                ) : (
+                    <Button size="xl" className="mt-6" onClick={onOpenCabinet}>
+                        Відкрити кабінет
+                    </Button>
+                )}
+
                 <Button
                     variant="secondary"
                     size="xl"
-                    className="mt-6"
+                    className="mt-3"
                     onClick={onRelease}
                     isLoading={isReleasing}
                 >

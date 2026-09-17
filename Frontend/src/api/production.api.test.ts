@@ -17,12 +17,15 @@ import {
     qrSheetUrl,
     ReconciliationSchema,
     ReleaseResultSchema,
+    FinishRunResultSchema,
     ReprintResultSchema,
     ScanEventSchema,
     ScanResultSchema,
     StationBatterySchema,
     StationDefectOptionsSchema,
     StationViewSchema,
+    TablePrinterChoicesSchema,
+    TablePrinterSchema,
     UnitViewSchema,
     WorkerScansSchema,
     WorkplaceSchema,
@@ -101,12 +104,31 @@ const EVENT = {
 
 const COUNTS = { welded: 4, soldered: 0, tested_ok: 0, tested_defect: 0 };
 
+// «М-1»: a run of labels is awaited label by label, so every print answer
+// carries the run it belongs to and the two lists that say what came out.
+const RUN = {
+    run_id: 41,
+    printer_label: 'Принтер столу «Складання 1»',
+    printed: ['0000000018', '0000000026'],
+    unprinted: [],
+    detail: null,
+};
+
+const TABLE_PRINTER = {
+    label_uk: 'Принтер столу «Складання 1»',
+    own: true,
+    state: 'ok',
+    detail: null,
+    last_seen_at: '2026-09-17T09:59:40+03:00',
+};
+
 const STATION = {
     workplace: WORKPLACE,
     binding: BOUND,
     current_battery: BATTERY,
     today: { assembled: 30, ...COUNTS },
     last_scan: EVENT,
+    printer: TABLE_PRINTER,
 };
 
 const SCAN_RESULT = {
@@ -168,7 +190,9 @@ const DASHBOARD = {
             post_label: 'Зварник',
             photo_version: null,
             workplace_code: 'weld_1',
-            counts: COUNTS,
+            // Assembly is not a scan: the board reads it off the labels this
+            // person printed, and a welder's row simply carries a zero.
+            counts: { ...COUNTS, assembled: 0 },
             last_scan_at: '2026-09-11T06:05:00+00:00',
             norm: { percent: 50, without_norm: 0 },
         },
@@ -274,15 +298,79 @@ describe('the schemas accept what the contract promises', () => {
             {
                 units: [{ serial: '0000000018' }, { serial: '0000000026' }],
                 battery: BATTERY,
+                ...RUN,
+            },
+        ],
+        [
+            'a run that stopped half way',
+            CreateUnitsResultSchema,
+            {
+                units: [{ serial: '0000000018' }, { serial: '0000000026' }],
+                battery: BATTERY,
+                ...RUN,
+                printed: ['0000000018'],
+                unprinted: ['0000000026'],
+                detail: 'Надруковано 1 із 2. Принтер перестав відповідати після етикетки 0000000018.',
+            },
+        ],
+        [
+            // The server's own printers never acknowledge a label, so a run on
+            // one reports no count rather than a number nobody measured.
+            'a run on a printer of the server that acknowledges nothing',
+            CreateUnitsResultSchema,
+            {
+                units: [{ serial: '0000000018' }],
+                battery: BATTERY,
+                ...RUN,
                 printer_label: 'Принтер цеху',
+                printed: null,
             },
         ],
         [
             'ReprintResult',
             ReprintResultSchema,
-            { serial: '0000000018', printer_label: 'Принтер цеху' },
+            { serial: '0000000018', ...RUN, printed: ['0000000018'] },
         ],
-        ['WorkplaceWithBinding', WorkplaceWithBindingSchema, { ...WORKPLACE, binding: null }],
+        ['FinishRunResult', FinishRunResultSchema, { ...RUN, run_id: 42 }],
+        ['TablePrinter', TablePrinterSchema, TABLE_PRINTER],
+        [
+            'a table that prints on the machine in the server room',
+            TablePrinterSchema,
+            {
+                ...TABLE_PRINTER,
+                label_uk: 'Принтер цеху',
+                own: false,
+                state: 'agent_offline',
+                detail: "Принтер столу «Складання 1» не на зв'язку (востаннє о 09:12).",
+                last_seen_at: '2026-09-17T09:12:00+03:00',
+            },
+        ],
+        [
+            'TablePrinterChoices',
+            TablePrinterChoicesSchema,
+            {
+                printers: [
+                    { id: 4, label_uk: 'Принтер столу «Складання 1»', is_active: true },
+                    { id: 9, label_uk: 'Принтер столу «Складання 2»', is_active: false },
+                ],
+                fallback_label: 'Принтер цеху',
+            },
+        ],
+        [
+            'WorkplaceWithBinding',
+            WorkplaceWithBindingSchema,
+            {
+                ...WORKPLACE,
+                binding: null,
+                printer_id: 4,
+                printer_label: 'Принтер столу «Складання 1»',
+            },
+        ],
+        [
+            'a table that prints where the plant prints',
+            WorkplaceWithBindingSchema,
+            { ...WORKPLACE, binding: null, printer_id: null, printer_label: null },
+        ],
         ['ProductionSettings', ProductionSettingsSchema, { current_battery: BATTERY }],
         ['ProductionDashboard', ProductionDashboardSchema, DASHBOARD],
         ['Reconciliation', ReconciliationSchema, RECONCILIATION],

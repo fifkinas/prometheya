@@ -22,6 +22,14 @@ export const COMPOSE_FILE = path.join(REPO_ROOT, 'docker-compose.e2e.yml');
 export const PROJECT = 'prometheya-e2e';
 /** Loopback only, and clear of 80/443/3000, which the local app holds. */
 export const BASE_URL = 'http://localhost:3099';
+/**
+ * The backend without nginx in front, published by the stack for one caller:
+ * the print agent double of «М». The agent routes refuse a request nginx has
+ * stamped `X-Forwarded-Proto: http`, and this stack serves no certificate, so
+ * the double dials the backend the way a developer's own uvicorn is dialled.
+ * No browser may point here -- a phone and a station go through BASE_URL.
+ */
+export const BACKEND_URL = 'http://localhost:8099';
 /** Written by global-setup, read by the specs, deleted by global-teardown. */
 export const STATE_FILE = path.join(HERE, '.output', 'seed.json');
 
@@ -33,6 +41,7 @@ export interface Person {
 }
 
 export interface Place {
+    id: number;
     code: string;
     label: string;
 }
@@ -40,8 +49,8 @@ export interface Place {
 export interface SeedState {
     kiosk_password: string;
     battery: { id: number; name: string };
-    workplaces: Record<'weld' | 'solder' | 'assembly' | 'bind', Place>;
-    people: Record<'admin' | 'welder' | 'holder' | 'taker' | 'reader', Person>;
+    workplaces: Record<'weld' | 'solder' | 'assembly' | 'bind' | 'print', Place>;
+    people: Record<'admin' | 'welder' | 'holder' | 'taker' | 'reader' | 'assembler', Person>;
 }
 
 /**

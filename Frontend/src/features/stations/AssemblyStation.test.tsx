@@ -59,6 +59,10 @@ describe('AssemblyStation', () => {
             units: [{ serial: '0000000017' }, { serial: '0000000025' }, { serial: '0000000033' }],
             battery: { id: 7, name: '13S4P Ebike', display_name: null, norm: 12, norm_weld: null },
             printer_label: 'Godex цех',
+            run_id: 501,
+            printed: null,
+            unprinted: [],
+            detail: null,
         });
         const user = userEvent.setup();
         renderStation();
@@ -87,10 +91,19 @@ describe('AssemblyStation', () => {
                 norm_weld: null,
             },
             printer_label: 'Godex цех',
+            run_id: 501,
+            printed: null,
+            unprinted: [],
+            detail: null,
         });
-        const reprint = vi
-            .spyOn(productionApi, 'reprint')
-            .mockResolvedValue({ serial: '0000000017', printer_label: 'Godex цех' });
+        const reprint = vi.spyOn(productionApi, 'reprint').mockResolvedValue({
+            serial: '0000000017',
+            printer_label: 'Godex цех',
+            run_id: 502,
+            printed: null,
+            unprinted: [],
+            detail: null,
+        });
         const user = userEvent.setup();
         renderStation();
 

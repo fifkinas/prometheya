@@ -89,7 +89,67 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def _event_counts() -> dict[str, int]:
-    return dict.fromkeys(WORK_STAGES, 0)
+    """The four scanned stages, and the one stage that leaves no scan at all.
+
+    Assembly mints a `battery_units` row and writes no `stage_event` («М-5»,
+    17.09.2026), so until this the person who filled the holders was counted
+    by no read path at all: he could print two hundred labels and every board
+    said he had done nothing. The key rides in here so a person's own day and
+    the people board answer with the same five names.
+    """
+    return {"assembled": 0, **dict.fromkeys(WORK_STAGES, 0)}
+
+
+async def _assembled_on_the_day(db: AsyncSession, start: datetime, end: datetime) -> dict[int, int]:
+    """How many packs each person put together that day, keyed by worker id.
+
+    The credit is `battery_units.created_by_id`, which `create_units` takes
+    from the table's open binding at the mint — on the phone path that is the
+    person who pressed the button. A mint made while nobody held the table is
+    credited to nobody and is left out here, as an unattributed scan is.
+    """
+    return {
+        int(worker_id): int(count)
+        for worker_id, count in (
+            await db.execute(
+                select(BatteryUnit.created_by_id, func.count())
+                .where(
+                    BatteryUnit.created_by_id.isnot(None),
+                    BatteryUnit.created_at >= start,
+                    BatteryUnit.created_at < end,
+                )
+                .group_by(BatteryUnit.created_by_id)
+            )
+        ).all()
+    }
+
+
+async def _assembled_by_battery(
+    db: AsyncSession, worker_id: int, start: datetime, end: datetime
+) -> list[dict[str, Any]]:
+    """One person's packs of that day split by article, the largest first.
+
+    The owner asked which models, and one bare number over three articles
+    answers a different question. No norm stands behind either figure:
+    `norms_service.TASKS` is welding and soldering, and an assembled pack is
+    paid by nothing until the owner says otherwise.
+    """
+    return [
+        {"battery_id": battery_id, "battery_name": name, "count": int(count)}
+        for battery_id, name, count in (
+            await db.execute(
+                select(BatteryConfig.id, BatteryConfig.name, func.count())
+                .join(BatteryUnit, BatteryUnit.battery_id == BatteryConfig.id)
+                .where(
+                    BatteryUnit.created_by_id == worker_id,
+                    BatteryUnit.created_at >= start,
+                    BatteryUnit.created_at < end,
+                )
+                .group_by(BatteryConfig.id, BatteryConfig.name)
+                .order_by(func.count().desc(), BatteryConfig.name)
+            )
+        ).all()
+    ]
 
 
 async def current_battery(db: AsyncSession) -> dict[str, Any] | None:
@@ -293,6 +353,9 @@ async def _people(
         if worker_id not in last_scan or latest > last_scan[worker_id]:
             last_scan[worker_id] = latest
 
+    for worker_id, made in (await _assembled_on_the_day(db, start, end)).items():
+        counts[worker_id]["assembled"] = made
+
     tables: dict[int, str] = {}
     if is_today:
         for worker_id, code in (
@@ -455,7 +518,9 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
     Every event of theirs is listed, reprints and panel defects included,
     because it is their history. `counts` covers the four work stages, every
     pass, and leaves desk decisions out: a defect marked at a desk is not a
-    scan, and the number agrees with the same person's row on the board.
+    scan, and the number agrees with the same person's row on the board. The
+    fifth count, `assembled`, comes from the units themselves and is split by
+    article beside it — assembly leaves no scan to count.
     """
     worker = (
         await db.execute(select(Worker.id, Worker.full_name).where(Worker.id == worker_id))
@@ -513,10 +578,13 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
                 "defect_stage": row.defect_stage,
             }
         )
+    by_battery = await _assembled_by_battery(db, worker_id, start, end)
+    counts["assembled"] = sum(row["count"] for row in by_battery)
     return {
         "worker": {"id": worker.id, "full_name": worker.full_name},
         "events": events,
         "counts": counts,
+        "assembled_by_battery": by_battery,
     }
 
 

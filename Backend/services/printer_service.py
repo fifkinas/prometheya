@@ -104,6 +104,12 @@ def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
 
 # What the panel is allowed to say about a machine. Codes rather than sentences:
 # the Ukrainian belongs on the screen, and a state is also what a test asserts.
+# «М-1»: how the bytes reach one machine. `usb` opens a device node in this
+# process, the way every printer worked until 17.09.2026; `agent` hands the run
+# to the PC the printer is plugged into and waits for it to answer.
+TRANSPORT_USB = "usb"
+TRANSPORT_AGENT = "agent"
+
 PROBE_SERIAL = "serial"  # matched by USB serial number — the good case
 PROBE_FALLBACK = "fallback"  # serial not found, but the configured path is a device
 PROBE_MISSING = "missing"  # nothing usable there: no node, or something that is not one
@@ -347,7 +353,13 @@ async def _notify(websocket, payload: dict) -> None:
         logger.debug(f"[ДРУК] Планшет не отримав '{payload.get('type')}': {e}")
 
 
-async def _attempt_print(ezpl_bytes: bytes, printer: PrinterRecord, websocket) -> str:
+async def _attempt_print(
+    ezpl_bytes: bytes,
+    printer: PrinterRecord,
+    websocket,
+    job_title: str = "",
+    run_id: str | None = None,
+) -> str:
     """Send one run to one machine. There is no second machine.
 
     This used to fall back to the other printer, and the owner switched that off
@@ -357,6 +369,29 @@ async def _attempt_print(ezpl_bytes: bytes, printer: PrinterRecord, websocket) -
     whoever comes to collect the stickers. A machine that does not answer is a
     fact somebody has to act on, so it is reported and the job stops.
     """
+    if printer.transport == TRANSPORT_AGENT:
+        # «М-1»: this machine has no device node on this server, so there is
+        # nothing here to open. The bytes go to the PC the printer is plugged
+        # into and this coroutine waits for that PC to say whether paper came
+        # out -- which is the whole reason the agent exists. The exception it
+        # raises is an OSError, so the handler below and `_drain_printer` treat
+        # a dead station exactly like a dead machine in the server room.
+        from services.print_agent_service import dispatch
+
+        try:
+            await dispatch(
+                printer.code,
+                printer.label_uk,
+                ezpl_bytes,
+                job_title,
+                run_id,
+            )
+            return "success"
+        except OSError as exc:
+            logger.error(f"[ДРУК] Принтер столу «{printer.label_uk}» не надрукував: {exc}")
+            await _notify(websocket, {"type": "print_error", "message": str(exc)})
+            raise
+
     port = get_printer_port_by_serial(printer.usb_serial, printer.device_fallback)
     try:
         await asyncio.to_thread(send_to_hardware, port, ezpl_bytes)
@@ -640,10 +675,11 @@ def printer_for_job(job: dict) -> PrinterRecord:
     """Which machine this job goes to.
 
     Normally the label kind decides, which is the whole point of the assignment
-    screen. `printer_code` addresses ONE machine directly and exists for the
-    test print: «does this printer answer» is a question about the machine, and
-    routing it by label kind would test whichever machine that kind points at
-    today — the wrong one, and silently.
+    screen. `printer_code` addresses ONE machine directly: «does this printer
+    answer» is a question about the machine, and routing it by label kind would
+    test whichever machine that kind points at today — the wrong one, and
+    silently. Since «М-1» a unit label uses it too, because the machine is now
+    a property of the table that asked, not of the kind.
     """
     code = job.get("printer_code")
     if code:
@@ -656,6 +692,10 @@ async def _run_one_job(job: dict) -> None:
     kind = label_kind_for_job(job)
     printer = printer_for_job(job)
     websocket = job.get("websocket")
+    # What the station's log calls this run. The agent prints it beside the
+    # job id, so a person reading a station's journal sees «PRO-2S4P… 0000000123»
+    # rather than a hex string.
+    title = str(job.get("title") or printer.label_uk)
 
     if not printer.is_active:
         # The switch on the printer card has to mean something, and the only
@@ -664,6 +704,14 @@ async def _run_one_job(job: dict) -> None:
         message = f"Принтер «{printer.label_uk}» вимкнений у налаштуваннях."
         logger.warning(f"[ДРУК] Завдання «{kind}» відхилено: {message}")
         await _notify(websocket, {"type": "print_error", "message": message})
+        # «М-1»: a caller holding a future gets the refusal, not a bare `True`.
+        # This `return` used to let `_drain_printer` resolve the future with
+        # success, so a printer switched off in the middle of an awaited run
+        # committed serials for labels nobody attempted -- the one way a unit
+        # could be born «printed» with no paper behind it.
+        result: asyncio.Future | None = job.get("result")
+        if result is not None and not result.done():
+            result.set_exception(OSError(message))
         return
 
     await _notify(websocket, {"type": "print_processing", "message": "Відправка на принтер..."})
@@ -672,10 +720,10 @@ async def _run_one_job(job: dict) -> None:
     # card, and there is no session here to read one with.
     ready = job.get("ezpl")
     if ready is not None:
-        await _attempt_print(ready, printer, websocket)
+        await _attempt_print(ready, printer, websocket, title, job.get("run_id"))
         await _notify(
             websocket,
-            {"type": "print_success", "message": f"Готово: {job.get('title', printer.label_uk)}"},
+            {"type": "print_success", "message": f"Готово: {title}"},
         )
         return
 
@@ -688,7 +736,7 @@ async def _run_one_job(job: dict) -> None:
             printer,
             job.get("battery_weight_unit"),
         )
-        await _attempt_print(ezpl_bytes, printer, websocket)
+        await _attempt_print(ezpl_bytes, printer, websocket, title, job.get("run_id"))
         await _notify(websocket, {"type": "print_success", "message": "Готово: Батареї"})
         return
 
@@ -702,7 +750,7 @@ async def _run_one_job(job: dict) -> None:
         job.get("start_from", 1),
         printer,
     )
-    await _attempt_print(ezpl_bytes, printer, websocket)
+    await _attempt_print(ezpl_bytes, printer, websocket, title, job.get("run_id"))
     await _notify(websocket, {"type": "print_success", "message": f"Готово: {final_text}"})
 
 
@@ -717,10 +765,10 @@ async def _drain_printer(printer_code: str, queue: asyncio.Queue) -> None:
     logger.info(f"[ДРУК] Воркер принтера «{printer_code}» запущено.")
     while True:
         job = await queue.get()
-        # Only the test print sets this. Ordinary jobs are answered over the
-        # tablet's websocket and nobody is holding an HTTP request open for
-        # them; the diagnostic button is the one caller that needs the real
-        # outcome back rather than «поставлено в чергу».
+        # Set by every caller that is holding an HTTP request open for the
+        # answer: the diagnostic button, and since «М-1» each label of a unit
+        # run on a station printer. The tablet's jobs carry no future -- they
+        # are answered over its websocket -- so this stays None for them.
         result: asyncio.Future | None = job.get("result")
         try:
             await _run_one_job(job)
@@ -1224,7 +1272,9 @@ def _build_unit_qr_test_print(printer: PrinterRecord, mode: str, date_text: str)
     return ezpl_items(labels, printer)
 
 
-async def queue_test_print(printer_code: str, unit_qr_mode: str | None = None) -> dict:
+async def queue_test_print(
+    db: AsyncSession, printer_code: str, unit_qr_mode: str | None = None
+) -> dict:
     """One label, at one machine, with the answer in the HTTP response.
 
     The button behind «Тестовий друк». Everything else in this module answers
@@ -1258,15 +1308,29 @@ async def queue_test_print(printer_code: str, unit_qr_mode: str | None = None) -
             detail=f"Принтер «{printer.label_uk}» вимкнений у налаштуваннях картки",
         )
 
-    probe = await asyncio.to_thread(probe_printer, printer.usb_serial, printer.device_fallback)
-    if probe["state"] == PROBE_MISSING:
-        # Named before anything is queued: the drain task would report the same
-        # thing into a log nobody is reading at that moment.
-        raise HTTPException(
-            status_code=503,
-            detail=f"Пристрій {probe['device']} не існує на сервері. "
-            f"Перевірте правило udev для серійного номера {printer.usb_serial}.",
-        )
+    if printer.transport == TRANSPORT_AGENT:
+        # «М-1»: the same button, asked of the PC that owns the machine. The
+        # station printer is where the printer day's verdict actually matters
+        # (docs/printing.md: the verdict is per machine), so this diagnostic
+        # has to reach it -- and it is the one press that proves the whole
+        # chain, enrolment to paper, before a worker depends on it.
+        from services.print_agent_service import agent_for_printer, agent_state, not_ready_detail
+
+        agent = await agent_for_printer(db, printer)
+        probe = agent_state(agent)
+        refusal = not_ready_detail(printer.label_uk, agent, probe["state"])
+        if refusal is not None:
+            raise HTTPException(status_code=503, detail=refusal)
+    else:
+        probe = await asyncio.to_thread(probe_printer, printer.usb_serial, printer.device_fallback)
+        if probe["state"] == PROBE_MISSING:
+            # Named before anything is queued: the drain task would report the
+            # same thing into a log nobody is reading at that moment.
+            raise HTTPException(
+                status_code=503,
+                detail=f"Пристрій {probe['device']} не існує на сервері. "
+                f"Перевірте правило udev для серійного номера {printer.usb_serial}.",
+            )
 
     # Two labels, not one, and this is the whole point of the button today.
     #

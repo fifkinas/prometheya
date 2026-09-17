@@ -1,0 +1,501 @@
+"""The server half of a printer that is not attached to this server.
+
+Batch «М», item «М-1». Three Godex machines stand in the server room and are
+printed to by opening a device node in this process. The fourth stands on an
+assembly bench, plugged into that bench's own PC, because the owner said on
+17.09.2026 that hanging it off the server's USB and running a cable across the
+shop floor is a terrible idea. This module is what that costs: a printer this
+process cannot open has to be reached by asking the machine that can.
+
+**The station dials out; this server never dials in.** The agent long-polls
+`/api/v1/agent/poll` over https and the reply carries the job. Nothing here
+opens a connection to a station, nothing here needs to know a station's address,
+and a mini-PC that moves to another socket keeps working. The one existing
+server-to-PC path in this repository, `PRINT_AGENT_URL`, is the opposite of all
+three -- inbound, unauthenticated, plain http -- and is what this design was
+written against.
+
+**Latency is not the poll interval.** The request is held on an `asyncio.Event`
+per printer and released the instant a job is queued, so «Друкувати» on a phone
+reaches the head in well under a second while the agent is connected. The 25
+second hold is only what bounds an idle connection.
+
+**Why the outbox is keyed by printer code and not by agent id.** `_attempt_print`
+is handed a `PrinterRecord` and no database session, and resolving an agent row
+per label would be two hundred queries for one run. The agent's own poll knows
+which printer it is, because its key identifies exactly one row. So the two ends
+meet on the printer's code, `dispatch` needs no session at all, and the refusal
+that actually protects the person is made earlier and with a session, in
+`probe_agent_printer` -- «принтер не на зв'язку, нічого не надруковано».
+"""
+
+import asyncio
+import base64
+import contextlib
+import hashlib
+import json
+import logging
+import secrets
+from collections import deque
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from core.printer_registry import PrinterRecord
+from core.redis_client import redis_client
+from database.models import PrintAgent, Printer
+
+logger = logging.getLogger(__name__)
+
+
+# ==========================================
+# THE NUMBERS, AND WHAT EACH ONE IS FOR
+# ==========================================
+
+# How long one poll is held open with nothing to say. nginx allows 300 s on
+# `/api/` (`proxy_read_timeout`), so this is nowhere near the proxy's patience
+# and leaves the whole remaining budget to an awaited run.
+POLL_HOLD_SECONDS = 25.0
+
+# How long `dispatch` waits for an ack. Above the agent's own 10 s write
+# deadline on purpose: a printer that has stopped taking bytes is reported by
+# the agent in its own words, and this timeout is left for the case the agent
+# cannot answer at all -- a cable pulled, a PC rebooted mid-run.
+ACK_TIMEOUT_SECONDS = 15.0
+
+# A poll every 25 s, so one missed poll plus slack. Read from `last_seen_at`,
+# which every poll writes, so a backend restart changes nothing about it.
+OFFLINE_AFTER_SECONDS = 40
+
+# An enrolment code is typed by hand from a panel into a station's terminal.
+ENROLL_TTL_SECONDS = 900
+ENROLL_GROUPS = 2
+ENROLL_GROUP_LEN = 4
+# No 0/O, no 1/I/L: the code is read off a screen and typed on another machine.
+ENROLL_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+ENROLL_PREFIX = "agent_enroll:"
+
+# 32 random bytes, urlsafe-base64. See `_hash_key` for why this is sha256 and
+# not bcrypt.
+KEY_BYTES = 32
+
+# The agent's report is stored as JSON and rendered as a badge. A cap, because
+# a field this server never reads should not be able to grow a row.
+MAX_REPORT_BYTES = 1024
+REPORT_KEYS = ("present", "device", "serial")
+
+# One job's EZPL. A label is a few kilobytes; this is the flood ceiling, and the
+# agent refuses the same size on its own side.
+MAX_JOB_BYTES = 256 * 1024
+
+# Probe states, the agent's three. The good case deliberately answers the
+# existing `PROBE_SERIAL` rather than a fourth new word: the panel's card means
+# «this is the real device» by it, and that is exactly what the agent reported.
+PROBE_AGENT_PENDING = "agent_pending"  # a row in the panel, no agent enrolled yet
+PROBE_AGENT_OFFLINE = "agent_offline"  # revoked, or no poll for OFFLINE_AFTER_SECONDS
+PROBE_AGENT_NO_DEVICE = "agent_no_device"  # the PC answers and does not see the printer
+
+
+class AgentPrintError(OSError):
+    """A station printer refused a run, in the agent's own words.
+
+    An `OSError` so that `_drain_printer`'s existing handler treats it exactly
+    like a machine in the server room that did not answer: no retry, the
+    sentence reaches a person, the job stops. `NotAPrinterDeviceError` is an
+    `OSError` for the same reason.
+    """
+
+
+# ==========================================
+# IN-MEMORY STATE
+# ==========================================
+# Everything here dies with the process, and that is the contract: a backend
+# restart kills any run in flight with the request that started it, the phone
+# shows a connection error rather than a sentence, and nothing was committed.
+# The durable half of an agent -- its key, its last report, its revocation --
+# is in `print_agents`.
+
+_outbox: dict[str, deque[dict]] = {}
+_wakeups: dict[str, asyncio.Event] = {}
+_issued: dict[str, str] = {}  # job id -> printer code it was handed to
+_futures: dict[str, asyncio.Future] = {}
+_aborted_runs: set[str] = set()
+
+
+def _wakeup(printer_code: str) -> asyncio.Event:
+    event = _wakeups.get(printer_code)
+    if event is None:
+        event = asyncio.Event()
+        _wakeups[printer_code] = event
+    return event
+
+
+# ==========================================
+# CREDENTIALS
+# ==========================================
+
+
+def _hash_key(key: str) -> str:
+    """sha256 of the agent's key, which is what `print_agents.key_hash` holds.
+
+    Not bcrypt, and the reason is the opposite of the usual one: bcrypt buys
+    time against a dictionary, and there is no dictionary for 32 bytes out of
+    `secrets`. What the slow hash would cost is real -- it runs on every poll of
+    every station, forever -- and what it would buy is nothing. Passwords people
+    choose go through `core/passwords.py`; this does not.
+    """
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def new_key() -> str:
+    return secrets.token_urlsafe(KEY_BYTES)
+
+
+def new_enrollment_code() -> str:
+    """Eight characters in two dashed groups, ~39 bits of entropy.
+
+    Short enough to be read off one screen and typed on another, and bounded by
+    three other things rather than by its own length: fifteen minutes, one use,
+    and ten attempts per ten minutes from one address, on the factory LAN only.
+    """
+    groups = [
+        "".join(secrets.choice(ENROLL_ALPHABET) for _ in range(ENROLL_GROUP_LEN))
+        for _ in range(ENROLL_GROUPS)
+    ]
+    return "-".join(groups)
+
+
+async def mint_enrollment_code(agent_id: int, minted_by: str) -> str:
+    """Put a fresh code in Redis against one agent row and return it once.
+
+    Redis and not a column, because the code is the one secret here with a life
+    measured in minutes and no reason to survive a restart: a code that outlived
+    the deploy that minted it is a door left open for the next release.
+    """
+    code = new_enrollment_code()
+    payload = json.dumps({"agent_id": agent_id, "minted_by": minted_by})
+    await redis_client.setex(ENROLL_PREFIX + _hash_key(code), ENROLL_TTL_SECONDS, payload)
+    return code
+
+
+async def consume_enrollment_code(code: str) -> dict | None:
+    """Trade a code for the agent row it names, once. `GETDEL`, so a race loses."""
+    raw = await redis_client.getdel(ENROLL_PREFIX + _hash_key(code.strip().upper()))
+    if raw is None:
+        return None
+    if isinstance(raw, bytes):
+        raw = raw.decode()
+    claim: dict = json.loads(raw)
+    return claim
+
+
+async def agent_for_key(db: AsyncSession, key: str) -> PrintAgent | None:
+    """The row this bearer token identifies, or None.
+
+    By hash, which is the indexed column, so there is nothing to compare in
+    constant time: an attacker who can make this query answer already has the
+    key. A revoked row is returned rather than hidden -- the route answers 401
+    with the sentence that names the repair, and «відкликано» is a different
+    thing for a person than «невірний ключ».
+    """
+    if not key:
+        return None
+    return (
+        await db.execute(
+            select(PrintAgent)
+            .options(selectinload(PrintAgent.printer))
+            .where(PrintAgent.key_hash == _hash_key(key))
+        )
+    ).scalar_one_or_none()
+
+
+# ==========================================
+# PRESENCE
+# ==========================================
+
+
+def _report_of(agent: PrintAgent | None) -> dict:
+    report = agent.last_report if agent is not None else None
+    return report if isinstance(report, dict) else {}
+
+
+async def agent_for_printer(
+    db: AsyncSession, printer: Printer | PrinterRecord
+) -> PrintAgent | None:
+    """The agent row of one printer, addressed by id or by code.
+
+    Two shapes reach this module. The panel's list holds ORM `Printer` rows and
+    has an id; every print path holds the registry's `PrinterRecord`, which is
+    a code and a roll and was never given an id. Resolving both here keeps that
+    join out of four call sites and out of `_attempt_print`, which has no
+    session at all.
+    """
+    printer_id = getattr(printer, "id", None)
+    stmt = select(PrintAgent)
+    if printer_id is not None:
+        stmt = stmt.where(PrintAgent.printer_id == printer_id)
+    else:
+        stmt = stmt.join(Printer, Printer.id == PrintAgent.printer_id).where(
+            Printer.code == printer.code
+        )
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+def agent_state(agent: PrintAgent | None) -> dict[str, str]:
+    """What `probe_printer` answers for a machine this server cannot see.
+
+    Same `{state, device}` shape as `printer_service.probe_printer`, and a
+    separate function rather than a branch inside it: that one is a synchronous
+    two-string helper run in a worker thread and pinned by four tests, and it
+    could not read a table if it wanted to. `device_fallback` is never consulted
+    here -- the device is chosen by the station's own udev rule, and a path this
+    server holds for an agent printer means nothing at all.
+
+    Pure, so a caller that already has the row reads the state and
+    `offline_since` off one query instead of two.
+    """
+    if agent is None or agent.key_hash is None:
+        return {"state": PROBE_AGENT_PENDING, "device": ""}
+
+    report = _report_of(agent)
+    device = str(report.get("device") or "")
+
+    if agent.revoked_at is not None:
+        return {"state": PROBE_AGENT_OFFLINE, "device": device}
+
+    last_seen = agent.last_seen_at
+    if last_seen is None:
+        return {"state": PROBE_AGENT_OFFLINE, "device": device}
+    if last_seen.tzinfo is None:
+        last_seen = last_seen.replace(tzinfo=UTC)
+    if datetime.now(UTC) - last_seen > timedelta(seconds=OFFLINE_AFTER_SECONDS):
+        return {"state": PROBE_AGENT_OFFLINE, "device": device}
+
+    if not report.get("present"):
+        return {"state": PROBE_AGENT_NO_DEVICE, "device": device}
+
+    # The good case answers the word the panel already knows.
+    from services.printer_service import PROBE_SERIAL
+
+    return {"state": PROBE_SERIAL, "device": device}
+
+
+async def probe_agent_printer(db: AsyncSession, printer: Printer | PrinterRecord) -> dict[str, str]:
+    """`agent_state` for a caller that holds a printer and no agent row."""
+    return agent_state(await agent_for_printer(db, printer))
+
+
+AGENT_PENDING_DETAIL = (
+    "Принтер столу «{label}» ще не зареєстровано. Зареєструйте агент кодом із панелі: "
+    "Принтери → Принтери столів."
+)
+AGENT_OFFLINE_DETAIL = (
+    "Принтер столу «{label}» не на зв'язку (востаннє о {seen}). "
+    "Перевірте, чи увімкнений ПК столу і принтер."
+)
+AGENT_NO_DEVICE_DETAIL = (
+    "ПК столу «{label}» на зв'язку, але не бачить принтер. "
+    "Перевірте кабель USB і живлення принтера."
+)
+
+
+def not_ready_detail(label: str, agent: PrintAgent | None, state: str) -> str | None:
+    """Why this station printer cannot print right now, or None if it can.
+
+    One place for three callers -- the panel's test print, a label run, and the
+    phone's «Стіл» tab -- because a person told two different things about one
+    switched-off PC learns nothing from either. Each sentence names the cause
+    and the hand that repairs it: a code to type, a PC to switch on, a cable to
+    check.
+    """
+    if state == PROBE_AGENT_PENDING:
+        return AGENT_PENDING_DETAIL.format(label=label)
+    if state == PROBE_AGENT_OFFLINE:
+        return AGENT_OFFLINE_DETAIL.format(label=label, seen=offline_since(agent))
+    if state == PROBE_AGENT_NO_DEVICE:
+        return AGENT_NO_DEVICE_DETAIL.format(label=label)
+    return None
+
+
+def offline_since(agent: PrintAgent | None) -> str:
+    """«востаннє о 14:32» for the refusal sentences, or «ніколи»."""
+    if agent is None or agent.last_seen_at is None:
+        return "ніколи"
+    seen = agent.last_seen_at
+    if seen.tzinfo is None:
+        seen = seen.replace(tzinfo=UTC)
+    from core.timeutils import KYIV_TZ
+
+    return seen.astimezone(KYIV_TZ).strftime("%H:%M")
+
+
+# ==========================================
+# THE POLL AND THE ACK
+# ==========================================
+
+
+def sanitise_report(raw: object) -> dict:
+    """Keep the three keys this server renders, drop everything else.
+
+    The agent is the least trusted of the three identity classes on this LAN,
+    and `last_report` is the only field it writes. It is stored as JSON and
+    shown through a badge; nothing executes it, nothing branches on a key that
+    is not one of the three, and it cannot grow the row without limit.
+    """
+    if not isinstance(raw, dict):
+        return {}
+    kept = {k: raw[k] for k in REPORT_KEYS if k in raw}
+    kept["present"] = bool(kept.get("present"))
+    for key in ("device", "serial"):
+        if key in kept:
+            kept[key] = str(kept[key])[:120]
+    if len(json.dumps(kept).encode()) > MAX_REPORT_BYTES:
+        return {"present": kept["present"]}
+    return kept
+
+
+async def record_poll(
+    db: AsyncSession, agent: PrintAgent, report: object, agent_version: str | None
+) -> None:
+    """Stamp the heartbeat. Every poll writes it, so presence needs no memory."""
+    agent.last_seen_at = datetime.now(UTC)
+    agent.last_report = sanitise_report(report)
+    if agent_version:
+        agent.agent_version = str(agent_version)[:20]
+    await db.commit()
+
+
+async def wait_for_jobs(printer_code: str) -> list[dict]:
+    """Hold the request until this printer has work, or until the hold expires.
+
+    Returns at most one job: `_drain_printer` is sequential per printer, so one
+    outstanding job at a time is the pipeline's own invariant and the agent
+    never has to reason about order.
+    """
+    queue = _outbox.setdefault(printer_code, deque())
+    event = _wakeup(printer_code)
+    if not queue:
+        event.clear()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(event.wait(), timeout=POLL_HOLD_SECONDS)
+    if not queue:
+        return []
+    job = queue.popleft()
+    _issued[job["id"]] = printer_code
+    return [{"id": job["id"], "title": job["title"], "ezpl_b64": job["ezpl_b64"]}]
+
+
+def ack(printer_code: str, job_id: str, status: str, error: str | None) -> bool:
+    """Resolve the waiting `dispatch`. False when this agent was never issued it.
+
+    A job id it does not hold is a 404 with no hint in it, and a late ack for an
+    id that already timed out resolves nothing -- the id left `_issued` at the
+    timeout, and the paper that came out late duplicates a serial the run has
+    already reported as unprinted. That is the physical outcome of any reprint:
+    one of the two is discarded.
+    """
+    if _issued.get(job_id) != printer_code:
+        return False
+    _issued.pop(job_id, None)
+    future = _futures.pop(job_id, None)
+    if future is None or future.done():
+        return True
+    if status == "printed":
+        future.set_result(True)
+    else:
+        future.set_exception(AgentPrintError(error or "друк не підтверджено"))
+    return True
+
+
+# ==========================================
+# DISPATCH
+# ==========================================
+
+
+def abort_run(run_id: str) -> None:
+    """Stop paying fifteen seconds per label for a printer already known dead.
+
+    The first failure of a run marks it, and every job of that run still queued
+    is refused on the spot instead of waiting out its own timeout. Without this
+    a two-hundred-label run against an unplugged PC would hold a request for
+    fifty minutes.
+    """
+    _aborted_runs.add(run_id)
+
+
+def forget_run(run_id: str) -> None:
+    _aborted_runs.discard(run_id)
+    for job_id, code in list(_issued.items()):
+        if _outbox.get(code) is None:
+            _issued.pop(job_id, None)
+
+
+def run_is_aborted(run_id: str | None) -> bool:
+    return run_id is not None and run_id in _aborted_runs
+
+
+async def dispatch(
+    printer_code: str,
+    label: str,
+    ezpl_bytes: bytes,
+    title: str,
+    run_id: str | None = None,
+) -> None:
+    """Hand one label to the station that owns this printer and wait for the ack.
+
+    Waits, rather than queueing and answering «відправлено»: the assembly
+    station's unit labels were fire-and-forget, so «printed» meant «written to a
+    socket» and a serial could be committed for a label that never came out.
+    The whole point of an agent is that the far end can say whether paper moved.
+    """
+    if run_is_aborted(run_id):
+        raise AgentPrintError(f"Принтер столу «{label}» не відповідає — решту запуску скасовано.")
+    if len(ezpl_bytes) > MAX_JOB_BYTES:
+        raise AgentPrintError(f"Завдання для принтера столу «{label}» завелике.")
+
+    job_id = secrets.token_hex(16)
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future = loop.create_future()
+    _futures[job_id] = future
+    _outbox.setdefault(printer_code, deque()).append(
+        {
+            "id": job_id,
+            "title": title,
+            "ezpl_b64": base64.b64encode(ezpl_bytes).decode(),
+        }
+    )
+    _wakeup(printer_code).set()
+
+    try:
+        await asyncio.wait_for(future, timeout=ACK_TIMEOUT_SECONDS)
+    except TimeoutError:
+        _issued.pop(job_id, None)
+        _futures.pop(job_id, None)
+        if run_id is not None:
+            abort_run(run_id)
+        raise AgentPrintError(
+            f"Принтер столу «{label}» не відповів за {int(ACK_TIMEOUT_SECONDS)} секунд. "
+            f"Перевірте кабель принтера і ПК столу."
+        ) from None
+    except AgentPrintError as exc:
+        if run_id is not None:
+            abort_run(run_id)
+        # The one failure text this server owns a sentence for: the agent
+        # reports a head that stopped taking bytes, and the repair is paper, the
+        # head cover or the pause button -- not the cable it would otherwise
+        # send somebody to check.
+        if "write stalled" in str(exc):
+            raise AgentPrintError(
+                f"Принтер столу «{label}» не приймає дані: перевірте папір, "
+                f"кришку головки і паузу на принтері."
+            ) from None
+        raise
+    finally:
+        _futures.pop(job_id, None)
+
+
+def outbox_depth(printer_code: str) -> int:
+    """For the tests and the panel: how many labels are waiting for one station."""
+    return len(_outbox.get(printer_code, ()))

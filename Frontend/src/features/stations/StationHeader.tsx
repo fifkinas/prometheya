@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { StationView } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { Avatar, Button, ConnectionBadge } from '@/components/ui';
+import { printerLine } from '@/features/production/printerLine';
 import { stationKindLabel } from '@/features/production/stageLabels';
 import { StationLoginModal } from '@/features/workplace/StationLoginModal';
 import { useStationChannel } from '@/hooks/useStationChannel';
@@ -75,6 +76,18 @@ export default function StationHeader({ code, view, isError, updatedAt }: Statio
             </Button>
 
             <ConnectionBadge isLive={isLive} isError={isError} updatedAt={updatedAt} />
+
+            {/* Which machine this table prints on, and — when it will not
+                print — which cable to check. Only an assembly table has one;
+                the server sends nothing for a table that mints nothing, so a
+                welder is not shown a printer he has no button for. */}
+            {view.printer && (
+                <p
+                    className={`basis-full text-lg ${view.printer.state === 'ok' ? 'text-ink-muted' : 'font-semibold text-warning'}`}
+                >
+                    {printerLine(view.printer)}
+                </p>
+            )}
 
             <StationLoginModal
                 isOpen={loginOpen}

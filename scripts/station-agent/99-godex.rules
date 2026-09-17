@@ -1,0 +1,22 @@
+# /etc/udev/rules.d/99-godex.rules -- the assembly Godex, on the station PC.
+#
+# Copy this file to the station, put the printer's own serial in place of
+# <SERIAL>, then:
+#
+#     udevadm control --reload && udevadm trigger
+#     ls -l /dev/godex_assembly
+#
+# The serial is the one written on the printer's label and read back with
+# `udevadm info -a -n /dev/usb/lp0 | grep serial`. Keyed on the serial rather
+# than on lp0: a second USB printer, or a reboot with the cable in another
+# port, renumbers the lp nodes, and the symlink is what keeps agent.toml true.
+#
+# This rule belongs on the STATION, not on the factory server (owner decision,
+# 17.09.2026: the printer hangs off the PC of the people who print). The
+# server's own three Godex rules are a separate file on a separate machine and
+# are not touched by this one.
+#
+# GROUP/MODE are the permission the service relies on: the unit runs as
+# `printagent` with SupplementaryGroups=lp and declares no DeviceAllow=.
+
+SUBSYSTEM=="usbmisc", KERNEL=="lp*", ATTRS{serial}=="<SERIAL>", SYMLINK+="godex_assembly", GROUP="lp", MODE="0660"

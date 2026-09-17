@@ -273,9 +273,11 @@ async def test_queue_unit_labels_queues_one_job_per_serial_to_the_printer_the_ki
     registry._label_kinds["unit_qr"] = LabelKindRecord("unit_qr", "Етикетка виробу", "batteries", 5)
     serials = [mint_serial(n) for n in (7, 8, 9)]
 
-    label = await queue_unit_labels(None, serials, _battery(), date(2026, 9, 11))
+    run = await queue_unit_labels(None, serials, _battery(), date(2026, 9, 11))
 
-    assert label == SMALL.label_uk
+    assert run.printer_label == SMALL.label_uk
+    # A server printer never acks, so nothing claims to have measured it.
+    assert run.printed is None and run.unprinted == []
     assert [job["title"] for job in queue.jobs] == serials
     for job, serial in zip(queue.jobs, serials, strict=True):
         assert label_kind_for_job(job) == "unit_qr"
@@ -291,9 +293,9 @@ async def test_queue_unit_labels_defaults_to_the_spec_roll_with_the_full_label(m
     queue = _CollectingQueue()
     monkeypatch.setattr(ps, "print_queue", queue)
 
-    label = await queue_unit_labels(None, [SERIAL], _battery(), date(2026, 9, 11))
+    run = await queue_unit_labels(None, [SERIAL], _battery(), date(2026, 9, 11))
 
-    assert label == SPEC.label_uk
+    assert run.printer_label == SPEC.label_uk
     [job] = queue.jobs
     assert printer_for_job(job).code == "spec"
     rows = _text_rows(job["ezpl"])
@@ -344,7 +346,7 @@ async def test_the_printer_day_prints_one_unit_label_per_mode_on_the_chosen_mach
         ps, "probe_printer", lambda *_: {"state": PROBE_SERIAL, "device": "/dev/godex_x"}
     )
 
-    answer = await queue_test_print("batteries", unit_qr_mode=mode)
+    answer = await queue_test_print(None, "batteries", unit_qr_mode=mode)
 
     assert answer == {"state": PROBE_SERIAL, "device": "/dev/godex_x"}
     [job] = queue.jobs
@@ -378,7 +380,7 @@ async def test_each_native_test_label_names_its_data_mode_where_the_roll_has_roo
         ps, "probe_printer", lambda *_: {"state": PROBE_SERIAL, "device": "/dev/godex_x"}
     )
 
-    await queue_test_print("spec", unit_qr_mode=UNIT_QR_NATIVE)
+    await queue_test_print(None, "spec", unit_qr_mode=UNIT_QR_NATIVE)
 
     [job] = queue.jobs
     rows = _text_rows(job["ezpl"])
@@ -394,7 +396,7 @@ async def test_the_ordinary_test_print_is_still_the_text_and_bitmap_pair(monkeyp
         ps, "probe_printer", lambda *_: {"state": PROBE_SERIAL, "device": "/dev/godex_x"}
     )
 
-    await queue_test_print("spec")
+    await queue_test_print(None, "spec")
 
     [job] = queue.jobs
     assert job["ezpl"] == _build_test_print(SPEC, LabelRow("Пристрій", "/dev/godex_x"))
@@ -414,7 +416,7 @@ async def test_the_panel_route_hands_the_mode_to_the_printer_day(
 ):
     seen: dict[str, tuple[str, str | None]] = {}
 
-    async def fake_test_print(code: str, unit_qr_mode: str | None = None) -> dict:
+    async def fake_test_print(_db, code: str, unit_qr_mode: str | None = None) -> dict:
         seen["call"] = (code, unit_qr_mode)
         return {"data": {}}
 

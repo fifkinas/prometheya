@@ -38,6 +38,12 @@ interface AssemblyStationProps {
  * The serials just minted stay listed with a reprint each, for the label that
  * came out creased. A reprint keeps the serial: it is the same unit, and a new
  * number would be a second unit that was never built.
+ *
+ * Since «М-1» the run is answered, not merely queued: a printer that stopped
+ * half-way says how far it got, and «Надрукувати решту» finishes that run. It
+ * is one call for the whole remainder, never a reprint per serial — a label
+ * that never came out has nothing to reprint, and a reprint row would tell the
+ * assembler they printed something twice when they printed it once.
  */
 export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     const queryClient = useQueryClient();
@@ -45,6 +51,9 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     const [quantityText, setQuantityText] = useState('1');
     const [batch, setBatch] = useState<CreateUnitsResult | null>(null);
     const [reprints, setReprints] = useState<Record<string, ReprintState>>({});
+    /** The serials of the run that never reached paper, and the run's own sentence. */
+    const [owed, setOwed] = useState<string[]>([]);
+    const [note, setNote] = useState<string | null>(null);
 
     const batteries = useQuery({
         queryKey: productionKeys.batteries(),
@@ -75,7 +84,23 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
         onSuccess: (result) => {
             setBatch(result);
             setReprints({});
+            setOwed(result.unprinted);
+            setNote(result.detail);
         },
+        onSettled: invalidateStation,
+    });
+
+    const finish = useMutation({
+        mutationFn: (runId: number) => productionApi.finishRun(runId, code),
+        onSuccess: (result) => {
+            setOwed(result.unprinted);
+            setNote(result.detail ?? (result.unprinted.length === 0 ? 'Решту надруковано.' : null));
+            // The remainder is a run of its own, so the button that finishes IT
+            // is addressed by the new id — a table asked twice always holds the
+            // newest debt.
+            setBatch((prev) => (prev ? { ...prev, run_id: result.run_id } : prev));
+        },
+        onError: (error) => setNote(stationErrorText(error)),
         onSettled: invalidateStation,
     });
 
@@ -216,6 +241,25 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                             {`Надіслано на друк: ${batch.printer_label}`}
                         </span>
                         <p className="text-lg text-ink-muted">{batch.battery.name}</p>
+
+                        {/* The whole sentence the server built: how many of how
+                            many, what stopped, and what to do about it. */}
+                        {note && (
+                            <p role="status" className="text-lg font-semibold text-warning">
+                                {note}
+                            </p>
+                        )}
+                        {owed.length > 0 && (
+                            <Button
+                                variant="secondary"
+                                size="xl"
+                                isLoading={finish.isPending}
+                                onClick={() => finish.mutate(batch.run_id)}
+                            >
+                                Надрукувати решту
+                            </Button>
+                        )}
+
                         <ul className="flex flex-col divide-y divide-line">
                             {batch.units.map(({ serial }) => {
                                 const state = reprints[serial];
