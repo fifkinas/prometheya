@@ -380,6 +380,18 @@ def run_upgrade(bind) -> None:
 
     # --- 3. The group leader sits on the row step 1 raised ------------------
     if base is not None:
+        # Measured BEFORE the move below, and that placement is the whole
+        # point: once the UPDATE lands, the person it moved wears the base
+        # too, and the line would read «не чіпали» about somebody this file
+        # had just touched. On the plant of 14.09.2026 that is the
+        # difference between printing 0 and printing 1 about one woman.
+        already = bind.execute(
+            sa.text(
+                "SELECT count(*) FROM workers WHERE archived_at IS NULL "
+                "AND specialization = :post AND system_role = :base"
+            ).bindparams(post=LEAD_POST, base=base)
+        ).scalar()
+
         moved = bind.execute(
             sa.text(
                 "UPDATE workers SET system_role = :base, "
@@ -413,12 +425,6 @@ def run_upgrade(bind) -> None:
         # every one of them is a shape a human chose and a deploy must not
         # sweep up — and a non-zero on the third line is a card for a person to
         # look at in the morning.
-        already = bind.execute(
-            sa.text(
-                "SELECT count(*) FROM workers WHERE archived_at IS NULL "
-                "AND specialization = :post AND system_role = :base"
-            ).bindparams(post=LEAD_POST, base=base)
-        ).scalar()
         print(f"[МІГРАЦІЯ] Уже на наборі своєї посади — не чіпали: {already}")
 
         elsewhere = bind.execute(
