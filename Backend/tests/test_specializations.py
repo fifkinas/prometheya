@@ -26,6 +26,7 @@ import pytest
 from sqlalchemy.future import select
 
 from database.models import Role, Specialization, Worker
+from services.spec_order import _MANAGEMENT_HEAD
 
 pytestmark = pytest.mark.db
 
@@ -285,12 +286,44 @@ async def test_a_post_named_like_a_bundle_never_enters_the_dictionary(
 # taken from display_order. They still occupy a slot in the drag-order, so a
 # test that computes an expected DICT_ORDER_BASE offset has to count them.
 #
-# Three since «Ж-1b» (05.09.2026): «Директор» and «Керівник зміни» became rows
-# and kept the pin they already had as free-text strings, for the same reason
+# «Директор» and «Керівник зміни» became rows in «Ж-1b» (05.09.2026) and kept
+# the pin they already had as free-text strings, for the same reason
 # «Програміст» has one — the plant reads its top names first in every roster
 # and every sheet, and a director who drags his own row down «Довідник посад»
 # must not thereby move himself to the bottom of every timesheet.
-PINNED_POSTS = ("programmer", "director", "shift_supervisor")
+#
+# DERIVED, never hand-copied. It was a hand-copy until «Л-2c» (17.09.2026)
+# pinned 'hr_manager' in the module and not here: the drag test below then
+# read the head-ranked post as a dragged one and failed on the drift — which
+# is the very defect `spec_order`'s own docstring is written about. Three of
+# the map's codes are bundles that never enter the dictionary, so they never
+# appear in a payload and widening the tuple past them costs nothing.
+PINNED_POSTS = tuple(_MANAGEMENT_HEAD)
+
+
+def test_the_pinned_head_is_written_out_here_so_a_new_pin_is_deliberate():
+    """Pinning a code moves a person, so it may not happen as a refactor.
+
+    A code in `_MANAGEMENT_HEAD` stops taking its rank from the dictionary the
+    director drags, and starts reading in this fixed order in every roster,
+    every timesheet and every sheet the plant prints. That is a decision about
+    where a named human appears, so the set is written out once here and any
+    addition fails this test until somebody says which name moved and why.
+    `PINNED_POSTS` above is derived rather than copied, so this is the only
+    place the list is typed twice — on purpose.
+    """
+    assert set(_MANAGEMENT_HEAD) == {
+        "programmer",
+        "director",
+        "super_admin",
+        "shift_supervisor",
+        "sub_admin",
+        # «HR-Менеджер» the bundle, and «HR-менеджер» the post seeded by
+        # «c7e3a1d9b620» — the same person read from two columns, which is why
+        # they sit next to each other.
+        "hr",
+        "hr_manager",
+    }
 
 
 async def _manage_ids(client, headers) -> list[int]:
