@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -202,8 +202,12 @@ describe('the mark beside somebody who is no longer on the roster', () => {
         });
         renderTab();
 
-        expect(await screen.findByText('Не пройшов стажування')).toBeInTheDocument();
-        expect(screen.queryByText('Архів')).not.toBeInTheDocument();
+        // Scoped to the grid: since «Л-3» the same person is drawn twice — the
+        // table from `sm` up and a list below it — and jsdom evaluates neither
+        // media query, so both are in the document here.
+        const grid = within(await screen.findByRole('table'));
+        expect(grid.getByText('Не пройшов стажування')).toBeInTheDocument();
+        expect(grid.queryByText('Архів')).not.toBeInTheDocument();
     });
 
     it('still says «Архів» about a leaver, including one archived before the column existed', async () => {
@@ -213,8 +217,9 @@ describe('the mark beside somebody who is no longer on the roster', () => {
         });
         renderTab();
 
-        expect(await screen.findByText('Архів')).toBeInTheDocument();
-        expect(screen.queryByText('Не пройшов стажування')).not.toBeInTheDocument();
+        const grid = within(await screen.findByRole('table'));
+        expect(grid.getByText('Архів')).toBeInTheDocument();
+        expect(grid.queryByText('Не пройшов стажування')).not.toBeInTheDocument();
     });
 
     it('marks nobody who is still working', async () => {
@@ -227,5 +232,64 @@ describe('the mark beside somebody who is no longer on the roster', () => {
         await waitFor(() => expect(directorApi.getPaymentsMonth).toHaveBeenCalled());
         expect(screen.queryByText('Архів')).not.toBeInTheDocument();
         expect(screen.queryByText('Не пройшов стажування')).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Л-3»: a month is thirty-one day columns, and a phone has room for none of
+ * them. Below `sm` the grid is replaced by one row per person carrying the two
+ * figures that are actually read, and the calendar itself is one tap away in
+ * the modal the table already opened.
+ */
+describe('PaymentsTab on a phone', () => {
+    const person = (over: Record<string, unknown> = {}) => ({
+        worker_id: 31,
+        full_name: 'Бражник Станіслав',
+        specialization: 'welder',
+        is_archived: false,
+        archive_reason: null,
+        cells: {},
+        month_hours: 160,
+        month_amount: 12400,
+        debt_days: 4,
+        debt_amount: 3200,
+        ...over,
+    });
+
+    const phoneRow = () =>
+        screen.findByRole('button', { name: /^Відкрити календар оплат: Бражник С\./ });
+
+    it('captions both figures, so neither is read as the other', async () => {
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
+            ...MONTH,
+            people: [person()],
+        });
+        renderTab();
+
+        const button = await phoneRow();
+        expect(button).toHaveTextContent(/За місяць/);
+        expect(button).toHaveTextContent(/Борг .*за 4 дн\./);
+    });
+
+    it('says nothing about a debt when there is none', async () => {
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
+            ...MONTH,
+            people: [person({ debt_amount: 0, debt_days: 0 })],
+        });
+        renderTab();
+
+        expect(await phoneRow()).not.toHaveTextContent('Борг');
+    });
+
+    it('opens that person\u2019s calendar on a tap', async () => {
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
+            ...MONTH,
+            people: [person()],
+        });
+        renderTab();
+
+        await userEvent.click(await phoneRow());
+
+        expect(screen.getByRole('dialog')).toHaveAccessibleName(/Оплати: Бражник С\./);
     });
 });

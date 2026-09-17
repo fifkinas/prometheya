@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -865,5 +865,143 @@ describe('AttendanceTab presence switches follow the account', () => {
 
         expect(await screen.findByRole('alert')).toHaveTextContent('Сервер не відповідає');
         await waitFor(() => expect(useForemanStore.getState().showAbsent).toBe(true));
+    });
+});
+
+/**
+ * «Л-3»: the roster comes first on a phone.
+ *
+ * The 240px filter rail stacked above the list cost about 260px of a 640px
+ * screen, so the morning's first name began after a scroll. Below `md` the
+ * rail is hidden and the same controls are drawn inside the bottom sheet that
+ * already existed for the post chips — one set of state, two places to reach
+ * it. jsdom evaluates no media query, so what can be pinned here is the class
+ * that decides the width and the wire the controls are on; the widths
+ * themselves are the live pass at 360/390/768/1280.
+ */
+describe('AttendanceTab moves its filters to the thumb', () => {
+    /**
+     * The account's answer as well as the store: `useAttendanceVisibility`
+     * seeds the store from the session check once it lands, so a test that
+     * only set the store would have its switch turned back on under it the
+     * moment the query resolved.
+     */
+    const listsOff = (present: boolean, absent: boolean) => {
+        useForemanStore.setState({ showPresent: present, showAbsent: absent });
+        crewFixture.session.ui_settings = {
+            show_employment_tint: true,
+            show_present: present,
+            show_absent: absent,
+        };
+    };
+
+    const openSheet = async () => {
+        await userEvent.click(screen.getByRole('button', { name: 'Всі фільтри' }));
+        return screen.getByRole('dialog');
+    };
+
+    it('keeps the rail for the wall tablet and hides it below it', () => {
+        renderTab({});
+
+        // The count is part of the name, and it is what tells this switch from
+        // the one every row carries — «Присутність: {ПІБ}» starts the same way.
+        const rail = screen.getByRole('switch', { name: /^Присутні \d+$/ }).closest('div.hidden');
+        expect(rail).not.toBeNull();
+        expect(rail!.className).toContain('md:flex');
+    });
+
+    it('draws the rail\u2019s own controls inside the sheet, and only below `md`', async () => {
+        renderTab({});
+
+        const sheet = await openSheet();
+        // Both sections are there...
+        expect(within(sheet).getByRole('switch', { name: /^Присутні \d+$/ })).toBeInTheDocument();
+        expect(within(sheet).getByRole('switch', { name: /^Відсутні \d+$/ })).toBeInTheDocument();
+        expect(within(sheet).getByRole('button', { name: 'Паяльники' })).toBeInTheDocument();
+        // ...and they stop at `md`, where the rail takes over. Two copies on
+        // one screen would be two «Присутні» switches to a screen reader.
+        expect(within(sheet).getByText('Статус').parentElement!.className).toContain('md:hidden');
+        expect(within(sheet).getByText('Групи посад').parentElement!.className).toContain(
+            'md:hidden',
+        );
+    });
+
+    it('writes the sheet\u2019s switch to the same account the rail writes to', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.updateUiSettings).mockResolvedValue({
+            show_employment_tint: true,
+            show_present: true,
+            show_absent: false,
+        });
+        renderTab({});
+
+        const sheet = await openSheet();
+        await user.click(within(sheet).getByRole('switch', { name: /^Відсутні/ }));
+
+        await waitFor(() =>
+            expect(authApi.updateUiSettings).toHaveBeenCalledWith({ show_absent: false }),
+        );
+        expect(useForemanStore.getState().showAbsent).toBe(false);
+    });
+
+    it('counts an off group and an off list as two on the badge', async () => {
+        useForemanStore.setState({ activeFilters: { solderer: false } });
+        listsOff(true, false);
+        renderTab({});
+
+        expect(
+            await screen.findByRole('button', { name: 'Всі фільтри, увімкнено: 2' }),
+        ).toBeInTheDocument();
+    });
+
+    it('shows no badge when nothing is holding anybody back', () => {
+        useForemanStore.setState({ activeFilters: {}, searchQuery: '' });
+        renderTab({});
+
+        // The plain name, and no count: a badge reading «0» is a filter that
+        // is not on, announced as though it were.
+        expect(screen.getByRole('button', { name: 'Всі фільтри' })).toBeInTheDocument();
+    });
+
+    it('names an off list in the counter line, the way it names a filter', async () => {
+        useForemanStore.setState({ activeFilters: {}, searchQuery: '' });
+        listsOff(true, false);
+        renderTab({ rosterInTab: 1, tabCounts: { present: 1, absent: 3 } });
+
+        expect(await screen.findByText(/список «Відсутні» вимкнено/)).toBeInTheDocument();
+    });
+
+    it('turns both lists back on with «Показати всіх»', async () => {
+        useForemanStore.setState({ activeFilters: { welder: false } });
+        listsOff(true, false);
+        vi.mocked(authApi.updateUiSettings).mockResolvedValue({
+            show_employment_tint: true,
+            show_present: true,
+            show_absent: true,
+        });
+        renderTab({ rosterInTab: 1, tabCounts: { present: 1, absent: 3 } });
+
+        // The seeding write of this very mount is already on the counter, and
+        // nothing in this file clears it between tests.
+        vi.mocked(authApi.updateUiSettings).mockClear();
+        await userEvent.click(await screen.findByRole('button', { name: 'Показати всіх' }));
+
+        expect(useForemanStore.getState().activeFilters).toEqual({});
+        await waitFor(() => expect(useForemanStore.getState().showAbsent).toBe(true));
+        // Only the switch that was off: an absent key is «не чіпати» to the
+        // server, and «Присутні» was never turned off.
+        expect(authApi.updateUiSettings).toHaveBeenCalledWith({ show_absent: true });
+        expect(authApi.updateUiSettings).toHaveBeenCalledTimes(1);
+    });
+
+    it('offers the way to the switches when both lists are off', async () => {
+        useForemanStore.setState({ activeFilters: {}, searchQuery: '' });
+        listsOff(false, false);
+        renderTab({ workers: [], rosterInTab: 0, tabCounts: { present: 4, absent: 2 } });
+
+        expect(screen.getByText('Обидва списки вимкнено')).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Відкрити фільтри' }));
+
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
 });

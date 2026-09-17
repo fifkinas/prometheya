@@ -141,7 +141,19 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                     </Button>
                     <CardHeader
                         title={monthLabel(data?.month ?? month)}
-                        subtitle="Зелений — оплачено, жовтий — відпрацьовано й не оплачено"
+                        subtitle={
+                            <>
+                                {/* Below `sm` there is no grid to be green or
+                                    yellow, so the sentence about its colours
+                                    would be about nothing («Л-3»). */}
+                                <span className="hidden sm:inline">
+                                    Зелений — оплачено, жовтий — відпрацьовано й не оплачено
+                                </span>
+                                <span className="sm:hidden">
+                                    Торкніться прізвища — відкриється календар людини
+                                </span>
+                            </>
+                        }
                     />
                     <Button
                         variant="ghost"
@@ -183,11 +195,77 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                     </div>
                 )}
 
+                {/* One row per person, below `sm` only. Thirty-one day
+                    columns cannot be made to fit a phone, and the honest
+                    answer is not a narrower table but a different shape: the
+                    two figures that are actually read — the month and the
+                    debt — with the calendar itself one tap away in the modal
+                    this table already opens («Л-3»). */}
+                {data && data.people.length > 0 && (
+                    <ul className="divide-y divide-line sm:hidden">
+                        {data.people.map((row) => (
+                            <li key={row.worker_id}>
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        setOpenWorker({ id: row.worker_id, name: row.full_name })
+                                    }
+                                    // The whole row, not only the name: what
+                                    // the figures say is the reason to open it.
+                                    aria-label={`Відкрити календар оплат: ${shortenName(
+                                        row.full_name,
+                                    )}, за місяць ${money(row.month_amount)}${
+                                        row.debt_days > 0
+                                            ? `, борг ${money(row.debt_amount)} за ${
+                                                  row.debt_days
+                                              } дн.`
+                                            : ''
+                                    }`}
+                                    className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-surface-hover"
+                                >
+                                    <span className="flex min-w-0 flex-wrap items-center gap-2">
+                                        <span className="font-semibold">
+                                            {shortenName(row.full_name)}
+                                        </span>
+                                        {row.is_archived && (
+                                            <Badge
+                                                tone={
+                                                    row.archive_reason === 'internship_failed'
+                                                        ? WORKER_STATUS_TONE.internship_failed
+                                                        : 'neutral'
+                                                }
+                                                size="sm"
+                                            >
+                                                {row.archive_reason === 'internship_failed'
+                                                    ? WORKER_STATUS_LABELS.internship_failed
+                                                    : 'Архів'}
+                                            </Badge>
+                                        )}
+                                    </span>
+                                    {/* Both figures captioned: «12 400 ₴» over
+                                        «3 200 ₴» with nothing said is one
+                                        number read twice (docs/frontend.md). */}
+                                    <span className="tnum flex shrink-0 flex-col items-end text-xs">
+                                        <span className="text-ink-muted">
+                                            За місяць {money(row.month_amount)}
+                                        </span>
+                                        {row.debt_days > 0 && (
+                                            <span className="font-semibold text-warning">
+                                                Борг {money(row.debt_amount)} за {row.debt_days} дн.
+                                            </span>
+                                        )}
+                                    </span>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+
                 {data && data.people.length > 0 && (
                     // The month is thirty-one columns wide and the plant is
                     // read on a laptop: the table scrolls inside its own box
                     // rather than pushing the page sideways.
-                    <div className="overflow-x-auto">
+                    <div className="hidden overflow-x-auto sm:block">
                         <table className="w-full border-collapse text-sm">
                             <thead>
                                 <tr className="border-b border-line">

@@ -276,6 +276,36 @@ export default function WorkLogsTab() {
         setAmount(num);
     };
 
+    /**
+     * The row that is about to be written, said back in words before it is.
+     *
+     * Four controls stand between the top of this card and «Додати», and the
+     * one that decides whose month the row counts into — the worker's card —
+     * is the furthest from it: on a phone it is off the top of the screen by
+     * the time the quantity is typed. Half the shop shares a surname, so the
+     * card that was tapped and the card that was meant are told apart here,
+     * before the write, rather than in the history at the end of the month
+     * («Л-3»).
+     *
+     * Looked up rather than remembered from the tap: the list refetches, and a
+     * battery that has been retired since must disable the button instead of
+     * being refused by a toast after it.
+     */
+    const pickedWorker = safeWorkers.find((w) => w.id === workerId);
+    const pickedBattery = dbBatteries.find((b) => b.id === batteryId);
+    const readyToAdd = Boolean(pickedWorker && pickedBattery && taskType && amount);
+    // One sentence per reason the button is off, in the order the card is
+    // filled in — «Заповніть усі поля» named none of them.
+    const readBack = !pickedWorker
+        ? 'Оберіть працівника, щоб записати виробіток.'
+        : !pickedBattery
+          ? 'Оберіть батарею, щоб записати виробіток.'
+          : !taskType
+            ? 'Оберіть процес, щоб записати виробіток.'
+            : !amount
+              ? 'Вкажіть кількість, щоб записати виробіток.'
+              : `Записуємо: ${pickedWorker.full_name} · ${pickedBattery.name} · ${taskType}`;
+
     return (
         <div className="flex flex-col gap-5 w-full animate-fade-in pb-12">
             <WorkLogHistoryModal
@@ -335,7 +365,22 @@ export default function WorkLogsTab() {
                         ))}
                     </div>
 
-                    <div className="flex flex-col sm:flex-row gap-3 w-full mt-2">
+                    <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                        {/* The quantity is deliberately OUTSIDE the live
+                            region: a region that re-announces «1», «12», «120»
+                            is noise, and a digit changes neither who is being
+                            recorded nor what for. */}
+                        <span aria-live="polite" className="text-sm font-semibold text-ink-muted">
+                            {readBack}
+                        </span>
+                        {readyToAdd && (
+                            <span className="tnum shrink-0 text-sm font-semibold text-ink">
+                                {amount} шт
+                            </span>
+                        )}
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-3 w-full">
                         <div className="flex-1 bg-canvas rounded-lg border border-surface-hover overflow-hidden flex items-center">
                             {/* The foreman's output field: the one number on
                                 this screen, and it had no name at all. */}
@@ -353,13 +398,7 @@ export default function WorkLogsTab() {
                             size="lg"
                             variant="primary"
                             onClick={handleAdd}
-                            disabled={
-                                addWorkLogMut.isPending ||
-                                !workerId ||
-                                !batteryId ||
-                                !taskType ||
-                                !amount
-                            }
+                            disabled={addWorkLogMut.isPending || !readyToAdd}
                             isLoading={addWorkLogMut.isPending}
                             className="w-full sm:w-[200px] text-xl h-[64px] rounded-lg"
                         >

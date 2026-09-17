@@ -92,9 +92,10 @@ function renderTab() {
 
 /** Fill the form the way a foreman does: the person, the battery, the number. */
 async function fillIn(user: ReturnType<typeof userEvent.setup>, howMany: string) {
-    // Anchored: the card's name carries today's figures after the surname,
-    // and the history row below names the same person again.
-    await user.click(await screen.findByRole('button', { name: /^Тесленко Іван/ }));
+    // Anchored on the payroll number the card now leads with: the card also
+    // carries today's figures after the surname, and the history row below
+    // names the same person again.
+    await user.click(await screen.findByRole('button', { name: /^№ W-11/ }));
     await user.click(screen.getByRole('button', { name: BATTERY.name }));
     await user.type(screen.getByLabelText(AMOUNT_FIELD), howMany);
 }
@@ -258,5 +259,58 @@ describe('deleting an entry acts first and offers the way back', () => {
         await user.click(await screen.findByRole('button', { name: 'Скасувати' }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent('Зміну вже здано');
+    });
+});
+
+/**
+ * «Л-3»: the row is said back before it is written.
+ *
+ * The worker's card is four controls above «Додати» and off the top of a
+ * phone by the time the quantity is typed, and half the shop shares a
+ * surname. What used to answer a half-filled card was «Заповніть усі поля»,
+ * after the tap, naming no field.
+ */
+describe('WorkLogsTab says back what it is about to write', () => {
+    it('names what is still missing, one reason at a time', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        expect(
+            await screen.findByText('Оберіть працівника, щоб записати виробіток.'),
+        ).toBeInTheDocument();
+
+        await user.click(await screen.findByRole('button', { name: /^№ W-11/ }));
+        // The post fills the process in on the tap, so the battery is next.
+        expect(screen.getByText('Оберіть батарею, щоб записати виробіток.')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: BATTERY.name }));
+        expect(screen.getByText('Вкажіть кількість, щоб записати виробіток.')).toBeInTheDocument();
+    });
+
+    it('names the person, the battery and the process once all three are picked', async () => {
+        const user = userEvent.setup();
+        renderTab();
+        await fillIn(user, '12');
+
+        const line = screen.getByText(/^Записуємо:/);
+        expect(line).toHaveTextContent('Тесленко Іван');
+        expect(line).toHaveTextContent(BATTERY.name);
+        expect(line).toHaveTextContent('Паяння');
+        // Read out when it changes, because the person it names is the thing
+        // that can be wrong.
+        expect(line).toHaveAttribute('aria-live', 'polite');
+        // The quantity is beside it and NOT inside the live region: every
+        // digit would otherwise be announced.
+        expect(line).not.toHaveTextContent('12 шт');
+        expect(screen.getByText('12 шт')).toBeInTheDocument();
+    });
+
+    it('keeps «Додати» off until the sentence stops asking for something', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        expect(await screen.findByRole('button', { name: 'Додати' })).toBeDisabled();
+        await fillIn(user, '12');
+        expect(screen.getByRole('button', { name: 'Додати' })).toBeEnabled();
     });
 });

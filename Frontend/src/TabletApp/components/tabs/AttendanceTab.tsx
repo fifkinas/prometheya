@@ -1,15 +1,21 @@
 import { useState, useMemo } from 'react';
 import { Lock, MessageSquare, Search, SlidersHorizontal } from 'lucide-react';
 import type { OtherForemanComment, WorkerInfo } from '@/types';
-import { getWorkerSpec, TRADE_GROUPS, tradeGroupOf } from '@/lib/roles';
+import { getWorkerSpec, tradeGroupOf } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
-import { Avatar, Button, EmptyState, Input, Modal, Select, Switch } from '@/components/ui';
+import { Avatar, Badge, Button, EmptyState, Input, Modal, Select, Switch } from '@/components/ui';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 
 import AdvancedFiltersModal from '@/TabletApp/components/modals/AdvancedFiltersModal';
 import MyAttendanceBlock from '@/TabletApp/components/tabs/MyAttendanceBlock';
 import WorkerInfoModal from '@/TabletApp/components/modals/WorkerInfoModal';
 import { useAttendanceVisibility } from '@/TabletApp/components/tabs/useAttendanceVisibility';
+import {
+    MACRO_CATS,
+    chipBase,
+    chipIdle,
+    chipSelected,
+} from '@/TabletApp/components/tabs/rosterFilters';
 
 /**
  * Absence reasons and the chip each one paints.
@@ -34,28 +40,6 @@ const MINUTE_OPTIONS = [
     { value: 30, label: '30' },
     { value: 45, label: '45' },
 ];
-
-/**
- * The chips over «Групи посад», and nothing about who is in them.
- *
- * Membership used to be six spec keys written out here, which meant a post a
- * director invented — the very thing «Довідник посад» exists for — could not
- * be management however it was set up, and landed under «Інші» beside the
- * packers. The trades come from TRADE_GROUPS, shared with the output picker;
- * management comes from the server, on the people themselves.
- */
-const MACRO_CATS = [
-    { key: 'MANAGEMENT', label: 'Керівництво' },
-    ...TRADE_GROUPS.map((group) => ({ key: group.key, label: group.peopleLabel })),
-    { key: 'WORKERS', label: 'Інші' },
-];
-
-// min-h-11: these are tapped with gloves on all shift; 34px was the smallest
-// target on the whole tablet (live-browser pass, 26.08.2026).
-const chipBase =
-    'inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-full border px-4 py-1.5 text-sm font-semibold transition-colors duration-100';
-const chipSelected = 'border-accent/30 bg-accent/10 text-accent-text';
-const chipIdle = 'border-line text-ink-muted hover:text-ink';
 
 export interface AttendanceRecord {
     isPresent: boolean;
@@ -204,10 +188,44 @@ export default function AttendanceTab({
         setFiltersBatch(updates);
     };
 
-    // The post filter or the search box is holding somebody back. The two
-    // presence switches deliberately are not part of this: they are on screen,
-    // and what they are set to is plain to see.
-    const isNarrowed = filteredWorkers.length < rosterInTab;
+    // The post filter or the search box is holding somebody back.
+    const filtersNarrow = filteredWorkers.length < rosterInTab;
+
+    // The two presence switches used to be left out of this line, because they
+    // were on screen beside the list and what they were set to was plain to
+    // see. Below `md` the rail they live in is hidden and they are in the
+    // sheet, so an off switch is now exactly what a hidden post filter always
+    // was - a roster shortened from somewhere the foreman cannot see. It is
+    // named here, and the button beside it is the way back («Л-3»).
+    const narrowing: string[] = [];
+    if (filtersNarrow) narrowing.push('увімкнено фільтр');
+    if (!showPresent) narrowing.push('список «Присутні» вимкнено');
+    if (!showAbsent) narrowing.push('список «Відсутні» вимкнено');
+    const isNarrowed = narrowing.length > 0;
+
+    /**
+     * Everything that can quietly shorten the roster, undone in one tap.
+     *
+     * The two switches go through the hook rather than the store: since
+     * «К-N11» they belong to the account, so turning them back on has to reach
+     * the server the same way tapping them does.
+     */
+    const showEverybody = () => {
+        clearRosterFilters();
+        if (!showPresent) setShowPresent(true);
+        if (!showAbsent) setShowAbsent(true);
+    };
+
+    // What the «Всі фільтри» badge counts below `md`: groups switched fully
+    // off, plus each list switched off. Groups and not posts - a chip writes
+    // every post of its group at once, so counting posts would read «11» for
+    // one tap on «Паяльники».
+    const hiddenFilters =
+        MACRO_CATS.filter(
+            (cat) => (categorySpecs[cat.key]?.length ?? 0) > 0 && !isCategoryActive(cat.key),
+        ).length +
+        (showPresent ? 0 : 1) +
+        (showAbsent ? 0 : 1);
 
     // An empty list means one of four different things, and each one has a
     // different next step: both lists are switched off, a filter is holding
@@ -226,6 +244,15 @@ export default function AttendanceTab({
                 availableSpecs={availableSpecs}
                 activeFilters={activeFilters}
                 toggleFilter={toggleFilter}
+                showPresent={showPresent}
+                showAbsent={showAbsent}
+                setShowPresent={setShowPresent}
+                setShowAbsent={setShowAbsent}
+                presentCount={tabCounts.present}
+                absentCount={tabCounts.absent}
+                categorySpecs={categorySpecs}
+                isCategoryActive={isCategoryActive}
+                toggleCategory={toggleCategory}
             />
             <WorkerInfoModal
                 worker={infoModalWorker}
@@ -299,8 +326,13 @@ export default function AttendanceTab({
                 </Modal>
             )}
 
-            {/* LEFT COLUMN (FILTERS) */}
-            <div className="w-full lg:w-[240px] shrink-0 flex flex-col gap-5 lg:sticky lg:top-6">
+            {/* LEFT COLUMN (FILTERS) - the wall tablet's, from `md` up.
+                Below that it is hidden rather than reflowed: stacked above the
+                list it cost about 260px, so the morning's first name began
+                after a scroll. The same controls are drawn inside the filters
+                sheet instead - one set of state, two places to reach it, never
+                two copies of the state («Л-3»). */}
+            <div className="hidden w-full shrink-0 flex-col gap-5 md:flex lg:sticky lg:top-6 lg:w-[240px]">
                 {/* Status */}
                 <div className="flex flex-col gap-2">
                     <span className="overline pl-1">Статус</span>
@@ -364,12 +396,18 @@ export default function AttendanceTab({
                                 );
                             },
                         )}
+                        {/* «Окремі посади» and not «Всі фільтри»: from
+                            `md` up the two sections above ARE the filters, and
+                            the sheet this opens holds only the post-by-post
+                            list. The phone's button beside the search box says
+                            «Всі фільтри», because there the sheet is all of
+                            them («Л-3»). */}
                         <button
                             onClick={() => setShowAdvancedFilters(true)}
                             className={`${chipBase} ${chipIdle} inline-flex items-center gap-1.5`}
                         >
                             <SlidersHorizontal size={14} aria-hidden="true" />
-                            Всі фільтри
+                            Окремі посади
                         </button>
                     </div>
                 </div>
@@ -393,17 +431,43 @@ export default function AttendanceTab({
 
                 {/* SEARCH */}
                 <div className="sticky top-0 z-10 bg-canvas pt-1 pb-3 lg:py-0 lg:static">
-                    <div className="relative">
-                        <div className="pointer-events-none absolute inset-y-0 left-4 flex items-center">
-                            <Search size={16} aria-hidden="true" className="text-ink-muted" />
+                    <div className="flex items-center gap-2">
+                        <div className="relative min-w-0 flex-1">
+                            <div className="pointer-events-none absolute inset-y-0 left-4 flex items-center">
+                                <Search size={16} aria-hidden="true" className="text-ink-muted" />
+                            </div>
+                            <Input
+                                aria-label="Пошук працівника"
+                                placeholder="Пошук працівника (напр. Іван)…"
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                className="pl-11"
+                            />
                         </div>
-                        <Input
-                            aria-label="Пошук працівника"
-                            placeholder="Пошук працівника (напр. Іван)…"
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            className="pl-11"
-                        />
+                        {/* The only way to the status switches and the post
+                            groups below `md`. The badge counts what is holding
+                            people back right now, because a filter nobody can
+                            see is how a person goes missing from the tablet
+                            with nothing on screen to say why. */}
+                        <Button
+                            variant="secondary"
+                            size="md"
+                            onClick={() => setShowAdvancedFilters(true)}
+                            aria-label={
+                                hiddenFilters > 0
+                                    ? `Всі фільтри, увімкнено: ${hiddenFilters}`
+                                    : undefined
+                            }
+                            className="min-h-11 shrink-0 md:hidden"
+                        >
+                            <SlidersHorizontal size={16} aria-hidden="true" />
+                            Всі фільтри
+                            {hiddenFilters > 0 && (
+                                <Badge tone="neutral" size="sm">
+                                    {hiddenFilters}
+                                </Badge>
+                            )}
+                        </Button>
                     </div>
                 </div>
 
@@ -414,10 +478,10 @@ export default function AttendanceTab({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-sm font-semibold text-ink-muted">
                         Показано {filteredWorkers.length} з {rosterInTab}
-                        {isNarrowed && ' · увімкнено фільтр'}
+                        {isNarrowed && ` · ${narrowing.join(' · ')}`}
                     </span>
                     {isNarrowed && (
-                        <Button variant="secondary" size="md" onClick={clearRosterFilters}>
+                        <Button variant="secondary" size="md" onClick={showEverybody}>
                             Показати всіх
                         </Button>
                     )}
@@ -427,13 +491,25 @@ export default function AttendanceTab({
                 <div className="flex flex-col gap-2.5 pb-12">
                     {filteredWorkers.length === 0 &&
                         (bothOff ? (
-                            // No button: the two switches that answer it
-                            // are the rail right beside (or above) the list.
+                            // The comment that stood here said the two
+                            // switches were «the rail right beside», so no
+                            // button was needed. Below `md` the rail is
+                            // hidden and that stopped being true («Л-3»).
                             <EmptyState
                                 title="Обидва списки вимкнено"
                                 description="Увімкніть «Присутні» або «Відсутні», щоб побачити людей."
+                                action={
+                                    <Button
+                                        variant="secondary"
+                                        size="md"
+                                        onClick={() => setShowAdvancedFilters(true)}
+                                        className="md:hidden"
+                                    >
+                                        Відкрити фільтри
+                                    </Button>
+                                }
                             />
-                        ) : isNarrowed ? (
+                        ) : filtersNarrow ? (
                             // No button of its own: «Показати всіх» is
                             // already directly above, and two identical
                             // controls a centimetre apart is worse than one.

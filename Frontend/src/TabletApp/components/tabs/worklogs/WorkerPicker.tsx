@@ -133,7 +133,12 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
                     }
                 />
             ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 mt-2">
+                /* One column on a phone. Two cards of ~170px each turned
+                   every surname into «Кравченк…», and this is the grid that
+                   decides whose month the next row counts into — half the shop
+                   shares a surname, and the half of a name that is cut off is the
+                   half that tells them apart («Л-3»). */
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3 md:grid-cols-4">
                     {filteredWorkers.map((w: WorkerInfo) => {
                         const figures = totals?.get(w.id);
                         return (
@@ -141,15 +146,28 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
                                 key={w.id}
                                 variant={selectedId === w.id ? 'success' : 'secondary'}
                                 onClick={() => onSelect(w)}
-                                className="h-auto flex-col items-start gap-1 py-3 text-left text-sm leading-tight"
+                                className="h-auto flex-row items-center justify-between gap-2 py-3 text-left text-sm leading-tight"
                             >
-                                <span className="w-full truncate">{w.full_name}</span>
+                                {/* The number the label in his hand is printed
+                                    with, first and never wrapped. `opacity` and
+                                    not `text-ink-muted`: the selected card is
+                                    solid green, and a muted ink token on it is
+                                    unreadable. */}
+                                {w.unique_code && (
+                                    <span className="tnum shrink-0 text-xs opacity-70">
+                                        № {w.unique_code}
+                                    </span>
+                                )}
+                                {/* `break-words`, not `truncate`: a long surname
+                                    takes a second line rather than losing its
+                                    end. */}
+                                <span className="min-w-0 flex-1 break-words">{w.full_name}</span>
                                 {/* Today's figures on the card the foreman is
                                     about to tap: the panel could not answer
                                     «кого я вже записав» without scrolling to
                                     the history at the bottom of the screen. */}
                                 {figures && (figures.good > 0 || figures.defect > 0) && (
-                                    <span className="tnum flex w-full items-center gap-1.5 text-xs font-semibold">
+                                    <span className="tnum flex shrink-0 items-center gap-1.5 text-xs font-semibold">
                                         <span className="text-success">{figures.good} шт</span>
                                         {figures.defect > 0 && (
                                             <span className="text-danger">

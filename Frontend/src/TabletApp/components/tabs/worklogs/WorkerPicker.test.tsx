@@ -216,3 +216,39 @@ describe('WorkerPicker with nobody to pick', () => {
         expect(screen.queryByRole('button', { name: 'Скинути пошук' })).not.toBeInTheDocument();
     });
 });
+
+/**
+ * «Л-3»: two cards across a phone made every surname «Кравченк…», on the grid
+ * that decides whose month the next row counts into. One column below `sm`,
+ * the payroll number in front of the name, and the name wraps instead of
+ * losing its end.
+ */
+describe('WorkerPicker card tells two namesakes apart', () => {
+    const cardOf = (name: string) =>
+        screen.getByRole('button', { name: new RegExp(name) }).closest('button')!;
+
+    it('leads with the payroll number the label is printed with', () => {
+        renderPicker();
+
+        expect(screen.getByRole('button', { name: /^№ W-101 ?Шевченко Іван/ })).toBeInTheDocument();
+        expect(
+            screen.getByRole('button', { name: /^№ W-202 ?Шевченко Петро/ }),
+        ).toBeInTheDocument();
+    });
+
+    it('wraps a long surname instead of cutting its end off', () => {
+        renderPicker();
+
+        const name = screen.getByText('Шевченко Іван');
+        expect(name.className).toContain('break-words');
+        expect(name.className).not.toContain('truncate');
+    });
+
+    it('gives a phone one card per row', () => {
+        renderPicker();
+
+        const grid = cardOf('Коваль Марія').parentElement!;
+        expect(grid.className).toContain('grid-cols-1');
+        expect(grid.className).toContain('sm:grid-cols-3');
+    });
+});
