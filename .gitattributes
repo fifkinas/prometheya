@@ -17,6 +17,19 @@
 Dockerfile text eol=lf
 *.conf text eol=lf
 
+# The station agent's files are copied to a Debian PC and read by sh, systemd
+# and udev. They are not built here, so nothing in CI would catch a CR in them:
+# `#!/bin/sh` is the prestart.sh failure above, and a udev rule ending
+# `SYMLINK+="godex_assembly"` creates a device node whose name carries the CR
+# -- so the agent reports «ПК столу не бачить принтер» while the printer is
+# plugged in and lit. The install page tells the owner to scp these straight out
+# of a checkout, which on Windows is where the CR would come from.
+scripts/station-agent/prometheya-agent text eol=lf
+*.service text eol=lf
+*.rules text eol=lf
+*.toml text eol=lf
+agent.toml.example text eol=lf
+
 # .nvmrc is read by actions/setup-node and by nvm; .npmrc is copied into the
 # frontend build image. Both are one-line configs where a stray CR would end up
 # inside the value.
