@@ -85,8 +85,11 @@ beforeEach(() => {
     attendance = {};
     lastModal = null;
     // The modal's state lives in a persisted zustand store, so it outlives the
-    // render that opened it and would leak into the next test.
+    // render that opened it and would leak into the next test. The remembered
+    // tab is in the same store and outlives it the same way — which is the
+    // point of it on a tablet, and a leak here.
     useForemanStore.getState().setModalConfig({ show: false, type: null });
+    useForemanStore.getState().setForemanStep('ATTENDANCE');
 });
 
 describe('ForemanDashboard', () => {
@@ -101,7 +104,7 @@ describe('ForemanDashboard', () => {
     });
 
     it('has nothing to recall while the shift is a draft', () => {
-        renderDashboard([]);
+        renderDashboard(['submit_reports']);
         expect(screen.queryByRole('button', { name: /Відкликати/ })).not.toBeInTheDocument();
     });
 
@@ -109,7 +112,7 @@ describe('ForemanDashboard', () => {
         // Owner decision: the only way back out of `exported` that is not an
         // UPDATE typed into the database by hand.
         shiftStatus = 'exported';
-        renderDashboard([]);
+        renderDashboard(['submit_reports']);
 
         expect(screen.getByRole('button', { name: /Відкликати звіт/ })).toBeInTheDocument();
         expect(screen.getByText('Зміна: вивантажена')).toBeInTheDocument();
@@ -120,7 +123,7 @@ describe('ForemanDashboard', () => {
         // could only ever produce an error toast — «Відкликати звіт» is the way
         // out, and it sits right next to this one.
         shiftStatus = 'exported';
-        renderDashboard([]);
+        renderDashboard(['submit_reports']);
 
         expect(screen.getByRole('button', { name: /Перезаписати зміну/ })).toBeDisabled();
     });
@@ -129,7 +132,7 @@ describe('ForemanDashboard', () => {
 describe('the submit lock on the tablet holder’s own day', () => {
     it('refuses the submit while the holder has no attendance row of their own', () => {
         me = SENIOR;
-        renderDashboard([]);
+        renderDashboard(['submit_reports']);
 
         fireEvent.click(screen.getByRole('button', { name: /Зберегти зміну/ }));
 
@@ -139,7 +142,7 @@ describe('the submit lock on the tablet holder’s own day', () => {
     it('asks the ordinary question once that day has an answer', () => {
         me = SENIOR;
         attendance = { [SENIOR.id]: MARKED };
-        renderDashboard([]);
+        renderDashboard(['submit_reports']);
 
         fireEvent.click(screen.getByRole('button', { name: /Зберегти зміну/ }));
 
@@ -149,10 +152,70 @@ describe('the submit lock on the tablet holder’s own day', () => {
     it('leaves an ordinary foreman alone — he is in no roster, his own included', () => {
         // `me` stays null: «Може відмічати себе» is off for every foreman in
         // the plant today, and his presence is written by the submit itself.
-        renderDashboard([]);
+        renderDashboard(['submit_reports']);
 
         fireEvent.click(screen.getByRole('button', { name: /Зберегти зміну/ }));
 
         expect(lastModal).toEqual({ show: true, type: 'initial' });
+    });
+});
+
+/**
+ * «Л-3»: the strip is docked under the thumb below `md`, four tabs share the
+ * width of a phone, and a tab the person may not open takes a quarter of it
+ * to answer 403.
+ */
+describe('the tabs this session may actually open', () => {
+    const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
+
+    it('leaves out the tab whose right the foreman does not hold', () => {
+        renderDashboard(['submit_reports', 'print_labels']);
+
+        expect(tabNames()).toEqual(['Явка', 'Виробіток', 'Друк']);
+    });
+
+    it('adds «Штат» to whoever registers people', () => {
+        renderDashboard(['submit_reports', 'print_labels', 'register_workers']);
+
+        expect(tabNames()).toEqual(['Явка', 'Виробіток', 'Друк', 'Штат']);
+    });
+
+    it('falls back when the tablet remembers a tab this person may not open', () => {
+        // The tablet keeps the last foreman's place. A senior opening it holds
+        // fewer rights, and must land somewhere rather than on an empty panel.
+        useForemanStore.getState().setForemanStep('STAFF');
+
+        renderDashboard(['submit_reports']);
+
+        expect(screen.getByRole('tab', { name: 'Явка' })).toHaveAttribute('aria-selected', 'true');
+        // And the foreman's own place is still waiting for him: the fallback
+        // is for this render only and never writes the store back.
+        expect(useForemanStore.getState().foremanStep).toBe('STAFF');
+    });
+
+    it('is one tablist, moved by CSS and not copied', () => {
+        // Two copies — one docked, one in the flow — would be read by a screen
+        // reader as eight sections, and both would claim the same ids.
+        renderDashboard(['submit_reports', 'print_labels', 'register_workers']);
+
+        expect(screen.getAllByRole('tablist')).toHaveLength(1);
+    });
+
+    it('draws no shift chrome for a visitor who only prints', () => {
+        // `ForemanDashboardDirect` admits `print_labels` alone, and every
+        // shift route refuses it.
+        renderDashboard(['print_labels']);
+
+        expect(screen.queryByRole('button', { name: /Зберегти зміну/ })).not.toBeInTheDocument();
+        expect(screen.queryByText(/^Зміна:/)).not.toBeInTheDocument();
+        expect(tabNames()).toEqual(['Друк']);
+    });
+
+    it('renders harmlessly for a session that holds nothing at all', () => {
+        // The frame between the redirect deciding and the navigation landing.
+        renderDashboard([]);
+
+        expect(screen.getByText('Панель бригадира')).toBeInTheDocument();
+        expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
     });
 });

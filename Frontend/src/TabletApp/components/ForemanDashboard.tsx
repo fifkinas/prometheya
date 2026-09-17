@@ -9,6 +9,7 @@ import {
     SlidersHorizontal,
     UserRound,
     Users,
+    type LucideIcon,
 } from 'lucide-react';
 import type { WorkerInfo } from '@/types';
 import { Button, TabPanel, Tabs, useConfirm, useToast } from '@/components/ui';
@@ -30,44 +31,40 @@ import type { PrintFor } from '@/features/staff/printTargets';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import { ShiftStatusBar } from '@/TabletApp/components/ShiftStatusBar';
 
-const TABS = [
-    {
-        id: 'ATTENDANCE',
-        label: (
-            <>
-                <ClipboardCheck size={16} aria-hidden="true" />
-                Явка
-            </>
-        ),
-    },
-    {
-        id: 'WORK_LOGS',
-        label: (
-            <>
-                <Hammer size={16} aria-hidden="true" />
-                Виробіток
-            </>
-        ),
-    },
-    {
-        id: 'PRINT',
-        label: (
-            <>
-                <Printer size={16} aria-hidden="true" />
-                Друк
-            </>
-        ),
-    },
-    {
-        id: 'STAFF',
-        label: (
-            <>
-                <Users size={16} aria-hidden="true" />
-                Штат
-            </>
-        ),
-    },
+/**
+ * The four things this panel does, each behind the right that makes it
+ * possible («Л-3»).
+ *
+ * A tab nobody may open is not drawn at all. Below `md` these four share the
+ * width of a phone in a dock under the thumb, and «Штат» — the one a foreman
+ * has no right to — was the tab that pushed «Друк» off the edge of a 360px
+ * screen with nothing on screen to say it was there.
+ */
+const TABS: { id: ForemanStep; need: string; icon: LucideIcon; word: string }[] = [
+    { id: 'ATTENDANCE', need: 'submit_reports', icon: ClipboardCheck, word: 'Явка' },
+    { id: 'WORK_LOGS', need: 'submit_reports', icon: Hammer, word: 'Виробіток' },
+    { id: 'PRINT', need: 'print_labels', icon: Printer, word: 'Друк' },
+    { id: 'STAFF', need: 'register_workers', icon: Users, word: 'Штат' },
 ];
+
+/**
+ * Icon over word on a phone, icon beside word on the tablet.
+ *
+ * `w-full` on the word is what makes `truncate` bite: in a column flex box a
+ * child is sized by its content first, so «Виробіток» would widen its tab
+ * instead of being cut — and four tabs cannot share 360px if one of them
+ * decides how wide it is.
+ */
+function tabLabel(Icon: LucideIcon, word: string) {
+    return (
+        <span className="flex w-full min-w-0 flex-col items-center gap-0.5 md:flex-row md:justify-center md:gap-2">
+            <Icon size={18} aria-hidden="true" className="shrink-0" />
+            <span className="w-full min-w-0 truncate text-center text-xs md:w-auto md:text-sm">
+                {word}
+            </span>
+        </span>
+    );
+}
 
 export default function ForemanDashboard({
     foremanCode,
@@ -100,15 +97,32 @@ export default function ForemanDashboard({
     logoutLabel?: string;
 }) {
     const navigate = useNavigate();
-    const { state, actions, computed } = useForemanDashboard({ foremanCode });
     const { foremanStep, setForemanStep, modalConfig, setModalConfig } = useForemanStore();
+
+    const visible = TABS.filter((tab) => permissions.includes(tab.need));
+    const shows = (id: ForemanStep) => visible.some((tab) => tab.id === id);
+    // The remembered tab belongs to the device, not to the person: a tablet
+    // keeps whatever the last foreman was reading. This one's rights may be
+    // narrower, so the render falls back — and the store is left alone, or a
+    // senior walking past would erase the foreman's place on his own panel.
+    const activeTab: ForemanStep = shows(foremanStep)
+        ? foremanStep
+        : (visible[0]?.id ?? 'ATTENDANCE');
+    const canSubmit = permissions.includes('submit_reports');
+    // The shift's two bars cost 128px of a 640px screen. Below `md` they
+    // belong to the two tabs that are about the shift; from `md` up there is
+    // room and they stay on all four.
+    const shiftChrome =
+        activeTab === 'ATTENDANCE' || activeTab === 'WORK_LOGS' ? '' : 'hidden md:block';
+
+    const { state, actions, computed } = useForemanDashboard({ foremanCode, enabled: canSubmit });
     const confirm = useConfirm();
     const toast = useToast();
     const reopenShiftMut = useReopenShiftMutation();
     // Trial periods that ended overnight. Gated on the right rather than on
     // the screen: a director who opened this panel from the control panel is
     // standing at the same tablet and may answer the same question.
-    const traineePromotions = useTraineePromotionsQuery(permissions.includes('submit_reports'));
+    const traineePromotions = useTraineePromotionsQuery(canSubmit);
 
     const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
     const [profileOpen, setProfileOpen] = useState(false);
@@ -166,11 +180,21 @@ export default function ForemanDashboard({
     };
 
     return (
-        <div className="flex min-h-screen w-full justify-center overflow-x-hidden bg-canvas font-sans">
+        // `--dock-h` is one number in three places: the docked tab strip's own
+        // height, the room the content column leaves under itself, and where
+        // the save bar sits. It is declared here and not on the column because
+        // the save bar is the column's sibling, and a custom property only
+        // reaches what is inside the element that sets it.
+        <div className="flex min-h-screen w-full justify-center overflow-x-hidden bg-canvas font-sans [--dock-h:4.5rem]">
             {/* 900 was a tablet-shaped cap applied to every screen. The attendance
                 tab lays out a 240px filter rail beside the roster from `lg` up, and
                 the two of them were sharing a column narrower than a laptop. */}
-            <div className="box-border flex w-full max-w-[900px] lg:max-w-[1200px] flex-col gap-4 px-3 pt-4 sm:px-6 sm:pt-6 animate-rise pb-24">
+            {/* `animate-rise` used to sit here and now sits on the panels
+                below. It is a transform, and a transformed element is the
+                containing block of every `fixed` descendant — the docked strip
+                would have been positioned against this column and would have
+                scrolled away with it. */}
+            <div className="box-border flex w-full max-w-[900px] lg:max-w-[1200px] flex-col gap-4 px-3 pt-4 pb-[calc(var(--dock-h)+6rem)] sm:px-6 sm:pt-6 md:pb-24">
                 <ConfirmModal
                     modalConfig={modalConfig}
                     setModalConfig={setModalConfig}
@@ -243,114 +267,150 @@ export default function ForemanDashboard({
                     bar below carries the actions and nothing else now — its
                     status label was `hidden sm:flex`, so on a phone the only
                     clue was which of two words the save button had chosen. */}
-                <ShiftStatusBar
-                    status={state.shiftStatus}
-                    submittedAt={state.submittedAt}
-                    onRecall={handleReopenShift}
-                    recallPending={reopenShiftMut.isPending}
-                />
+                {canSubmit && (
+                    <div className={shiftChrome}>
+                        <ShiftStatusBar
+                            status={state.shiftStatus}
+                            submittedAt={state.submittedAt}
+                            onRecall={handleReopenShift}
+                            recallPending={reopenShiftMut.isPending}
+                        />
+                    </div>
+                )}
 
-                <Tabs
-                    tabs={TABS}
-                    active={foremanStep}
-                    onChange={(id) => setForemanStep(id as ForemanStep)}
-                    size="lg"
-                />
+                {/* Under the thumb below `md`, an ordinary row above it — and
+                    ONE element either way. Two copies would be two tablists,
+                    and a screen reader would read this panel as having eight
+                    sections. */}
+                {visible.length > 0 && (
+                    <div className="fixed inset-x-0 bottom-0 z-30 flex h-[calc(var(--dock-h)+env(safe-area-inset-bottom))] items-center border-t border-line bg-surface px-3 pb-[env(safe-area-inset-bottom)] sm:px-6 md:static md:h-auto md:border-0 md:bg-transparent md:px-0 md:pb-0">
+                        <Tabs
+                            tabs={visible.map((tab) => ({
+                                id: tab.id,
+                                label: tabLabel(tab.icon, tab.word),
+                            }))}
+                            active={activeTab}
+                            onChange={(id) => setForemanStep(id as ForemanStep)}
+                            size="lg"
+                            fill
+                            label="Розділи панелі"
+                            className="w-full"
+                        />
+                    </div>
+                )}
 
-                <TabPanel id="ATTENDANCE" active={foremanStep}>
-                    {/* Only for whoever «Може відмічати себе» is off for: they
+                <div className="animate-rise">
+                    {shows('ATTENDANCE') && (
+                        <TabPanel id="ATTENDANCE" active={activeTab}>
+                            {/* Only for whoever «Може відмічати себе» is off for: they
                         have no «Моя явка» block, and the submit still writes
                         their nine hours for them. With the switch on, saying
                         this as well would contradict the block above the list. */}
-                    {!computed.me && (
-                        <p className="mb-2 text-xs text-ink-muted">
-                            Вашу явку буде зараховано автоматично після здачі звіту.
-                        </p>
+                            {!computed.me && (
+                                <p className="mb-2 text-xs text-ink-muted">
+                                    Вашу явку буде зараховано автоматично після здачі звіту.
+                                </p>
+                            )}
+                            <AttendanceTab
+                                attendance={state.attendance}
+                                me={computed.me}
+                                filteredWorkers={computed.filteredWorkers}
+                                rosterInTab={computed.rosterInTab}
+                                tabCounts={computed.tabCounts}
+                                justMarked={computed.justMarked}
+                                availableSpecs={computed.availableSpecs}
+                                managementSpecs={computed.managementSpecs}
+                                othersComments={computed.othersComments}
+                                toggleAttendance={actions.toggleAttendance}
+                                handleHoursChange={actions.handleHoursChange}
+                                handleHoursBlur={actions.handleHoursBlur}
+                                handleMinutesChange={actions.handleMinutesChange}
+                                deleteWorker={actions.deleteWorker}
+                                onRequireAbsenceReason={(worker: WorkerInfo) => {
+                                    setSelectedWorkerForAbsence(worker);
+                                    setAbsenceModalOpen(true);
+                                }}
+                                onSaveComment={actions.saveComment}
+                            />
+                        </TabPanel>
                     )}
-                    <AttendanceTab
-                        attendance={state.attendance}
-                        me={computed.me}
-                        filteredWorkers={computed.filteredWorkers}
-                        rosterInTab={computed.rosterInTab}
-                        tabCounts={computed.tabCounts}
-                        justMarked={computed.justMarked}
-                        availableSpecs={computed.availableSpecs}
-                        managementSpecs={computed.managementSpecs}
-                        othersComments={computed.othersComments}
-                        toggleAttendance={actions.toggleAttendance}
-                        handleHoursChange={actions.handleHoursChange}
-                        handleHoursBlur={actions.handleHoursBlur}
-                        handleMinutesChange={actions.handleMinutesChange}
-                        deleteWorker={actions.deleteWorker}
-                        onRequireAbsenceReason={(worker: WorkerInfo) => {
-                            setSelectedWorkerForAbsence(worker);
-                            setAbsenceModalOpen(true);
-                        }}
-                        onSaveComment={actions.saveComment}
-                    />
-                </TabPanel>
-                <TabPanel id="WORK_LOGS" active={foremanStep}>
-                    <WorkLogsTab />
-                </TabPanel>
-                <TabPanel id="PRINT" active={foremanStep}>
-                    <PrintPanel
-                        foremanCode={foremanCode}
-                        permissions={permissions}
-                        printFor={printFor}
-                    />
-                </TabPanel>
-                <TabPanel id="STAFF" active={foremanStep}>
-                    {/* False for a foreman, and true when the owner happens to
+                    {shows('WORK_LOGS') && (
+                        <TabPanel id="WORK_LOGS" active={activeTab}>
+                            <WorkLogsTab />
+                        </TabPanel>
+                    )}
+                    {shows('PRINT') && (
+                        <TabPanel id="PRINT" active={activeTab}>
+                            <PrintPanel
+                                foremanCode={foremanCode}
+                                permissions={permissions}
+                                printFor={printFor}
+                            />
+                        </TabPanel>
+                    )}
+                    {shows('STAFF') && (
+                        <TabPanel id="STAFF" active={activeTab}>
+                            {/* False for a foreman, and true when the owner happens to
                         be standing at the tablet — the right decides, not the
                         screen. */}
-                    <RegisterWorkerPanel canSetEmployment={permissions.includes('export_salary')} />
-                </TabPanel>
+                            <RegisterWorkerPanel
+                                canSetEmployment={permissions.includes('export_salary')}
+                            />
+                        </TabPanel>
+                    )}
+                </div>
             </div>
 
-            {/* Sticky action bar — state + action as one unit, in thumb reach. */}
-            <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
-                {/* h-auto with a floor, not a fixed h-16: a closed shift puts three
+            {/* Sticky action bar — state + action as one unit, in thumb reach.
+                It now stands one dock above the floor below `md`, and back on
+                the floor from `md` up where the strip is an ordinary row. */}
+            {canSubmit && (
+                <div
+                    className={`fixed inset-x-0 bottom-[calc(var(--dock-h)+env(safe-area-inset-bottom))] z-20 border-t border-line bg-surface md:bottom-0 md:pb-[env(safe-area-inset-bottom)] ${shiftChrome}`}
+                >
+                    {/* h-auto with a floor, not a fixed h-16: a closed shift puts three
                     items in this bar, and on a 360px phone they used to overflow it
                     sideways with no way to reach the last one. */}
-                <div className="mx-auto flex min-h-16 w-full max-w-[900px] lg:max-w-[1200px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-6">
-                    {/* The state used to be repeated here as a coloured dot and
+                    <div className="mx-auto flex min-h-16 w-full max-w-[900px] lg:max-w-[1200px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-6">
+                        {/* The state used to be repeated here as a coloured dot and
                         eleven grey characters, and only from `sm` up. It is now
                         said properly at the top of the panel, so this bar is
                         the actions and nothing else. */}
-                    {/* One action only. «Відкликати» used to stand here, to the
+                        {/* One action only. «Відкликати» used to stand here, to the
                         left of this button and rendered only once the shift was
                         submitted — so it appeared under the thumb the moment the
                         submit landed, in the band the confirmation modal had just
                         been tapped in. It now lives in the status strip at the
                         top; see ShiftStatusBar. */}
-                    <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
-                        <Button
-                            variant={isSubmitted ? 'danger' : 'primary'}
-                            size="md"
-                            className="px-6"
-                            // An exported shift refuses a re-close on the server
-                            // («повторне закриття неможливе»), so offering the
-                            // button here would only produce an error toast.
-                            // «Відкликати звіт» is the way out, and it is right
-                            // next to this one.
-                            disabled={isExported}
-                            onClick={() =>
-                                setModalConfig({
-                                    show: true,
-                                    type: selfUnmarked
-                                        ? 'self-unmarked'
-                                        : isSubmitted
-                                          ? 'overwrite'
-                                          : 'initial',
-                                })
-                            }
-                        >
-                            <Save size={16} aria-hidden="true" />
-                            {isSubmitted ? 'Перезаписати зміну' : 'Зберегти зміну'}
-                        </Button>
-                    </span>
+                        <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                            <Button
+                                variant={isSubmitted ? 'danger' : 'primary'}
+                                size="md"
+                                className="px-6"
+                                // An exported shift refuses a re-close on the server
+                                // («повторне закриття неможливе»), so offering the
+                                // button here would only produce an error toast.
+                                // «Відкликати звіт» is the way out, and it is right
+                                // next to this one.
+                                disabled={isExported}
+                                onClick={() =>
+                                    setModalConfig({
+                                        show: true,
+                                        type: selfUnmarked
+                                            ? 'self-unmarked'
+                                            : isSubmitted
+                                              ? 'overwrite'
+                                              : 'initial',
+                                    })
+                                }
+                            >
+                                <Save size={16} aria-hidden="true" />
+                                {isSubmitted ? 'Перезаписати зміну' : 'Зберегти зміну'}
+                            </Button>
+                        </span>
+                    </div>
                 </div>
-            </div>
+            )}
         </div>
     );
 }

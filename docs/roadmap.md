@@ -209,9 +209,9 @@ so every yield figure there was a hypothesis. **It was read on 14.09.2026**, and
 rewrote Л-2c: no senior wears «Бригадир» (both already sit on their post's own base since Д1), the
 plant's one `sub_admin` is the group leader, and the HR manager carries the post «Груп лідер»
 while wearing the `hr` bundle. Order: Л-0 inside К wave 1's commit → Л-1 with F's `main` push,
-both on the plant since 14.09.2026 → **Л-2d next** (it is what stops three client screens reading
-the literal `sub_admin` and reading a post base as rank 0) → Л-2c in its own 06:30 window after
-Л-2d is on the plant → Л-3 beside З; Л-2a after З.
+both on the plant since 14.09.2026 → Л-2d, on the plant since 17.09.2026 (it is what stops three
+client screens reading the literal `sub_admin` and reading a post base as rank 0) → **Л-2c next**,
+in its own 06:30 window now that Л-2d is on the plant → Л-3 beside З; Л-2a after З.
 
 | Item | What | Status | Date |
 |---|---|---|---|
@@ -219,9 +219,9 @@ the literal `sub_admin` and reading a post base as rank 0) → Л-2c in its own 
 | Л-1 | One reach rule on the server (`reach_of`), `print_for` in check-session, the label role prefilled from the post, the person list inline on the cabinet's «Друк» (3 taps), `PrintTargetList` shared by both screens | deployed | 14.09.2026 |
 | Л-2a | A post that knows its trade (`specializations.leads_post_codes`), `SENIOR_TRADES` retired — after З (owner, 12.09.2026) | deferred | 12.09.2026 |
 | Л-2b | The control panel right inside «Бригадир» — not built: the panel stays per person, К-N6 keeps a hand tick across a post change (owner, 12.09.2026) | deferred | 12.09.2026 |
-| Л-2c | Ranks follow the post: «Груп лідер»'s own base raised to rank 4 with «Бригадир»'s whole set and its one wearer seated on it, both personal deviations kept; the HR manager gets the post «HR-менеджер» (owner, 14.09.2026) and is pinned seventh in `_MANAGEMENT_HEAD`; no senior moved — the census found none on «Бригадир». Data migration `c7e3a1d9b620`, harness stage `[32/35]`, `tests/test_ranks_follow_the_post.py`. HR loses three doors on that one card — rank 4 does not clear rank 4. Its own 06:30 window **after Л-2d is on the plant** | on dev | 16.09.2026 |
-| Л-2d | Bundle honesty in the UI: eight fixes, `landing` / `admin_view` computed by the server, `FOREMAN_ROLES` → `runs_a_brigade` (= `submit_reports` without the panel, read off the bundle so a hand tick never changes who receives material), and the rank travelling with every staff row so a post base is no longer read as rank 0. No migration of its own | on dev | 16.09.2026 |
-| Л-3 | The foreman's and the senior's phone: tabs docked under the thumb and filtered by right, the roster first below `md`, one-column picker with the read-back line, chevrons on the control-panel strip and an «Оплати» list | planned | |
+| Л-2c | Ranks follow the post: «Груп лідер»'s own base raised to rank 4 with «Бригадир»'s whole set and its one wearer seated on it, both personal deviations kept; the HR manager gets the post «HR-менеджер» (owner, 14.09.2026) and is pinned seventh in `_MANAGEMENT_HEAD`; no senior moved — the census found none on «Бригадир». Data migration `c7e3a1d9b620`, harness stage `[32/35]`, `tests/test_ranks_follow_the_post.py`. HR loses three doors on that one card — rank 4 does not clear rank 4. Its own 06:30 window — **Л-2d is on the plant since 17.09.2026, so the window is the only thing left to pick** | on dev | 16.09.2026 |
+| Л-2d | Bundle honesty in the UI: eight fixes, `landing` / `admin_view` computed by the server, `FOREMAN_ROLES` → `runs_a_brigade` (= `submit_reports` without the panel, read off the bundle so a hand tick never changes who receives material), and the rank travelling with every staff row so a post base is no longer read as rank 0. No migration of its own | deployed | 17.09.2026 |
+| Л-3 | The foreman's and the senior's phone: tabs docked under the thumb and filtered by right, the roster first below `md`, one-column picker with the read-back line, chevrons on the control-panel strip and an «Оплати» list. **(a) is on dev**: one docked tablist moved by CSS, `--dock-h` shared by the dock, the column's padding and the save bar, the shift chrome gated on `submit_reports`, the roster and shift queries silenced for a visitor who only prints, and `Tabs` gained `scrollHint` (live on the control panel's mobile strip and on «Друк»). (b), (c) and (d) owed | in progress | 17.09.2026 |
 
 ## Batch И — infrastructure
 

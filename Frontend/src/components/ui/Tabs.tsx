@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 import { Badge } from './Badge';
 
@@ -40,6 +41,21 @@ export interface TabsProps {
      * 28.08.2026). Use it where the tab count is small and fixed.
      */
     fill?: boolean;
+    /**
+     * Put a chevron at each edge the strip can still be scrolled towards.
+     *
+     * A scroller on a phone says nothing about what is off the edge, and the
+     * control panel's twelve sections are read at 360px by a foreman who has
+     * never seen the desktop row: «Оплати» was reachable only by guessing that
+     * a swipe would do something. A fade would be decoration — it says
+     * «there is more» and cannot be pressed; a wrap would cost three lines of
+     * a 640px screen. So it is a control, 44px, opaque, drawn only while there
+     * is somewhere to go.
+     *
+     * Off by default: a strip that fits needs nothing, and `fill` never
+     * scrolls at all.
+     */
+    scrollHint?: boolean;
 }
 
 /**
@@ -56,9 +72,14 @@ export function Tabs({
     label,
     size = 'md',
     fill = false,
+    scrollHint = false,
 }: TabsProps) {
     const listRef = useRef<HTMLDivElement>(null);
     const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
+    // Which edge still has tabs behind it. Both stay false without
+    // `scrollHint`, which is what keeps the chevrons out of every other
+    // tablist in the app.
+    const [hint, setHint] = useState({ start: false, end: false });
 
     // `badges` and not `tabs`: the array is rebuilt on every render of every
     // caller, so depending on it would re-measure on each keystroke; depending
@@ -76,9 +97,22 @@ export function Tabs({
         const list = listRef.current;
         if (!list) return;
 
+        // Read before it is stored: this runs on every scroll event, and a
+        // fresh object would re-render the whole strip for each frame of a
+        // flick that changed neither edge.
+        const readEdges = () => {
+            if (!scrollHint) return;
+            const start = list.scrollLeft > 1;
+            const end = list.scrollLeft < list.scrollWidth - list.clientWidth - 1;
+            setHint((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+        };
+
         const measure = () => {
             const el = list.querySelector<HTMLButtonElement>(`#tab-${CSS.escape(active)}`);
-            if (!el) return;
+            if (!el) {
+                readEdges();
+                return;
+            }
             setThumb({ left: el.offsetLeft, width: el.offsetWidth });
             // On a phone this row is wider than the screen and scrolls. A tab
             // selected by anything other than a tap — the remembered tab on
@@ -96,6 +130,7 @@ export function Tabs({
             const ahead = el.offsetLeft + el.offsetWidth + pad - list.clientWidth;
             if (list.scrollLeft > behind) list.scrollLeft = behind;
             else if (list.scrollLeft < ahead) list.scrollLeft = ahead;
+            readEdges();
         };
 
         measure();
@@ -110,8 +145,29 @@ export function Tabs({
         const ro = new ResizeObserver(measure);
         ro.observe(list);
         for (const el of list.querySelectorAll<HTMLButtonElement>('[role="tab"]')) ro.observe(el);
-        return () => ro.disconnect();
-    }, [active, tabs.length, badges]);
+        list.addEventListener('scroll', readEdges, { passive: true });
+        return () => {
+            ro.disconnect();
+            list.removeEventListener('scroll', readEdges);
+        };
+        // The chevrons are deliberately NOT a dependency here, although a
+        // chevron appearing adds `pl-11` and moves every tab 44px. Re-running
+        // the effect on them feeds its own output back into its own input —
+        // measuring moves `scrollLeft`, `scrollLeft` decides the chevrons, the
+        // chevrons re-run the measurement — and React stops a component at
+        // fifty of those. The observer above already covers the case: a
+        // ResizeObserver watches the CONTENT box, and padding is exactly what
+        // shrinks it.
+    }, [active, tabs.length, badges, scrollHint]);
+
+    // One screenful per press, and the strip's own width is the screenful.
+    // `scrollBy` and not `scrollLeft +=` so the row slides — a strip that
+    // jumps leaves the person to work out whether it moved by one tab or six.
+    const step = (dir: -1 | 1) => {
+        const list = listRef.current;
+        if (!list) return;
+        list.scrollBy({ left: dir * list.clientWidth, behavior: 'smooth' });
+    };
 
     const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
         const idx = tabs.findIndex((t) => t.id === active);
@@ -128,67 +184,105 @@ export function Tabs({
         listRef.current?.querySelector<HTMLButtonElement>(`#tab-${CSS.escape(tab.id)}`)?.focus();
     };
 
+    // Opaque, not translucent: it sits on top of a tab, and a chevron with the
+    // tab's label showing through it is two things in one place.
+    const chevron =
+        'absolute top-1/2 z-[2] flex h-11 w-11 -translate-y-1/2 items-center justify-center ' +
+        'rounded-sm bg-surface text-ink-muted hover:text-ink';
+
     return (
-        // The tablist itself does not take focus -- and must not, under the ARIA APG
-        // pattern: focus lives on the active tab (roving tabindex below), and keydown
-        // bubbles up here from it. The rule does not know about this case.
-        // eslint-disable-next-line jsx-a11y/interactive-supports-focus
-        <div
-            ref={listRef}
-            role="tablist"
-            aria-label={label}
-            onKeyDown={onKeyDown}
-            className={`relative flex gap-1 rounded-md border border-line bg-surface p-1 ${
-                fill ? '' : 'overflow-x-auto scrollbar-hide'
-            } ${className}`}
-        >
-            {thumb && (
-                <span
-                    aria-hidden="true"
-                    className="absolute top-1 bottom-1 left-0 rounded-sm bg-surface-raised shadow-1 transition-transform duration-200 ease-swift"
-                    style={{ width: thumb.width, transform: `translateX(${thumb.left}px)` }}
-                />
+        // The wrapper, not the tablist, is what a caller's `className` lands
+        // on — the chevrons are positioned against it and must not be children
+        // of `role="tablist"`, where a screen reader would read two buttons as
+        // two tabs.
+        <div className={`relative min-w-0 ${className}`}>
+            {hint.start && (
+                <button
+                    type="button"
+                    aria-label="Показати розділи ліворуч"
+                    onClick={() => step(-1)}
+                    className={`${chevron} left-px`}
+                >
+                    <ChevronLeft size={18} aria-hidden="true" />
+                </button>
             )}
-            {tabs.map((tab) => {
-                const selected = tab.id === active;
-                return (
-                    <button
-                        key={tab.id}
-                        role="tab"
-                        id={`tab-${tab.id}`}
-                        aria-selected={selected}
-                        aria-controls={`panel-${tab.id}`}
-                        tabIndex={selected ? 0 : -1}
-                        onClick={() => onChange(tab.id)}
-                        // `min-h-11 md:min-h-0`: 44px wherever a finger is the
-                        // pointer, and the desktop's own density above that —
-                        // a director's tablist is read at arm's length with a
-                        // mouse, and stretching every one of its ten tabs to
-                        // thumb size there buys nothing and costs a line.
-                        // `px-2` under `fill`: the two tabs are sharing a fixed
-                        // rail, and 32px of horizontal padding each is what
-                        // tipped «Присутні / Відсутні» over 240px in the first
-                        // place. The 44px target is a height, and it is kept.
-                        className={`relative z-[1] flex items-center gap-2 rounded-sm text-sm font-semibold whitespace-nowrap transition-colors duration-100 ${
-                            fill ? 'min-w-0 flex-1 basis-0 justify-center px-2' : 'shrink-0 px-4'
-                        } ${
-                            size === 'lg' ? 'min-h-11 py-2.5' : 'min-h-11 py-2.5 md:min-h-0'
-                        } ${selected ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}
-                    >
-                        {tab.label}
-                        {/* In its own element, and that is the whole reason it
+            {/* The tablist itself does not take focus -- and must not, under the ARIA APG
+                pattern: focus lives on the active tab (roving tabindex below), and keydown
+                bubbles up here from it. The rule does not know about this case. */}
+            {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus */}
+            <div
+                ref={listRef}
+                role="tablist"
+                aria-label={label}
+                onKeyDown={onKeyDown}
+                // No `scroll-smooth` here: `measure()` above moves `scrollLeft`
+                // imperatively to reveal the active tab, and a smooth scroller
+                // would animate that too — the strip would drift after every
+                // mount. The chevrons ask for their own animation instead.
+                className={`relative flex gap-1 rounded-md border border-line bg-surface p-1 ${
+                    fill ? '' : 'overflow-x-auto scrollbar-hide'
+                } ${hint.start ? 'pl-11' : ''} ${hint.end ? 'pr-11' : ''}`}
+            >
+                {thumb && (
+                    <span
+                        aria-hidden="true"
+                        className="absolute top-1 bottom-1 left-0 rounded-sm bg-surface-raised shadow-1 transition-transform duration-200 ease-swift"
+                        style={{ width: thumb.width, transform: `translateX(${thumb.left}px)` }}
+                    />
+                )}
+                {tabs.map((tab) => {
+                    const selected = tab.id === active;
+                    return (
+                        <button
+                            key={tab.id}
+                            role="tab"
+                            id={`tab-${tab.id}`}
+                            aria-selected={selected}
+                            aria-controls={`panel-${tab.id}`}
+                            tabIndex={selected ? 0 : -1}
+                            onClick={() => onChange(tab.id)}
+                            // `min-h-11 md:min-h-0`: 44px wherever a finger is the
+                            // pointer, and the desktop's own density above that —
+                            // a director's tablist is read at arm's length with a
+                            // mouse, and stretching every one of its ten tabs to
+                            // thumb size there buys nothing and costs a line.
+                            // `px-2` under `fill`: the two tabs are sharing a fixed
+                            // rail, and 32px of horizontal padding each is what
+                            // tipped «Присутні / Відсутні» over 240px in the first
+                            // place. The 44px target is a height, and it is kept.
+                            className={`relative z-[1] flex items-center gap-2 rounded-sm text-sm font-semibold whitespace-nowrap transition-colors duration-100 ${
+                                fill
+                                    ? 'min-w-0 flex-1 basis-0 justify-center px-2'
+                                    : 'shrink-0 px-4'
+                            } ${
+                                size === 'lg' ? 'min-h-11 py-2.5' : 'min-h-11 py-2.5 md:min-h-0'
+                            } ${selected ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}
+                        >
+                            {tab.label}
+                            {/* In its own element, and that is the whole reason it
                             exists here. Two bare children of a flex row are
                             merged into ONE anonymous box, so `gap-2` applied
                             to nothing and the count sat welded to the label:
                             «Усі139» (owner, 21.08.2026). */}
-                        {tab.badge !== undefined && tab.badge !== null && (
-                            <Badge tone="neutral" size="sm">
-                                {tab.badge}
-                            </Badge>
-                        )}
-                    </button>
-                );
-            })}
+                            {tab.badge !== undefined && tab.badge !== null && (
+                                <Badge tone="neutral" size="sm">
+                                    {tab.badge}
+                                </Badge>
+                            )}
+                        </button>
+                    );
+                })}
+            </div>
+            {hint.end && (
+                <button
+                    type="button"
+                    aria-label="Показати розділи праворуч"
+                    onClick={() => step(1)}
+                    className={`${chevron} right-px`}
+                >
+                    <ChevronRight size={18} aria-hidden="true" />
+                </button>
+            )}
         </div>
     );
 }

@@ -177,6 +177,11 @@ export default function TopBar({
                         }))}
                         active={active}
                         onChange={onSelect}
+                        label="Розділи"
+                        // Twelve sections at 360px. «Оплати», the last of
+                        // them, was reachable only by guessing that a swipe
+                        // would move something.
+                        scrollHint
                     />
                 </div>
             )}

@@ -2,21 +2,26 @@ import { useQuery } from '@tanstack/react-query';
 import { foremanApi } from '@/api/foreman.api';
 import { foremanKeys } from '@/api/queryKeys';
 
-// The code is taken only to gate the query on authorisation (enabled)
-export const useWorkersQuery = (workerCode: string | null) => {
+// The code is taken only to gate the query on authorisation (enabled).
+//
+// `enabled` is the second gate and it is about a right, not a session: both
+// routes are behind `submit_reports`, and the foreman panel admits a visitor
+// who holds only `print_labels` («Л-3»). Asking anyway would answer 403 twice
+// on every mount of a screen that has nothing to do with a shift.
+export const useWorkersQuery = (workerCode: string | null, enabled = true) => {
     return useQuery({
         queryKey: foremanKeys.workers(),
         queryFn: () => foremanApi.getWorkers(), // NO ARGUMENTS!
-        enabled: !!workerCode,
+        enabled: enabled && !!workerCode,
         staleTime: 1000 * 60 * 5,
     });
 };
 
-export const useCurrentShiftQuery = (workerCode: string | null) => {
+export const useCurrentShiftQuery = (workerCode: string | null, enabled = true) => {
     return useQuery({
         queryKey: foremanKeys.currentShift(),
         queryFn: () => foremanApi.getCurrentShift(), // NO ARGUMENTS!
-        enabled: !!workerCode,
+        enabled: enabled && !!workerCode,
     });
 };
 

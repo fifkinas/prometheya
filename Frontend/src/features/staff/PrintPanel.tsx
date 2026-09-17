@@ -227,7 +227,15 @@ export default function PrintPanel({
 
     return (
         <div className="mx-auto flex w-full max-w-[560px] flex-col gap-4">
-            <Tabs tabs={tabs} active={tab} onChange={(id) => setTab(id as PrintTab)} />
+            {/* Five tabs on a senior's phone, and this is the strip he
+                actually meets after tapping «Друк» in the dock. */}
+            <Tabs
+                tabs={tabs}
+                active={tab}
+                onChange={(id) => setTab(id as PrintTab)}
+                label="Що друкуємо"
+                scrollHint
+            />
 
             <TabPanel id="worker" active={tab}>
                 <Card padding="lg">

@@ -55,9 +55,42 @@ beforeEach(() => {
     });
 });
 
+/**
+ * The chevrons read three numbers and jsdom reports 0 for all three, so an
+ * edge control that exists only while there is somewhere to scroll could
+ * never appear here. This is the whole geometry they depend on.
+ *
+ * `scrollLeft` needs a setter as well as a getter: the effect moves the strip
+ * by assignment to keep the active tab visible, and assigning to a
+ * getter-only property throws in a module's strict mode.
+ */
+const SCROLL_PROPS = ['scrollWidth', 'clientWidth', 'scrollLeft'] as const;
+type Geometry = Record<(typeof SCROLL_PROPS)[number], number>;
+
+let restoreScroll: (() => void) | null = null;
+
+function stubScroll(geometry: Geometry) {
+    const saved = SCROLL_PROPS.map((name) => {
+        const original = Object.getOwnPropertyDescriptor(Element.prototype, name)!;
+        Object.defineProperty(Element.prototype, name, {
+            configurable: true,
+            get: () => geometry[name],
+            set: () => {},
+        });
+        return [name, original] as const;
+    });
+    restoreScroll = () => {
+        for (const [name, original] of saved) {
+            Object.defineProperty(Element.prototype, name, original);
+        }
+    };
+}
+
 afterEach(() => {
     Object.defineProperty(HTMLElement.prototype, 'offsetWidth', originalWidth);
     Object.defineProperty(HTMLElement.prototype, 'offsetLeft', originalLeft);
+    restoreScroll?.();
+    restoreScroll = null;
 });
 
 /** The pill is the only aria-hidden span in the row. */
@@ -135,5 +168,79 @@ describe('Tabs', () => {
 
         const attendance = screen.getByRole('tab', { name: /Явка/ });
         expect(pill(container)?.style.transform).toBe(`translateX(${attendance.offsetLeft}px)`);
+    });
+});
+
+/**
+ * «Л-3»: the control panel's twelve sections at 360px. The row scrolls, and
+ * before this nothing on screen said so — «Оплати», the last of them, was
+ * reachable only by guessing that a swipe would move something.
+ */
+describe('the chevrons that say the row goes on', () => {
+    const sections = [
+        { id: 'main', label: 'Огляд' },
+        { id: 'quality', label: 'Якість' },
+        { id: 'people', label: 'Люди' },
+        { id: 'payments', label: 'Оплати' },
+    ];
+
+    const strip = (props: { scrollHint?: boolean } = { scrollHint: true }) => (
+        <Tabs tabs={sections} active="main" onChange={() => {}} {...props} />
+    );
+
+    const chevrons = () => screen.queryAllByRole('button', { name: /Показати розділи/ });
+
+    it('draws none while the whole row is on screen', () => {
+        stubScroll({ scrollWidth: 300, clientWidth: 300, scrollLeft: 0 });
+        render(strip());
+        expect(chevrons()).toHaveLength(0);
+    });
+
+    it('offers only the far edge from the start of the row', () => {
+        stubScroll({ scrollWidth: 600, clientWidth: 300, scrollLeft: 0 });
+        render(strip());
+
+        expect(screen.getByRole('button', { name: 'Показати розділи праворуч' })).toBeVisible();
+        expect(
+            screen.queryByRole('button', { name: 'Показати розділи ліворуч' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('drops a chevron once its own edge is reached', () => {
+        stubScroll({ scrollWidth: 600, clientWidth: 300, scrollLeft: 300 });
+        render(strip());
+
+        expect(screen.getByRole('button', { name: 'Показати розділи ліворуч' })).toBeVisible();
+        expect(
+            screen.queryByRole('button', { name: 'Показати розділи праворуч' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('leaves the tablist to the tabs', () => {
+        // Inside `role="tablist"` a screen reader reads a button as a tab, so
+        // two chevrons would be announced as two more sections.
+        stubScroll({ scrollWidth: 600, clientWidth: 300, scrollLeft: 150 });
+        render(strip());
+
+        expect(chevrons()).toHaveLength(2);
+        for (const chevron of chevrons()) {
+            expect(chevron.closest('[role="tablist"]')).toBeNull();
+        }
+    });
+
+    it('stays out of a row that did not ask for it', () => {
+        stubScroll({ scrollWidth: 600, clientWidth: 300, scrollLeft: 0 });
+        render(strip({ scrollHint: false }));
+        expect(chevrons()).toHaveLength(0);
+    });
+
+    it('lands a caller’s className outside the row, where its margin belongs', () => {
+        // The dossier passes `mb-4`, and the chevrons are positioned against
+        // the element that carries it.
+        render(<Tabs tabs={sections} active="main" onChange={() => {}} className="mb-4" />);
+
+        const list = screen.getByRole('tablist');
+        expect(list).not.toHaveClass('mb-4');
+        expect(list.parentElement).toHaveClass('mb-4');
     });
 });

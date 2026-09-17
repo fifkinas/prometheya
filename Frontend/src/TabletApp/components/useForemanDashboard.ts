@@ -40,12 +40,24 @@ export const isPostVisible = (
  */
 export const LINGER_MS = 1200;
 
-export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
+export function useForemanDashboard({
+    foremanCode,
+    enabled = true,
+}: {
+    foremanCode: string;
+    /**
+     * Whether this session may read a shift at all — `submit_reports`. Both
+     * routes below are behind that right, and the panel is open to a visitor
+     * who holds only `print_labels`. Defaults to true so every existing
+     * caller and its tests keep asking.
+     */
+    enabled?: boolean;
+}) {
     const queryClient = useQueryClient();
 
     // STRICT READS FROM THE CACHE
-    const { data: workersList = [] } = useWorkersQuery(foremanCode);
-    const { data: shiftData, isError: isShiftError } = useCurrentShiftQuery(foremanCode);
+    const { data: workersList = [] } = useWorkersQuery(foremanCode, enabled);
+    const { data: shiftData, isError: isShiftError } = useCurrentShiftQuery(foremanCode, enabled);
 
     const updateAttMut = useUpdateAttendanceMutation();
     const syncShiftMut = useSyncShiftMutation();
