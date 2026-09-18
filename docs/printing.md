@@ -509,7 +509,7 @@ standing at.
 Zero acks roll the whole run back, sequence numbers burnt — which is what a serial sequence is
 for.
 
-### Two orphans and one blind spot, written down rather than papered over
+### Two orphans, written down rather than papered over
 
 - **The ack that never arrives.** The label is on the roll, the network dies before the ack. If no
   other ack of that run arrived, the transaction rolls back and the serial on that piece of paper
@@ -518,11 +518,18 @@ for.
 - **A backend restart mid-run.** The outboxes are in memory and die with the process; the request
   dies with it too, so the phone shows a connection error rather than a sentence. Nothing was
   committed. Same repair.
-- **A blocking write can hang forever.** `send_to_hardware` opens the node and writes; a Godex out
-  of paper, head open or paused stops taking bytes, and the write never returns. The agent closes
-  this for itself — `O_WRONLY | O_NONBLOCK` and a `select()` deadline per chunk — but the server's
-  own three printers still have it, and «М» did not touch that path. Recorded here as a known gap,
-  not as a fix.
+- **A blocking write used to hang forever, and no longer does (М-13, 18.09.2026).** A Godex out of
+  paper, head open or paused does not refuse a write: it stops consuming it. `send_to_hardware`
+  opened the node in blocking mode, so the worker thread waited on that write for the life of the
+  process, holding the printer's `_drain_printer` task and every job queued behind it; the repair
+  was a backend restart and the tablet showed a spinner throughout. Both sides now write the same
+  way — `O_WRONLY | O_NONBLOCK`, a `select()` before each 512-byte chunk, and a ten-second
+  deadline — and `printer_service.WRITE_DEADLINE_SECONDS` is the same number, under the same name,
+  as the agent's, pinned by a test that compares them. On the deadline the node is closed, the next
+  job opens a fresh one, and the person reads «Принтер «{назва}» не приймає дані: перевірте папір,
+  кришку головки і паузу на принтері.» — word for word what the agent path produces for its own
+  stall, so one fault reads as one cause whichever transport carried it. No retry, by the rule that
+  governs every other failure here: a machine that does not answer is a fact for a person.
 
 A late ack for a job whose id has already timed out is dropped, so a label that comes out late
 duplicates a serial the run reported as owed — the physical outcome of any reprint: one of the two

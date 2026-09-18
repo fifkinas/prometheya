@@ -1,5 +1,7 @@
 # services/printer_service.py
 import asyncio
+import os
+import select as posix_select
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -114,6 +116,39 @@ PROBE_SERIAL = "serial"  # matched by USB serial number — the good case
 PROBE_FALLBACK = "fallback"  # serial not found, but the configured path is a device
 PROBE_MISSING = "missing"  # nothing usable there: no node, or something that is not one
 PROBE_MOCK = "mock"  # emulation — printing succeeds and nothing comes out
+
+# The write itself. These three names are shared, deliberately, with
+# Backend/station_agent/agent.py: one printer family, one chunk size, one
+# deadline, so a stalled head reads the same whichever side of the wire it is
+# on. Changing a value here without changing it there is a divergence a
+# reader would have to measure to find.
+CHUNK_SIZE = 512
+CHUNK_PAUSE_SECONDS = 0.01
+WRITE_DEADLINE_SECONDS = 10.0
+
+# POSIX only. The server runs on Debian in a container; the flag is absent on
+# the Windows workstation this file is also linted and unit-tested on, where
+# no test ever opens a real node.
+O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+
+
+class StalledWriteError(OSError):
+    """The head stopped taking bytes and never started again.
+
+    A Godex out of paper, with the head cover open or sitting on pause, does
+    not refuse a write: it stops consuming it. Until 18.09.2026 this path
+    opened the node in blocking mode, so the worker thread waited on that
+    write for as long as the process lived, holding the printer's drain task
+    and every job queued behind it. The repair was a backend restart, and the
+    tablet showed a spinner the whole time. `docs/printing.md` carried it as a
+    recorded gap; the station agent had already closed it for itself.
+
+    Subclassing OSError is load-bearing for the same reason
+    NotAPrinterDeviceError does it: `_attempt_print` catches
+    `(FileNotFoundError, OSError)` and must keep catching this one, then tell
+    the three failures apart by type. Not FileNotFoundError and not
+    NotAPrinterDeviceError: the node exists and it is a printer.
+    """
 
 
 class NotAPrinterDeviceError(OSError):
@@ -328,12 +363,49 @@ def send_to_hardware(device_path: str, data: bytes):
     # silence.
     if not Path(device_path).is_char_device():
         raise NotAPrinterDeviceError(f"{device_path} існує, але це не пристрій принтера")
-    with Path(device_path).open("wb") as f:
-        chunk_size = 512
-        for i in range(0, len(data), chunk_size):
-            f.write(data[i : i + chunk_size])
-            f.flush()
-            time.sleep(0.01)
+    fd = _open_device(device_path)
+    try:
+        for start in range(0, len(data), CHUNK_SIZE):
+            _write_chunk(fd, data[start : start + CHUNK_SIZE])
+            time.sleep(CHUNK_PAUSE_SECONDS)
+    finally:
+        # Closed on the stall as well as on success: the next job opens the node
+        # again, so a printer that was refilled, re-seated or switched off and on
+        # is met with a fresh descriptor rather than the dead one this job left.
+        _close_device(fd)
+
+
+def _write_chunk(fd: int, chunk: bytes) -> None:
+    """One chunk, or the deadline."""
+    sent = 0
+    while sent < len(chunk):
+        if not _device_writable(fd):
+            raise StalledWriteError(f"принтер не приймає дані {WRITE_DEADLINE_SECONDS:.0f} с")
+        try:
+            sent += _write_device(fd, chunk[sent:])
+        except BlockingIOError:
+            # Writable, and then not: the printer's buffer filled between the
+            # two calls. Wait again rather than counting it as a stall.
+            continue
+
+
+# The four primitives are module-level and thin on purpose: they are the seam
+# the tests replace, the same seam `Device` gives the agent. Nothing in the unit
+# suite opens a real device node.
+def _open_device(path: str) -> int:
+    return os.open(path, os.O_WRONLY | O_NONBLOCK)
+
+
+def _device_writable(fd: int) -> bool:
+    return bool(posix_select.select([], [fd], [], WRITE_DEADLINE_SECONDS)[1])
+
+
+def _write_device(fd: int, chunk: bytes) -> int:
+    return os.write(fd, chunk)
+
+
+def _close_device(fd: int) -> None:
+    os.close(fd)
 
 
 async def _notify(websocket, payload: dict) -> None:
@@ -416,6 +488,13 @@ async def _attempt_print(
             message = (
                 f"Принтер «{printer.label_uk}»: шлях {port} існує, але це не пристрій "
                 f"принтера. Виправте його в картці принтера."
+            )
+        elif isinstance(exc, StalledWriteError):
+            # Word for word what the agent path produces for its own stall, so
+            # one fault reads as one cause whichever transport carried it.
+            message = (
+                f"Принтер «{printer.label_uk}» не приймає дані: перевірте папір, "
+                f"кришку головки і паузу на принтері."
             )
         else:
             message = f"Принтер «{printer.label_uk}» не відповідає. Перевірте живлення і кабель."

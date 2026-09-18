@@ -150,7 +150,7 @@ One `workplaces` row per station, made on the control panel: «Огляд» → 
 | Handheld scanner                                  | bought                  | welding                                                                                                                 |
 | 3 monitors and mounts                             | to buy                  |                                                                                                                         |
 | 1 spare scanner                                   | to buy                  | set up like the others, kept by the brigadier                                                                           |
-| An Ethernet run per station                       | to buy                  | Wi-Fi is the fallback, not the plan                                                                                     |
+| An Ethernet run per station                       | deferred                | the pilot runs on the plant Wi-Fi (owner, 18.09.2026); cabling and the rack switch at the 50+ scale-out                 |
 | `unit_qr` label stock                             | to buy                  | the roll follows the printer day's verdict: 58 × 40 on `spec`, or 65 × 20 if the third option wins (`docs/printing.md`) |
 | Laminating pouches                                | to buy                  | A4, for the QR sheet                                                                                                    |
 | A UPS for the server and the switch               | to buy                  | `docs/ups-runbook.md`                                                                                                   |

@@ -558,3 +558,139 @@ async def test_a_test_print_refuses_a_device_that_is_not_there():
 
     assert raised.value.status_code == 503
     assert "udev" in raised.value.detail
+
+
+# ---------------------------------------------------------------------------
+# «М-13»: a deadline on the server's own USB write (18.09.2026)
+#
+# A Godex out of paper, with the head cover open or on pause, stops taking
+# bytes. Until this batch `send_to_hardware` opened the node in blocking mode,
+# so the worker thread waited on that write for the life of the process,
+# holding the printer's drain task and every job behind it; the repair was a
+# backend restart and the tablet showed a spinner throughout. The station agent
+# had already closed it for itself, and `docs/printing.md` carried the server's
+# half as a recorded gap. These tests pin the close.
+#
+# None of them opens a real device node: the four primitives are the seam, the
+# same one `Device` gives the agent, and this file is also run on a Windows
+# workstation where `select` on a file descriptor is not a thing.
+# ---------------------------------------------------------------------------
+
+
+def _fake_node(monkeypatch, tmp_path, *, writable, on_write=None):
+    """A node that exists, passes for a char device, and answers as told."""
+    import services.printer_service as ps
+
+    node = tmp_path / "godex_fake"
+    node.write_bytes(b"")
+
+    written: list[bytes] = []
+    closed: list[int] = []
+
+    monkeypatch.setattr(ps.Path, "is_char_device", lambda self: True)
+    monkeypatch.setattr(ps.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(ps, "_open_device", lambda path: 7)
+    monkeypatch.setattr(ps, "_close_device", lambda fd: closed.append(fd))
+    monkeypatch.setattr(ps, "_device_writable", lambda fd: writable(len(written)))
+
+    def write(fd, chunk):
+        if on_write is not None:
+            on_write(len(written))
+        written.append(bytes(chunk))
+        return len(chunk)
+
+    monkeypatch.setattr(ps, "_write_device", write)
+    return node, written, closed
+
+
+def test_the_write_deadline_is_one_number_shared_with_the_agent():
+    # Shared by name on purpose: one printer family, one chunk size, one
+    # deadline, so a stalled head reads the same on both sides of the wire. A
+    # divergence here would otherwise have to be measured to be found.
+    from services import printer_service as ps
+    from station_agent import agent
+
+    assert ps.WRITE_DEADLINE_SECONDS == agent.WRITE_DEADLINE_SECONDS
+    assert ps.CHUNK_SIZE == agent.CHUNK_SIZE
+    assert ps.CHUNK_PAUSE_SECONDS == agent.CHUNK_PAUSE_SECONDS
+
+
+def test_a_head_that_stops_taking_bytes_gives_up_at_the_deadline(monkeypatch, tmp_path):
+    from services.printer_service import StalledWriteError, send_to_hardware
+
+    # Three chunks go out and the fourth never does — paper ran out mid-label.
+    node, written, closed = _fake_node(monkeypatch, tmp_path, writable=lambda n: n < 3)
+
+    with pytest.raises(StalledWriteError):
+        send_to_hardware(str(node), b"x" * (512 * 6))
+
+    assert len(written) == 3, "it stopped where the printer stopped"
+    assert closed == [7], "and closed the node, so the next job opens a fresh one"
+
+
+def test_a_healthy_node_takes_every_chunk_in_512_byte_pieces(monkeypatch, tmp_path):
+    from services.printer_service import send_to_hardware
+
+    node, written, closed = _fake_node(monkeypatch, tmp_path, writable=lambda n: True)
+    data = b"^L\r\n" + b"y" * 1100 + b"E\r\n"
+
+    send_to_hardware(str(node), data)
+
+    assert b"".join(written) == data, "the label arrives whole"
+    assert [len(c) for c in written[:-1]] == [512] * (len(written) - 1)
+    assert len(written[-1]) <= 512
+    assert closed == [7]
+
+
+def test_a_full_buffer_between_the_two_calls_is_waited_out_not_failed(monkeypatch, tmp_path):
+    from services.printer_service import send_to_hardware
+
+    # Writable, and then not: the printer's buffer filled between `select` and
+    # the write. That is EAGAIN, not a stall, and the label must still go out.
+    refused_once = []
+
+    def on_write(n):
+        # Once, and only once: the fake must let the chunk through on the
+        # retry, or the loop that is being tested never ends.
+        if n == 1 and not refused_once:
+            refused_once.append(True)
+            raise BlockingIOError(11, "Resource temporarily unavailable")
+
+    node, written, closed = _fake_node(
+        monkeypatch, tmp_path, writable=lambda n: True, on_write=on_write
+    )
+    data = b"z" * (512 * 3)
+
+    send_to_hardware(str(node), data)
+
+    assert b"".join(written) == data
+    assert refused_once, "the EAGAIN arm was the thing under test"
+    assert closed == [7]
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_head_names_the_paper_and_not_the_cable(monkeypatch, tmp_path):
+    # The fourth message on this path, and the only one that does not send
+    # anybody anywhere: the printer is in front of the person already, and what
+    # it needs is paper, the head cover shut or the pause button. Word for word
+    # what the agent path produces for its own stall, so one fault reads as one
+    # cause whichever transport carried it.
+    from core.printer_registry import PrinterRecord
+    from services.printer_service import StalledWriteError, _attempt_print
+
+    node, _written, _closed = _fake_node(monkeypatch, tmp_path, writable=lambda n: False)
+    starved = PrinterRecord("spec", "Великі наклейки", "254607F6", str(node), 58, 40, 3, 12, 4)
+    said = []
+
+    class Socket:
+        async def send_json(self, payload):
+            said.append(payload)
+
+    with pytest.raises(StalledWriteError):
+        await _attempt_print(b"^L\r\nE\r\n", starved, Socket())
+
+    message = said[-1]["message"]
+    assert "не приймає дані" in message
+    assert "папір" in message and "головки" in message and "паузу" in message
+    assert "кабель" not in message, "the cable is fine; the roll is not"
+    assert "udev" not in message
