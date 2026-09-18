@@ -156,6 +156,38 @@ One `workplaces` row per station, made on the control panel: «Огляд» → 
 | A UPS for the server and the switch               | to buy                  | `docs/ups-runbook.md`                                                                                                   |
 | A USB cable, bench to the assembly PC             | to buy                  | a plain 2 m printer cable — the PC stands at the bench (see below)                                                      |
 
+**The first station has no radio at all, measured 18.09.2026.** `station-solder-1` is an HP t520
+Flexible Series thin client: AMD GX-212JC, 3.3 GB RAM, a 15 GB SSD, and exactly one network
+interface — a Realtek RTL8111 Ethernet port on the `r8169` driver. `lspci` finds no wireless
+device, `lsusb` finds no adapter, and `/sys/class/net/` holds `enp1s0` and `lo` and nothing else.
+The Wi-Fi decision of 18.09.2026 therefore cannot apply to this machine as it stands: it reaches
+the plant on a cable, or on a USB wireless adapter whose driver is in the stock Debian 13 kernel.
+The other two mini-PCs are unread — check each with `lspci -nn | grep -i network` before planning
+its run. Which of the two answers the plant takes is the owner's decision and is parked in
+`docs/future-ideas.md`, «Where a station's computer physically lives».
+
+**`station-solder-1` is provisioned and accepted, 18.09.2026.** Debian 13 trixie, kernel
+`6.12.107+deb13-amd64`, on the cable at `192.168.0.245/24` (a DHCP reservation on the router).
+The instance is `station-kiosk@1_1.service` — the **code** of the soldering table as the
+`workplaces` row carries it, not its label `solder_1`. It boots into the kiosk by itself and
+answers SSH throughout; three reboots were watched end to end. Steady state, one minute after a
+cold start: `lightdm`, `ssh`, `nftables`, `unattended-upgrades` and the kiosk all `active`,
+seven to twelve Chromium processes, exactly **one** entry of `Scheduled restart` in the boot's
+journal — the unit starts before X exists and `Restart=always` catches it, which the unit file
+explains in its own comment. The console keyboard is locked out of the VTs
+(`/etc/X11/xorg.conf.d/10-kiosk.conf`, `DontVTSwitch` and `DontZap`), so the machine is reached
+over SSH and nowhere else.
+
+**One defect was found by the reboot test and is worth remembering, because it looks like broken
+hardware.** `install -d -o station -g station /home/station/.config/openbox` leaves
+`/home/station/.config` owned by **root** — the ownership flags reach the last component of the
+path only. Chromium keeps its crash-handler database under `~/.config/chromium`, not under
+`--user-data-dir`; it could not create the directory, passed an empty path to
+`chrome_crashpad_handler`, and died on its own assertion (`status=5/TRAP`) every five seconds
+forever. On the screen that is a black desktop with a mouse pointer. The repair is
+`chown -R station:station /home/station`, and the check that catches it before the PC leaves the
+bench is now the first line of the acceptance list in `scripts/station-kiosk/install.md`.
+
 **Owed — none of these is on either of the plan's lists; each was found while writing this document and needs the owner's answer before the pilot:**
 
 - **The assembly printer itself.** The plan speaks of «the new printer's serial» for the assembly Godex, and neither list says whether that fourth machine is bought.

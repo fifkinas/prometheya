@@ -4,8 +4,23 @@ One mini-PC, one monitor, one scanner, one table. The unit in this folder, `stat
 
 ## Before you start
 
-- **The table exists.** A `workplaces` row with the code this PC will serve, created as `docs/stations.md` describes (section «Creating the tables and printing their QR codes»). The code is lower-case latin, digits and underscore, at most 16 characters — `solder_1` below stands for it. The unit's instance name must be exactly that code.
+- **The table exists, and you know its code.** A `workplaces` row with the code this PC will serve, created as `docs/stations.md` describes (section «Creating the tables and printing their QR codes»). The code is lower-case latin, digits and underscore, at most 16 characters, and it is **not** the table's label. Read it out of the plant database rather than guessing it — a unit named after the label opens a page that does not exist:
+
+  ```bash
+  docker exec -i prometheya_postgres psql -U admin -d factory_db \
+    -c "select code, station_kind, label_uk from workplaces order by display_order;"
+  ```
+
+  Read on 18.09.2026 it answers two rows: `1_0` (welding, label `weld_1`) and `1_1` (soldering, label `solder_1`). So the first station's unit is `station-kiosk@1_1.service` and its page is `/station/1_1`; `1_1` stands for the code below.
 - **The PC is on the plant's network**, with a `192.168.0.x` address. For the pilot that is the plant Wi-Fi: the owner decided on 18.09.2026 that no cable is pulled and no switch is bought until the 50+ scale-out, against the recommendation and with the risk recorded — a kiosk has nobody to re-pick a network for it, and the three stations share one consumer access point with every phone in the plant. The installer joins the network itself (pick the `wl…` interface, not `enp…`), the passphrase is persisted to `/etc/network/interfaces`, and step 7 switches the card's power saving off — a sleeping radio drops the kiosk's poll and the print agent's long-poll at night. The acceptance test for the network is therefore a router power cycle outside working hours, not a cable pull. Any other network and the station answers «Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції.»
+- **The PC has the network card the plan assumes.** Check this before anything else:
+
+  ```bash
+  lspci -nn | grep -iE 'network|wireless|802.11'
+  ls /sys/class/net/
+  ```
+
+  The first station, an **HP t520 Flexible Series** thin client (AMD GX-212JC, 3.3 GB RAM, 15 GB SSD), has **no wireless hardware at all**: one Realtek RTL8111 Ethernet port, driver `r8169`, and nothing else. The Wi-Fi paragraph above does not apply to a machine like that — it reaches the plant only on a cable, and the whole of section 1b is unreachable on it. A box with no radio gets either a cable or a USB wireless adapter whose driver is in the stock kernel; which of the two is the owner's decision, and the question is parked in `docs/future-ideas.md`.
 - **The brigadier is there**, with the tablet password and a USB keyboard. The first start asks for the password once.
 
 ## 0. The BIOS, before Debian
@@ -136,7 +151,10 @@ printf 'allow-hotplug %s\niface %s inet dhcp\n    wpa-conf /etc/wpa_supplicant/w
 chmod 600 /etc/network/interfaces.d/wifi /etc/wpa_supplicant/wpa_supplicant-$WL.conf
 ifup $WL
 ip -br addr show $WL
-ping -c 3 192.168.0.109
+ping -c 2 192.168.0.1                                  # the gateway answers
+timeout 3 bash -c '</dev/tcp/192.168.0.109/80' && echo 'server answers on 80'
+getent hosts deb.debian.org                            # DNS resolves
+date                                                   # the clock is right
 ```
 
 The `sed` line is not cosmetic: `wpa_passphrase` prints the passphrase back as a `#psk=` comment,
@@ -146,11 +164,24 @@ default is already `nl80211,wext` — and no `ctrl_interface=`, which the ifupdo
 itself. A card reported as blocked is rfkill: read `/sys/class/rfkill/*/name`, then
 `echo 0 > /sys/class/rfkill/rfkillN/soft`.
 
+**Do not test the network by pinging the server.** `192.168.0.109` runs ufw and drops ICMP: a failed
+`ping 192.168.0.109` on a perfectly good connection sends the installer looking for a network fault
+that is not there. Ping the gateway, which answers, and prove the server with a TCP connection to a
+port it serves. The `date` line is not decoration either — a clock hours out of true makes every
+https mirror refuse its own certificate, and the error apt prints then talks about signatures, not
+about time. If the DHCP reservation on the router is ignored and the PC keeps taking a pool address,
+it is `dhcpcd` identifying itself by DUID rather than by MAC: add `clientid` to `/etc/dhcpcd.conf`
+and bring the interface up again.
+
 Last, swap the stick for the real mirror and pick up what the image did not carry:
 
 ```bash
-printf 'deb https://deb.debian.org/debian trixie main non-free-firmware\ndeb https://security.debian.org/debian-security trixie-security main non-free-firmware\ndeb https://deb.debian.org/debian trixie-updates main non-free-firmware\n' > /etc/apt/sources.list
-rm /etc/apt/sources.list.d/usb-installer.list
+printf '%s\n' \
+  'deb https://deb.debian.org/debian trixie main contrib non-free-firmware' \
+  'deb https://deb.debian.org/debian trixie-updates main contrib non-free-firmware' \
+  'deb https://security.debian.org/debian-security trixie-security main contrib non-free-firmware' \
+  > /etc/apt/sources.list
+grep -rl 'file:/media/usb' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f
 umount /media/usb
 apt-get update
 apt-get install -y wireless-regdb iw
@@ -159,6 +190,17 @@ apt-get install -y wireless-regdb iw
 Without `wireless-regdb` the card runs in the world regulatory domain and may not see every
 channel. `iw` is what step 7's power-saving hook calls. From here the page continues at step 2,
 with sshd already installed.
+
+Two details in that block are repairs of what went wrong on the first station, not style.
+**Delete the stick's source by what it contains, not by the name this page gave it**: it had been
+saved as `usb.list`, an `rm` naming `usb-installer.list` missed it, and every later `apt-get update`
+ended in `E: Failed to fetch file:/media/usb/dists/... File not found`. Apt keeps failing on a
+source whose medium is gone, so `apt-get install` refuses to run and the machine looks as though it
+has no network at all. **`printf '%s\n'` with one argument per line** rather than one long string
+carrying `\n`: the second form loses its newlines the moment the command travels through `ssh` and
+`sudo`, and writes all three sources onto one line, which apt then reads as one repository with
+nonsense components. https to `deb.debian.org` works from the plant — measured on the first station,
+18.09.2026 — so there is no reason to fall back to plain http.
 
 If the Wi-Fi card is not visible even to the installed system, there are two ways to get one
 session's worth of network: a temporary Ethernet cable (`dhcpcd enp…`) or the phone's USB
@@ -170,10 +212,29 @@ see at all is worth knowing before the next two machines are bought.
 ## 2. Packages
 
 ```bash
-apt install --no-install-recommends xserver-xorg lightdm lightdm-gtk-greeter openbox chromium fonts-dejavu-core
+apt-get install -y --no-install-recommends \
+  xserver-xorg xserver-xorg-video-all xserver-xorg-input-libinput xinit \
+  lightdm lightdm-gtk-greeter openbox chromium fonts-dejavu-core
 ```
 
-LightDM is there only to log the `station` user in automatically; the greeter is installed because LightDM will not start without one, even when it never shows it. Openbox is the smallest window manager Chromium's kiosk mode is happy under. `fonts-dejavu-core` covers Cyrillic. No terminal emulator is installed, on purpose: the kiosk has nothing to open one with, and nothing on this list pulls one in.
+LightDM is there only to log the `station` user in automatically; the greeter is installed because
+LightDM will not start without one, even when it never shows it. Openbox is the smallest window
+manager Chromium's kiosk mode is happy under. `fonts-dejavu-core` covers Cyrillic. No terminal
+emulator is installed, on purpose: the kiosk has nothing to open one with, and nothing on this list
+pulls one in.
+
+**Why the two driver packages are named.** `--no-install-recommends` is what keeps a desktop out of
+this machine, and it is also what would leave `xserver-xorg` without a video or an input driver:
+those are Recommends, not Depends. An X server with neither starts, finds no screen and no keyboard,
+and LightDM restarts it in a loop that reads on the monitor as a flashing cursor. Name them. On the
+first station (an HP t520, Radeon R2E) the driver that is actually loaded is `amdgpu`, but the
+metapackage is what makes sure the right one is present on the next machine, whatever it turns out
+to be.
+
+On the first station, `xserver-xorg`, `lightdm`, `openbox`, `chromium` and `unattended-upgrades`
+were all absent before this step; `sudo`, `nftables`, `python3`, `xauth` and `ca-certificates` were
+already there from the installer's standard system. `openssh-server` is checked separately — see
+section 1b, and install it **without** `--no-install-recommends`.
 
 The Ukrainian locale, which the unit's `LANG=uk_UA.UTF-8` names — Chromium's own dialogs then speak the page's language and it never offers to translate the station:
 
@@ -188,10 +249,30 @@ Openbox's right-click desktop menu is the one thing reachable on the bare deskto
 ```bash
 install -d -o station -g station /home/station/.config/openbox
 printf '<openbox_menu>\n  <menu id="root-menu" label="Menu"></menu>\n</openbox_menu>\n' > /home/station/.config/openbox/menu.xml
-chown station:station /home/station/.config/openbox/menu.xml
+chown -R station:station /home/station
 ```
 
 The user must exist first (step 3); run this block after it.
+
+**The `chown -R` is the whole home directory on purpose, and it is not decoration.** `install -d`
+with a path several levels deep applies `-o` and `-g` to the last component only: it creates
+`/home/station/.config` owned by **root** and `/home/station/.config/openbox` owned by `station`.
+Chromium does not keep its crash-handler database in `--user-data-dir`; it keeps it under
+`~/.config/chromium/Crash Reports`, which it must create. It cannot create a directory inside a
+root-owned `.config`, so it passes an empty path to its crash handler and the handler refuses to
+start. The browser then dies on its own assertion. Measured on `station-solder-1`, 18.09.2026,
+Chromium 153.0.8010.47: the unit restarted every five seconds forever, and the only visible
+reason was three lines in `journalctl -u station-kiosk@1_1.service -b`:
+
+```
+chrome_crashpad_handler: --database is required
+recvmsg: Connection reset by peer (104)
+station-kiosk@1_1.service: Main process exited, code=killed, status=5/TRAP
+```
+
+A kiosk that restarts forever shows a black screen with a mouse pointer, which reads on the shop
+floor as «PC is broken». The check that catches it is one line, and it is in section 8:
+`ls -ld /home/station /home/station/.config` — both must say `station station`.
 
 ## 3. The user
 
@@ -203,14 +284,20 @@ No password and no `sudo` group: nobody logs in as `station` by hand, and the ki
 
 ## 4. Log in automatically, never blank the screen
 
-In `/etc/lightdm/lightdm.conf`, under the `[Seat:*]` section (the keys are already there, commented out):
+A drop-in, not an edit of `/etc/lightdm/lightdm.conf` — for the reason the sshd drop-in exists in
+section 7: an edited conffile is what a package upgrade asks a question about, and the question is
+answered wrongly at 06:30. The directory does not exist until LightDM is installed, so this comes
+after step 2:
 
-```ini
+```bash
+install -d /etc/lightdm/lightdm.conf.d
+cat > /etc/lightdm/lightdm.conf.d/50-station.conf <<'EOF'
 [Seat:*]
 autologin-user=station
 autologin-user-timeout=0
 autologin-session=openbox
 xserver-command=X -s 0 -dpms
+EOF
 ```
 
 `-s 0 -dpms` turns off the X screensaver and monitor power-saving. A station whose screen went black after ten minutes still records scans, but the worker can no longer see which name they are credited to.
@@ -221,6 +308,45 @@ Make sure the PC boots into the graphical target:
 systemctl set-default graphical.target
 ```
 
+## 4b. Close what `--kiosk` leaves open
+
+`--kiosk` hides the browser's furniture; it does not take the browser away. With a keyboard at the
+table — and there is one, the acceptance test needs it — `F12` opens DevTools, `Ctrl+O` opens a file
+picker on the station's own disk, and `Ctrl+P` opens a print dialog nobody wants on a shop floor.
+None of that is closed by a command-line flag; it is closed by a managed policy, which Chromium
+reads from a directory root owns and a page cannot change:
+
+```bash
+install -d /etc/chromium/policies/managed
+cat > /etc/chromium/policies/managed/10-station.json <<'EOF'
+{
+  "DeveloperToolsAvailability": 2,
+  "URLBlocklist": ["file://*"],
+  "DownloadRestrictions": 3,
+  "PrintingEnabled": false,
+  "IncognitoModeAvailability": 1,
+  "BrowserSignin": 0,
+  "PasswordManagerEnabled": false,
+  "TranslateEnabled": false,
+  "DefaultNotificationsSetting": 2,
+  "DefaultGeolocationSetting": 2,
+  "SpellcheckEnabled": false,
+  "BookmarkBarEnabled": false,
+  "ShowHomeButton": false
+}
+EOF
+python3 -c "import json,io; json.load(io.open('/etc/chromium/policies/managed/10-station.json', encoding='utf-8')); print('policy json ok')"
+```
+
+Check the JSON before the reboot, not after: Chromium ignores a policy file it cannot parse, in
+silence, and the station then looks exactly as it did before. `chrome://policy` on the station shows
+what was actually read.
+
+`DeveloperToolsAvailability: 2` is «disallowed», `DownloadRestrictions: 3` is «block all»,
+`IncognitoModeAvailability: 1` is «disabled», `BrowserSignin: 0` is «do not allow». The two
+`Default*Setting: 2` lines refuse notifications and geolocation for every site, so nothing on the
+station can raise a permission bubble over the page.
+
 ## 5. The unit
 
 Copy `station-kiosk@.service` onto the PC, then:
@@ -228,11 +354,17 @@ Copy `station-kiosk@.service` onto the PC, then:
 ```bash
 install -m 0644 station-kiosk@.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable station-kiosk@solder_1.service
+systemctl enable station-kiosk@1_1.service
 reboot
 ```
 
-Mode `0644`: systemd warns about a unit file that is executable, and a copy made from a Windows share or a USB stick usually is.
+Mode `0644`: systemd warns about a unit file that is executable, and a copy made from a Windows
+share or a USB stick usually is.
+
+`1_1` is the **workplace code** read out of the database in «Before you start», not the table's
+label. The same code goes into the URL the unit opens, `/station/1_1`, and into the profile
+directory `/var/lib/station-kiosk/1_1`. A unit named after the label starts, opens a page the server
+does not have, and the monitor shows «Стіл не знайдено» with a code nobody recognises.
 
 The unit waits for nothing but the network. Until the autologin has put X on display `:0`, Chromium exits for want of a display and the unit tries again five seconds later; the station appears within a few seconds of the login.
 
@@ -246,29 +378,65 @@ Everything above makes the station work. This section makes it stay working, and
 being a way into the plant's network. The commands run as root on the PC.
 
 **A way in for the programmer, keys only.** The `station` user is not it — it has no password and
-no `sudo`. The account to use is the ordinary administrator Debian's installer created. From the
-programmer's own laptop, once:
+no `sudo`. The account to use is the ordinary administrator Debian's installer created — on the
+first station `svob`, uid 1000, in group `sudo`. The key goes there once, from the programmer's
+own laptop.
 
-```bash
-ssh-copy-id -i ~/.ssh/id_ed25519_prometheya_srv.pub <admin>@192.168.0.<station>
+**Windows has no `ssh-copy-id`.** Windows' own OpenSSH client ships `ssh`, `scp` and `ssh-keygen`
+and nothing else, so the usual one-liner is not available on the laptop this plant is administered
+from. Do it by hand, and do it in a way that cannot corrupt the file. In PowerShell:
+
+```powershell
+$key = Get-Content $env:USERPROFILE\.ssh\id_ed25519_prometheya_srv.pub -Raw
+ssh <admin>@192.168.0.<station> "mkdir -p ~/.ssh && chmod 700 ~/.ssh && printf '%s' '$key' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && wc -c ~/.ssh/authorized_keys"
 ```
+
+**Never pipe the key into `ssh` from PowerShell.** `Get-Content … | ssh …` prepends a UTF-8 byte
+order mark to the first line it sends, the BOM lands in front of `ssh-ed25519`, and sshd then reads
+a key type it does not know and refuses it — while `cat authorized_keys` on the station looks
+perfectly correct, because the three bytes are invisible in a terminal. The symptom is a password
+prompt that never goes away no matter how many times the key is copied. `wc -c` at the end of the
+line above is the check: an ed25519 public key with its comment is around 100 bytes, and a file
+three bytes longer than the key it holds is the BOM.
+
+If the station has not been given a key yet and password login is still on, the same copy can be
+made from the station's own side; after this section's sshd drop-in, passwords are off and the key
+is the only way in.
 
 Then, on the PC, a drop-in rather than an edit of `/etc/ssh/sshd_config` (an edit is what a package
 upgrade asks about and what somebody answers wrongly at 06:30):
 
 ```bash
-cat > /etc/ssh/sshd_config.d/10-station.conf <<'EOF'
+ADMIN=svob                       # the account the installer created; check with: ls /home
+cat > /etc/ssh/sshd_config.d/10-station.conf <<EOF
 PermitRootLogin no
 PasswordAuthentication no
 KbdInteractiveAuthentication no
-AllowUsers <admin>
+AllowUsers $ADMIN
 EOF
-sshd -t && systemctl restart ssh
+sshd -t
+sshd -T | grep -Ei '^(allowusers|passwordauthentication|permitrootlogin|kbdinteractiveauthentication)'
+systemctl restart ssh
 ```
 
-`sshd -t` before the restart is not decoration: a syntax error plus a restart is a station that can
-only be repaired with a keyboard at the table. **Do not lock yourself out** — keep the current
-session open and open a second one to prove the key works before closing the first.
+Note the unquoted `EOF` on that heredoc, and the shell variable above it. **`AllowUsers <admin>`
+written literally locks everybody out**, and it does it quietly: `sshd -t` checks syntax only, and
+`<admin>` is a syntactically valid user name. The drop-in then allows exactly one account, which
+does not exist, and the next connection is refused before it reaches the key. The repair needs a
+keyboard at the table.
+
+`sshd -t` checks the syntax; `sshd -T` prints the configuration sshd will actually use, and that is
+the line to read. It must name the real account. On the first station it reads:
+
+```
+allowusers svob
+passwordauthentication no
+kbdinteractiveauthentication no
+permitrootlogin no
+```
+
+**Do not lock yourself out** — keep the current session open and open a second one to prove the key
+works before closing the first.
 
 **The firewall: out, not in.** A station calls the server and nothing calls a station, except the
 programmer's SSH. `/etc/nftables.conf`:
@@ -283,6 +451,7 @@ table inet filter {
     ct state established,related accept
     iif lo accept
     ip protocol icmp accept
+    meta l4proto ipv6-icmp accept
     # The programmer, from the office subnet only. Drop this rule on a station
     # nobody administers over the network.
     ip saddr 192.168.0.0/24 tcp dport 22 accept
@@ -301,8 +470,31 @@ systemctl enable --now nftables
 nft list ruleset
 ```
 
+Both ICMP lines are needed. `ip protocol icmp` matches IPv4 only; IPv6 carries its own protocol
+number, and without the second line a link-local IPv6 network on the shop floor loses neighbour
+discovery and path-MTU discovery — which shows up not as «no network» but as connections that open
+and then stall on the first large response.
+
 Output is left open on purpose: the station talks to the server, to DNS, to NTP and to Debian's
 mirrors, and a station that cannot reach `deb.debian.org` stops getting security updates silently.
+
+**The cable must come up at boot, with nothing plugged in yet.** A station is switched on by
+whoever arrives first, and the switch it hangs on may still be starting. `allow-hotplug` brings an
+interface up when the kernel reports the device — which it does not do when the cable is dead at
+boot, so the PC comes up with no address and the kiosk shows a connection error until somebody
+notices. `auto` brings it up regardless and the DHCP client keeps trying:
+
+```bash
+cat > /etc/network/interfaces.d/eth <<'EOF'
+auto enp1s0
+iface enp1s0 inet dhcp
+EOF
+chmod 0644 /etc/network/interfaces.d/eth
+```
+
+The interface name is whatever `ls /sys/class/net/` shows — on the first station `enp1s0`, a
+Realtek RTL8111 on the `r8169` driver. It is not `eth0` on Debian 13 and writing `eth0` here gives a
+station with no network and no error message.
 
 **Security updates, but never a reboot during a shift:**
 
@@ -347,32 +539,122 @@ EOF
 It locks the programmer out of the console too — that is the trade, and it is why SSH is set up
 first. To undo it: remove the file over SSH and `systemctl restart lightdm`.
 
+## 7b. Getting in later, when something is wrong
+
+The point of section 7 is not hardening for its own sake: it is that the station can be reached from
+a desk at any moment and asked what is wrong, without walking to the table and without a keyboard.
+What that takes in practice:
+
+```bash
+ssh -i ~/.ssh/id_ed25519_prometheya_srv svob@192.168.0.<station>
+systemctl status station-kiosk@1_1.service     # is the kiosk running, and since when
+journalctl -u station-kiosk@1_1.service -b     # why it is restarting, this boot
+journalctl -u lightdm -b | tail -40            # X did not start
+ip -br addr; ip route                          # the network as the PC sees it
+systemctl is-enabled ssh nftables unattended-upgrades station-kiosk@1_1.service
+```
+
+**Two things in that journal are noise, and both look like the fault.** A healthy station prints
+them on every start:
+
+```
+Failed to connect to the bus: Could not parse server address: Unknown address type
+Failed to call method: org.freedesktop.DBus.NameHasOwner
+```
+
+A system unit has no session bus, so Chromium asks for one, is told no, and carries on. The line
+about `org.freedesktop.UPower` is the same thing: a thin client has no battery. What a genuine
+fault looks like instead is the unit never reaching `active` — `systemctl is-active
+station-kiosk@1_1.service` answering `activating` for longer than a minute after boot, with the
+restart counter climbing. **One restart per boot is normal** and is not a fault: the unit starts
+before LightDM has put X on `:0`, Chromium exits for want of a display, and `Restart=always`
+brings it back five seconds later — the unit file says so in its own comment.
+
+**The administrator account has a password and `sudo` asks for it**, which is right, and which also
+means a remote session cannot run a root command on its own. Three ways to live with that, and the
+plant's choice is the third:
+
+1. Type the password into an interactive `ssh` session by hand. Correct, and useless for anything
+   scripted or run from a laptop by somebody who is not the owner.
+2. `NOPASSWD` in `/etc/sudoers.d/`, permanently. One line, and it turns every foothold on that
+   account into root on the station.
+3. **A temporary `NOPASSWD` line for the setup, removed when the setup is over** — the choice made
+   on 18.09.2026 for the first station. The owner types it himself, in a session of his own:
+
+   ```bash
+   echo 'svob ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/90-svob >/dev/null
+   sudo chmod 0440 /etc/sudoers.d/90-svob
+   ```
+
+   and removes it at the end:
+
+   ```bash
+   sudo rm -f /etc/sudoers.d/90-svob
+   sudo -n true; echo "exit $? — 1 means the password is required again"
+   ```
+
+   Never edit `/etc/sudoers` itself for this. A syntax error there breaks `sudo` for everybody on
+   the machine, and the repair needs a root shell the station does not offer.
+
+**What replaces it once the setup is over — two groups, and no `sudo` rule at all** (decided
+18.09.2026, done on `station-solder-1`). Everything a person needs in order to answer «what is
+wrong with this station» is readable without root, provided the account is in the right groups:
+
+```bash
+usermod -aG adm,systemd-journal svob
+rm -f /etc/sudoers.d/90-svob
+```
+
+After the next login, `journalctl -u station-kiosk@1_1.service -b`, `journalctl -k` (which is
+what `dmesg` would have shown), `systemctl status`, `systemctl is-active`, `is-enabled`, `ip` and
+`ss` all answer for an ordinary session. `systemd-journal` is the group systemd itself names in
+the notice it prints when a journal is read without it. This is narrower than a `NOPASSWD` list
+of the same commands would be, for a reason worth stating: `sudo journalctl` opens a pager **as
+root**, and a pager runs shell commands (`!sh`) — a read-only allowance on the wrong command is a
+root shell. Group membership grants the read and nothing else. What it deliberately does not
+grant: restarting a unit, editing a file, `nft list ruleset`, reading `sshd_config.d`. Those are
+setup work, and setup is done by the owner in a session of his own.
+
+What is worth keeping after the removal is the narrow version — the read-only diagnostics above,
+without a password, and nothing else:
+
+```
+svob ALL=(ALL) NOPASSWD: /usr/bin/journalctl, /usr/bin/systemctl status *, /usr/bin/dmesg, /usr/bin/ss, /usr/sbin/ip
+```
+
+That answers «what is wrong with this station» from a desk at any hour and grants no write anywhere.
+Whether to install it is the owner's call, not the installer's.
+
 ## 8. Acceptance, before the PC goes to its table
 
 Each of these is part of the pilot's hardware acceptance (plan, «Hardware acceptance (З)»):
 
-1. `systemctl restart station-kiosk@solder_1.service` — the station comes back **without** asking for the password.
-2. `reboot` — the same. If the lock comes back after either, the profile is not surviving: see «The station asks for the password after every reboot» in `docs/stations.md`.
-3. A printed `unit_qr` label, read at bench distance with this station's scanner, arrives as exactly ten digits followed by Enter. The station either records it or refuses it with a sentence that names the pack. «Номер виробу — рівно 10 цифр. Відскануйте етикетку ще раз.» for a label that is fine means the scanner adds a prefix or suffix of its own: set it back to no prefix and an Enter (CR) suffix.
-4. Unplug the network cable: the header badge says «Немає зв'язку» and the last screen stays up. Plug it back: the station recovers within half a minute without a touch.
-5. **Pull the PC's power plug** — not `reboot`: a clean shutdown is not what is being tested — and plug it back in. The station comes back without the password, and no bar or bubble offering to restore pages covers any part of it. The unit carries `--disable-session-crashed-bubble` for exactly this, but current Chromium is reported to ignore that flag in kiosk mode (Chromium issue 41150021), so this step is where it is found out. If such a bar appears, the PC does not go to its table: record it for the owner, because the plan fixes the command line and replacing the flag (for example with `--hide-crash-restore-bubble`) is the owner's decision.
-6. The hardening of step 7, from the programmer's laptop: `ssh <admin>@<ip>` lands with the key, `ssh -o PreferredAuthentications=password <admin>@<ip>` is refused, and `nmap` (or a plain `telnet <ip> 5900`) finds nothing open but 22. On the PC: `systemctl is-enabled nftables unattended-upgrades` answers `enabled` twice, `systemctl is-enabled sleep.target` answers `masked`, and `Ctrl+Alt+F2` at the keyboard does not leave the kiosk. A station that fails any of these goes to its table anyway if the shop needs it — but the line is written down and repaired over SSH, not forgotten.
+1. `ls -ld /home/station /home/station/.config` — both answer `station station`, and
+   `journalctl -u station-kiosk@1_1.service -b | grep -c 'Scheduled restart'` answers 0 or 1 a
+   minute after boot. A root-owned `.config` makes Chromium die on its own assertion every five
+   seconds (section 2), and every test below then passes or fails for the wrong reason.
+2. `systemctl restart station-kiosk@1_1.service` — the station comes back **without** asking for the password.
+3. `reboot` — the same. If the lock comes back after either, the profile is not surviving: see «The station asks for the password after every reboot» in `docs/stations.md`.
+4. A printed `unit_qr` label, read at bench distance with this station's scanner, arrives as exactly ten digits followed by Enter. The station either records it or refuses it with a sentence that names the pack. «Номер виробу — рівно 10 цифр. Відскануйте етикетку ще раз.» for a label that is fine means the scanner adds a prefix or suffix of its own: set it back to no prefix and an Enter (CR) suffix.
+5. Unplug the network cable: the header badge says «Немає зв'язку» and the last screen stays up. Plug it back: the station recovers within half a minute without a touch.
+6. **Pull the PC's power plug** — not `reboot`: a clean shutdown is not what is being tested — and plug it back in. The station comes back without the password, and no bar or bubble offering to restore pages covers any part of it. The unit carries `--disable-session-crashed-bubble` for exactly this, but current Chromium is reported to ignore that flag in kiosk mode (Chromium issue 41150021), so this step is where it is found out. If such a bar appears, the PC does not go to its table: record it for the owner, because the plan fixes the command line and replacing the flag (for example with `--hide-crash-restore-bubble`) is the owner's decision.
+7. The hardening of step 7, from the programmer's laptop: `ssh <admin>@<ip>` lands with the key, `ssh -o PreferredAuthentications=password <admin>@<ip>` is refused, and `nmap` (or a plain `telnet <ip> 5900`) finds nothing open but 22. On the PC: `systemctl is-enabled nftables unattended-upgrades` answers `enabled` twice, `systemctl is-enabled sleep.target` answers `masked`, and `Ctrl+Alt+F2` at the keyboard does not leave the kiosk. A station that fails any of these goes to its table anyway if the shop needs it — but the line is written down and repaired over SSH, not forgotten.
 
 ## Day-to-day
 
 **Logs and state:**
 
 ```bash
-systemctl status station-kiosk@solder_1.service
-journalctl -u station-kiosk@solder_1.service -b
+systemctl status station-kiosk@1_1.service
+journalctl -u station-kiosk@1_1.service -b
 ```
 
 **Moving the PC to another table** is a different instance, and a different instance is a different profile — the new one asks for the password once:
 
 ```bash
-systemctl disable --now station-kiosk@solder_1.service
-systemctl enable --now station-kiosk@weld_1.service
-rm -rf /var/lib/station-kiosk/solder_1
+systemctl disable --now station-kiosk@1_1.service
+systemctl enable --now station-kiosk@1_0.service
+rm -rf /var/lib/station-kiosk/1_1
 ```
 
 The last line deletes the old profile, which still holds a working kiosk cookie. A credential with nothing left to do is not left lying on a PC in the shop.
@@ -381,7 +663,7 @@ The last line deletes the old profile, which still holds a working kiosk cookie.
 
 ```bash
 apt update && apt install --only-upgrade chromium
-systemctl restart station-kiosk@solder_1.service
+systemctl restart station-kiosk@1_1.service
 ```
 
-**Do not rename the PC after the first start.** Chromium stamps the profile's lock with the host name and refuses a profile that looks locked by another computer; the unit then restarts it forever. If it has happened: `systemctl stop station-kiosk@solder_1.service`, `rm /var/lib/station-kiosk/solder_1/Singleton*`, `systemctl start station-kiosk@solder_1.service`.
+**Do not rename the PC after the first start.** Chromium stamps the profile's lock with the host name and refuses a profile that looks locked by another computer; the unit then restarts it forever. If it has happened: `systemctl stop station-kiosk@1_1.service`, `rm /var/lib/station-kiosk/1_1/Singleton*`, `systemctl start station-kiosk@1_1.service`.

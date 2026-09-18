@@ -3,7 +3,7 @@
 # The instance name is the workplace code, exactly as the `workplaces` row
 # carries it (lower-case latin, digits and underscore, up to 16 characters):
 #
-#     systemctl enable --now station-kiosk@solder_1.service
+#     systemctl enable --now station-kiosk@1_1.service
 #
 # Installing it on a mini-PC: scripts/station-kiosk/install.md.
 # Why each flag is here, and what to do when a station refuses: docs/stations.md.
