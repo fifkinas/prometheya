@@ -1,6 +1,6 @@
 # Installing a station kiosk on a mini-PC
 
-One mini-PC, one monitor, one scanner, one table. The unit in this folder, `station-kiosk@.service`, opens `http://192.168.0.109/station/<code>` full-screen as an unprivileged user and restarts it whenever it exits. What each flag is for, what the station's refusals mean and the rules around it are in `docs/stations.md`; this file is only the install.
+One mini-PC, one monitor, one scanner, one table. The unit in this folder, `station-kiosk@.service`, opens `https://svarog.net.ua/station/<code>` full-screen as an unprivileged user and restarts it whenever it exits. What each flag is for, what the station's refusals mean and the rules around it are in `docs/stations.md`; this file is only the install.
 
 ## Before you start
 
@@ -371,6 +371,29 @@ The unit waits for nothing but the network. Until the autologin has put X on dis
 ## 6. The first start
 
 The monitor shows the station's lock: «Станцію заблоковано. Введіть пароль планшета.» above the tablet's own unlock card («Планшет заблоковано»). The brigadier types the tablet password with the keyboard and presses «Розблокувати». The screen moves on to the station by itself.
+
+**If it does not - the password is right and the screen locks again.** That is the `Secure` cookie,
+not the password. The plant runs `COOKIE_SECURE=true`, so the kiosk cookie is stored only over
+https; a unit still pointing at `http://192.168.0.109/station/<code>` gets a successful unlock and
+then a 401 on every request after it, for ever, with nothing on the monitor to say so. Read it from
+a desk instead, on the server:
+
+```bash
+docker logs --tail 400 prometheya_frontend 2>&1 | grep 192.168.0.<station>
+```
+
+`POST /api/v1/auth/kiosk-unlock` answering `200` with the next line's
+`GET /api/v1/production/station/<code>` answering `401` is that failure and no other. The repair is
+the unit's address, on the station, as root:
+
+```bash
+sed -i 's|http://192.168.0.109/station/%i|https://svarog.net.ua/station/%i|' /etc/systemd/system/station-kiosk@.service
+systemctl daemon-reload
+systemctl restart station-kiosk@<code>.service
+```
+
+A cookie belongs to one origin, so the tablet password is typed once more after the change - and
+then it holds for a year. Measured on station-solder-1, 18.09.2026.
 
 ## 7. The box itself
 

@@ -52,7 +52,14 @@ StateDirectoryMode=0700
 # --user-data-dir is load-bearing: the one-year kiosk cookie lives in this
 # profile, and a profile that does not survive a reboot is a station asking
 # the brigadier for the tablet password every morning.
-ExecStart=/usr/bin/chromium --kiosk --user-data-dir=/var/lib/station-kiosk/%i --noerrdialogs --disable-session-crashed-bubble --password-store=basic http://192.168.0.109/station/%i
+# The address is the public name over https, not the server's LAN IP. The
+# plant runs COOKIE_SECURE=true, so that same kiosk cookie carries the Secure
+# flag, and no browser stores such a cookie when it arrives over plain http:
+# the unlock answers 200 and every request after it answers 401, for ever
+# (measured on station-solder-1, 18.09.2026 - docs/stations.md). The
+# hairpinned WAN address passes the factory-LAN gate because the plant's
+# FACTORY_LAN_CIDRS names it as a single host.
+ExecStart=/usr/bin/chromium --kiosk --user-data-dir=/var/lib/station-kiosk/%i --noerrdialogs --disable-session-crashed-bubble --password-store=basic https://svarog.net.ua/station/%i
 Restart=always
 RestartSec=5
 
