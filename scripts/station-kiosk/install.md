@@ -12,7 +12,7 @@ One mini-PC, one monitor, one scanner, one table. The unit in this folder, `stat
   ```
 
   Read on 18.09.2026 it answers two rows: `1_0` (welding, label `weld_1`) and `1_1` (soldering, label `solder_1`). So the first station's unit is `station-kiosk@1_1.service` and its page is `/station/1_1`; `1_1` stands for the code below.
-- **The PC is on the plant's network**, with a `192.168.0.x` address. For the pilot that is the plant Wi-Fi: the owner decided on 18.09.2026 that no cable is pulled and no switch is bought until the 50+ scale-out, against the recommendation and with the risk recorded — a kiosk has nobody to re-pick a network for it, and the three stations share one consumer access point with every phone in the plant. The installer joins the network itself (pick the `wl…` interface, not `enp…`), the passphrase is persisted to `/etc/network/interfaces`, and step 7 switches the card's power saving off — a sleeping radio drops the kiosk's poll and the print agent's long-poll at night. The acceptance test for the network is therefore a router power cycle outside working hours, not a cable pull. Any other network and the station answers «Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції.»
+- **The PC is on the plant's network, on a cable**, with a `192.168.0.x` address. A station is never on Wi-Fi. The decision of the morning of 18.09.2026 («the pilot runs on the plant Wi-Fi, no cable until the 50+ scale-out») was reversed by the owner the same evening: the machines have no radio (the bullet below), and the zone-node design that replaces it is `docs/network-pilot.md`. The cable goes to the zone's mesh node or to the eight-port switch beside it, never across the hall to the router. The installer takes DHCP on the `enp…` interface and the address comes from a reservation by MAC on the router, so a PC moved to another port or another switch keeps its address. Any other network and the station answers «Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції.»
 - **The PC has the network card the plan assumes.** Check this before anything else:
 
   ```bash
@@ -20,7 +20,7 @@ One mini-PC, one monitor, one scanner, one table. The unit in this folder, `stat
   ls /sys/class/net/
   ```
 
-  The first station, an **HP t520 Flexible Series** thin client (AMD GX-212JC, 3.3 GB RAM, 15 GB SSD), has **no wireless hardware at all**: one Realtek RTL8111 Ethernet port, driver `r8169`, and nothing else. The Wi-Fi paragraph above does not apply to a machine like that — it reaches the plant only on a cable, and the whole of section 1b is unreachable on it. A box with no radio gets either a cable or a USB wireless adapter whose driver is in the stock kernel; which of the two is the owner's decision, and the question is parked in `docs/future-ideas.md`.
+  The first station, an **HP t520 Flexible Series** thin client (AMD GX-212JC, 3.3 GB RAM, 15 GB SSD), has **no wireless hardware at all**: one Realtek RTL8111 Ethernet port (`enp1s0`, driver `r8169`, 1000 Mb/s full duplex), and nothing else. That measurement is why the bullet above says cable and means it: on this class of machine there is nothing to join a network with. It is also why the radio half of section 1b is unreachable here — that section is the repair for a PC installed before its cable arrived, and on a t520 only its wired half applies.
 - **The brigadier is there**, with the tablet password and a USB keyboard. The first start asks for the password once.
 
 ## 0. The BIOS, before Debian
@@ -103,9 +103,10 @@ automatic login is LightDM's job, not the installer's.
 
 ## 1b. Installed without a network
 
-The normal route is the one above: the installer joins the plant Wi-Fi and everything in step 2
-comes from the Debian mirror. The first station of 18.09.2026 did not take it — the wired DHCP
-attempt failed, and «Do not configure the network at this time» was chosen at the installer. That
+The normal route is the one above: the PC's cable is in, the installer takes DHCP on `enp…`, and
+everything in step 2 comes from the Debian mirror. The first station of 18.09.2026 did not take it
+— its cable had not been pulled yet, the wired DHCP attempt failed, and «Do not configure the
+network at this time» was chosen at the installer. That
 path is legal and the install completes; this section is how the machine is repaired at its first
 boot. It is the recovery, not the route.
 
@@ -648,9 +649,136 @@ svob ALL=(ALL) NOPASSWD: /usr/bin/journalctl, /usr/bin/systemctl status *, /usr/
 That answers «what is wrong with this station» from a desk at any hour and grants no write anywhere.
 Whether to install it is the owner's call, not the installer's.
 
+## 7c. Robustness — what happens when somebody does the wrong thing
+
+Twelve checks, each with the fix that belongs in the image and the test that proves it. Written
+18.09.2026 after the owner asked for «максимальная защита дураков»: boot straight into Debian, work
+with no monitor, survive a pulled cable and a pulled plug. Run the table once on the bench and once
+on the floor; a station that fails a row goes to its table anyway if the shop needs it, but the row
+is written down.
+
+Four of the twelve are already in this page and are listed here so the table is complete: the GRUB
+menu (section 1), sleep and suspend masked (section 7), `Restart=always` in the unit, and the VT
+lock (section 7). The rest are below.
+
+| # | Somebody… | Expected | Where the fix is |
+|---|---|---|---|
+| 1 | powers the PC on | Debian boots with no menu; **Shift** held through one invisible second still opens it | section 1, `GRUB_TIMEOUT_STYLE=hidden` + `GRUB_TIMEOUT=1` |
+| 2 | presses the power button | nothing happens (a four-second hold is a hardware cut and stays) | below, logind |
+| 3 | pulls the plug and puts it back | the PC comes up by itself, the page is there, no password asked | BIOS «After Power Loss: Power On» (section 0) plus the kiosk cookie in `--user-data-dir` |
+| 4 | pulls the LAN cable and puts it back | «немає зв'язку», then live again by itself within half a minute | nothing new: DHCP re-leases on carrier, the page polls every 30 s, the socket reconnects after 3 s, the print agent backs off 1 → 30 s |
+| 5 | moves the cable to another port or another switch | the same address | the router's reservation by MAC (`docs/network-pilot.md`) |
+| 6 | boots the PC **with no monitor**, plugs one in later | X starts headless; the page appears when the monitor is plugged | below, the drm hotplug rule |
+| 7 | unplugs the monitor mid-shift and plugs it back | the page is still there | same rule; X keeps running |
+| 8 | boots the PC while the server is still booting | the page appears when the server does, with no touch | below, `wait-for-server` |
+| 9 | has a dead CMOS battery, so the clock is wrong | the page loads | below, `systemd-time-wait-sync` |
+| 10 | closes Chromium (Alt+F4, Ctrl+W), or it crashes | back in five seconds | the unit, `Restart=always` + `RestartSec=5` |
+| 11 | lets an update replace Chromium under the running instance | the old binary serves until 03:30, then the new one | below, the nightly restart timer |
+| 12 | presses Ctrl+Alt+F2 or Ctrl+Alt+Backspace, plugs in a USB stick, right-clicks the desktop | nothing | section 7, `DontVTSwitch` / `DontZap`, no automounter, the empty Openbox menu |
+
+Row 9 is the one that looks like a broken station and is not. A wrong clock makes the plant's TLS
+certificate invalid, and Chromium then shows a certificate interstitial that never reloads itself —
+a black-looking station that only a person with a keyboard can repair. The fix costs two commands.
+
+**Row 2 — the power button does nothing.**
+
+```bash
+printf 'HandlePowerKey=ignore\nHandleSuspendKey=ignore\nHandleHibernateKey=ignore\n' \
+  >> /etc/systemd/logind.conf
+systemctl restart systemd-logind
+```
+
+**Rows 8 and 9 — wait for the server, and for the clock.** The station is up in about 40 seconds
+and the server in about two minutes, so after a plant-wide power cut the kiosk reliably opens
+before there is anything to open. `ExecStartPre` holds it back:
+
+```bash
+cat > /usr/local/bin/wait-for-server <<'SH'
+#!/bin/bash
+# Hold the kiosk until the plant server answers TLS, and until the clock is
+# plausible -- a wrong clock makes the certificate invalid and Chromium then
+# shows an interstitial that never reloads itself. No cap on the server wait:
+# a kiosk with no server has nothing to show, and somebody is coming anyway.
+#
+# bash, not sh: /dev/tcp is a bash feature and dash (Debian's /bin/sh) does
+# not have it. Testing the port this way keeps the script dependency-free --
+# curl and nc are not installed on a minimal station.
+for _ in $(seq 1 90); do
+  [ "$(timedatectl show -p NTPSynchronized --value)" = yes ] && break
+  sleep 1
+done
+until timeout 3 bash -c 'exec 3<>/dev/tcp/svarog.net.ua/443' 2>/dev/null; do sleep 2; done
+SH
+chmod 755 /usr/local/bin/wait-for-server
+
+systemctl enable systemd-time-wait-sync
+mkdir -p /etc/systemd/system/systemd-time-wait-sync.service.d
+printf '[Service]\nTimeoutStartSec=90s\n' \
+  > /etc/systemd/system/systemd-time-wait-sync.service.d/cap.conf
+
+mkdir -p /etc/systemd/system/station-kiosk@.service.d
+printf '[Unit]\nAfter=time-sync.target\n\n[Service]\nExecStartPre=/usr/local/bin/wait-for-server\n' \
+  > /etc/systemd/system/station-kiosk@.service.d/wait.conf
+systemctl daemon-reload
+```
+
+`TimeoutStartSec=90s` is the cap that matters: without it a station with no route to an NTP server
+waits for the unit's default and nothing draws. Ninety seconds, then Chromium starts regardless.
+
+**Row 11 — a restart between shifts.** The kiosk cookie lives in the profile directory, so a
+restart costs nothing.
+
+```bash
+cat > /etc/systemd/system/station-kiosk-restart.timer <<'SH'
+[Unit]
+Description=Restart the station kiosk nightly, so a replaced Chromium actually runs
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+SH
+cat > /etc/systemd/system/station-kiosk-restart.service <<'SH'
+[Unit]
+Description=Restart the station kiosk
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart station-kiosk@1_1.service
+SH
+systemctl enable --now station-kiosk-restart.timer
+```
+
+`03:30` is inside the plant's own quiet window and outside both deploy windows.
+
+**Rows 6 and 7 — the monitor.** Test first: on this hardware X may well start headless and pick the
+output up on its own, and then nothing is needed. If the screen stays black after a hotplug, one
+udev rule repairs it:
+
+```bash
+cat > /usr/local/bin/kiosk-hotplug <<'SH'
+#!/bin/sh
+export DISPLAY=:0 XAUTHORITY=/home/station/.Xauthority
+su -s /bin/sh station -c 'xrandr --auto'
+SH
+chmod 755 /usr/local/bin/kiosk-hotplug
+printf 'ACTION=="change", SUBSYSTEM=="drm", RUN+="/usr/local/bin/kiosk-hotplug"\n' \
+  > /etc/udev/rules.d/99-kiosk-hotplug.rules
+udevadm control --reload
+```
+
+**On the server, the same idea.** The EliteDesk gets the same BIOS «After Power Loss: Power On»
+line, the UPS named in `docs/ups-runbook.md` shuts the stack down cleanly at low battery, and every
+compose service carries a restart policy. Two things deliberately not built and recorded in
+`docs/future-ideas.md`: a read-only overlay root for stations, and a hardware watchdog.
+
 ## 8. Acceptance, before the PC goes to its table
 
-Each of these is part of the pilot's hardware acceptance (plan, «Hardware acceptance (З)»):
+Each of these is part of the pilot's hardware acceptance (plan, «Hardware acceptance (З)»). The
+twelve robustness rows of section 7c are run alongside them, and a PC that has not been through
+both lists has not been accepted.
 
 1. `ls -ld /home/station /home/station/.config` — both answer `station station`, and
    `journalctl -u station-kiosk@1_1.service -b | grep -c 'Scheduled restart'` answers 0 or 1 a

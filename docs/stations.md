@@ -150,21 +150,38 @@ One `workplaces` row per station, made on the control panel: «Огляд» → 
 | Handheld scanner                                  | bought                  | welding                                                                                                                 |
 | 3 monitors and mounts                             | to buy                  |                                                                                                                         |
 | 1 spare scanner                                   | to buy                  | set up like the others, kept by the brigadier                                                                           |
-| An Ethernet run per station                       | deferred                | the pilot runs on the plant Wi-Fi (owner, 18.09.2026); cabling and the rack switch at the 50+ scale-out                 |
+| An Ethernet run per station to its zone node      | to buy                  | a 3 m patch cord per PC; the zone node and its eight-port switch are the network purchase — `docs/network-pilot.md`    |
+| Mesh node per zone, plus two eight-port switches  | to buy                  | the zone islands and the server's own cable; the whole list with prices and shops is `docs/network-pilot.md`            |
 | `unit_qr` label stock                             | to buy                  | the roll follows the printer day's verdict: 58 × 40 on `spec`, or 65 × 20 if the third option wins (`docs/printing.md`) |
 | Laminating pouches                                | to buy                  | A4, for the QR sheet                                                                                                    |
-| A UPS for the server and the switch               | to buy                  | `docs/ups-runbook.md`                                                                                                   |
+| A UPS for the server and the switch               | to buy                  | APC BX1600MI-GR, ₴11,872 — `docs/ups-runbook.md`                                                                        |
 | A USB cable, bench to the assembly PC             | to buy                  | a plain 2 m printer cable — the PC stands at the bench (see below)                                                      |
 
 **The first station has no radio at all, measured 18.09.2026.** `station-solder-1` is an HP t520
 Flexible Series thin client: AMD GX-212JC, 3.3 GB RAM, a 15 GB SSD, and exactly one network
 interface — a Realtek RTL8111 Ethernet port on the `r8169` driver. `lspci` finds no wireless
 device, `lsusb` finds no adapter, and `/sys/class/net/` holds `enp1s0` and `lo` and nothing else.
-The Wi-Fi decision of 18.09.2026 therefore cannot apply to this machine as it stands: it reaches
-the plant on a cable, or on a USB wireless adapter whose driver is in the stock Debian 13 kernel.
-The other two mini-PCs are unread — check each with `lspci -nn | grep -i network` before planning
-its run. Which of the two answers the plant takes is the owner's decision and is parked in
-`docs/future-ideas.md`, «Where a station's computer physically lives».
+That measurement is what reversed the morning's decision. On the evening of 18.09.2026 the owner
+withdrew «the pilot runs on the plant Wi-Fi» and took the cabled zone-node design instead: every
+station is on a cable to its zone's mesh node or to the eight-port switch beside it, and a station
+is never on Wi-Fi. The design, the purchase list and the six tests that end the pilot day are
+`docs/network-pilot.md`; the hundred-point build-out that follows it is `docs/network-100.md`. The
+other two mini-PCs are unread — check each with `lspci -nn | grep -i network` before planning its
+run, and expect the same answer.
+
+**The server moves onto its own cable in the same evening.** Read 18.09.2026 on `192.168.0.109`:
+`eno1` is `state=down` with `speed=-1` and `wlp1s0` is `state=up` — the plant's ERP host reaches
+the database over the far router's radio, and so does every phone, station and print agent through
+it. The repair is one evening with the plant idle: a **new** DHCP reservation on the router for the
+`eno1` MAC at `192.168.0.109` (today's reservation belongs to the Wi-Fi card), the cable into the
+main mesh node, then `wlp1s0` down and left down. Read how the host manages its network
+(NetworkManager or ifupdown) before writing the two commands; `ip -br addr` afterwards must show
+`eno1` up, `wlp1s0` down and exactly one `192.168.0.109`.
+
+**Robustness.** Twelve checks — the boot menu, the power button, a pulled plug, a pulled cable, a
+missing monitor, a server that boots slower than the station, a dead CMOS clock and the rest — with
+the fix for each and the test that proves it, are `scripts/station-kiosk/install.md`, section 7c.
+Run them once per PC before the station goes to its table.
 
 **`station-solder-1` is provisioned and accepted, 18.09.2026.** Debian 13 trixie, kernel
 `6.12.107+deb13-amd64`, on the cable at `192.168.0.245/24` (a DHCP reservation on the router).

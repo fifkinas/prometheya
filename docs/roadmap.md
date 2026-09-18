@@ -245,6 +245,35 @@ with the tablets and stations moved to the https name in the same hour.
 | М-8 | Tests: the agent protocol and its refusals, the partial run and the finish route, the phone's own routes, the sticker, the agent loop, one Playwright flow against a MOCK agent double | on dev | 18.09.2026 |
 | М-9 | Docs: `printing.md` «The printer on the table's own PC», `stations.md` corrected to the real pilot, `auth.md`'s third identity class, `database.md`, this table, and the owner's Russian «Агент печати» page | on dev | 18.09.2026 |
 
+## Batch О — the floor: network, hall, universal station, robustness (18.09.2026)
+
+The evening of 18.09.2026, after the first station was accepted and the Godex bench answered
+`~S,CHECK`, the owner asked for the whole floor at once: what exactly to buy, how to run it, where
+the solderers and welders sit, and «максимальная защита дураков» — boot straight into Debian, work
+with no monitor, survive a pulled cable and a pulled plug. Designed on Fable the same evening; the
+design is in the plan file.
+
+**Two decisions of that evening reverse earlier ones and are recorded here so nobody re-derives
+them.** (1) The morning's «the pilot runs on the plant Wi-Fi, cabling at the 50-plus scale-out» is
+withdrawn: the stations have no radio at all and the ERP host itself was found on Wi-Fi, so the
+pilot is cabled to a mesh node per zone. (2) **Batch Н — the switch to Zebra and native ZPL II,
+designed the same day — is withdrawn by the owner** («пока что проектируемся систему только под то,
+что имеем»). No printer is bought; what is built instead is О-7, the state channel measured on the
+plant's own Godex. The Н design is kept in the plan file as reference, the way Ж-4…Ж-7 are, and the
+one argument that survived it (ZPL has an offline renderer, EZPL has none) is in
+`docs/future-ideas.md`.
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| О-1 | The pilot network: mesh nodes in AP mode per zone with wired ports, two eight-port switches, the server moved onto `eno1` with its own reservation, the router's radio switched off; six connection rules, six day tests, a purchase list of ≈₴42,300 with live listings — `docs/network-pilot.md` | on dev | 18.09.2026 |
+| О-2 | The hundred-point build-out: gateway → core → one zone switch per zone → one drop per table, `/22` at the cut-over, ports counted from the hall workbook, cable by formula (three owner measurements owed), ≈₴860k with used thin clients or ≈₴1,475k with new — `docs/network-100.md` | on dev | 18.09.2026 |
+| О-3 | Hall codes (`s2_5`, `w1_3`, `a1_1`), placement by product flow, the three pilot rows renamed by create-and-retire (a code is immutable), sticker sheet paged past 35 tables | planned | |
+| О-4 | The universal station: the PC learns its table by scanning that table's own sticker, `station_kind = universal` where the bound person's trade decides the stage, the printer follows the PC. One migration | planned | |
+| О-5 | The hall constructor: И-6's canvas pulled forward with hall item kinds, tables created on the plan with the right code, stickers printed from the same place, the live «who is where» board. One migration | planned | |
+| О-6 | Robustness: twelve checks with a fix and a test each — the boot menu, the power button, a pulled plug, a pulled cable, a missing monitor, a server slower to boot than the station, a dead CMOS clock, a nightly restart. `scripts/station-kiosk/install.md` section 7c | on dev (no station has run the table yet) | 18.09.2026 |
+| О-7 | The Godex state channel, replacing batch Н: four literals from the bench (`00` ready, `04` paper-or-cover, `01` busy, unknown), refusing a write before the first byte and never resolving a job, on both transports. Migration `f2c6a4e8b1d3_printer_condition`, harness 36 → 37 | planned | |
+| О-8 | Docs: the two network documents, `install.md` reversed to cable and given section 7c, `stations.md`, the UPS model, four new entries in `future-ideas.md`, this table | on dev | 18.09.2026 |
+
 ## Batch И — infrastructure
 
 | Item | What | Status | Date |

@@ -1,0 +1,141 @@
+# The pilot network — three tables and the server
+
+What the plant buys and wires for the three-table pilot, why the shape is what it is, and the six
+tests that end the day. Designed 18.09.2026 (batch О-1 in the plan file). The hundred-point
+build-out is a separate document, `docs/network-100.md`, and nothing bought here is thrown away
+when that day comes.
+
+## What the machines said on 18.09.2026
+
+Two measured facts decided the whole design.
+
+- **The ERP host is on Wi-Fi.** On `192.168.0.109`: `eno1` reports `speed=-1 state=down`, `wlp1s0`
+  reports `state=up`. Every phone, every station and every print agent reaches the database over
+  the far router's radio. The pilot's first job is to put the server on a cable.
+- **A station has no radio.** The HP t520 (BIOS L41 v01.03) has one network interface, `enp1s0`,
+  1000 Mb/s full duplex, and no wireless hardware of any kind — not a PCI device, not a USB
+  adapter. A station is cabled or it is not on the network. The offline-install block in
+  `scripts/station-kiosk/install.md` is the recovery path for a machine installed before its cable
+  arrived, never the route.
+
+This reverses the decision of the morning of 18.09.2026 («the pilot runs on the plant Wi-Fi,
+cabling at the 50-plus scale-out»). The owner reversed it the same evening, after the first
+station was accepted and the hall was measured.
+
+## The decision
+
+The owner's shape was right: the router sits far from every zone, so pulling one cable per zone
+to the router is not the answer. A zone gets its own node, the node receives the network
+wirelessly, and inside the zone everything is cable.
+
+What fails in the naive version of that shape is the uplink. An ordinary consumer router in
+«client» or «WISP» mode is not a bridge: it NATs or proxy-ARPs the machines behind it, so the
+plant's DHCP reservations by MAC — the way every station gets its address — stop reaching the
+PCs. Three such islands also put three radios plus every phone on one consumer access point at
+the far end of the hall.
+
+The correct form of the same idea is a **mesh whose nodes have wired ports**. Every node is its
+zone's access point for phones and its cable outlet for machines; the backhaul between nodes is a
+dedicated link and is MAC-transparent, so a reservation by MAC still works; one SSID with
+802.11k/v/r roaming means a phone bound at assembly still has the network at soldering; a node
+out of reach of the main one chains through its neighbour; and when the cable day arrives the same
+nodes take an Ethernet backhaul with no replacement.
+
+Chosen: **TP-Link Deco X50, 3-pack** (Wi-Fi 6 AX3000, three gigabit ports per node). The fallback
+the day it is out of stock is the **Deco X20 3-pack** (two ports per node, which the TL-SG108
+covers).
+
+Rejected, and why: three consumer routers in client/WISP mode (they break reservation by MAC);
+MikroTik station-bridges (RouterOS on both ends and CAPsMAN, about ₴20,600 against ₴12,600, and
+more configuration than a one-day prototype earns — that family is the hundred-point core, named
+in `docs/network-100.md`).
+
+## Topology
+
+```
+ISP -- TP-Link (router, DHCP, reservations; its own Wi-Fi switched OFF once the mesh is up)
+          | cable
+       Deco A (main, AP mode) -- cable -- server eno1   (or Deco D beside the server if it is far)
+          ) ) )  mesh backhaul, chained where a zone cannot see the main node
+       Deco B  soldering  -- TL-SG108 (8 ports) -- PC s1_1  (+ 7 free outlets)
+       Deco C  welding    -- TL-SG108 (8 ports) -- PC w1_1  (+ 7 free outlets)
+       Deco A  assembly   -- node port          -- PC a1_1  (printer and scanner on that PC's USB)
+```
+
+## The six rules that make it work
+
+1. The main Deco is **wired** to the TP-Link and set to **AP mode**. The TP-Link keeps DHCP, the
+   reservations, the 80/443 forwards and the future split DNS — the gateway decision of batch М
+   (`docs/stations.md`, week-0 step 4) is untouched by this document.
+2. A satellite is placed where the app shows a good link to its previous node. A zone that cannot
+   see the main node gets a hop, not a longer cable.
+3. **The TP-Link's own radio is switched off** once the mesh carries every phone. Two access points
+   with one SSID and different behaviour is the class of fault that hid the router's hairpin for a
+   week in August.
+4. The server's `eno1` gets a **new DHCP reservation for its own MAC** at `192.168.0.109` — the
+   reservation that exists today is the Wi-Fi card's. Then `wlp1s0` is brought down and left down.
+   Read how the host manages its network (NetworkManager or ifupdown) before writing the two
+   commands, and do it with the plant idle.
+5. **A station is never on Wi-Fi.** It has no radio. Its cable goes to its zone's node or to the
+   TL-SG108 beside it.
+6. The two TL-SG108 give each zone the eight outlets the owner asked for now, and become the desk
+   switches of the hundred-point design later, when a zone switch takes their uplink.
+
+## The six tests that end the pilot day
+
+| # | Test | Passes when |
+|---|---|---|
+| 1 | `ping -c 200 192.168.0.109` from each PC while the welder welds and the solderer solders | loss ≤ 1 % — the welding-EMI question, answered by measurement rather than assumed |
+| 2 | On the server: `ip -br addr` | `eno1` up, `wlp1s0` down, one address `192.168.0.109` |
+| 3 | A phone bound at `a1_1` is carried to `s1_1` | the cabinet still loads, and `docker compose logs frontend` shows the phone's own `192.168.0.x`, not the WAN address |
+| 4 | A table sticker scanned from each zone | the bind screen opens |
+| 5 | The TP-Link's radio switched off | every phone is still on the plant SSID |
+| 6 | The twelve robustness checks of `scripts/station-kiosk/install.md` («Robustness») | run once per PC |
+
+What each test measured is written back into this file the same evening. An unmeasured number is
+not recorded here.
+
+## Purchase list
+
+Every row is a listing seen on 18.09.2026. **Re-read the listing on the day of the order** — one
+row was already out of stock when the prices were re-checked that evening, and the mesh 3-pack is
+marked «закінчується», so it is ordered first.
+
+| # | Item | Qty | ₴ | Shop | Why exactly this |
+|---|---|---|---|---|---|
+| 1 | [TP-Link Deco X50 3-pack](https://www.moyo.ua/ua/marshrutizator_tp-link_deco_x50_3pk_ax3000_3xge_lanwan_mu-mimo_ofdma_deco-x50-3-pack_/523806.html) (mesh, 3 × GbE per node) | 1 | 12,599 | moyo, «закінчується» | the wireless-uplinked island that still bridges; Ethernet backhaul later without replacement |
+| 1b | [TP-Link Deco X20 3-pack](https://telemart.ua/products/tp-link-deco-x20-ax1800-whole-home-mesh-wi-fi-system-3-pack/) — the fallback | — | 10,999 | telemart, in stock | two ports per node instead of three; the TL-SG108 covers the difference |
+| 2 | [TP-Link TL-SG108](https://ntools.com.ua/tp-link-tl-sg108) (8-port gigabit, unmanaged) | 2 | 2,390 | ntools | the eight outlets per zone now; desk switches later |
+| 3 | [Cat6 patch cord 3 m, Cablexpert PP6U-3M](https://telemart.ua/products/cablexpert-utp-rj45-cat6-3m-pp6u-3m-grey/) | 8 | 872 | telemart | a drop inside a zone is a patch cord; nothing is crimped on the day |
+| 4 | [Philips 24E1N1200A/00](https://hard.rozetka.com.ua/ua/philips-24e1n1200a-00/p528203944/) 23.8" IPS, DisplayPort, VESA 100 | 3 | 10,653 | rozetka | the t520's free `DP-1`; no adapter. Substitute: [LG 24G411A-B](https://hard.rozetka.com.ua/ua/lg-24g411a-baeu/p557194509/) ₴3,697 |
+| 5 | [Cablexpert DP→HDMI adapter](https://ktc.ua/goods/perexidnik_cablexpert_a_dpm_hdmifvgaf_01.html) | 0 | 599 each | ktc | only if an HDMI panel replaces row 4 |
+| 6 | [Brateck KL21G-22T](https://rozetka.com.ua/brateck_kl21g_22t/p5844333/) VESA 75/100 bracket | 3 | 867 | rozetka | monitors off the bench. The t520 has no VESA sleeve in Ukrainian stock — it sits on a shelf bracket or is strapped behind the monitor |
+| 7 | [APC BX1600MI-GR](https://defis.ua/bbzh-apc-back-ups-1600va-schuko-bx1600mi-gr) (UPS, USB, NUT `usbhid-ups`) | 1 | 11,872 | defis.ua | server + TP-Link + Deco A; the model `docs/ups-runbook.md` now names |
+| 8 | [Syble XB-D30](https://impal.com.ua/ruchnye-skanery-shtrih-koda/skaner-shtrih-kodiv-syble-xb-d30-2d-wired) (spare wedge scanner) | 1 | 1,760 | impal, **pre-order** | the day's third scanner is the handheld already owned; the spare arrives when it arrives |
+| 9 | [Thermal labels ЕКО 58 × 40, 700/roll](https://shop.ribbon.ua/products/termoetiketka-eko-58x40-700sht) | 2 | 150 | shop.ribbon.ua | the unit-label roll of З-0 and М |
+| 10 | Laminating pouches A4 | 1 pack | office supply | — | table stickers |
+| 11 | [Cable duct Schneider 40 × 25 mm, 2 m](https://epicentrk.ua/shop/kanal-kabelnyy-schneider-electric-40x25-mm-ult-pvkh-2-m-belyy-etk40325.html) | 6 | 1,170 | epicentrk | the patch cords off the floor at the three tables |
+| | **Total** | | **≈ 42,300** | | without row 5 |
+
+**Not bought for the pilot, said plainly:** no switch larger than eight ports, no rack, no patch
+panel, no cable box, no new gateway (the MikroTik of М-10 keeps its own decision and its own
+quote), no fourth PC, no new printer, no spare thin client. The used-t520 listings in
+`docs/network-100.md` are there to answer the supply question for the hundred-point order, not to
+buy anything now.
+
+## What the owner still owes before the order
+
+- The Deco X50 3-pack ordered before it goes out of stock; the X20 taken if it already has.
+- BIOS «After Power Loss: Power On» on every station and on the server (`install.md` §0).
+- One BIOS Administrator password for the whole station fleet, in Bitwarden.
+- A new DHCP reservation on the TP-Link for the server's `eno1` MAC.
+
+## What this gives
+
+Before: the plant's ERP host reached the database over a distant consumer router's radio, and the
+three stations had no network in their own zones. After: the server is on cable with its own
+reservation, each zone has wired outlets and one roaming SSID for phones, and every device bought
+survives the cable day. Cost: **+₴42,300** at the listings of 18.09.2026, of which the UPS is
+₴11,872 and the monitors ₴10,653. No direct saving; what closes is the failure class «everything
+is down because the server's Wi-Fi dropped» — how often that happened is not counted anywhere, so
+the frequency is a hypothesis.
