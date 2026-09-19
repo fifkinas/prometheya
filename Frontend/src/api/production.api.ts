@@ -73,6 +73,15 @@ export const WorkplaceSchema = z.object({
     label_uk: z.string(),
     is_active: z.boolean(),
     display_order: z.number().int(),
+    /**
+     * Who may take this table («О-4»), by post code. Null is «anyone», which
+     * is what every table says until a foreman narrows one — and `[]` never
+     * arrives, because the server stores one spelling of «anyone».
+     *
+     * Defaulted rather than required: the key is new, and a screen drawn from
+     * a fixture written before it must still parse.
+     */
+    allowed_posts: z.array(z.string()).nullable().default(null),
 });
 export type Workplace = z.infer<typeof WorkplaceSchema>;
 
@@ -173,6 +182,29 @@ const EventCountsSchema = z.object({
  */
 export const StationViewSchema = z.object({
     workplace: WorkplaceSchema,
+    /**
+     * The same restriction in Ukrainian, for the line the wall draws («О-4»).
+     * Empty means the table is open, and then the screen says nothing: a table
+     * that admits everyone needs no notice.
+     */
+    allowed_posts_labels: z.array(z.string()).default([]),
+    /**
+     * The stage this table records right now («О-4»).
+     *
+     * Equal to `workplace.station_kind` for a table that has one; for a table
+     * without a kind it is the trade of whoever is bound, which is the answer
+     * `record_scan` will give when the scanner fires. The screen routes on
+     * this, never on `station_kind` — otherwise a bound welder at a kind-less
+     * bench would read «ще не налаштований» over a table that accepts his
+     * next scan.
+     */
+    effective_kind: StationKindSchema.nullable().default(null),
+    /**
+     * The base the table's own sticker carries, so a screen with nobody at it
+     * can draw that sticker itself: `/workplaces/{id}/qr.png` sits behind
+     * MANAGE_PRODUCTION and a station holds nothing but the kiosk cookie.
+     */
+    qr_base_url: z.string().default(''),
     binding: BoundWorkerSchema.nullable(),
     current_battery: CurrentBatterySchema.nullable(),
     today: EventCountsSchema.extend({ printed: z.number().int() }),
@@ -301,6 +333,22 @@ export const TablePrinterChoicesSchema = z.object({
     fallback_label: z.string().nullable(),
 });
 export type TablePrinterChoices = z.infer<typeof TablePrinterChoicesSchema>;
+
+/**
+ * One post the «Хто працює за столом» control may tick («О-4»).
+ *
+ * `trade` is the dictionary's own answer, not a map written in the browser:
+ * it is what the two presets («Зварники», «Паяльники») tick, and a post the
+ * server names no trade for is reached by hand. A second copy here is how
+ * `SENIOR_TRADES` and `TRADE_GROUPS` came to disagree about who is a solderer.
+ */
+export const PostOptionSchema = z.object({
+    code: z.string(),
+    label_uk: z.string(),
+    is_trainee: z.boolean(),
+    trade: z.enum(['welder', 'solderer']).nullable(),
+});
+export type PostOption = z.infer<typeof PostOptionSchema>;
 
 export const ProductionSettingsSchema = z.object({
     current_battery: CurrentBatterySchema.nullable(),
@@ -547,6 +595,8 @@ export interface CreateWorkplaceBody {
     station_kind: StationKind | null;
     label_uk: string;
     display_order?: number;
+    /** Who may take the table. Absent and null both mean «anyone» («О-4»). */
+    allowed_posts?: string[] | null;
 }
 
 /**
@@ -561,6 +611,12 @@ export type UpdateWorkplaceBody = Partial<{
     is_active: boolean;
     display_order: number;
     printer_id: number | null;
+    /**
+     * The restriction, rewritten whole («О-4»). `[]` and null both open the
+     * table again — the server stores one spelling of «anyone», so a screen
+     * may send whichever it has.
+     */
+    allowed_posts: string[] | null;
 }>;
 
 export interface DefectBody {
@@ -724,6 +780,12 @@ export const productionApi = {
     getTablePrinters: async (): Promise<TablePrinterChoices> => {
         const res = await api.get<Envelope>(`${BASE}/printers`);
         return validate(TablePrinterChoicesSchema, res.data, 'production/printers');
+    },
+
+    /** The posts a table may be narrowed to, with the trade each preset ticks. */
+    getPostOptions: async (): Promise<PostOption[]> => {
+        const res = await api.get<Envelope>(`${BASE}/posts`);
+        return validateList(PostOptionSchema, res.data ?? [], 'production/posts');
     },
 
     getWorkplaces: async (): Promise<WorkplaceWithBinding[]> => {

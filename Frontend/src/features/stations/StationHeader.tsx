@@ -47,6 +47,17 @@ export default function StationHeader({ code, view, isError, updatedAt }: Statio
                 <h1 className="text-2xl font-semibold tracking-tight text-ink">
                     {view.workplace.label_uk}
                 </h1>
+                {/* Who may take this table («О-4»), when a foreman has narrowed
+                    it. Drawn beside the table's name rather than beside the
+                    person: it is a fact about the bench, and it must be legible
+                    to whoever is walking up to an empty one. An open table says
+                    nothing — a notice on every table in the hall is a notice
+                    nobody reads. */}
+                {view.allowed_posts_labels.length > 0 && (
+                    <p className="text-lg text-ink-muted">
+                        {`Стіл для: ${view.allowed_posts_labels.join(', ')}`}
+                    </p>
+                )}
             </div>
 
             <div className="flex min-w-0 flex-1 items-center gap-4">

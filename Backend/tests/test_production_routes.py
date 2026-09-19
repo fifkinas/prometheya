@@ -161,6 +161,16 @@ async def test_a_station_with_a_valid_cookie_reads_its_screen(client, db, monkey
         "today",
         "last_scan",
         "printer",
+        # «О-4»: labels, not codes -- the wall's line is read by the person
+        # standing at the table, and an empty list is a table open to anyone.
+        "allowed_posts_labels",
+        # The stage this table records RIGHT NOW: the table's own kind, or --
+        # for a kind-less bench -- the trade of whoever is standing at it. The
+        # screen routes on this, so it has to be on the wire.
+        "effective_kind",
+        # The base the table's sticker carries, because `qr.png` sits behind
+        # MANAGE_PRODUCTION and a station holds only the kiosk cookie.
+        "qr_base_url",
     }
     assert set(data["today"]) == {"printed", "welded", "soldered", "tested_ok", "tested_defect"}
 
@@ -212,8 +222,9 @@ async def test_the_shift_lead_views_and_manages(client, db, make_worker, auth_co
     row = listed.json()["data"][0]
     # «М-6» widened the row: the panel now chooses which machine a table prints
     # on, so the table has to say which one it points at and what that machine
-    # is called. The set is pinned rather than sampled because the card reads
-    # every key of it.
+    # is called. «О-4» widened it again with `allowed_posts` -- NULL is
+    # «anyone», which is what every table says until a foreman narrows one. The
+    # set is pinned rather than sampled because the card reads every key of it.
     assert set(row) == {
         "id",
         "code",
@@ -224,6 +235,7 @@ async def test_the_shift_lead_views_and_manages(client, db, make_worker, auth_co
         "binding",
         "printer_id",
         "printer_label",
+        "allowed_posts",
     }
 
 

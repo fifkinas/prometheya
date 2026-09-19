@@ -218,6 +218,12 @@ export const MyTableSchema = z.object({
     binding: z
         .object({
             workplace: WorkplaceSchema,
+            /**
+             * Who works at this table, in Ukrainian («О-4»). The same line the
+             * wall draws, so the person standing at the table and the screen
+             * above it read one sentence. Empty means the table is open.
+             */
+            allowed_posts_labels: z.array(z.string()).default([]),
             bound_at: z.string().nullable(),
             moved_from: WorkplaceRefSchema.nullable(),
         })

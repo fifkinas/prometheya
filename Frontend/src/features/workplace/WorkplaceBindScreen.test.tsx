@@ -50,6 +50,7 @@ const TABLE: Workplace = {
     label_uk: 'Зварювання 3',
     is_active: true,
     display_order: 3,
+    allowed_posts: null,
 };
 
 /** Whoever is signed in on the phone — payroll code 042. */

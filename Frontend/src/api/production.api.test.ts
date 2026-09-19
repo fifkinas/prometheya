@@ -62,6 +62,9 @@ const WORKPLACE = {
     label_uk: 'Зварювання 1',
     is_active: true,
     display_order: 10,
+    // «О-4»: null is «anyone», which is what every table says until a foreman
+    // narrows one. The round-trip below is what keeps the key in the contract.
+    allowed_posts: null,
 };
 
 const BOUND = {
@@ -124,6 +127,12 @@ const TABLE_PRINTER = {
 
 const STATION = {
     workplace: WORKPLACE,
+    // «О-4»: the restriction in Ukrainian for the wall's line, the stage this
+    // table records right now (its own kind here), and the base the seat
+    // screen draws its own sticker from when nobody is standing at it.
+    allowed_posts_labels: [],
+    effective_kind: 'welding',
+    qr_base_url: 'https://svarog.net.ua',
     binding: BOUND,
     current_battery: BATTERY,
     today: { printed: 30, ...COUNTS },

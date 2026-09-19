@@ -177,23 +177,38 @@ async def test_archiving_somebody_who_holds_no_table_changes_nothing_on_the_floo
 
 
 # --------------------------------------------------------------------------
-# A table is not switched off from under its occupant
+# A table switched off releases whoever is standing at it
 # --------------------------------------------------------------------------
 
 
-async def test_a_table_with_somebody_at_it_is_not_switched_off(db, make_worker):
+async def test_switching_a_table_off_releases_its_occupant(db, make_worker):
+    """A deliberate reversal of the refusal this file pinned until «О-4».
+
+    The refusal existed because a switched-off table answers
+    `INACTIVE_WORKPLACE` to every scan and every bind, so its occupant was
+    trapped holding a seat he could not free. «О-4»'s migration widens
+    `ck_workplace_bindings_reason` with `retired`, so the switch-off closes the
+    binding itself -- and `retired`, not `left`, because the only question a
+    later query asks of this row is whose decision ended the seat.
+    """
     worker = await make_worker("worker", specialization="welder")
     lead = await make_worker("shift_lead")
     table = await make_workplace(db, "welding")
     await production.bind_worker(db, worker, table.code)
 
-    with pytest.raises(ConflictError) as refused:
-        await production.update_workplace(db, lead, table.id, {"is_active": False})
+    await production.update_workplace(db, lead, table.id, {"is_active": False})
 
-    assert worker.full_name in str(refused.value.detail)
-    assert "Спершу звільніть стіл" in str(refused.value.detail)
     await db.refresh(table)
-    assert table.is_active is True
+    assert table.is_active is False
+    binding = (
+        await db.execute(
+            select(Binding)
+            .where(Binding.workplace_id == table.id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    assert binding.released_at is not None
+    assert binding.release_reason == "retired"
 
 
 async def test_a_free_table_is_switched_off(db, make_worker):

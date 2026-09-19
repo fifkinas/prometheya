@@ -1,5 +1,8 @@
-import { useParams } from 'react-router-dom';
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+import { Navigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { QRCodeSVG } from 'qrcode.react';
 
 import { authApi } from '@/api/authService';
 import { ApiError } from '@/api/client';
@@ -10,6 +13,7 @@ import KioskUnlockScreen from '@/TabletApp/screens/KioskUnlockScreen';
 import AssemblyStation from './AssemblyStation';
 import { stationErrorText } from './stationErrors';
 import StationHeader from './StationHeader';
+import { readHomedCode } from './stationHoming';
 import StationInstructions from './StationInstructions';
 import {
     STATE_SCREEN,
@@ -20,6 +24,7 @@ import {
     STATION_WORK,
 } from './stationStyles';
 import TestingStation from './TestingStation';
+import { useStationHoming, type StationHoming } from './useStationHoming';
 import WeldSolderStation from './WeldSolderStation';
 
 /**
@@ -30,7 +35,8 @@ import WeldSolderStation from './WeldSolderStation';
 const STATION_POLL_MS = 30_000;
 
 /**
- * One wall PC at one table, at `/station/:code` (batch «З», 11.09.2026).
+ * One wall PC at one table, at `/station/:code` — or at the bare `/station`,
+ * where it works out its own table from the sticker on the bench («О-4»).
  *
  * The step machine is KIOSK_LOCKED → the tablet's own unlock screen → READY,
  * and it is DERIVED from the station query rather than kept: only the server
@@ -38,7 +44,9 @@ const STATION_POLL_MS = 30_000;
  * httpOnly, and a rotated password leaves one behind that looks fine), so a
  * 401 from GET /station is the lock, and nothing about it is stored. Nothing
  * personal is stored either — who stands at the table lives in
- * `workplace_bindings` and arrives with every poll.
+ * `workplace_bindings` and arrives with every poll. The one thing the profile
+ * does hold is the table code itself, which is what lets the kiosk unit be the
+ * same on every PC in the plant.
  */
 export default function StationApp() {
     const params = useParams<{ code: string }>();
@@ -62,6 +70,20 @@ export default function StationApp() {
             failureCount < 3 && !(error instanceof ApiError && error.status < 500),
     });
 
+    // The bench's own sticker moves this PC («О-4»). Armed on every station
+    // screen, the locked one included: a PC carried to another table is
+    // carried before anyone signs in.
+    const homing = useStationHoming({
+        code,
+        label: station.data?.workplace.label_uk ?? null,
+        occupiedBy: station.data?.binding?.full_name ?? null,
+    });
+
+    // Read once, at mount: where this PC was left. The homing hook navigates
+    // by itself when a sticker moves it, so nothing here has to watch the key
+    // — and a value re-read mid-render could redirect a working station.
+    const [homedAtMount] = useState(readHomedCode);
+
     const unlock = async (password: string) => {
         // Rejects with the server's sentence on a wrong password, which the
         // unlock screen shows. On success the refetch carries the new cookie
@@ -70,46 +92,59 @@ export default function StationApp() {
         await queryClient.invalidateQueries({ queryKey: productionKeys.station(code) });
     };
 
-    const error = station.error;
-
-    if (error instanceof ApiError && error.status === 401) {
-        return (
-            <div className={STATION_ROOT}>
-                <div className={STATE_SCREEN}>
-                    {/* The gate's own sentence, verbatim. It is what tells a
-                        locked station from a station whose password was
-                        rotated — «Пароль планшета змінено…» — and the unlock
-                        card below cannot say which of the two this is. */}
-                    <p role="alert" className="max-w-[40ch] text-xl font-semibold text-warning">
-                        {stationErrorText(error)}
-                    </p>
-                    <KioskUnlockScreen onUnlock={unlock} />
-                </div>
-            </div>
-        );
+    // A PC that knows its table opens it, whatever the unit's URL said. The
+    // redirect replaces rather than pushes: a kiosk has no Back button, and a
+    // history entry nobody can reach is a history entry that only breaks the
+    // next redirect.
+    if (code === '' && homedAtMount !== null) {
+        return <Navigate to={`/station/${homedAtMount}`} replace />;
     }
 
-    if (error instanceof ApiError && error.status < 500) {
+    const error = station.error;
+    let content: ReactNode = null;
+
+    if (code === '') {
+        // A PC out of the box, or one whose kiosk profile was wiped. The
+        // sticker lives on the TABLE, never on the monitor, which is what
+        // makes this screen an instruction rather than a dead end.
+        content = (
+            <div className={STATE_SCREEN}>
+                <p className={STATE_TITLE}>Цей ПК ще не знає, за яким столом стоїть.</p>
+                <p className={STATE_TEXT}>
+                    Відскануйте наклейку столу сканером цього ПК — і екран відкриє цей стіл.
+                </p>
+            </div>
+        );
+    } else if (error instanceof ApiError && error.status === 401) {
+        content = (
+            <div className={STATE_SCREEN}>
+                {/* The gate's own sentence, verbatim. It is what tells a
+                    locked station from a station whose password was
+                    rotated — «Пароль планшета змінено…» — and the unlock
+                    card below cannot say which of the two this is. */}
+                <p role="alert" className="max-w-[40ch] text-xl font-semibold text-warning">
+                    {stationErrorText(error)}
+                </p>
+                <KioskUnlockScreen onUnlock={unlock} />
+            </div>
+        );
+    } else if (error instanceof ApiError && error.status < 500) {
         // Off the factory LAN (403), a table code nobody created (404): the
         // server's sentence names the repair, and the poll keeps asking, so a
         // cable plugged back in brings the station back without a touch.
-        return (
-            <div className={STATION_ROOT}>
-                <div className={STATE_SCREEN}>
-                    <p role="alert" className={STATE_TITLE}>
-                        {stationErrorText(error)}
-                    </p>
-                </div>
+        content = (
+            <div className={STATE_SCREEN}>
+                <p role="alert" className={STATE_TITLE}>
+                    {stationErrorText(error)}
+                </p>
             </div>
         );
-    }
-
-    if (station.data) {
+    } else if (station.data) {
         // A failed background poll keeps the last good screen: the badge in
         // the header says «Немає зв'язку», and a station that blanked itself
         // on every network blip would stop the table for nothing.
-        return (
-            <div className={STATION_ROOT}>
+        content = (
+            <>
                 <StationHeader
                     code={code}
                     view={station.data}
@@ -124,39 +159,65 @@ export default function StationApp() {
                         this table's trade, beside the work area. */}
                     <StationInstructions code={code} view={station.data} />
                 </div>
-            </div>
+            </>
         );
-    }
-
-    if (error) {
+    } else if (error) {
         // No answer at all and nothing to show: the backend is still booting
         // after a power cut, or the network is down.
-        return (
-            <div className={STATION_ROOT}>
-                <div className={STATE_SCREEN}>
-                    <p role="alert" className={STATE_TITLE}>
-                        {stationErrorText(error)}
-                    </p>
-                    <p className={STATE_TEXT}>Станція сама спробує ще раз за пів хвилини.</p>
-                    <div className="w-full max-w-[400px]">
-                        <Button
-                            size="xl"
-                            variant="secondary"
-                            isLoading={station.isFetching}
-                            onClick={() => void station.refetch()}
-                        >
-                            Спробувати зараз
-                        </Button>
-                    </div>
+        content = (
+            <div className={STATE_SCREEN}>
+                <p role="alert" className={STATE_TITLE}>
+                    {stationErrorText(error)}
+                </p>
+                <p className={STATE_TEXT}>Станція сама спробує ще раз за пів хвилини.</p>
+                <div className="w-full max-w-[400px]">
+                    <Button
+                        size="xl"
+                        variant="secondary"
+                        isLoading={station.isFetching}
+                        onClick={() => void station.refetch()}
+                    >
+                        Спробувати зараз
+                    </Button>
                 </div>
             </div>
         );
     }
 
-    // The first answer is on its way from the same LAN. Blank, and the same
-    // box as what replaces it, as App.tsx's RouteFallback: a spinner would be
-    // a layout shift in waiting.
-    return <div className="min-h-dvh bg-canvas" />;
+    // `content` stays null while the first answer is on its way from the same
+    // LAN: the root below is the box that will hold it, as App.tsx's
+    // RouteFallback is — a spinner would be a layout shift in waiting.
+    return (
+        <div className={STATION_ROOT}>
+            <HomingNotice homing={homing} />
+            {content}
+        </div>
+    );
+}
+
+/**
+ * What the last sticker did, above whatever the station is showing («О-4»).
+ *
+ * A strip rather than a screen of its own: the table under it goes on working
+ * while somebody walks a PC past it with a scanner in hand, and a move that
+ * has not been confirmed must not take the bench's screen away.
+ */
+function HomingNotice({ homing }: { homing: StationHoming }) {
+    const { notice, pending } = homing;
+    if (!pending && !notice) return null;
+
+    return (
+        <p
+            role="status"
+            className={`rounded-2xl px-4 py-3 text-center text-xl font-semibold ${
+                pending ? 'bg-accent/10 text-ink' : 'bg-warning/10 text-warning'
+            }`}
+        >
+            {pending
+                ? `Відскануйте наклейку ще раз за ${pending.secondsLeft} с, щоб перенести цей ПК на стіл «${pending.label}».`
+                : notice}
+        </p>
+    );
 }
 
 /** The table's own screen, chosen by what the table is for. */
@@ -173,33 +234,90 @@ function StationWork({ code, view }: { code: string; view: StationView }) {
         );
     }
 
-    // Keyed by kind: a table switched from welding to soldering mid-shift is
-    // a different screen, and must not carry the last one's feedback over.
-    switch (workplace.station_kind) {
+    // The stage this table records RIGHT NOW («О-4»), not the stage stored on
+    // the row: a bench whose kind was never set records the trade of whoever
+    // is standing at it, and `record_scan` would take the very next scan. A
+    // screen keyed on the stored kind would draw «no stage set» over a table
+    // that is working. Assembly and testing are never answered by a post, so
+    // for those two the server's answer and the row are the same value.
+    //
+    // Keyed by it as well: a table switched from welding to soldering
+    // mid-shift is a different screen and must not carry the last one's
+    // feedback over -- nor may a kind-less bench carry a welder's feedback
+    // into the solderer who takes it next.
+    switch (view.effective_kind) {
         case 'assembly':
             return <AssemblyStation key="assembly" code={code} view={view} />;
         case 'welding':
         case 'soldering':
             return (
                 <WeldSolderStation
-                    key={workplace.station_kind}
+                    key={view.effective_kind}
                     code={code}
                     view={view}
-                    kind={workplace.station_kind}
+                    kind={view.effective_kind}
                 />
             );
         case 'testing':
             return <TestingStation key="testing" code={code} view={view} />;
         case null:
-            return (
-                <div className={STATE_SCREEN}>
-                    <p className={STATE_TITLE}>
-                        {`Стіл «${workplace.label_uk}» ще не налаштований: для нього не вибрано ділянку.`}
-                    </p>
-                    <p className={STATE_TEXT}>
-                        Керівник зміни вибирає її в розділі «Робочі місця».
-                    </p>
-                </div>
-            );
+            return <BenchWithoutAStage code={code} view={view} />;
     }
+}
+
+/**
+ * A table whose stage nobody set, and nobody at it answers for («О-4»).
+ *
+ * Two situations, and only one of them is a fault. With nobody bound the
+ * screen becomes the table's own sticker: the code is what a phone needs, and
+ * a bench whose laminated label peeled off would otherwise have no way in at
+ * all. With somebody bound whose post names no stage, the sentence is the one
+ * `record_scan` would refuse with -- the post, and the two repairs -- because
+ * the person is already standing there and should not have to scan a pack to
+ * find that out.
+ */
+function BenchWithoutAStage({ code, view }: { code: string; view: StationView }) {
+    const { workplace, binding } = view;
+
+    if (binding) {
+        return (
+            <div className={STATE_SCREEN}>
+                <p className={STATE_TITLE}>
+                    {binding.post_label
+                        ? `Посада «${binding.post_label}» не має етапу сканування.`
+                        : 'Посаду не вказано, тому етап сканування невідомий.'}
+                </p>
+                <p className={STATE_TEXT}>
+                    {`Оберіть стіл, де етап задано, або попросіть бригадира задати етап столу «${workplace.label_uk}».`}
+                </p>
+            </div>
+        );
+    }
+
+    // `/workplaces/{id}/qr.png` sits behind MANAGE_PRODUCTION and this browser
+    // holds nothing but the kiosk cookie, so the symbol is drawn here rather
+    // than fetched. The trailing slash goes the way the server drops it
+    // (`services/workplace_qr.py`), or the wall would show a different address
+    // from the sticker taped to the bench.
+    const root = view.qr_base_url.endsWith('/') ? view.qr_base_url.slice(0, -1) : view.qr_base_url;
+
+    return (
+        <div className={STATE_SCREEN}>
+            <p className={STATE_TITLE}>
+                Цей стіл вільний. Відскануйте код телефоном або натисніть «Увійти паролем».
+            </p>
+            {/* White, and not a token: a camera reads the symbol off the
+                quiet zone around it, which has to stay white on any theme
+                the wall is set to. */}
+            <div className="rounded-3xl bg-white p-6">
+                <QRCodeSVG
+                    value={`${root}/w/${code}`}
+                    size={320}
+                    title={`QR-код стола «${workplace.label_uk}»`}
+                    className="h-auto w-full max-w-[320px]"
+                />
+            </div>
+            <p className={STATE_TEXT}>{`Код стола: ${code}`}</p>
+        </div>
+    );
 }

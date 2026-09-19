@@ -7,6 +7,7 @@ import { Button, Input, StatCard } from '@/components/ui';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
 import { stationErrorText } from './stationErrors';
+import { tableCodeFromScan } from './stationHoming';
 import { useWedgeScanner } from './useWedgeScanner';
 
 type ScanTask = 'welding' | 'soldering';
@@ -93,7 +94,15 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
 
     const { fieldKeyDown } = useWedgeScanner({
         enabled: true,
-        onScan: (serial) => send(serial, 'station'),
+        onScan: (serial) => {
+            // A table sticker is the station's own business («О-4»): a
+            // child subscribes to the document before its parent does, so
+            // this handler reads the burst first, and passing it on would
+            // come back as the server's malformed-serial refusal over a
+            // table that is working.
+            if (tableCodeFromScan(serial) !== null) return;
+            send(serial, 'station');
+        },
     });
 
     const manualSerial = manual.trim();

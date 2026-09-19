@@ -398,6 +398,10 @@ export const productionKeys = {
     /** The printers a table may be pointed at («М-6»). Not `staffKeys.printers` —
         that one is the system tab's list and asks for a different right. */
     tablePrinters: () => ['production', 'printers'] as const,
+    /** The posts «Хто працює за столом» may tick («О-4», GET /production/posts).
+        Not the post dictionary's key: that route is gated on rights a shift
+        lead narrowing a table does not hold. */
+    postOptions: () => ['production', 'posts'] as const,
     /** The current battery. */
     settings: () => ['production', 'settings'] as const,
     /** The assembly station's article picker (GET /production/batteries). */

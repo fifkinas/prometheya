@@ -50,6 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.defects import DEFECT_STAGES, QC_STAGE, clean_reason
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
+from core.print_roles import print_role_for, production_role_for
 from core.printer_registry import PrinterRecord, printer_for, printer_for_kind
 from core.schemas import post_label
 from core.serials import SERIAL_RE, serial_is_wellformed
@@ -66,6 +67,7 @@ from database.models import (
     LabelRun,
     Printer,
     ProductionSettings,
+    Specialization,
     StageEvent,
     TaskType,
     Worker,
@@ -75,6 +77,11 @@ from database.models import (
     WorkplaceBinding,
 )
 from services import unit_labels
+
+# One wording for «this post is out of use», shared with the post dictionary:
+# a foreman narrowing a table to a retired post must read the same sentence
+# HR reads when assigning it to a person.
+from services.admin_posts import RETIRED_POST
 from services.defect_service import get_defect_reasons
 from services.print_agent_service import agent_for_printer, agent_state, not_ready_detail
 from services.printer_service import PROBE_SERIAL, TRANSPORT_AGENT
@@ -204,12 +211,41 @@ TOO_MANY_TABLES = (
     "Вимкніть столи, яких немає в цеху, і сформуйте аркуш знову."
 )
 NOT_BOUND = "Ви не закріплені за жодним столом. Відскануйте QR стола своїм телефоном."
-TABLE_STILL_TAKEN = "Стіл «{label}» зайнятий: {name}. Спершу звільніть стіл, потім вимикайте."
 PHONE_NOT_ASSEMBLY = "Стіл «{label}» не збирає пакети — етикетки друкують лише за столом збирання."
 NOT_YOUR_UNIT = "Цей виріб друкували не ви — передрукувати може лише той, хто його зробив."
 NO_LABEL_PRINTER = (
     "Принтер для етикеток виробів не налаштовано. "
     "Попросіть директора призначити принтер у розділі «Принтери»."
+)
+# The refusal a person outside a table's list reads on both doors -- the phone
+# scanning the sticker and the PIN keypad at the table. It names the posts the
+# foreman allowed, the post the person wears, and the two ways out: ask for the
+# table to be opened, or take another one. A refusal that named only the rule
+# would send him looking for somebody who could explain it.
+TABLE_RESTRICTED = (
+    "За столом «{label}» працюють лише: {allowed}. Ваша посада — «{post}». "
+    "Бригадир може відкрити стіл для вас у панелі («Столи» → «Хто працює за столом») "
+    "або оберіть інший стіл."
+)
+# What «{post}» reads for a card whose post was never filled in. It is not
+# «Без посади» -- the archive's word for somebody who has left; this one is
+# standing at a bench right now, and the gap is the dictionary's to close.
+NO_POST = "не вказана"
+UNKNOWN_POST = "Посади «{code}» немає в довіднику. Оберіть посаду зі списку."
+# A table created on the hall plan before anybody decided its place in the
+# flow, with nobody standing at it: the stage cannot be read off the table and
+# cannot be read off a person either. Two repairs, because either one works --
+# take the table, or give the table a stage.
+TABLE_KIND_UNSET_UNBOUND = (
+    "За столом «{label}» етап не задано, і за ним ніхто не закріплений. "
+    "Відскануйте QR стола своїм телефоном або попросіть бригадира задати етап цьому столу."
+)
+# The same table with somebody at it whose post scans nothing -- a packer, an
+# assembler, a trainee whose trade nobody has decided. His post is named, not
+# blamed: the repair is the foreman's either way.
+POST_HAS_NO_STAGE = (
+    "Посада «{post}» не має етапу сканування. Оберіть стіл, де етап задано, "
+    "або попросіть бригадира задати етап столу «{label}»."
 )
 
 # What the phone says about the machine it is about to print on. The three
@@ -250,6 +286,10 @@ def workplace_dict(workplace: Workplace) -> dict[str, Any]:
         "label_uk": workplace.label_uk,
         "is_active": workplace.is_active,
         "display_order": workplace.display_order,
+        # NULL is «anyone», which is what every table says until a foreman
+        # narrows one; the panel draws the list, the station screen draws the
+        # labels, and both read this one key.
+        "allowed_posts": workplace.allowed_posts,
     }
 
 
@@ -378,6 +418,152 @@ async def _active_workplace(db: AsyncSession, code: str) -> Workplace:
     if not workplace.is_active:
         raise ConflictError(INACTIVE_WORKPLACE.format(label=workplace.label_uk))
     return workplace
+
+
+async def _clean_posts(db: AsyncSession, posts: list[str] | None) -> list[str] | None:
+    """The post codes a foreman may narrow a table to, or None for «anyone».
+
+    The empty list is stored as NULL: two spellings of «anyone» is one spelling
+    too many for a column three screens read, and the CHECK-less array would
+    keep both.
+
+    The dictionary is consulted here and nowhere else. The column carries no
+    foreign key on purpose (`models.Workplace.allowed_posts`), because a post
+    retired next month must keep refusing outsiders until a person edits the
+    list -- but a code being typed in TODAY is answered by a person who can fix
+    it, so this is where a typo and a retired post are caught.
+    """
+    if posts is None:
+        return None
+    wanted = [code.strip() for code in posts if code and code.strip()]
+    if not wanted:
+        return None
+
+    rows = (
+        await db.execute(
+            select(Specialization.code, Specialization.label_uk, Specialization.is_retired).where(
+                Specialization.code.in_(wanted)
+            )
+        )
+    ).all()
+    known = {str(code): (str(label), bool(retired)) for code, label, retired in rows}
+    seen: list[str] = []
+    for code in wanted:
+        if code not in known:
+            raise ValidationError(UNKNOWN_POST.format(code=code))
+        label, retired = known[code]
+        if retired:
+            raise ValidationError(RETIRED_POST.format(label=label))
+        if code not in seen:
+            seen.append(code)
+    return seen
+
+
+def _posts_said(posts: list[str] | None) -> str:
+    """The journal's clause for an access change, in the words a person reads."""
+    if not posts:
+        return "доступ: будь-хто"
+    return "доступ: " + ", ".join(post_label(code) for code in posts)
+
+
+async def _post_facts(db: AsyncSession, code: str | None) -> tuple[bool, list[str]]:
+    """What the dictionary says about one post: is it a trainee post, and feeding what.
+
+    One row, not the whole table: `foreman.py:433-444` reads every post at once
+    because it answers for a roster; both callers here answer for the one
+    person standing at one table. A code with no dictionary row -- an orphan
+    free-text value on an old card -- reads as «not a trainee, feeding
+    nothing», which is what it is.
+    """
+    if not code:
+        return False, []
+    row = (
+        await db.execute(
+            select(Specialization.is_trainee, Specialization.trainee_next_posts).where(
+                Specialization.code == code
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        return False, []
+    return bool(row.is_trainee), list(row.trainee_next_posts or [])
+
+
+async def _effective_kind(
+    db: AsyncSession, workplace: Workplace, worker: Worker | None
+) -> str | None:
+    """Which stage this table records right now -- its own, or its occupant's trade.
+
+    The stored kind always wins: it is what a foreman set, and a welder sent to
+    a soldering bench for a morning solders there. Only a table whose kind was
+    never set -- a bench created on the hall plan before anybody decided its
+    place in the flow -- asks the person, and then `production_role_for` reads
+    the post dictionary rather than a second list.
+
+    Assembly and testing never come from a post, so a kind-less table neither
+    mints nor gives a verdict; both of those read the stored kind directly and
+    are untouched by this function.
+    """
+    if workplace.station_kind is not None:
+        return workplace.station_kind
+    if worker is None:
+        return None
+    is_trainee, next_posts = await _post_facts(db, worker.specialization)
+    return production_role_for(
+        worker.specialization, is_trainee=is_trainee, trainee_next_posts=next_posts
+    )
+
+
+def _no_stage_refusal(workplace: Workplace, worker: Worker | None) -> str:
+    """Why this table records nothing, in the words of whichever cause it is."""
+    if workplace.station_kind is not None:
+        return NO_STAGES_HERE.format(label=workplace.label_uk)
+    if worker is None:
+        return TABLE_KIND_UNSET_UNBOUND.format(label=workplace.label_uk)
+    return POST_HAS_NO_STAGE.format(
+        post=post_label(worker.specialization) or NO_POST, label=workplace.label_uk
+    )
+
+
+async def _assert_may_take(db: AsyncSession, worker: Worker, workplace: Workplace) -> None:
+    """Refuse a person the foreman has not admitted to this table.
+
+    NULL and the empty array both mean «anyone», which every table means until
+    somebody narrows one -- so the ordinary case leaves before a query is run
+    and the plant pays nothing for a rule nobody has used yet.
+
+    A trainee is read through `trainee_next_posts`, the way
+    `foreman_service._trade_posts` reads it (`:188-200`): a trainee whose trade
+    nobody has decided yet belongs at every bench, and one already pointed at
+    the trade this table wants is admitted on that code rather than on the
+    trainee post he still wears -- otherwise a foreman would have to list every
+    trainee post beside every trade, and a post created next month would be
+    refused at a table that was meant to admit it.
+
+    The refusal is a 409 and not a 403 on purpose: both doors print a
+    conflict's `detail` as it is, and the phone's 403 branch says «this
+    telephone is not on the factory network» -- the wrong sentence for the
+    right post at the wrong bench.
+    """
+    allowed = workplace.allowed_posts
+    if not allowed:
+        return
+
+    code = worker.specialization
+    if code and code in allowed:
+        return
+
+    is_trainee, next_posts = await _post_facts(db, code)
+    if is_trainee and (not next_posts or any(post in allowed for post in next_posts)):
+        return
+
+    raise ConflictError(
+        TABLE_RESTRICTED.format(
+            label=workplace.label_uk,
+            allowed=", ".join(post_label(post) for post in allowed),
+            post=post_label(code) or NO_POST,
+        )
+    )
 
 
 async def _active_workplace_by_id(db: AsyncSession, workplace_id: int | None) -> Workplace:
@@ -1142,11 +1328,17 @@ async def record_scan(
     second weld after a rework is a new fact and a second beep is a duplicate.
     """
     workplace = await _active_workplace(db, workplace_code)
-    kind = workplace.station_kind
+    # Read before the stage and not after it: on a table whose kind was never
+    # set, the person standing there is what decides which stage this is. One
+    # read for both answers, so the scan is credited to the same person whose
+    # post named the stage -- two reads around the pack's row lock could
+    # disagree, and the event would say a stage nobody at the table works.
+    worker = await _credited_worker(db, workplace.id)
+    kind = await _effective_kind(db, workplace, worker)
     if kind == "testing":
         raise ConflictError(TESTING_NEEDS_VERDICT)
     if kind not in _SCAN_STAGE:
-        raise ConflictError(NO_STAGES_HERE.format(label=workplace.label_uk))
+        raise ConflictError(_no_stage_refusal(workplace, worker))
     assert kind is not None  # noqa: S101 — narrowed by the membership test above
 
     unit = await _unit_for_update(db, serial)
@@ -1155,7 +1347,6 @@ async def record_scan(
     except _SamePassError as same:
         raise await _duplicate_refusal(db, unit, same.stage) from None
 
-    worker = await _credited_worker(db, workplace.id)
     event = StageEvent(
         unit_id=unit.id,
         stage=target,
@@ -1202,11 +1393,12 @@ async def record_test_result(
     verdict.
     """
     workplace = await _active_workplace(db, workplace_code)
-    kind = workplace.station_kind
+    worker = await _credited_worker(db, workplace.id)
+    kind = await _effective_kind(db, workplace, worker)
     if kind != "testing":
         if kind in _SCAN_STAGE:
             raise ConflictError(VERDICT_ONLY_AT_TESTING.format(label=workplace.label_uk))
-        raise ConflictError(NO_STAGES_HERE.format(label=workplace.label_uk))
+        raise ConflictError(_no_stage_refusal(workplace, worker))
 
     ok = verdict == "ok"
     reason: str | None = None
@@ -1217,7 +1409,6 @@ async def record_test_result(
     unit = await _unit_for_update(db, serial)
     target = _next_stage(unit.current_stage, "testing", verdict)
 
-    worker = await _credited_worker(db, workplace.id)
     event = StageEvent(
         unit_id=unit.id,
         stage="tested_ok" if ok else "tested_defect",
@@ -1387,6 +1578,12 @@ async def bind_worker(
             "occupant": None,
             "moved_from": None,
         }
+
+    # After the idempotent return above and before anybody is displaced: a
+    # restriction set while a person is standing at the table leaves his own
+    # binding re-enterable, so a re-scan of his own sticker never traps the
+    # page in a refusal he cannot answer.
+    await _assert_may_take(db, worker, workplace)
 
     somebody_else = (
         occupant is not None
@@ -1614,8 +1811,23 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
         newest_first=True,
     )
     battery = await current_battery(db)
+    # The stage this table records RIGHT NOW, which for a kind-less bench is the
+    # trade of whoever is standing at it -- the same answer `record_scan` will
+    # give when the scanner fires. The wall must not draw «no stage set» over a
+    # table that would accept the very next scan.
+    occupant = await _credited_worker(db, workplace.id)
+    effective = await _effective_kind(db, workplace, occupant)
     return {
         "workplace": workplace_dict(workplace),
+        "effective_kind": effective,
+        # The base the table's own sticker carries, so a screen with nobody at
+        # it can draw that sticker itself: `/workplaces/{id}/qr.png` is behind
+        # MANAGE_PRODUCTION and a station holds nothing but the kiosk cookie.
+        "qr_base_url": qr_base_url(),
+        # Labels, not codes: the wall's line is read by the person standing at
+        # the table, and `allowed_posts` on the workplace is what the panel
+        # edits. Empty list = open to anyone, which is what most tables are.
+        "allowed_posts_labels": [post_label(post) for post in (workplace.allowed_posts or [])],
         "binding": await _bound_worker(db, binding),
         "current_battery": battery_dict(battery) if battery else None,
         "printer": await printer_state(db, workplace),
@@ -1806,6 +2018,9 @@ async def my_table(db: AsyncSession, worker: Worker) -> dict[str, Any]:
     return {
         "binding": {
             "workplace": workplace_dict(workplace),
+            # The same line the wall draws («О-4»), in labels rather than
+            # codes: the panel edits `allowed_posts`, every screen reads this.
+            "allowed_posts_labels": [post_label(post) for post in (workplace.allowed_posts or [])],
             "bound_at": _iso(binding.bound_at),
             "moved_from": await _moved_from(db, worker.id, binding.bound_at),
         },
@@ -1925,6 +2140,42 @@ async def list_workplaces(db: AsyncSession) -> list[dict[str, Any]]:
     ]
 
 
+async def list_post_options(db: AsyncSession) -> list[dict[str, Any]]:
+    """The posts a table may be narrowed to, for the «Хто працює за столом» control.
+
+    A route of this router and not the post dictionary's, for the same reason
+    `list_table_printers` is: every `/specializations` route is gated on
+    `register_workers` or `manage_posts`, and a shift lead who closes a table
+    to welders holds neither. The answer carries the label and the trade and
+    nothing a personnel screen would show.
+
+    `trade` is `print_roles.print_role_for` -- the dictionary's own answer,
+    which is what the two presets («Зварники», «Паяльники») tick. A post the
+    map does not name has no preset and is reached by hand from the list;
+    retired posts are absent, because a restriction is written today.
+    """
+    rows = (
+        await db.execute(
+            select(Specialization)
+            .where(Specialization.is_retired.is_(False))
+            .order_by(Specialization.display_order, Specialization.code)
+        )
+    ).scalars()
+    return [
+        {
+            "code": spec.code,
+            "label_uk": spec.label_uk,
+            "is_trainee": bool(spec.is_trainee),
+            "trade": print_role_for(
+                spec.code,
+                is_trainee=bool(spec.is_trainee),
+                trainee_next_posts=list(spec.trainee_next_posts or []),
+            ),
+        }
+        for spec in rows
+    ]
+
+
 async def list_table_printers(db: AsyncSession) -> dict[str, Any]:
     """The machines a table may be pointed at, and the one that prints when none is.
 
@@ -1968,6 +2219,7 @@ async def create_workplace(
     station_kind: str | None,
     label_uk: str,
     display_order: int | None = None,
+    allowed_posts: list[str] | None = None,
 ) -> dict[str, Any]:
     """A new table. The code is lower-cased: it travels in a URL nobody types."""
     clean_code = (code or "").strip().lower()
@@ -1979,6 +2231,7 @@ async def create_workplace(
         label_uk=_clean_label(label_uk),
         is_active=True,
         display_order=display_order if display_order is not None else 9999,
+        allowed_posts=await _clean_posts(db, allowed_posts),
     )
     db.add(workplace)
     await db.flush()
@@ -2028,19 +2281,25 @@ async def update_workplace(
     if workplace is None:
         raise NotFoundError(WORKPLACE_NOT_FOUND)
 
-    # Refused before anything is written, like every other guard here. A table
-    # switched off answers `INACTIVE_WORKPLACE` to every scan and every bind,
-    # and its occupant would meet that sentence in the middle of a shift with
-    # no way to free the seat he still formally holds — «Звільнити стіл» binds
-    # nothing back. Until the switch-off can release him itself («О-4» widens
-    # `ck_workplace_bindings_reason` with `retired`), the honest order is the
-    # other way round: free the table, then switch it off.
+    # A table switched off answers `INACTIVE_WORKPLACE` to every scan and every
+    # bind, so its occupant would meet that sentence mid-shift with no way to
+    # free the seat he still formally holds — «Звільнити стіл» binds nothing
+    # back. Until «О-4» the repair was a refusal and the order «free the table,
+    # then switch it off»; the migration widens `ck_workplace_bindings_reason`
+    # with `retired`, so the switch-off now releases him itself and says so.
+    # `retired` and not `left`: `left` is the worker's own act, and the only
+    # question a later query asks of this row is whose decision ended the seat.
+    retired_seat: str | None = None
     if changes.get("is_active") is False and workplace.is_active:
-        occupant = await _credited_worker(db, workplace.id)
+        occupant = await _open_binding_at(db, workplace.id)
         if occupant is not None:
-            raise ConflictError(
-                TABLE_STILL_TAKEN.format(label=workplace.label_uk, name=occupant.full_name)
+            person = (
+                await db.get(Worker, occupant.worker_id) if occupant.worker_id is not None else None
             )
+            _release(occupant, "retired", now_kyiv())
+            if occupant.worker_id is not None:
+                await _end_station_sessions(db, [(occupant.worker_id, workplace.code)])
+            retired_seat = person.full_name if person is not None else None
 
     said: list[str] = []
     if "station_kind" in changes:
@@ -2057,6 +2316,11 @@ async def update_workplace(
         said.append(f"порядок {workplace.display_order}")
     if "printer_id" in changes:
         said.append(await _point_at_printer(db, workplace, changes["printer_id"]))
+    if "allowed_posts" in changes:
+        workplace.allowed_posts = await _clean_posts(db, changes["allowed_posts"])
+        said.append(_posts_said(workplace.allowed_posts))
+    if retired_seat is not None:
+        said.append(f"звільнено {retired_seat}")
     await db.flush()
 
     view = {

@@ -1,14 +1,15 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi } from '@/api/authService';
 import { ApiError } from '@/api/client';
-import { productionApi } from '@/api/production.api';
+import { productionApi, type StationView } from '@/api/production.api';
 import StationApp from './StationApp';
 import { makeQueryClient, makeStationView } from './stationFixtures';
+import { STATION_CODE_KEY } from './stationHoming';
 
 // The socket is useStationChannel's own test's business; here it never opens.
 vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: () => false }));
@@ -16,11 +17,57 @@ vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: () => false }))
 const LOCKED = 'Станцію заблоковано. Введіть пароль планшета.';
 const ROTATED = 'Пароль планшета змінено. Попросіть бригадира ввести новий.';
 
+/** The other table of the homing cases: the one a sticker moves this PC to. */
+const SOLDER = makeStationView({
+    id: 4,
+    code: 'sold_1',
+    station_kind: 'soldering',
+    label_uk: 'Паяння 1',
+});
+
+/** One wedge-scanner burst: the sticker's characters, then the Enter that ends it. */
+async function scan(text: string): Promise<void> {
+    for (const character of text) fireEvent.keyDown(document, { key: character });
+    // What the hook does with the Enter is a fetch, so the burst is awaited
+    // here and the screen has settled by the time the case reads it.
+    await act(async () => {
+        fireEvent.keyDown(document, { key: 'Enter' });
+        await Promise.resolve();
+    });
+}
+
+/**
+ * A clock the case moves by hand.
+ *
+ * The scanner drops an identical code read again inside 1.5 s, and the scan
+ * that confirms a move is exactly that — the same sticker a second time. Two
+ * bursts in one test land in the same millisecond, so without this the second
+ * would be dropped as a trigger held too long.
+ */
+function freezeClock() {
+    let now = 1_789_000_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    return {
+        advance(ms: number) {
+            now += ms;
+        },
+    };
+}
+
+/** Two tables, answered by code the way the server answers them. */
+function stationByCode(weld: Partial<StationView> = {}) {
+    return (code: string) =>
+        Promise.resolve(code === 'sold_1' ? SOLDER : makeStationView({}, weld));
+}
+
 function renderAt(path = '/station/weld_1') {
     return render(
         <QueryClientProvider client={makeQueryClient()}>
             <MemoryRouter initialEntries={[path]}>
                 <Routes>
+                    {/* Both roots, because a PC that has not been told
+                        which bench it stands at opens the bare one. */}
+                    <Route path="/station" element={<StationApp />} />
                     <Route path="/station/:code" element={<StationApp />} />
                 </Routes>
             </MemoryRouter>
@@ -29,6 +76,12 @@ function renderAt(path = '/station/weld_1') {
 }
 
 describe('StationApp', () => {
+    beforeEach(() => {
+        // Real jsdom storage: a table remembered by one case would home the
+        // next one before it had scanned anything.
+        window.localStorage.clear();
+    });
+
     it('shows the unlock screen with the gate sentence on a 401', async () => {
         vi.spyOn(productionApi, 'getStation').mockRejectedValue(
             new ApiError(401, { detail: ROTATED }),
@@ -59,5 +112,192 @@ describe('StationApp', () => {
             screen.getByText('Стіл вільний — відскануйте QR стола телефоном'),
         ).toBeInTheDocument();
         expect(getStation).toHaveBeenCalledWith('weld_1');
+    });
+
+    it('gives a bench with no stage of its own the screen of whoever is at it', async () => {
+        // «О-4»: the server already answered `welding` for this table, because
+        // a welder is standing at it and `record_scan` would take his next
+        // scan. Keying the screen on the row instead would send him away from
+        // a table that is working.
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(
+            makeStationView(
+                { station_kind: null, label_uk: 'Стіл 4' },
+                {
+                    effective_kind: 'welding',
+                    binding: {
+                        worker_id: 7,
+                        full_name: 'Коваленко Олег',
+                        unique_code: '031',
+                        post_label: 'Зварник',
+                        photo_version: null,
+                        bound_at: '2026-09-19T07:02:00+03:00',
+                    },
+                },
+            ),
+        );
+        renderAt('/station/w1_4');
+
+        expect(await screen.findByLabelText('Ввести серійний номер вручну')).toBeInTheDocument();
+        expect(screen.queryByTitle(/QR-код стола/)).toBeNull();
+    });
+
+    it('turns a free bench with no stage into its own sticker', async () => {
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(
+            makeStationView(
+                { station_kind: null, code: 'w1_4', label_uk: 'Стіл 4' },
+                { effective_kind: null, qr_base_url: 'https://svarog.net.ua/' },
+            ),
+        );
+        renderAt('/station/w1_4');
+
+        // The symbol is drawn here because `qr.png` needs a right the kiosk
+        // does not hold; the trailing slash goes the way the server drops it.
+        const symbol = await screen.findByTitle('QR-код стола «Стіл 4»');
+        expect(symbol).toBeInTheDocument();
+        expect(screen.getByText('Код стола: w1_4')).toBeInTheDocument();
+    });
+
+    it('names the post and both repairs when the person at the bench has no stage', async () => {
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(
+            makeStationView(
+                { station_kind: null, label_uk: 'Стіл 4' },
+                {
+                    effective_kind: null,
+                    binding: {
+                        worker_id: 9,
+                        full_name: 'Пакувальник Петро',
+                        unique_code: '044',
+                        post_label: 'Пакувальник',
+                        photo_version: null,
+                        bound_at: '2026-09-19T07:05:00+03:00',
+                    },
+                },
+            ),
+        );
+        renderAt('/station/w1_4');
+
+        expect(
+            await screen.findByText('Посада «Пакувальник» не має етапу сканування.'),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'Оберіть стіл, де етап задано, або попросіть бригадира задати етап столу «Стіл 4».',
+            ),
+        ).toBeInTheDocument();
+        expect(screen.queryByTitle(/QR-код стола/)).toBeNull();
+    });
+
+    it('asks a PC that has never been told for the table sticker', async () => {
+        const getStation = vi.spyOn(productionApi, 'getStation');
+        renderAt('/station');
+
+        expect(
+            await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.'),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'Відскануйте наклейку столу сканером цього ПК — і екран відкриє цей стіл.',
+            ),
+        ).toBeInTheDocument();
+        // Nothing is asked of the server: there is no table to ask about.
+        expect(getStation).not.toHaveBeenCalled();
+    });
+
+    it('opens the table it was left at, without a scan', async () => {
+        window.localStorage.setItem(STATION_CODE_KEY, 'sold_1');
+        const getStation = vi.spyOn(productionApi, 'getStation').mockResolvedValue(SOLDER);
+        renderAt('/station');
+
+        expect(await screen.findByRole('heading', { name: 'Паяння 1' })).toBeInTheDocument();
+        expect(getStation).toHaveBeenCalledWith('sold_1');
+    });
+
+    it('homes a PC that has never been told on the first sticker it reads', async () => {
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(SOLDER);
+        renderAt('/station');
+        await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.');
+
+        await scan('https://svarog.net.ua/w/sold_1');
+
+        expect(await screen.findByRole('heading', { name: 'Паяння 1' })).toBeInTheDocument();
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBe('sold_1');
+    });
+
+    it('asks for a second scan before it moves a PC that already stands somewhere', async () => {
+        const clock = freezeClock();
+        vi.spyOn(productionApi, 'getStation').mockImplementation(stationByCode());
+        renderAt('/station/weld_1');
+        await screen.findByRole('heading', { name: 'Зварювання 1' });
+
+        await scan('https://svarog.net.ua/w/sold_1');
+
+        expect(
+            await screen.findByText(
+                'Відскануйте наклейку ще раз за 10 с, щоб перенести цей ПК на стіл «Паяння 1».',
+            ),
+        ).toBeInTheDocument();
+        // Nothing has moved yet: one sticker brushed by a scanner aimed at a
+        // pack must not walk the screen off the bench.
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
+
+        // Past the scanner's own repeat filter, so this is a second,
+        // deliberate scan rather than a trigger held too long.
+        clock.advance(2000);
+        await scan('https://svarog.net.ua/w/sold_1');
+
+        expect(await screen.findByRole('heading', { name: 'Паяння 1' })).toBeInTheDocument();
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBe('sold_1');
+    });
+
+    it('says so when the sticker is this table’s own', async () => {
+        vi.spyOn(productionApi, 'getStation').mockImplementation(stationByCode());
+        renderAt('/station/weld_1');
+        await screen.findByRole('heading', { name: 'Зварювання 1' });
+
+        await scan('https://svarog.net.ua/w/weld_1');
+
+        expect(await screen.findByText('Це наклейка цього стола.')).toBeInTheDocument();
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
+    });
+
+    it('refuses to move a PC away from a table somebody is standing at', async () => {
+        vi.spyOn(productionApi, 'getStation').mockImplementation(
+            stationByCode({
+                binding: {
+                    worker_id: 7,
+                    full_name: 'Коваленко Олег',
+                    unique_code: '031',
+                    post_label: 'Зварник',
+                    photo_version: null,
+                    bound_at: '2026-09-19T07:02:00+03:00',
+                },
+            }),
+        );
+        renderAt('/station/weld_1');
+        await screen.findByRole('heading', { name: 'Зварювання 1' });
+
+        await scan('https://svarog.net.ua/w/sold_1');
+
+        expect(
+            await screen.findByText('Спершу звільніть стіл «Зварювання 1», потім переносьте ПК.'),
+        ).toBeInTheDocument();
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
+    });
+
+    it('names the code on the sticker when no such table exists', async () => {
+        vi.spyOn(productionApi, 'getStation').mockImplementation((code: string) =>
+            code === 'weld_1'
+                ? Promise.resolve(makeStationView())
+                : Promise.reject(new ApiError(404, { detail: 'Стіл не знайдено' })),
+        );
+        renderAt('/station/weld_1');
+        await screen.findByRole('heading', { name: 'Зварювання 1' });
+
+        await scan('https://svarog.net.ua/w/sold_9');
+
+        expect(
+            await screen.findByText('Стіл «sold_9» не знайдено — перевірте наклейку.'),
+        ).toBeInTheDocument();
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
     });
 });

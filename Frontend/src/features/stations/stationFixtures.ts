@@ -19,16 +19,25 @@ export function makeStationView(
     workplace: Partial<Workplace> = {},
     over: Partial<StationView> = {},
 ): StationView {
+    const table: Workplace = {
+        id: 3,
+        code: 'weld_1',
+        station_kind: 'welding',
+        label_uk: 'Зварювання 1',
+        is_active: true,
+        display_order: 1,
+        allowed_posts: null,
+        ...workplace,
+    };
     return {
-        workplace: {
-            id: 3,
-            code: 'weld_1',
-            station_kind: 'welding',
-            label_uk: 'Зварювання 1',
-            is_active: true,
-            display_order: 1,
-            ...workplace,
-        },
+        workplace: table,
+        allowed_posts_labels: [],
+        // The server answers the table's own kind whenever it has one, so the
+        // fixture follows the table rather than carrying a second literal that
+        // a case with `station_kind: null` would silently contradict. A case
+        // about a bound person at a kind-less bench passes it through `over`.
+        effective_kind: table.station_kind,
+        qr_base_url: 'https://svarog.net.ua',
         binding: null,
         current_battery: null,
         today: { printed: 41, welded: 13, soldered: 0, tested_ok: 0, tested_defect: 0 },

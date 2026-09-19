@@ -2588,8 +2588,13 @@ class Workplace(Base):
     `label_uk` is what people read («Зварка 2») and may be renamed freely.
 
     `station_kind` is which stage a scan at this table records. `assembly`
-    mints serials and scans nothing; NULL is a table that exists to be stood
-    at and not scanned at. A table is switched off (`is_active`) rather than
+    mints serials and scans nothing; NULL is a bench nobody has placed in the
+    flow yet, and there the stage is the trade of whoever is standing at it
+    («О-4», `production_service._effective_kind`) — a table that names its own
+    kind always wins, because that kind is what the foreman set.
+    `allowed_posts` is who may take it: NULL is
+    anyone, which is every table until a foreman narrows one from the panel
+    or his phone. A table is switched off (`is_active`) rather than
     deleted: `stage_events.workplace_id` points here, and where a scan happened
     is history that outlives the furniture.
     """
@@ -2621,6 +2626,17 @@ class Workplace(Base):
         nullable=True,
     )
 
+    # Which posts may take this table. NULL is «anyone», which is every
+    # table until a foreman narrows one, and the empty array is normalised
+    # to NULL on every write so «anyone» has one spelling. The shape is
+    # `Specialization.trainee_next_posts`: post codes with no foreign key,
+    # because PostgreSQL has none for array elements and because a code the
+    # dictionary retires must keep refusing outsiders until a person edits
+    # the list -- a cascade here would reopen the table the morning HR
+    # tidied the dictionary. The panel checks a code against the dictionary
+    # at the moment somebody types it and can answer for it.
+    allowed_posts: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
+
     __table_args__ = (
         UniqueConstraint("code", name="uq_workplaces_code"),
         CheckConstraint("code ~ '^[0-9a-z_]{1,16}$'", name="ck_workplaces_code"),
@@ -2644,7 +2660,9 @@ class WorkplaceBinding(Base):
 
     `release_reason` says why it ended: `left` (his own «Звільнити стіл»),
     `moved` (he bound to another table), `displaced` (somebody took this one),
-    `shift_end` (the 23:50 job closes every open binding). `worker_id` is SET
+    `shift_end` (the 23:50 job closes every open binding), `retired` (the
+    table itself was switched off in the panel while he stood at it -- the
+    panel's act, which none of the other four describes). `worker_id` is SET
     NULL like every pointer at a person here: a deleted card keeps the fact that
     the table was occupied, and the table CASCADEs because a binding to a table
     that no longer exists says nothing.
@@ -2672,7 +2690,7 @@ class WorkplaceBinding(Base):
     __table_args__ = (
         CheckConstraint(
             "release_reason IS NULL OR release_reason IN "
-            "('left', 'moved', 'displaced', 'shift_end')",
+            "('left', 'moved', 'displaced', 'shift_end', 'retired')",
             name="ck_workplace_bindings_reason",
         ),
         # Both halves or neither: a closed binding with no reason is a table

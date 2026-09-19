@@ -88,7 +88,9 @@ function table(over: Partial<MyTable> = {}): MyTable {
                 label_uk: 'Складання 1',
                 is_active: true,
                 display_order: 10,
+                allowed_posts: null,
             },
+            allowed_posts_labels: [],
             bound_at: '2026-09-17T07:12:00+03:00',
             moved_from: null,
         },
@@ -308,7 +310,9 @@ describe('TableTab', () => {
                         label_uk: 'Зварювання 1',
                         is_active: true,
                         display_order: 20,
+                        allowed_posts: null,
                     },
+                    allowed_posts_labels: [],
                     bound_at: '2026-09-17T07:05:00+03:00',
                     moved_from: null,
                 },
@@ -350,5 +354,33 @@ describe('TableTab', () => {
 
         await waitFor(() => expect(productionApi.release).toHaveBeenCalled());
         await waitFor(() => expect(onReleased).toHaveBeenCalled());
+    });
+    it('says which posts the table was narrowed to', async () => {
+        // The restriction is decided in the panel or on the foreman's phone,
+        // and this is where the person standing at the bench finds out about
+        // it — in the dictionary's words, which is why the server sends the
+        // labels rather than the codes.
+        const seated = table();
+        renderTab(
+            table({
+                binding: {
+                    ...seated.binding!,
+                    allowed_posts_labels: ['Зварник', 'Паяльник'],
+                },
+            }),
+        );
+
+        expect(
+            await screen.findByText('Стіл відкрито для: Зварник, Паяльник.'),
+        ).toBeInTheDocument();
+    });
+
+    it('says nothing about access at a table that admits everyone', async () => {
+        // Most tables are open, and «Стіл відкрито для: усіх» on every screen
+        // in the plant is a line nobody reads.
+        renderTab();
+
+        expect(await screen.findByText('Складання 1')).toBeInTheDocument();
+        expect(screen.queryByText(/Стіл відкрито для/)).toBeNull();
     });
 });

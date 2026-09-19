@@ -120,7 +120,12 @@ export default function App() {
                         <Route path="/hr-dashboard" element={<HRDashboardDirect />} />
                         {/* A worker's phone at a table's QR (batch «З», «З-5»). */}
                         <Route path="/w/:code" element={<WorkplaceBindScreen />} />
-                        {/* The wall PC at a table (batch «З», «З-6»). */}
+                        {/* The wall PC at a table (batch «З», «З-6»). The
+                            bare path is a PC that has not been told which
+                            bench it stands at («О-4»): the kiosk unit is the
+                            same on every station, so the screen opens the
+                            table it remembers, or asks for its sticker. */}
+                        <Route path="/station" element={<StationApp />} />
                         <Route path="/station/:code" element={<StationApp />} />
                         {/* The instructions knowledge base (batch «З», «З-11»):
                             any signed-in reader, the lists and one instruction. */}

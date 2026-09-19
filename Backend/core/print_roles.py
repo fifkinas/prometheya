@@ -27,6 +27,7 @@ accepts.
 from typing import Literal
 
 PrintRole = Literal["welder", "solderer"]
+ProductionRole = Literal["welding", "soldering"]
 
 # The posts whose work IS one of the two label series. A connector solderer is
 # a solderer: the post was split off in batch 4 for the pay tier, not because
@@ -75,3 +76,34 @@ def print_role_for(
     if len(roles) == 1:
         return roles.pop()
     return None
+
+
+# The same two trades read as the flow's stages, for a table whose own
+# `station_kind` is empty. One map and not a second post list: a senior welder
+# welds, a connector solderer solders, and a trainee inherits by the rule
+# above -- all three answers are already decided, and deciding them twice is
+# how `SENIOR_TRADES` and `TRADE_GROUPS` came to disagree about who is a
+# solderer. Assembly and testing are absent because no post maps to them: the
+# assembly table mints rather than scans, and the testing bench belongs to
+# whoever is standing at it, not to a post of its own.
+_STAGE_BY_PRINT_ROLE: dict[PrintRole, ProductionRole] = {
+    "welder": "welding",
+    "solderer": "soldering",
+}
+
+
+def production_role_for(
+    spec_code: str | None,
+    *,
+    is_trainee: bool = False,
+    trainee_next_posts: list[str] | None = None,
+) -> ProductionRole | None:
+    """Which stage this post scans, or None when the post scans nothing.
+
+    Read only for a table whose `station_kind` is empty — a bench created on
+    the hall plan before anybody decided its place in the flow. A table that
+    names its own kind always wins: the kind is what the foreman set, and a
+    welder sent to a soldering bench for a morning solders there.
+    """
+    role = print_role_for(spec_code, is_trainee=is_trainee, trainee_next_posts=trainee_next_posts)
+    return _STAGE_BY_PRINT_ROLE.get(role) if role is not None else None

@@ -302,6 +302,14 @@ async def reorder_specializations(
     await db.commit()
 
 
+# One wording for «this post is out of use», wherever a post is being handed
+# to somebody or to something. `production_service` formats the same sentence
+# when a foreman narrows a table to a post the dictionary has retired since
+# («О-4», 19.09.2026), and two screens saying it two ways would read as two
+# different rules.
+RETIRED_POST = "Посаду «{label}» виведено з ужитку — призначати її не можна"
+
+
 async def assert_assignable_specialization(db: AsyncSession, code: str) -> None:
     """422 unless `code` is an active dictionary entry."""
     res = await db.execute(select(Specialization).where(Specialization.code == code))
@@ -309,6 +317,4 @@ async def assert_assignable_specialization(db: AsyncSession, code: str) -> None:
     if spec is None:
         raise ValidationError("Невідома посада")
     if spec.is_retired:
-        raise ValidationError(
-            f"Посаду «{spec.label_uk}» виведено з ужитку — призначати її не можна"
-        )
+        raise ValidationError(RETIRED_POST.format(label=spec.label_uk))

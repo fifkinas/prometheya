@@ -2,8 +2,13 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { WorkerInfo } from '@/types';
 
-/** PRINT and STAFF replace trips to the wall tablet — see features/staff. */
-export type ForemanStep = 'ATTENDANCE' | 'WORK_LOGS' | 'PRINT' | 'STAFF';
+/**
+ * PRINT and STAFF replace trips to the wall tablet — see features/staff.
+ *
+ * TABLES is «О-4»: who may work at each table, decided from the aisle while
+ * the shift runs rather than from a desktop in another building.
+ */
+export type ForemanStep = 'ATTENDANCE' | 'WORK_LOGS' | 'PRINT' | 'STAFF' | 'TABLES';
 
 /**
  * What «Зберегти зміну» put on screen. Two questions and one refusal.

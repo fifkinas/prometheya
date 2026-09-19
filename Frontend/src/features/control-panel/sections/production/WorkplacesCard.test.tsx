@@ -23,6 +23,7 @@ vi.mock('@/api/production.api', async (importOriginal) => {
             getSettings: vi.fn(),
             setCurrentBattery: vi.fn(),
             getTablePrinters: vi.fn(),
+            getPostOptions: vi.fn(),
         },
     };
 });
@@ -55,6 +56,17 @@ beforeEach(() => {
         ],
         fallback_label: 'Принтер цеху',
     });
+    vi.mocked(productionApi.getPostOptions).mockResolvedValue([
+        { code: 'welder', label_uk: 'Зварник', is_trainee: false, trade: 'welder' },
+        { code: 'solderer', label_uk: 'Паяльник', is_trainee: false, trade: 'solderer' },
+        {
+            code: 'connector_solderer',
+            label_uk: 'Паяльник конекторів',
+            is_trainee: false,
+            trade: 'solderer',
+        },
+        { code: 'packer', label_uk: 'Пакувальник', is_trainee: false, trade: null },
+    ]);
     vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
         {
             id: 1,
@@ -63,6 +75,7 @@ beforeEach(() => {
             label_uk: 'Зварювання 1',
             is_active: true,
             display_order: 10,
+            allowed_posts: null,
             binding: {
                 worker_id: 4,
                 full_name: 'Коваль Марія',
@@ -82,6 +95,7 @@ beforeEach(() => {
         label_uk: 'Паяння 1',
         is_active: true,
         display_order: 9999,
+        allowed_posts: null,
     });
 });
 
@@ -129,6 +143,7 @@ describe('WorkplacesCard', () => {
             label_uk: 'Паяння 1',
             is_active: true,
             display_order: 20,
+            allowed_posts: null,
         };
         const [weld] = await productionApi.getWorkplaces();
         vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
@@ -164,6 +179,58 @@ describe('WorkplacesCard', () => {
         );
         expect(screen.getByLabelText('Назва столу weld_1')).toHaveValue('Зварювання А');
     });
+
+    it('names the occupant before it switches a busy table off', async () => {
+        renderPanel(true);
+
+        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+        await screen.findByText('Зварювання 1');
+
+        await userEvent.click(screen.getByRole('switch', { name: 'Стіл Зварювання 1 увімкнено' }));
+
+        // Since «О-4» the switch-off releases the occupant and ends his station
+        // session, and flipping it back on does not seat him again -- so the
+        // question is asked before the request, not after it.
+        const question = await screen.findByRole('dialog', { name: /Вимкнути стіл/ });
+        expect(question).toHaveTextContent('Коваль Марія втратить це місце');
+        expect(question).toHaveTextContent('Увімкнення столу назад його не поверне');
+        expect(productionApi.updateWorkplace).not.toHaveBeenCalled();
+
+        await userEvent.click(within(question).getByRole('button', { name: 'Вимкнути стіл' }));
+
+        await waitFor(() =>
+            expect(productionApi.updateWorkplace).toHaveBeenCalledWith(1, { is_active: false }),
+        );
+    });
+
+    it('switches an empty table on without asking anything', async () => {
+        vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
+            {
+                id: 3,
+                code: 'sold_2',
+                station_kind: 'soldering',
+                label_uk: 'Паяння 2',
+                is_active: false,
+                display_order: 30,
+                allowed_posts: null,
+                binding: null,
+                printer_id: null,
+                printer_label: null,
+            },
+        ]);
+        renderPanel(true);
+
+        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+        await userEvent.click(
+            await screen.findByRole('switch', { name: 'Стіл Паяння 2 увімкнено' }),
+        );
+
+        // Switching on spends nobody's seat, and the table is empty besides.
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        await waitFor(() =>
+            expect(productionApi.updateWorkplace).toHaveBeenCalledWith(3, { is_active: true }),
+        );
+    });
 });
 
 /**
@@ -192,6 +259,7 @@ describe('WorkplacesCard pointing a table at a printer', () => {
                 label_uk: 'Складання 1',
                 is_active: true,
                 display_order: 5,
+                allowed_posts: null,
                 binding: null,
                 printer_id: printerId,
                 printer_label: printerId === null ? null : 'Принтер столу «Складання 1»',
@@ -204,6 +272,7 @@ describe('WorkplacesCard pointing a table at a printer', () => {
             label_uk: 'Складання 1',
             is_active: true,
             display_order: 5,
+            allowed_posts: null,
         });
         renderPanel(true);
         await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
@@ -289,6 +358,7 @@ describe('WorkplacesCard pointing a table at a printer', () => {
                 label_uk: 'Зварювання 9',
                 is_active: false,
                 display_order: 9,
+                allowed_posts: null,
                 binding: null,
                 printer_id: null,
                 printer_label: null,
@@ -304,5 +374,157 @@ describe('WorkplacesCard pointing a table at a printer', () => {
         expect(
             screen.getByLabelText('Наклейка столу weld_9: стіл вимкнено — наклейка не друкується'),
         ).toHaveAttribute('aria-disabled', 'true');
+    });
+});
+
+describe('WorkplacesCard, who works at a table', () => {
+    /** Open «Хто працює» on the welding table the beforeEach block sets up. */
+    async function openAccess() {
+        renderPanel(true);
+        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Хто працює за столом weld_1' }),
+        );
+        return screen.findByRole('dialog', { name: /Хто працює за столом/ });
+    }
+
+    it('says a table nobody narrowed is open to everyone', async () => {
+        renderPanel(true);
+        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+
+        expect(
+            await screen.findByRole('button', { name: 'Хто працює за столом weld_1' }),
+        ).toHaveTextContent('Будь-хто');
+    });
+
+    it('ticks what the server calls that trade, not a list written here', async () => {
+        // The dictionary answers who is a solderer, so the preset reaches both
+        // solderer posts and neither the welder nor the packer. What the save
+        // then writes is the next test's business — this one is about the
+        // dictionary, which is why the preset is not spelled out in the client.
+        const dialog = await openAccess();
+
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Паяльники' }));
+
+        expect(within(dialog).getByLabelText('Паяльник')).toBeChecked();
+        expect(within(dialog).getByLabelText('Паяльник конекторів')).toBeChecked();
+        expect(within(dialog).getByLabelText('Зварник')).not.toBeChecked();
+        expect(within(dialog).getByLabelText('Пакувальник')).not.toBeChecked();
+    });
+
+    it('saves the ticked posts in the dictionary order, and says so afterwards', async () => {
+        const dialog = await openAccess();
+        vi.mocked(productionApi.updateWorkplace).mockResolvedValue({
+            id: 1,
+            code: 'weld_1',
+            station_kind: 'welding',
+            label_uk: 'Зварювання 1',
+            is_active: true,
+            display_order: 10,
+            allowed_posts: ['welder', 'packer'],
+        });
+
+        // Ticked last, listed first: the row is read on two screens, and one
+        // that reshuffles itself between edits reads as a different rule.
+        await userEvent.click(within(dialog).getByLabelText('Пакувальник'));
+        await userEvent.click(within(dialog).getByLabelText('Зварник'));
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() =>
+            expect(productionApi.updateWorkplace).toHaveBeenCalledWith(1, {
+                allowed_posts: ['welder', 'packer'],
+            }),
+        );
+        expect(
+            await screen.findByText('За столом «Зварювання 1» працюють: Зварник, Пакувальник.'),
+        ).toBeInTheDocument();
+    });
+
+    it('asks before shutting out the person standing at the table', async () => {
+        // «Коваль Марія» holds weld_1 as a «Зварник»; a solderers-only list
+        // takes their next binding, and the panel cannot see them standing there.
+        const dialog = await openAccess();
+
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Паяльники' }));
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+
+        const question = await screen.findByRole('dialog', { name: /Звузити доступ до столу/ });
+        expect(question).toHaveTextContent('За столом зараз Коваль Марія (Зварник)');
+        expect(question).toHaveTextContent('Нинішнє закріплення залишиться до кінця зміни');
+        expect(productionApi.updateWorkplace).not.toHaveBeenCalled();
+
+        await userEvent.click(within(question).getByRole('button', { name: 'Звузити доступ' }));
+        await waitFor(() =>
+            expect(productionApi.updateWorkplace).toHaveBeenCalledWith(1, {
+                allowed_posts: ['solderer', 'connector_solderer'],
+            }),
+        );
+    });
+
+    it('asks nothing when the list still has the post of whoever is there', async () => {
+        const dialog = await openAccess();
+        vi.mocked(productionApi.updateWorkplace).mockResolvedValue({
+            id: 1,
+            code: 'weld_1',
+            station_kind: 'welding',
+            label_uk: 'Зварювання 1',
+            is_active: true,
+            display_order: 10,
+            allowed_posts: ['welder'],
+        });
+
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Зварники' }));
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() =>
+            expect(productionApi.updateWorkplace).toHaveBeenCalledWith(1, {
+                allowed_posts: ['welder'],
+            }),
+        );
+        expect(screen.queryByRole('dialog', { name: /Звузити доступ до столу/ })).toBeNull();
+    });
+
+    it('reopens a narrowed table to everyone', async () => {
+        vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
+            {
+                id: 1,
+                code: 'weld_1',
+                station_kind: 'welding',
+                label_uk: 'Зварювання 1',
+                is_active: true,
+                display_order: 10,
+                allowed_posts: ['welder'],
+                binding: null,
+                printer_id: null,
+                printer_label: null,
+            },
+        ]);
+        vi.mocked(productionApi.updateWorkplace).mockResolvedValue({
+            id: 1,
+            code: 'weld_1',
+            station_kind: 'welding',
+            label_uk: 'Зварювання 1',
+            is_active: true,
+            display_order: 10,
+            allowed_posts: null,
+        });
+        renderPanel(true);
+        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+
+        const cell = await screen.findByRole('button', { name: 'Хто працює за столом weld_1' });
+        expect(cell).toHaveTextContent('Зварник');
+
+        await userEvent.click(cell);
+        const dialog = await screen.findByRole('dialog', { name: /Хто працює за столом/ });
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Будь-хто' }));
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+
+        // null, never an empty array: the column's own «anyone».
+        await waitFor(() =>
+            expect(productionApi.updateWorkplace).toHaveBeenCalledWith(1, { allowed_posts: null }),
+        );
+        expect(
+            await screen.findByText('Стіл «Зварювання 1» відкрито для всіх посад.'),
+        ).toBeInTheDocument();
     });
 });

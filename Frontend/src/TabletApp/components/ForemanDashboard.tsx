@@ -7,6 +7,7 @@ import {
     Printer,
     Save,
     SlidersHorizontal,
+    Table2,
     UserRound,
     Users,
     type LucideIcon,
@@ -23,6 +24,7 @@ import { useForemanStore, type ForemanStep } from '@/store/useForemanStore';
 // Tab and modal imports
 import AttendanceTab from '@/TabletApp/components/tabs/AttendanceTab';
 import WorkLogsTab from '@/TabletApp/components/tabs/WorkLogsTab';
+import TablesTab from '@/TabletApp/components/tabs/TablesTab';
 import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 import AbsenceModal from '@/TabletApp/components/modals/AbsenceModal';
 import TraineePromotionModal from '@/TabletApp/components/modals/TraineePromotionModal';
@@ -32,19 +34,26 @@ import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import { ShiftStatusBar } from '@/TabletApp/components/ShiftStatusBar';
 
 /**
- * The four things this panel does, each behind the right that makes it
- * possible («Л-3»).
+ * What this panel does, each behind the right that makes it possible
+ * («Л-3», «О-4»).
  *
- * A tab nobody may open is not drawn at all. Below `md` these four share the
- * width of a phone in a dock under the thumb, and «Штат» — the one a foreman
- * has no right to — was the tab that pushed «Друк» off the edge of a 360px
- * screen with nothing on screen to say it was there.
+ * A tab nobody may open is not drawn at all. Below `md` the visible ones
+ * share the width of a phone in a dock under the thumb, and «Штат» — the
+ * one a foreman has no right to — was the tab that pushed «Друк» off the
+ * edge of a 360px screen with nothing on screen to say it was there.
+ *
+ * «Столи» is the fifth, and its cost is stated rather than hidden: a
+ * foreman who holds every right here reads «Виробіток» at 360px with the
+ * word filling its tab to the last pixel. It is worth the width because
+ * the person who narrows a bench to welders is standing beside it, and
+ * the only other place to do it is a desktop in another building.
  */
 const TABS: { id: ForemanStep; need: string; icon: LucideIcon; word: string }[] = [
     { id: 'ATTENDANCE', need: 'submit_reports', icon: ClipboardCheck, word: 'Явка' },
     { id: 'WORK_LOGS', need: 'submit_reports', icon: Hammer, word: 'Виробіток' },
     { id: 'PRINT', need: 'print_labels', icon: Printer, word: 'Друк' },
     { id: 'STAFF', need: 'register_workers', icon: Users, word: 'Штат' },
+    { id: 'TABLES', need: 'manage_production', icon: Table2, word: 'Столи' },
 ];
 
 /**
@@ -346,6 +355,11 @@ export default function ForemanDashboard({
                                 permissions={permissions}
                                 printFor={printFor}
                             />
+                        </TabPanel>
+                    )}
+                    {shows('TABLES') && (
+                        <TabPanel id="TABLES" active={activeTab}>
+                            <TablesTab />
                         </TabPanel>
                     )}
                     {shows('STAFF') && (

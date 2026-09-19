@@ -138,6 +138,8 @@ class WorkplaceCreateBody(BaseModel):
     station_kind: str | None = None
     label_uk: str
     display_order: int | None = None
+    # Empty or absent both mean «anyone», which is what a new table is.
+    allowed_posts: list[str] | None = None
 
 
 class WorkplaceUpdateBody(BaseModel):
@@ -149,6 +151,9 @@ class WorkplaceUpdateBody(BaseModel):
     # the route reads (`model_fields_set`), so sending null detaches the table's
     # own printer and sends its labels back to the plant's machine.
     printer_id: int | None = None
+    # Null and [] both open the table to anyone again -- the same key's presence
+    # rule as `printer_id`, and the one way to undo a restriction.
+    allowed_posts: list[str] | None = None
 
 
 class CurrentBatteryBody(BaseModel):
@@ -311,13 +316,30 @@ async def get_table_printers(db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(await production.list_table_printers(db))
 
 
+@router.get("/posts", dependencies=[Depends(_manage)])
+async def get_post_options(db: AsyncSession = Depends(get_db)) -> dict:
+    """The posts the «Хто працює за столом» control offers.
+
+    Here and not in `admin.py` because every `/specializations` route is gated
+    on `register_workers` or `manage_posts`, and a shift lead narrowing a table
+    holds neither. Codes, labels and the trade -- nothing else about a post.
+    """
+    return _ok(await production.list_post_options(db))
+
+
 @router.post("/workplaces")
 async def create_workplace(
     body: WorkplaceCreateBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
 ) -> dict:
     return _ok(
         await production.create_workplace(
-            db, user, body.code, body.station_kind, body.label_uk, body.display_order
+            db,
+            user,
+            body.code,
+            body.station_kind,
+            body.label_uk,
+            body.display_order,
+            body.allowed_posts,
         )
     )
 

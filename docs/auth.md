@@ -363,6 +363,16 @@ displace?, expected_occupant_id?}`:
   and gets the same 401 sentence: «Номер або пароль невірні. Пароль для столу
   задається у «Мій профіль» або у відділі кадрів.». A test counts the bcrypt
   calls per miss.
+- **A refusal about the post is not a refusal about the credentials.** That
+  401 says one thing for every credential miss, on purpose. «О-4»'s per-table
+  access answers a different class: the number and the digits were right, and
+  the table is closed to the post this person wears. It comes from
+  `bind_worker` as a 409 naming both ways out — «За столом «{label}» працюють
+  лише: {посади}. Ваша посада — «{посада}». Бригадир може відкрити стіл для вас
+  у панелі («Столи» → «Хто працює за столом») або оберіть інший стіл.» The
+  station's modal prints the server's sentence verbatim (`stationErrorText`),
+  so the person reads the cause and its repair instead of being sent to check
+  a password that was correct.
 - The station's modal forgets what was typed, and the occupied step with it,
   after 60 seconds untouched (`STATION_LOGIN_IDLE_MS`), so a number and PIN
   left behind «Пересісти сюди» cannot seat an absent person.
@@ -388,11 +398,13 @@ displace?, expected_occupant_id?}`:
   seat ends, `production_service._end_station_sessions` revokes that person's
   unrevoked «Стіл {code}» rows for that table, with `revoked_reason`
   «Автоматично (стіл звільнено)» (`STATION_SESSION_ENDED`), in the same
-  transaction as the release. A seat ends four ways: «Звільнити стіл» on the
+  transaction as the release. A seat ends five ways: «Звільнити стіл» on the
   phone (`release_binding`, `left`), somebody else taking the table by phone
   or by PIN (`displaced`), the person taking another table (`moved`, which
-  ends the old table's device), and the 23:50 close (`close_open_bindings`,
-  `shift_end`). A post that got no session (above) has nothing to revoke.
+  ends the old table's device), the table being switched off in the panel
+  (`retired`, «О-4» — the panel asks first, `docs/stations.md`), and the 23:50
+  close (`close_open_bindings`, `shift_end`). A post that got no session
+  (above) has nothing to revoke.
 
 **Setting the digits.** 4-6 ASCII digits (`[0-9]{4,6}`), else 422 «Пароль для
 столу — від 4 до 6 цифр.». A set stores a fresh bcrypt hash and stamps

@@ -65,6 +65,7 @@ function workplace(over: Partial<WorkplaceWithBinding> = {}): WorkplaceWithBindi
         label_uk: 'Складання 1',
         is_active: true,
         display_order: 10,
+        allowed_posts: null,
         binding: null,
         printer_id: null,
         printer_label: null,

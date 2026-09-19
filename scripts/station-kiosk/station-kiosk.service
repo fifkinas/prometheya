@@ -1,0 +1,85 @@
+# station-kiosk.service -- one production station's screen, told nothing about
+# which bench it stands at (batch «О», item «О-4», 19.09.2026).
+#
+#     systemctl enable --now station-kiosk.service
+#
+# The unit that came before it, station-kiosk@.service, carried the workplace
+# code three times over: in the instance name, in the profile path and in the
+# URL. That made a PC a fixture of one bench -- moving it meant an SSH session,
+# three commands and the tablet password typed again -- and the plant moves
+# PCs. This unit carries the code nowhere: the screen opens the bare /station,
+# reads the table out of its own profile, and learns it from the sticker on the
+# bench when the profile is empty.
+#
+# station-kiosk@.service stays beside it for one release, for the one PC that
+# has no scanner of its own: the assembly bench scans nothing (docs/stations.md),
+# so that screen is still homed by its URL.
+#
+# Installing it on a mini-PC: scripts/station-kiosk/install.md.
+# Why each flag is here, and what to do when a station refuses: docs/stations.md.
+#
+# A system unit that runs as the unprivileged `station` user and draws on the
+# X display of that user's autologin session (LightDM + Openbox, display :0).
+# System rather than `systemctl --user` for two reasons: StateDirectory= below
+# exists only for system units, and it is what creates the profile directory,
+# owned by `station`, at exactly the path the command line names; and the
+# programmer reads `systemctl status` and `journalctl -u` as root without
+# entering the kiosk's session.
+#
+# The price is that the unit does not wait for the session. Until the
+# autologin has put X on :0, Chromium exits for want of a display and Restart=
+# tries again five seconds later -- which is why the start limit is off.
+#
+# Ordered after display-manager.service, NOT after graphical.target: a target
+# orders itself after every unit it wants (systemd.target(5), "Default
+# Dependencies"), so WantedBy=graphical.target plus After=graphical.target is
+# an ordering cycle, which systemd resolves at boot by dropping a job.
+
+[Unit]
+Description=Production station kiosk
+After=display-manager.service network-online.target
+Wants=network-online.target
+# Never give up. The default limit (5 starts in 10 s) cannot trip at a 5 s
+# RestartSec, but a unit that stops trying is a table that stops counting, and
+# nobody standing at that table can type `systemctl reset-failed`.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=station
+Group=station
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=/home/station/.Xauthority
+# Chromium's own dialogs in Ukrainian, like everything else a worker sees, and
+# in the page's own language (lang="uk"), so Chromium never offers to translate
+# the station. The locale is generated at install (install.md, step 2).
+Environment=LANG=uk_UA.UTF-8
+# /var/lib/station-kiosk/default, created by systemd before every start and
+# owned by `station`. 0700 because the profile holds the kiosk cookie and the
+# table this PC was left at, and that cookie is the station's only credential.
+#
+# The name `default` rather than the code: this is the profile of THIS PC, not
+# of a bench. A PC moved to another table keeps it, and the table inside it
+# changes when the sticker is scanned. Migrating a station that ran the old
+# unit is one move -- `mv /var/lib/station-kiosk/1_1 /var/lib/station-kiosk/default`
+# -- and the cookie goes with it, so nobody types the tablet password again.
+StateDirectory=station-kiosk/default
+StateDirectoryMode=0700
+# --user-data-dir is load-bearing twice over: the one-year kiosk cookie lives
+# in this profile, and so does `station.code`, the table this PC was last told
+# it stands at. A profile that does not survive a reboot is a station asking
+# the brigadier for the tablet password every morning and for the sticker
+# every boot.
+# The address is the public name over https, not the server's LAN IP. The
+# plant runs COOKIE_SECURE=true, so that same kiosk cookie carries the Secure
+# flag, and no browser stores such a cookie when it arrives over plain http:
+# the unlock answers 200 and every request after it answers 401, for ever
+# (measured on station-solder-1, 18.09.2026 - docs/stations.md). The
+# hairpinned WAN address passes the factory-LAN gate because the plant's
+# FACTORY_LAN_CIDRS names it as a single host.
+ExecStart=/usr/bin/chromium --kiosk --user-data-dir=/var/lib/station-kiosk/default --noerrdialogs --disable-session-crashed-bubble --password-store=basic https://svarog.net.ua/station
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical.target

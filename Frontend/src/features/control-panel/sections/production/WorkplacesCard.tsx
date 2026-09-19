@@ -1,6 +1,6 @@
 import { useState, type SyntheticEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, Plus, QrCode, Table2 } from 'lucide-react';
+import { ExternalLink, Plus, QrCode, Table2, Users } from 'lucide-react';
 
 import {
     productionApi,
@@ -24,6 +24,14 @@ import {
 import { STATION_KIND_LABELS, stationKindLabel } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { kyivClock } from './kyivClock';
+import TableAccessDialog from './TableAccessDialog';
+import {
+    ANYONE,
+    accessLabels,
+    accessSaved,
+    shutsOutOccupant,
+    shutsOutQuestion,
+} from './tableAccess';
 
 /** The server's own rule for a table code, word for word (production_service.WORKPLACE_CODE_RULE). */
 const CODE_RULE = 'Код столу — латиниця, цифри й підкреслення, до 16 символів';
@@ -63,6 +71,7 @@ export default function WorkplacesCard() {
     const [label, setLabel] = useState('');
     const [kind, setKind] = useState('');
     const [editing, setEditing] = useState<{ id: number; draft: Draft } | null>(null);
+    const [narrowing, setNarrowing] = useState<WorkplaceWithBinding | null>(null);
     const [failure, setFailure] = useState<string | null>(null);
 
     const { data, isPending, isError, error, dataUpdatedAt } = useQuery({
@@ -77,6 +86,15 @@ export default function WorkplacesCard() {
         queryKey: productionKeys.tablePrinters(),
         queryFn: () => productionApi.getTablePrinters(),
     });
+
+    // The posts a table may be narrowed to. Asked once for the whole card and
+    // read by every row: the dialog ticks codes, the rows print labels, and
+    // both must be saying the same thing about the same dictionary.
+    const posts = useQuery({
+        queryKey: productionKeys.postOptions(),
+        queryFn: () => productionApi.getPostOptions(),
+    });
+    const postOptions = posts.data ?? [];
 
     // Every change moves the stations too — a renamed table's header, a table
     // switched off refusing its next scan — so the whole branch is refreshed.
@@ -140,6 +158,22 @@ export default function WorkplacesCard() {
         },
     });
 
+    // Its own mutation, like `toggle` and `point`: the dialog closes on its own
+    // success and must not close an editor open on another row.
+    const narrow = useMutation({
+        mutationFn: ({ id, posts: allowed }: { id: number; posts: string[] | null }) =>
+            productionApi.updateWorkplace(id, { allowed_posts: allowed }),
+        onMutate: () => setFailure(null),
+        onSuccess: (workplace) => {
+            setNarrowing(null);
+            toast.success(
+                accessSaved(workplace.label_uk, accessLabels(workplace.allowed_posts, postOptions)),
+            );
+        },
+        onError: (err) => setFailure(stationErrorText(err)),
+        onSettled: refresh,
+    });
+
     const togglingId = toggle.isPending ? toggle.variables?.id : undefined;
     const pointingId = point.isPending ? point.variables?.id : undefined;
 
@@ -174,6 +208,45 @@ export default function WorkplacesCard() {
             if (!yes) return;
         }
         point.mutate({ id: workplace.id, printerId });
+    };
+
+    /**
+     * Switch a table off, asking first when somebody is standing at it.
+     *
+     * Switching off used to be refused while a table was held. Since «О-4» it
+     * releases the occupant itself, with the reason «стіл вимкнено», and ends
+     * his station session -- which the switch cannot undo: flipping it back on
+     * leaves an empty table, and the person binds again. So the one direction
+     * that spends somebody's seat asks, and names whose.
+     */
+    const setActive = async (workplace: WorkplaceWithBinding, active: boolean) => {
+        if (!active && workplace.binding) {
+            const yes = await confirm({
+                title: `Вимкнути стіл «${workplace.label_uk}», за яким стоїть ${workplace.binding.full_name}?`,
+                message: `${workplace.binding.full_name} втратить це місце: закріплення закриється, а сеанс станції завершиться. Увімкнення столу назад його не поверне — він закріплюється заново.`,
+                confirmLabel: 'Вимкнути стіл',
+            });
+            if (!yes) return;
+        }
+        toggle.mutate({ id: workplace.id, active });
+    };
+
+    /**
+     * Write the restriction, asking first when it shuts out the person at the table.
+     *
+     * Narrowing is reversible and takes one tap to undo, so it asks nothing in
+     * the ordinary case. The case it asks about is the one nobody sees from
+     * the panel: somebody is standing at that table right now, and after the
+     * save the list no longer has their post. Their own binding holds until
+     * the shift ends — the gate sits after the idempotent return — so what
+     * they lose is the NEXT one, which is exactly what the sentence says.
+     */
+    const saveAccess = async (workplace: WorkplaceWithBinding, allowed: string[] | null) => {
+        const named = accessLabels(allowed, postOptions);
+        if (shutsOutOccupant(workplace, named)) {
+            if (!(await confirm(shutsOutQuestion(workplace, named)))) return;
+        }
+        narrow.mutate({ id: workplace.id, posts: allowed });
     };
 
     const submitNew = (event: SyntheticEvent) => {
@@ -239,7 +312,7 @@ export default function WorkplacesCard() {
                 </p>
             ) : (
                 <div className="overflow-x-auto rounded-md border border-line">
-                    <table className="w-full min-w-[900px] border-collapse text-sm">
+                    <table className="w-full min-w-[1040px] border-collapse text-sm">
                         <thead className="bg-surface-raised">
                             <tr className="text-left text-xs uppercase tracking-wide text-ink-muted">
                                 <th scope="col" className="px-3 py-2 font-semibold">
@@ -250,6 +323,9 @@ export default function WorkplacesCard() {
                                 </th>
                                 <th scope="col" className="px-3 py-2 font-semibold">
                                     Етап
+                                </th>
+                                <th scope="col" className="px-3 py-2 font-semibold">
+                                    Хто працює
                                 </th>
                                 <th scope="col" className="px-3 py-2 font-semibold">
                                     Увімкнено
@@ -268,6 +344,7 @@ export default function WorkplacesCard() {
                         <tbody>
                             {data.map((workplace) => {
                                 const draft = editing?.id === workplace.id ? editing.draft : null;
+                                const access = accessLabels(workplace.allowed_posts, postOptions);
                                 return (
                                     <tr
                                         key={workplace.id}
@@ -323,8 +400,34 @@ export default function WorkplacesCard() {
                                             )}
                                         </td>
                                         <td className="px-3 py-2">
-                                            {/* Reversible, so it acts at once and
-                                                asks nothing. */}
+                                            {/* One tap from the row, not from a
+                                                settings screen: a shift lead
+                                                narrows a table while the shift
+                                                runs, and the row is where he is
+                                                already looking. It stays
+                                                readable while «Змінити» is open
+                                                on this row -- the two edit
+                                                different fields and the dialog
+                                                saves on its own. */}
+                                            <Button
+                                                size="sm"
+                                                variant="ghost"
+                                                className="max-w-[13rem] justify-start rounded-md px-2 py-1"
+                                                aria-label={`Хто працює за столом ${workplace.code}`}
+                                                onClick={() => setNarrowing(workplace)}
+                                            >
+                                                <Users size={14} aria-hidden="true" />
+                                                <span className="truncate">
+                                                    {access.length === 0
+                                                        ? ANYONE
+                                                        : access.join(', ')}
+                                                </span>
+                                            </Button>
+                                        </td>
+                                        <td className="px-3 py-2">
+                                            {/* Switching on is reversible and acts
+                                                at once; switching off spends a
+                                                seat, so `setActive` asks. */}
                                             <Switch
                                                 checked={workplace.is_active}
                                                 disabled={togglingId === workplace.id}
@@ -333,12 +436,9 @@ export default function WorkplacesCard() {
                                                         Стіл {workplace.label_uk} увімкнено
                                                     </span>
                                                 }
-                                                onChange={(checked) =>
-                                                    toggle.mutate({
-                                                        id: workplace.id,
-                                                        active: checked,
-                                                    })
-                                                }
+                                                onChange={(checked) => {
+                                                    void setActive(workplace, checked);
+                                                }}
                                             />
                                         </td>
                                         <td className="px-3 py-2">
@@ -516,6 +616,21 @@ export default function WorkplacesCard() {
                     Додати стіл
                 </Button>
             </form>
+
+            {/* Mounted only while a row is picked, so the dialog always opens on
+                the restriction that row carries now -- a dialog kept mounted
+                with a `open` flag would show the list the panel held before the
+                last refresh. */}
+            {narrowing && (
+                <TableAccessDialog
+                    label={narrowing.label_uk}
+                    allowed={narrowing.allowed_posts}
+                    options={postOptions}
+                    isSaving={narrow.isPending}
+                    onClose={() => setNarrowing(null)}
+                    onSave={(allowed) => saveAccess(narrowing, allowed)}
+                />
+            )}
         </Card>
     );
 }

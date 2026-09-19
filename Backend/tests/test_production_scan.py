@@ -337,9 +337,14 @@ async def test_a_plain_scan_at_the_testing_table_points_to_the_buttons(db):
     assert "«Брак»" in refused.value.detail
 
 
-@pytest.mark.parametrize("kind", ["assembly", None])
-async def test_a_table_that_scans_no_stage_says_which_table_it_is(db, kind):
-    table = await make_workplace(db, kind)
+async def test_the_assembly_table_scans_no_stage_and_says_which_table_it_is(db):
+    """Assembly mints rather than scans -- and a table with no kind is not this case.
+
+    Until «О-4» a kind-less table answered this same sentence. It now asks the
+    person standing at it instead, and with nobody bound it names both repairs;
+    that is `test_effective_kind.py`, which is why the `None` case left here.
+    """
+    table = await make_workplace(db, "assembly")
     unit = await make_unit(db, await make_battery(db))
 
     with pytest.raises(ConflictError) as refused:

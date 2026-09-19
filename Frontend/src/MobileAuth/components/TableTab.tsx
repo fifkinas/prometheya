@@ -155,6 +155,15 @@ export function TableTab({ table, onReleased }: TableTabProps) {
                             {binding.bound_at &&
                                 ` · закріплено з ${formatKyivMoment(binding.bound_at)}`}
                         </p>
+                        {/* Said only when the table is narrowed («О-4»): a table
+                            that admits everyone needs no notice, and a line
+                            «Стіл відкрито для: усіх» on every screen in the
+                            plant would be a line nobody reads. */}
+                        {binding.allowed_posts_labels.length > 0 && (
+                            <p className="mt-1 text-sm text-ink-muted">
+                                {`Стіл відкрито для: ${binding.allowed_posts_labels.join(', ')}.`}
+                            </p>
+                        )}
                     </div>
                     <Button
                         variant="secondary"
