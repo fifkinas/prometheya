@@ -86,7 +86,7 @@ from services.defect_service import get_defect_reasons
 from services.print_agent_service import agent_for_printer, agent_state, not_ready_detail
 from services.printer_service import PROBE_SERIAL, TRANSPORT_AGENT
 from services.station_pin import STATION_SESSION_LABEL
-from services.workplace_qr import render_qr_card, render_qr_sheet
+from services.workplace_qr import PAGE_SIZE, page_count, render_qr_card, render_qr_sheet
 from services.ws_manager import manager
 
 ScanSource = Literal["station", "handheld", "manual"]
@@ -206,10 +206,7 @@ PRINTER_NOT_AGENT = (
 TABLE_PRINTS_NOTHING = (
     "Стіл «{label}» не друкує етикеток виробів — власний принтер ставлять столу збирання."
 )
-TOO_MANY_TABLES = (
-    "На аркуш A4 вміщується не більше 35 столів, а увімкнених — {count}. "
-    "Вимкніть столи, яких немає в цеху, і сформуйте аркуш знову."
-)
+NO_SUCH_PAGE = "Аркуша {page} немає — усього {pages}. Відкрийте аркуш зі списку столів."
 NOT_BOUND = "Ви не закріплені за жодним столом. Відскануйте QR стола своїм телефоном."
 PHONE_NOT_ASSEMBLY = "Стіл «{label}» не збирає пакети — етикетки друкують лише за столом збирання."
 NOT_YOUR_UNIT = "Цей виріб друкували не ви — передрукувати може лише той, хто його зробив."
@@ -2391,8 +2388,15 @@ async def qr_card_png(db: AsyncSession, workplace_id: int, actor: Worker) -> byt
     return png
 
 
-async def qr_sheet_png(db: AsyncSession) -> bytes:
-    """One A4 sheet of the active tables' QR codes, in sheet order."""
+async def qr_sheet_png(db: AsyncSession, page: int = 1) -> tuple[bytes, int]:
+    """One page of the active tables' QR codes, and how many pages there are.
+
+    A shop past one sheet is printed on several («О-3», 19.09.2026): the
+    tables are paged in sheet order, `PAGE_SIZE` to a page, and the caller asks
+    for one page at a time. A page past the end refuses instead of handing back
+    an empty sheet — an empty sheet reads as «this shop has no tables», and a
+    refusal names how many there really are.
+    """
     pairs = [
         (code, label)
         for code, label in (
@@ -2403,7 +2407,9 @@ async def qr_sheet_png(db: AsyncSession) -> bytes:
             )
         ).all()
     ]
-    try:
-        return await asyncio.to_thread(render_qr_sheet, pairs, qr_base_url())
-    except ValueError as exc:
-        raise ConflictError(TOO_MANY_TABLES.format(count=len(pairs))) from exc
+    pages = page_count(len(pairs))
+    if page < 1 or page > pages:
+        raise NotFoundError(NO_SUCH_PAGE.format(page=page, pages=pages))
+    sheet = pairs[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
+    png = await asyncio.to_thread(render_qr_sheet, sheet, qr_base_url())
+    return png, pages

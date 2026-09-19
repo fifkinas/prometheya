@@ -24,6 +24,13 @@ sheet refuses rather than printing codes too small to trust. Each cell leaves
 4 mm of paper round what it carries, so a laminated card cut on the grey line
 keeps a border and a pouch's seal does not reach the symbol.
 
+A shop bigger than one sheet is printed on several («О-3», 19.09.2026): the
+caller cuts its tables into pages of `PAGE_SIZE` in sheet order and renders
+each page on its own. The refusal above stays exactly where it is — a page can
+never hold more than 35 — and the last page, holding fewer, is laid out on the
+larger grid its own count earns, so the final sheet of a big shop carries the
+same cards a small shop gets.
+
 No text on a card is smaller than 2 mm (`TEXT_MIN_PX`). A table's name runs
 to 80 characters, which no cell holds on one line at that size, so a long
 name wraps to two lines and past that is cut with an ellipsis; the code under
@@ -52,6 +59,11 @@ CELL_PADDING_MM = 4
 # Grids tried in order, the first that holds every table wins: bigger cells
 # scan from further away and are easier to cut, so a small shop gets them.
 GRIDS = ((3, 4), (4, 5), (5, 7))
+
+# One page holds what the largest grid holds. A shop past that is paged rather
+# than refused («О-3»): 56 tables are one full 5 x 7 sheet and then 21 on the
+# next, each cut on its own grey lines.
+PAGE_SIZE = GRIDS[-1][0] * GRIDS[-1][1]
 
 # The share of a cell's height under the symbol that the two text lines get.
 TEXT_BAND = 0.23
@@ -107,8 +119,17 @@ def grid_for(count: int) -> tuple[int, int]:
     for columns, rows in GRIDS:
         if count <= columns * rows:
             return columns, rows
-    largest = GRIDS[-1][0] * GRIDS[-1][1]
-    raise ValueError(f"{count} tables do not fit one A4 sheet; at most {largest}")
+    raise ValueError(f"{count} tables do not fit one A4 sheet; at most {PAGE_SIZE}")
+
+
+def page_count(total: int) -> int:
+    """How many A4 sheets `total` tables need — one even when there are none.
+
+    A shop with no tables still has a sheet, an empty one: «the sheet» is what
+    the panel offers, and a shop that has not been laid out yet is a state the
+    panel says out loud rather than a page that does not exist.
+    """
+    return max(1, -(-total // PAGE_SIZE))
 
 
 def sheet_cells(count: int) -> list[tuple[int, int, int, int]]:

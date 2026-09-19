@@ -23,7 +23,7 @@ is a PNG.
 
 from typing import Literal
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -345,11 +345,20 @@ async def create_workplace(
 
 
 @router.get("/workplaces/qr-sheet.png", dependencies=[Depends(_manage)])
-async def get_qr_sheet(db: AsyncSession = Depends(get_db)) -> Response:
+async def get_qr_sheet(page: int = Query(1, ge=1), db: AsyncSession = Depends(get_db)) -> Response:
     """The laminated sheet: not enveloped, and never cached — a table added a
-    minute ago must be on the sheet printed now."""
-    png = await production.qr_sheet_png(db)
-    return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+    minute ago must be on the sheet printed now.
+
+    A shop past 35 tables prints on several sheets («О-3»): `page` chooses one
+    and `X-Page-Count` says how many there are, so a caller that did not count
+    the tables itself still knows what it is holding.
+    """
+    png, pages = await production.qr_sheet_png(db, page)
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={"Cache-Control": "no-store", "X-Page-Count": str(pages)},
+    )
 
 
 @router.get("/workplaces/{workplace_id}/qr.png", dependencies=[_card_rate])

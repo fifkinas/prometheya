@@ -17,12 +17,14 @@ from services.label_render import qr_matrix
 from services.workplace_qr import (
     CELL_PADDING_MM,
     ELLIPSIS,
+    PAGE_SIZE,
     TEXT_BAND,
     TEXT_MIN_PX,
     _px,
     _width,
     fit_text,
     grid_for,
+    page_count,
     page_size,
     render_qr_sheet,
     sheet_cells,
@@ -107,6 +109,18 @@ def test_the_grid_is_the_largest_that_holds_every_table():
     assert grid_for(35) == (5, 7)
     with pytest.raises(ValueError):
         grid_for(36)
+
+
+def test_a_shop_bigger_than_one_sheet_is_paged_and_never_refused():
+    """The renderer still holds 35; a shop past that is cut into sheets («О-3»)."""
+    assert PAGE_SIZE == 35
+    assert page_count(0) == 1  # an empty shop still has a sheet, an empty one
+    assert page_count(1) == 1
+    assert page_count(35) == 1
+    assert page_count(36) == 2
+    assert page_count(56) == 2
+    assert page_count(70) == 2
+    assert page_count(71) == 3
 
 
 @pytest.mark.parametrize(("count", "cell_mm"), [(12, (63, 69)), (20, (47, 55)), (35, (37, 39))])

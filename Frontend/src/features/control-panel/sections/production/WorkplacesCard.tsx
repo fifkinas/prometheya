@@ -4,6 +4,7 @@ import { ExternalLink, Plus, QrCode, Table2, Users } from 'lucide-react';
 
 import {
     productionApi,
+    QR_SHEET_PAGE_SIZE,
     StationKindSchema,
     type StationKind,
     type WorkplaceWithBinding,
@@ -265,6 +266,15 @@ export default function WorkplacesCard() {
         });
     };
 
+    // The sheet is opened by a link and never fetched, so the card counts its
+    // pages itself, by the rule the server applies before it refuses a page
+    // past the end. One page keeps the single link it has always had.
+    const activeTables = (data ?? []).filter((workplace) => workplace.is_active).length;
+    const sheets = Array.from(
+        { length: Math.max(1, Math.ceil(activeTables / QR_SHEET_PAGE_SIZE)) },
+        (_, index) => index + 1,
+    );
+
     return (
         <Card padding="lg" className="min-w-0">
             <CardHeader
@@ -276,18 +286,30 @@ export default function WorkplacesCard() {
                 }
                 subtitle="Кожна станція і кожен стіл, що сканує, — окремий рядок. Вимкнений стіл відмовляє у скануванні."
                 action={
-                    // A plain link, opened in a tab: the sheet is a PNG the
+                    // Plain links, opened in a tab: a sheet is a PNG the
                     // browser prints itself. The version is when the list was
                     // last read, so a table added a moment ago is on the sheet.
-                    <a
-                        href={productionApi.qrSheetUrl(dataUpdatedAt)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-2 rounded-md border border-line px-3 py-2 text-sm font-semibold text-ink hover:border-line-strong"
-                    >
-                        <ExternalLink size={14} aria-hidden="true" />
-                        Відкрити аркуш QR-кодів
-                    </a>
+                    // A shop past one sheet gets a link per page, in the order
+                    // the pages are cut and handed out («О-3»).
+                    <div className="flex flex-wrap items-center gap-2">
+                        {sheets.map((page) => (
+                            <a
+                                key={page}
+                                href={productionApi.qrSheetUrl(
+                                    dataUpdatedAt,
+                                    sheets.length > 1 ? page : undefined,
+                                )}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-2 rounded-md border border-line px-3 py-2 text-sm font-semibold text-ink hover:border-line-strong"
+                            >
+                                <ExternalLink size={14} aria-hidden="true" />
+                                {sheets.length > 1
+                                    ? `Аркуш ${page} з ${sheets.length}`
+                                    : 'Відкрити аркуш QR-кодів'}
+                            </a>
+                        ))}
+                    </div>
                 }
             />
 

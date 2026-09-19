@@ -504,18 +504,57 @@ async def test_the_qr_sheet_is_a_png_that_is_never_cached(client, db, make_worke
     assert resp.status_code == 200, resp.text
     assert resp.headers["content-type"] == "image/png"
     assert resp.headers["cache-control"] == "no-store"
+    assert resp.headers["x-page-count"] == "1"
     assert resp.content.startswith(b"\x89PNG")
 
 
-async def test_more_tables_than_one_sheet_holds_are_refused(client, db, make_worker, auth_cookie):
+async def test_a_shop_past_one_sheet_is_printed_page_by_page(
+    client, db, make_worker, auth_cookie, monkeypatch
+):
+    """56 tables are two sheets: 35 on the first and 21 on the second, in order.
+
+    What each sheet was asked to hold is read off the renderer rather than out
+    of the PNG: the tables are what the page is about, and a decoder here would
+    prove the same thing more slowly.
+    """
     lead = await make_worker("shift_lead")
-    for _ in range(36):
-        await make_workplace(db)
+    tables = [await make_workplace(db) for _ in range(56)]
+    render = production.render_qr_sheet
+    printed: list[list[tuple[str, str]]] = []
 
-    resp = await client.get(f"{API}/workplaces/qr-sheet.png", headers=auth_cookie(lead))
+    def capture(pairs, base_url):
+        printed.append(list(pairs))
+        return render(pairs, base_url)
 
-    assert resp.status_code == 409
-    assert resp.json()["detail"].startswith("На аркуш A4 вміщується не більше 35 столів")
+    monkeypatch.setattr(production, "render_qr_sheet", capture)
+
+    first = await client.get(f"{API}/workplaces/qr-sheet.png", headers=auth_cookie(lead))
+    second = await client.get(f"{API}/workplaces/qr-sheet.png?page=2", headers=auth_cookie(lead))
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert first.headers["x-page-count"] == "2"
+    assert second.headers["x-page-count"] == "2"
+    assert [code for code, _ in printed[0]] == [table.code for table in tables[:35]]
+    assert [code for code, _ in printed[1]] == [table.code for table in tables[35:]]
+    assert len(printed[1]) == 21
+    assert first.content != second.content
+
+
+async def test_a_sheet_past_the_last_one_says_how_many_there_are(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    await make_workplace(db)
+
+    resp = await client.get(f"{API}/workplaces/qr-sheet.png?page=3", headers=auth_cookie(lead))
+
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "Аркуша 3 немає — усього 1. Відкрийте аркуш зі списку столів."
+
+    zero = await client.get(f"{API}/workplaces/qr-sheet.png?page=0", headers=auth_cookie(lead))
+
+    assert zero.status_code == 422
 
 
 # --------------------------------------------------------------------------

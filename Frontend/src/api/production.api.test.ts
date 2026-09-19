@@ -808,6 +808,11 @@ describe('qrSheetUrl', () => {
     it('carries a version when the caller needs a fresh sheet', () => {
         expect(qrSheetUrl(4)).toBe('/api/v1/production/workplaces/qr-sheet.png?v=4');
     });
+
+    it('names a page once the shop is bigger than one sheet', () => {
+        expect(qrSheetUrl(undefined, 2)).toBe('/api/v1/production/workplaces/qr-sheet.png?page=2');
+        expect(qrSheetUrl(4, 2)).toBe('/api/v1/production/workplaces/qr-sheet.png?v=4&page=2');
+    });
 });
 
 describe('productionKeys', () => {

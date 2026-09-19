@@ -135,6 +135,41 @@ describe('WorkplacesCard', () => {
         );
     });
 
+    it('splits the sheet into pages once the shop outgrows one', async () => {
+        // 36 tables that scan and one switched off: 35 cards on the first
+        // sheet, one on the second, and the dead table on neither — so it
+        // cannot add a page either.
+        vi.mocked(productionApi.getWorkplaces).mockResolvedValue(
+            Array.from({ length: 37 }, (_, index) => ({
+                id: index + 1,
+                code: `t_${index}`,
+                station_kind: 'welding' as const,
+                label_uk: `Стіл ${index + 1}`,
+                is_active: index < 36,
+                display_order: index,
+                allowed_posts: null,
+                binding: null,
+                printer_id: null,
+                printer_label: null,
+            })),
+        );
+        renderPanel(true);
+
+        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+
+        expect(await screen.findByRole('link', { name: 'Аркуш 1 з 2' })).toHaveAttribute(
+            'href',
+            expect.stringContaining('page=1'),
+        );
+        expect(screen.getByRole('link', { name: 'Аркуш 2 з 2' })).toHaveAttribute(
+            'href',
+            expect.stringContaining('page=2'),
+        );
+        expect(
+            screen.queryByRole('link', { name: 'Відкрити аркуш QR-кодів' }),
+        ).not.toBeInTheDocument();
+    });
+
     it('flips one table without disturbing the row being edited', async () => {
         const sold: Workplace = {
             id: 2,

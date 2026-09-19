@@ -694,15 +694,6 @@ const dayQuery = (date?: string): string => (date ? `?date=${encodeURIComponent(
 const unitPath = (serial: string): string => `${BASE}/units/${encodeURIComponent(serial)}`;
 
 /**
- * The printable sheet of table QR codes, as an `<img src>` or a link.
- *
- * Relative for the reason `catalogMediaUrl` is: a relative path rides the vite
- * proxy in development and nginx in production, same-origin both times, so
- * the session cookie goes with it and `img-src 'self'` allows it. The optional
- * `version` exists for the screen that has just added a table and needs the
- * browser to fetch the sheet again rather than show the one it already has.
- */
-/**
  * One table's own sticker («М-4»), for a code that wore out on the floor.
  *
  * A URL and not a call: the browser opens the PNG in a tab and the office
@@ -713,9 +704,34 @@ export function workplaceQrUrl(id: number): string {
     return `${BASE}/workplaces/${encodeURIComponent(String(id))}/qr.png`;
 }
 
-export function qrSheetUrl(version?: string | number): string {
-    const tail = version === undefined ? '' : `?v=${encodeURIComponent(String(version))}`;
-    return `${BASE}/workplaces/qr-sheet.png${tail}`;
+/**
+ * How many tables one printed sheet holds, mirroring the server's `PAGE_SIZE`.
+ *
+ * The screen needs the number before it asks for anything: the sheet is opened
+ * by a plain link, not fetched, so the count of pages has to come from the
+ * list of tables the card already holds. The server decides the same number
+ * again and refuses a page past the end, so the two can only disagree for as
+ * long as it takes the list to refresh.
+ */
+export const QR_SHEET_PAGE_SIZE = 35;
+
+/**
+ * The printable sheet of table QR codes, as an `<img src>` or a link.
+ *
+ * Relative for the reason `catalogMediaUrl` is: a relative path rides the vite
+ * proxy in development and nginx in production, same-origin both times, so
+ * the session cookie goes with it and `img-src 'self'` allows it. The optional
+ * `version` exists for the screen that has just added a table and needs the
+ * browser to fetch the sheet again rather than show the one it already has;
+ * `page` is which sheet of a shop past `QR_SHEET_PAGE_SIZE` tables to print
+ * («О-3»), counted from 1 and left out for a shop that fits one.
+ */
+export function qrSheetUrl(version?: string | number, page?: number): string {
+    const params = new URLSearchParams();
+    if (version !== undefined) params.set('v', String(version));
+    if (page !== undefined) params.set('page', String(page));
+    const tail = params.toString();
+    return `${BASE}/workplaces/qr-sheet.png${tail ? `?${tail}` : ''}`;
 }
 
 export const productionApi = {
