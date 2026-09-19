@@ -314,10 +314,18 @@ export default function PrintersTab({
             if (!editingCode) return staffApi.createPrinter(draft);
             // `code` is left out on purpose: it is what the label kinds point
             // at, so renaming it would be a silent reassignment.
+            // A station printer's device is chosen by the table's own PC, so its
+            // two USB fields are not the server's to send back: the card stores
+            // an empty serial, and sending it refused the whole save.
+            const viaAgent = printers.find((p) => p.code === editingCode)?.transport === 'agent';
             const patch: PrinterUpdatePayload = {
                 label_uk: draft.label_uk,
-                usb_serial: draft.usb_serial,
-                device_fallback: draft.device_fallback,
+                ...(viaAgent
+                    ? {}
+                    : {
+                          usb_serial: draft.usb_serial,
+                          device_fallback: draft.device_fallback,
+                      }),
                 width_mm: draft.width_mm,
                 height_mm: draft.height_mm,
                 gap_mm: draft.gap_mm,
@@ -633,17 +641,24 @@ export default function PrintersTab({
                         placeholder="Великі наклейки"
                     />
 
-                    <Input
-                        label="Серійний номер USB"
-                        value={draft.usb_serial}
-                        onChange={(e) => setDraft({ ...draft, usb_serial: e.target.value })}
-                        placeholder="254607F6"
-                        hint={
-                            editingCode
-                                ? 'З самотесту принтера або scripts/list_printers.py на сервері'
-                                : 'Підключіть принтер до сервера і натисніть «Знайти новий принтер»'
-                        }
-                    />
+                    {editing?.transport === 'agent' ? (
+                        <p className="m-0 text-sm text-ink-muted">
+                            Пристрій і серійний номер обирає ПК столу — тут їх не змінюють. Змінюйте
+                            розмір рулону, насиченість і швидкість.
+                        </p>
+                    ) : (
+                        <Input
+                            label="Серійний номер USB"
+                            value={draft.usb_serial}
+                            onChange={(e) => setDraft({ ...draft, usb_serial: e.target.value })}
+                            placeholder="254607F6"
+                            hint={
+                                editingCode
+                                    ? 'З самотесту принтера або scripts/list_printers.py на сервері'
+                                    : 'Підключіть принтер до сервера і натисніть «Знайти новий принтер»'
+                            }
+                        />
+                    )}
 
                     {!editingCode && (
                         <div className="flex flex-col gap-2">
@@ -689,13 +704,17 @@ export default function PrintersTab({
                         </div>
                     )}
 
-                    <Input
-                        label="Пристрій, якщо серійник не знайдено"
-                        value={draft.device_fallback}
-                        onChange={(e) => setDraft({ ...draft, device_fallback: e.target.value })}
-                        placeholder="MOCK"
-                        hint="MOCK — друк лише емулюється"
-                    />
+                    {editing?.transport !== 'agent' && (
+                        <Input
+                            label="Пристрій, якщо серійник не знайдено"
+                            value={draft.device_fallback}
+                            onChange={(e) =>
+                                setDraft({ ...draft, device_fallback: e.target.value })
+                            }
+                            placeholder="MOCK"
+                            hint="MOCK — друк лише емулюється"
+                        />
+                    )}
 
                     <div className="flex gap-3">
                         <Input

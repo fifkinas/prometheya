@@ -463,7 +463,11 @@ class PrinterEdit(BaseModel):
     # `code` is absent on purpose: renaming it would silently reassign every
     # label kind pointing at the old one.
     label_uk: str | None = Field(default=None, min_length=2, max_length=60)
-    usb_serial: str | None = Field(default=None, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    # `*`, not `+`: a station printer is created with an empty serial on
+    # purpose -- its device is chosen by the table's own PC -- and the card
+    # sends every field back as it stands, so `+` refused the whole save with
+    # a regex the person cannot act on (owner, 19.09.2026).
+    usb_serial: str | None = Field(default=None, max_length=40, pattern=r"^[A-Za-z0-9_-]*$")
     device_fallback: str | None = Field(default=None, max_length=120, pattern=r"^[A-Za-z0-9_/.-]*$")
     width_mm: int | None = Field(default=None, ge=10, le=200)
     height_mm: int | None = Field(default=None, ge=10, le=200)

@@ -283,6 +283,13 @@ async def update_printer(db: AsyncSession, code: str, data: PrinterPatch, actor:
             value = value.strip()
             if field == "device_fallback" and not value:
                 value = "MOCK"
+            # An empty serial is the stored truth for a station printer and a
+            # mistake for a server one: without it nothing finds the device.
+            if field == "usb_serial" and not value and printer.transport == "usb":
+                raise ValidationError(
+                    "Серійний номер USB порожній — без нього сервер не знайде принтер. "
+                    "Візьміть його з самотесту принтера."
+                )
         if current == value:
             continue
         if field in {"usb_serial", "device_fallback"} and printer.transport == "agent":

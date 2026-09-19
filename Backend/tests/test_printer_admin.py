@@ -396,3 +396,59 @@ async def test_an_unknown_roll_is_refused_by_a_sentence_naming_all_three(db, mak
     for roll in printer_admin_service.STATION_ROLLS:
         assert roll in str(raised.value)
     assert table.printer_id is None
+
+
+# =============================================================================
+# Saving a station printer's card (owner, 19.09.2026)
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_the_card_of_a_station_printer_saves_with_the_serial_it_holds(db, make_worker):
+    """The roll of a station printer is changed in the panel, and it saves.
+
+    A station printer is created with an empty serial on purpose -- the table's
+    own PC chooses the device -- and the card sends every field back as it
+    stands. The edit schema asked for at least one character, so pressing
+    «Зберегти» answered `String should match pattern '^[A-Za-z0-9_-]+$'` and
+    the roll could not be corrected at all.
+    """
+    from api.routers.admin import PrinterEdit
+
+    boss = await make_worker(role="super_admin", tg_chat_id="3200003")
+    table = await _assembly_table(db, "a1_3")
+    made = await printer_admin_service.create_station_printer(db, table.id, "58x40", boss)
+
+    sent = PrinterEdit(
+        label_uk="Принтер столу «Збирання 1»",
+        usb_serial="",
+        device_fallback="MOCK",
+        width_mm=30,
+        height_mm=20,
+        gap_mm=2,
+        darkness=12,
+        speed=5,
+    )
+    await printer_admin_service.update_printer(db, made["printer_code"], sent, boss)
+
+    from database.models import Printer
+
+    printer = (
+        await db.execute(select(Printer).where(Printer.code == made["printer_code"]))
+    ).scalar_one()
+    assert (printer.width_mm, printer.height_mm, printer.gap_mm) == (30, 20, 2)
+    assert (printer.darkness, printer.speed) == (12, 5)
+    assert printer.usb_serial == ""
+
+
+@pytest.mark.asyncio
+async def test_a_server_printer_cannot_be_left_without_a_serial(db, make_worker):
+    """Empty is the truth for a table's machine and a mistake for the server's."""
+    director = await make_worker(role="super_admin", tg_chat_id="3200004")
+
+    with pytest.raises(ValidationError) as raised:
+        await printer_admin_service.update_printer(
+            db, "spec", PrinterPatch(usb_serial="   "), director
+        )
+
+    assert "Серійний номер USB порожній" in str(raised.value)
