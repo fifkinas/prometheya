@@ -356,16 +356,25 @@ async def delete_printer(db: AsyncSession, code: str, actor: Worker) -> None:
 # Station printers and their agents («М-1», 17.09.2026)
 # =============================================================================
 
-# The two rolls the plant has. A station printer is created from one of them
+# The three rolls the plant has. A station printer is created from one of them
 # rather than from nine free fields, because the person creating it is standing
 # in an office naming a table, not measuring paper -- and the «З-0» printer day
-# is what decides which one the unit label wants. Gap, darkness and speed are
-# the three server machines' own settings (`BUILTIN_PRINTERS`): one Godex
-# family, one set of numbers, and «Змінити принтер» is there for the exception.
-STATION_ROLLS = {"58x40": (58, 40), "65x20": (65, 20)}
-STATION_ROLL_DEFAULTS = {"gap_mm": 3, "darkness": 12, "speed": 4}
+# is what decides which one the unit label wants. 30x20 is the badge roll and,
+# since «М-14» gave the unit label its tight layout, the owner's choice for it
+# (19.09.2026), which is why it is the dialog's first entry.
+#
+# Gap, darkness and speed are per roll, copied from the machine that already
+# runs that paper in the server room (`BUILTIN_PRINTERS`): the badge roll is
+# fed and burnt differently from the two bigger ones, and one shared default
+# would have created every 30x20 station printer with the other rolls' numbers.
+# «Змінити принтер» is there for the exception.
+STATION_ROLLS = {
+    "30x20": {"width_mm": 30, "height_mm": 20, "gap_mm": 2, "darkness": 12, "speed": 5},
+    "58x40": {"width_mm": 58, "height_mm": 40, "gap_mm": 3, "darkness": 12, "speed": 4},
+    "65x20": {"width_mm": 65, "height_mm": 20, "gap_mm": 3, "darkness": 12, "speed": 4},
+}
 
-UNKNOWN_ROLL = "Невідомий рулон. Оберіть 58x40 або 65x20."
+UNKNOWN_ROLL = "Невідомий рулон. Оберіть 30x20, 58x40 або 65x20."
 TABLE_NOT_ASSEMBLY = "Власний принтер ставлять лише столу складання — це стіл «{label}»."
 TABLE_HAS_PRINTER = "У стола «{label}» уже є принтер «{printer}». Спершу відʼєднайте його."
 NO_SUCH_AGENT = "Такого агента принтера немає."
@@ -444,7 +453,6 @@ async def create_station_printer(
     if exists:
         raise ConflictError(f"Принтер з кодом «{code}» вже існує")
 
-    width_mm, height_mm = STATION_ROLLS[roll]
     printer = Printer(
         code=code,
         label_uk=f"Принтер столу «{workplace.label_uk}»"[:80],
@@ -453,10 +461,8 @@ async def create_station_printer(
         # would be a fact about the wrong machine.
         usb_serial="",
         device_fallback="MOCK",
-        width_mm=width_mm,
-        height_mm=height_mm,
         transport=TRANSPORT_AGENT,
-        **STATION_ROLL_DEFAULTS,
+        **STATION_ROLLS[roll],
     )
     db.add(printer)
     await db.flush()
@@ -476,7 +482,7 @@ async def create_station_printer(
         actor,
         "Принтери",
         f"Додав принтер столу «{workplace.label_uk}» ({code}), рулон "
-        f"{width_mm}x{height_mm} мм, і створив код реєстрації агента",
+        f"{roll} мм, і створив код реєстрації агента",
     )
     await db.commit()
     await refresh_printers(db)

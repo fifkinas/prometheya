@@ -24,11 +24,15 @@ import { kyivDayClock } from '../production/kyivClock';
 /**
  * The rolls a station printer is created with (printer_admin_service.STATION_ROLLS).
  *
- * Two, not a free pair of millimetres: the roll decides what fits on the label,
- * and the assembly sticker was measured on these two. A third size is a card
- * edited afterwards, not a field that lets somebody invent 58x12 on the spot.
+ * Three, not a free pair of millimetres: the roll decides what fits on the
+ * label, and the unit sticker was measured on these three. A fourth size is a
+ * card edited afterwards, not a field that lets somebody invent 58x12 here.
+ *
+ * 30 x 20 is first and is the default, because that is the roll the owner chose
+ * for the unit label on 19.09.2026 — the badge paper the plant already buys.
  */
 const ROLL_OPTIONS: SelectOption[] = [
+    { value: '30x20', label: '30 x 20 мм — як бейджі, для етикеток виробу' },
     { value: '58x40', label: '58 x 40 мм — як «Великі наклейки»' },
     { value: '65x20', label: '65 x 20 мм — вузький рулон' },
 ];
@@ -149,7 +153,7 @@ export default function StationPrintersCard() {
 
     const [adding, setAdding] = useState(false);
     const [workplaceId, setWorkplaceId] = useState('');
-    const [roll, setRoll] = useState('58x40');
+    const [roll, setRoll] = useState('30x20');
     // The code lives here and nowhere else — one agent at a time, because it is
     // shown for the machine somebody is standing in front of.
     const [shownCode, setShownCode] = useState<EnrollmentCode | null>(null);

@@ -5,7 +5,7 @@ native job must carry the ten digits in the `W` command and nothing else in it,
 the bitmap job must carry the same modules as a `GW` picture while the text
 stays spelled, and the layout must come from the card the `unit_qr` kind
 resolves to — the spec roll gets the full label, the battery roll the compact
-one, without anybody choosing.
+one and the badge roll the tight one, without anybody choosing.
 """
 
 import re
@@ -62,6 +62,7 @@ ARTICLE = "PRO-6S3P-21700-EVE50E-01"
 DAY = "11.09.2026"
 SPEC = BUILTIN_PRINTERS["spec"]
 SMALL = BUILTIN_PRINTERS["batteries"]
+BADGE = BUILTIN_PRINTERS["people"]  # 30x20, the roll the owner chose for the unit label
 TRAILER = b"^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n"
 
 
@@ -195,8 +196,53 @@ def test_the_layout_switches_with_the_roll():
     _inside(compact, SMALL)
 
 
+def test_the_badge_roll_prints_the_serial_in_two_rows_of_five():
+    """«М-14»: 30x20 holds a symbol and five characters, never ten.
+
+    The owner chose the badge roll for the unit label on 19.09.2026. The width
+    is what refuses the ten digits in one row — 26 mm of it, minus the symbol
+    and its quiet zone, leaves room for five characters — so the tight layout
+    splits the serial instead of shrinking the symbol below what a handheld
+    wedge scanner reads.
+    """
+    items = unit_qr_items(SERIAL, ARTICLE, DAY, BADGE, UNIT_QR_NATIVE)
+
+    assert [type(item) for item in items] == [QrItem, TextItem, TextItem]
+    assert items[1].text + items[2].text == SERIAL
+    assert len(items[1].text) == 5
+    # No article and no date: the serial is what identifies the pack.
+    assert ARTICLE not in [item.text for item in items[1:]]
+    assert DAY not in [item.text for item in items[1:]]
+    # 0.625 mm modules — a 13.1 mm symbol, above the 0.5 mm floor `QR_MIN_MUL`
+    # names as the smallest a handheld scanner reads reliably.
+    assert items[0].mul == 5
+    _inside(items, BADGE)
+
+
+def test_the_bigger_rolls_cannot_move_because_of_the_badge_roll():
+    """The tight layout is reached only after the other two are impossible.
+
+    These are the bytes three Godex printed before «М-14» and must print after
+    it: the tier is an `else` branch of a refusal, not a new candidate the
+    58 x 40 and 65 x 20 layouts now have to win against.
+    """
+    full = unit_qr_items(SERIAL, ARTICLE, DAY, SPEC, UNIT_QR_NATIVE)
+    compact = unit_qr_items(SERIAL, ARTICLE, DAY, SMALL, UNIT_QR_NATIVE)
+
+    assert [(i.x, i.y, getattr(i, "mul", None), getattr(i, "mult", None)) for i in full] == [
+        (40, 48, 8, None),
+        (240, 105, None, 1),
+        (240, 135, None, 1),
+        (40, 248, None, 1),
+    ]
+    assert [(i.x, i.y, getattr(i, "mul", None), getattr(i, "mult", None)) for i in compact] == [
+        (25, 17, 6, None),
+        (175, 56, None, 2),
+    ]
+
+
 def test_no_text_sits_on_the_symbol():
-    for printer in (SPEC, SMALL):
+    for printer in (SPEC, SMALL, BADGE):
         items = unit_qr_items(SERIAL, ARTICLE, DAY, printer, UNIT_QR_NATIVE)
         qr = items[0]
         side = len(qr_matrix(SERIAL)) * qr.mul
@@ -221,12 +267,15 @@ def test_an_article_past_the_spec_title_limit_is_left_off_rather_than_run_off_th
 
 @pytest.mark.asyncio
 async def test_a_roll_too_small_for_the_symbol_is_refused_in_the_house_sentence():
-    people = BUILTIN_PRINTERS["people"]  # 30x20: no room beside a 0.5 mm-module symbol
+    # Under about 26.5 x 14.5 mm even the tight layout has no room at the
+    # 0.5 mm module floor. 30x20 used to be refused here and prints since
+    # «М-14»; this is the roll below it, and there is no fourth layout.
+    tiny = PrinterRecord("tiny", "Малий рулон", "", "MOCK", 26, 14, 2, 12, 5)
 
     with pytest.raises(LabelOverflowError):
-        unit_qr_items(SERIAL, ARTICLE, DAY, people, UNIT_QR_NATIVE)
+        unit_qr_items(SERIAL, ARTICLE, DAY, tiny, UNIT_QR_NATIVE)
     with pytest.raises(HTTPException) as raised:
-        await render_unit_qr_job(SERIAL, ARTICLE, DAY, people)
+        await render_unit_qr_job(SERIAL, ARTICLE, DAY, tiny)
 
     assert raised.value.status_code == 422
     assert raised.value.detail == (

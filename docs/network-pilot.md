@@ -112,7 +112,7 @@ marked «закінчується», so it is ordered first.
 | 6 | [Brateck KL21G-22T](https://rozetka.com.ua/brateck_kl21g_22t/p5844333/) VESA 75/100 bracket | 3 | 867 | rozetka | monitors off the bench. The t520 has no VESA sleeve in Ukrainian stock — it sits on a shelf bracket or is strapped behind the monitor |
 | 7 | [APC BX1600MI-GR](https://defis.ua/bbzh-apc-back-ups-1600va-schuko-bx1600mi-gr) (UPS, USB, NUT `usbhid-ups`) | 1 | 11,872 | defis.ua | server + TP-Link + Deco A; the model `docs/ups-runbook.md` now names |
 | 8 | [Syble XB-D30](https://impal.com.ua/ruchnye-skanery-shtrih-koda/skaner-shtrih-kodiv-syble-xb-d30-2d-wired) (spare wedge scanner) | 1 | 1,760 | impal, **pre-order** | the day's third scanner is the handheld already owned; the spare arrives when it arrives |
-| 9 | [Thermal labels ЕКО 58 × 40, 700/roll](https://shop.ribbon.ua/products/termoetiketka-eko-58x40-700sht) | 2 | 150 | shop.ribbon.ua | the unit-label roll of З-0 and М |
+| 9 | Thermal labels **30 × 20** — the badge roll the plant already buys | 2 | the badge roll's price, read at the order | the plant's badge supplier | the unit-label roll (owner, 19.09.2026): the smallest sticker the plant stocks, and «М-14»'s tight layout prints the unit label on it — symbol plus the serial in two rows, no article, no date. The server-room `spec` machine keeps 58 × 40 with the full layout as the plant-wide fallback |
 | 10 | Laminating pouches A4 | 1 pack | office supply | — | table stickers |
 | 11 | [Cable duct Schneider 40 × 25 mm, 2 m](https://epicentrk.ua/shop/kanal-kabelnyy-schneider-electric-40x25-mm-ult-pvkh-2-m-belyy-etk40325.html) | 6 | 1,170 | epicentrk | the patch cords off the floor at the three tables |
 | | **Total** | | **≈ 42,300** | | without row 5 |

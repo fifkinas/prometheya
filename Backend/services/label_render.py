@@ -736,7 +736,7 @@ def unit_qr_items(
 ) -> list[LabelItem]:
     """One unit label, laid out for the roll in whichever machine it goes to.
 
-    Two layouts, and the roll decides between them, never the text:
+    Three layouts, and the roll decides between them, never the text:
 
     - **full** — the symbol top-left, the serial and the date beside it, the
       article across the whole width underneath. The 58 x 40 spec roll: 1 mm
@@ -744,11 +744,19 @@ def unit_qr_items(
     - **compact** — the symbol and the serial beside it, nothing else. The
       65 x 20 battery roll, «З-0»'s pre-agreed third option: 20 mm of height is a
       symbol or three lines of text, not both.
+    - **tight** — the symbol and the serial in two rows of five digits beside
+      it. The 30 x 20 badge roll the plant already buys, which the owner chose
+      for the unit label on 19.09.2026: 26 mm of width is a symbol and five
+      characters, never ten. Splitting the serial is not only what makes it
+      fit: «12345 67890» is also how a person reads the number out loud into
+      the station's «Ввести серійний номер вручну» when the label is scuffed.
 
     The full layout wins only when it does not cost the symbol a single dot of
     module size against the compact one — the QR is what every later station
-    reads, so text never buys room from it. A roll too small even for the
-    compact layout at 0.5 mm modules is refused in `plan_label`'s own words.
+    reads, so text never buys room from it. Tight is reached only when compact
+    is impossible, so the two rolls above cannot move a byte because of it. A
+    roll too small even for the tight layout at 0.5 mm modules — under about
+    26.5 x 14.5 mm — is refused in `plan_label`'s own words.
 
     The article line is guarded by `title_fits`, the 27 characters the spec roll
     holds in font D at multiplier 1, and by the width of the roll actually in
@@ -782,10 +790,27 @@ def unit_qr_items(
     # left off (or a longer one) moves the symbol by a few millimetres.
     full = _unit_qr_mul(modules, avail_w, avail_h, column_chars, 2, row_under=True)
     compact = _unit_qr_mul(modules, avail_w, avail_h, len(serial), 1, row_under=False)
+    row_chars = (len(serial) + 1) // 2
     if compact is None:
-        raise LabelOverflowError(
-            "Наклейка занадто мала для друку. Перевірте розміри в картці принтера."
-        )
+        tight = _unit_qr_mul(modules, avail_w, avail_h, row_chars, 2, row_under=False)
+        if tight is None:
+            raise LabelOverflowError(
+                "Наклейка занадто мала для друку. Перевірте розміри в картці принтера."
+            )
+        side = modules * tight
+        gap = QR_QUIET_MODULES * tight
+        mult = _unit_text_mult(row_chars, 2, avail_w - side - gap, side) or 1
+        pitch = round(CELL_H * mult * LINE_PITCH)
+        block_w = side + gap + row_chars * CELL_W * mult
+        left = margin + (avail_w - block_w) // 2
+        top = margin + (avail_h - side) // 2
+        column_x = left + side + gap
+        column_y = top + (side - (CELL_H * mult + pitch)) // 2
+        return [
+            QrItem(left, top, tight, serial, bitmap, input_mode),
+            TextItem(EZPL_FONT, column_x, column_y, mult, serial[:row_chars], True),
+            TextItem(EZPL_FONT, column_x, column_y + pitch, mult, serial[row_chars:], True),
+        ]
 
     if full is not None and full >= compact:
         side = modules * full

@@ -259,10 +259,46 @@ describe('StationPrintersCard', () => {
         await user.selectOptions(await screen.findByLabelText('Стіл'), '1');
         await user.click(screen.getByRole('button', { name: 'Створити і видати код' }));
 
-        await waitFor(() => expect(staffApi.addStationPrinter).toHaveBeenCalledWith(1, '58x40'));
+        // 30x20 without touching the roll picker: the badge roll is the default
+        // because it is the roll the owner chose for the unit label («М-14»).
+        await waitFor(() => expect(staffApi.addStationPrinter).toHaveBeenCalledWith(1, '30x20'));
         // The row it belongs to is one refetch away, so the code is drawn under
         // the card rather than waiting for a list that has not arrived.
         expect(await screen.findByText('QW9T-4RM2')).toBeInTheDocument();
+    });
+
+    it('offers the three rolls the plant has, badge paper first', async () => {
+        renderCard();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Додати принтер столу/ }));
+        const rolls = await screen.findByLabelText('Рулон');
+
+        expect(
+            within(rolls)
+                .getAllByRole('option')
+                .map((option) => (option as HTMLOptionElement).value),
+        ).toEqual(['30x20', '58x40', '65x20']);
+        expect((rolls as HTMLSelectElement).value).toBe('30x20');
+    });
+
+    it('creates on another roll once somebody picks one', async () => {
+        vi.mocked(staffApi.addStationPrinter).mockResolvedValue({
+            agent_id: 8,
+            enrollment_code: 'ZX1P-8KM3',
+            expires_in_minutes: 15,
+            printer_code: 'st_1_2',
+            printer_label: 'Принтер столу «Складання 1»',
+        });
+        renderCard();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Додати принтер столу/ }));
+        await user.selectOptions(await screen.findByLabelText('Стіл'), '1');
+        await user.selectOptions(await screen.findByLabelText('Рулон'), '58x40');
+        await user.click(screen.getByRole('button', { name: 'Створити і видати код' }));
+
+        await waitFor(() => expect(staffApi.addStationPrinter).toHaveBeenCalledWith(1, '58x40'));
     });
 
     it('says plainly when no table has a printer of its own yet', async () => {

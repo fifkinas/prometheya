@@ -7,6 +7,7 @@ is really about.
 """
 
 import pytest
+from sqlalchemy import select
 
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.printer_registry import printer_for_kind
@@ -327,3 +328,71 @@ async def test_discover_is_behind_manage_system(
     answered = await client.get("/api/v1/admin/printers/discover", headers=auth_cookie(boss))
     assert answered.status_code == 200
     assert [p["serial"] for p in answered.json()["data"]] == ["NEWCOMER01"]
+
+
+# =============================================================================
+# The rolls a station printer is created from («М-14», 19.09.2026)
+# =============================================================================
+
+
+async def _assembly_table(db, code: str = "a1_1"):
+    """One assembly table with no printer of its own."""
+    from database.models import Workplace
+
+    table = Workplace(code=code, station_kind="assembly", label_uk="Збирання 1")
+    db.add(table)
+    await db.flush()
+    return table
+
+
+@pytest.mark.asyncio
+async def test_the_badge_roll_is_offered_and_carries_its_own_feed(db, make_worker):
+    """«М-14»: 30x20 is a station roll, with the numbers that roll is run at.
+
+    The gap and the speed are not the other two rolls' — they are the badge
+    Godex's own (`BUILTIN_PRINTERS['people']`), because a narrow roll is fed
+    and burnt differently. One shared default would have created every badge
+    printer at gap 3 and speed 4, and nobody would have looked at the card.
+    """
+    boss = await make_worker(role="super_admin", tg_chat_id="3200001")
+    table = await _assembly_table(db)
+
+    made = await printer_admin_service.create_station_printer(db, table.id, "30x20", boss)
+
+    from database.models import Printer
+
+    printer = (
+        await db.execute(select(Printer).where(Printer.code == made["printer_code"]))
+    ).scalar_one()
+    assert (printer.width_mm, printer.height_mm) == (30, 20)
+    assert (printer.gap_mm, printer.darkness, printer.speed) == (2, 12, 5)
+    assert table.printer_id == printer.id
+
+
+@pytest.mark.asyncio
+async def test_each_roll_is_created_with_the_numbers_its_own_machine_runs(db, make_worker):
+    from core.printer_registry import BUILTIN_PRINTERS
+
+    by_size = {(p.width_mm, p.height_mm): p for p in BUILTIN_PRINTERS.values()}
+
+    for roll, spec in printer_admin_service.STATION_ROLLS.items():
+        machine = by_size[(spec["width_mm"], spec["height_mm"])]
+        assert (spec["gap_mm"], spec["darkness"], spec["speed"]) == (
+            machine.gap_mm,
+            machine.darkness,
+            machine.speed,
+        ), roll
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_roll_is_refused_by_a_sentence_naming_all_three(db, make_worker):
+    boss = await make_worker(role="super_admin", tg_chat_id="3200002")
+    table = await _assembly_table(db, "a1_2")
+
+    with pytest.raises(ValidationError) as raised:
+        await printer_admin_service.create_station_printer(db, table.id, "40x30", boss)
+
+    assert str(raised.value) == "Невідомий рулон. Оберіть 30x20, 58x40 або 65x20."
+    for roll in printer_admin_service.STATION_ROLLS:
+        assert roll in str(raised.value)
+    assert table.printer_id is None

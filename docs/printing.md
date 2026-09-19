@@ -334,7 +334,7 @@ No label in the plant has ever carried a QR, and there is no Godex manual in thi
 |---|---|---|
 | Native | the EZPL `W` command on the `spec` printer (58 × 40), the text as the usual `A` commands | default — `UNIT_QR_RENDER` unset or `native` |
 | Bitmap | a `GW` picture of **just the symbol**, drawn by `qrcode` + Pillow and packed by `mono_rows`, the text still `A` commands | `UNIT_QR_RENDER=bitmap` in the backend environment, read at render time — no rebuild, but see [Switching the render mode](#switching-the-render-mode) for what survives a deploy |
-| Batteries roll | `unit_qr` reassigned to the `batteries` printer (65 × 20) on «Принтери та формати»; either of the two above, in the compact layout | the label-kind dropdown |
+| Another roll | `unit_qr` reassigned to the `batteries` printer (65 × 20) or to a station printer on the 30 × 20 badge roll, on «Принтери та формати»; either of the two above, in the compact or tight layout | the label-kind dropdown |
 
 The bitmap route only ships if `GW` prints on that machine at all — the 21.08.2026 blank-label incident above is the reason to doubt it. It sends the symbol and never the serial as a picture, so if `GW` does fail, the human-readable number still comes off the roll.
 
@@ -342,10 +342,17 @@ The bitmap route only ships if `GW` prints on that machine at all — the 21.08.
 
 **The layout follows the roll, not the text.** `unit_qr_items(serial, article, date_text, printer)` reads the size off the card the `unit_qr` kind resolves to:
 
-- **full** (58 × 40): the symbol at 1 mm a module (8 dots, 21 mm for version 1), the serial and the date `DD.MM.YYYY` beside it, the article across the width underneath;
-- **compact** (65 × 20): the symbol at 0.75 mm a module and the serial beside it at double size, nothing else — twenty millimetres of height holds a symbol or three lines of text, not both.
+| Layout | Roll | Module | Symbol | What is on the label |
+|---|---|---|---|---|
+| **full** | 58 × 40 | 1 mm (8 dots) | 21 mm | symbol, serial and date `DD.MM.YYYY` beside it, article across the width underneath |
+| **compact** | 65 × 20 | 0.75 mm (6 dots) | 15.8 mm | symbol, serial beside it at double size, nothing else |
+| **tight** | 30 × 20 | 0.625 mm (5 dots) | 13.1 mm | symbol, serial in two rows of five digits beside it |
 
-The full layout is used only when it costs the symbol no module size against the compact one; four modules of quiet zone are kept on every side that faces text. The article line is guarded by `title_fits` (27 characters, the spec roll's width in font D) and by the width of the roll actually in use, and a longer one is left off rather than run off the edge. A roll too small for the compact layout at 0.5 mm modules (the 30 × 20 people roll, for one) is refused with `plan_label`'s own sentence.
+- **full** wins only when it costs the symbol no module size against compact: the QR is what every later station reads, so text never buys room from it.
+- **compact** exists because twenty millimetres of height holds a symbol or three lines of text, not both.
+- **tight** («М-14», 19.09.2026 — the owner chose the badge roll for the unit label) is reached **only when compact is impossible**, so it cannot move a byte on the two bigger rolls. Twenty-six millimetres of width, less the symbol and its quiet zone, holds five characters and not ten, so the serial is split rather than the symbol shrunk below the 0.5 mm floor a handheld wedge scanner reads. «12345 67890» is also how a person reads it out loud into «Ввести серійний номер вручну» when the label is scuffed.
+
+Four modules of quiet zone are kept on every side that faces text. The article line is guarded by `title_fits` (27 characters, the spec roll's width in font D) and by the width of the roll actually in use, and a longer one is left off rather than run off the edge — the serial is what identifies the pack, the article is a courtesy. A roll too small even for the tight layout at 0.5 mm modules — under about **26.5 × 14.5 mm** — is refused with `plan_label`'s own sentence.
 
 `services/unit_labels.queue_unit_labels` puts one job per serial on the ordinary queue as `{"label_kind": "unit_qr", "ezpl": …}` — rendered at submit time under `asyncio.to_thread`, like the big labels — and the dispatcher routes it by kind. Before anything is queued it refuses a switched-off printer and a missing device node in the sentences `queue_test_print` already uses, because a station PC listens on no websocket and a job failing in the drain task would fail where nobody at the assembly table can see it. A reprint is the same call with one serial; it never mints.
 
