@@ -19,6 +19,7 @@ import { useStationChannel } from '@/hooks/useStationChannel';
 import CurrentBatteryCard from './CurrentBatteryCard';
 import DefectShelfCard from './DefectShelfCard';
 import PeopleBoard from './PeopleBoard';
+import PrintedLabelsCard from './PrintedLabelsCard';
 import ReadyTodayCard from './ReadyTodayCard';
 import ReconciliationView from './ReconciliationView';
 import StageWipCard from './StageWipCard';
@@ -170,6 +171,7 @@ export default function ProductionPanel({ attDate, canManage }: ProductionPanelP
                 <TabPanel id="tables" active={tab}>
                     <div className="flex flex-col gap-6">
                         <CurrentBatteryCard />
+                        <PrintedLabelsCard />
                         <WorkplacesCard />
                     </div>
                 </TabPanel>

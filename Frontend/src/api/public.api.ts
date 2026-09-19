@@ -52,12 +52,15 @@ export type PublicQuality = z.infer<typeof PublicQualitySchema>;
 /**
  * Today's scanned production, for the wall display (batch «З»).
  *
- * Four counts and no names, for the same reason the quality tile has none:
+ * Three counts and no names, for the same reason the quality tile has none:
  * who scanned what is the foreman's dashboard, behind a right, and never the
  * wall.
+ *
+ * A fourth tile counted minted labels under the word «Зібрано» and is gone
+ * («П-0», 19.09.2026): printing a sticker is not assembling a pack, and the
+ * wall the whole shop reads is the last place to blur the two.
  */
 export const ProductionTodaySchema = z.object({
-    assembled: z.number().int(),
     welded: z.number().int(),
     soldered: z.number().int(),
     ready: z.number().int(),

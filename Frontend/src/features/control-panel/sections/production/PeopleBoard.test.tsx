@@ -16,7 +16,7 @@ describe('PeopleBoard', () => {
                         post_label: 'Паяльник',
                         workplace_code: 'sold_1',
                         counts: {
-                            assembled: 0,
+                            printed: 0,
                             welded: 0,
                             soldered: 31,
                             tested_ok: 0,

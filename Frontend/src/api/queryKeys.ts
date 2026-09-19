@@ -414,6 +414,14 @@ export const productionKeys = {
     foremanLines: (workerId: number, date: string) =>
         ['production', 'foreman-lines', workerId, date] as const,
     norms: (workerId: number, date: string) => ['production', 'norms', workerId, date] as const,
+    /**
+     * How many unit labels were printed over a range («П-0»).
+     *
+     * Both ends are in the key because both are in the question: the card
+     * offers «сьогодні», «вчора» and a range the director types, and two
+     * ranges are two answers rather than one filtered twice.
+     */
+    printed: (start: string, end: string) => ['production', 'printed', start, end] as const,
 };
 
 /**

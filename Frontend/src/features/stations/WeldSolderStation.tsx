@@ -104,15 +104,18 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
             <LastScanFeedback feedback={feedback} lastScan={view.last_scan} />
 
             <div className="flex min-w-0 flex-col gap-4">
-                {/* `today.assembled` is plant-wide and the stage count is this
+                {/* `today.printed` is plant-wide and the stage count is this
                     table's own: two different questions, so two labels that
-                    say which is which rather than one heading over both. */}
+                    say which is which rather than one heading over both. It
+                    counts labels minted, not packs built: it carried the word
+                    for «assembled» until 19.09.2026, beside a figure that is
+                    real work («П-0»). */}
                 <StatCard
                     label={`${stageWord} на цьому столі сьогодні`}
                     value={view.today[stage]}
                     size="lg"
                 />
-                <StatCard label="Зібрано на заводі сьогодні" value={view.today.assembled} />
+                <StatCard label="Надруковано етикеток сьогодні" value={view.today.printed} />
 
                 {/* For a label too scuffed to scan. The document-level scanner
                     leaves a focused field alone, so the field reads its own

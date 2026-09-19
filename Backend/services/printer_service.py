@@ -1129,8 +1129,14 @@ def build_unit_qr_job(
     per job, because every label carries its own serial and one job per serial
     is what lets a reprint be exactly one label. `mode` is None everywhere but
     the diagnostic, which is what makes `UNIT_QR_RENDER` decide at render time.
+
+    No trailer: one job per serial and a trailer per job is one blank label per
+    printed one, which is what a run of five put on the floor on 19.09.2026.
+    The older kinds keep theirs — see `ezpl_items`.
     """
-    return ezpl_items([unit_qr_items(serial, article, date_text, printer, mode)], printer)
+    return ezpl_items(
+        [unit_qr_items(serial, article, date_text, printer, mode)], printer, trailer=False
+    )
 
 
 async def render_unit_qr_job(
@@ -1330,8 +1336,12 @@ def _build_unit_qr_test_print(printer: PrinterRecord, mode: str, date_text: str)
     part of the command, and a blank label in one mode must not become the
     verdict «W does not work» when another mode would have printed. One job
     for the reason `_build_test_print` gives — the labels are only an answer
-    while they come off the roll together — and it also shows whether the
-    envelope's trailing label feeds a blank one on this roll.
+    while they come off the roll together.
+
+    No trailer, the same as the production job this diagnoses: what comes off
+    the roll must be what a run puts there, or the test answers a question
+    nobody asked. Counting is the reading — native is three labels, bitmap is
+    one, and a blank after them means the machine feeds one of its own.
     """
     article = f"Тест QR: {TEST_UNIT_MARKS[mode]}"
     if mode == UNIT_QR_BITMAP:
@@ -1348,7 +1358,7 @@ def _build_unit_qr_test_print(printer: PrinterRecord, mode: str, date_text: str)
             )
             for input_mode in QR_INPUT_MODES_TRIED
         ]
-    return ezpl_items(labels, printer)
+    return ezpl_items(labels, printer, trailer=False)
 
 
 async def queue_test_print(

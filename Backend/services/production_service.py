@@ -1491,11 +1491,16 @@ async def close_open_bindings(db: AsyncSession | None = None) -> int:
 async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
     """Everything one station's screen shows, in one read.
 
-    `today.assembled` is plant-wide (a pack carries no table); the four event
+    `today.printed` is plant-wide (a pack carries no table); the four event
     counts and `last_scan` are this table's, today in Kyiv. A reprint is a
     label, not a scan: it is in neither (review of 11.09.2026 — the tile and
     the counts disagreed). An inactive table is returned, not refused — its
     screen says it is switched off.
+
+    The first figure counts LABELS MINTED, not packs built, and since the
+    owner's reading of 19.09.2026 it is named for what it counts («П-0»): a
+    sticker is a blank until somebody puts it on a filled holder and scans it,
+    and that scan does not exist yet («П-1»).
 
     `printer` is the same object the phone's «Стіл» tab reads («М-5»,
     17.09.2026) and is null for every table but assembly: the wall screen and
@@ -1505,7 +1510,7 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
     binding = await _open_binding_at(db, workplace.id)
     day_start = start_of_day_kyiv()
 
-    assembled = (
+    printed = (
         await db.execute(
             select(func.count(BatteryUnit.id)).where(BatteryUnit.created_at >= day_start)
         )
@@ -1536,7 +1541,7 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
         "current_battery": battery_dict(battery) if battery else None,
         "printer": await printer_state(db, workplace),
         "today": {
-            "assembled": int(assembled),
+            "printed": int(printed),
             "welded": int(counted.get("welded", 0)),
             "soldered": int(counted.get("soldered", 0)),
             "tested_ok": int(counted.get("tested_ok", 0)),

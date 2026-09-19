@@ -126,6 +126,12 @@ BUILTIN_PRINTERS: dict[str, PrinterRecord] = {
 # in fact the WIDER of the two (488 usable dots against 432) — what it costs is
 # height, and `plan_label` spends that by dropping the box label to a single
 # body row. Moving it back is one line here plus a9e4c7b1d503 in reverse.
+# The kind code of the unit label, spelled once. Both halves of the floor read
+# it — the print stack to route a job, the read stack to pick this kind's runs
+# out of `label_runs` («П-0») — and a read module may not import the print one,
+# so it lives here, in the module both already depend on.
+UNIT_QR_KIND = "unit_qr"
+
 BUILTIN_LABEL_KINDS: dict[str, LabelKindRecord] = {
     "people": LabelKindRecord("people", "Етикетки працівників", "people", 1),
     "battery_small": LabelKindRecord("battery_small", "Батарея (мала)", "batteries", 2),
@@ -137,7 +143,7 @@ BUILTIN_LABEL_KINDS: dict[str, LabelKindRecord] = {
     # which is a row edit on «Принтери та формати» — `unit_qr_items` reads the
     # roll off whichever card the kind resolves to. The «З-1» migration seeds the
     # identical row; the two have to agree, the file is only the floor.
-    "unit_qr": LabelKindRecord("unit_qr", "Етикетка виробу", "spec", 5),
+    UNIT_QR_KIND: LabelKindRecord(UNIT_QR_KIND, "Етикетка виробу", "spec", 5),
 }
 
 _printers: dict[str, PrinterRecord] = dict(BUILTIN_PRINTERS)

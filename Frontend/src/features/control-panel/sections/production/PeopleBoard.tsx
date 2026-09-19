@@ -4,18 +4,19 @@ import NormBar from './NormBar';
 import { kyivClock } from './kyivClock';
 
 /** A person's day, in the order a pack meets it. */
-const COUNTED = ['assembled', 'welded', 'soldered', 'tested_ok', 'tested_defect'] as const;
+const COUNTED = ['printed', 'welded', 'soldered', 'tested_ok', 'tested_defect'] as const;
 
 /**
  * The column headings.
  *
  * The four scan stages keep their one Ukrainian word from `EVENT_STAGE_LABELS`
- * — this board and the station must not call a stage by two names. «Зібрано»
- * is spelled here because minting is not a scan stage and has no row in that
- * map.
+ * — this board and the station must not call a stage by two names.
+ * «Надруковано» is spelled here because minting a label is not a scan stage
+ * and has no row in that map. It said «Зібрано» until 19.09.2026: printing a
+ * sticker is not building a pack, and the column now says which it counts.
  */
 const COLUMN_LABELS: Record<(typeof COUNTED)[number], string> = {
-    assembled: 'Зібрано',
+    printed: 'Надруковано',
     welded: EVENT_STAGE_LABELS.welded,
     soldered: EVENT_STAGE_LABELS.soldered,
     tested_ok: EVENT_STAGE_LABELS.tested_ok,
@@ -40,9 +41,9 @@ interface PeopleBoardProps {
  * the desk's user, not to a table), so a row agrees with the person's own
  * «Сканування» tab.
  *
- * «Зібрано» carries no norm and feeds no bar: assembly has no norm in the
- * dictionary, and a figure under a bar that cannot move would read as a target
- * missed.
+ * «Надруковано» carries no norm and feeds no bar: there is no norm for
+ * printing, and a figure under a bar that cannot move would read as a target
+ * missed. Nor is it work — it is how many labels this person minted.
  */
 export default function PeopleBoard({ people, unattributed }: PeopleBoardProps) {
     return (

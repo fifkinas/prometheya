@@ -13,8 +13,15 @@ import type { EventStage, StationKind, UnitStage } from '@/api/production.api';
  * the shop floor.
  */
 
+/**
+ * `assembled` is the stage `create_units` stamps at the mint, so a unit
+ * standing there means a label was printed and nothing else — nobody has yet
+ * put it on a filled holder, and no scan records that they have («П-1»). It
+ * read «Зібрано» until 19.09.2026, when the owner saw «ЗІБРАНО 13» over
+ * thirteen printed stickers. The database literal is unchanged; the word is.
+ */
 export const UNIT_STAGE_LABELS: Record<UnitStage, string> = {
-    assembled: 'Зібрано',
+    assembled: 'Надруковано',
     welded: 'Зварено',
     soldered: 'Спаяно',
     ready: 'Готово',

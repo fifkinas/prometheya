@@ -81,17 +81,20 @@ def _norm_view(norm_day: norms_service.NormDay) -> dict[str, Any]:
 async def own_production(db: AsyncSession, worker: Worker, day: date) -> dict[str, Any]:
     """One person's own scanned day: the five counts, the articles, the scans, the norm.
 
-    `assembled` is the count that did not exist anywhere before this batch: a
+    `printed` is the count that did not exist anywhere before this batch: a
     pack is minted, not scanned, so the person who fills the holders had no
-    figure under any read path. It carries no norm and no pay — the split by
-    article beside it is the owner's «which models», and that is all it claims.
+    figure under any read path. It counts LABELS, not packs — the owner read
+    the old word «зібрано» over printed stickers on 19.09.2026 and said what
+    it was: printing is not assembly until somebody scans a filled holder
+    («П-1»). It carries no norm and no pay, and the split by article beside it
+    is the owner's «which models», which is all it claims.
     """
     day_view = await production_reads.worker_day(db, worker.id, day)
     assert day_view is not None  # noqa: S101 — the caller's own card, just read by the session
     return {
         "date": day.isoformat(),
         "counts": day_view["counts"],
-        "assembled_by_battery": day_view["assembled_by_battery"],
+        "printed_by_battery": day_view["printed_by_battery"],
         "events": [{field: event[field] for field in EVENT_FIELDS} for event in day_view["events"]],
         "norm": _norm_view(await norms_service.worker_norms(db, worker.id, day)),
     }

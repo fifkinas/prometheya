@@ -13,11 +13,12 @@ full label and a 65x20 one the compact one, without anybody choosing.
 
 A reprint is this same call with the one serial it repeats. It never mints.
 
-One job per serial is the lanes' contract, and every job ends with the
-envelope's trailing near-empty label (`ezpl_items`). If that trailer feeds a
-blank label on these rolls, a run of N units costs 2N labels; the «З-0»
-printer day answers that (docs/printing.md), and the remedy is one job of N
-labels with a single trailer, which `ezpl_items` already builds.
+One job per serial is the lanes' contract, and the envelope's trailing
+near-empty label used to ride every one of them -- so a run of five came off
+the station roll as five labels and five blanks (measured on the plant,
+19.09.2026). The remedy was not «one job of N»: `build_unit_qr_job` now asks
+`ezpl_items` for no trailer at all, which leaves the contract here alone and
+the four older label kinds byte-identical («М-15», docs/printing.md).
 
 **Two kinds of run, since «М-1» (17.09.2026).** A printer on this server's own
 USB is written to and that is all anybody ever knew: `send_to_hardware` returns
@@ -48,7 +49,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.logger import logger
-from core.printer_registry import PrinterRecord, printer_for_kind
+from core.printer_registry import UNIT_QR_KIND, PrinterRecord, printer_for_kind
 from database.models import BatteryConfig
 from services import printer_service
 from services.print_agent_service import (
@@ -59,7 +60,8 @@ from services.print_agent_service import (
     not_ready_detail,
 )
 
-UNIT_QR_KIND = "unit_qr"
+# Re-exported, not re-typed: the code lives in `core.printer_registry`, which
+# the read half imports too. Callers keep saying `unit_labels.UNIT_QR_KIND`.
 
 # Four minutes for the whole run, whatever it is made of. nginx gives the
 # request 300 s (`proxy_read_timeout`), and a run that hits the ceiling has to

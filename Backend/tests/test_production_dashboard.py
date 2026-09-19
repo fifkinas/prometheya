@@ -102,6 +102,15 @@ async def test_the_board_needs_view_production_and_a_persons_day_view_all_logs(
 async def test_wip_counts_units_where_they_stand_and_leaves_scrapped_out(
     client, make_worker, auth_cookie, make_card, make_unit
 ):
+    """Two stages are missing from the row, and both absences are the contract.
+
+    `scrapped`, because a written-off pack is not work in progress. And
+    `assembled` since «П-0» (19.09.2026): `create_units` stamps that stage at
+    the mint, so a pack standing there means a label was printed and nobody
+    has yet put it on a filled holder — the owner read the column as thirteen
+    assembled packs over thirteen printed stickers. The two units below stand
+    at `assembled` on purpose: they must not appear anywhere in this row.
+    """
     card = await make_card()
     for stage in ("assembled", "assembled", "welded"):
         await make_unit(card, stage)
@@ -114,7 +123,6 @@ async def test_wip_counts_units_where_they_stand_and_leaves_scrapped_out(
     assert row == {
         "battery_id": card.id,
         "battery_name": card.name,
-        "assembled": 2,
         "welded": 1,
         "soldered": 0,
         "ready": 0,
@@ -178,7 +186,7 @@ async def test_a_person_carries_counts_the_whole_day_norm_and_the_last_scan(
     assert person["photo_version"] is None
     assert person["workplace_code"] is None
     assert person["counts"] == {
-        "assembled": 0,
+        "printed": 0,
         "welded": 3,
         "soldered": 1,
         "tested_ok": 0,
@@ -243,7 +251,7 @@ async def test_a_defect_marked_at_the_panel_names_its_finder_but_puts_him_on_no_
     assert [e["id"] for e in day["events"]] == [event.id]
     assert day["events"][0]["source"] == "manual"
     assert day["counts"] == {
-        "assembled": 0,
+        "printed": 0,
         "welded": 0,
         "soldered": 0,
         "tested_ok": 0,
@@ -327,7 +335,7 @@ async def test_a_persons_day_lists_the_events_newest_first(
     assert data["events"][0]["worker_name"] == worker.full_name
     assert data["events"][0]["battery_name"] == card.name
     assert data["counts"] == {
-        "assembled": 0,
+        "printed": 0,
         "welded": 1,
         "soldered": 0,
         "tested_ok": 1,

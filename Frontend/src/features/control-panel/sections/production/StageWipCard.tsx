@@ -7,11 +7,16 @@ import { UNIT_STAGE_LABELS } from '@/features/production/stageLabels';
 type WipRow = ProductionDashboard['wip'][number];
 
 /**
- * The stages a pack stands at, in the order it passes them. Scrapped is not a
- * column: the server leaves those packs out of `wip`, since a written-off
- * pack is not work in progress.
+ * The stages a pack stands at, in the order it passes them. Two are missing.
+ * `scrapped`, because the server leaves written-off packs out of `wip` — they
+ * are not work in progress. `assembled`, because until «П-1» it is not work
+ * either: `create_units` stamps it at the mint, so a pack standing there means
+ * a label was printed and nobody has yet put it on a filled holder. It was the
+ * first column, titled «Зібрано», until 19.09.2026, when the owner read
+ * «ЗІБРАНО 13» over thirteen printed stickers. The count now has a card of its
+ * own on «Столи» (`PrintedLabelsCard`), off the board the floor reads.
  */
-const STAGES = ['assembled', 'welded', 'soldered', 'ready', 'defect'] as const;
+const STAGES = ['welded', 'soldered', 'ready', 'defect'] as const;
 type WipStage = (typeof STAGES)[number];
 
 interface StageWipCardProps {

@@ -6,12 +6,19 @@ import { Card, Collapsible, StatCard } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatKyivMoment } from '@/features/workplace/kyivTime';
 
-/** The five counts, in the order a pack passes through the shop. */
+/**
+ * The five counts, in the order a pack passes through the shop.
+ *
+ * «Надруковано» is first and is the odd one: the other four are scans of work
+ * done, this one is labels minted. It said «Зібрано» until 19.09.2026 — a
+ * printed sticker is not a built pack, and the scan that would make it one is
+ * «П-1» and does not exist yet.
+ */
 const COUNTS: {
-    key: 'assembled' | 'welded' | 'soldered' | 'tested_ok' | 'tested_defect';
+    key: 'printed' | 'welded' | 'soldered' | 'tested_ok' | 'tested_defect';
     label: string;
 }[] = [
-    { key: 'assembled', label: 'Зібрано' },
+    { key: 'printed', label: 'Надруковано' },
     { key: 'welded', label: 'Зварено' },
     { key: 'soldered', label: 'Спаяно' },
     { key: 'tested_ok', label: 'Перевірено' },
@@ -118,11 +125,11 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
                         )}
                     </Card>
 
-                    {data.assembled_by_battery.length > 0 && (
+                    {data.printed_by_battery.length > 0 && (
                         <Card padding="md" className="flex flex-col gap-2">
-                            <span className="overline">Зібрано за моделями</span>
+                            <span className="overline">Надруковано за моделями</span>
                             <ul className="flex flex-col divide-y divide-line">
-                                {data.assembled_by_battery.map((row) => (
+                                {data.printed_by_battery.map((row) => (
                                     <li
                                         key={row.battery_id}
                                         className="flex items-center justify-between gap-4 py-2"

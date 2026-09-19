@@ -246,6 +246,8 @@ with the tablets and stations moved to the https name in the same hour.
 | М-9 | Docs: `printing.md` «The printer on the table's own PC», `stations.md` corrected to the real pilot, `auth.md`'s third identity class, `database.md`, this table, and the owner's Russian «Агент печати» page | deployed | 19.09.2026 |
 | М-13 | A deadline on the server's own USB write: `send_to_hardware` opens the node `O_NONBLOCK` and waits on `select()` for at most 10 s per 512-byte chunk, then raises the same sentence the agent produces for a stalled write. A printer out of paper no longer holds its queue until the backend is restarted | deployed | 19.09.2026 |
 | М-14 | The unit label's third layout tier: on 30 × 20 the symbol sits beside the serial split into two rows of five, multiplier 5 (0.625 mm modules, a 13.1 mm symbol), no date and no article. 58 × 40 and 65 × 20 keep their bytes. `STATION_ROLLS` gains the roll and «Додати принтер столу» defaults to it (owner, 19.09.2026: the unit label goes on the smallest sticker the plant buys) | on dev | 19.09.2026 |
+| М-15 | The trailing label leaves the unit label. A run of five came off the station roll as five printed and five blank on the plant (19.09.2026): the envelope's near-empty trailer rides every job and a unit job is one label, so a run of N cost 2N. `ezpl_items` takes `trailer`; the two unit-QR builders pass `False`, the four older kinds keep theirs and do not move a byte. The bench is «Тестовий друк» on the station printer, then on `spec` — count the labels, expect no blank | on dev | 19.09.2026 |
+| М-16 | The unit label on 30 × 20 carries the symbol and nothing else (owner: «давай печатать только QR-код»). The symbol stays 13.1 mm — the quiet zone, not the digits, is what caps it on this roll. Stated cost: a scuffed code has no number to type, so the serial is found in the run that made it, which `docs/stations.md` now says | on dev | 19.09.2026 |
 
 ## Batch О — the floor: network, hall, universal station, robustness (18.09.2026)
 
@@ -276,6 +278,19 @@ one argument that survived it (ZPL has an offline renderer, EZPL has none) is in
 | О-7 | The Godex state channel, replacing batch Н: four literals from the bench (`00` ready, `04` paper-or-cover, `01` busy, unknown), refusing a write before the first byte and never resolving a job, on both transports. Migration `f2c6a4e8b1d3_printer_condition`, harness 36 → 37 | in progress | 19.09.2026 |
 | О-8 | Docs: the two network documents, `install.md` reversed to cable and given section 7c, `stations.md`, the UPS model, four new entries in `future-ideas.md`, this table | deployed | 19.09.2026 |
 | О-9 | The pilot day: the naming table (a PC is `station-N`, a table is its place, a printer belongs to its table), the 30 × 20 roll, and seven traps closed without a migration — archiving somebody frees their table, a busy table is not switched off, a retired table prints no sticker, the wall says whom it drew (`expected_worker_id`), the 23:50 job gains an hour of misfire grace and a boot-time catch-up, the pilot-day rate buckets are env-tunable. Plus the PWA navigation denylist that made every `/api` link open black | in progress | 19.09.2026 |
+
+## Batch П — the floor as the owner sees it (19.09.2026)
+
+| # | What | Status | Date |
+|---|---|---|---|
+| П-0 | «Надруковано» is not «зібрано». The count of minted labels leaves «Зараз на ділянках», the word for the unit stage becomes «Надруковано», the read layer's key is renamed `assembled` → `printed` end to end, and the figure gets a card of its own on «Столи» with a period picker (сьогодні / вчора / 3 дні / тиждень / свій проміжок, ceiling 92 days) over `GET /production/printed`, split by article, by person and by run. `/tv` drops the tile. The database stage literal is untouched, so no migration | on dev | 19.09.2026 |
+| П-1 | A printed label is a blank until it is scanned on a filled holder: a `printed` stage before `assembled`, an assembly scan as a `stage_event`, a wedge scanner on the assembly PC. This is what makes «зібрано» a fact | planned | — |
+| П-2 | Live work in progress on the racks, per article and per age: how many stand waiting for welding, soldering and testing, and how long the oldest has stood | planned | — |
+| П-3 | «Готово» only after the testing scan — already З-4's `tested_ok → ready`; the tunnel and packing are later scan points if the owner wants them | planned | — |
+| П-4 | The testing station with two scanners: one scan is OK, the other is a defect. A browser cannot tell two keyboards apart, so the defect scanner carries a programmed prefix (or WebHID, which needs a permission prompt on a kiosk) | planned | — |
+| П-5 | A person's own defects in their cabinet and a defect column on «Люди» — a read of what `stage_events` already stores | planned | — |
+| П-6 | Timing per person: the interval between consecutive scans, the tempo per stage and per article, with a threshold that cuts a break out of the average | planned | — |
+| П-7 | Collect everything: every scan already carries its time, person, table and article. What is missing is the assembly scan (П-1) and the reads above, not a new store | planned | — |
 
 ## Batch И — infrastructure
 

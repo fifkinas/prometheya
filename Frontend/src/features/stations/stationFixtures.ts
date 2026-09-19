@@ -31,7 +31,7 @@ export function makeStationView(
         },
         binding: null,
         current_battery: null,
-        today: { assembled: 41, welded: 13, soldered: 0, tested_ok: 0, tested_defect: 0 },
+        today: { printed: 41, welded: 13, soldered: 0, tested_ok: 0, tested_defect: 0 },
         last_scan: null,
         // A welding table has no printer line at all («М-5»): only assembly
         // prints unit labels. An assembly case passes its own through `over`.

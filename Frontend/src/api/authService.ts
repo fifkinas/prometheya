@@ -230,10 +230,11 @@ export type MyTable = z.infer<typeof MyTableSchema>;
 /**
  * One person's own scanned day: the counts, the articles, the scans, the norm.
  *
- * `assembled` is the count that existed nowhere before «М-5» — a pack is
+ * `printed` is the count that existed nowhere before «М-5» — a label is
  * minted, not scanned, so whoever fills the cell holders had no figure under
- * any read path. It carries no norm and no pay, and `assembled_by_battery`
- * beside it is the owner's «which models».
+ * any read path. It carries no norm and no pay, and `printed_by_battery`
+ * beside it is the owner's «which models». It counts stickers, not finished
+ * packs: the scan that turns one into the other is «П-1» and does not exist.
  *
  * Two books, and the phone labels them as two: «Огляд» keeps showing the
  * foreman's `pieces` and this block shows the scans. They are allowed to
@@ -242,13 +243,13 @@ export type MyTable = z.infer<typeof MyTableSchema>;
 export const MyProductionSchema = z.object({
     date: z.string(),
     counts: z.object({
-        assembled: z.number().int(),
+        printed: z.number().int(),
         welded: z.number().int(),
         soldered: z.number().int(),
         tested_ok: z.number().int(),
         tested_defect: z.number().int(),
     }),
-    assembled_by_battery: z.array(
+    printed_by_battery: z.array(
         z.object({
             battery_id: z.number().int(),
             battery_name: z.string(),

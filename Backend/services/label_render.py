@@ -78,6 +78,12 @@ EZPL_FONT = "D"
 CELL_W = 16
 CELL_H = 24
 
+# The near-empty label the two old generators end every job with. It is a whole
+# `^L…E` block, so the printer draws it and feeds it: one blank off the roll per
+# job. The four kinds that have always carried it keep it byte for byte; the
+# unit label does not — see `ezpl_items`.
+EZPL_TRAILER = b"^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n"
+
 # The `A` command's multipliers are integers. Four is as large as anything can
 # usefully get on a 58 mm roll and keeps the search over a handful of steps.
 MAX_MULTIPLIER = 4
@@ -412,15 +418,27 @@ def _item_command(item: LabelItem, printer: PrinterRecord) -> bytes:
 
 
 def ezpl_items(
-    labels: Sequence[Sequence[LabelItem]], printer: PrinterRecord, extra: str = ""
+    labels: Sequence[Sequence[LabelItem]],
+    printer: PrinterRecord,
+    extra: str = "",
+    trailer: bool = True,
 ) -> bytes:
     """A complete print job: one `^L…E` block per label in `labels`.
 
     The envelope is copied whole from the two generators that have printed on
     these machines for years: the card's setup block with `^P1`, one `^L…E` per
     label rather than a count the printer is asked to repeat, and the trailing
-    near-empty label they both end with. Byte for byte the same shape — the one
-    run that deviated from it printed nothing.
+    near-empty label they both end with.
+
+    That trailer is a real label and it feeds one. Measured on the plant on
+    19.09.2026, the question `docs/printing.md` had left open since the 21.08
+    incident: a run of five unit labels came off the station Godex as printed,
+    blank, printed, blank — one job per serial, one trailer per job. So
+    `trailer=False` is what the unit label and its own diagnostic pass, and the
+    four older kinds keep it: they are byte-pinned on three plant machines and
+    nothing in this repository says what the trailer was for. (The one run that
+    «deviated from the envelope and printed nothing» was the GW bitmap bug of
+    21.08.2026, not a missing trailer.)
 
     A list per label rather than one block and a copy count, because the worker
     sticker's labels are not identical: each one carries its own number.
@@ -435,7 +453,8 @@ def ezpl_items(
         for item in items:
             job.extend(_item_command(item, printer))
         job.extend(b"E\r\n")
-    job.extend(b"^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n")
+    if trailer:
+        job.extend(EZPL_TRAILER)
     return bytes(job)
 
 
@@ -711,6 +730,24 @@ def _unit_text_mult(chars: int, rows: int, room_w: int, room_h: int) -> int | No
     return None
 
 
+def _unit_qr_alone(modules: int, label_w: int, label_h: int) -> int | None:
+    """The largest module size at which the symbol alone, quiet zone and all, fits.
+
+    Measured against the whole label, not the printable area inside the
+    margins: a margin is blank, and blank is what a quiet zone is made of. On
+    the 30 x 20 roll that is what decides the size, and it decides it the same
+    way with the digits gone — a multiplier of 6 puts 126 dots of ink into 160
+    of height and leaves 17 dots on each side, 2.8 modules against the four a
+    scanner is promised; 5 leaves 27, which is 5.5. So taking the serial off
+    the label does not buy the symbol a single dot (owner, 19.09.2026).
+    """
+    for mul in range(QR_MAX_MUL, QR_MIN_MUL - 1, -1):
+        span = modules * mul + 2 * QR_QUIET_MODULES * mul
+        if span <= label_w and span <= label_h:
+            return mul
+    return None
+
+
 def _unit_qr_mul(
     modules: int, avail_w: int, avail_h: int, chars: int, rows: int, row_under: bool
 ) -> int | None:
@@ -744,19 +781,23 @@ def unit_qr_items(
     - **compact** — the symbol and the serial beside it, nothing else. The
       65 x 20 battery roll, «З-0»'s pre-agreed third option: 20 mm of height is a
       symbol or three lines of text, not both.
-    - **tight** — the symbol and the serial in two rows of five digits beside
-      it. The 30 x 20 badge roll the plant already buys, which the owner chose
-      for the unit label on 19.09.2026: 26 mm of width is a symbol and five
-      characters, never ten. Splitting the serial is not only what makes it
-      fit: «12345 67890» is also how a person reads the number out loud into
-      the station's «Ввести серійний номер вручну» when the label is scuffed.
+    - **tight** — the symbol alone, centred on the label, nothing else. The
+      30 x 20 badge roll the plant already buys, which the owner chose for the
+      unit label on 19.09.2026 and, the same day, asked to carry the code and
+      no digits. The digits were not what capped the symbol here — the quiet
+      zone is (`_unit_qr_alone`) — so this costs nothing in module size and
+      costs one thing in use: a scuffed code with no digits cannot be read out
+      loud into the station's «Ввести серійний номер вручну», and the serial
+      is then found in the run's own list, on the station, on the phone or in
+      `label_runs`. Putting the digits back is this branch and nothing else.
 
     The full layout wins only when it does not cost the symbol a single dot of
     module size against the compact one — the QR is what every later station
     reads, so text never buys room from it. Tight is reached only when compact
     is impossible, so the two rolls above cannot move a byte because of it. A
     roll too small even for the tight layout at 0.5 mm modules — under about
-    26.5 x 14.5 mm — is refused in `plan_label`'s own words.
+    14.5 x 14.5 mm, the symbol and its four clear modules — is refused in
+    `plan_label`'s own words.
 
     The article line is guarded by `title_fits`, the 27 characters the spec roll
     holds in font D at multiplier 1, and by the width of the roll actually in
@@ -790,26 +831,17 @@ def unit_qr_items(
     # left off (or a longer one) moves the symbol by a few millimetres.
     full = _unit_qr_mul(modules, avail_w, avail_h, column_chars, 2, row_under=True)
     compact = _unit_qr_mul(modules, avail_w, avail_h, len(serial), 1, row_under=False)
-    row_chars = (len(serial) + 1) // 2
     if compact is None:
-        tight = _unit_qr_mul(modules, avail_w, avail_h, row_chars, 2, row_under=False)
+        label_w = printer.width_mm * DOTS_PER_MM
+        label_h = printer.height_mm * DOTS_PER_MM
+        tight = _unit_qr_alone(modules, label_w, label_h)
         if tight is None:
             raise LabelOverflowError(
                 "Наклейка занадто мала для друку. Перевірте розміри в картці принтера."
             )
         side = modules * tight
-        gap = QR_QUIET_MODULES * tight
-        mult = _unit_text_mult(row_chars, 2, avail_w - side - gap, side) or 1
-        pitch = round(CELL_H * mult * LINE_PITCH)
-        block_w = side + gap + row_chars * CELL_W * mult
-        left = margin + (avail_w - block_w) // 2
-        top = margin + (avail_h - side) // 2
-        column_x = left + side + gap
-        column_y = top + (side - (CELL_H * mult + pitch)) // 2
         return [
-            QrItem(left, top, tight, serial, bitmap, input_mode),
-            TextItem(EZPL_FONT, column_x, column_y, mult, serial[:row_chars], True),
-            TextItem(EZPL_FONT, column_x, column_y + pitch, mult, serial[row_chars:], True),
+            QrItem((label_w - side) // 2, (label_h - side) // 2, tight, serial, bitmap, input_mode)
         ]
 
     if full is not None and full >= compact:

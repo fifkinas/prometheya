@@ -326,8 +326,8 @@ async def test_the_station_screen_counts_today_at_its_own_table(db, make_worker,
     assert view["binding"]["worker_id"] == welder.id
     assert view["today"]["welded"] == 1
     assert view["today"]["soldered"] == 0
-    assert view["today"]["assembled"] >= 2
-    assert view["today"]["assembled"] <= before + 2
+    assert view["today"]["printed"] >= 2
+    assert view["today"]["printed"] <= before + 2
     assert view["last_scan"]["serial"] == minted[0]["serial"]
     assert view["last_scan"]["worker_name"] == welder.full_name
 

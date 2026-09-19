@@ -1,9 +1,14 @@
-"""The TV's production row is four counts and nothing that names anybody (batch «З», «З-8»).
+"""The TV's production row is three counts and nothing that names anybody (batch «З», «З-8»).
 
 `/api/v1/public/*` has no session: the screen hangs in a public place and the
 route is reachable through the public name. So the answer is asserted by its
 keys and by what it must NOT contain — a worker's name, a card's article, a
 serial.
+
+Three and not four since «П-0» (19.09.2026): the row had a «Зібрано» tile that
+counted labels minted, and a wall the whole shop reads must not show printed
+paper as output. The three units below still stand at `welded`, `soldered` and
+`ready` and must move only the stages their events name.
 """
 
 import contextlib
@@ -59,12 +64,11 @@ async def test_todays_counts_are_aggregates_and_carry_no_names(db, client, make_
 
     assert resp.status_code == 200
     after = resp.json()["data"]
-    assert set(after) == {"assembled", "welded", "soldered", "ready"}
+    assert set(after) == {"welded", "soldered", "ready"}
     # Every value a bare count: a later field that nested rows would carry
     # names or serials, and must fail here before it reaches the TV.
     assert all(type(value) is int for value in after.values())
     assert {key: after[key] - before[key] for key in after} == {
-        "assembled": 3,
         "welded": 1,
         "soldered": 1,
         "ready": 1,

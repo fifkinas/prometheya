@@ -7,7 +7,9 @@ signed-in management read: the board and the reconciliation need
 VIEW_PRODUCTION, and the two per-person reads need VIEW_ALL_LOGS, because a
 named person's day is the same kind of thing the logs right already opens.
 
-`?date=YYYY-MM-DD` is the Kyiv calendar day; absent means today in Kyiv.
+`?date=YYYY-MM-DD` is the Kyiv calendar day; absent means today in Kyiv. The
+one route that reads a range takes `?start=` and `?end=`, both Kyiv days and
+both inclusive.
 """
 
 from datetime import date
@@ -31,6 +33,9 @@ _logs = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 _day = Query(None, alias="date")
 
 WORKER_NOT_FOUND = "Картку працівника не знайдено — її могли видалити. Оновіть список людей."
+
+_start = Query(None, alias="start")
+_end = Query(None, alias="end")
 
 
 @router.get("/dashboard", dependencies=[_view])
@@ -77,4 +82,29 @@ async def get_worker_norms(
     if not await production_reads.worker_exists(db, worker_id):
         raise HTTPException(status_code=404, detail=WORKER_NOT_FOUND)
     data = await norms_service.worker_norms(db, worker_id, day or today_kyiv())
+    return {"status": "success", "data": data}
+
+
+@router.get("/printed", dependencies=[_view])
+async def get_printed_labels(
+    start: date | None = _start,
+    end: date | None = _end,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """How many unit labels were printed over a range, by whom, for what, run by run.
+
+    «П-0», 19.09.2026. Behind VIEW_PRODUCTION like the board, because it is the
+    same floor read — it is only kept off the board, where the word «Зібрано»
+    over a count of printed stickers told the owner thirteen packs existed.
+
+    Either end absent means today in Kyiv, so the bare route answers for the
+    current day. A range longer than the ceiling is refused with the sentence
+    the service writes, not silently truncated — a card that quietly shows
+    less than it was asked for is worse than one that says no.
+    """
+    today = today_kyiv()
+    try:
+        data = await production_reads.printed_labels(db, start or today, end or today)
+    except ValueError as too_long:
+        raise HTTPException(status_code=422, detail=str(too_long)) from too_long
     return {"status": "success", "data": data}

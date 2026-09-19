@@ -45,7 +45,6 @@ describe('ProductionPanel', () => {
                     {
                         battery_id: 3,
                         battery_name: 'ПА-48',
-                        assembled: 4,
                         welded: 2,
                         soldered: 1,
                         ready: 5,
@@ -57,7 +56,7 @@ describe('ProductionPanel', () => {
         renderPanel();
 
         expect(await screen.findByText('ПА-48')).toBeInTheDocument();
-        for (const stage of ['assembled', 'welded', 'soldered', 'ready', 'defect'] as const) {
+        for (const stage of ['welded', 'soldered', 'ready', 'defect'] as const) {
             expect(
                 screen.getByRole('columnheader', { name: UNIT_STAGE_LABELS[stage] }),
             ).toBeInTheDocument();

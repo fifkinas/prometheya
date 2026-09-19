@@ -114,8 +114,8 @@ function run(over: Partial<CreateUnitsResult> = {}): CreateUnitsResult {
 function day(over: Partial<MyProduction> = {}): MyProduction {
     return {
         date: '2026-09-17',
-        counts: { assembled: 0, welded: 2, soldered: 0, tested_ok: 0, tested_defect: 0 },
-        assembled_by_battery: [],
+        counts: { printed: 0, welded: 2, soldered: 0, tested_ok: 0, tested_defect: 0 },
+        printed_by_battery: [],
         events: [
             {
                 serial: '0000000041',

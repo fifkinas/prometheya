@@ -35,6 +35,7 @@ from services.label_render import (
     QR_INPUT_NUMERIC,
     QR_MASK,
     QR_MODE,
+    QR_QUIET_MODULES,
     QR_TYPE,
     UNIT_QR_BITMAP,
     UNIT_QR_NATIVE,
@@ -42,14 +43,19 @@ from services.label_render import (
     LabelRow,
     QrItem,
     TextItem,
+    ezpl_items,
     qr_matrix,
     unit_qr_items,
 )
 from services.printer_service import (
     PROBE_SERIAL,
     TEST_UNIT_SERIAL,
+    _build_label_job,
     _build_test_print,
+    box_items,
     build_unit_qr_job,
+    generate_battery_ezpl_command,
+    generate_ezpl_command,
     label_kind_for_job,
     printer_for_job,
     queue_test_print,
@@ -63,6 +69,7 @@ DAY = "11.09.2026"
 SPEC = BUILTIN_PRINTERS["spec"]
 SMALL = BUILTIN_PRINTERS["batteries"]
 BADGE = BUILTIN_PRINTERS["people"]  # 30x20, the roll the owner chose for the unit label
+CRLF = b"\r\n"
 TRAILER = b"^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n"
 
 
@@ -118,12 +125,44 @@ def test_the_payload_is_sent_in_the_numeric_data_mode():
     assert _native_qr(build_unit_qr_job(SERIAL, ARTICLE, DAY, SPEC, UNIT_QR_NATIVE), QR_MODE)
 
 
-def test_the_unit_label_rides_the_proven_envelope():
+def test_the_unit_label_rides_the_proven_envelope_without_its_trailing_label():
+    """«М-15», 19.09.2026: the setup block stays, the trailing label goes.
+
+    That trailer is a whole `^L…E` block, so the printer draws it and feeds
+    it. With one job per serial it is one blank label per printed one, which
+    is what a run of five put on the floor on 19.09.2026 — printed, blank,
+    printed, blank. The four older kinds keep theirs
+    (`test_the_older_kinds_keep_the_trailing_label`).
+    """
     job = build_unit_qr_job(SERIAL, ARTICLE, DAY, SPEC, UNIT_QR_NATIVE)
 
     assert job.startswith(ezpl_setup(SPEC).encode("ascii"))
-    assert job.endswith(TRAILER)
-    assert job.count(b"^L\r\n") == 2
+    assert not job.endswith(TRAILER)
+    assert TRAILER not in job
+    assert job.count(b"^L\r\n") == 1
+    assert job.endswith(b"E\r\n")
+
+
+def test_the_older_kinds_keep_the_trailing_label():
+    """The four kinds that have always carried it are byte-pinned on the plant.
+
+    Nothing in the repository says what the trailer was for — the run that
+    «deviated from the envelope and printed nothing» was the GW bitmap bug of
+    21.08.2026 — so it comes off the label that measured the cost, and off
+    nothing else until a machine is watched without it.
+    """
+    badge, _ = generate_ezpl_command("021", "solderer", 2, printer=BADGE)
+    battery = generate_battery_ezpl_command(ARTICLE, "12,5", DAY, 1, SMALL, "кг")
+    box = ezpl_items([box_items(ARTICLE, 9, "09.2026")] * 2, SMALL)
+    spec = _build_label_job("Заголовок", [LabelRow("Поле", "Значення")], SPEC, 1)
+
+    for kind, job in (
+        ("people", badge),
+        ("battery_small", battery),
+        ("box", box),
+        ("battery_spec", spec),
+    ):
+        assert job.endswith(TRAILER), (kind, job[-40:])
 
 
 def _gw(job: bytes) -> tuple[int, int, int, int, bytes]:
@@ -196,27 +235,44 @@ def test_the_layout_switches_with_the_roll():
     _inside(compact, SMALL)
 
 
-def test_the_badge_roll_prints_the_serial_in_two_rows_of_five():
-    """«М-14»: 30x20 holds a symbol and five characters, never ten.
+def test_the_badge_roll_prints_the_symbol_alone():
+    """«М-16», 19.09.2026: on 30x20 the unit label is the symbol and nothing else.
 
-    The owner chose the badge roll for the unit label on 19.09.2026. The width
-    is what refuses the ten digits in one row — 26 mm of it, minus the symbol
-    and its quiet zone, leaves room for five characters — so the tight layout
-    splits the serial instead of shrinking the symbol below what a handheld
-    wedge scanner reads.
+    The owner chose the badge roll for the unit label, then asked for the
+    digits off it. Dropping them buys the symbol no dots: a multiplier of 6
+    puts 126 dots of ink into 160 of label height and leaves 17 on each side,
+    2.8 modules against the four a scanner is promised, so the ladder still
+    stops at 5. What the change costs is named in `unit_qr_items` — a scuffed
+    code cannot be read into «Ввести серійний номер вручну», and the serial
+    is then found in the run's list, on the station or in `label_runs`.
     """
     items = unit_qr_items(SERIAL, ARTICLE, DAY, BADGE, UNIT_QR_NATIVE)
 
-    assert [type(item) for item in items] == [QrItem, TextItem, TextItem]
-    assert items[1].text + items[2].text == SERIAL
-    assert len(items[1].text) == 5
-    # No article and no date: the serial is what identifies the pack.
-    assert ARTICLE not in [item.text for item in items[1:]]
-    assert DAY not in [item.text for item in items[1:]]
+    assert [type(item) for item in items] == [QrItem]
     # 0.625 mm modules — a 13.1 mm symbol, above the 0.5 mm floor `QR_MIN_MUL`
-    # names as the smallest a handheld scanner reads reliably.
+    # names as the smallest a handheld wedge scanner reads reliably.
     assert items[0].mul == 5
     _inside(items, BADGE)
+
+    # The quiet zone is what the digits were traded against, so it is pinned:
+    # four clear modules on every side, counted against the whole label — the
+    # label's own margin is quiet zone too.
+    side = len(qr_matrix(SERIAL)) * items[0].mul
+    quiet = QR_QUIET_MODULES * items[0].mul
+    assert items[0].x >= quiet
+    assert items[0].y >= quiet
+    assert items[0].x + side + quiet <= BADGE.width_mm * DOTS_PER_MM
+    assert items[0].y + side + quiet <= BADGE.height_mm * DOTS_PER_MM
+
+
+def test_a_roll_too_small_for_the_symbol_is_refused():
+    """26 x 14 mm is under the floor, and the sentence is the one on the station."""
+    tiny = PrinterRecord("tiny", "Тестовий рулон", "MOCKTINY", "MOCK", 26, 14, 2, 12, 4)
+
+    with pytest.raises(LabelOverflowError) as refusal:
+        unit_qr_items(SERIAL, ARTICLE, DAY, tiny, UNIT_QR_NATIVE)
+
+    assert "Наклейка занадто мала для друку" in str(refusal.value)
 
 
 def test_the_bigger_rolls_cannot_move_because_of_the_badge_roll():
@@ -404,19 +460,21 @@ async def test_the_printer_day_prints_one_unit_label_per_mode_on_the_chosen_mach
     assert printer_for_job(job).code == "batteries"
     ezpl = job["ezpl"]
     assert ezpl.startswith(ezpl_setup(SMALL).encode("ascii"))
-    assert ezpl.endswith(TRAILER)
+    # «М-15»: the diagnostic is the production job's twin, so it feeds no
+    # blank label either.
+    assert TRAILER not in ezpl
     assert b"," + TEST_UNIT_SERIAL.encode("ascii") + b"\r\n" in ezpl
     if mode == UNIT_QR_NATIVE:
         # One label per candidate data mode, in the tried order, all in one
-        # job with one trailer: a blank label in one mode is not the verdict.
-        assert ezpl.count(b"^L\r\n") == len(QR_INPUT_MODES_TRIED) + 1
+        # job: a blank label in one mode is not the verdict.
+        assert ezpl.count(b"^L\r\n") == len(QR_INPUT_MODES_TRIED)
         commands = re.findall(rb"W\d+,\d+,(\d),", ezpl)
         assert [c.decode() for c in commands] == list(QR_INPUT_MODES_TRIED)
         for input_mode in QR_INPUT_MODES_TRIED:
             [qr] = _native_qr(ezpl, input_mode)
             assert qr.group(5) == TEST_UNIT_SERIAL.encode("ascii")
     else:
-        assert ezpl.count(b"^L\r\n") == 2
+        assert ezpl.count(b"^L\r\n") == 1
         assert not re.search(rb"W\d+,\d+,\d,", ezpl)
         assert b"GW" in ezpl
 
@@ -435,6 +493,33 @@ async def test_each_native_test_label_names_its_data_mode_where_the_roll_has_roo
     rows = _text_rows(job["ezpl"])
     for input_mode in QR_INPUT_MODES_TRIED:
         assert any(row.endswith(f",Тест QR: ТЕКСТ, режим {input_mode}") for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_the_diagnostic_runs_on_the_badge_roll_but_cannot_name_its_modes(monkeypatch):
+    """«М-16»: on 30x20 the three native labels are the symbol and nothing else.
+
+    The diagnostic prints what the production job prints, and on the badge roll
+    that is the symbol alone — so the mode caption the spec roll carries is not
+    there, and the reading on the station machine is by counting labels and
+    scanning them, never by reading which one says «режим N».
+    """
+    queue = _CollectingQueue()
+    monkeypatch.setattr(ps, "print_queue", queue)
+    monkeypatch.setattr(
+        ps, "probe_printer", lambda *_: {"state": PROBE_SERIAL, "device": "/dev/godex_x"}
+    )
+
+    await queue_test_print(None, "people", unit_qr_mode=UNIT_QR_NATIVE)
+
+    [job] = queue.jobs
+    ezpl = job["ezpl"]
+    assert printer_for_job(job).code == "people"
+    assert ezpl.count(b"^L" + CRLF) == len(QR_INPUT_MODES_TRIED)
+    assert TRAILER not in ezpl
+    assert _text_rows(ezpl) == []
+    commands = re.findall(rb"W\d+,\d+,(\d),", ezpl)
+    assert [c.decode() for c in commands] == list(QR_INPUT_MODES_TRIED)
 
 
 @pytest.mark.asyncio

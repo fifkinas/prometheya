@@ -678,7 +678,9 @@ The floor as the scans describe it («З-8») lives in `src/features/control-pan
 - «Потік»: `StageWipCard`, `ReadyTodayCard`, `DefectShelfCard`.
 - «Люди»: `PeopleBoard`.
 - «Звірка»: `ReconciliationView` and its `ReconciliationDrilldown`.
-- «Столи»: `CurrentBatteryCard` (the assembly station's default article) and `WorkplacesCard` (add a table, rename it, change its stage, switch it off, open the QR sheet). The tab exists only for `manage_production` holders; the same `canManage` prop also gates the defect shelf's exits.
+- «Столи»: `CurrentBatteryCard` (the assembly station's default article), `WorkplacesCard` (add a table, rename it, change its stage, switch it off, open the QR sheet) and `PrintedLabelsCard`. The tab exists only for `manage_production` holders; the same `canManage` prop also gates the defect shelf's exits.
+
+**Printed is never a stage of work** («П-0», 19.09.2026). `create_units` stamps a unit at the mint, so the figure the read layer calls `printed` counts labels that came off a printer, not packs anybody built — a person fills the holder, sticks the label on it and scans it, and that scan is «П-1» and does not exist yet. It sat in the first column of `StageWipCard` under the word «Зібрано» until the owner read «ЗІБРАНО 13» over thirteen printed stickers. Three things follow, and none of them may be quietly undone: `STAGES` in `StageWipCard` holds only the scanned stages (`welded`, `soldered`, `ready`, `defect`); the Ukrainian word for a unit at the database stage `assembled` is «Надруковано» in `stageLabels.ts`, and the stage literal itself is untouched; and the count lives on its own card on «Столи» with its own period picker, off the board the floor reads and off `/tv`. A new surface that shows this number names it «надруковано» and says what it counts.
 
 The panel subscribes to the `production` topic with the dashboard, the reconciliation and the table list as its keys, so a phone taking a table moves «За столом» on «Столи» without waiting for the poll. The shop-floor side of «Столи» (codes, the QR sheet, what a switched-off table says) is in `docs/stations.md`.
 

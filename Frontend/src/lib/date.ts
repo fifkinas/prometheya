@@ -85,6 +85,31 @@ export function formatFullDate(iso: string): string {
     return year && month && day ? `${day}.${month}.${year}` : iso;
 }
 
+/**
+ * The calendar day `days` before `iso`, both as YYYY-MM-DD.
+ *
+ * Arithmetic on the date itself and never on a clock: the caller already knows
+ * which day it means (usually `todayKyivISO()`, the plant's day), and shifting
+ * that through a local `Date` would hand the answer back to the device's
+ * timezone — the bug `todayKyivISO` exists to avoid. `Date.UTC` is used as a
+ * calendar here, not as a time: midday UTC is far from either boundary, so no
+ * daylight change can move the result by a day. A negative `days` walks
+ * forward, which is what a picker does when the director nudges a range.
+ */
+export function daysBeforeISO(iso: string, days: number): string {
+    const [y, m, d] = iso.split('-').map(Number);
+    if (!y || !m || !d) return iso;
+    const at = new Date(Date.UTC(y, m - 1, d, 12));
+    at.setUTCDate(at.getUTCDate() - days);
+    return at.toISOString().slice(0, 10);
+}
+
+/** How many days a closed range covers, both ends counted. */
+export function daysInRange(start: string, end: string): number {
+    const ms = Date.parse(`${end}T12:00:00Z`) - Date.parse(`${start}T12:00:00Z`);
+    return Number.isNaN(ms) ? 0 : Math.round(ms / 86_400_000) + 1;
+}
+
 function toLocalISO(day: Date): string {
     const y = day.getFullYear();
     const m = String(day.getMonth() + 1).padStart(2, '0');

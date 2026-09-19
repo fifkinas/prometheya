@@ -166,15 +166,16 @@ const EventCountsSchema = z.object({
 /**
  * One station's whole screen in one answer.
  *
- * `today.assembled` is plant-wide, because a unit carries no workplace; the
+ * `today.printed` is plant-wide, because a unit carries no workplace; the
  * other four are events recorded at THIS table today. A screen that put them
  * side by side under one heading would be comparing two different questions.
+ * It counts labels minted, not packs built — the name says so since «П-0».
  */
 export const StationViewSchema = z.object({
     workplace: WorkplaceSchema,
     binding: BoundWorkerSchema.nullable(),
     current_battery: CurrentBatterySchema.nullable(),
-    today: EventCountsSchema.extend({ assembled: z.number().int() }),
+    today: EventCountsSchema.extend({ printed: z.number().int() }),
     last_scan: ScanEventSchema.nullable(),
     printer: TablePrinterSchema.nullable(),
 });
@@ -318,10 +319,12 @@ export const DashboardPersonSchema = z.object({
     post_label: z.string().nullable(),
     photo_version: z.number().int().nullable(),
     workplace_code: z.string().nullable(),
-    // `assembled` is not a scan — it is the packs whose labels this person
-    // printed («М-5»). Until then whoever fills the cell holders had a row of
-    // dashes on this board, because assembly leaves no `stage_event` behind.
-    counts: EventCountsSchema.extend({ assembled: z.number().int() }),
+    // `printed` is not a scan — it is the labels this person minted («М-5»).
+    // Until then whoever fills the cell holders had a row of dashes on this
+    // board, because minting leaves no `stage_event` behind. It was called
+    // `assembled` until «П-0», which is how the board came to say thirteen
+    // packs were built when thirteen stickers had been printed.
+    counts: EventCountsSchema.extend({ printed: z.number().int() }),
     last_scan_at: z.string().nullable(),
     norm: z.object({
         percent: z.number().nullable(),
@@ -344,7 +347,6 @@ export const ProductionDashboardSchema = z.object({
         z.object({
             battery_id: z.number().int(),
             battery_name: z.string(),
-            assembled: z.number().int(),
             welded: z.number().int(),
             soldered: z.number().int(),
             ready: z.number().int(),
@@ -559,6 +561,70 @@ export interface DefectBody {
     defect_stage: string;
 }
 
+/** One article's share of the labels printed over the range. */
+export const PrintedByBatterySchema = z.object({
+    battery_id: z.number().int(),
+    battery_name: z.string(),
+    count: z.number().int(),
+});
+
+/** One person's share. A label minted at a free table belongs to nobody and is
+    counted in `unattributed` instead, never spread over these rows. */
+export const PrintedByWorkerSchema = z.object({
+    worker_id: z.number().int(),
+    worker_name: z.string(),
+    count: z.number().int(),
+});
+
+/**
+ * One press of a print button.
+ *
+ * `printed` is null for a run on a server printer: those machines never
+ * acknowledge a label, so the count is unknown rather than zero, and the card
+ * writes «—» where a number would lie. `unprinted` is how many serials an
+ * agent run did not confirm — non-zero means the run stopped half-way.
+ */
+export const PrintedRunSchema = z.object({
+    id: z.number().int(),
+    created_at: z.string(),
+    worker_id: z.number().int().nullable(),
+    worker_name: z.string().nullable(),
+    workplace_code: z.string().nullable(),
+    printer_code: z.string(),
+    source: z.string(),
+    requested: z.number().int(),
+    printed: z.number().int().nullable(),
+    unprinted: z.number().int(),
+});
+export type PrintedRun = z.infer<typeof PrintedRunSchema>;
+
+/**
+ * How many unit labels were printed over a range, by whom and for what
+ * («П-0», 19.09.2026).
+ *
+ * Two counts that are not the same number and must not be added: `total` is
+ * the labels themselves (minted serials), `requested_total` is what the
+ * buttons asked for across `runs_total` presses. A reprint asks again for a
+ * serial that already exists, so the second figure runs ahead of the first.
+ *
+ * `runs_shown` against `runs_limit` says whether the list below the totals is
+ * the whole range or its newest slice — the totals always count every run.
+ */
+export const PrintedLabelsSchema = z.object({
+    start: z.string(),
+    end: z.string(),
+    total: z.number().int(),
+    unattributed: z.number().int(),
+    runs_total: z.number().int(),
+    requested_total: z.number().int(),
+    runs_shown: z.number().int(),
+    runs_limit: z.number().int(),
+    by_battery: z.array(PrintedByBatterySchema),
+    by_worker: z.array(PrintedByWorkerSchema),
+    runs: z.array(PrintedRunSchema),
+});
+export type PrintedLabels = z.infer<typeof PrintedLabelsSchema>;
+
 /** `?date=` when a day is named; absent means today in Kyiv, decided by the server. */
 const dayQuery = (date?: string): string => (date ? `?date=${encodeURIComponent(date)}` : '');
 
@@ -688,6 +754,17 @@ export const productionApi = {
     getDashboard: async (date?: string): Promise<ProductionDashboard> => {
         const res = await api.get<Envelope>(`${BASE}/dashboard${dayQuery(date)}`);
         return validate(ProductionDashboardSchema, res.data, 'production/dashboard');
+    },
+
+    /**
+     * The printed-label card's range («П-0»). Both ends are Kyiv days and both
+     * are inclusive; a range past the server's ceiling comes back as its own
+     * Ukrainian sentence on a 422, which the card shows verbatim.
+     */
+    getPrinted: async (start: string, end: string): Promise<PrintedLabels> => {
+        const query = `?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
+        const res = await api.get<Envelope>(`${BASE}/printed${query}`);
+        return validate(PrintedLabelsSchema, res.data, 'production/printed');
     },
 
     getReconciliation: async (date?: string): Promise<Reconciliation> => {

@@ -162,7 +162,7 @@ async def test_a_station_with_a_valid_cookie_reads_its_screen(client, db, monkey
         "last_scan",
         "printer",
     }
-    assert set(data["today"]) == {"assembled", "welded", "soldered", "tested_ok", "tested_defect"}
+    assert set(data["today"]) == {"printed", "welded", "soldered", "tested_ok", "tested_defect"}
 
 
 # --------------------------------------------------------------------------

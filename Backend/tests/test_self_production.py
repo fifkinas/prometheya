@@ -4,8 +4,13 @@ What a person reads about their own day on the scanned floor («М-5», 17.09.20
 Two routes under `/auth/profile`, both self-scoped the way «Оплата» is: no
 worker id in the path, no worker id in a query, the cookie is the identity.
 The point of the batch is that the person who fills cell holders was invisible
-to every read path until now — `assembled` is the count that fixes it, and it
+to every read path until now — `printed` is the count that fixes it, and it
 is split by article because the owner asked which models.
+
+The key is `printed`, not `assembled`: `create_units` stamps a unit at the mint,
+so the figure counts LABELS that came off a printer, not packs anybody built.
+It was called `assembled` until 19.09.2026 («П-0»); the stage literal in the
+database keeps that name, the count does not.
 """
 
 import uuid
@@ -189,7 +194,7 @@ async def test_without_a_session_there_is_no_profile(client):
 # --------------------------------------------------------------------------
 
 
-async def test_the_packs_a_person_assembled_are_counted_and_split_by_article(
+async def test_the_labels_a_person_printed_are_counted_and_split_by_article(
     client, db, make_worker, auth_cookie
 ):
     worker = await make_worker("worker", specialization="assembler")
@@ -204,8 +209,8 @@ async def test_the_packs_a_person_assembled_are_counted_and_split_by_article(
 
     data = resp.json()["data"]
     assert data["date"] == today_kyiv().isoformat()
-    assert data["counts"]["assembled"] == 4
-    assert data["assembled_by_battery"] == [
+    assert data["counts"]["printed"] == 4
+    assert data["printed_by_battery"] == [
         {"battery_id": one.id, "battery_name": one.name, "count": 3},
         {"battery_id": two.id, "battery_name": two.name, "count": 1},
     ]
@@ -225,7 +230,7 @@ async def test_the_same_count_reaches_the_peoples_board(db, make_worker):
     board = await production_reads.dashboard(db, today_kyiv())
 
     row = next(person for person in board["people"] if person["worker_id"] == worker.id)
-    assert row["counts"]["assembled"] == 2
+    assert row["counts"]["printed"] == 2
 
 
 async def test_a_pack_nobody_was_bound_for_is_credited_to_nobody(
@@ -239,8 +244,8 @@ async def test_a_pack_nobody_was_bound_for_is_credited_to_nobody(
     resp = await client.get(PRODUCTION, headers=auth_cookie(worker))
 
     data = resp.json()["data"]
-    assert data["counts"]["assembled"] == 0
-    assert data["assembled_by_battery"] == []
+    assert data["counts"]["printed"] == 0
+    assert data["printed_by_battery"] == []
 
 
 async def test_a_persons_scans_are_their_own_and_carry_no_bookkeeping(
@@ -325,7 +330,7 @@ async def test_the_day_asked_for_is_the_day_answered(client, db, make_worker, au
 
     data = resp.json()["data"]
     assert data["date"] == "2026-01-05"
-    assert data["counts"]["assembled"] == 0
+    assert data["counts"]["printed"] == 0
     assert data["events"] == []
 
 
@@ -344,7 +349,7 @@ async def test_nobody_reads_anybody_elses_day_through_this_route(
     resp = await client.get(f"{PRODUCTION}?worker_id={other.id}", headers=auth_cookie(worker))
 
     assert resp.status_code == 200, resp.text
-    assert resp.json()["data"]["counts"]["assembled"] == 0
+    assert resp.json()["data"]["counts"]["printed"] == 0
     mine = (
         (await db.execute(select(BatteryUnit).where(BatteryUnit.created_by_id == worker.id)))
         .scalars()

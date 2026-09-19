@@ -126,7 +126,7 @@ const STATION = {
     workplace: WORKPLACE,
     binding: BOUND,
     current_battery: BATTERY,
-    today: { assembled: 30, ...COUNTS },
+    today: { printed: 30, ...COUNTS },
     last_scan: EVENT,
     printer: TABLE_PRINTER,
 };
@@ -165,7 +165,6 @@ const DASHBOARD = {
         {
             battery_id: 5,
             battery_name: '8S4P',
-            assembled: 12,
             welded: 4,
             soldered: 3,
             ready: 9,
@@ -190,9 +189,9 @@ const DASHBOARD = {
             post_label: 'Зварник',
             photo_version: null,
             workplace_code: 'weld_1',
-            // Assembly is not a scan: the board reads it off the labels this
-            // person printed, and a welder's row simply carries a zero.
-            counts: { ...COUNTS, assembled: 0 },
+            // Printing is not a scan: the board reads it off the labels this
+            // person minted, and a welder's row simply carries a zero.
+            counts: { ...COUNTS, printed: 0 },
             last_scan_at: '2026-09-11T06:05:00+00:00',
             norm: { percent: 50, without_norm: 0 },
         },
@@ -378,11 +377,7 @@ describe('the schemas accept what the contract promises', () => {
         ['NormArticle', NormArticleSchema, NORM_ARTICLE],
         ['NormTask', NormTaskSchema, NORM_TASK],
         ['NormDay', NormDaySchema, NORM_DAY],
-        [
-            'ProductionToday',
-            ProductionTodaySchema,
-            { assembled: 30, welded: 12, soldered: 9, ready: 9 },
-        ],
+        ['ProductionToday', ProductionTodaySchema, { welded: 12, soldered: 9, ready: 9 }],
         ['StationBattery', StationBatterySchema, STATION_BATTERY],
         [
             'a hand-named card with no cell and no weld norm',
@@ -710,7 +705,7 @@ describe('the calls hit the contract routes with the contract bodies', () => {
     });
 
     it('reads today for the wall display from the public route', async () => {
-        const today = { assembled: 30, welded: 12, soldered: 9, ready: 9 };
+        const today = { welded: 12, soldered: 9, ready: 9 };
         get.mockResolvedValueOnce(envelope(today));
 
         await expect(publicApi.getProductionToday()).resolves.toEqual(today);
