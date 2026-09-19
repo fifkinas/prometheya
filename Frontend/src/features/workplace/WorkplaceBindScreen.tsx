@@ -261,6 +261,16 @@ export default function WorkplaceBindScreen() {
             <p className="px-4 pt-8 text-center text-xl font-semibold tracking-tight text-ink">
                 Увійдіть, щоб зайняти стіл {label}
             </p>
+            {/* The camera app opens a sticker in whichever browser it prefers,
+                which is often not the one the person signed in with -- the
+                cookie is per browser, so the old session is simply not here.
+                Without this line the screen reads as «the login was lost»
+                (owner, 19.09.2026: Chrome signed in, Samsung Internet asked
+                again). */}
+            <p className="px-4 pt-2 text-center text-sm text-ink-muted">
+                Якщо ви вже входили з цього телефона — відкрийте посилання у тому самому браузері,
+                або увійдіть тут ще раз.
+            </p>
             <UnifiedLogin
                 hasQrSession={auth.hasQrSession}
                 sessionId={sessionId}

@@ -313,6 +313,20 @@ describe('WorkplaceBindScreen', () => {
         expect(productionApi.getWorkplaceForPhone).not.toHaveBeenCalled();
     });
 
+    it('says the browser matters, because a sticker opens in whichever one the camera picks', () => {
+        // The owner signed in weeks ago in Chrome, scanned a table with the
+        // camera app on 19.09.2026, landed in Samsung Internet and read the
+        // gate as a lost login. The cookie is per browser and the screen has
+        // to say so, or the next repair attempted is the wrong one.
+        renderScreen({ status: 'needs_interaction', workerNumber: '', workerName: '' });
+
+        expect(
+            screen.getByText(
+                'Якщо ви вже входили з цього телефона — відкрийте посилання у тому самому браузері, або увійдіть тут ще раз.',
+            ),
+        ).toBeInTheDocument();
+    });
+
     it('reads the table again before the dialog and names whoever sits there now', async () => {
         // The card was drawn from an older read; a colleague has since taken
         // the table. `displace` would release the latecomer, so the dialog
