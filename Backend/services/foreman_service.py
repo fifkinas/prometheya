@@ -481,7 +481,23 @@ async def check_auth_session_status(poll_token: str, db: AsyncSession) -> tuple[
     # The session is single-use: the cookie is issued exactly once, after which the
     # login request is burnt. Otherwise the same token would stay valid for its whole
     # TTL and allow a repeat login with no fresh Telegram confirmation.
-    await redis_client.delete(f"auth_session:{poll_token}")
+    #
+    # The burn is also what decides a race, which is why it is GETDEL and not a
+    # read followed by a delete. The read above ends in an await, so the event
+    # loop is free to put a second poll of the same token right there; both then
+    # saw "approved", both deleted, and both went on to open a device row and set
+    # a cookie. One login, two rows on the devices screen. GETDEL hands the value
+    # back to exactly one caller; the loser is told the session is spent, which
+    # its own first request had already made true.
+    claimed = await redis_client.getdel(f"auth_session:{poll_token}")
+    if not claimed:
+        raise HTTPException(status_code=404, detail="Сесія закінчилась")
+
+    # Read from what the claim returned, never from the copy above: the cookie
+    # must be minted from the status this call actually took off the key.
+    session = json.loads(claimed)
+    if session["status"] != "approved":
+        raise HTTPException(status_code=404, detail="Сесія закінчилась")
 
     res = await db.execute(select(Worker).where(Worker.id == session["foreman_id"]))
     worker = res.scalar_one_or_none()

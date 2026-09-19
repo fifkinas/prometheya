@@ -583,6 +583,104 @@ async def test_the_login_poll_answers_both_verbs_for_one_release(
     assert f"Max-Age={MANAGEMENT_SESSION_EXPIRE_MINUTES * 60}" in status.headers["set-cookie"]
 
 
+async def test_two_polls_that_land_together_finish_one_login(client, db, make_worker, monkeypatch):
+    """One approved login mints one cookie, however many polls arrive at once.
+
+    The phone polls this token every two seconds and never waits for the
+    previous answer, so two requests can sit on the same token at the same
+    moment. Before the claim became GETDEL the burn was a read and then a
+    delete, with an await in between: both polls read "approved", both burnt
+    the key, and both went on to open a device row. The owner saw it as one
+    sign-in filling two lines on the devices screen, 19.09.2026.
+
+    The barrier is what makes this a test and not a coin toss: it holds both
+    callers at the status read until both have it, which is exactly the
+    interleaving the event loop produced by itself on a slow phone. Without
+    the barrier the two coroutines usually queue up and the second one meets
+    an already-burnt key, so the broken code passes.
+    """
+    import asyncio
+
+    from fastapi import HTTPException
+
+    import services.foreman_service as foreman_service
+    import services.telegram_service as tg
+    from core.redis_client import redis_client
+
+    sent_payloads: list[str] = []
+
+    async def record(chat_id, text, *, reply_markup=None, **kwargs):
+        if reply_markup:
+            sent_payloads.append(reply_markup["inline_keyboard"][0][0]["callback_data"])
+        return True
+
+    monkeypatch.setattr(tg, "send_message", record)
+    await _reset_request_auth_budget()
+
+    boss = await make_worker(role="super_admin", pin_code="1234")
+    resp = await client.post(
+        "/api/v1/foreman/request-auth",
+        json={"foreman_code": boss.unique_code, "pin_code": "1234"},
+    )
+    assert resp.status_code == 200, resp.text
+    poll_token = resp.json()["poll_token"]
+
+    confirm_token = sent_payloads[0].split("_", 2)[2]
+    approved = await client.post(f"/api/v1/foreman/confirm-auth/{confirm_token}")
+    assert approved.status_code == 200, approved.text
+
+    # Installed only now: the login and the confirmation read this same key,
+    # and they must not spend the barrier before the two polls get there.
+    session_key = f"auth_session:{poll_token}"
+    real_get = redis_client.get
+    both_have_read = asyncio.Event()
+    readers = 0
+
+    async def get_holding_both_polls(key, *args, **kwargs):
+        nonlocal readers
+        value = await real_get(key, *args, **kwargs)
+        if key == session_key:
+            readers += 1
+            if readers >= 2:
+                both_have_read.set()
+            await asyncio.wait_for(both_have_read.wait(), timeout=5)
+        return value
+
+    monkeypatch.setattr(redis_client, "get", get_holding_both_polls)
+
+    # In production each poll is its own HTTP request with its own session
+    # (get_db); here the fixture hands one session to both calls, and a session
+    # used by two coroutines at once raises before either can finish. That
+    # would fail the test for the wrong reason, so the session is serialised.
+    # On the repaired code the lock is never contended: the loser is refused
+    # at the claim and never reaches the database.
+    session_in_use = asyncio.Lock()
+    real_execute = db.execute
+
+    async def one_query_at_a_time(*args, **kwargs):
+        async with session_in_use:
+            return await real_execute(*args, **kwargs)
+
+    monkeypatch.setattr(db, "execute", one_query_at_a_time)
+
+    outcomes = await asyncio.gather(
+        foreman_service.check_auth_session_status(poll_token, db),
+        foreman_service.check_auth_session_status(poll_token, db),
+        return_exceptions=True,
+    )
+
+    winners = [o for o in outcomes if isinstance(o, tuple)]
+    losers = [o for o in outcomes if isinstance(o, HTTPException)]
+    assert len(winners) == 1, f"one login, one cookie: {outcomes}"
+    assert winners[0][0] == "approved"
+    assert winners[0][1] is not None and winners[0][1].id == boss.id
+    assert len(losers) == 1, outcomes
+    assert losers[0].status_code == 404
+
+    # And the key is gone, so a third poll ends the wait instead of prolonging it.
+    assert await real_get(session_key) is None
+
+
 # ---------------------------------------------------------------------------
 # The QR gate: what a worker is told when they have no code, and when the
 # cookie alone is enough. Both reached the owner as the same report — the shop
