@@ -4,19 +4,33 @@ import os
 import select as posix_select
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.boxes import BoxRun, box_runs, total_labels
 from core.crud import create_print_log, create_trainee_print_log
 from core.logger import logger
-from core.printer_registry import PrinterRecord, printer_for, printer_for_kind
+from core.printer_condition import (
+    CONDITION_UNKNOWN,
+    STATUS_COMMAND,
+    condition_sentence,
+    parse_condition,
+    refuses,
+)
+from core.printer_registry import (
+    PrinterRecord,
+    ordered_printers,
+    printer_for,
+    printer_for_kind,
+)
 from core.security import Permission, permissions_for
-from core.timeutils import today_kyiv
-from database.models import BatteryConfig, BatteryLabelLine, Worker
+from core.timeutils import now_kyiv, today_kyiv
+from database.config import AsyncSessionLocal
+from database.models import BatteryConfig, BatteryLabelLine, Printer, Worker
 from services.foreman_service import get_allowed_workers, on_the_floor_today, reach_of
 from services.label_render import (
     QR_INPUT_MODES_TRIED,
@@ -166,6 +180,43 @@ class NotAPrinterDeviceError(OSError):
     FileNotFoundError would be wrong — that arm sends the reader after a udev
     rule for a path that does not exist, and this path does exist.
     """
+
+
+class PrinterConditionError(OSError):
+    """The machine said it cannot print, and said so before a byte was written.
+
+    «О-7», 18.09.2026. This is the one exception in this module that is raised
+    on purpose rather than met: the state channel read `04` -- paper or cover --
+    and the job stops with its first byte still unsent. That is the whole
+    difference between this class and StalledWriteError, which is what a machine
+    that stopped mid-run leaves behind.
+
+    The rule it enforces, and the one it must never break: a state may refuse a
+    job BEFORE any byte is written; it may never resolve one that was. Nothing
+    catches this to mark a run printed, and `label_runs.printed` still comes only
+    from a completed write.
+
+    OSError for the same reason as the two above: `_attempt_print` catches
+    `(FileNotFoundError, OSError)`, and a printer refusing itself has to reach
+    the tablet as a printer fault rather than as «Системна помилка принтера.»
+    The message carried here is already the Ukrainian sentence the person reads
+    -- `core/printer_condition.py` writes it, because it is the same sentence on
+    the card, on the phone and in the panel.
+    """
+
+
+# «О-7»: how often a machine in the server room is asked how it is, and how long
+# each question is allowed to take. The two deadlines differ by a factor of
+# seven on purpose: a status query is ITSELF a write, and it stalls in exactly
+# the states it probes, so the read that stands between a person and their
+# labels gets 300 ms and the one nobody is waiting for gets two seconds.
+CONDITION_POLL_SECONDS = 20.0
+CONDITION_QUERY_DEADLINE_SECONDS = 2.0
+CONDITION_PREWRITE_DEADLINE_SECONDS = 0.3
+# The answer is two digits. Read wider than that so a firmware that appends
+# CR/LF, or a leftover byte the drain missed, does not split one code across
+# two reads.
+CONDITION_READ_BYTES = 64
 
 
 def probe_printer(usb_serial: str, device_fallback: str) -> dict[str, str]:
@@ -389,11 +440,19 @@ def _write_chunk(fd: int, chunk: bytes) -> None:
             continue
 
 
-# The four primitives are module-level and thin on purpose: they are the seam
-# the tests replace, the same seam `Device` gives the agent. Nothing in the unit
+# The primitives are module-level and thin on purpose: they are the seam the
+# tests replace, the same seam `Device` gives the agent. Nothing in the unit
 # suite opens a real device node.
-def _open_device(path: str) -> int:
-    return os.open(path, os.O_WRONLY | O_NONBLOCK)
+#
+# «О-7» added two of them and one keyword. `readable` opens the node O_RDWR so
+# the status query can be written and its answer read back on the same
+# descriptor -- usblp refuses a second opener with EBUSY, so there is no way to
+# read one of these machines without holding the write side too. Every label
+# path still opens O_WRONLY, unchanged, which is why the keyword is keyword-only
+# and defaults to False rather than being a second positional argument.
+def _open_device(path: str, *, readable: bool = False) -> int:
+    flags = (os.O_RDWR if readable else os.O_WRONLY) | O_NONBLOCK
+    return os.open(path, flags)
 
 
 def _device_writable(fd: int) -> bool:
@@ -406,6 +465,100 @@ def _write_device(fd: int, chunk: bytes) -> int:
 
 def _close_device(fd: int) -> None:
     os.close(fd)
+
+
+def _drain_device(fd: int) -> None:
+    """Throw away whatever the node is still holding.
+
+    usblp arms its read URB when the node is opened, so the first read of a
+    session can hand back an answer to a question somebody asked before the last
+    restart. Draining to EAGAIN before every query is what makes the answer that
+    follows the answer to THIS question.
+    """
+    while posix_select.select([fd], [], [], 0)[0]:
+        try:
+            if not os.read(fd, CONDITION_READ_BYTES):
+                return
+        except BlockingIOError:
+            return
+
+
+def _query_device(fd: int, command: bytes, deadline: float) -> bytes | None:
+    """Ask the machine one question under its own cap.
+
+    Its own cap, and not WRITE_DEADLINE_SECONDS: the query is a write, and it
+    stalls in exactly the states it is asking about. A question that waited ten
+    seconds for an answer about an open cover would hold the printer's lock for
+    ten seconds every time the cover was open, which is when the shop most needs
+    the queue to keep moving.
+
+    Returns None when the machine takes the question and says nothing inside the
+    deadline -- the bench of 18.09.2026 saw that once in 135 reads on a healthy
+    printer, so it is «no change», not a state. A stalled write is different and
+    raises: a head that will not even take eight bytes is a fact.
+    """
+    if not posix_select.select([], [fd], [], deadline)[1]:
+        raise StalledWriteError(f"принтер не приймає запит стану {deadline:.1f} с")
+    os.write(fd, command)
+    if not posix_select.select([fd], [], [], deadline)[0]:
+        return None
+    return os.read(fd, CONDITION_READ_BYTES)
+
+
+def query_condition(device_path: str, deadline: float) -> str | None:
+    """One status read, start to finish. Blocking -- callers use a thread.
+
+    Every failure below is `unknown` and none of them refuses anything. EINVAL
+    (a node that is not bidirectional), EBUSY (somebody else has it open),
+    ENODEV (the cable came out) and a stalled query all mean the same thing to
+    the person at the machine: the channel is quiet, and paper is still what
+    their own eyes decide.
+    """
+    if device_path == "MOCK":
+        return None
+    path = Path(device_path)
+    if not path.exists() or not path.is_char_device():
+        return CONDITION_UNKNOWN
+    try:
+        fd = _open_device(device_path, readable=True)
+    except OSError:
+        return CONDITION_UNKNOWN
+    try:
+        _drain_device(fd)
+        answer = _query_device(fd, STATUS_COMMAND, deadline)
+    except OSError:
+        return CONDITION_UNKNOWN
+    finally:
+        _close_device(fd)
+    return parse_condition(answer)
+
+
+# One lock per printer code, shared by the drain loop and the poller. The
+# process is single (`docker-compose.yml:56`, «NO --workers here, ever»), so an
+# asyncio lock is the whole truth about who is holding a node.
+_device_locks: dict[str, asyncio.Lock] = {}
+
+# What the last read said, waiting for the poller to write it down. The pre-write
+# read happens inside `_attempt_print`, which has no database session and must
+# not open one -- a person waiting for labels is not waiting for a commit. The
+# poller picks this up on its next tick, so the card is at most twenty seconds
+# behind the refusal the person just read on their screen.
+_pending_conditions: dict[str, tuple[str, datetime]] = {}
+
+
+def _device_lock(code: str) -> asyncio.Lock:
+    lock = _device_locks.get(code)
+    if lock is None:
+        lock = asyncio.Lock()
+        _device_locks[code] = lock
+    return lock
+
+
+def remember_condition(code: str, condition: str | None) -> None:
+    """Hold a state until the poller can commit it. None is «no change»."""
+    if condition is None:
+        return
+    _pending_conditions[code] = (condition, now_kyiv())
 
 
 async def _notify(websocket, payload: dict) -> None:
@@ -466,7 +619,23 @@ async def _attempt_print(
 
     port = get_printer_port_by_serial(printer.usb_serial, printer.device_fallback)
     try:
-        await asyncio.to_thread(send_to_hardware, port, ezpl_bytes)
+        # «О-7»: ask before writing, under the short deadline, holding the same
+        # lock the write holds -- usblp gives EBUSY to a second opener, so the
+        # poller and this read must never meet. A machine that says `04` is
+        # refused here with its first byte still unsent; every other answer,
+        # including silence, lets the run go ahead. The state is remembered for
+        # the poller to commit, so the card says the same thing the person on
+        # the tablet just read.
+        async with _device_lock(printer.code):
+            condition = await asyncio.to_thread(
+                query_condition, port, CONDITION_PREWRITE_DEADLINE_SECONDS
+            )
+            remember_condition(printer.code, condition)
+            if refuses(condition):
+                raise PrinterConditionError(
+                    condition_sentence(condition, printer.label_uk, transport=TRANSPORT_USB)
+                )
+            await asyncio.to_thread(send_to_hardware, port, ezpl_bytes)
         return "success"
     except (FileNotFoundError, OSError) as exc:
         logger.error(
@@ -489,6 +658,11 @@ async def _attempt_print(
                 f"Принтер «{printer.label_uk}»: шлях {port} існує, але це не пристрій "
                 f"принтера. Виправте його в картці принтера."
             )
+        elif isinstance(exc, PrinterConditionError):
+            # The sentence is already written, and written once:
+            # core/printer_condition.py is what the card, the phone and this
+            # tablet all read, so a cover left open reads the same in all three.
+            message = str(exc)
         elif isinstance(exc, StalledWriteError):
             # Word for word what the agent path produces for its own stall, so
             # one fault reads as one cause whichever transport carried it.
@@ -1493,3 +1667,75 @@ async def queue_test_print(
 
     logger.info(f"[ДРУК] Тестова наклейка «{printer.label_uk}» -> {probe['device']}")
     return {"state": probe["state"], "device": probe["device"]}
+
+
+async def _poll_conditions_once() -> None:
+    """One sweep over the machines on this server's own USB.
+
+    Two sources land in one write: what a pre-write read saw (`remember_condition`,
+    held because `_attempt_print` has no session) and what this sweep reads now.
+    The fresh reading wins when both exist -- it is the later of the two.
+
+    A printer whose lock is held is skipped, never waited for. A tick that
+    queued behind a two-hundred-label run would commit a state minutes old and
+    hold a pooled connection while doing it; a skipped tick costs twenty
+    seconds, and the job that holds the lock does its own read before it writes.
+
+    Nothing here refreshes the printer registry: the state lives on the row and
+    the panel reads the row (`printer_admin_service._printer_dict`), so there is
+    no cached copy to keep honest.
+    """
+    readings: dict[str, tuple[str, datetime]] = dict(_pending_conditions)
+    _pending_conditions.clear()
+
+    for printer in ordered_printers():
+        if not printer.is_active or printer.transport != TRANSPORT_USB:
+            continue
+        lock = _device_lock(printer.code)
+        if lock.locked():
+            continue
+        async with lock:
+            port = get_printer_port_by_serial(printer.usb_serial, printer.device_fallback)
+            condition = await asyncio.to_thread(
+                query_condition, port, CONDITION_QUERY_DEADLINE_SECONDS
+            )
+        # None is «no change» -- an empty read happened once in 135 on the
+        # bench, and writing `unknown` for it would make a healthy printer
+        # flicker on the card every few minutes.
+        if condition is not None:
+            readings[printer.code] = (condition, now_kyiv())
+
+    if not readings:
+        return
+
+    async with AsyncSessionLocal() as db:
+        for code, (condition, read_at) in readings.items():
+            await db.execute(
+                update(Printer)
+                .where(Printer.code == code)
+                .values(last_condition=condition, last_condition_at=read_at)
+            )
+        await db.commit()
+
+
+async def condition_poller():
+    """Every twenty seconds, ask each USB printer what is wrong with it.
+
+    Started beside `print_worker` in the lifespan and cancelled with it. The
+    first sleep comes before the first sweep on purpose: at boot the printer
+    registry may not have been loaded from the database yet, and a sweep over
+    the builtin fallback cards would ask about serials this plant may not have.
+    """
+    logger.info("[СИСТЕМА] Опитування стану принтерів запущено.")
+    try:
+        while True:
+            await asyncio.sleep(CONDITION_POLL_SECONDS)
+            try:
+                await _poll_conditions_once()
+            except Exception:
+                # A status channel that stops the process is worse than no
+                # status channel: the sweep is diagnostics, printing is work.
+                logger.exception("[ДРУК] Опитування стану принтерів не вдалося")
+    except asyncio.CancelledError:
+        logger.info("[СИСТЕМА] Опитування стану принтерів зупинено.")
+        raise

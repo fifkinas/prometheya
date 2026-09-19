@@ -220,12 +220,12 @@ def test_the_sticker_carries_the_public_name_whatever_frontend_url_holds(monkeyp
 # --------------------------------------------------------------------------
 
 
-async def make_workplace(db, kind: str | None = "assembly") -> Workplace:
+async def make_workplace(db, kind: str | None = "assembly", *, active: bool = True) -> Workplace:
     workplace = Workplace(
         code=f"s_{uuid.uuid4().hex[:10]}",
         station_kind=kind,
         label_uk=f"Стіл {uuid.uuid4().hex[:4]}",
-        is_active=True,
+        is_active=active,
     )
     db.add(workplace)
     await db.flush()
@@ -289,5 +289,23 @@ async def test_the_card_is_behind_manage_production(client, db, make_worker, aut
     refused = await client.get(path, headers=auth_cookie(senior))
     assert refused.status_code == 403
     # A refusal renders nothing, so it records nothing.
+    rows = (await db.execute(select(LabelRun).where(LabelRun.workplace_id == table.id))).all()
+    assert rows == []
+
+
+@pytest.mark.db
+async def test_a_table_that_is_switched_off_prints_no_sticker(client, db, make_worker, auth_cookie):
+    """A code never changes, so an old sticker keeps working — but a laminated
+    card for a table that answers `INACTIVE_WORKPLACE` to every scan is paper
+    spent on a refusal («О-9», 19.09.2026). The sheet already skips such a
+    table; the card now says why.
+    """
+    lead = await make_worker("shift_lead")
+    table = await make_workplace(db, active=False)
+
+    resp = await client.get(f"{API}/workplaces/{table.id}/qr.png", headers=auth_cookie(lead))
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "Стіл вимкнено — наклейка не друкується."
     rows = (await db.execute(select(LabelRun).where(LabelRun.workplace_id == table.id))).all()
     assert rows == []

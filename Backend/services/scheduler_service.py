@@ -234,9 +234,18 @@ def start_scheduler():
     # morning for whoever scans at his table before he binds again. After the
     # last shift and before midnight, so the release lands on the same Kyiv
     # day as the scans it closes.
+    #
+    # An hour of misfire grace, against APScheduler's default of one second
+    # («О-9», 19.09.2026): a backend restarting across 23:50 would otherwise
+    # skip the close entirely and hand tomorrow's first scans to yesterday's
+    # occupants. Unlike an announcement, this is not about a moment — released
+    # at 23:52 or at 00:40 it means the same thing, and `released_at` is read
+    # by nothing that scopes it to a day. A server that was off all night has
+    # no misfire to catch; `close_stale_bindings` at boot is that half.
     scheduler.add_job(
         job_guard("Звільнення столів у кінці зміни")(close_open_bindings),
         CronTrigger(hour=23, minute=50),
+        misfire_grace_time=3600,
     )
 
     scheduler.start()

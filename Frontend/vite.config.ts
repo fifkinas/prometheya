@@ -63,6 +63,16 @@ export default defineConfig({
                     '**/InstructionsViewer-*.js',
                 ],
                 cleanupOutdatedCaches: true,
+                // The navigation fallback answers every top-level request with the
+                // precached app shell, and it is registered ahead of the /api rule
+                // below, so it wins even for a request that rule was meant to pass
+                // through. A link opened in a new tab is a navigation: the QR sheet,
+                // a table's sticker and the Excel exports all point at /api with
+                // target="_blank", and every one of them was answered with
+                // index.html — the app then booted on a URL no route matches and
+                // painted its dark background. That is the black screen the sheet
+                // opened with until Ctrl+Shift+R bypassed the worker (19.09.2026).
+                navigateFallbackDenylist: [/^\/api\//],
                 // NetworkOnly, and no cache name: /api used to be NetworkFirst
                 // with a 7-day cache, which kept payroll numbers and rosters
                 // readable in DevTools on the shared wall tablets long after

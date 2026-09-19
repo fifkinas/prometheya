@@ -37,7 +37,7 @@ import asyncio
 import os
 import re
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import HTTPException
@@ -93,6 +93,9 @@ JOURNAL_ACTION = "Виробництво"
 
 # How many labels one press may ask for. The contract's bound; a roll holds a
 # few hundred and a typo of 2000 must not empty it.
+# The hour the first shift starts. A binding older than this on the day the
+# backend comes up belongs to a shift that has ended.
+SHIFT_STARTS_HOUR = 6
 MAX_UNITS_PER_RUN = 200
 
 # Where a table's QR points when PUBLIC_BASE_URL is unset. The sticker is scanned
@@ -150,6 +153,7 @@ BAD_CHECK_DIGIT = (
 UNKNOWN_SERIAL = "Виріб з номером {serial} не знайдено. Перевірте етикетку."
 UNKNOWN_WORKPLACE = "Стіл «{code}» не знайдено. Перевірте QR на столі."
 INACTIVE_WORKPLACE = "Стіл «{label}» вимкнено. Попросіть керівника зміни увімкнути його."
+RETIRED_NO_STICKER = "Стіл вимкнено — наклейка не друкується."
 NO_STAGES_HERE = "На цьому столі не сканують етапи — це стіл «{label}»."
 NO_CURRENT_BATTERY = (
     "Поточний виріб не вибрано. "
@@ -173,6 +177,10 @@ INACTIVE_BATTERY = (
 )
 QUANTITY_RANGE = "Кількість етикеток — від 1 до 200 за раз."
 TABLE_TAKEN = "Ваш стіл зайняв інший працівник. Відскануйте код стола ще раз."
+# What the wall says when the table changed hands between the page it drew
+# and the button somebody pressed on it.
+TABLE_CHANGED_HANDS = "За столом тепер {name}. Оновіть сторінку і надрукуйте знову."
+TABLE_FREED = "Стіл уже нікому не закріплений. Оновіть сторінку і надрукуйте знову."
 NO_SUCH_RUN = "Такого запуску друку немає."
 RUN_ALREADY_WHOLE = "Цей запуск уже завершено — ненадрукованих етикеток немає."
 NOTHING_PRINTED = "Жодної етикетки не надруковано. {cause} Номери не створено — спробуйте ще раз."
@@ -196,6 +204,7 @@ TOO_MANY_TABLES = (
     "Вимкніть столи, яких немає в цеху, і сформуйте аркуш знову."
 )
 NOT_BOUND = "Ви не закріплені за жодним столом. Відскануйте QR стола своїм телефоном."
+TABLE_STILL_TAKEN = "Стіл «{label}» зайнятий: {name}. Спершу звільніть стіл, потім вимикайте."
 PHONE_NOT_ASSEMBLY = "Стіл «{label}» не збирає пакети — етикетки друкують лише за столом збирання."
 NOT_YOUR_UNIT = "Цей виріб друкували не ви — передрукувати може лише той, хто його зробив."
 NO_LABEL_PRINTER = (
@@ -820,6 +829,7 @@ async def create_units(
     quantity: int,
     actor: Worker | None = None,
     source: str = "station",
+    expected_worker_id: int | None = None,
 ) -> dict[str, Any]:
     """Mint `quantity` serials at an assembly table and print one label each.
 
@@ -841,6 +851,14 @@ async def create_units(
     presses the button is by definition the person bound to the table; the
     comparison below is what turns the race — somebody displaced them while the
     labels were being drawn — into a sentence instead of a wrong credit.
+
+    `expected_worker_id` is the wall's half of the same race («О-9»,
+    19.09.2026): the station screen has no session of its own, so it says whom
+    it drew, and a table that changed hands since is answered rather than
+    credited to the newcomer. Like `BindBody.expected_occupant_id`, None
+    asserts nothing — a wall that drew a free table and found somebody bound by
+    the time the button was pressed still mints for them, which is the harmless
+    direction of the race.
     """
     if not 1 <= quantity <= MAX_UNITS_PER_RUN:
         raise ValidationError(QUANTITY_RANGE)
@@ -863,6 +881,10 @@ async def create_units(
     maker = await _credited_worker(db, workplace.id)
     if actor is not None and (maker is None or maker.id != actor.id):
         raise ConflictError(TABLE_TAKEN)
+    if expected_worker_id is not None and (maker is None or maker.id != expected_worker_id):
+        if maker is None:
+            raise ConflictError(TABLE_FREED)
+        raise ConflictError(TABLE_CHANGED_HANDS.format(name=maker.full_name))
     printer = await _printer_for_table(db, workplace)
     serials: list[str] = []
     for _ in range(quantity):
@@ -1435,6 +1457,34 @@ async def release_binding(db: AsyncSession, worker: Worker, reason: str = "left"
     return {"released": True, "workplace": workplace_dict(workplace)}
 
 
+async def release_for_worker(db: AsyncSession, worker_id: int, *, reason: str) -> str | None:
+    """Close whatever table this person holds, from off the floor. No commit.
+
+    The one seat end that is not a floor event. `_credited_worker` reads the
+    table's open binding and never looks at `archived_at`, so a person archived
+    at eleven in the morning goes on being credited for every scan at their
+    table until the 23:50 close (owner, 19.09.2026). Access ends in
+    `admin_archive.archive`; the seat has to end in the same breath.
+
+    Nothing is signalled here: the caller has not committed yet, and `_notify`
+    is only ever called after one. An office act is not a floor event, and the
+    wall's own thirty-second refetch is what carries it to the screen.
+
+    Returns the table's code, or None when the person held no table.
+    """
+    own = await _open_binding_of(db, worker_id, lock=True)
+    if own is None:
+        return None
+    workplace = await db.get(Workplace, own.workplace_id)
+    _release(own, reason, now_kyiv())
+    await db.flush()
+    if workplace is None:
+        return None
+    code = str(workplace.code)
+    await _end_station_sessions(db, [(worker_id, code)])
+    return code
+
+
 async def close_open_bindings(db: AsyncSession | None = None) -> int:
     """Release every open binding with `shift_end` — the 23:50 job.
 
@@ -1442,14 +1492,43 @@ async def close_open_bindings(db: AsyncSession | None = None) -> int:
     for whoever scans at his table before he binds again. Opens its own session
     when the scheduler calls it; a test passes one.
     """
+    return await _close_bindings(db, None, "Shift end")
+
+
+async def close_stale_bindings(db: AsyncSession | None = None) -> int:
+    """Release every binding left open from before today's shift — at boot.
+
+    The 23:50 job closes the floor, and an hour of misfire grace carries a
+    restart that straddles that minute. A server that was off all night has no
+    misfire to catch: it comes up in the morning with yesterday's bindings
+    still open, and the first scan at each table is credited to whoever went
+    home from it («О-9», 19.09.2026).
+
+    `bound_at` before today's 06:00 Kyiv is what makes this safe to run at
+    every boot, including a deploy in the middle of a shift: somebody who
+    scanned the table at 06:40 and is standing at it while the backend restarts
+    keeps it. The reason written is `shift_end` — this IS the shift end, caught
+    up late, and a fifth word in `ck_workplace_bindings_reason` would be a
+    migration for a distinction nobody reads.
+    """
+    before = start_of_day_kyiv() + timedelta(hours=SHIFT_STARTS_HOUR)
+    return await _close_bindings(db, WorkplaceBinding.bound_at < before, "Stale bindings")
+
+
+async def _close_bindings(
+    db: AsyncSession | None, extra: ColumnElement[bool] | None, what: str
+) -> int:
     if db is None:
         async with AsyncSessionLocal() as session:
-            return await close_open_bindings(session)
+            return await _close_bindings(session, extra, what)
 
+    where: list[ColumnElement[bool]] = [WorkplaceBinding.released_at.is_(None)]
+    if extra is not None:
+        where.append(extra)
     released = (
         await db.execute(
             update(WorkplaceBinding)
-            .where(WorkplaceBinding.released_at.is_(None))
+            .where(*where)
             .values(released_at=now_kyiv(), release_reason="shift_end")
             .returning(WorkplaceBinding.workplace_id, WorkplaceBinding.worker_id)
         )
@@ -1478,7 +1557,7 @@ async def close_open_bindings(db: AsyncSession | None = None) -> int:
         ],
     )
     await db.commit()
-    logger.info("[PRODUCTION] Shift end: released %s table bindings", len(released))
+    logger.info("[PRODUCTION] %s: released %s table bindings", what, len(released))
     await _notify([*(_station_topic(c) for c in code_of.values()), "production"], "binding")
     return len(released)
 
@@ -1949,6 +2028,20 @@ async def update_workplace(
     if workplace is None:
         raise NotFoundError(WORKPLACE_NOT_FOUND)
 
+    # Refused before anything is written, like every other guard here. A table
+    # switched off answers `INACTIVE_WORKPLACE` to every scan and every bind,
+    # and its occupant would meet that sentence in the middle of a shift with
+    # no way to free the seat he still formally holds — «Звільнити стіл» binds
+    # nothing back. Until the switch-off can release him itself («О-4» widens
+    # `ck_workplace_bindings_reason` with `retired`), the honest order is the
+    # other way round: free the table, then switch it off.
+    if changes.get("is_active") is False and workplace.is_active:
+        occupant = await _credited_worker(db, workplace.id)
+        if occupant is not None:
+            raise ConflictError(
+                TABLE_STILL_TAKEN.format(label=workplace.label_uk, name=occupant.full_name)
+            )
+
     said: list[str] = []
     if "station_kind" in changes:
         workplace.station_kind = kind = _clean_kind(changes["station_kind"])
@@ -2009,6 +2102,12 @@ async def qr_card_png(db: AsyncSession, workplace_id: int, actor: Worker) -> byt
     workplace = await db.get(Workplace, workplace_id)
     if workplace is None:
         raise NotFoundError(WORKPLACE_NOT_FOUND)
+    # A code never changes, so an old sticker keeps working — but a switched-off
+    # table answers `INACTIVE_WORKPLACE` to every scan and every bind, and a
+    # freshly laminated sticker for one is paper spent on a refusal. The sheet
+    # already skips inactive tables; the card says why («О-9», 19.09.2026).
+    if not workplace.is_active:
+        raise ConflictError(RETIRED_NO_STICKER)
 
     png = await asyncio.to_thread(render_qr_card, workplace.code, workplace.label_uk, qr_base_url())
     db.add(

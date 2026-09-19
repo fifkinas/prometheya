@@ -80,6 +80,10 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                 workplace_code: code,
                 battery_id: vars.batteryId,
                 quantity: vars.quantity,
+                // Whom this page drew. Somebody may have scanned themselves
+                // onto the table while the picker was open, and the run would
+                // otherwise land in their output instead of the assembler's.
+                ...(view.binding ? { expected_worker_id: view.binding.worker_id } : {}),
             }),
         onSuccess: (result) => {
             setBatch(result);

@@ -953,12 +953,13 @@ async def get_current_user(
         raise HTTPException(status_code=401, detail="Сесія недійсна")
 
     # Somebody the plant has parted with is not somebody the plant is signed in
-    # as. `archive_worker` revokes the sessions and bumps `token_version`, so a
-    # live cookie is already refused two checks below — this is the belt to
-    # that braces, and it is what makes `archived_at` mean something to
-    # authentication at all. Until it was added the column was a roster filter
-    # and nothing else: every screen hid the person, and their password and
-    # Telegram went on working from anywhere.
+    # as. `admin_archive.archive` revokes the sessions, bumps `token_version`
+    # and closes the table they were standing at, so a live cookie is already
+    # refused two checks below — this is the belt to that braces, and it is
+    # what makes `archived_at` mean something to authentication at all. Until
+    # it was added the column was a roster filter and nothing else: every
+    # screen hid the person, and their password and Telegram went on working
+    # from anywhere.
     if user.archived_at is not None:
         # Which of the two endings, because they are not one fact and the word
         # «архів» belongs to only one of them. A NULL reason is somebody

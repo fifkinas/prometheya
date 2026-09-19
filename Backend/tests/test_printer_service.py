@@ -10,6 +10,8 @@ print may skip numbers but must never duplicate them), and the MOCK port
 never reaches /dev.
 """
 
+import errno
+
 import pytest
 
 from core.printer_registry import (
@@ -587,9 +589,18 @@ def _fake_node(monkeypatch, tmp_path, *, writable, on_write=None):
     written: list[bytes] = []
     closed: list[int] = []
 
+    def open_device(path, *, readable=False):
+        # A fake node carries no status channel. A real node that is not
+        # bidirectional answers EINVAL the same way, and `query_condition`
+        # reads that as «стан невідомий» -- which refuses nothing, so every
+        # write test below still tests the write («О-7», 19.09.2026).
+        if readable:
+            raise OSError(errno.EINVAL, "not bidirectional")
+        return 7
+
     monkeypatch.setattr(ps.Path, "is_char_device", lambda self: True)
     monkeypatch.setattr(ps.time, "sleep", lambda *_: None)
-    monkeypatch.setattr(ps, "_open_device", lambda path: 7)
+    monkeypatch.setattr(ps, "_open_device", open_device)
     monkeypatch.setattr(ps, "_close_device", lambda fd: closed.append(fd))
     monkeypatch.setattr(ps, "_device_writable", lambda fd: writable(len(written)))
 

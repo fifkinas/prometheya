@@ -36,6 +36,7 @@ from services import payments, worker_journal
 from services.admin_authority import assert_can_manage, has_full_authority
 from services.employment_dates import not_yet_started
 from services.photo_service import photo_versions
+from services.production_service import release_for_worker
 
 # «К-N16b»: the two guards that use this may not write the word «архів». Both
 # can fire about somebody who did not pass a trial, and the owner's rule of
@@ -139,6 +140,13 @@ async def archive(
     # `archived_at` outright as the third layer.
     worker.token_version = (worker.token_version or 0) + 1
     await revoke_all(db, worker.id, "Переведено в архів")
+    # Access ends above; the seat ends with it. `_credited_worker` reads the
+    # table's open binding and never looks at `archived_at`, so without this
+    # line every scan at that table is credited to somebody the plant has
+    # parted with, until the 23:50 job closes the floor. `left` is the reason
+    # the set already holds for a person's own departure, and that is what this
+    # is.
+    await release_for_worker(db, worker.id, reason="left")
 
     closed = await _close_open_promotion(db, worker, actor)
 

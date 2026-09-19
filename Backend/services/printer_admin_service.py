@@ -119,6 +119,14 @@ def _printer_dict(printer: Printer, kinds: list[LabelKind], probe: dict | None =
         # «usb» or «agent» -- the panel draws the two differently, because a
         # station printer has no device this server can be asked about.
         "transport": printer.transport,
+        # Batch «О», item «О-7»: the state the machine reports about itself,
+        # and when it was read. NULL in both means «ніколи не читали», which
+        # is a different fact from «unknown» («спитали, мовчить») -- a fresh
+        # install must not look broken.
+        "condition": printer.last_condition,
+        "condition_at": (
+            printer.last_condition_at.isoformat() if printer.last_condition_at else None
+        ),
         # Shipped with the code: its card exists in the image as a floor, so a
         # wiped table still prints. The panel greys deletion out for these.
         "is_builtin": printer.code in BUILTIN_PRINTERS,

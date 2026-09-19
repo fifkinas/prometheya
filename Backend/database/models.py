@@ -2381,6 +2381,26 @@ class Printer(Base):
         String(8), nullable=False, server_default=sa_text("'usb'")
     )
 
+    # What the machine last said about itself, and when it said it. The bench of
+    # 18.09.2026 read `~S,CHECK` over usblp on the plant's own Godex: `00` ready,
+    # `04` for a head cover open AND for a roll pulled -- one code for both, so
+    # one sentence names both repairs -- `01` once after a reload and a FEED.
+    # Stored as one literal and never as a set of flags, because a person repairs
+    # one thing at a time and the card has to say which one.
+    #
+    # NULL is «never read», which is not the same fact as `unknown` («asked, no
+    # answer»): a printer nobody has polled yet must not look broken. The two
+    # columns move together -- a state with no timestamp is a claim about now
+    # that nobody can check -- and `ck_printers_condition_pair` enforces it.
+    #
+    # The rule this column serves: a state may refuse a job BEFORE any byte is
+    # written; it may never resolve one that was. `label_runs.printed` comes from
+    # the agent's own completed write, never from here.
+    last_condition: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    last_condition_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     __table_args__ = (
         # Named, because label_kinds.printer_code points at it and because a
         # duplicate has to reach CONSTRAINT_MESSAGES as Ukrainian, not a 500.
@@ -2395,6 +2415,14 @@ class Printer(Base):
         CheckConstraint("darkness BETWEEN 0 AND 20", name="ck_printers_darkness"),
         CheckConstraint("speed BETWEEN 1 AND 10", name="ck_printers_speed"),
         CheckConstraint("transport IN ('usb', 'agent')", name="ck_printers_transport"),
+        CheckConstraint(
+            "last_condition IS NULL OR last_condition IN ('ready', 'attention', 'busy', 'unknown')",
+            name="ck_printers_last_condition",
+        ),
+        CheckConstraint(
+            "(last_condition IS NULL) = (last_condition_at IS NULL)",
+            name="ck_printers_condition_pair",
+        ),
     )
 
 
@@ -2869,7 +2897,8 @@ class LabelRun(Base):
     unprinted: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
 
     # Which screen pressed the button: the wall station, a phone in the
-    # cabinet, or the control panel reprinting a table's sticker.
+    # cabinet, the foreman's wall tablet, or the control panel reprinting a
+    # table's sticker.
     source: Mapped[str] = mapped_column(String(8), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -2880,7 +2909,10 @@ class LabelRun(Base):
         CheckConstraint(
             "printed IS NULL OR printed BETWEEN 0 AND requested", name="ck_label_runs_printed"
         ),
-        CheckConstraint("source IN ('station', 'phone', 'panel')", name="ck_label_runs_source"),
+        CheckConstraint(
+            "source IN ('station', 'phone', 'panel', 'tablet')",
+            name="ck_label_runs_source",
+        ),
         Index("ix_label_runs_created", "created_at"),
         Index("ix_label_runs_actor_created", "actor_worker_id", "created_at"),
     )

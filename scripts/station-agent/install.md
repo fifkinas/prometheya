@@ -8,13 +8,35 @@ What this page does **not** repeat is how the PC itself is set up and closed off
 
 ## Before you start
 
-- **Split DNS is on the router.** Inside the plant, `svarog.net.ua` must resolve to `192.168.0.109`. Check from any phone on the factory Wi-Fi: `https://svarog.net.ua` opens with the padlock. Without this the agent cannot reach the server over https, and it will not fall back to http — the server would refuse it anyway.
+- **The station reaches `https://svarog.net.ua`.** Check it from the station itself, with the agent's own tools — there is no `curl` on a minimal Debian:
+  ```bash
+  python3 -c "import urllib.request; print(urllib.request.urlopen('https://svarog.net.ua/api/v1/health', timeout=10).status)"
+  ```
+  Any HTTP answer, including a 404, means the TLS handshake and the proxy both worked. Split DNS makes that name resolve to `192.168.0.109` inside the plant and is the way it is meant to work; **it is not a blocker for the install** — measured on `station-solder-1` on 19.09.2026, the router's hairpin carries the connection out and back, and the agent is happy with it. What the agent will not do is fall back to http: the server refuses its routes on port 80.
 - **The table has a printer in the panel.** Панель керування → Принтери → Принтери столів → «Додати принтер столу»: pick the assembly table and the roll. The panel answers with an **enrolment code** (`AB3K-7XQ2`), shows it once, and it expires in 15 minutes. Take the code to the station or mint a new one there — «Новий код» on the same card.
 - **The printer's USB serial**, written on its label, or read back once it is plugged in:
   ```bash
   udevadm info -a -n /dev/usb/lp0 | grep -m1 serial
   ```
 - **The PC is on the plant's network**, `192.168.0.x`. The agent routes are LAN-only: a mini-PC that walks out of the plant cannot print from a café, whatever it still holds.
+
+## The one-line install
+
+Steps 1–6 below are what `bootstrap.sh` does, in that order, with the checks. Copy the folder over and run it once:
+
+```bash
+# from this machine, as svob (the station's admin account):
+scp -i ~/.ssh/id_ed25519_prometheya_srv -r scripts/station-agent     Backend/station_agent/agent.py svob@192.168.0.245:/tmp/prometheya-agent-install/
+
+# on the station:
+sudo bash /tmp/prometheya-agent-install/bootstrap.sh --hostname station-1 AB3K-7XQ2
+```
+
+`--hostname` is optional and is applied **first**, because `agent.py` sends the hostname once, at enrolment, and it becomes the agent's name on the printer card — a PC renamed afterwards leaves the card naming a machine that no longer exists. The rename also clears the kiosk's Chromium profile lock, which otherwise crash-loops the screen after the next reboot.
+
+The enrolment code is optional too: without it the script installs and configures and stops, printing the two lines to run once the panel has minted a code. Run it again as often as you like — every step is a no-op when it is already done.
+
+The rest of this page is the same work by hand, which is what to read when the script refuses.
 
 ## 1. Python
 

@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import { productionApi, type StationBattery } from '@/api/production.api';
+import { productionApi, type StationBattery, type StationView } from '@/api/production.api';
 import AssemblyStation from './AssemblyStation';
 import { makeQueryClient, makeStationView } from './stationFixtures';
 
@@ -30,7 +30,7 @@ const BATTERIES: StationBattery[] = [
     },
 ];
 
-function renderStation() {
+function renderStation(over: Partial<StationView> = {}) {
     return render(
         <QueryClientProvider client={makeQueryClient()}>
             <AssemblyStation
@@ -45,6 +45,7 @@ function renderStation() {
                             norm: 10,
                             norm_weld: null,
                         },
+                        ...over,
                     },
                 )}
             />
@@ -122,5 +123,47 @@ describe('AssemblyStation', () => {
         expect(await screen.findByText('Надіслано ще раз: Godex цех')).toBeInTheDocument();
         expect(screen.getByText('0000000017')).toBeInTheDocument();
         expect(createUnits).toHaveBeenCalledTimes(1);
+    });
+
+    it('names the person it drew, so a table that changed hands is answered', async () => {
+        // The wall has no session of its own: it says whom it showed, and the
+        // server refuses rather than crediting the newcomer («О-9»).
+        vi.spyOn(productionApi, 'getStationBatteries').mockResolvedValue(BATTERIES);
+        const createUnits = vi.spyOn(productionApi, 'createUnits').mockResolvedValue({
+            units: [{ serial: '0000000017' }],
+            battery: {
+                id: 9,
+                name: '16S2P Scooter',
+                display_name: null,
+                norm: 10,
+                norm_weld: null,
+            },
+            printer_label: 'Godex цех',
+            run_id: 501,
+            printed: null,
+            unprinted: [],
+            detail: null,
+        });
+        const user = userEvent.setup();
+        renderStation({
+            binding: {
+                worker_id: 51,
+                full_name: 'Коваленко Олег',
+                unique_code: '031',
+                post_label: 'Збирач',
+                photo_version: null,
+                bound_at: '2026-09-19T06:12:00+00:00',
+            },
+        });
+
+        await screen.findByRole('button', { name: '16S2P Scooter' });
+        await user.click(screen.getByRole('button', { name: 'Друк 1 етикетки' }));
+
+        expect(createUnits).toHaveBeenCalledWith({
+            workplace_code: 'asm_1',
+            battery_id: 9,
+            quantity: 1,
+            expected_worker_id: 51,
+        });
     });
 });

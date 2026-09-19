@@ -416,19 +416,40 @@ export default function WorkplacesCard() {
                                                         opens in a tab and the
                                                         office printer does the
                                                         rest. One table, for a
-                                                        sticker that wore out. */}
-                                                    <a
-                                                        href={productionApi.workplaceQrUrl(
-                                                            workplace.id,
-                                                        )}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        aria-label={`Наклейка столу ${workplace.code}`}
-                                                        className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-sm font-semibold text-ink hover:border-line-strong"
-                                                    >
-                                                        <QrCode size={14} aria-hidden="true" />
-                                                        Наклейка
-                                                    </a>
+                                                        sticker that wore out.
+                                                        A switched-off table
+                                                        refuses every scan and
+                                                        every bind, so its
+                                                        sticker would be paper
+                                                        spent on a refusal —
+                                                        the reason sits on the
+                                                        control, not behind a
+                                                        click, and the route
+                                                        refuses it too. */}
+                                                    {workplace.is_active ? (
+                                                        <a
+                                                            href={productionApi.workplaceQrUrl(
+                                                                workplace.id,
+                                                            )}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            aria-label={`Наклейка столу ${workplace.code}`}
+                                                            className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-sm font-semibold text-ink hover:border-line-strong"
+                                                        >
+                                                            <QrCode size={14} aria-hidden="true" />
+                                                            Наклейка
+                                                        </a>
+                                                    ) : (
+                                                        <span
+                                                            aria-disabled="true"
+                                                            title="Стіл вимкнено — наклейка не друкується."
+                                                            aria-label={`Наклейка столу ${workplace.code}: стіл вимкнено — наклейка не друкується`}
+                                                            className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-sm font-semibold text-ink-muted"
+                                                        >
+                                                            <QrCode size={14} aria-hidden="true" />
+                                                            Наклейка
+                                                        </span>
+                                                    )}
                                                     <Button
                                                         size="sm"
                                                         variant="secondary"

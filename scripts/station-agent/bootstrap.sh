@@ -1,0 +1,185 @@
+#!/bin/bash
+# bootstrap.sh -- the whole print-agent install on a station PC, in one command.
+#
+#     sudo bash bootstrap.sh --hostname station-1 AB3K-7XQ2
+#
+# Everything install.md spells out step by step, done in order and checked:
+# python, the service user, the udev rule keyed on the printer's own serial
+# (read off the printer, not typed), the files, the config, the enrolment and
+# the unit. It exists because plugging a printer into a table's PC should not
+# be an eight-command procedure typed by whoever happens to be standing there
+# (owner, 19.09.2026). The server still cannot install anything by itself --
+# nothing on the plant connects TO a station -- so this is the shortest honest
+# form: one line, one password, on a PC that already exists.
+#
+# Safe to run again: every step is a no-op when it is already done. Run it
+# without a code to install and configure only; enrol later with
+# `sudo -u printagent prometheya-agent enroll <code>`.
+#
+# What must be beside this file: agent.py (from Backend/station_agent/),
+# prometheya-agent, prometheya-print-agent.service, agent.toml.example,
+# 99-godex.rules.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+HOSTNAME_NEW=""
+CODE=""
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --hostname) HOSTNAME_NEW="${2:-}"; shift 2 ;;
+        -h|--help)  sed -n '2,21p' "$0"; exit 0 ;;
+        *)          CODE="$1"; shift ;;
+    esac
+done
+
+say() { printf '\n== %s\n' "$*"; }
+die() { printf '\nFAILED: %s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" = "0" ] || die "run as root: sudo bash $0 ..."
+for f in agent.py prometheya-agent prometheya-print-agent.service 99-godex.rules; do
+    [ -f "$HERE/$f" ] || die "$f is missing from $HERE -- copy the whole folder over, agent.py included"
+done
+
+# ---------------------------------------------------------------- 0. hostname
+# Before the agent ever enrols: the hostname is sent once, at enrolment, and
+# becomes the agent's name on the printer card. Renaming afterwards leaves the
+# card naming a PC that no longer exists.
+if [ -n "$HOSTNAME_NEW" ] && [ "$(hostnamectl --static)" != "$HOSTNAME_NEW" ]; then
+    OLD="$(hostnamectl --static)"
+    say "Renaming $OLD -> $HOSTNAME_NEW"
+    hostnamectl set-hostname "$HOSTNAME_NEW"
+    # /etc/hosts carries the old name on the loopback line; sudo warns on every
+    # call until it matches, and some services resolve their own name at start.
+    if grep -q "[[:space:]]$OLD\$" /etc/hosts; then
+        sed -i "s/[[:space:]]$OLD\$/\t$HOSTNAME_NEW/" /etc/hosts
+    elif ! grep -qw "$HOSTNAME_NEW" /etc/hosts; then
+        printf '127.0.1.1\t%s\n' "$HOSTNAME_NEW" >> /etc/hosts
+    fi
+    # Two things on this PC remember the old name. Chromium writes it into its
+    # profile's Singleton files and refuses to start when they name a machine it
+    # is not; and the X server hands every client an authorisation cookie keyed
+    # on the hostname, so after a rename Chromium is refused the display with
+    # "Authorization required, but no authorization protocol specified" until X
+    # itself restarts. Measured on station-1, 19.09.2026: the kiosk crash-looped
+    # 195 times after a rename because only the first of the two was cleared.
+    kiosks="$(systemctl list-units 'station-kiosk@*' --no-legend --all | awk '{print $1}')"
+    for unit in $kiosks; do
+        inst="${unit#station-kiosk@}"; inst="${inst%.service}"
+        say "Clearing the kiosk profile lock of $inst"
+        systemctl stop "$unit" || true
+        rm -f "/var/lib/station-kiosk/$inst"/Singleton*
+    done
+    # The display manager owns the X server and its cookie, so restarting it is
+    # what makes the new name usable. It ends the graphical session -- on a
+    # station that is only the kiosk stopped just above.
+    if systemctl is-active --quiet lightdm; then
+        say "Restarting the display manager so X issues a cookie for $HOSTNAME_NEW"
+        systemctl restart lightdm
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            [ -S /tmp/.X11-unix/X0 ] && break
+            sleep 1
+        done
+        [ -S /tmp/.X11-unix/X0 ]             || printf '
+X did not come back in 10 s -- reboot this PC before leaving it.
+'
+    fi
+    for unit in $kiosks; do
+        systemctl start "$unit" || true
+    done
+fi
+
+# ------------------------------------------------------------------ 1. python
+if ! command -v python3 >/dev/null; then
+    say "Installing python3"
+    apt-get install -y --no-install-recommends python3
+fi
+
+# ---------------------------------------------------------------- 2. the user
+if ! id printagent >/dev/null 2>&1; then
+    say "Creating the printagent service user"
+    adduser --system --group --no-create-home printagent
+fi
+# `lp` is the group Debian's udev gives the printer node to, and the whole of
+# this user's permission on the PC.
+usermod -aG lp printagent
+
+# ---------------------------------------------------------- 3. the udev rule
+# The serial is read off the printer, never typed: a wrong character here is a
+# rule that matches nothing, and the symptom is a station that cannot see a
+# printer that is plugged in and lit.
+SERIAL=""
+for dev in /sys/class/usbmisc/lp*; do
+    [ -e "$dev" ] || continue
+    vendor="$(cat "$dev/device/../idVendor" 2>/dev/null || true)"
+    [ "$vendor" = "195f" ] || continue          # GODEX INTERNATIONAL CO.
+    SERIAL="$(cat "$dev/device/../serial" 2>/dev/null || true)"
+    [ -n "$SERIAL" ] && break
+done
+if [ -z "$SERIAL" ]; then
+    printf '\nNo Godex found on USB. Plug the printer in, switch it on, and run this again.\n'
+    printf 'What the kernel sees now:\n'; lsusb || true
+    die "no printer"
+fi
+say "Godex serial $SERIAL"
+sed "s/<SERIAL>/$SERIAL/" "$HERE/99-godex.rules" > /etc/udev/rules.d/99-godex.rules
+udevadm control --reload
+udevadm trigger
+for _ in 1 2 3 4 5; do [ -e /dev/godex_assembly ] && break; sleep 1; done
+[ -e /dev/godex_assembly ] || die "/dev/godex_assembly did not appear -- check 'udevadm info -a -n /dev/usb/lp0'"
+ls -l /dev/godex_assembly
+
+# ------------------------------------------------------------- 4. the files
+say "Installing the agent"
+install -d -m 0700 -o printagent -g printagent /etc/prometheya-agent
+install -d -m 0755 /usr/local/lib/prometheya-agent
+install -m 0644 "$HERE/agent.py" /usr/local/lib/prometheya-agent/agent.py
+install -m 0755 "$HERE/prometheya-agent" /usr/local/bin/prometheya-agent
+install -m 0644 "$HERE/prometheya-print-agent.service" /etc/systemd/system/prometheya-print-agent.service
+systemctl daemon-reload
+
+# The config is written, not copied: the serial the rule was keyed on is also
+# the agent's fallback when the symlink is missing. An existing file is left
+# alone -- somebody may have pointed it at a second printer by hand.
+if [ ! -f /etc/prometheya-agent/agent.toml ]; then
+    {
+        printf '# Written by bootstrap.sh. The page that explains every line:\n'
+        printf '# scripts/station-agent/install.md\n'
+        printf 'server = "https://svarog.net.ua"\n'
+        printf 'device = "/dev/godex_assembly"\n'
+        printf 'serial = "%s"\n' "$SERIAL"
+    } > /etc/prometheya-agent/agent.toml
+    chown printagent:printagent /etc/prometheya-agent/agent.toml
+    chmod 0640 /etc/prometheya-agent/agent.toml
+fi
+
+# ----------------------------------------------------------- 5. the enrolment
+# As the service user and with the unit stopped: the key file must be its own,
+# and the running unit mounts /etc/prometheya-agent read-only.
+if [ -n "$CODE" ]; then
+    say "Enrolling with $CODE"
+    systemctl stop prometheya-print-agent 2>/dev/null || true
+    if ! runuser -u printagent -- /usr/local/bin/prometheya-agent enroll "$CODE"; then
+        printf '\nThe code was refused -- it is single-use and lives 15 minutes.\n'
+        printf 'Mint another in the panel and run:\n'
+        printf '    sudo -u printagent prometheya-agent enroll <code>\n'
+        printf '    sudo systemctl enable --now prometheya-print-agent\n'
+        exit 1
+    fi
+elif [ ! -f /etc/prometheya-agent/agent.key ]; then
+    printf '\nInstalled, not enrolled. Take the code from the panel and run:\n'
+    printf '    sudo -u printagent prometheya-agent enroll <code>\n'
+    printf '    sudo systemctl enable --now prometheya-print-agent\n'
+    exit 0
+fi
+
+# ------------------------------------------------------------------ 6. start
+say "Starting"
+systemctl enable --now prometheya-print-agent
+sleep 3
+systemctl is-active --quiet prometheya-print-agent \
+    || die "the unit is not running -- journalctl -u prometheya-print-agent -n 40"
+systemctl status prometheya-print-agent --no-pager -n 10 || true
+
+printf "\nDone. The printer card in the panel turns to «на зв'язку · принтер видно»\n"
+printf "within half a minute. Press «Тестовий друк» there.\n"

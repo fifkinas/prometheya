@@ -519,6 +519,13 @@ export interface CreateUnitsBody {
     /** Omitted means «the current battery»; the server refuses when there is none. */
     battery_id?: number;
     quantity: number;
+    /**
+     * Whom this screen last drew as holding the table. The wall has no session
+     * of its own, so it says what it showed, and a table that changed hands
+     * since is answered rather than credited to the newcomer («О-9»). Omitted
+     * asserts nothing, the way `expected_occupant_id` does on a bind.
+     */
+    expected_worker_id?: number;
 }
 
 export interface ScanBody {

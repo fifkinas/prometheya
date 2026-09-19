@@ -47,7 +47,8 @@ from core.spec_registry import refresh_specs
 from database.config import AsyncSessionLocal
 from services import telegram_service
 from services.health_service import health_snapshot
-from services.printer_service import print_worker
+from services.printer_service import condition_poller, print_worker
+from services.production_service import close_stale_bindings
 from services.scheduler_service import scheduler, start_scheduler
 from services.ws_manager import manager
 
@@ -107,7 +108,28 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     for line in session_security_warnings():
         logger.warning(line)
 
+    # Batch «О», item «О-9»: a floor left bound overnight is closed on the way
+    # up. The 23:50 job has an hour of misfire grace for a restart that
+    # straddles it; a server that was off all night has no misfire to catch,
+    # and its first morning scans would be credited to whoever went home from
+    # each table. Bindings younger than today's 06:00 are left alone, so a
+    # deploy in the middle of a shift takes nobody's table away.
+    async with AsyncSessionLocal() as db:
+        try:
+            stale = await close_stale_bindings(db)
+            if stale:
+                logger.info("[СИСТЕМА] Звільнено столів з минулої зміни: %s", stale)
+        # A stale binding must not stop the boot: the floor still works
+        # with yesterday's rows open, a dead backend does not.
+        except Exception as exc:
+            logger.warning("[СИСТЕМА] Столи минулої зміни не звільнено: %s", exc)
+
     printer_task = asyncio.create_task(print_worker())
+    # Batch «О», item «О-7»: what the Godex says about itself, read every
+    # twenty seconds. Its own task and not a scheduler job, because it has
+    # to share the per-printer device locks with the drain tasks above --
+    # a second opener of a usblp node gets EBUSY, not a queue.
+    condition_task = asyncio.create_task(condition_poller())
     start_scheduler()
 
     yield
@@ -116,8 +138,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if scheduler.running:
         scheduler.shutdown(wait=False)
     printer_task.cancel()
+    condition_task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await printer_task
+    with contextlib.suppress(asyncio.CancelledError):
+        await condition_task
     # A coalesced topic push may still be waiting out its 2 s window; cancel it
     # here rather than let the loop destroy a pending task on the way out.
     await manager.close_topics()
@@ -432,6 +457,11 @@ CONSTRAINT_MESSAGES = {
     "ck_label_runs_requested": "За один запуск друкують від 1 до 200 етикеток",
     "ck_label_runs_printed": "Надрукованих етикеток не може бути більше, ніж замовлених",
     "ck_label_runs_source": "Невідоме джерело друку",
+    # Batch «О», item «О-7»: the state the Godex reports about itself. Both
+    # sentences are read in the printer card, so they name the field rather than
+    # the code -- a director editing a row has no reason to know the literals.
+    "ck_printers_last_condition": "Невідомий стан принтера",
+    "ck_printers_condition_pair": ("Стан принтера записують разом із часом, коли його прочитали"),
 }
 
 

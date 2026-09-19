@@ -95,6 +95,9 @@ class UnitsBody(BaseModel):
     workplace_code: str
     battery_id: int | None = None
     quantity: int
+    # Whom the station screen drew as holding this table. A table that changed
+    # hands since is answered, not credited to the newcomer («О-9»).
+    expected_worker_id: int | None = None
 
 
 class ReprintBody(BaseModel):
@@ -180,7 +183,13 @@ async def get_station_defect_reasons(db: AsyncSession = Depends(get_db)) -> dict
 @router.post("/units", dependencies=[_station, _units_rate])
 async def create_units(body: UnitsBody, db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(
-        await production.create_units(db, body.workplace_code, body.battery_id, body.quantity)
+        await production.create_units(
+            db,
+            body.workplace_code,
+            body.battery_id,
+            body.quantity,
+            expected_worker_id=body.expected_worker_id,
+        )
     )
 
 

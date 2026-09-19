@@ -274,4 +274,35 @@ describe('WorkplacesCard pointing a table at a printer', () => {
         );
         expect(screen.queryByRole('dialog')).toBeNull();
     });
+
+    it('offers no sticker for a table that is switched off', async () => {
+        // A code never changes, so an old sticker keeps working — but a
+        // switched-off table answers every scan with a refusal, and a freshly
+        // laminated card for one is paper spent on it («О-9»).
+        const [weld] = await productionApi.getWorkplaces();
+        vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
+            weld!,
+            {
+                id: 8,
+                code: 'weld_9',
+                station_kind: 'welding',
+                label_uk: 'Зварювання 9',
+                is_active: false,
+                display_order: 9,
+                binding: null,
+                printer_id: null,
+                printer_label: null,
+            },
+        ]);
+        renderPanel(true);
+        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+
+        expect(
+            await screen.findByRole('link', { name: 'Наклейка столу weld_1' }),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: /Наклейка столу weld_9/ })).toBeNull();
+        expect(
+            screen.getByLabelText('Наклейка столу weld_9: стіл вимкнено — наклейка не друкується'),
+        ).toHaveAttribute('aria-disabled', 'true');
+    });
 });
