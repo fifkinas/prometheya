@@ -1417,6 +1417,54 @@ the two tables and the two columns are gone while the four machines outlive the 
 in the panel. That is a two-minute job per station and it is the honest cost; nothing in this file
 pretends a key can be brought back.
 
+## What is wrong with the printer (`printers.last_condition`, `f2c6a4e8b1d3`)
+
+Batch «О», item О-7 — what replaces batch «Н». On the evening of 18.09.2026 the owner withdrew the
+Zebra transition — «пока что проектируемся систему только под то, что имеем» — and the same evening
+the bench answered the question that batch had existed to solve. `~S,CHECK`, written to
+`/dev/godex_spec` opened `O_RDWR | O_NONBLOCK`, comes back as two digits: `00` is ready, `04` is the
+head cover open **and** the roll pulled (one code for both — the printer cannot tell them apart, and
+neither can we, so one sentence names both repairs), `01` is busy, and nothing at all comes back
+when the interface will not talk. One read in 135 over 170 seconds came back empty, which is «no
+change» and never a state. The machines the plant already owns do have a state channel, and these
+two columns are where it is kept.
+
+**`last_condition` is one literal, never a set of flags** — `ready`, `attention`, `busy`,
+`unknown` — picked by a fixed precedence from whatever a read returned, in the order a person
+repairs them in. `NULL` is not a fifth literal: it means «never read», which is a different fact
+from `unknown` («asked, no answer»), and that is why the column is nullable rather than defaulted.
+
+**`last_condition_at` is not optional detail.** A state with no timestamp is a claim about now that
+nobody can check, so `ck_printers_condition_pair` ties the two together in both directions: both, or
+neither. The card can print «стан на 14:32:07» because the row always answers when.
+
+**The rule the column serves, and the one it must never break:** a state may refuse a job *before*
+any byte is written; it may never resolve one that was. The ack stays the agent's own completed
+write, and `label_runs.printed` never comes from a status read.
+
+**`ck_label_runs_source` gains `tablet`.** Until this release only unit-label runs and the browser
+sticker wrote a `label_runs` row, so the table could size one label kind out of five; the staff
+badge, `battery_small`, `box` and `battery_spec` start writing rows in the same commit, and the
+foreman's wall tablet is a fourth source beside the station, the phone and the panel. The set is
+widened, never narrowed, so no row that already exists can fail the new CHECK.
+
+**Adoption.** Both columns are repaired before the CHECKs go on: a literal this release has never
+heard of is cleared, with the printer named in the log, and a half-filled pair — a state with no
+time, or a time with no state — is cleared too, because half of that fact is no fact. A hand-typed
+`source` nobody can read becomes `panel`, the value that claims the least: somebody pressed a button
+somewhere in the office.
+
+`check_migration_repairs.py` stage `[36/38]` is the rehearsal, and it sits **before** the final
+downgrade stage rather than after it. In that final block `verify_printer_condition_downgrade` runs
+second, under `verify_table_access_downgrade` — newest link first.
+
+**The downgrade is a rehearsal step, not a rollback plan.** It drops the two columns, printing every
+state it is about to lose, and narrows `ck_label_runs_source` back to three values — so the rows
+this release wrote from a tablet become `station`: of the three, the wall tablet is the one that
+stands on the shop floor, and the run's `printer_code` and `workplace_id` still say where the paper
+came out. The distinction between a tablet and a station is lost, and that is the price of the
+rollback, said out loud rather than discovered afterwards.
+
 ## Who may sit at which table (`workplaces.allowed_posts`, `b5d9a2c7e134`)
 
 Batch «О», item «О-4». A table is open to everybody, and a foreman narrows one when he wants to: only welders at this bench, only solderers at that one, or a list of posts he picks himself. He does it while the shift is running, from the panel or from his phone, and `workplaces.allowed_posts` is where the answer lives — a `VARCHAR[]` of post codes, `NULL` for «anyone».
