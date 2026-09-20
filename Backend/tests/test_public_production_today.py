@@ -49,14 +49,14 @@ async def test_todays_counts_are_aggregates_and_carry_no_names(db, client, make_
     db.add(card)
     await db.flush()
     units = []
-    for stage in ("welded", "soldered", "ready"):
+    for stage in ("assembled", "welded", "soldered", "ready"):
         n = (await db.execute(text("SELECT nextval('battery_unit_serial_seq')"))).scalar_one()
         units.append(BatteryUnit(serial=mint_serial(n), battery_id=card.id, current_stage=stage))
     db.add_all(units)
     await db.flush()
     db.add_all(
         StageEvent(unit_id=unit.id, stage=stage, worker_id=worker.id, source="station")
-        for unit, stage in zip(units, ("welded", "soldered", "tested_ok"), strict=True)
+        for unit, stage in zip(units, ("assembled", "welded", "soldered", "tested_ok"), strict=True)
     )
     await db.flush()
 
@@ -64,11 +64,15 @@ async def test_todays_counts_are_aggregates_and_carry_no_names(db, client, make_
 
     assert resp.status_code == 200
     after = resp.json()["data"]
-    assert set(after) == {"welded", "soldered", "ready"}
+    # The first tile came off the wall with «П-0» (19.09.2026), when it counted
+    # printed labels under the word «Зібрано», and came back with «П-1»
+    # (20.09.2026) counting the assembly scan it was always named for.
+    assert set(after) == {"assembled", "welded", "soldered", "ready"}
     # Every value a bare count: a later field that nested rows would carry
     # names or serials, and must fail here before it reaches the TV.
     assert all(type(value) is int for value in after.values())
     assert {key: after[key] - before[key] for key in after} == {
+        "assembled": 1,
         "welded": 1,
         "soldered": 1,
         "ready": 1,

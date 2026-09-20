@@ -8,10 +8,16 @@ decided its place in the flow -- asks the person standing at it, and the
 answer comes from «Довідник посад» through `print_roles.production_role_for`,
 never from a second post list.
 
-Assembly and testing are never answered by a post: the assembly table mints
-rather than scans, and the testing bench belongs to whoever stands at it, not to
-a post of its own. So a kind-less table neither mints nor gives a verdict, and
-both of those read the stored kind directly.
+Assembly and testing are never answered by a post: the assembly bench belongs
+to whoever fills the holders standing on it, and the testing bench to whoever
+is at it -- neither is a place a post carries in «Довідник посад». So a
+kind-less table neither mints nor gives a verdict, and both of those read the
+stored kind directly.
+
+Assembly does record a stage since «П-1» (20.09.2026): a printed label is paper
+until somebody scans it on a filled holder, and that scan is what «зібрано»
+counts from. It is a table whose kind is set, so it changes nothing about the
+question this file asks.
 
 Every refusal is asserted verbatim: the station prints a conflict's `detail`
 as it is, and a sentence that drifted would be a sentence nobody approved.
@@ -42,7 +48,6 @@ from services.ws_manager import manager
 
 pytestmark = pytest.mark.db
 
-NO_STAGES_HERE = "На цьому столі не сканують етапи — це стіл «{label}»."
 TABLE_KIND_UNSET_UNBOUND = (
     "За столом «{label}» етап не задано, і за ним ніхто не закріплений. "
     "Відскануйте QR стола своїм телефоном або попросіть бригадира задати етап цьому столу."
@@ -76,7 +81,12 @@ async def make_workplace(db, kind: str | None) -> Workplace:
     return workplace
 
 
-async def make_unit(db, stage: str = "assembled") -> BatteryUnit:
+async def make_unit(db, stage: str = "printed") -> BatteryUnit:
+    """A unit where a mint leaves it, unless the caller asks for somewhere else.
+
+    `printed` since «П-1» (20.09.2026): a serial is paper until somebody scans
+    it on a filled holder, so a test that needs a pack asks for one by name.
+    """
     battery = BatteryConfig(name=f"PRO-EK-{uuid.uuid4().hex[:8]}", norm=1)
     db.add(battery)
     await db.flush()
@@ -137,7 +147,7 @@ async def test_a_solderer_at_a_welding_table_welds(db, make_worker):
     solderer = await make_worker("worker", specialization="solderer")
     table = await make_workplace(db, "welding")
     await production.bind_worker(db, solderer, table.code)
-    unit = await make_unit(db)
+    unit = await make_unit(db, stage="assembled")
 
     result = await production.record_scan(db, unit.serial, table.code)
 
@@ -164,16 +174,22 @@ async def test_a_testing_table_asks_for_a_verdict(db, make_worker):
     assert refused.value.detail == TESTING_NEEDS_VERDICT
 
 
-async def test_an_assembly_table_scans_no_stage(db, make_worker):
+async def test_an_assembly_table_records_the_holder_somebody_filled(db, make_worker):
+    """It minted and recorded nothing until «П-1» (20.09.2026).
+
+    This test asserted the «не сканують етапи» sentence then. A label is paper
+    until somebody scans it on a filled holder, so the bench now writes the one
+    stage that says «this number is a pack» -- and it is the table's own kind
+    that says so, never the welder's post standing at it.
+    """
     worker = await make_worker("worker", specialization="welder")
     table = await make_workplace(db, "assembly")
     await production.bind_worker(db, worker, table.code)
     unit = await make_unit(db)
 
-    with pytest.raises(ConflictError) as refused:
-        await production.record_scan(db, unit.serial, table.code)
+    result = await production.record_scan(db, unit.serial, table.code)
 
-    assert refused.value.detail == NO_STAGES_HERE.format(label=table.label_uk)
+    assert result["unit"]["current_stage"] == "assembled"
 
 
 # --------------------------------------------------------------------------
@@ -268,7 +284,7 @@ async def test_a_kindless_table_with_nobody_at_it_names_both_repairs(db):
 
     assert refused.value.detail == TABLE_KIND_UNSET_UNBOUND.format(label=table.label_uk)
     assert (await db.execute(select(BatteryUnit).where(BatteryUnit.id == unit.id))).scalar_one()
-    assert unit.current_stage == "assembled"
+    assert unit.current_stage == "printed"
 
 
 # --------------------------------------------------------------------------

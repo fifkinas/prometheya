@@ -417,6 +417,18 @@ CONSTRAINT_MESSAGES = {
         "Виріб зі сканами не можна видалити — сканування зберігаються назавжди"
     ),
     "fk_stage_events_workplace": "Такого столу немає — перевірте код на наклейці",
+    # Batch «П»: a printed label is a blank until somebody scans it on a pack
+    # («П-1»), and one nobody used is thrown away and later erased («П-8»).
+    "ck_battery_units_discarded_fields": (
+        "Дату й ім'я списання вказують лише для викинутої етикетки, і завжди разом"
+    ),
+    "uq_erased_labels_serial": "Такий номер уже стерто",
+    "ck_erased_labels_serial": "Стерта етикетка має номер рівно з 10 цифр",
+    "ck_erased_labels_order": ("Дати стертої етикетки йдуть по порядку: друк, викидання, стирання"),
+    "ck_erased_labels_reprints": "Кількість передруків стертої етикетки не може бути від'ємною",
+    "fk_erased_labels_battery": (
+        "У цієї батареї є стерті етикетки — картку не можна видалити, лише зняти з виробництва"
+    ),
     # «З-11», the instructions. The five CHECK sentences are the plan's; the
     # foreign keys are what a race with a deleted post, card or instruction
     # trips over.

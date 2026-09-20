@@ -30,23 +30,37 @@ interface Envelope {
     data: unknown;
 }
 
-/** Where a unit stands now. `scrapped` is final; `defect` waits for the foreman. */
+/**
+ * Where a unit stands now.
+ *
+ * `printed` is the first stage and is not work at all: the serial exists and
+ * its sticker came off the roll («П-1», 20.09.2026). `assembled` is what the
+ * assembly bench records when it scans that sticker on a filled holder — so
+ * the two of them are the paper and the pack, and the board can finally tell
+ * them apart. `discarded` is a label binned unused («П-8»), kept as a row so
+ * that no bench ever accepts it again. `scrapped` is final; `defect` waits
+ * for the foreman.
+ */
 export const UnitStageSchema = z.enum([
+    'printed',
     'assembled',
     'welded',
     'soldered',
     'ready',
     'defect',
     'scrapped',
+    'discarded',
 ]);
 export type UnitStage = z.infer<typeof UnitStageSchema>;
 
 /**
  * What one scan recorded. Deliberately a different list from `UnitStage`:
  * testing produces a verdict (`tested_ok` / `tested_defect`) rather than a
- * stage, and a reprint is an event that moves the unit nowhere.
+ * stage, and a reprint is an event that moves the unit nowhere. `printed`
+ * and `discarded` are absent for the same reason — nobody scans a blank.
  */
 export const EventStageSchema = z.enum([
+    'assembled',
     'welded',
     'soldered',
     'tested_ok',
@@ -164,8 +178,14 @@ export const ScanEventSchema = z.object({
 });
 export type ScanEvent = z.infer<typeof ScanEventSchema>;
 
-/** The four event counts, shared by the worker page and the dashboard rows. */
+/**
+ * The five event counts, shared by the worker page and the dashboard rows.
+ *
+ * `assembled` joined them with «П-1»: the assembly bench scans now, so the
+ * person who fills cell holders has a figure here like everybody else.
+ */
 const EventCountsSchema = z.object({
+    assembled: z.number().int(),
     welded: z.number().int(),
     soldered: z.number().int(),
     tested_ok: z.number().int(),
@@ -176,7 +196,7 @@ const EventCountsSchema = z.object({
  * One station's whole screen in one answer.
  *
  * `today.printed` is plant-wide, because a unit carries no workplace; the
- * other four are events recorded at THIS table today. A screen that put them
+ * other five are events recorded at THIS table today. A screen that put them
  * side by side under one heading would be comparing two different questions.
  * It counts labels minted, not packs built — the name says so since «П-0».
  */
@@ -288,6 +308,23 @@ export const CreateUnitsResultSchema = z.object({
 });
 export type CreateUnitsResult = z.infer<typeof CreateUnitsResultSchema>;
 
+/**
+ * What became of the serials a run just minted («П-1» D7).
+ *
+ * Asked of the server rather than remembered in the page: a Chromium
+ * restart empties the tab's memory, a second screen never had it, and the
+ * whole point of the row is to tell paper from packs hours later. A serial
+ * the list names and the database no longer holds is simply absent from the
+ * answer — an erased label, and the row then says so.
+ */
+export const UnitStateSchema = z.object({
+    serial: z.string(),
+    current_stage: UnitStageSchema,
+    /** The assembly scan of the CURRENT pass, or null while it is paper. */
+    assembled_at: z.string().nullable(),
+});
+export type UnitState = z.infer<typeof UnitStateSchema>;
+
 export const ReprintResultSchema = z.object({
     serial: z.string(),
     ...RunOutcomeSchema,
@@ -395,6 +432,7 @@ export const ProductionDashboardSchema = z.object({
         z.object({
             battery_id: z.number().int(),
             battery_name: z.string(),
+            assembled: z.number().int(),
             welded: z.number().int(),
             soldered: z.number().int(),
             ready: z.number().int(),
@@ -624,6 +662,35 @@ export interface DefectBody {
     defect_stage: string;
 }
 
+/**
+ * A sweep of the bin, by range and by person («П-8»).
+ *
+ * `worker_id` carries three answers, not two: a number picks one person's
+ * labels, `'unattributed'` picks the ones a free table minted and nobody
+ * owns, and null takes everybody in the range. `expected` is the figure the
+ * confirm showed -- the server recounts under a lock and refuses a mismatch
+ * rather than sweeping a number the person never saw.
+ */
+export interface LabelDiscardBody {
+    start: string;
+    end: string;
+    worker_id?: number | 'unattributed' | null;
+    expected: number;
+}
+
+/**
+ * The same shape on the discard clock («П-8», the hard erase).
+ *
+ * The days are when the labels were binned, not when they were printed:
+ * «empty what has sat in the bin a week» is a question about the bin.
+ */
+export interface LabelEraseBody {
+    discarded_from: string;
+    discarded_to: string;
+    worker_id?: number | 'unattributed' | null;
+    expected: number;
+}
+
 /** One article's share of the labels printed over the range. */
 export const PrintedByBatterySchema = z.object({
     battery_id: z.number().int(),
@@ -677,6 +744,15 @@ export const PrintedLabelsSchema = z.object({
     start: z.string(),
     end: z.string(),
     total: z.number().int(),
+    /** Of `total`: printed, never binned, and no bench has read them yet. */
+    unscanned: z.number().int(),
+    /** Binned unused and recoverable from «Викинуті» («П-8»). */
+    discarded: z.number().int(),
+    /**
+     * Erased for good, counted back in here by the day they were PRINTED, so
+     * emptying the bin never moves «надруковано» for a day already read.
+     */
+    erased: z.number().int(),
     unattributed: z.number().int(),
     runs_total: z.number().int(),
     requested_total: z.number().int(),
@@ -688,8 +764,142 @@ export const PrintedLabelsSchema = z.object({
 });
 export type PrintedLabels = z.infer<typeof PrintedLabelsSchema>;
 
+/** One label in the bin or the tombstone, as both lists draw it. */
+const BinnedLabelSchema = z.object({
+    serial: z.string(),
+    battery_id: z.number().int().nullable(),
+    battery_name: z.string(),
+    printed_at: z.string().nullable(),
+    worker_id: z.number().int().nullable(),
+    worker_name: z.string().nullable(),
+});
+
+/**
+ * «Викинуті»: the bin, sweep by sweep.
+ *
+ * Grouped because a sweep is how the bin is undone — one tap puts back every
+ * label of one discard, which is the shape of the mistake being repaired
+ * («I binned the wrong day»), not of one stray serial.
+ */
+export const DiscardedLabelsSchema = z.object({
+    start: z.string(),
+    end: z.string(),
+    total: z.number().int(),
+    shown: z.number().int(),
+    limit: z.number().int(),
+    groups: z.array(
+        z.object({
+            discarded_at: z.string().nullable(),
+            discarded_by_name: z.string().nullable(),
+            count: z.number().int(),
+            labels: z.array(BinnedLabelSchema),
+        }),
+    ),
+});
+export type DiscardedLabels = z.infer<typeof DiscardedLabelsSchema>;
+
+/**
+ * «Стерті»: the tombstone, flat and newest first.
+ *
+ * No grouping and no restore: these rows are the only trace left of a label
+ * whose unit is gone, and they are what keeps «надруковано» for a past day
+ * from moving when somebody empties the bin.
+ */
+export const ErasedLabelsSchema = z.object({
+    start: z.string(),
+    end: z.string(),
+    total: z.number().int(),
+    shown: z.number().int(),
+    limit: z.number().int(),
+    labels: z.array(
+        BinnedLabelSchema.extend({
+            discarded_at: z.string().nullable(),
+            discarded_by_name: z.string().nullable(),
+            erased_at: z.string().nullable(),
+            erased_by_name: z.string().nullable(),
+            reprints: z.number().int(),
+        }),
+    ),
+});
+export type ErasedLabels = z.infer<typeof ErasedLabelsSchema>;
+
+/**
+ * What an erase would take, asked before anything is taken.
+ *
+ * The panel cannot count this for itself. Two of the four fences the
+ * erase applies are invisible to the bin's own list — a scan anywhere in
+ * a pack's history, and a serial an unfinished run still owes paper for —
+ * so a screen counting by age alone would put a number on the button that
+ * the write then refuses, every time and for everybody.
+ *
+ * `refusal` carries the backend's own sentence when there is nothing to
+ * press: a range whose newest day is still too young, or one with nothing
+ * old enough in it. The panel draws that sentence instead of a dead
+ * button, and never writes its own words for a rule it does not own.
+ */
+export const ErasableLabelsSchema = z.object({
+    start: z.string(),
+    end: z.string(),
+    safe_end: z.string(),
+    erasable: z.number().int(),
+    blocked_scanned: z.number().int(),
+    blocked_owed: z.number().int(),
+    refusal: z.string().nullable(),
+});
+export type ErasableLabels = z.infer<typeof ErasableLabelsSchema>;
+
+/**
+ * What a sweep did, for the toast that has to say what changed.
+ *
+ * One of the three counts comes back, named after the act. The two
+ * `blocked_*` figures are the erase's residue: labels the sweep left in the
+ * bin because a station scanned them, or because a run still owes them a
+ * print. They default to zero so a discard or a restore -- which return
+ * neither -- reads as «nothing left behind», which is the truth for them.
+ */
+export const LabelSweepResultSchema = z.object({
+    discarded: z.number().int().optional(),
+    restored: z.number().int().optional(),
+    erased: z.number().int().optional(),
+    serials: z.array(z.string()).default([]),
+    by_battery: z.array(PrintedByBatterySchema).default([]),
+    blocked_scanned: z.number().int().default(0),
+    blocked_owed: z.number().int().default(0),
+});
+export type LabelSweepResult = z.infer<typeof LabelSweepResultSchema>;
+
 /** `?date=` when a day is named; absent means today in Kyiv, decided by the server. */
 const dayQuery = (date?: string): string => (date ? `?date=${encodeURIComponent(date)}` : '');
+
+/** Both ends of a range, both inclusive Kyiv days. */
+const rangeQuery = (start: string, end: string): string =>
+    `?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
+
+/**
+ * The erasable read's query: both ends optional, on the discard clock.
+ *
+ * Absent ends are how «Стерти все, що старше 7 днів» asks its question —
+ * the panel cannot know which days are old enough until the server has
+ * answered once, so it asks without naming any.
+ */
+const erasableQuery = (
+    discardedFrom?: string,
+    discardedTo?: string,
+    workerId?: number | 'unattributed' | null,
+): string => {
+    const params = new URLSearchParams();
+    if (discardedFrom) params.set('discarded_from', discardedFrom);
+    if (discardedTo) params.set('discarded_to', discardedTo);
+    if (workerId !== undefined && workerId !== null) {
+        params.set('worker_id', String(workerId));
+    }
+    const tail = params.toString();
+    return tail ? `?${tail}` : '';
+};
+
+/** The serials a read asks about, comma-separated the way the route parses them. */
+const serialsQuery = (serials: string[]): string =>
+    `?serials=${encodeURIComponent(serials.join(','))}`;
 
 const unitPath = (serial: string): string => `${BASE}/units/${encodeURIComponent(serial)}`;
 
@@ -752,6 +962,20 @@ export const productionApi = {
             workplace_code: workplaceCode,
         });
         return validate(ReprintResultSchema, res.data, 'production/units/reprint');
+    },
+
+    /**
+     * What became of a run's serials («П-1»): paper, pack, or gone.
+     *
+     * An empty list asks nothing of the server. A serial it no longer holds
+     * is left out of the answer rather than refusing the whole list, so the
+     * caller pairs the rows against its own serials and draws the missing
+     * ones as erased -- never one row per serial by position.
+     */
+    getUnitStates: async (serials: string[]): Promise<UnitState[]> => {
+        if (serials.length === 0) return [];
+        const res = await api.get<Envelope>(`${BASE}/units${serialsQuery(serials)}`);
+        return validateList(UnitStateSchema, res.data ?? [], 'production/units');
     },
 
     scan: async (body: ScanBody): Promise<ScanResult> => {
@@ -847,9 +1071,75 @@ export const productionApi = {
      * Ukrainian sentence on a 422, which the card shows verbatim.
      */
     getPrinted: async (start: string, end: string): Promise<PrintedLabels> => {
-        const query = `?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
-        const res = await api.get<Envelope>(`${BASE}/printed${query}`);
+        const res = await api.get<Envelope>(`${BASE}/printed${rangeQuery(start, end)}`);
         return validate(PrintedLabelsSchema, res.data, 'production/printed');
+    },
+
+    /**
+     * «Викинуті»: the bin over a range of discard days, sweep by sweep.
+     *
+     * The range is when the labels were binned, not when they were printed --
+     * the card above it counts paper, this list counts an act.
+     */
+    getDiscarded: async (start: string, end: string): Promise<DiscardedLabels> => {
+        const res = await api.get<Envelope>(`${BASE}/printed/discarded${rangeQuery(start, end)}`);
+        return validate(DiscardedLabelsSchema, res.data, 'production/printed/discarded');
+    },
+
+    /** «Стерті»: the tombstone, by the day each label was erased. */
+    getErased: async (start: string, end: string): Promise<ErasedLabels> => {
+        const res = await api.get<Envelope>(`${BASE}/printed/erased${rangeQuery(start, end)}`);
+        return validate(ErasedLabelsSchema, res.data, 'production/printed/erased');
+    },
+
+    /**
+     * How many binned labels an erase would take now, and what holds the rest.
+     *
+     * Asked before the confirm is drawn, because the confirm names both
+     * numbers: how many would go, and how many stay behind because a bench
+     * scanned them. Behind the erase right, so a viewer without it never
+     * asks and reads the refusal sentence on the card instead.
+     */
+    getErasable: async (
+        discardedFrom?: string,
+        discardedTo?: string,
+        workerId?: number | 'unattributed' | null,
+    ): Promise<ErasableLabels> => {
+        const res = await api.get<Envelope>(
+            `${BASE}/printed/erasable${erasableQuery(discardedFrom, discardedTo, workerId)}`,
+        );
+        return validate(ErasableLabelsSchema, res.data, 'production/printed/erasable');
+    },
+
+    /**
+     * Bin somebody's unscanned labels («П-8», the soft mode).
+     *
+     * Reversible by «Повернути»: the numbers stay in the database, no bench
+     * takes them, and «надруковано» for those days does not move.
+     */
+    discardPrinted: async (body: LabelDiscardBody): Promise<LabelSweepResult> => {
+        const res = await api.post<Envelope>(`${BASE}/printed/discard`, body);
+        return validate(LabelSweepResultSchema, res.data, 'production/printed/discard');
+    },
+
+    /** Put serials back from the bin -- one row, or a whole sweep's list. */
+    restorePrinted: async (serials: string[]): Promise<LabelSweepResult> => {
+        const res = await api.post<Envelope>(`${BASE}/printed/restore`, { serials });
+        return validate(LabelSweepResultSchema, res.data, 'production/printed/restore');
+    },
+
+    /**
+     * Erase binned labels for good («П-8», the hard mode, rank 6 only).
+     *
+     * The rows leave the database and only the tombstone remains, so
+     * «Повернути» stops working for them. The answer's `blocked_*` figures
+     * are what the sweep left behind -- labels a bench scanned, or ones a run
+     * still owes a print -- and the screen names both rather than reporting
+     * a count that is short for reasons nobody can see.
+     */
+    erasePrinted: async (body: LabelEraseBody): Promise<LabelSweepResult> => {
+        const res = await api.post<Envelope>(`${BASE}/printed/erase`, body);
+        return validate(LabelSweepResultSchema, res.data, 'production/printed/erase');
     },
 
     getReconciliation: async (date?: string): Promise<Reconciliation> => {
@@ -952,6 +1242,13 @@ export const productionApi = {
             quantity,
         });
         return validate(CreateUnitsResultSchema, res.data, 'production/my-table/units');
+    },
+
+    /** The same read as the wall's, behind the phone's own gate. */
+    getMyTableUnitStates: async (serials: string[]): Promise<UnitState[]> => {
+        if (serials.length === 0) return [];
+        const res = await api.get<Envelope>(`${BASE}/my-table/units${serialsQuery(serials)}`);
+        return validateList(UnitStateSchema, res.data ?? [], 'production/my-table/units');
     },
 
     /** One label again, for a sticker that came out and got scuffed. */

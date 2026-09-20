@@ -242,3 +242,23 @@ async def test_bind_rate_is_the_share_of_scans_somebody_was_bound_for(db, make_w
     assert totals["unattributed"] == 1
     assert totals["bind_rate"] == 0.75
     assert totals["scanned"] == 2
+
+
+async def test_an_assembly_scan_moves_the_rate_and_adds_no_row(db, make_worker, card, scan):
+    """Since «П-1» the assembly bench scans, so its scans are work somebody is bound for.
+
+    They are not a paid task, though: the foreman's book has no assembly line to
+    meet, so the scan counts in the rate and stays out of the rows. A board that
+    added it as a row would show a delta of +N against a book that can never
+    hold it.
+    """
+    worker = await make_worker()
+    await scan(card, "assembled", worker, 1)
+    await scan(card, "assembled", None, 1)
+    await scan(card, "welded", worker, 1)
+
+    totals = (await production_reads.reconcile(db, DAY))["totals"]
+
+    assert totals["unattributed"] == 1
+    assert totals["bind_rate"] == round(2 / 3, 4)
+    assert totals["scanned"] == 1

@@ -404,3 +404,58 @@ async def test_the_picker_needs_a_table_too(client, db, make_worker, auth_cookie
 
     assert resp.status_code == 409
     assert resp.json()["detail"] == production.NOT_BOUND
+
+
+# --------------------------------------------------------------------------
+# Reading the run back
+# --------------------------------------------------------------------------
+
+
+async def test_the_phone_reads_back_which_of_its_labels_became_packs(
+    client, db, make_worker, auth_cookie, printer
+):
+    """«П-1» D7 on the phone: the same read, behind the binding's own gate.
+
+    The cabinet shows a run printed minutes ago, and a reload leaves it with
+    nothing but the serials. It asks the database which of them a bench has
+    read, and gets the answer in the order it asked — the order the labels
+    came off the printer.
+    """
+    worker = await make_worker("worker", specialization="assembler")
+    table = await make_workplace(db)
+    battery = await make_battery(db)
+    await bind(db, worker, table)
+    minted = await production.create_units(db, table.code, battery.id, 2, actor=worker)
+    blank, pack = (unit["serial"] for unit in minted["units"])
+    await production.record_scan(db, pack, table.code)
+
+    resp = await client.get(
+        UNITS, params={"serials": f"{pack},{blank}"}, headers=auth_cookie(worker)
+    )
+
+    assert resp.status_code == 200, resp.text
+    rows = resp.json()["data"]
+    assert [row["serial"] for row in rows] == [pack, blank]
+    assert [row["current_stage"] for row in rows] == ["assembled", "printed"]
+    assert rows[0]["assembled_at"] is not None
+    assert rows[1]["assembled_at"] is None
+
+
+async def test_the_run_is_read_back_only_from_the_factory_network(
+    client, db, make_worker, auth_cookie
+):
+    """The read stands behind the print path's own gate, not a weaker one.
+
+    A serial names the article somebody is building and the minute they built
+    it; the phone that asks is a phone inside the plant, signed in.
+    """
+    worker = await make_worker("worker", specialization="assembler")
+
+    off_lan = await client.get(
+        UNITS, params={"serials": "0000000018"}, headers={**auth_cookie(worker), **WAN}
+    )
+    signed_out = await client.get(UNITS, params={"serials": "0000000018"})
+
+    assert off_lan.status_code == 403
+    assert off_lan.json()["detail"] == BIND_OFF_LAN
+    assert signed_out.status_code == 401

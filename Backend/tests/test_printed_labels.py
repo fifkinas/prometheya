@@ -67,16 +67,23 @@ def make_table(db):
 
 @pytest.fixture
 def mint(db):
-    """One label, on a day of its own choosing — `created_at` is what the card reads."""
+    """One label, on a day of its own choosing — `created_at` is what the card reads.
 
-    async def _mint(card, when: datetime, worker=None, count: int = 1) -> None:
+    A minted label stands at `printed` until the assembly bench scans it
+    («П-1», 20.09.2026), so that is the fixture's default; a test that needs
+    a pack somebody has already built asks for the stage it wants.
+    """
+
+    async def _mint(
+        card, when: datetime, worker=None, count: int = 1, stage: str = "printed"
+    ) -> None:
         for _ in range(count):
             n = (await db.execute(_NEXT_SERIAL)).scalar_one()
             db.add(
                 BatteryUnit(
                     serial=mint_serial(n),
                     battery_id=card.id,
-                    current_stage="assembled",
+                    current_stage=stage,
                     created_at=when,
                     created_by_id=worker.id if worker is not None else None,
                 )
@@ -112,7 +119,7 @@ async def test_the_labels_of_a_day_are_counted_split_and_credited(db, make_worke
     one = await make_card("PRO-PRN-AAA")
     two = await make_card("PRO-PRN-BBB")
     await mint(one, at(MONDAY), packer, count=3)
-    await mint(two, at(MONDAY, hour=14), packer, count=1)
+    await mint(two, at(MONDAY, hour=14), packer, count=1, stage="assembled")
     # The day before and the day after are outside the range on purpose.
     await mint(one, at(MONDAY - timedelta(days=1)), packer)
     await mint(one, at(TUESDAY), packer)
@@ -130,6 +137,8 @@ async def test_the_labels_of_a_day_are_counted_split_and_credited(db, make_worke
         {"worker_id": packer.id, "worker_name": packer.full_name, "count": 4}
     ]
     assert data["unattributed"] == 0
+    # Three of the four are still paper: one holder was filled and scanned.
+    assert data["unscanned"] == 3
 
 
 async def test_labels_minted_at_a_table_nobody_held_belong_to_nobody(
@@ -246,6 +255,9 @@ async def test_the_card_needs_view_production_and_answers_today_by_default(
         "start",
         "end",
         "total",
+        "unscanned",
+        "discarded",
+        "erased",
         "unattributed",
         "runs_total",
         "requested_total",

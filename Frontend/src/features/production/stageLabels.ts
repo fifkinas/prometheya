@@ -14,22 +14,31 @@ import type { EventStage, StationKind, UnitStage } from '@/api/production.api';
  */
 
 /**
- * `assembled` is the stage `create_units` stamps at the mint, so a unit
- * standing there means a label was printed and nothing else — nobody has yet
- * put it on a filled holder, and no scan records that they have («П-1»). It
- * read «Зібрано» until 19.09.2026, when the owner saw «ЗІБРАНО 13» over
- * thirteen printed stickers. The database literal is unchanged; the word is.
+ * Paper and packs, told apart by the word («П-1» + «П-8», 20.09.2026).
+ *
+ * A minted serial now stands at `printed` and nothing else: a label came
+ * off the roll and nobody has put it on a filled holder yet. `assembled` is
+ * the assembly bench having scanned one, so «Зібрано» is back to meaning
+ * what it says — it had to be taken off the mint stage on 19.09.2026, when
+ * the owner read «ЗІБРАНО 13» over thirteen printed stickers. `discarded`
+ * is paper somebody threw away; the number survives, and no bench takes it.
  */
 export const UNIT_STAGE_LABELS: Record<UnitStage, string> = {
-    assembled: 'Надруковано',
+    printed: 'Надруковано',
+    assembled: 'Зібрано',
     welded: 'Зварено',
     soldered: 'Спаяно',
     ready: 'Готово',
     defect: 'Брак',
     scrapped: 'Списано',
+    discarded: 'Викинуто',
 };
 
+// `printed` and `discarded` are missing here on purpose: nobody scans a
+// blank, and nobody scans a label in the bin. Both are stages a unit can
+// stand at, never events a bench recorded.
 export const EVENT_STAGE_LABELS: Record<EventStage, string> = {
+    assembled: 'Зібрано',
     welded: 'Зварено',
     soldered: 'Спаяно',
     tested_ok: 'ВТК: готово',

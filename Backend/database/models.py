@@ -2588,7 +2588,9 @@ class Workplace(Base):
     `label_uk` is what people read («Зварка 2») and may be renamed freely.
 
     `station_kind` is which stage a scan at this table records. `assembly`
-    mints serials and scans nothing; NULL is a bench nobody has placed in the
+    mints serials and scans the filled holder once («П-1», 20.09.2026): a
+    printed label is a blank until somebody scans it there on a pack, and that
+    scan is what «зібрано» counts. NULL is a bench nobody has placed in the
     flow yet, and there the stage is the trade of whoever is standing at it
     («О-4», `production_service._effective_kind`) — a table that names its own
     kind always wins, because that kind is what the foreman set.
@@ -2756,13 +2758,15 @@ class BatteryUnit(Base):
         nullable=True,
     )
     current_stage: Mapped[str] = mapped_column(
-        String(16), server_default=sa_text("'assembled'"), nullable=False
+        String(16), server_default=sa_text("'printed'"), nullable=False
     )
     rework_pass: Mapped[int] = mapped_column(
         SmallInteger, default=1, server_default=sa_text("1"), nullable=False
     )
     defect_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     defect_stage: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    discarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    discarded_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -2776,7 +2780,8 @@ class BatteryUnit(Base):
         UniqueConstraint("serial", name="uq_battery_units_serial"),
         CheckConstraint("serial ~ '^[0-9]{10}$'", name="ck_battery_units_serial"),
         CheckConstraint(
-            "current_stage IN ('assembled', 'welded', 'soldered', 'ready', 'defect', 'scrapped')",
+            "current_stage IN ('printed', 'assembled', 'welded', 'soldered', 'ready', "
+            "'defect', 'scrapped', 'discarded')",
             name="ck_battery_units_stage",
         ),
         CheckConstraint("rework_pass BETWEEN 1 AND 9", name="ck_battery_units_rework_pass"),
@@ -2784,6 +2789,11 @@ class BatteryUnit(Base):
             "current_stage IN ('defect', 'scrapped') "
             "OR (defect_reason IS NULL AND defect_stage IS NULL)",
             name="ck_battery_units_defect_fields",
+        ),
+        CheckConstraint(
+            "(current_stage = 'discarded') = (discarded_at IS NOT NULL) "
+            "AND (discarded_at IS NULL) = (discarded_by_name IS NULL)",
+            name="ck_battery_units_discarded_fields",
         ),
         # The board: work in progress by stage, and one article's packs by day.
         Index("ix_battery_units_stage_created", "current_stage", "created_at"),
@@ -2795,7 +2805,10 @@ class StageEvent(Base):
     """One scan: this pack passed this stage, at this table, under this person.
 
     Append-only, and `unit_id` is RESTRICT: a scan is a fact about a physical
-    object, and deleting the object may not erase it. `specialization_code` is
+    object, and deleting the object may not erase it. One exception, «П-8»
+    (20.09.2026): a label erased for good takes its `reprint` rows with it,
+    because a reprint is a fact about paper and the paper is being thrown
+    away. The count survives on `erased_labels.reprints`; no scan ever does. `specialization_code` is
     copied at scan time and is not a key: `battery_role_bonuses` is priced per
     post, and a promotion next month must not reprice last month's scans (the
     `work_logs.defect_reason` precedent). `worker_id` is NULL when nobody was
@@ -2841,7 +2854,7 @@ class StageEvent(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "stage IN ('welded', 'soldered', 'tested_ok', 'tested_defect', 'reprint')",
+            "stage IN ('assembled', 'welded', 'soldered', 'tested_ok', 'tested_defect', 'reprint')",
             name="ck_stage_events_stage",
         ),
         CheckConstraint(
@@ -2868,8 +2881,72 @@ class StageEvent(Base):
             "stage",
             "pass_no",
             unique=True,
-            postgresql_where=sa_text("stage IN ('welded', 'soldered')"),
+            postgresql_where=sa_text("stage IN ('assembled', 'welded', 'soldered')"),
         ),
+    )
+
+
+class ErasedLabel(Base):
+    """A label erased for good: the row is gone, the fact that it existed is not.
+
+    Batch «П», item «П-8» (20.09.2026). A live label is a `battery_units` row;
+    one discarded and then erased leaves this tombstone instead, so that
+    «надруковано» for a past day keeps the number it always had. Every printed
+    figure folds these rows back in by `printed_at` — erasing paper that was
+    spent must not rewrite how much paper was spent.
+
+    `serial` is unique because the sequence never hands a number out twice, not
+    because this row is what stops it: `battery_unit_serial_seq` burns numbers
+    on rollback and moves on regardless. The constraint records the invariant;
+    it does not enforce it upstream.
+
+    `battery_name`, `printed_by_name`, `discarded_by_name` and `erased_by_name`
+    are text copies, the `work_logs.defect_reason` rule: a card renamed or a
+    person deleted next month must not rewrite who printed this label in March.
+    `battery_id` is RESTRICT for the reason `battery_units.battery_id` is — a
+    card with erased labels is taken out of production, never deleted.
+    `reprints` is how many `reprint` events went with the label; those rows are
+    deleted with it, and this number is all that is left of them.
+    """
+
+    __tablename__ = "erased_labels"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    serial: Mapped[str] = mapped_column(String(10), nullable=False)
+    battery_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("battery_configs.id", name="fk_erased_labels_battery", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    battery_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    printed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    printed_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_erased_labels_printed_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+    printed_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    discarded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    discarded_by_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    erased_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    erased_by_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    reprints: Mapped[int] = mapped_column(
+        SmallInteger, default=0, server_default=sa_text("0"), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("serial", name="uq_erased_labels_serial"),
+        CheckConstraint("serial ~ '^[0-9]{10}$'", name="ck_erased_labels_serial"),
+        CheckConstraint(
+            "printed_at <= discarded_at AND discarded_at <= erased_at",
+            name="ck_erased_labels_order",
+        ),
+        CheckConstraint("reprints >= 0", name="ck_erased_labels_reprints"),
+        # The list («Стерті»), the print figures that fold these rows back in,
+        # and one person's own erased labels.
+        Index("ix_erased_labels_erased", "erased_at"),
+        Index("ix_erased_labels_printed", "printed_at"),
+        Index("ix_erased_labels_printed_by", "printed_by_id", "printed_at"),
     )
 
 

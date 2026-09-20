@@ -248,6 +248,38 @@ async def test_a_pack_nobody_was_bound_for_is_credited_to_nobody(
     assert data["printed_by_battery"] == []
 
 
+async def test_an_assembly_scan_credits_the_scanner_not_the_printer(
+    client, db, make_worker, auth_cookie
+):
+    """«Надруковано» and «зібрано» are two people's facts more often than one.
+
+    The mint credits whoever pressed «Друкувати»; the scan credits whoever
+    holds the table when the filled holder is read. A shift that prints in the
+    morning and assembles after lunch would put both figures on the morning's
+    person if the scan followed the label instead of the binding.
+    """
+    printed_by = await make_worker("worker", specialization="assembler")
+    scanned_by = await make_worker("worker", specialization="assembler")
+    table = await make_workplace(db)
+    battery = await make_battery(db)
+    binding = await bind(db, printed_by, table)
+    minted = await production.create_units(db, table.code, battery.id, 2, actor=printed_by)
+    binding.released_at = now_kyiv()
+    binding.release_reason = "left"
+    await bind(db, scanned_by, table)
+    await production.record_scan(db, minted["units"][0]["serial"], table.code)
+
+    mint_day = (await client.get(PRODUCTION, headers=auth_cookie(printed_by))).json()["data"]
+    scan_day = (await client.get(PRODUCTION, headers=auth_cookie(scanned_by))).json()["data"]
+
+    assert mint_day["counts"]["printed"] == 2
+    assert mint_day["counts"]["assembled"] == 0
+    assert scan_day["counts"]["printed"] == 0
+    assert scan_day["counts"]["assembled"] == 1
+    # The pack the second person scanned is in his own list, under its stage.
+    assert [event["stage"] for event in scan_day["events"]] == ["assembled"]
+
+
 async def test_a_persons_scans_are_their_own_and_carry_no_bookkeeping(
     client, db, make_worker, auth_cookie
 ):

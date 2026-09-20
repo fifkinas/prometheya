@@ -7,6 +7,7 @@ import { productionApi, type CreateUnitsResult } from '@/api/production.api';
 import { Button, Card } from '@/components/ui';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
 import { printerLine } from '@/features/production/printerLine';
+import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatKyivMoment } from '@/features/workplace/kyivTime';
 import { todayKyivISO } from '@/lib/date';
@@ -78,6 +79,20 @@ export function TableTab({ table, onReleased }: TableTabProps) {
         staleTime: 30_000,
     });
 
+    /** The run on screen: the serials whose fate the rows below draw. */
+    const serials = batch?.units.map(({ serial }) => serial) ?? [];
+
+    const unitStates = useQuery({
+        queryKey: productionKeys.units(serials),
+        queryFn: () => productionApi.getMyTableUnitStates(serials),
+        enabled: serials.length > 0,
+        // The scan happens at the bench, not here: the assembler prints on
+        // the phone and then walks the holders past the scanner. Half a
+        // minute is the station's own cadence, so both screens answer the
+        // same question with the same freshness.
+        refetchInterval: 30_000,
+    });
+
     const current = table.current_battery;
     const selectedId = pickedId || (current ? String(current.id) : '');
     const quantity = /^\d+$/.test(quantityText) ? Number(quantityText) : Number.NaN;
@@ -87,6 +102,7 @@ export function TableTab({ table, onReleased }: TableTabProps) {
     const afterPrint = () => {
         void queryClient.invalidateQueries({ queryKey: authKeys.myTable() });
         void queryClient.invalidateQueries({ queryKey: authKeys.myProduction(todayKyivISO()) });
+        void queryClient.invalidateQueries({ queryKey: productionKeys.units(serials) });
     };
 
     const create = useMutation({
@@ -298,33 +314,54 @@ export function TableTab({ table, onReleased }: TableTabProps) {
                             )}
 
                             <ul className="flex flex-col divide-y divide-line">
-                                {batch.units.map(({ serial }) => (
-                                    <li
-                                        key={serial}
-                                        className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3"
-                                    >
-                                        <span className="text-lg font-semibold tnum text-ink">
-                                            {serial}
-                                        </span>
-                                        <Button
-                                            variant="secondary"
-                                            size="sm"
-                                            aria-label={`Передрукувати ${serial}`}
-                                            isLoading={
-                                                reprint.isPending && reprint.variables === serial
-                                            }
-                                            onClick={() => reprint.mutate(serial)}
+                                {batch.units.map(({ serial }) => {
+                                    const row = unitRow(serial, unitStates.data);
+                                    return (
+                                        <li
+                                            key={serial}
+                                            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3"
                                         >
-                                            Передрукувати
-                                        </Button>
-                                        {reprinted[serial] && (
-                                            <p className="basis-full text-sm text-ink-muted">
-                                                {reprinted[serial]}
-                                            </p>
-                                        )}
-                                    </li>
-                                ))}
+                                            <span className="text-lg font-semibold tnum text-ink">
+                                                {serial}
+                                            </span>
+                                            {row.text && (
+                                                <span
+                                                    className={`text-sm ${UNIT_ROW_TONE[row.tone]}`}
+                                                >
+                                                    {row.text}
+                                                </span>
+                                            )}
+                                            {row.reprintable && (
+                                                <Button
+                                                    variant="secondary"
+                                                    size="sm"
+                                                    aria-label={`Передрукувати ${serial}`}
+                                                    isLoading={
+                                                        reprint.isPending &&
+                                                        reprint.variables === serial
+                                                    }
+                                                    onClick={() => reprint.mutate(serial)}
+                                                >
+                                                    Передрукувати
+                                                </Button>
+                                            )}
+                                            {reprinted[serial] && (
+                                                <p className="basis-full text-sm text-ink-muted">
+                                                    {reprinted[serial]}
+                                                </p>
+                                            )}
+                                        </li>
+                                    );
+                                })}
                             </ul>
+
+                            {/* Said under the serials, where somebody who has just
+                                printed a run is looking: the phone makes numbers,
+                                the bench makes packs, and the rows above only move
+                                once the scanner has read them. */}
+                            <p className="text-sm text-ink-muted">
+                                Пакети сканують сканером на столі збирання — тут лише друк етикеток.
+                            </p>
                         </Card>
                     )}
                 </>

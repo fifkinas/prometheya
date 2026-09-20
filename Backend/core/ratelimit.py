@@ -93,6 +93,12 @@ class RateLimit:
     did nothing. Stack the address limit as a second, much looser dependency in
     that case; do not drop it.
 
+    `message` replaces the house 429 sentence for one bucket, with `{seconds}`
+    substituted from the same TTL the `Retry-After` header carries. Use it
+    where the person who trips a limit is a worker on a phone rather than a
+    probe: the sentence can then say what is safe and what happens next,
+    which the house text cannot. Every other bucket keeps the house text.
+
     It may be `async def`. Anything that has to read the request body must be —
     see the note in `__call__`.
 
@@ -107,6 +113,7 @@ class RateLimit:
         limit: int,
         window: int,
         key_by: Callable[[Request], str | Awaitable[str]] | None = None,
+        message: str | None = None,
     ):
         self.bucket = bucket
         # Limits can be tuned without a release: RATE_LIMIT_AUTH_LOGIN=50 and so on.
@@ -114,6 +121,7 @@ class RateLimit:
         self.limit = int(os.getenv(env_key, limit))
         self.window = int(os.getenv(f"{env_key}_WINDOW", window))
         self.key_by = key_by
+        self.message = message
 
     async def __call__(self, request: Request) -> None:
         if self.limit <= 0:
@@ -157,6 +165,10 @@ class RateLimit:
             )
             raise HTTPException(
                 status_code=429,
-                detail="Забагато спроб. Спробуйте пізніше.",
+                detail=(
+                    self.message.format(seconds=max(ttl, 1))
+                    if self.message
+                    else "Забагато спроб. Спробуйте пізніше."
+                ),
                 headers={"Retry-After": str(max(ttl, 1))},
             )

@@ -108,3 +108,44 @@ async def get_printed_labels(
     except ValueError as too_long:
         raise HTTPException(status_code=422, detail=str(too_long)) from too_long
     return {"status": "success", "data": data}
+
+
+@router.get("/printed/discarded", dependencies=[_view])
+async def get_discarded_labels(
+    start: date | None = _start,
+    end: date | None = _end,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """The bin: labels thrown away over a range, newest sweep first («П-8», 20.09.2026).
+
+    The range is on the discard clock, not the printer's — a person asking
+    «what did I bin this morning» means this morning, whatever day the paper
+    came off the roll. Rows are grouped by the sweep that binned them, which
+    is what «Повернути все зі списання 14:32» takes back in one tap.
+    """
+    today = today_kyiv()
+    try:
+        data = await production_reads.discarded_labels(db, start or today, end or today)
+    except ValueError as too_long:
+        raise HTTPException(status_code=422, detail=str(too_long)) from too_long
+    return {"status": "success", "data": data}
+
+
+@router.get("/printed/erased", dependencies=[_view])
+async def get_erased_labels(
+    start: date | None = _start,
+    end: date | None = _end,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """What was erased for good, and everything the rows still say about it.
+
+    Behind VIEW_PRODUCTION, not the erase right: erasing is rank 6, reading
+    what was erased is the floor's business. This list is the whole reason
+    «надруковано» for a past day does not move when the bin is emptied.
+    """
+    today = today_kyiv()
+    try:
+        data = await production_reads.erased_labels(db, start or today, end or today)
+    except ValueError as too_long:
+        raise HTTPException(status_code=422, detail=str(too_long)) from too_long
+    return {"status": "success", "data": data}

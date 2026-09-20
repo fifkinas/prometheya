@@ -1,7 +1,15 @@
 import { expect, test } from '@playwright/test';
 
 import { WEDGE_REPEAT_MS } from '../src/features/stations/useWedgeScanner.ts';
-import { literal, mintUnits, phone, readSeed, unlockStation, wedgeScan } from './fixtures.ts';
+import {
+    assembleUnits,
+    literal,
+    mintUnits,
+    phone,
+    readSeed,
+    unlockStation,
+    wedgeScan,
+} from './fixtures.ts';
 
 const NO_SCAN_YET = "Відскануйте етикетку виробу. Номер з'явиться тут.";
 
@@ -35,11 +43,27 @@ test('a wedge scan at welding is credited to the bound worker, a repeat is refus
         timeout: 40_000,
     });
 
-    const [credited, unwelded] = await mintUnits(page, seed, 2);
-    if (!credited || !unwelded) throw new Error('the assembly route minted fewer than two units');
+    const [credited, unwelded, blank] = await mintUnits(page, seed, 3);
+    if (!credited || !unwelded || !blank) {
+        throw new Error('the assembly route minted fewer than three units');
+    }
 
     const feedback = page.getByRole('status').filter({ hasText: 'Останнє сканування' });
     await expect(feedback).toContainText(NO_SCAN_YET);
+
+    // Since «П-1» a printed label is a blank. The welding bench refuses it and
+    // names the bench that turns it into a pack, so nothing is ever welded
+    // onto a number nobody scanned onto a filled holder.
+    await wedgeScan(page, blank);
+    await expect(feedback).toContainText(blank);
+    await expect(feedback).toContainText(
+        'Цей номер ще не зібрано: етикетку надруковано, але на столі збирання її не сканували. ' +
+            'Відскануйте пакет на столі збирання — і поверніться сюди. ' +
+            'Якщо номер набрано помилково — перевірте етикетку.',
+    );
+
+    // The other two go through the assembly bench, as a filled holder does.
+    await assembleUnits(page, seed, [credited, unwelded]);
 
     await wedgeScan(page, credited);
     await expect(feedback).toContainText(credited);

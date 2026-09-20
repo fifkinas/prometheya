@@ -45,7 +45,7 @@ describe('PersonScans', () => {
                     workplace_code: null,
                 }),
             ],
-            counts: { welded: 1, soldered: 0, tested_ok: 0, tested_defect: 0 },
+            counts: { assembled: 0, welded: 1, soldered: 0, tested_ok: 0, tested_defect: 0 },
         });
         vi.mocked(productionApi.getNorms).mockResolvedValue({
             date: DAY,
@@ -89,11 +89,11 @@ describe('PersonScans', () => {
         expect(screen.queryByText(/грн/)).not.toBeInTheDocument();
     });
 
-    it('says the day had no scans instead of drawing four zeros', async () => {
+    it('says the day had no scans instead of drawing five zeros', async () => {
         vi.mocked(productionApi.getWorkerScans).mockResolvedValue({
             worker: { id: 7, full_name: 'Коваль Марія' },
             events: [],
-            counts: { welded: 0, soldered: 0, tested_ok: 0, tested_defect: 0 },
+            counts: { assembled: 0, welded: 0, soldered: 0, tested_ok: 0, tested_defect: 0 },
         });
         vi.mocked(productionApi.getNorms).mockResolvedValue({
             date: DAY,

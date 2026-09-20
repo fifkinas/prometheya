@@ -409,8 +409,23 @@ describe('Dashboard while a table is held', () => {
 
     const DAY: MyProduction = {
         date: '2026-09-03',
-        counts: { printed: 0, welded: 0, soldered: 0, tested_ok: 0, tested_defect: 0 },
+        counts: {
+            printed: 0,
+            assembled: 0,
+            welded: 0,
+            soldered: 0,
+            tested_ok: 0,
+            tested_defect: 0,
+        },
         printed_by_battery: [],
+        labels: {
+            printed: 0,
+            scanned: 0,
+            discarded: 0,
+            erased: 0,
+            unused: 0,
+            unused_serials: [],
+        },
         events: [],
         norm: { percent: null, without_norm: 0, source: 'scans', tasks: [] },
     };

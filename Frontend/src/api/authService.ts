@@ -11,10 +11,12 @@ import {
 import {
     BindResultSchema,
     CurrentBatterySchema,
+    LabelSweepResultSchema,
     TablePrinterSchema,
     WorkplaceRefSchema,
     WorkplaceSchema,
     type BindResult,
+    type LabelSweepResult,
 } from '@/api/production.api';
 import {
     NotificationPrefsEnvelope,
@@ -234,13 +236,21 @@ export const MyTableSchema = z.object({
 export type MyTable = z.infer<typeof MyTableSchema>;
 
 /**
- * One person's own scanned day: the counts, the articles, the scans, the norm.
+ * One person's own day: what they scanned, and what their labels became.
  *
- * `printed` is the count that existed nowhere before «М-5» — a label is
- * minted, not scanned, so whoever fills the cell holders had no figure under
- * any read path. It carries no norm and no pay, and `printed_by_battery`
- * beside it is the owner's «which models». It counts stickers, not finished
- * packs: the scan that turns one into the other is «П-1» and does not exist.
+ * `counts` are scans, and `assembled` is one of them since «П-1»
+ * (20.09.2026): the assembly bench reads a filled holder, so whoever packs
+ * the cells finally has a figure of their own. `printed` in the same block
+ * is paper — the labels the mint made for them that day — and it is the one
+ * count there that no scan stands behind.
+ *
+ * `labels` is that paper properly sliced: printed, of which so many were
+ * scanned onto holders, so many binned, so many erased, so many still lying
+ * unused. The five add up over one set, which is what lets the card on the
+ * phone show them as one sentence, and `unused_serials` is exactly what the
+ * «Викинути» button would take — the list and the sweep read one WHERE.
+ * Neither book carries a norm: assembly has none, and paper was never
+ * output.
  *
  * Two books, and the phone labels them as two: «Огляд» keeps showing the
  * foreman's `pieces` and this block shows the scans. They are allowed to
@@ -250,6 +260,7 @@ export const MyProductionSchema = z.object({
     date: z.string(),
     counts: z.object({
         printed: z.number().int(),
+        assembled: z.number().int(),
         welded: z.number().int(),
         soldered: z.number().int(),
         tested_ok: z.number().int(),
@@ -262,6 +273,21 @@ export const MyProductionSchema = z.object({
             count: z.number().int(),
         }),
     ),
+    /**
+     * The paper book: one day's labels, sliced by what became of each.
+     *
+     * `scanned` is the remainder, not a count of `assembled` events, so a
+     * pack sent back for rework stays in it instead of falling out of the
+     * figures until somebody scans it again.
+     */
+    labels: z.object({
+        printed: z.number().int(),
+        scanned: z.number().int(),
+        discarded: z.number().int(),
+        erased: z.number().int(),
+        unused: z.number().int(),
+        unused_serials: z.array(z.string()),
+    }),
     events: z.array(
         z.object({
             serial: z.string(),
@@ -301,6 +327,7 @@ const ProfileEnvelope = z.object({ status: z.string(), profile: ProfileSchema })
 const MyPayEnvelope = z.object({ status: z.string(), data: MyPaySchema });
 const MyTableEnvelope = z.object({ status: z.string(), data: MyTableSchema });
 const MyProductionEnvelope = z.object({ status: z.string(), data: MyProductionSchema });
+const MyLabelDiscardEnvelope = z.object({ status: z.string(), data: LabelSweepResultSchema });
 const MyRequestsEnvelope = z.object({
     status: z.string(),
     requests: z.array(WorkerRequestSchema),
@@ -489,6 +516,23 @@ export const authApi = {
             `/api/v1/auth/profile/production?date=${encodeURIComponent(day)}`,
         );
         return validate(MyProductionEnvelope, data, 'auth/profile/production').data;
+    },
+
+    /**
+     * Bin your own labels of a day no bench has read («П-8», 20.09.2026).
+     *
+     * The serials travel, not a count: the phone sends back exactly the
+     * numbers it had on screen, so a label scanned onto a holder between
+     * the look and the thumb is answered rather than swept. Today and
+     * yesterday only — anything older is the brigadier's question, and the
+     * server says so in its own sentence.
+     */
+    discardMyLabels: async (day: string, serials: string[]): Promise<LabelSweepResult> => {
+        const data = await api.post<unknown>('/api/v1/auth/profile/labels/discard', {
+            day,
+            serials,
+        });
+        return validate(MyLabelDiscardEnvelope, data, 'auth/profile/labels/discard').data;
     },
 
     /** The caller's own asks, newest first, each with the office's answer on it. */

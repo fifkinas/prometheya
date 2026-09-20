@@ -41,17 +41,20 @@ describe('every production code has a word', () => {
 describe('the words are the contract’s', () => {
     it('unit stages', () => {
         expect(UNIT_STAGE_LABELS).toEqual({
-            assembled: 'Надруковано',
+            printed: 'Надруковано',
+            assembled: 'Зібрано',
             welded: 'Зварено',
             soldered: 'Спаяно',
             ready: 'Готово',
             defect: 'Брак',
             scrapped: 'Списано',
+            discarded: 'Викинуто',
         });
     });
 
     it('event stages', () => {
         expect(EVENT_STAGE_LABELS).toEqual({
+            assembled: 'Зібрано',
             welded: 'Зварено',
             soldered: 'Спаяно',
             tested_ok: 'ВТК: готово',

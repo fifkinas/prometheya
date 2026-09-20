@@ -17,6 +17,7 @@ from sqlalchemy import text as sa_text
 
 import services.production_service as production
 from api.routers.production import router as production_router
+from api.routers.production import workplace_scan_subject
 from core.defects import DEFECT_STAGES
 from core.permissions import Permission
 from core.ratelimit import RateLimit
@@ -41,6 +42,7 @@ STATION_ROUTES = [
     ("GET", "/station/any_table", None),
     ("GET", "/batteries", None),
     ("GET", "/defect-reasons", None),
+    ("GET", "/units?serials=0000000000", None),
     ("POST", "/units", {"workplace_code": "any_table", "quantity": 1}),
     ("POST", "/units/0000000000/reprint", {"workplace_code": "any_table"}),
     ("POST", "/scan", {"serial": "0000000000", "workplace_code": "any_table"}),
@@ -102,6 +104,24 @@ async def make_battery(db, *, active: bool = True) -> BatteryConfig:
     db.add(battery)
     await db.flush()
     return battery
+
+
+async def make_unit(db, battery: BatteryConfig, *, stage: str = "printed") -> BatteryUnit:
+    """A serial off the real sequence, at whatever stage the case needs."""
+    n = (await db.execute(sa_text("SELECT nextval('battery_unit_serial_seq')"))).scalar_one()
+    unit = BatteryUnit(
+        serial=mint_serial(int(n)),
+        battery_id=battery.id,
+        current_stage=stage,
+        rework_pass=1,
+        created_at=now_kyiv(),
+    )
+    if stage == "discarded":
+        unit.discarded_at = now_kyiv()
+        unit.discarded_by_name = "Мельник Ігор"
+    db.add(unit)
+    await db.flush()
+    return unit
 
 
 # --------------------------------------------------------------------------
@@ -172,7 +192,78 @@ async def test_a_station_with_a_valid_cookie_reads_its_screen(client, db, monkey
         # MANAGE_PRODUCTION and a station holds only the kiosk cookie.
         "qr_base_url",
     }
-    assert set(data["today"]) == {"printed", "welded", "soldered", "tested_ok", "tested_defect"}
+    # «П-1»: the fifth count is the assembly scan — what the wall means by
+    # «зібрано» is packs read on filled holders, not labels the mint made.
+    assert set(data["today"]) == {
+        "printed",
+        "assembled",
+        "welded",
+        "soldered",
+        "tested_ok",
+        "tested_defect",
+    }
+
+
+async def test_the_run_list_is_read_back_by_serial(client, db, monkeypatch, signals):
+    """«П-1» D7: which of these labels became packs, asked of the database.
+
+    A Chromium restart empties the page's own list, and a second screen at
+    the same table never had it — so the card that has to tell paper from
+    packs asks by serial instead of remembering. The three states it
+    separates are a blank, a scanned pack with the time on it, and a label
+    somebody threw away.
+    """
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    assembly = await make_workplace(db, "assembly")
+    battery = await make_battery(db)
+    blank = await make_unit(db, battery)
+    pack = await make_unit(db, battery)
+    binned = await make_unit(db, battery, stage="discarded")
+    await production.record_scan(db, pack.serial, assembly.code)
+
+    # A serial the database no longer holds rides along: one erased number
+    # may not cost the screen the rest of its list («П-8»).
+    asked = [binned.serial, pack.serial, "0000000000", blank.serial]
+    resp = await client.get(
+        f"{API}/units",
+        params={"serials": ",".join(asked)},
+        headers={"Cookie": f"kiosk_token={create_kiosk_token()}"},
+    )
+
+    assert resp.status_code == 200, resp.text
+    rows = resp.json()["data"]
+    # The order the caller asked is the order the labels came off the
+    # printer: the person reads down the list and down the stack at once.
+    assert [row["serial"] for row in rows] == [binned.serial, pack.serial, blank.serial]
+    assert [row["current_stage"] for row in rows] == ["discarded", "assembled", "printed"]
+    assert rows[1]["assembled_at"] is not None
+    assert rows[0]["assembled_at"] is None
+    assert rows[2]["assembled_at"] is None
+
+
+async def test_the_run_list_stops_at_two_hundred_and_answers_an_empty_ask(client, db, monkeypatch):
+    """Two hundred is the run's own ceiling, so the read stops there too.
+
+    A card draws one run and a run is at most two hundred labels, so a
+    longer list is a machine asking rather than a person reading: the tail
+    is dropped instead of answered. An empty box asks nothing at all.
+    """
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    battery = await make_battery(db)
+    wanted = await make_unit(db, battery)
+    # Numbers that no sequence will ever mint, so only the real serial at
+    # the tail can answer — and it is exactly the one the cap cuts.
+    filler = [f"9{index:09d}" for index in range(200)]
+    cookie = {"Cookie": f"kiosk_token={create_kiosk_token()}"}
+
+    over = await client.get(
+        f"{API}/units", params={"serials": ",".join([*filler, wanted.serial])}, headers=cookie
+    )
+    empty = await client.get(f"{API}/units", params={"serials": " , "}, headers=cookie)
+
+    assert over.status_code == 200, over.text
+    assert over.json()["data"] == []
+    assert empty.json()["data"] == []
 
 
 # --------------------------------------------------------------------------
@@ -241,21 +332,30 @@ async def test_the_shift_lead_views_and_manages(client, db, make_worker, auth_co
 
 def test_the_rate_limits_are_the_contracts():
     expected = {
-        ("POST", f"{API}/units"): ("production_units", 60, 600),
-        ("POST", f"{API}/units/{{serial}}/reprint"): ("production_units", 60, 600),
-        ("POST", f"{API}/scan"): ("production_scan", 600, 600),
-        ("POST", f"{API}/test-result"): ("production_scan", 600, 600),
-        ("POST", f"{API}/bind"): ("production_bind", 30, 600),
+        ("POST", f"{API}/units"): {("production_units", 60, 600)},
+        ("POST", f"{API}/units/{{serial}}/reprint"): {("production_units", 60, 600)},
+        # A scan is counted twice since «П-1» (20.09.2026): against the table
+        # whose code it names, and against the address underneath it, so one
+        # bench that runs away cannot spend the whole floor's allowance.
+        ("POST", f"{API}/scan"): {
+            ("production_scan", 600, 600),
+            ("production_scan_addr", 3000, 600),
+        },
+        ("POST", f"{API}/test-result"): {
+            ("production_scan", 600, 600),
+            ("production_scan_addr", 3000, 600),
+        },
+        ("POST", f"{API}/bind"): {("production_bind", 30, 600)},
         # The plan's router table puts the bind bucket on both phone writes.
-        ("POST", f"{API}/release"): ("production_bind", 30, 600),
+        ("POST", f"{API}/release"): {("production_bind", 30, 600)},
         # One table's sticker: its own bucket, because every call renders a
         # 100 mm page at 300 dpi and writes an audit row («М-4»).
-        ("GET", f"{API}/workplaces/{{workplace_id}}/qr.png"): ("workplace_qr", 60, 600),
+        ("GET", f"{API}/workplaces/{{workplace_id}}/qr.png"): {("workplace_qr", 60, 600)},
         # The phone's own table («М-5»): one bucket for the three writes, a
         # third of the wall's, because one person at one table presses them.
-        ("POST", f"{API}/my-table/units"): ("my_table_units", 30, 600),
-        ("POST", f"{API}/my-table/units/{{serial}}/reprint"): ("my_table_units", 30, 600),
-        ("POST", f"{API}/my-table/runs/{{run_id}}/finish"): ("my_table_units", 30, 600),
+        ("POST", f"{API}/my-table/units"): {("my_table_units", 30, 600)},
+        ("POST", f"{API}/my-table/units/{{serial}}/reprint"): {("my_table_units", 30, 600)},
+        ("POST", f"{API}/my-table/runs/{{run_id}}/finish"): {("my_table_units", 30, 600)},
     }
 
     def limiters(dependant):
@@ -268,19 +368,33 @@ def test_the_rate_limits_are_the_contracts():
 
     # The router's own list: this FastAPI keeps an included router as one entry
     # in `app.routes`, so the application's list does not show these routes.
-    found = {}
+    found: dict[tuple[str, str], set[tuple[str, int, int]]] = {}
     for route in production_router.routes:
         if not isinstance(route, APIRoute):
             continue
         path = route.path if route.path.startswith(API) else f"{API}{route.path}"
         for limiter in limiters(route.dependant):
             for method in route.methods:
-                found[(method, path)] = (limiter.bucket, limiter.limit, limiter.window)
+                found.setdefault((method, path), set()).add(
+                    (limiter.bucket, limiter.limit, limiter.window)
+                )
 
     assert found, "no rate limit found on the production router"
 
     for key, value in expected.items():
         assert found.get(key) == value, key
+
+    # The table bucket counts tables only because of its subject: without the
+    # key it would count addresses, and the pair below would be one ceiling
+    # written down twice.
+    table_bucket = next(
+        limiter
+        for route in production_router.routes
+        if isinstance(route, APIRoute) and route.path.endswith("/scan")
+        for limiter in limiters(route.dependant)
+        if limiter.bucket == "production_scan"
+    )
+    assert table_bucket.key_by is workplace_scan_subject
 
 
 # --------------------------------------------------------------------------

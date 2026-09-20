@@ -52,6 +52,8 @@ interface MainTabProps {
     canViewProduction: boolean;
     /** manage_production — the defect shelf's exits and the «Столи» tab. */
     canManageProduction: boolean;
+    /** erase_labels — whether the label bin offers «Стерти назавжди». */
+    canEraseLabels: boolean;
     /** archive_workers — whether the dossier offers «В архів». */
     canArchive: boolean;
     /** delete_workers — whether the dossier offers «Видалити». */
@@ -118,6 +120,7 @@ export default function MainTab({
     canSeePay,
     canViewProduction,
     canManageProduction,
+    canEraseLabels,
     canArchive,
     canDelete,
     goToJournal,
@@ -339,7 +342,11 @@ export default function MainTab({
                         and nothing here, and still reads one person's output
                         on «Люди» → «Виробіток». */}
                     {canViewProduction && (
-                        <ProductionPanel attDate={attDate} canManage={canManageProduction} />
+                        <ProductionPanel
+                            attDate={attDate}
+                            canManage={canManageProduction}
+                            canErase={canEraseLabels}
+                        />
                     )}
                 </div>
             </TabPanel>

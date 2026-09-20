@@ -37,11 +37,11 @@ import asyncio
 import os
 import re
 from collections.abc import Iterable
-from datetime import datetime, timedelta
-from typing import Any, Literal
+from datetime import date, datetime, timedelta
+from typing import Any, Literal, NamedTuple, cast
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, func, or_, select, update
+from sqlalchemy import ColumnElement, CursorResult, delete, func, or_, select, update
 from sqlalchemy import text as sa_text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
@@ -50,6 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.defects import DEFECT_STAGES, QC_STAGE, clean_reason
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
+from core.plural import plural
 from core.print_roles import print_role_for, production_role_for
 from core.printer_registry import PrinterRecord, printer_for, printer_for_kind
 from core.schemas import post_label
@@ -64,6 +65,7 @@ from database.models import (
     BatteryUnit,
     CellManufacturer,
     DefectReason,
+    ErasedLabel,
     LabelRun,
     Printer,
     ProductionSettings,
@@ -116,8 +118,11 @@ DEFAULT_PUBLIC_BASE_URL = "https://svarog.net.ua"
 WORKPLACE_QR_KIND = "workplace_qr"
 WORKPLACE_QR_PRINTER = "browser"
 
-# The two stages a plain scan records, by the kind of table it happens at.
-_SCAN_STAGE = {"welding": "welded", "soldering": "soldered"}
+# The stages a plain scan records, by the kind of table it happens at. Assembly
+# joined them with the batch «П-1» (20.09.2026): a printed label is a blank
+# until somebody scans it on a filled holder, and that scan is what «зібрано»
+# counts from then on.
+_SCAN_STAGE = {"assembly": "assembled", "welding": "welded", "soldering": "soldered"}
 
 # The workplace code rule, the same regex as ck_workplaces_code. Checked here
 # first because a code past 16 characters would reach Postgres as a
@@ -146,6 +151,48 @@ NOT_SOLDERED = "Цей виріб ще не пройшов паяння — ві
 ALREADY_READY = "Цей виріб уже готовий. Для повторної перевірки скануйте на столі ВТК."
 IN_DEFECT = "Виріб у браку. Бригадир відкриває його на повторний прохід."
 SCRAPPED = "Виріб списаний — сканування не зараховується."
+# Batch «П-1» (20.09.2026): what a blank and the assembly table say to each
+# other. A label nobody scanned on a pack is paper, so every refusal names the
+# repair — walk to the assembly table, or look at the label again.
+NOT_ASSEMBLED = (
+    "Цей номер ще не зібрано: етикетку надруковано, але на столі збирання її не сканували. "
+    "Відскануйте пакет на столі збирання — і поверніться сюди. "
+    "Якщо номер набрано помилково — перевірте етикетку."
+)
+PAST_ASSEMBLY = (
+    "Цей пакет уже зібрано — він пішов далі по лінії. "
+    "На столі збирання сканують лише щойно наклеєну етикетку. "
+    "Якщо номер набрано помилково — перевірте етикетку."
+)
+DEFECT_AT_ASSEMBLY = (
+    "Цей пакет у браку. На столі збирання його не сканують — бригадир відкриває його "
+    "на повторний прохід, і тоді він повертається сюди."
+)
+# The assembly duplicate. Unlike the welding and soldering one it carries a date
+# as well as a time: an assembled pack can stand on a rack for weeks, and a
+# bare «о 14:32» would name a moment nobody can place.
+ASSEMBLED_ALREADY = (
+    "Цей пакет зібрали {date} о {time}, {name}. "
+    "Якщо це інший акумулятор — скануйте його власну етикетку."
+)
+# What «{name}» reads when nobody held the table at the moment of that scan.
+UNBOUND_SCANNER = "стіл не був закріплений"
+DEFECT_ON_A_BLANK = (
+    "Номер {serial} — ще не зібраний пакет: етикетку надруковано, але на столі збирання "
+    "її не сканували. Брак ставлять на зібраний пакет; "
+    "якщо номер набрано помилково — перевірте етикетку."
+)
+# Batch «П-8» (20.09.2026), the two ends of a thrown-away label. The soft one
+# names the panel that takes the number back; the hard one says it is gone for
+# good and sends the person for a new sticker, because nothing restores it.
+DISCARDED_SERIAL = (
+    "Етикетку {serial} викинуто {date} ({name}). Якщо пакет справжній, бригадир поверне "
+    "номер у панелі: Столи → Надруковано етикеток → Викинуті."
+)
+ERASED_SERIAL = (
+    "Етикетку {serial} стерто назавжди {date} ({name}). Цього номера більше немає — "
+    "візьміть на столі збирання нову етикетку для цього пакета."
+)
 DUPLICATE_SCAN = (
     "Цей номер уже відсканований на цьому етапі о {time}, {name}. "
     "Якщо це інший акумулятор — скануйте його власну етикетку; "
@@ -191,6 +238,39 @@ TABLE_FREED = "Стіл уже нікому не закріплений. Оно�
 NO_SUCH_RUN = "Такого запуску друку немає."
 RUN_ALREADY_WHOLE = "Цей запуск уже завершено — ненадрукованих етикеток немає."
 NOTHING_PRINTED = "Жодної етикетки не надруковано. {cause} Номери не створено — спробуйте ще раз."
+RANGE_TOO_LONG = "Проміжок довший за {days} днів. Виберіть коротший проміжок або відкрийте два."
+TOO_MANY_LABELS = "За один раз можна взяти не більше {limit} етикеток. Розділіть на кілька разів."
+# «П-8» (owner, 19.09.2026): «нужно добавить и мягкое списание и твердое».
+# Two acts over the same paper, and the sentences keep them apart. The soft one
+# is a habit at the end of a shift and says where the number comes back from;
+# the hard one is a decision nobody can undo and says so before it is taken.
+DISCARD_TOO_OLD = (
+    "Викинути можна лише за сьогодні або вчора. "
+    "Давніші етикетки повертає або списує бригадир у панелі."
+)
+DISCARD_NOTHING = "Невикористаних етикеток тут немає — викидати нічого."
+DISCARD_COUNT_CHANGED_PHONE = (
+    "Кількість змінилася: невикористаних етикеток зараз {found}, а не {expected} — "
+    "одну щойно відсканували. Оновіть екран і спробуйте ще раз."
+)
+DISCARD_COUNT_CHANGED = (
+    "Кількість змінилася: зараз невикористаних етикеток {found}, а не {expected}. "
+    "Відкрийте ще раз і підтвердіть."
+)
+RESTORE_NOTHING = "Ці номери не у «Викинутих» — повертати нічого."
+ERASE_NOTHING = (
+    "Стирати нічого: у цьому проміжку немає етикеток, які викинули "
+    "понад {days} днів тому і жодного разу не сканували.{next_one}"
+)
+ERASE_NEXT_ONE = " Найстарішу з них можна буде стерти {date}."
+ERASE_RANGE_TOO_YOUNG = (
+    "У цьому проміжку є етикетки, викинуті менш як {days} днів тому — їх ще не можна "
+    "стерти. Звузьте проміжок до {date} або зачекайте."
+)
+ERASE_COUNT_CHANGED = (
+    "Кількість змінилася: стерти зараз можна {found} етикеток, а не {expected}. "
+    "Відкрийте ще раз і підтвердіть."
+)
 UNKNOWN_DEFECT_REASON = "Причини браку «{reason}» немає в довіднику. Виберіть причину зі списку."
 UNKNOWN_DEFECT_STAGE = "Етапу браку «{stage}» немає в списку. Виберіть етап зі списку."
 REWORK_ONLY_DEFECT = "На повторний прохід відкривають лише виріб у браку."
@@ -512,7 +592,16 @@ async def _effective_kind(
 
 
 def _no_stage_refusal(workplace: Workplace, worker: Worker | None) -> str:
-    """Why this table records nothing, in the words of whichever cause it is."""
+    """Why this table records nothing, in the words of whichever cause it is.
+
+    The first branch is a guard against schema drift and nothing else since
+    «П-1» (20.09.2026): all four values `ck_workplaces_station_kind` admits now
+    record something — assembly, welding and soldering through `_SCAN_STAGE`,
+    testing through its own verdict branch — so a table that reaches this line
+    with a stored kind carries one the database should have refused. It stays
+    because deleting it would send such a table to the «етап не задано»
+    sentence, which names a repair that would not repair it.
+    """
     if workplace.station_kind is not None:
         return NO_STAGES_HERE.format(label=workplace.label_uk)
     if worker is None:
@@ -610,6 +699,22 @@ async def _unit_for_update(db: AsyncSession, serial: str) -> BatteryUnit:
         )
     ).scalar_one_or_none()
     if unit is None:
+        erased = (
+            await db.execute(
+                select(ErasedLabel.erased_at, ErasedLabel.erased_by_name).where(
+                    ErasedLabel.serial == clean
+                )
+            )
+        ).first()
+        if erased is not None:
+            erased_at, erased_by_name = erased
+            raise ConflictError(
+                ERASED_SERIAL.format(
+                    serial=clean,
+                    date=to_kyiv(erased_at).strftime("%d.%m"),
+                    name=erased_by_name,
+                )
+            )
         raise NotFoundError(UNKNOWN_SERIAL.format(serial=clean))
     return unit
 
@@ -787,9 +892,23 @@ def _next_stage(current: str, kind: str, verdict: Verdict | None = None) -> str:
     soldering sends it to the testing table «для повторної перевірки», so that
     table has to take it — a pack that fails a second check goes to `defect`
     like any other (11.09.2026).
+
+    Two stages never reach this function: `discarded` is refused at the door
+    by `_assert_live`, which every caller runs on the locked row, because the
+    sentence needs the discard's own date and person; and an assembly repeat
+    is caught by `_assembly_duplicate` before the call, for the same reason —
+    the table below would only see the string «assembled» twice.
     """
     if current == "scrapped":
         raise ConflictError(SCRAPPED)
+    if kind == "assembly":
+        if current in ("printed", "assembled"):
+            return "assembled"
+        if current == "defect":
+            raise ConflictError(DEFECT_AT_ASSEMBLY)
+        raise ConflictError(PAST_ASSEMBLY)
+    if current == "printed":
+        raise ConflictError(NOT_ASSEMBLED)
     if kind == "testing":
         if current in ("soldered", "defect", "ready"):
             return "ready" if verdict == "ok" else "defect"
@@ -837,6 +956,65 @@ async def _duplicate_refusal(db: AsyncSession, unit: BatteryUnit, stage: str) ->
     return ConflictError(
         DUPLICATE_SCAN.format(
             time=to_kyiv(scanned_at).strftime("%H:%M"), name=full_name or UNKNOWN_SCANNER
+        )
+    )
+
+
+def _assert_live(unit: BatteryUnit) -> None:
+    """Refuse a label somebody threw away («П-8», 20.09.2026).
+
+    The row is still there and its stage still reads `discarded`, so the
+    sentence can name the day and the person — which is the whole point of the
+    soft discard: a station says who binned the number and where it comes back
+    from. A label erased for good has no row at all and is answered one floor
+    lower, by `_unit_for_update`.
+    """
+    if unit.current_stage != "discarded":
+        return
+    raise ConflictError(
+        DISCARDED_SERIAL.format(
+            serial=unit.serial,
+            date=to_kyiv(unit.discarded_at).strftime("%d.%m") if unit.discarded_at else "—",
+            name=unit.discarded_by_name or UNKNOWN_SCANNER,
+        )
+    )
+
+
+async def _assembly_duplicate(db: AsyncSession, unit: BatteryUnit) -> ConflictError | None:
+    """The refusal for a pack scanned at assembly twice on the same pass.
+
+    None means «write the event», and that is deliberate: `_next_stage` returns
+    `assembled` for a `printed` blank and for a pack that already carries the
+    stage, so this read is what tells the two apart. A pack with no `assembled`
+    event of this pass passes — which covers the rows minted before «П-1» and a
+    rework pass that genuinely goes through the assembly table again.
+
+    The sister of `_duplicate_refusal`, kept apart from it because that one
+    answers a sentence when it finds nothing (the unique index has already
+    refused by then) and this one has to answer silence with permission.
+    """
+    row = (
+        await db.execute(
+            select(StageEvent.scanned_at, Worker.full_name)
+            .outerjoin(Worker, Worker.id == StageEvent.worker_id)
+            .where(
+                StageEvent.unit_id == unit.id,
+                StageEvent.stage == "assembled",
+                StageEvent.pass_no == unit.rework_pass,
+            )
+            .order_by(StageEvent.id)
+            .limit(1)
+        )
+    ).first()
+    if row is None:
+        return None
+    scanned_at, full_name = row
+    moment = to_kyiv(scanned_at)
+    return ConflictError(
+        ASSEMBLED_ALREADY.format(
+            date=moment.strftime("%d.%m"),
+            time=moment.strftime("%H:%M"),
+            name=full_name or UNBOUND_SCANNER,
         )
     )
 
@@ -1080,7 +1258,11 @@ async def create_units(
             BatteryUnit(
                 serial=serial,
                 battery_id=battery.id,
-                current_stage="assembled",
+                # A serial is paper until somebody scans it on a filled
+                # holder («П-1», 20.09.2026). The column defaults to the
+                # same word; it is written here as well because this line
+                # is where a reader looks to find out what a mint makes.
+                current_stage="printed",
                 rework_pass=1,
                 created_at=now,
                 created_by_id=maker.id if maker is not None else None,
@@ -1181,11 +1363,17 @@ async def finish_run(
     units = list(
         (await db.execute(select(BatteryUnit).where(BatteryUnit.serial.in_(owed)))).scalars().all()
     )
-    # A serial with no row left is a unit somebody deleted between the two
+    # A serial with no row left is a unit somebody erased between the two
     # presses. It is dropped rather than printed: a label for a number the
-    # database no longer holds scans as «не знайдено» at the next table.
+    # database no longer holds scans as «не знайдено» at the next table. A row
+    # still there but at `discarded` is dropped for the same reason («П-8»,
+    # 20.09.2026) — somebody binned that number before the printer caught up,
+    # and paper spent on it would be thrown away the moment it came out. Both
+    # leave the run's debt shorter, which is what the screen then shows.
     by_battery: dict[int, list[BatteryUnit]] = {}
     for unit in units:
+        if unit.current_stage == "discarded":
+            continue
         by_battery.setdefault(unit.battery_id, []).append(unit)
 
     printer = await _printer_for_table(db, workplace)
@@ -1247,6 +1435,7 @@ async def reprint_unit(
     """
     workplace = await _active_workplace(db, workplace_code)
     unit = await _unit_for_update(db, serial)
+    _assert_live(unit)
     battery = await db.get(BatteryConfig, unit.battery_id)
     assert battery is not None  # noqa: S101 — battery_id is RESTRICT, NOT NULL
     printer = await _printer_for_table(db, workplace)
@@ -1292,6 +1481,608 @@ async def reprint_unit(
 
 
 # =============================================================================
+# Discarded and erased labels
+# =============================================================================
+
+
+# How long a binned label waits before anybody may erase it for good. A week
+# is long enough that a label thrown away on Friday is still recoverable on
+# Monday, and short enough that the bin does not quietly become a second
+# store of numbers nobody reads.
+ERASE_MIN_AGE_DAYS = 7
+
+# The same ceiling the printed card reads by, so the two halves of one screen
+# cannot disagree about what a legal range is.
+MAX_RANGE_DAYS = 92
+
+# One sweep names its serials; 500 is far above a shift of printing (the run
+# cap is 200) and far below a number that would hold the table for a second.
+MAX_LABELS_PER_ACT = 500
+
+
+def _labels(n: int) -> str:
+    return plural(n, "етикетку", "етикетки", "етикеток")
+
+
+def _clean_serials(raw: Iterable[str]) -> list[str]:
+    """Every serial a caller named, checked once and de-duplicated in order.
+
+    De-duplicated because a scanner that fires twice on one label would
+    otherwise make the caller count disagree with the database for a reason
+    that is nobody fault.
+    """
+    seen: dict[str, None] = {}
+    for item in raw:
+        seen.setdefault(_clean_serial(item), None)
+    if len(seen) > MAX_LABELS_PER_ACT:
+        raise ValidationError(TOO_MANY_LABELS.format(limit=MAX_LABELS_PER_ACT))
+    return list(seen)
+
+
+def _range_days(start_day: date, end_day: date) -> tuple[date, date]:
+    """A Kyiv day range, ordered and bounded, by the printed card own rule."""
+    if end_day < start_day:
+        start_day, end_day = end_day, start_day
+    if (end_day - start_day).days + 1 > MAX_RANGE_DAYS:
+        raise ValidationError(RANGE_TOO_LONG.format(days=MAX_RANGE_DAYS))
+    return start_day, end_day
+
+
+def _owner_clause(
+    worker_id: int | Literal["unattributed"] | None,
+) -> list[ColumnElement[bool]]:
+    """Whose labels a panel act reaches: one person, the nobody bucket, or all.
+
+    The third case is the one only the panel has. A table nobody held mints
+    labels with `created_by_id` NULL, and those belong to no person split on
+    any screen — so if the panel could not name them, nobody could ever clear
+    them.
+    """
+    if worker_id is None:
+        return []
+    if worker_id == "unattributed":
+        return [BatteryUnit.created_by_id.is_(None)]
+    return [BatteryUnit.created_by_id == worker_id]
+
+
+async def _battery_names(db: AsyncSession, ids: Iterable[int]) -> dict[int, str]:
+    """The card name behind each battery id, one query for a whole sweep."""
+    wanted = sorted(set(ids))
+    if not wanted:
+        return {}
+    rows = await db.execute(
+        select(BatteryConfig.id, BatteryConfig.name).where(BatteryConfig.id.in_(wanted))
+    )
+    return {int(bid): str(name) for bid, name in rows}
+
+
+async def _worker_names(db: AsyncSession, ids: Iterable[int | None]) -> dict[int, str]:
+    wanted = sorted({i for i in ids if i is not None})
+    if not wanted:
+        return {}
+    rows = await db.execute(select(Worker.id, Worker.full_name).where(Worker.id.in_(wanted)))
+    return {int(wid): str(name) for wid, name in rows}
+
+
+def _by_battery(units: list[BatteryUnit], names: dict[int, str]) -> list[dict[str, Any]]:
+    """The per-article split of a sweep, biggest first.
+
+    Both the screen and the journal read it: a person who binned seven labels
+    wants to know which article they were, and so does whoever reads the
+    journal next month.
+    """
+    counts: dict[int, int] = {}
+    for unit in units:
+        counts[unit.battery_id] = counts.get(unit.battery_id, 0) + 1
+    rows: list[dict[str, Any]] = [
+        {"battery_id": bid, "battery_name": names.get(bid, ""), "count": n}
+        for bid, n in counts.items()
+    ]
+    rows.sort(key=lambda row: (-int(row["count"]), str(row["battery_name"])))
+    return rows
+
+
+def _split_text(rows: list[dict[str, Any]]) -> str:
+    return ", ".join(f"{row['battery_name']}: {row['count']}" for row in rows)
+
+
+async def _stamp_discard(
+    db: AsyncSession, units: list[BatteryUnit], actor_name: str
+) -> list[dict[str, Any]]:
+    """Put every locked row in the bin and answer the per-article split.
+
+    One timestamp for the whole sweep, because that timestamp is what a sweep
+    is: «Повернути все зі списання 14:32» is one equality on this column, not
+    a window somebody has to guess the width of.
+    """
+    moment = now_kyiv()
+    for unit in units:
+        unit.current_stage = "discarded"
+        unit.discarded_at = moment
+        unit.discarded_by_name = actor_name
+    names = await _battery_names(db, [unit.battery_id for unit in units])
+    return _by_battery(units, names)
+
+
+async def discard_my_labels(
+    db: AsyncSession, worker: Worker, day: date, serials: Iterable[str]
+) -> dict[str, Any]:
+    """Bin one person own unused labels for a day.
+
+    Today or yesterday only. The bin is emptied at the end of a shift or the
+    next morning; anything older is a question for whoever reads the printed
+    card, and the refusal names that panel rather than letting one phone
+    quietly sweep a week of paper.
+
+    The caller names every serial it saw, so the confirm list and the write
+    list are one list rather than two reads of a moving set: a label scanned
+    at the assembly bench between the look and the tap is no longer `printed`,
+    the counts disagree, and nothing at all is written.
+    """
+    today = today_kyiv()
+    if day not in (today, today - timedelta(days=1)):
+        raise ConflictError(DISCARD_TOO_OLD)
+    wanted = _clean_serials(serials)
+    if not wanted:
+        raise ValidationError(DISCARD_NOTHING)
+
+    start = start_of_day_kyiv(day)
+    end = start_of_day_kyiv(day + timedelta(days=1))
+    units = list(
+        (
+            await db.execute(
+                select(BatteryUnit)
+                .where(
+                    BatteryUnit.serial.in_(wanted),
+                    BatteryUnit.created_by_id == worker.id,
+                    BatteryUnit.current_stage == "printed",
+                    BatteryUnit.created_at >= start,
+                    BatteryUnit.created_at < end,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if len(units) != len(wanted):
+        raise ConflictError(
+            DISCARD_COUNT_CHANGED_PHONE.format(found=len(units), expected=len(wanted))
+        )
+
+    rows = await _stamp_discard(db, units, worker.full_name)
+    _journal(
+        db,
+        worker,
+        f"Викинуто невикористані етикетки за {day.strftime('%d.%m.%Y')}: "
+        f"{len(units)} ({_split_text(rows)})",
+    )
+    await db.commit()
+    await _notify(["production"], "printed")
+    return {
+        "discarded": len(units),
+        "serials": [unit.serial for unit in units],
+        "by_battery": rows,
+    }
+
+
+async def discard_labels(
+    db: AsyncSession,
+    actor: Worker,
+    *,
+    start_day: date,
+    end_day: date,
+    worker_id: int | Literal["unattributed"] | None,
+    expected: int,
+) -> dict[str, Any]:
+    """Bin every unused label of a range from the panel.
+
+    The same act as the phone one, over somebody else paper and without the
+    two-day fence: the person doing it is answering a question, or clearing
+    rows that belong to nobody, and the confirm names the range and the person
+    before anything moves.
+
+    `expected` is the number the confirm showed. The rows are locked, counted
+    again inside the transaction, and a disagreement refuses the whole sweep —
+    a screen that has gone stale must not decide how much paper is binned.
+    """
+    start_day, end_day = _range_days(start_day, end_day)
+    start = start_of_day_kyiv(start_day)
+    end = start_of_day_kyiv(end_day + timedelta(days=1))
+    units = list(
+        (
+            await db.execute(
+                select(BatteryUnit)
+                .where(
+                    BatteryUnit.current_stage == "printed",
+                    BatteryUnit.created_at >= start,
+                    BatteryUnit.created_at < end,
+                    *_owner_clause(worker_id),
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not units:
+        raise ConflictError(DISCARD_NOTHING)
+    if len(units) != expected:
+        raise ConflictError(DISCARD_COUNT_CHANGED.format(found=len(units), expected=expected))
+
+    rows = await _stamp_discard(db, units, actor.full_name)
+    _journal(
+        db,
+        actor,
+        f"Викинуто невикористані етикетки за {start_day.strftime('%d.%m.%Y')}"
+        f"–{end_day.strftime('%d.%m.%Y')}: {len(units)} ({_split_text(rows)})",
+    )
+    await db.commit()
+    await _notify(["production"], "printed")
+    return {
+        "discarded": len(units),
+        "serials": [unit.serial for unit in units],
+        "by_battery": rows,
+    }
+
+
+async def restore_labels(db: AsyncSession, actor: Worker, serials: Iterable[str]) -> dict[str, Any]:
+    """Take numbers back out of the bin: `discarded` becomes `printed` again.
+
+    No `rework_pass` bump and no event: nothing was reworked and nothing was
+    scanned — a label came back off the pile it was thrown on, and the row
+    returns to exactly the state it left.
+
+    A serial already back in work is skipped rather than refused, so a second
+    tap on «Повернути» is harmless; only a call that restores nothing at all
+    says so.
+    """
+    wanted = _clean_serials(serials)
+    if not wanted:
+        raise ValidationError(RESTORE_NOTHING)
+    units = list(
+        (
+            await db.execute(
+                select(BatteryUnit)
+                .where(
+                    BatteryUnit.serial.in_(wanted),
+                    BatteryUnit.current_stage == "discarded",
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not units:
+        raise ConflictError(RESTORE_NOTHING)
+
+    for unit in units:
+        unit.current_stage = "printed"
+        unit.discarded_at = None
+        unit.discarded_by_name = None
+    names = await _battery_names(db, [unit.battery_id for unit in units])
+    rows = _by_battery(units, names)
+    _journal(
+        db,
+        actor,
+        f"Повернуто у роботу {len(units)} {_labels(len(units))} ({_split_text(rows)})",
+    )
+    await db.commit()
+    await _notify(["production"], "printed")
+    return {
+        "restored": len(units),
+        "serials": [unit.serial for unit in units],
+        "by_battery": rows,
+    }
+
+
+async def _owed_serials(db: AsyncSession) -> set[str]:
+    """Serials some unfinished run still owes paper for.
+
+    A run whose agent stopped half-way keeps its remainder in
+    `label_runs.unprinted`, and «Надрукувати решту» re-dispatches exactly that
+    list. Erasing one of those numbers would leave the button pointing at a
+    row that is not there, so an owed serial stays in the bin until somebody
+    either finishes the run or gives the number back.
+    """
+    rows = await db.execute(
+        select(LabelRun.unprinted).where(
+            LabelRun.unprinted.is_not(None),
+            LabelRun.label_kind == unit_labels.UNIT_QR_KIND,
+        )
+    )
+    owed: set[str] = set()
+    for (payload,) in rows:
+        owed.update(str(serial) for serial in (payload or []))
+    return owed
+
+
+async def _next_erasable_sentence(db: AsyncSession, owner: list[ColumnElement[bool]]) -> str:
+    """When the oldest label still too young to erase becomes erasable.
+
+    Read over the whole bin rather than the range asked for: somebody who
+    finds nothing to erase wants to know when there will be something, and
+    the answer «on the 27th» is worth more than a second empty range.
+    """
+    oldest = (
+        await db.execute(
+            select(func.min(BatteryUnit.discarded_at)).where(
+                BatteryUnit.current_stage == "discarded", *owner
+            )
+        )
+    ).scalar_one_or_none()
+    if oldest is None:
+        return ""
+    ready = to_kyiv(oldest) + timedelta(days=ERASE_MIN_AGE_DAYS)
+    return ERASE_NEXT_ONE.format(date=ready.strftime("%d.%m.%Y"))
+
+
+class _EraseCandidates(NamedTuple):
+    """One read of the bin, with every fence on it already answered.
+
+    The erase and the count the panel puts on its button must agree to the
+    label, so they read the bin through this one function rather than each
+    writing the four clauses out. Two of those clauses look nowhere near the
+    bin: a scan anywhere in `stage_events` and a serial an unfinished run
+    still owes paper for.
+    """
+
+    units: list[BatteryUnit]
+    scanned: set[int]
+    owed: set[str]
+
+    @property
+    def erasable(self) -> list[BatteryUnit]:
+        return [u for u in self.units if u.id not in self.scanned and u.serial not in self.owed]
+
+    @property
+    def blocked_scanned(self) -> int:
+        return sum(1 for u in self.units if u.id in self.scanned)
+
+    @property
+    def blocked_owed(self) -> int:
+        return sum(1 for u in self.units if u.id not in self.scanned and u.serial in self.owed)
+
+
+async def _erase_candidates(
+    db: AsyncSession,
+    *,
+    start: datetime,
+    end: datetime,
+    cutoff: datetime,
+    owner: list[ColumnElement[bool]],
+    lock: bool,
+) -> _EraseCandidates:
+    """Binned labels of a range that are old enough, and what holds each back.
+
+    `lock` is the whole difference between the count a screen is shown and
+    the erase itself: the write takes the rows so nothing moves under it,
+    the read leaves them alone.
+    """
+    query = select(BatteryUnit).where(
+        BatteryUnit.current_stage == "discarded",
+        BatteryUnit.discarded_at >= start,
+        BatteryUnit.discarded_at < end,
+        BatteryUnit.discarded_at < cutoff,
+        *owner,
+    )
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    units = list((await db.execute(query)).scalars().all())
+    if not units:
+        return _EraseCandidates([], set(), set())
+    scanned = set(
+        (
+            await db.execute(
+                select(StageEvent.unit_id)
+                .where(
+                    StageEvent.unit_id.in_([unit.id for unit in units]),
+                    StageEvent.stage != "reprint",
+                )
+                .distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return _EraseCandidates(units, scanned, await _owed_serials(db))
+
+
+async def erasable_labels(
+    db: AsyncSession,
+    *,
+    discarded_from: date | None,
+    discarded_to: date | None,
+    worker_id: int | Literal["unattributed"] | None,
+) -> dict[str, Any]:
+    """How many binned labels an erase would take, and what keeps the rest.
+
+    The panel cannot work this out for itself. Two of the four fences are
+    invisible to the bin's own read, so a screen counting by age alone would
+    put a number on the button that the erase then refuses with the count
+    sentence «Кількість змінилася» — every time, for every person.
+
+    It describes where the erase refuses. A range whose newest day is still
+    too young, and a range with nothing in it, both come back with the
+    sentence in `refusal` and nothing to press: somebody moving a date
+    picker is choosing, not doing, and the wording belongs here beside the
+    write that would otherwise say it.
+
+    Absent ends mean «everything old enough», up to the card's own ceiling —
+    «Стерти все, що старше 7 днів» needs its number before it knows which
+    days those are.
+    """
+    cutoff = now_kyiv() - timedelta(days=ERASE_MIN_AGE_DAYS)
+    safe_end = to_kyiv(cutoff).date() - timedelta(days=1)
+    if discarded_to is None:
+        discarded_to = safe_end
+    if discarded_from is None:
+        discarded_from = discarded_to - timedelta(days=MAX_RANGE_DAYS - 1)
+    discarded_from, discarded_to = _range_days(discarded_from, discarded_to)
+    owner = _owner_clause(worker_id)
+    answer: dict[str, Any] = {
+        "start": discarded_from.isoformat(),
+        "end": discarded_to.isoformat(),
+        "safe_end": safe_end.isoformat(),
+        "erasable": 0,
+        "blocked_scanned": 0,
+        "blocked_owed": 0,
+        "refusal": None,
+    }
+
+    if discarded_to > safe_end:
+        answer["refusal"] = ERASE_RANGE_TOO_YOUNG.format(
+            days=ERASE_MIN_AGE_DAYS, date=safe_end.strftime("%d.%m.%Y")
+        )
+        return answer
+
+    found = await _erase_candidates(
+        db,
+        start=start_of_day_kyiv(discarded_from),
+        end=start_of_day_kyiv(discarded_to + timedelta(days=1)),
+        cutoff=cutoff,
+        owner=owner,
+        lock=False,
+    )
+    answer["erasable"] = len(found.erasable)
+    answer["blocked_scanned"] = found.blocked_scanned
+    answer["blocked_owed"] = found.blocked_owed
+    if not answer["erasable"]:
+        answer["refusal"] = ERASE_NOTHING.format(
+            days=ERASE_MIN_AGE_DAYS, next_one=await _next_erasable_sentence(db, owner)
+        )
+    return answer
+
+
+async def erase_labels(
+    db: AsyncSession,
+    actor: Worker,
+    *,
+    discarded_from: date,
+    discarded_to: date,
+    worker_id: int | Literal["unattributed"] | None,
+    expected: int,
+) -> dict[str, Any]:
+    """Delete binned labels for good, leaving a tombstone behind each one.
+
+    The one act in this module that cannot be undone, which is why it is
+    fenced four ways: the row must be in the bin, it must have been there for
+    `ERASE_MIN_AGE_DAYS`, it must carry no scan, and no unfinished run may
+    still owe paper for its number. The rows are locked, every fence is
+    re-read inside the transaction, and `expected` must still match — a stale
+    screen decides nothing here.
+
+    What is deleted is the `battery_units` row and the `reprint` events that
+    went with it; what is kept is an `erased_labels` row carrying the number,
+    the article, the day it was printed, who printed it, who binned it and who
+    erased it. That tombstone is what keeps «надруковано» for a past day at
+    the number it always had: erasing paper that was spent must not rewrite
+    how much paper was spent.
+    """
+    discarded_from, discarded_to = _range_days(discarded_from, discarded_to)
+    cutoff = now_kyiv() - timedelta(days=ERASE_MIN_AGE_DAYS)
+    safe_end = to_kyiv(cutoff).date() - timedelta(days=1)
+    if discarded_to > safe_end:
+        raise ConflictError(
+            ERASE_RANGE_TOO_YOUNG.format(
+                days=ERASE_MIN_AGE_DAYS, date=safe_end.strftime("%d.%m.%Y")
+            )
+        )
+
+    owner = _owner_clause(worker_id)
+    found = await _erase_candidates(
+        db,
+        start=start_of_day_kyiv(discarded_from),
+        end=start_of_day_kyiv(discarded_to + timedelta(days=1)),
+        cutoff=cutoff,
+        owner=owner,
+        lock=True,
+    )
+    erasable = found.erasable
+    blocked_scanned = found.blocked_scanned
+    blocked_owed = found.blocked_owed
+
+    if not erasable:
+        raise ConflictError(
+            ERASE_NOTHING.format(
+                days=ERASE_MIN_AGE_DAYS, next_one=await _next_erasable_sentence(db, owner)
+            )
+        )
+    if len(erasable) != expected:
+        raise ConflictError(ERASE_COUNT_CHANGED.format(found=len(erasable), expected=expected))
+
+    ids = [unit.id for unit in erasable]
+    reprints = {
+        int(unit_id): int(count)
+        for unit_id, count in (
+            await db.execute(
+                select(StageEvent.unit_id, func.count())
+                .where(StageEvent.unit_id.in_(ids), StageEvent.stage == "reprint")
+                .group_by(StageEvent.unit_id)
+            )
+        ).all()
+    }
+    names = await _battery_names(db, [unit.battery_id for unit in erasable])
+    printed_by = await _worker_names(db, [unit.created_by_id for unit in erasable])
+    moment = now_kyiv()
+    for unit in erasable:
+        db.add(
+            ErasedLabel(
+                serial=unit.serial,
+                battery_id=unit.battery_id,
+                battery_name=names[unit.battery_id],
+                printed_at=unit.created_at,
+                printed_by_id=unit.created_by_id,
+                printed_by_name=printed_by.get(unit.created_by_id or -1),
+                discarded_at=unit.discarded_at,
+                discarded_by_name=unit.discarded_by_name,
+                erased_at=moment,
+                erased_by_name=actor.full_name,
+                reprints=reprints.get(unit.id, 0),
+            )
+        )
+    await db.flush()
+    await db.execute(
+        delete(StageEvent)
+        .where(StageEvent.unit_id.in_(ids), StageEvent.stage == "reprint")
+        .execution_options(synchronize_session=False)
+    )
+    gone = await db.execute(
+        delete(BatteryUnit)
+        .where(BatteryUnit.id.in_(ids), BatteryUnit.current_stage == "discarded")
+        .execution_options(synchronize_session=False)
+    )
+    # A DELETE always comes back as a CursorResult; the base `Result` the
+    # session is declared to return is the one that has no rowcount.
+    erased = int(cast("CursorResult[Any]", gone).rowcount)
+    if erased != len(ids):
+        raise ConflictError(ERASE_COUNT_CHANGED.format(found=erased, expected=expected))
+
+    rows = _by_battery(erasable, names)
+    serials = [unit.serial for unit in erasable]
+    _journal(
+        db,
+        actor,
+        f"Стерто назавжди {len(ids)} {_labels(len(ids))}, викинутих "
+        f"{discarded_from.strftime('%d.%m.%Y')}–{discarded_to.strftime('%d.%m.%Y')} "
+        f"({_split_text(rows)}). Повернути неможливо.",
+    )
+    await db.commit()
+    await _notify(["production"], "printed")
+    return {
+        "erased": len(ids),
+        "serials": serials,
+        "by_battery": rows,
+        "blocked_scanned": blocked_scanned,
+        "blocked_owed": blocked_owed,
+    }
+
+
+# =============================================================================
 # Scans and test results
 # =============================================================================
 
@@ -1317,7 +2108,7 @@ async def _scan_result(
 async def record_scan(
     db: AsyncSession, serial: str, workplace_code: str, source: ScanSource = "station"
 ) -> dict[str, Any]:
-    """A plain scan at a welding or soldering table.
+    """A plain scan at an assembly, welding or soldering table.
 
     The event is credited to whoever holds the table at this moment, and its
     `specialization_code` is that person's post now — a promotion next month
@@ -1339,6 +2130,15 @@ async def record_scan(
     assert kind is not None  # noqa: S101 — narrowed by the membership test above
 
     unit = await _unit_for_update(db, serial)
+    _assert_live(unit)
+    # Assembly takes both `printed` and `assembled` to `assembled`, so the
+    # transition table cannot tell a blank from a repeat and the caller asks
+    # the events instead. Silence is permission, and that is what lets a row
+    # minted before «П-1» be counted the first time somebody scans it.
+    if kind == "assembly":
+        repeat = await _assembly_duplicate(db, unit)
+        if repeat is not None:
+            raise repeat
     try:
         target = _next_stage(unit.current_stage, kind)
     except _SamePassError as same:
@@ -1404,6 +2204,7 @@ async def record_test_result(
         reason, stage = await _defect_fields(db, defect_reason, defect_stage)
 
     unit = await _unit_for_update(db, serial)
+    _assert_live(unit)
     target = _next_stage(unit.current_stage, "testing", verdict)
 
     event = StageEvent(
@@ -1451,8 +2252,13 @@ async def mark_defect(
     """
     reason, stage = await _defect_fields(db, defect_reason, defect_stage)
     unit = await _unit_for_update(db, serial)
+    _assert_live(unit)
     if unit.current_stage == "scrapped":
         raise ConflictError(SCRAPPED)
+    # A defect is a judgement about a pack, and a blank is not a pack yet:
+    # the label was printed and nobody scanned it on a holder («П-1»).
+    if unit.current_stage == "printed":
+        raise ConflictError(DEFECT_ON_A_BLANK.format(serial=unit.serial))
 
     db.add(
         StageEvent(
@@ -1764,7 +2570,7 @@ async def _close_bindings(
 async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
     """Everything one station's screen shows, in one read.
 
-    `today.printed` is plant-wide (a pack carries no table); the four event
+    `today.printed` is plant-wide (a pack carries no table); the five event
     counts and `last_scan` are this table's, today in Kyiv. A reprint is a
     label, not a scan: it is in neither (review of 11.09.2026 — the tile and
     the counts disagreed). An inactive table is returned, not refused — its
@@ -1772,8 +2578,10 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
 
     The first figure counts LABELS MINTED, not packs built, and since the
     owner's reading of 19.09.2026 it is named for what it counts («П-0»): a
-    sticker is a blank until somebody puts it on a filled holder and scans it,
-    and that scan does not exist yet («П-1»).
+    sticker is a blank until somebody puts it on a filled holder and scans it
+    at the assembly bench. That scan is the fifth count, `assembled` («П-1»,
+    20.09.2026), and it belongs to this table like the other four — so an
+    assembly screen shows what came off the printer beside what was built.
 
     `printer` is the same object the phone's «Стіл» tab reads («М-5»,
     17.09.2026) and is null for every table but assembly: the wall screen and
@@ -1830,6 +2638,7 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
         "printer": await printer_state(db, workplace),
         "today": {
             "printed": int(printed),
+            "assembled": int(counted.get("assembled", 0)),
             "welded": int(counted.get("welded", 0)),
             "soldered": int(counted.get("soldered", 0)),
             "tested_ok": int(counted.get("tested_ok", 0)),

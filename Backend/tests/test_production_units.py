@@ -104,7 +104,10 @@ async def test_a_run_mints_distinct_checked_serials_and_queues_one_label_each(db
     assert printer == [(serials, battery.name, today_kyiv())]
     stored = await units_of(db, battery.id)
     assert sorted(u.serial for u in stored) == sorted(serials)
-    assert {(u.current_stage, u.rework_pass) for u in stored} == {("assembled", 1)}
+    # A run makes paper, not packs: since «П-1» (20.09.2026) the row is born
+    # «printed» and becomes «assembled» only when the assembly table scans the
+    # label on a filled holder.
+    assert {(u.current_stage, u.rework_pass) for u in stored} == {("printed", 1)}
 
 
 async def test_no_battery_named_takes_the_current_one(db, make_worker, printer):
@@ -317,6 +320,10 @@ async def test_the_station_screen_counts_today_at_its_own_table(db, make_worker,
     await production.bind_worker(db, welder, welding.code)
     before = (await db.execute(select(func.count(BatteryUnit.id)))).scalar_one()
     minted = (await production.create_units(db, assembly.code, battery.id, 2))["units"]
+    # Since «П-1» (20.09.2026) welding refuses a label no assembly table has
+    # scanned, so the pack is assembled first — at the other table, which is
+    # why nothing below counts it here.
+    await production.record_scan(db, minted[0]["serial"], assembly.code)
     await production.record_scan(db, minted[0]["serial"], welding.code)
     await production.reprint_unit(db, minted[1]["serial"], welding.code)
 

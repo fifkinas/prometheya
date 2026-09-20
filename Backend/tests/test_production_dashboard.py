@@ -102,18 +102,21 @@ async def test_the_board_needs_view_production_and_a_persons_day_view_all_logs(
 async def test_wip_counts_units_where_they_stand_and_leaves_scrapped_out(
     client, make_worker, auth_cookie, make_card, make_unit
 ):
-    """Two stages are missing from the row, and both absences are the contract.
+    """Three stages are missing from the row, and all three absences are the contract.
 
-    `scrapped`, because a written-off pack is not work in progress. And
-    `assembled` since «П-0» (19.09.2026): `create_units` stamps that stage at
-    the mint, so a pack standing there means a label was printed and nobody
-    has yet put it on a filled holder — the owner read the column as thirteen
-    assembled packs over thirteen printed stickers. The two units below stand
-    at `assembled` on purpose: they must not appear anywhere in this row.
+    `scrapped`, because a written-off pack is not work in progress. `printed`
+    and `discarded` since «П-1» (20.09.2026): a minted serial is paper until
+    somebody scans it on a filled holder, and a label thrown away is paper that
+    will never carry one — neither is a pack standing on a rack. `assembled` is
+    back in the row and honest now: it counts packs that were scanned at the
+    assembly bench and wait for welding, which is what the owner read the
+    column as in the first place when it still counted stickers.
     """
     card = await make_card()
     for stage in ("assembled", "assembled", "welded"):
         await make_unit(card, stage)
+    await make_unit(card, "printed")
+    await make_unit(card, "discarded", discarded_at=at(0), discarded_by_name="Дев Бригадир")
     await make_unit(card, "defect", defect_reason="Обрив", defect_stage="ВТК")
     await make_unit(card, "scrapped", defect_reason="Обрив", defect_stage="ВТК")
 
@@ -123,6 +126,7 @@ async def test_wip_counts_units_where_they_stand_and_leaves_scrapped_out(
     assert row == {
         "battery_id": card.id,
         "battery_name": card.name,
+        "assembled": 2,
         "welded": 1,
         "soldered": 0,
         "ready": 0,
@@ -187,6 +191,7 @@ async def test_a_person_carries_counts_the_whole_day_norm_and_the_last_scan(
     assert person["workplace_code"] is None
     assert person["counts"] == {
         "printed": 0,
+        "assembled": 0,
         "welded": 3,
         "soldered": 1,
         "tested_ok": 0,
@@ -252,6 +257,7 @@ async def test_a_defect_marked_at_the_panel_names_its_finder_but_puts_him_on_no_
     assert day["events"][0]["source"] == "manual"
     assert day["counts"] == {
         "printed": 0,
+        "assembled": 0,
         "welded": 0,
         "soldered": 0,
         "tested_ok": 0,
@@ -336,6 +342,7 @@ async def test_a_persons_day_lists_the_events_newest_first(
     assert data["events"][0]["battery_name"] == card.name
     assert data["counts"] == {
         "printed": 0,
+        "assembled": 0,
         "welded": 1,
         "soldered": 0,
         "tested_ok": 1,

@@ -178,6 +178,18 @@ class Permission(str, Enum):
     # maintenance, and the director is who the journal is a record of. Like
     # every right it is data — one tick in «Системні ролі» puts it anywhere.
     VIEW_AS_OTHER = "view_as_other"
+    # Deleting the row of a label somebody threw away, together with the
+    # reprint events that label carries: a fact about paper leaves the database
+    # for good, and the line in `erased_labels` is all that stays behind.
+    # «П-8» (owner, 19.09.2026): «нужно добавить и мягкое списание и твердое».
+    #
+    # Bounded to the top of the ladder by `TOP_TIER_ONLY_PERMISSIONS`, the
+    # VIEW_AS_OTHER precedent above. The reversible half of the bin belongs to
+    # the foreman under MANAGE_PRODUCTION — he bins a label and takes it back;
+    # the one act no screen can undo belongs to the two bundles the owner
+    # named. Appended rather than inserted: PERMISSION_ORDER is declaration
+    # order, and a matrix whose columns move is one nobody can tick a box in.
+    ERASE_LABELS = "erase_labels"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -221,4 +233,5 @@ PERMISSION_LABELS = {
     Permission.VIEW_PRODUCTION: "Бачить виробництво за сканами",
     Permission.MANAGE_PRODUCTION: "Керує виробництвом: столи, поточний виріб, брак",
     Permission.VIEW_AS_OTHER: "Дивиться сайт очима іншого",
+    Permission.ERASE_LABELS: "Стирає етикетки назавжди",
 }

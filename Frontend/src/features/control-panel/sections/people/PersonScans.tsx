@@ -13,7 +13,7 @@ import {
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatFullDate } from '@/lib/date';
 
-const COUNTED = ['welded', 'soldered', 'tested_ok', 'tested_defect'] as const;
+const COUNTED = ['assembled', 'welded', 'soldered', 'tested_ok', 'tested_defect'] as const;
 
 interface PersonScansProps {
     workerId: number;
@@ -27,8 +27,10 @@ interface PersonScansProps {
  * The tab beside «Виробіток», and a different book: that one is what the
  * foreman wrote, this one is what the stations recorded. Every event is
  * listed — reprints and desk-marked defects included, since it is their
- * history — while the four counts leave `manual` events out, so they agree
- * with the person's row on the production board.
+ * history — while the five counts leave `manual` events out, so they agree
+ * with the person's row on the production board. «Зібрано» is one of them
+ * since «П-1» (20.09.2026): the assembly bench scans, so whoever fills the
+ * holders finally has a figure on this tab too.
  *
  * The norm comes from the scans when there are any and from the foreman's
  * book when there are none; the tab says which, because «98 %» means
@@ -65,7 +67,7 @@ export default function PersonScans({ workerId, attDate }: PersonScansProps) {
                     столом або станції цього дня не працювали.
                 </p>
             ) : (
-                <div className="grid gap-3 sm:grid-cols-4">
+                <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
                     {COUNTED.map((stage) => (
                         <StatCard
                             key={stage}

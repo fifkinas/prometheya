@@ -1,7 +1,11 @@
 import type {
     DashboardPerson,
     DefectShelfUnit,
+    DiscardedLabels,
+    ErasableLabels,
+    ErasedLabels,
     ForemanLine,
+    PrintedLabels,
     ProductionDashboard,
     ReconciliationRow,
     ScanEvent,
@@ -26,13 +30,70 @@ export const emptyDashboard = (over: Partial<ProductionDashboard> = {}): Product
     ...over,
 });
 
+/**
+ * The four label payloads of a day on which nothing was printed.
+ *
+ * They exist because the «Столи» tab carries the printed card and the label
+ * bin whether or not a test is about them: a file that leaves these reads
+ * unmocked sends four requests at axios in jsdom instead of rendering.
+ */
+export const emptyPrinted = (over: Partial<PrintedLabels> = {}): PrintedLabels => ({
+    start: DAY,
+    end: DAY,
+    total: 0,
+    unscanned: 0,
+    discarded: 0,
+    erased: 0,
+    unattributed: 0,
+    runs_total: 0,
+    requested_total: 0,
+    runs_shown: 0,
+    runs_limit: 200,
+    by_battery: [],
+    by_worker: [],
+    runs: [],
+    ...over,
+});
+
+export const emptyDiscarded = (over: Partial<DiscardedLabels> = {}): DiscardedLabels => ({
+    start: DAY,
+    end: DAY,
+    total: 0,
+    shown: 0,
+    limit: 1000,
+    groups: [],
+    ...over,
+});
+
+export const emptyErased = (over: Partial<ErasedLabels> = {}): ErasedLabels => ({
+    start: DAY,
+    end: DAY,
+    total: 0,
+    shown: 0,
+    limit: 1000,
+    labels: [],
+    ...over,
+});
+
+/** A dry run with nothing to take and no reason to refuse. */
+export const emptyErasable = (over: Partial<ErasableLabels> = {}): ErasableLabels => ({
+    start: DAY,
+    end: DAY,
+    safe_end: DAY,
+    erasable: 0,
+    blocked_scanned: 0,
+    blocked_owed: 0,
+    refusal: null,
+    ...over,
+});
+
 export const person = (over: Partial<DashboardPerson> = {}): DashboardPerson => ({
     worker_id: 1,
     full_name: 'Коваль Марія',
     post_label: 'Зварник',
     photo_version: null,
     workplace_code: 'weld_1',
-    counts: { printed: 0, welded: 12, soldered: 0, tested_ok: 0, tested_defect: 0 },
+    counts: { printed: 0, assembled: 0, welded: 12, soldered: 0, tested_ok: 0, tested_defect: 0 },
     last_scan_at: '2026-09-11T09:40:00Z',
     norm: { percent: 80, without_norm: 0 },
     ...over,

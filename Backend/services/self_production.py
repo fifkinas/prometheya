@@ -79,15 +79,23 @@ def _norm_view(norm_day: norms_service.NormDay) -> dict[str, Any]:
 
 
 async def own_production(db: AsyncSession, worker: Worker, day: date) -> dict[str, Any]:
-    """One person's own scanned day: the five counts, the articles, the scans, the norm.
+    """One person's own scanned day — and, beside it, the paper their own labels became.
 
-    `printed` is the count that did not exist anywhere before this batch: a
-    pack is minted, not scanned, so the person who fills the holders had no
-    figure under any read path. It counts LABELS, not packs — the owner read
-    the old word «зібрано» over printed stickers on 19.09.2026 and said what
-    it was: printing is not assembly until somebody scans a filled holder
-    («П-1»). It carries no norm and no pay, and the split by article beside it
-    is the owner's «which models», which is all it claims.
+    `counts` is what the scanners recorded for them, `assembled` among them
+    since «П-1» (20.09.2026): a pack scanned on a filled holder at the assembly
+    bench is work, and it is credited by the binding like every other scan.
+
+    `labels` is the other book, separate on purpose. It counts PAPER — the
+    person's own labels of the day, sliced by what became of each: scanned onto
+    a pack, thrown in the bin, erased for good, or still lying unused. The owner
+    read the old word «зібрано» over printed stickers on 19.09.2026 and said
+    what it was, so the phone draws the two as two cards and one screen never
+    says «зібрано» twice about two different things. `unused_serials` is the
+    list the person ticks to bin what is left at the end of a shift («П-8»); it
+    mirrors that button's own WHERE, so the list and the sweep cannot disagree.
+
+    Neither book carries a norm or a premium for the labels: printing is not a
+    paid figure until the owner says it is.
     """
     day_view = await production_reads.worker_day(db, worker.id, day)
     assert day_view is not None  # noqa: S101 — the caller's own card, just read by the session
@@ -95,6 +103,7 @@ async def own_production(db: AsyncSession, worker: Worker, day: date) -> dict[st
         "date": day.isoformat(),
         "counts": day_view["counts"],
         "printed_by_battery": day_view["printed_by_battery"],
+        "labels": day_view["labels"],
         "events": [{field: event[field] for field in EVENT_FIELDS} for event in day_view["events"]],
         "norm": _norm_view(await norms_service.worker_norms(db, worker.id, day)),
     }

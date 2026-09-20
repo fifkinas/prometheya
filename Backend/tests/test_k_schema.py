@@ -701,11 +701,18 @@ class TestViewAsOther:
     def test_the_right_carries_the_plans_label(self):
         assert PERMISSION_LABELS[Permission.VIEW_AS_OTHER] == "Дивиться сайт очима іншого"
 
-    def test_the_right_is_declared_last(self):
+    def test_the_right_was_appended_and_keeps_its_column(self):
         """PERMISSION_ORDER is declaration order and that order is the column
         order of the rights matrix: appended, every column the director
-        already knows stays where he last saw it."""
-        assert list(Permission)[-1] is Permission.VIEW_AS_OTHER
+        already knows stays where he last saw it.
+
+        This right was the last column until «П-8» (20.09.2026) appended
+        `erase_labels` behind it — the same rule applied a second time. So the
+        pin is no longer «view-as is last» but «view-as kept its column and
+        nothing was inserted in front of it»: the two keys are the tail of the
+        list, each where the day it was added put it.
+        """
+        assert list(Permission)[-2:] == [Permission.VIEW_AS_OTHER, Permission.ERASE_LABELS]
 
     async def test_only_the_two_top_tier_bundles_were_seeded(self, db):
         """Rank 6 and nothing below it: `role_service` refuses to put this code

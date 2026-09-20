@@ -246,6 +246,15 @@ function PrintedBody({ data }: { data: PrintedLabels }) {
         );
     }
 
+    // The three fates are slices of «Етикеток», not figures beside it:
+    // every label stands in exactly one of them, and `total` does not move
+    // when a slice does. A slice worth naming is one that is not empty —
+    // «викинуто 0» is a fact nobody asked for.
+    const fates: string[] = [];
+    if (data.unscanned > 0) fates.push(`не відскановано ${data.unscanned}`);
+    if (data.discarded > 0) fates.push(`викинуто ${data.discarded}`);
+    if (data.erased > 0) fates.push(`стерто назавжди ${data.erased}`);
+
     return (
         <div className="flex flex-col gap-6">
             {/* Two figures, not one: labels minted and buttons pressed answer
@@ -268,6 +277,14 @@ function PrintedBody({ data }: { data: PrintedLabels }) {
                     hint={`замовлено наклейок: ${data.requested_total}`}
                 />
             </div>
+
+            {data.total > 0 && (
+                <p className="text-sm text-ink-muted">
+                    {fates.length > 0
+                        ? `З них ${fates.join(' · ')}.`
+                        : 'Усі етикетки цього періоду відсканували на збиранні.'}
+                </p>
+            )}
 
             <div className="grid gap-6 lg:grid-cols-2">
                 <SplitList

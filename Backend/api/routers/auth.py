@@ -847,6 +847,32 @@ async def mark_my_attendance(
     return {"status": "success", "attendance": state}
 
 
+def cookie_worker_subject(request: Request) -> str:
+    """Count an ask against the person asking, and only then against the address.
+
+    The third of the `key_by` hooks, and the plainest: this route is
+    cookie-authenticated, so the person is named in the request itself and no
+    QR session has to stand in for them. `verify_token_safe` rather than
+    `verify_token` — the limiter runs before `get_current_user`, and a limiter
+    is not the place a bad cookie should first be answered; the route's own
+    401 says that better.
+
+    It matters because of the NAT. Every phone in every shop leaves through
+    one address, so thirty asks per ten minutes counted per address is thirty
+    asks for the whole plant: the first 429 lands on whoever taps next, never
+    on whoever spent the quota (the same M-5 shape as /auth/login). Counted
+    per payroll number it is what it was always meant to be — a bound on one
+    impatient thumb.
+
+    The number is signed into the cookie and the account behind it is
+    unguessable without the key, so nobody can hide behind somebody else's
+    counter. An unauthenticated probe has no `sub` at all and falls back to
+    the address, which is also what bounds the key space above.
+    """
+    claims = verify_token_safe(request.cookies.get("worker_code"))
+    return f"worker:{claims.code}" if claims else client_ip(request)
+
+
 # --------------------------------------------------------------------------
 # «Стіл» and «Виробництво за сканами»: the floor, from the person's own phone
 # --------------------------------------------------------------------------
@@ -880,9 +906,80 @@ async def my_production(
     current_user: Worker = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Your own day by the scans: five counts, the articles behind them, the norm."""
+    """Your own day by the scans, and beside it the paper your labels became.
+
+    Two books on one screen, and they count different things. `counts` are
+    scans -- the fifth of them, «зібрано», is the assembly bench reading a
+    filled holder, not a printer. `labels` is paper: how many serials your
+    printing put on the roll that day, how many of them a bench has since
+    read, how many went in the bin. Neither book carries a norm -- assembly
+    has none, and paper was never output.
+    """
     data = await self_production.own_production(db, current_user, day or today_kyiv())
     return {"status": "success", "data": data}
+
+
+class LabelDiscardBody(BaseModel):
+    """The day, and every serial the phone had on screen when the thumb fell."""
+
+    day: date
+    serials: list[str] = Field(min_length=1, max_length=200)
+
+
+@router.post(
+    "/profile/labels/discard",
+    dependencies=[
+        Depends(
+            RateLimit(
+                "labels_discard",
+                limit=30,
+                window=600,
+                key_by=cookie_worker_subject,
+                message=(
+                    "Ви щойно викидали етикетки. Зачекайте {seconds} с — номери "
+                    "нікуди не дінуться, вони лишаються у вас у «не відскановано»."
+                ),
+            )
+        ),
+        # The flood ceiling, sized for the whole plant behind one address. It
+        # bounds the key space above the per-person bucket; it is not there to
+        # police an end of shift, when every bench empties its bin at once.
+        Depends(
+            RateLimit(
+                "labels_discard_ip",
+                limit=300,
+                window=600,
+                message=(
+                    "Забагато запитів із заводської мережі за останні хвилини — це "
+                    "не ваш телефон. Зачекайте {seconds} с і спробуйте ще раз."
+                ),
+            )
+        ),
+    ],
+)
+async def discard_my_labels(
+    data: LabelDiscardBody,
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Bin your own labels of a day that no bench has read.
+
+    Reversible on purpose: the number stays in the database, wearing the day
+    and the name of whoever binned it, and the panel hands it back with one
+    tap. What it stops is a bench accepting it, so paper in a skip cannot walk
+    back onto the floor as a pack.
+
+    The body carries the serials the screen listed rather than a count, so the
+    confirm list and the write list are one list. A label scanned between the
+    look and the tap is no longer `printed`, the two lists disagree, and the
+    service writes nothing at all -- the phone then says so and reloads.
+    """
+    return {
+        "status": "success",
+        "data": await production_service.discard_my_labels(
+            db, current_user, data.day, data.serials
+        ),
+    }
 
 
 # --------------------------------------------------------------------------
@@ -932,32 +1029,6 @@ async def my_requests(
         "status": "success",
         "requests": await worker_requests.own_requests(db, current_user),
     }
-
-
-def cookie_worker_subject(request: Request) -> str:
-    """Count an ask against the person asking, and only then against the address.
-
-    The third of the `key_by` hooks, and the plainest: this route is
-    cookie-authenticated, so the person is named in the request itself and no
-    QR session has to stand in for them. `verify_token_safe` rather than
-    `verify_token` — the limiter runs before `get_current_user`, and a limiter
-    is not the place a bad cookie should first be answered; the route's own
-    401 says that better.
-
-    It matters because of the NAT. Every phone in every shop leaves through
-    one address, so thirty asks per ten minutes counted per address is thirty
-    asks for the whole plant: the first 429 lands on whoever taps next, never
-    on whoever spent the quota (the same M-5 shape as /auth/login). Counted
-    per payroll number it is what it was always meant to be — a bound on one
-    impatient thumb.
-
-    The number is signed into the cookie and the account behind it is
-    unguessable without the key, so nobody can hide behind somebody else's
-    counter. An unauthenticated probe has no `sub` at all and falls back to
-    the address, which is also what bounds the key space above.
-    """
-    claims = verify_token_safe(request.cookies.get("worker_code"))
-    return f"worker:{claims.code}" if claims else client_ip(request)
 
 
 @router.post(

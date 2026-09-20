@@ -254,13 +254,19 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
     It is counted here rather than left to the seed alone because the director
     holding it is what lets him switch the mode off at all — a right nobody in
     «Системні ролі» holds is a right nobody can untick.
+
+    Twenty-four since 20.09.2026 («П-8»): `erase_labels`, the key that wipes a
+    discarded label out of the database for good. It sits on this bundle and
+    on «Програміст» and nowhere lower, for the same reason as the view-as key
+    — the act cannot be undone from any screen, so it belongs to the two
+    people who answer for the plant's numbers.
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 23
+    assert len(director.permissions) == 24
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 

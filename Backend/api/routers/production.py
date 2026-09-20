@@ -21,6 +21,7 @@ house envelope `{"status": "success", "data": ...}` except the QR sheet, which
 is a PNG.
 """
 
+from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response
@@ -35,10 +36,11 @@ from core.netpolicy import (
     connection_on_factory_lan,
 )
 from core.permissions import Permission
-from core.ratelimit import RateLimit
+from core.ratelimit import RateLimit, client_ip
 from core.security import RequirePermission, get_current_user, kiosk_token_is_valid
 from database.config import get_db
 from database.models import Worker
+from services import production_reads
 from services import production_service as production
 
 router = APIRouter(prefix="/api/v1/production", tags=["production"])
@@ -73,14 +75,50 @@ async def bind_gate(
     return user
 
 
+async def workplace_scan_subject(request: Request) -> str:
+    """Count a scan against the TABLE it names, and only then the address.
+
+    The body twin of the auth router's `body_session_subject`, and it exists
+    for the same reason: the plant reaches the network through one NAT hairpin,
+    so an address counter is one counter for the whole shop. Since «П-1»
+    (20.09.2026) a pack is scanned once more than before — at assembly, on the
+    filled holder — so three stages became four, and the one bucket the whole
+    floor shared would fill half a day sooner. A table is the right unit: a
+    station scans as fast as a person can pick a pack up, and a bench that runs
+    away is one bench, named in the log line rather than hidden among ten.
+
+    Reading the body in a dependency is safe and not a trick: Starlette caches
+    it on the Request, and the route's own pydantic parsing reads that same
+    cache. Anything unreadable falls back to the address — a malformed body is
+    the caller's problem to hear about from the route, not a 500 from here.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return client_ip(request)
+    code = body.get("workplace_code") if isinstance(body, dict) else None
+    return f"wp:{code}" if isinstance(code, str) and code else client_ip(request)
+
+
 _station = Depends(station_gate)
 _units_rate = Depends(RateLimit("production_units", limit=60, window=600))
-_scan_rate = Depends(RateLimit("production_scan", limit=600, window=600))
+_scan_rate = Depends(
+    RateLimit("production_scan", limit=600, window=600, key_by=workplace_scan_subject)
+)
+# The address ceiling underneath, kept loose on purpose: it is the backstop
+# against a table code invented to spread the load, never the working limit.
+_scan_addr_rate = Depends(RateLimit("production_scan_addr", limit=3000, window=600))
 _bind_rate = Depends(RateLimit("production_bind", limit=30, window=600))
 _card_rate = Depends(RateLimit("workplace_qr", limit=60, window=600))
 _my_table_rate = Depends(RateLimit("my_table_units", limit=30, window=600))
+_labels_panel_rate = Depends(RateLimit("labels_panel", limit=60, window=600))
+# Five an hour. Erasing is the one act here nobody can undo, and nobody has
+# a reason to empty six bins in an hour — a sixth attempt is a mistake or a
+# script, and either is better stopped than served.
+_labels_erase_rate = Depends(RateLimit("labels_erase", limit=5, window=3600))
 _view = RequirePermission(Permission.VIEW_PRODUCTION)
 _manage = RequirePermission(Permission.MANAGE_PRODUCTION)
+_erase = RequirePermission(Permission.ERASE_LABELS)
 
 
 def _ok(data: object) -> dict:
@@ -156,6 +194,30 @@ class WorkplaceUpdateBody(BaseModel):
     allowed_posts: list[str] | None = None
 
 
+class LabelDiscardBody(BaseModel):
+    """The panel's sweep. `worker_id` names one person, the unattributed bucket, or everyone."""
+
+    start: date
+    end: date
+    worker_id: int | Literal["unattributed"] | None = None
+    # The count the confirm showed. A bin that changed since is answered, not
+    # swept to whatever it holds now («П-8»).
+    expected: int
+
+
+class LabelRestoreBody(BaseModel):
+    serials: list[str]
+
+
+class LabelEraseBody(BaseModel):
+    """The range is on the discard clock, both ends: the bin's own calendar, not the printer's."""
+
+    discarded_from: date
+    discarded_to: date
+    worker_id: int | Literal["unattributed"] | None = None
+    expected: int
+
+
 class CurrentBatteryBody(BaseModel):
     battery_id: int | None = None
 
@@ -183,6 +245,26 @@ async def get_station_batteries(db: AsyncSession = Depends(get_db)) -> dict:
 @router.get("/defect-reasons", dependencies=[_station])
 async def get_station_defect_reasons(db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(await production.station_defect_reasons(db))
+
+
+_SERIALS = Query("", alias="serials")
+
+
+def _serial_list(serials: str) -> list[str]:
+    return [part.strip() for part in serials.split(",") if part.strip()]
+
+
+@router.get("/units", dependencies=[_station])
+async def get_unit_states(serials: str = _SERIALS, db: AsyncSession = Depends(get_db)) -> dict:
+    """What became of these serials — the run's own list, read back («П-1», 20.09.2026).
+
+    The screen that printed them must be able to say which are packs and which
+    are still paper, and it may not answer that from its own memory: a Chromium
+    restart empties it, and a second screen at the same table never had it.
+    Serials are comma-separated, at most 200; one that no longer exists is left
+    out of the answer rather than refusing the whole list.
+    """
+    return _ok(await production_reads.unit_states(db, _serial_list(serials)))
 
 
 @router.post("/units", dependencies=[_station, _units_rate])
@@ -213,12 +295,12 @@ async def finish_run(run_id: int, body: ReprintBody, db: AsyncSession = Depends(
     return _ok(await production.finish_run(db, run_id, workplace_code=body.workplace_code))
 
 
-@router.post("/scan", dependencies=[_station, _scan_rate])
+@router.post("/scan", dependencies=[_station, _scan_rate, _scan_addr_rate])
 async def scan(body: ScanBody, db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(await production.record_scan(db, body.serial, body.workplace_code, body.source))
 
 
-@router.post("/test-result", dependencies=[_station, _scan_rate])
+@router.post("/test-result", dependencies=[_station, _scan_rate, _scan_addr_rate])
 async def test_result(body: TestResultBody, db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(
         await production.record_test_result(
@@ -270,6 +352,16 @@ async def get_my_table_batteries(
     db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
 ) -> dict:
     return _ok(await production.my_table_batteries(db, user))
+
+
+@router.get("/my-table/units")
+async def get_my_table_unit_states(
+    serials: str = _SERIALS,
+    db: AsyncSession = Depends(get_db),
+    _user: Worker = Depends(bind_gate),
+) -> dict:
+    """The same read for the phone, behind its own gate: the bound worker's cookie."""
+    return _ok(await production_reads.unit_states(db, _serial_list(serials)))
 
 
 @router.post("/my-table/units", dependencies=[_my_table_rate])
@@ -423,3 +515,82 @@ async def scrap_unit(
     serial: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
 ) -> dict:
     return _ok(await production.scrap_unit(db, serial, user))
+
+
+# =============================================================================
+# The bin and the tombstone: «П-8», 20.09.2026
+# =============================================================================
+
+
+_DISCARDED_FROM = Query(None, alias="discarded_from")
+_DISCARDED_TO = Query(None, alias="discarded_to")
+
+
+@router.get("/printed/erasable", dependencies=[_labels_panel_rate, Depends(_erase)])
+async def get_erasable_labels(
+    discarded_from: date | None = _DISCARDED_FROM,
+    discarded_to: date | None = _DISCARDED_TO,
+    worker_id: int | Literal["unattributed"] | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """How many binned labels an erase would take, and what keeps the rest.
+
+    Behind the erase right, because it answers a question only somebody who
+    may erase has a reason to ask — but on the panel's own bucket: counting
+    is not erasing, and a person moving a date picker must not spend the
+    five attempts an hour the write is allowed.
+    """
+    return _ok(
+        await production.erasable_labels(
+            db,
+            discarded_from=discarded_from,
+            discarded_to=discarded_to,
+            worker_id=worker_id,
+        )
+    )
+
+
+@router.post("/printed/discard", dependencies=[_labels_panel_rate])
+async def discard_printed_labels(
+    body: LabelDiscardBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> dict:
+    """Bin the unused labels of a range — anyone's, including the rows nobody was credited with.
+
+    The panel is the only door to the unattributed bucket: nobody holds those
+    labels, so no phone can sweep them.
+    """
+    return _ok(
+        await production.discard_labels(
+            db,
+            user,
+            start_day=body.start,
+            end_day=body.end,
+            worker_id=body.worker_id,
+            expected=body.expected,
+        )
+    )
+
+
+@router.post("/printed/restore", dependencies=[_labels_panel_rate])
+async def restore_printed_labels(
+    body: LabelRestoreBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> dict:
+    """Take numbers back out of the bin, one serial or a whole sweep."""
+    return _ok(await production.restore_labels(db, user, body.serials))
+
+
+@router.post("/printed/erase", dependencies=[_labels_erase_rate])
+async def erase_printed_labels(
+    body: LabelEraseBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_erase)
+) -> dict:
+    """Delete binned labels for good. Its own right, held at rank 6 and nowhere lower."""
+    return _ok(
+        await production.erase_labels(
+            db,
+            user,
+            discarded_from=body.discarded_from,
+            discarded_to=body.discarded_to,
+            worker_id=body.worker_id,
+            expected=body.expected,
+        )
+    )

@@ -269,10 +269,19 @@ async def test_a_serial_names_one_pack(db, battery, unit):
     )
 
 
-async def test_a_new_pack_starts_assembled_on_its_first_pass(db, unit):
+async def test_a_new_pack_starts_printed_on_its_first_pass(db, unit):
+    """The column default is the stage a minted label is born at.
+
+    It was «assembled» until «П-1» (20.09.2026), when a printed label stopped
+    counting as a pack: the assembler fills the holder, sticks the label on it
+    and scans it at the assembly table, and that scan is what makes the row
+    «assembled». The row this fixture inserts names no stage, so what it gets
+    is the default — which is why the new stage has to live there, or every
+    mint would still be born a pack.
+    """
     assert await one(
         db,
-        "SELECT current_stage = 'assembled' AND rework_pass = 1 AND created_at IS NOT NULL "
+        "SELECT current_stage = 'printed' AND rework_pass = 1 AND created_at IS NOT NULL "
         "FROM battery_units WHERE id = :u",
         u=unit,
     )
@@ -344,7 +353,10 @@ def event(unit, stage="welded", pass_no=1, source="station", wp=None, reason=Non
 @pytest.mark.parametrize(
     "fields, constraint",
     [
-        ({"stage": "assembled"}, "ck_stage_events_stage"),
+        # «assembled» became a scan with «П-1» (20.09.2026), so it is a legal
+        # event now; «printed» is the stage a label is born at — a fact about
+        # paper, which no scan may ever claim to be.
+        ({"stage": "printed"}, "ck_stage_events_stage"),
         ({"source": "phone"}, "ck_stage_events_source"),
         ({"pass_no": 0}, "ck_stage_events_pass"),
         ({"pass_no": 10}, "ck_stage_events_pass"),

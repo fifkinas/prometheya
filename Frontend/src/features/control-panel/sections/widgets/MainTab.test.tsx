@@ -114,6 +114,7 @@ function renderMainTab(data: DashboardData) {
             // them is what this file is about.
             canViewProduction={false}
             canManageProduction={false}
+            canEraseLabels={false}
             canArchive
             canDelete
             viewerCode={null}

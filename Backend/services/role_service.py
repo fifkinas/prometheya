@@ -78,7 +78,15 @@ PROTECTED_PERMISSIONS: tuple[Permission, ...] = (
 # holder below the top could wear a screen carrying rights his own bundle
 # refuses him. Bounding the rank the key may sit on is what turns the subset
 # check in `view_as_service` into a bound rather than a formality.
-TOP_TIER_ONLY_PERMISSIONS: tuple[Permission, ...] = (Permission.VIEW_AS_OTHER,)
+#
+# ERASE_LABELS joined it with «П-8» (owner, 19.09.2026) on a different
+# argument: that key deletes a row and no screen anywhere takes it back, so
+# the tick that opens it is held to the tier the owner named rather than left
+# where a director could hand it to a brigade.
+TOP_TIER_ONLY_PERMISSIONS: tuple[Permission, ...] = (
+    Permission.VIEW_AS_OTHER,
+    Permission.ERASE_LABELS,
+)
 
 # Latin lowercase, because the code is compared against string literals in
 # fourteen places in this repository and shipped inside a JWT-adjacent session

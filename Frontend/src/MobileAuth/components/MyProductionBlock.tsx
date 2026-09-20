@@ -9,16 +9,16 @@ import { formatKyivMoment } from '@/features/workplace/kyivTime';
 /**
  * The five counts, in the order a pack passes through the shop.
  *
- * «Надруковано» is first and is the odd one: the other four are scans of work
- * done, this one is labels minted. It said «Зібрано» until 19.09.2026 — a
- * printed sticker is not a built pack, and the scan that would make it one is
- * «П-1» and does not exist yet.
+ * All five are scans of work done. «Зібрано» is the assembly bench reading a
+ * filled holder («П-1», 20.09.2026), and it is credited to whoever is bound to
+ * that table — who need not be the person who printed the label. The labels
+ * themselves are counted in «Етикетки виробів» above.
  */
 const COUNTS: {
-    key: 'printed' | 'welded' | 'soldered' | 'tested_ok' | 'tested_defect';
+    key: 'assembled' | 'welded' | 'soldered' | 'tested_ok' | 'tested_defect';
     label: string;
 }[] = [
-    { key: 'printed', label: 'Надруковано' },
+    { key: 'assembled', label: 'Зібрано' },
     { key: 'welded', label: 'Зварено' },
     { key: 'soldered', label: 'Спаяно' },
     { key: 'tested_ok', label: 'Перевірено' },
@@ -26,6 +26,7 @@ const COUNTS: {
 ];
 
 const STAGE_LABELS: Record<string, string> = {
+    assembled: 'Зібрано',
     welded: 'Зварювання',
     soldered: 'Паяння',
     tested_ok: 'Готово',
@@ -41,9 +42,13 @@ interface MyProductionBlockProps {
 /**
  * «Виробництво за сканами»: the person's own scanned day, on their own phone.
  *
- * Until «М-5» every one of these figures — the scans, the norm percentage, the
- * per-article split — was readable only by a holder of `view_all_logs`, so the
- * person who made the packs was the one person who could not see how many.
+ * Until «М-5» every one of these figures — the scans, the norm percentage —
+ * was readable only by a holder of `view_all_logs`, so the person who made the
+ * packs was the one person who could not see how many.
+ *
+ * The labels this person printed left for «Етикетки виробів» above («П-8»,
+ * 20.09.2026). Paper and packs are two different counts, and a block that
+ * showed both would be read as one.
  *
  * It is deliberately a second block rather than new numbers inside
  * «Друк етикеток»: the counters above come from the foreman's book and these
@@ -124,27 +129,6 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
                             </p>
                         )}
                     </Card>
-
-                    {data.printed_by_battery.length > 0 && (
-                        <Card padding="md" className="flex flex-col gap-2">
-                            <span className="overline">Надруковано за моделями</span>
-                            <ul className="flex flex-col divide-y divide-line">
-                                {data.printed_by_battery.map((row) => (
-                                    <li
-                                        key={row.battery_id}
-                                        className="flex items-center justify-between gap-4 py-2"
-                                    >
-                                        <span className="min-w-0 break-words text-sm text-ink">
-                                            {row.battery_name}
-                                        </span>
-                                        <span className="shrink-0 text-sm font-semibold tnum text-ink">
-                                            {`${row.count} шт.`}
-                                        </span>
-                                    </li>
-                                ))}
-                            </ul>
-                        </Card>
-                    )}
 
                     {data.events.length > 0 && (
                         <Collapsible

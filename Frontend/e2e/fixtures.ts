@@ -60,7 +60,9 @@ export async function wedgeScan(page: Page, serial: string): Promise<void> {
 
 /**
  * Mint units the way the assembly table does, through the station's own route
- * and the kiosk cookie `page` holds. Returns the serials.
+ * and the kiosk cookie `page` holds. Since «П-1» a minted serial is a blank —
+ * it stands at «надруковано» until somebody scans the filled holder — so a
+ * spec that wants packs passes what this returns to `assembleUnits`.
  */
 export async function mintUnits(page: Page, seed: SeedState, quantity: number): Promise<string[]> {
     const response = await page.request.post('/api/v1/production/units', {
@@ -73,6 +75,20 @@ export async function mintUnits(page: Page, seed: SeedState, quantity: number): 
     expect(response.status(), await response.text()).toBe(200);
     const body = (await response.json()) as { data: { units: { serial: string }[] } };
     return body.data.units.map((unit) => unit.serial);
+}
+
+/**
+ * Scan each serial on the assembly table — the one bench where a blank becomes
+ * a pack. Nobody has to be bound: the event is written either way, credited to
+ * nobody, which is the state a spec about stages wants anyway.
+ */
+export async function assembleUnits(page: Page, seed: SeedState, serials: string[]): Promise<void> {
+    for (const serial of serials) {
+        const response = await page.request.post('/api/v1/production/scan', {
+            data: { serial, workplace_code: seed.workplaces.assembly.code },
+        });
+        expect(response.status(), await response.text()).toBe(200);
+    }
 }
 
 /** A name put into a RegExp as the literal it is. */

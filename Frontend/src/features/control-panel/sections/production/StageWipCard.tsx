@@ -7,16 +7,20 @@ import { UNIT_STAGE_LABELS } from '@/features/production/stageLabels';
 type WipRow = ProductionDashboard['wip'][number];
 
 /**
- * The stages a pack stands at, in the order it passes them. Two are missing.
- * `scrapped`, because the server leaves written-off packs out of `wip` — they
- * are not work in progress. `assembled`, because until «П-1» it is not work
- * either: `create_units` stamps it at the mint, so a pack standing there means
- * a label was printed and nobody has yet put it on a filled holder. It was the
- * first column, titled «Зібрано», until 19.09.2026, when the owner read
- * «ЗІБРАНО 13» over thirteen printed stickers. The count now has a card of its
- * own on «Столи» (`PrintedLabelsCard`), off the board the floor reads.
+ * The stages a pack stands at, in the order it passes them.
+ *
+ * `scrapped` is missing because the server leaves written-off packs out of
+ * `wip` — they are not work in progress. `printed` and `discarded` are
+ * missing because they are paper: a label off the roll, and one in the bin.
+ *
+ * «Зібрано» left this card on 19.09.2026, when the owner read «ЗІБРАНО 13»
+ * over thirteen printed stickers, and came back on 20.09.2026 with «П-1»: a
+ * unit stands at `assembled` because the assembly bench scanned a filled
+ * holder, so the first column is a rack of packs waiting for the welders
+ * again. The labels themselves are counted on «Столи», in
+ * `PrintedLabelsCard`, off the board the floor reads.
  */
-const STAGES = ['welded', 'soldered', 'ready', 'defect'] as const;
+const STAGES = ['assembled', 'welded', 'soldered', 'ready', 'defect'] as const;
 type WipStage = (typeof STAGES)[number];
 
 interface StageWipCardProps {
@@ -68,7 +72,7 @@ export default function StageWipCard({ rows }: StageWipCardProps) {
                 // Bounded, with its own scroll: a plant with thirty articles in
                 // flight must not push the defect shelf below the fold.
                 <div className="max-h-[360px] overflow-auto rounded-md border border-line">
-                    <table className="w-full min-w-[520px] border-collapse text-sm">
+                    <table className="w-full min-w-[600px] border-collapse text-sm">
                         <thead className="sticky top-0 z-10 bg-surface-raised">
                             <tr className="text-left text-xs uppercase tracking-wide text-ink-muted">
                                 <th scope="col" className="px-3 py-2 font-semibold">

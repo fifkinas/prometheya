@@ -18,6 +18,7 @@ import { stationErrorText } from '@/features/stations/stationErrors';
 import { useStationChannel } from '@/hooks/useStationChannel';
 import CurrentBatteryCard from './CurrentBatteryCard';
 import DefectShelfCard from './DefectShelfCard';
+import LabelBinCard from './LabelBinCard';
 import PeopleBoard from './PeopleBoard';
 import PrintedLabelsCard from './PrintedLabelsCard';
 import ReadyTodayCard from './ReadyTodayCard';
@@ -30,6 +31,14 @@ interface ProductionPanelProps {
     attDate: string;
     /** manage_production — the defect shelf's exits and the «Столи» tab. */
     canManage: boolean;
+    /**
+     * erase_labels — whether the bin offers «Стерти назавжди».
+     *
+     * Separate from `canManage` because the two acts are not degrees of one
+     * right: a foreman bins and restores all day, and the erase removes the
+     * row for good, which is why it sits on rank 6 alone.
+     */
+    canErase: boolean;
 }
 
 /**
@@ -63,7 +72,7 @@ function isEmptyDay(d: ProductionDashboard): boolean {
  * die quietly and a board that looks live while showing the morning is worse
  * than a slow one.
  */
-export default function ProductionPanel({ attDate, canManage }: ProductionPanelProps) {
+export default function ProductionPanel({ attDate, canManage, canErase }: ProductionPanelProps) {
     const [storedTab, setTab] = useState('flow');
 
     const tabs: TabItem[] = [
@@ -172,6 +181,7 @@ export default function ProductionPanel({ attDate, canManage }: ProductionPanelP
                     <div className="flex flex-col gap-6">
                         <CurrentBatteryCard />
                         <PrintedLabelsCard />
+                        <LabelBinCard canErase={canErase} />
                         <WorkplacesCard />
                     </div>
                 </TabPanel>

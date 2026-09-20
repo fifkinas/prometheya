@@ -219,6 +219,11 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # «у мене цього не видно». It is also the only way he can switch
             # the mode off at all: a right nobody holds cannot be unticked.
             Permission.VIEW_AS_OTHER,
+            # 19.09.2026, «П-8»: the hard half of the label bin. A foreman
+            # throws a label away and takes it back — that pair is
+            # MANAGE_PRODUCTION. Deleting the row for good is not, and
+            # `TOP_TIER_ONLY_PERMISSIONS` admits no bundle below this one.
+            Permission.ERASE_LABELS,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -271,6 +276,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # once again the single right that makes this bundle more than
             # «Директор» — which is what the comment on this bundle says.
             Permission.VIEW_AS_OTHER,
+            # 19.09.2026, «П-8», on the same tier as «Директор» above and for
+            # the same reason: the act leaves no way back from any screen.
+            Permission.ERASE_LABELS,
         ],
     ),
     # The person who settles the working day, one step under the two who own

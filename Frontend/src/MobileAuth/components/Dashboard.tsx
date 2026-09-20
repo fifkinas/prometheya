@@ -24,6 +24,7 @@ import { monthStart } from '@/features/control-panel/sections/payments/payments.
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 import { ShiftToday } from './ShiftToday';
 import { WorkerPayTab } from './WorkerPayTab';
+import { MyLabelsBlock } from './MyLabelsBlock';
 import { MyProductionBlock } from './MyProductionBlock';
 import { TableTab } from './TableTab';
 import { CabinetPrintTargets, type PrintForOthers } from './CabinetPrintTargets';
@@ -348,6 +349,13 @@ export function Dashboard({
 
                     {/* The other book, under the foreman's: what this person's
                         own scans came to on the day above. */}
+                    {/* This person's own paper: the labels they printed on
+                        the day above and what became of each. It stands
+                        between the foreman's counters and the scans because
+                        it is the one book that is neither — paper is not
+                        work done. */}
+                    <MyLabelsBlock day={day} />
+
                     <MyProductionBlock day={day} />
                 </div>
             </TabPanel>

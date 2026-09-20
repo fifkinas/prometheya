@@ -30,7 +30,9 @@ function renderPanel() {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<ProductionPanel attDate={DAY} canManage={false} />, { wrapper });
+    return render(<ProductionPanel attDate={DAY} canManage={false} canErase={false} />, {
+        wrapper,
+    });
 }
 
 beforeEach(() => {
@@ -45,6 +47,7 @@ describe('ProductionPanel', () => {
                     {
                         battery_id: 3,
                         battery_name: 'ПА-48',
+                        assembled: 4,
                         welded: 2,
                         soldered: 1,
                         ready: 5,

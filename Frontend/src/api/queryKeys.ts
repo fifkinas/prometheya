@@ -426,6 +426,53 @@ export const productionKeys = {
      * ranges are two answers rather than one filtered twice.
      */
     printed: (start: string, end: string) => ['production', 'printed', start, end] as const,
+    /**
+     * The bin and the tombstone, both under the `printed` prefix («П-8»).
+     *
+     * Nested on purpose: a sweep moves all three answers at once — the card's
+     * «викинуто» column, the list the numbers went into, and, on an erase,
+     * the list they came out of — so one prefix invalidation refreshes the
+     * screen instead of three calls that can half-fail.
+     *
+     * Their range is the discard clock, not the printer's: «what did I bin
+     * this morning» is a question about this morning, whatever day the paper
+     * came off the roll.
+     */
+    discarded: (start: string, end: string) =>
+        ['production', 'printed', 'discarded', start, end] as const,
+    erased: (start: string, end: string) =>
+        ['production', 'printed', 'erased', start, end] as const,
+    /**
+     * What an erase would take, before it is offered («П-8»).
+     *
+     * Under the same prefix as the bin, because a sweep in either
+     * direction changes the answer. Its own ends are optional and the
+     * empty string stands for «whatever the server decides is old
+     * enough» — a different question from any range the director types,
+     * and one the card asks first.
+     */
+    erasable: (
+        discardedFrom?: string,
+        discardedTo?: string,
+        workerId?: number | 'unattributed' | null,
+    ) =>
+        [
+            'production',
+            'printed',
+            'erasable',
+            discardedFrom ?? '',
+            discardedTo ?? '',
+            workerId ?? '',
+        ] as const,
+    /**
+     * What became of a run's serials («П-1», GET /production/units).
+     *
+     * Keyed by the serials themselves, joined: the run's list is the
+     * question, and a second run at the same table is a different one. The
+     * station topic invalidates it, so a scan at the bench repaints the
+     * «щойно надруковано» rows on the screen that printed them.
+     */
+    units: (serials: readonly string[]) => ['production', 'units', serials.join(',')] as const,
 };
 
 /**

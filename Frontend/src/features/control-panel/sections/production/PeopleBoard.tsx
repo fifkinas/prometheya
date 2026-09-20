@@ -4,19 +4,29 @@ import NormBar from './NormBar';
 import { kyivClock } from './kyivClock';
 
 /** A person's day, in the order a pack meets it. */
-const COUNTED = ['printed', 'welded', 'soldered', 'tested_ok', 'tested_defect'] as const;
+const COUNTED = [
+    'printed',
+    'assembled',
+    'welded',
+    'soldered',
+    'tested_ok',
+    'tested_defect',
+] as const;
 
 /**
  * The column headings.
  *
- * The four scan stages keep their one Ukrainian word from `EVENT_STAGE_LABELS`
+ * The five scan stages keep their one Ukrainian word from `EVENT_STAGE_LABELS`
  * — this board and the station must not call a stage by two names.
  * «Надруковано» is spelled here because minting a label is not a scan stage
- * and has no row in that map. It said «Зібрано» until 19.09.2026: printing a
- * sticker is not building a pack, and the column now says which it counts.
+ * and has no row in that map. It said «Зібрано» until 19.09.2026, when the
+ * owner read that word over printed stickers; since «П-1» (20.09.2026) the
+ * word is back where it belongs, on the assembly scan beside it, and the two
+ * columns stand next to each other on purpose — paper printed, packs built.
  */
 const COLUMN_LABELS: Record<(typeof COUNTED)[number], string> = {
     printed: 'Надруковано',
+    assembled: EVENT_STAGE_LABELS.assembled,
     welded: EVENT_STAGE_LABELS.welded,
     soldered: EVENT_STAGE_LABELS.soldered,
     tested_ok: EVENT_STAGE_LABELS.tested_ok,

@@ -221,10 +221,13 @@ async def test_a_verdict_is_given_only_at_the_testing_table(db):
         f"Результат перевірки ставлять лише на столі ВТК — це стіл «{welding.label_uk}»."
     )
 
+    # Assembly answers the same sentence as welding since «П-1» (20.09.2026):
+    # it records a stage now, so a verdict there is the wrong bench rather than
+    # a bench that scans nothing. Until then it read «не сканують етапи».
     with pytest.raises(ConflictError) as at_assembly:
         await production.record_test_result(db, unit.serial, assembly.code, "ok")
     assert at_assembly.value.detail == (
-        f"На цьому столі не сканують етапи — це стіл «{assembly.label_uk}»."
+        f"Результат перевірки ставлять лише на столі ВТК — це стіл «{assembly.label_uk}»."
     )
 
 

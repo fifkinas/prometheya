@@ -337,20 +337,24 @@ async def test_a_plain_scan_at_the_testing_table_points_to_the_buttons(db):
     assert "«Брак»" in refused.value.detail
 
 
-async def test_the_assembly_table_scans_no_stage_and_says_which_table_it_is(db):
-    """Assembly mints rather than scans -- and a table with no kind is not this case.
+async def test_the_assembly_table_records_a_blank_as_a_pack(db):
+    """«П-1» (20.09.2026): the bench that only minted now also scans.
 
-    Until «О-4» a kind-less table answered this same sentence. It now asks the
-    person standing at it instead, and with nobody bound it names both repairs;
-    that is `test_effective_kind.py`, which is why the `None` case left here.
+    Until then this test asserted «На цьому столі не сканують етапи». A serial
+    is paper from the moment it is printed; it becomes a pack when somebody
+    puts the label on a filled holder and scans it here, and nobody is bound at
+    this table, so the event is written with no name on it -- the rule that
+    keeps a scan from being skipped for want of a phone.
     """
     table = await make_workplace(db, "assembly")
-    unit = await make_unit(db, await make_battery(db))
+    unit = await make_unit(db, await make_battery(db), stage="printed")
 
-    with pytest.raises(ConflictError) as refused:
-        await production.record_scan(db, unit.serial, table.code)
+    result = await production.record_scan(db, unit.serial, table.code)
 
-    assert refused.value.detail == f"На цьому столі не сканують етапи — це стіл «{table.label_uk}»."
+    assert result["unit"]["current_stage"] == "assembled"
+    [event] = await events_of(db, unit)
+    assert event.stage == "assembled"
+    assert event.worker_id is None
 
 
 async def test_a_switched_off_table_is_refused(db):

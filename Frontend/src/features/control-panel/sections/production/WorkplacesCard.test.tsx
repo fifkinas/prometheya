@@ -8,7 +8,14 @@ import { foremanApi } from '@/api/foreman.api';
 import { productionApi, type Workplace } from '@/api/production.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import ProductionPanel from './ProductionPanel';
-import { DAY, emptyDashboard } from './productionFixtures';
+import {
+    DAY,
+    emptyDashboard,
+    emptyDiscarded,
+    emptyErasable,
+    emptyErased,
+    emptyPrinted,
+} from './productionFixtures';
 
 vi.mock('@/api/production.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/production.api')>();
@@ -24,13 +31,17 @@ vi.mock('@/api/production.api', async (importOriginal) => {
             setCurrentBattery: vi.fn(),
             getTablePrinters: vi.fn(),
             getPostOptions: vi.fn(),
+            getPrinted: vi.fn(),
+            getDiscarded: vi.fn(),
+            getErased: vi.fn(),
+            getErasable: vi.fn(),
         },
     };
 });
 vi.mock('@/api/foreman.api', () => ({ foremanApi: { getActiveBatteries: vi.fn() } }));
 vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: vi.fn(() => false) }));
 
-function renderPanel(canManage: boolean) {
+function renderPanel(canManage: boolean, canErase = false) {
     const client = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -41,7 +52,9 @@ function renderPanel(canManage: boolean) {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<ProductionPanel attDate={DAY} canManage={canManage} />, { wrapper });
+    return render(<ProductionPanel attDate={DAY} canManage={canManage} canErase={canErase} />, {
+        wrapper,
+    });
 }
 
 beforeEach(() => {
@@ -49,6 +62,13 @@ beforeEach(() => {
     vi.mocked(productionApi.getDashboard).mockResolvedValue(emptyDashboard());
     vi.mocked(productionApi.getSettings).mockResolvedValue({ current_battery: null });
     vi.mocked(foremanApi.getActiveBatteries).mockResolvedValue([]);
+    // The «Столи» tab also carries the printed card and the label bin; this
+    // file is about neither, so they are answered with empty days rather
+    // than left to reach the network.
+    vi.mocked(productionApi.getPrinted).mockResolvedValue(emptyPrinted());
+    vi.mocked(productionApi.getDiscarded).mockResolvedValue(emptyDiscarded());
+    vi.mocked(productionApi.getErased).mockResolvedValue(emptyErased());
+    vi.mocked(productionApi.getErasable).mockResolvedValue(emptyErasable());
     vi.mocked(productionApi.getTablePrinters).mockResolvedValue({
         printers: [
             { id: 4, label_uk: 'Принтер столу «Складання 1»', is_active: true },

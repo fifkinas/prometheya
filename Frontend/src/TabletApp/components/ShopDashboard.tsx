@@ -40,18 +40,21 @@ const STATUS = {
 const STATUS_LABELS = Object.values(STATUS).map((s) => s.label);
 
 /**
- * The scanned day in three figures («З-8»), in the order a pack meets the stages.
+ * The scanned day in four figures («З-8»), in the order a pack meets the stages.
  *
  * Aggregates only, on purpose: who scanned what is the foreman's board,
  * behind a right, and a percent league of named people on a wall is the one
  * thing this screen must not become. The public route carries no names, so
  * the tile row could not show one if it tried.
  *
- * A fourth tile, «Зібрано», counted labels minted today and is gone («П-0»,
- * 19.09.2026). Every other figure here is work somebody did and scanned; that
- * one was paper, and on a wall the whole shop reads it was taken for output.
+ * «Зібрано» counted labels minted today and was taken off this wall on
+ * 19.09.2026 («П-0») because paper is not output. It is back since «П-1»
+ * (20.09.2026) counting assembly scans — work somebody did — and for the
+ * first week it reads low while the racks built before the change drain
+ * through the line.
  */
 const PRODUCTION_TILES = [
+    { key: 'assembled', label: 'Зібрано' },
     { key: 'welded', label: 'Зварено' },
     { key: 'soldered', label: 'Спаяно' },
     { key: 'ready', label: 'Готово сьогодні' },

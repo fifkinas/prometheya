@@ -234,6 +234,7 @@ export default function ControlPanel() {
                         canSeePay={permissions.includes('export_salary')}
                         canViewProduction={permissions.includes('view_production')}
                         canManageProduction={permissions.includes('manage_production')}
+                        canEraseLabels={permissions.includes('erase_labels')}
                         canArchive={permissions.includes('archive_workers')}
                         canDelete={permissions.includes('delete_workers')}
                         goToJournal={() => setActiveTab('audit')}

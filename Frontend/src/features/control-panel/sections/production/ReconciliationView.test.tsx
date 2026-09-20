@@ -44,7 +44,7 @@ beforeEach(() => {
 const noScans = (id: number, full_name: string) => ({
     worker: { id, full_name },
     events: [],
-    counts: { welded: 0, soldered: 0, tested_ok: 0, tested_defect: 0 },
+    counts: { assembled: 0, welded: 0, soldered: 0, tested_ok: 0, tested_defect: 0 },
 });
 
 describe('ReconciliationView', () => {
@@ -138,7 +138,7 @@ describe('ReconciliationView', () => {
         vi.mocked(productionApi.getWorkerScans).mockResolvedValue({
             worker: { id: 6, full_name: 'Іваненко Іван' },
             events: [scanEvent({ worker_id: 6 })],
-            counts: { welded: 1, soldered: 0, tested_ok: 0, tested_defect: 0 },
+            counts: { assembled: 0, welded: 1, soldered: 0, tested_ok: 0, tested_defect: 0 },
         });
         renderView();
 

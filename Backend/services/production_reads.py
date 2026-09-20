@@ -51,6 +51,7 @@ from core.timeutils import today_kyiv
 from database.models import (
     BatteryConfig,
     BatteryUnit,
+    ErasedLabel,
     LabelRun,
     ProductionSettings,
     Shift,
@@ -72,17 +73,36 @@ from services.norms_service import (
 )
 from services.spec_order import name_sort_key, spec_priority_map, worker_sort_key
 
-WORK_STAGES: tuple[str, ...] = ("welded", "soldered", "tested_ok", "tested_defect")
+# Every stage a scan records. `assembled` joined them with «П-1»
+# (20.09.2026), when the assembly table got a scanner of its own: until
+# then the person who filled the holders was counted by no scan at all.
+WORK_STAGES: tuple[str, ...] = (
+    "assembled",
+    "welded",
+    "soldered",
+    "tested_ok",
+    "tested_defect",
+)
 
-# Every unit stage the flow board shows. Two are left out, each for its own
+# Every unit stage the flow board shows. Three are left out, each for its own
 # reason. `scrapped`, because the shelf is kept finite by scrapping and a
-# scrapped pack is no longer work in progress. `assembled`, because until
-# «П-1» it is not a fact about a pack at all: `create_units` stamps it at the
-# mint, so a unit standing there means a label was printed and nothing more.
-# The owner read the column as thirteen assembled packs on 19.09.2026 and said
-# what it actually is — «напечатано» — so the count moved to its own card
-# (`printed_labels` below) and off the board the floor reads.
-WIP_STAGES: tuple[str, ...] = ("welded", "soldered", "ready", "defect")
+# scrapped pack is no longer work in progress. `printed` and `discarded`,
+# because neither is a pack: one is a label nobody has put on a holder yet
+# and the other is one somebody threw away. Both belong to the card that
+# counts paper (`printed_labels` below), not to the board the floor reads —
+# the owner read the old first column as thirteen assembled packs on
+# 19.09.2026 over thirteen printed stickers and said what it actually was.
+#
+# `assembled` is back in the board since «П-1» (20.09.2026), and now it is
+# honest: a unit reaches that stage when somebody scans it on a filled
+# holder, so the column counts packs waiting for the welder.
+WIP_STAGES: tuple[str, ...] = (
+    "assembled",
+    "welded",
+    "soldered",
+    "ready",
+    "defect",
+)
 
 # The name a reconciliation row carries once SET NULL has erased whose it was.
 DELETED_CARD = "картку видалено"
@@ -97,18 +117,15 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def _event_counts() -> dict[str, int]:
-    """The four scanned stages, and the labels a person printed.
+    """The five scanned stages, and the labels a person printed.
 
-    Assembly mints a `battery_units` row and writes no `stage_event` («М-5»,
-    17.09.2026), so the person who fills the holders is counted by no scan at
-    all. The fifth key rides in here so a person's own day and the people
-    board answer with the same five names.
-
-    It is called `printed`, not `assembled`, because that is what it counts:
-    labels minted. A printed label is a blank until somebody puts it on a
-    filled holder, and nothing in the database yet records that moment — it is
-    «П-1». Naming it after work nobody has done yet is what put «ЗІБРАНО 13»
-    on the board over thirteen printed stickers (owner, 19.09.2026).
+    `printed` and `assembled` sit side by side on purpose, and they are two
+    different facts about the same person's day: `printed` counts the labels
+    the mint made for him, `assembled` counts the packs he scanned on filled
+    holders. Before «П-1» (20.09.2026) only the first existed, and it was
+    named after the second — which is what put «ЗІБРАНО 13» on the board over
+    thirteen printed stickers (owner, 19.09.2026). The names are kept apart
+    here so a person's own day and the people board cannot drift.
     """
     return {"printed": 0, **dict.fromkeys(WORK_STAGES, 0)}
 
@@ -120,21 +137,37 @@ async def _printed_on_the_day(db: AsyncSession, start: datetime, end: datetime) 
     from the table's open binding at the mint — on the phone path that is the
     person who pressed the button. A mint made while nobody held the table is
     credited to nobody and is left out here, as an unattributed scan is.
+
+    Labels erased for good are folded back in by `printed_at` («П-8»): the row
+    is gone, the printing is not, and nobody's figure for a past day may fall
+    because somebody emptied the bin a month later.
     """
-    return {
-        int(worker_id): int(count)
-        for worker_id, count in (
-            await db.execute(
-                select(BatteryUnit.created_by_id, func.count())
-                .where(
-                    BatteryUnit.created_by_id.isnot(None),
-                    BatteryUnit.created_at >= start,
-                    BatteryUnit.created_at < end,
-                )
-                .group_by(BatteryUnit.created_by_id)
+    printed: dict[int, int] = {}
+    for worker_id, count in (
+        await db.execute(
+            select(BatteryUnit.created_by_id, func.count())
+            .where(
+                BatteryUnit.created_by_id.isnot(None),
+                BatteryUnit.created_at >= start,
+                BatteryUnit.created_at < end,
             )
-        ).all()
-    }
+            .group_by(BatteryUnit.created_by_id)
+        )
+    ).all():
+        printed[int(worker_id)] = int(count)
+    for worker_id, count in (
+        await db.execute(
+            select(ErasedLabel.printed_by_id, func.count())
+            .where(
+                ErasedLabel.printed_by_id.isnot(None),
+                ErasedLabel.printed_at >= start,
+                ErasedLabel.printed_at < end,
+            )
+            .group_by(ErasedLabel.printed_by_id)
+        )
+    ).all():
+        printed[int(worker_id)] = printed.get(int(worker_id), 0) + int(count)
+    return printed
 
 
 async def _printed_by_battery(
@@ -146,22 +179,44 @@ async def _printed_by_battery(
     answers a different question. No norm stands behind either figure:
     `norms_service.TASKS` is welding and soldering, and a printed label is
     paid by nothing — it is not work, it is a sticker.
+
+    Erased labels are folded in by `printed_at` («П-8») and keyed by article
+    id, so a card renamed since keeps one row instead of splitting in two: the
+    live name wins, and the tombstone's text copy is used only for an article
+    every live label of which has already been erased.
     """
-    return [
-        {"battery_id": battery_id, "battery_name": name, "count": int(count)}
-        for battery_id, name, count in (
-            await db.execute(
-                select(BatteryConfig.id, BatteryConfig.name, func.count())
-                .join(BatteryUnit, BatteryUnit.battery_id == BatteryConfig.id)
-                .where(
-                    BatteryUnit.created_by_id == worker_id,
-                    BatteryUnit.created_at >= start,
-                    BatteryUnit.created_at < end,
-                )
-                .group_by(BatteryConfig.id, BatteryConfig.name)
-                .order_by(func.count().desc(), BatteryConfig.name)
+    counts: dict[int, int] = {}
+    names: dict[int, str] = {}
+    for battery_id, name, count in (
+        await db.execute(
+            select(BatteryConfig.id, BatteryConfig.name, func.count())
+            .join(BatteryUnit, BatteryUnit.battery_id == BatteryConfig.id)
+            .where(
+                BatteryUnit.created_by_id == worker_id,
+                BatteryUnit.created_at >= start,
+                BatteryUnit.created_at < end,
             )
-        ).all()
+            .group_by(BatteryConfig.id, BatteryConfig.name)
+        )
+    ).all():
+        counts[int(battery_id)] = int(count)
+        names[int(battery_id)] = name
+    for battery_id, name, count in (
+        await db.execute(
+            select(ErasedLabel.battery_id, ErasedLabel.battery_name, func.count())
+            .where(
+                ErasedLabel.printed_by_id == worker_id,
+                ErasedLabel.printed_at >= start,
+                ErasedLabel.printed_at < end,
+            )
+            .group_by(ErasedLabel.battery_id, ErasedLabel.battery_name)
+        )
+    ).all():
+        counts[int(battery_id)] = counts.get(int(battery_id), 0) + int(count)
+        names.setdefault(int(battery_id), name)
+    return [
+        {"battery_id": battery_id, "battery_name": names[battery_id], "count": count}
+        for battery_id, count in sorted(counts.items(), key=lambda row: (-row[1], names[row[0]]))
     ]
 
 
@@ -525,15 +580,96 @@ async def reconcile(db: AsyncSession, day: date) -> dict[str, Any]:
     }
 
 
+async def _label_slices(
+    db: AsyncSession, worker_id: int, start: datetime, end: datetime, printed: int
+) -> dict[str, Any]:
+    """What became of the labels one person printed that day.
+
+    Five figures over one set, so the card on the phone adds up. `printed` is
+    every label the mint made for them, erased ones included («П-8»);
+    `unused` the ones still lying at stage `printed`; `discarded` the ones
+    they or the brigadier threw in the bin; `erased` the ones erased for
+    good; and `scanned` is the remainder — a label that is none of the other
+    three has been put on a filled holder and scanned at least once.
+
+    `scanned` is derived rather than counted from `assembled` events on
+    purpose: a pack sent back for rework carries no `assembled` event at its
+    new pass until somebody scans it again, and counting events would drop it
+    out of the figures altogether. `unused` is counted the way the discard
+    button selects — units standing at stage `printed` — and the serials come
+    with it, so the list the person ticks is exactly what the button will
+    take, never one label more.
+    """
+    by_stage = {
+        stage: int(count)
+        for stage, count in (
+            await db.execute(
+                select(BatteryUnit.current_stage, func.count())
+                .where(
+                    BatteryUnit.created_by_id == worker_id,
+                    BatteryUnit.created_at >= start,
+                    BatteryUnit.created_at < end,
+                    BatteryUnit.current_stage.in_(("printed", "discarded")),
+                )
+                .group_by(BatteryUnit.current_stage)
+            )
+        ).all()
+    }
+    erased = int(
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(ErasedLabel)
+                .where(
+                    ErasedLabel.printed_by_id == worker_id,
+                    ErasedLabel.printed_at >= start,
+                    ErasedLabel.printed_at < end,
+                )
+            )
+        ).scalar_one()
+    )
+    unused_serials = list(
+        (
+            await db.execute(
+                select(BatteryUnit.serial)
+                .where(
+                    BatteryUnit.created_by_id == worker_id,
+                    BatteryUnit.created_at >= start,
+                    BatteryUnit.created_at < end,
+                    BatteryUnit.current_stage == "printed",
+                )
+                .order_by(BatteryUnit.serial)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    discarded = by_stage.get("discarded", 0)
+    return {
+        "printed": printed,
+        "scanned": printed - discarded - erased - len(unused_serials),
+        "discarded": discarded,
+        "erased": erased,
+        "unused": len(unused_serials),
+        "unused_serials": unused_serials,
+    }
+
+
 async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, Any] | None:
     """One person's scans on one day, newest first, or None when the card does not exist.
 
     Every event of theirs is listed, reprints and panel defects included,
-    because it is their history. `counts` covers the four work stages, every
+    because it is their history. `counts` covers the five work stages, every
     pass, and leaves desk decisions out: a defect marked at a desk is not a
-    scan, and the number agrees with the same person's row on the board. The
-    fifth count, `printed`, comes from the units themselves and is split by
-    article beside it — minting a label leaves no scan to count.
+    scan, and the number agrees with the same person's row on the board.
+    `assembled` joined them with «П-1» (20.09.2026), and it is credited by the
+    binding like every other scan: the person who scans a filled holder is not
+    always the person the label was printed for.
+
+    The sixth count, `printed`, comes from the units themselves and is split
+    by article beside it — minting a label leaves no scan to count. What
+    became of those labels is `labels`, which the phone draws as a card of its
+    own, so one screen never says «зібрано» twice about two different things.
     """
     worker = (
         await db.execute(select(Worker.id, Worker.full_name).where(Worker.id == worker_id))
@@ -598,6 +734,7 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
         "events": events,
         "counts": counts,
         "printed_by_battery": by_battery,
+        "labels": await _label_slices(db, worker_id, start, end, counts["printed"]),
     }
 
 
@@ -659,14 +796,20 @@ async def foreman_lines(db: AsyncSession, worker_id: int, day: date) -> list[dic
 
 
 async def production_today(db: AsyncSession) -> dict[str, int]:
-    """Today's three floor counts for the TV — aggregates only, no names, no ids.
+    """Today's four floor counts for the TV — aggregates only, no names, no ids.
 
-    `welded`, `soldered` and `ready` are today's welded, soldered and
-    tested_ok events, every pass (a rework weld is a weld the floor did).
+    `assembled`, `welded`, `soldered` and `ready` are today's assembled,
+    welded, soldered and tested_ok events, every pass (a rework weld is a weld
+    the floor did).
 
-    A fourth tile counted today's minted labels and was titled «Зібрано». It
-    is gone («П-0», 19.09.2026): a wall the whole shop reads must not show
-    printed paper as output, and printed labels are read in the panel instead.
+    The first tile counted today's minted labels under the word «Зібрано» and
+    was taken off the wall («П-0», 19.09.2026): a screen the whole shop reads
+    must not show printed paper as output. It is back with «П-1» (20.09.2026)
+    counting what it was always named for — packs scanned on a filled holder
+    at the assembly table. For the first days after that deploy it reads below
+    «Зварено», because the racks filled before it drain through welding
+    without ever having been scanned at assembly. That is the truth about
+    those racks, not a fault in the tile.
     """
     start, end = day_bounds(today_kyiv())
     by_stage = {
@@ -675,7 +818,7 @@ async def production_today(db: AsyncSession) -> dict[str, int]:
             await db.execute(
                 select(StageEvent.stage, func.count())
                 .where(
-                    StageEvent.stage.in_(("welded", "soldered", "tested_ok")),
+                    StageEvent.stage.in_(("assembled", "welded", "soldered", "tested_ok")),
                     StageEvent.scanned_at >= start,
                     StageEvent.scanned_at < end,
                 )
@@ -684,6 +827,7 @@ async def production_today(db: AsyncSession) -> dict[str, int]:
         ).all()
     }
     return {
+        "assembled": by_stage.get("assembled", 0),
         "welded": by_stage.get("welded", 0),
         "soldered": by_stage.get("soldered", 0),
         "ready": by_stage.get("tested_ok", 0),
@@ -700,27 +844,11 @@ PRINTED_MAX_DAYS = 92
 PRINTED_RUNS_LIMIT = 500
 
 
-async def printed_labels(db: AsyncSession, start_day: date, end_day: date) -> dict[str, Any]:
-    """How many unit labels were printed over a range, and by whom, for what, when.
+def _label_range(start_day: date, end_day: date) -> tuple[date, date, datetime, datetime]:
+    """The Kyiv bounds of a label card's range, or a refusal naming the ceiling.
 
-    «П-0», 19.09.2026. The floor board used to carry this count in its first
-    column under the word «Зібрано», and the owner read it for what it said:
-    thirteen assembled packs, where thirteen stickers had come off a printer.
-    Printing is not assembly — a label is a blank until somebody puts it on a
-    filled holder and scans it, which is «П-1» and does not exist yet — so the
-    number lives here instead, off the board the shop floor reads, on the tab
-    where tables and printers are managed.
-
-    Two sources, because they answer two questions. `battery_units` is the
-    labels themselves: every minted serial, split by article and by the person
-    the table was bound to. `label_runs` is the presses of the button: who
-    asked for how many, on which machine, from which screen — and `printed`
-    against `requested`, so a run that half came out is visible as one.
-
-    A unit whose card has been deleted keeps its row (`battery_id` is RESTRICT,
-    so it cannot be), and a unit minted while nobody held the table is counted
-    in the totals and in the article split but belongs to nobody in the person
-    split — the same rule an unattributed scan follows on the board.
+    Shared by the three reads below, so «Надруковано етикеток», «Викинуті» and
+    «Стерті» cannot come to disagree about how far back one question reaches.
     """
     if end_day < start_day:
         start_day, end_day = end_day, start_day
@@ -729,45 +857,135 @@ async def printed_labels(db: AsyncSession, start_day: date, end_day: date) -> di
             f"Проміжок довший за {PRINTED_MAX_DAYS} днів. "
             "Виберіть коротший проміжок або відкрийте два."
         )
+    return start_day, end_day, day_bounds(start_day)[0], day_bounds(end_day)[1]
 
-    start = day_bounds(start_day)[0]
-    end = day_bounds(end_day)[1]
+
+async def printed_labels(db: AsyncSession, start_day: date, end_day: date) -> dict[str, Any]:
+    """How many unit labels were printed over a range, and by whom, for what, when.
+
+    «П-0», 19.09.2026. The floor board used to carry this count in its first
+    column under the word «Зібрано», and the owner read it for what it said:
+    thirteen assembled packs, where thirteen stickers had come off a printer.
+    Printing is not assembly — a label is a blank until somebody puts it on a
+    filled holder and scans it («П-1», 20.09.2026) — so the number lives here
+    instead, off the board the shop floor reads, on the tab where tables and
+    printers are managed.
+
+    Three sources, because they answer three questions. `battery_units` is the
+    labels themselves: every minted serial, split by article and by the person
+    the table was bound to. `erased_labels` is all that is left of the ones
+    erased for good, folded into `total` and both splits by `printed_at`
+    («П-8»), so emptying the bin never rewrites how much paper a past day
+    spent. `label_runs` is the presses of the button: who asked for how many,
+    on which machine, from which screen — and `printed` against `requested`,
+    so a run that half came out is visible as one.
+
+    Beside `total` stand three figures that say what became of the paper.
+    `unscanned`: labels still standing at stage `printed` — nobody has put
+    them on a filled holder. `discarded`: labels in the bin, which a
+    brigadier can hand back. `erased`: labels erased for good, gone from
+    `battery_units` and counted here from the tombstone. `total` is the sum of
+    the article split and does not move when one of the three does.
+
+    A unit whose card has been deleted keeps its row (`battery_id` is RESTRICT,
+    so it cannot be), and a unit minted while nobody held the table is counted
+    in the totals and in the article split but belongs to nobody in the person
+    split — the same rule an unattributed scan follows on the board.
+    """
+    start_day, end_day, start, end = _label_range(start_day, end_day)
     in_range = (BatteryUnit.created_at >= start, BatteryUnit.created_at < end)
+    erased_in_range = (ErasedLabel.printed_at >= start, ErasedLabel.printed_at < end)
 
-    total = int(
+    erased = int(
         (
-            await db.execute(select(func.count()).select_from(BatteryUnit).where(*in_range))
+            await db.execute(select(func.count()).select_from(ErasedLabel).where(*erased_in_range))
         ).scalar_one()
     )
-
-    by_battery = [
-        {"battery_id": battery_id, "battery_name": name, "count": int(count)}
-        for battery_id, name, count in (
+    total = (
+        int(
+            (
+                await db.execute(select(func.count()).select_from(BatteryUnit).where(*in_range))
+            ).scalar_one()
+        )
+        + erased
+    )
+    by_state = {
+        stage: int(count)
+        for stage, count in (
             await db.execute(
-                select(BatteryUnit.battery_id, BatteryConfig.name, func.count())
-                .join(BatteryConfig, BatteryConfig.id == BatteryUnit.battery_id)
-                .where(*in_range)
-                .group_by(BatteryUnit.battery_id, BatteryConfig.name)
-                .order_by(func.count().desc(), BatteryConfig.name)
+                select(BatteryUnit.current_stage, func.count())
+                .where(BatteryUnit.current_stage.in_(("printed", "discarded")), *in_range)
+                .group_by(BatteryUnit.current_stage)
             )
         ).all()
+    }
+
+    battery_counts: dict[int, int] = {}
+    battery_names: dict[int, str] = {}
+    for battery_id, name, count in (
+        await db.execute(
+            select(BatteryUnit.battery_id, BatteryConfig.name, func.count())
+            .join(BatteryConfig, BatteryConfig.id == BatteryUnit.battery_id)
+            .where(*in_range)
+            .group_by(BatteryUnit.battery_id, BatteryConfig.name)
+        )
+    ).all():
+        battery_counts[int(battery_id)] = int(count)
+        battery_names[int(battery_id)] = name
+    for battery_id, name, count in (
+        await db.execute(
+            select(ErasedLabel.battery_id, ErasedLabel.battery_name, func.count())
+            .where(*erased_in_range)
+            .group_by(ErasedLabel.battery_id, ErasedLabel.battery_name)
+        )
+    ).all():
+        battery_counts[int(battery_id)] = battery_counts.get(int(battery_id), 0) + int(count)
+        battery_names.setdefault(int(battery_id), name)
+    by_battery = [
+        {"battery_id": battery_id, "battery_name": battery_names[battery_id], "count": count}
+        for battery_id, count in sorted(
+            battery_counts.items(), key=lambda row: (-row[1], battery_names[row[0]])
+        )
     ]
 
-    by_worker = [
-        {"worker_id": worker_id, "worker_name": full_name, "count": int(count)}
-        for worker_id, full_name, count in (
-            await db.execute(
-                select(BatteryUnit.created_by_id, Worker.full_name, func.count())
-                .join(Worker, Worker.id == BatteryUnit.created_by_id)
-                .where(*in_range)
-                .group_by(BatteryUnit.created_by_id, Worker.full_name)
-                .order_by(func.count().desc(), Worker.full_name)
+    worker_counts: dict[int, int] = {}
+    worker_names: dict[int, str] = {}
+    for worker_id, full_name, count in (
+        await db.execute(
+            select(BatteryUnit.created_by_id, Worker.full_name, func.count())
+            .join(Worker, Worker.id == BatteryUnit.created_by_id)
+            .where(*in_range)
+            .group_by(BatteryUnit.created_by_id, Worker.full_name)
+        )
+    ).all():
+        worker_counts[int(worker_id)] = int(count)
+        worker_names[int(worker_id)] = full_name
+    for worker_id, full_name, count in (
+        await db.execute(
+            select(
+                ErasedLabel.printed_by_id,
+                func.coalesce(Worker.full_name, ErasedLabel.printed_by_name),
+                func.count(),
             )
-        ).all()
+            .outerjoin(Worker, Worker.id == ErasedLabel.printed_by_id)
+            .where(ErasedLabel.printed_by_id.isnot(None), *erased_in_range)
+            .group_by(
+                ErasedLabel.printed_by_id,
+                func.coalesce(Worker.full_name, ErasedLabel.printed_by_name),
+            )
+        )
+    ).all():
+        worker_counts[int(worker_id)] = worker_counts.get(int(worker_id), 0) + int(count)
+        worker_names.setdefault(int(worker_id), full_name)
+    by_worker = [
+        {"worker_id": worker_id, "worker_name": worker_names[worker_id], "count": count}
+        for worker_id, count in sorted(
+            worker_counts.items(), key=lambda row: (-row[1], worker_names[row[0]])
+        )
     ]
     # What is left over is what nobody was credited with: the table was free
     # at the mint. Named rather than hidden, so the two columns add up.
-    unattributed = total - sum(row["count"] for row in by_worker)
+    unattributed = total - sum(worker_counts.values())
 
     runs_in_range = (LabelRun.created_at >= start, LabelRun.created_at < end)
     run_total, requested_total = (
@@ -821,6 +1039,9 @@ async def printed_labels(db: AsyncSession, start_day: date, end_day: date) -> di
         "start": start_day.isoformat(),
         "end": end_day.isoformat(),
         "total": total,
+        "unscanned": by_state.get("printed", 0),
+        "discarded": by_state.get("discarded", 0),
+        "erased": erased,
         "unattributed": unattributed,
         "runs_total": int(run_total),
         "requested_total": int(requested_total),
@@ -830,3 +1051,226 @@ async def printed_labels(db: AsyncSession, start_day: date, end_day: date) -> di
         "by_worker": by_worker,
         "runs": runs,
     }
+
+
+# How many rows the two bin cards draw. The totals beside them count every
+# label in the range; this bounds only what is listed, and the card says so
+# when it bites — the contract `PRINTED_RUNS_LIMIT` already has above.
+LABEL_ROWS_LIMIT = 1000
+
+
+async def discarded_labels(db: AsyncSession, start_day: date, end_day: date) -> dict[str, Any]:
+    """The bin: labels thrown away, sweep by sweep, over a range of discard days.
+
+    The range is the day the label was thrown away, not the day it was
+    printed: somebody opening «Викинуті» is looking for what was binned this
+    week, whatever week it was printed in.
+
+    Every label of one sweep carries the same `discarded_at` — that is what
+    «Повернути все зі списання 14:32» keys on — so the rows come out grouped
+    by it, newest sweep first, and each group names who emptied it.
+
+    Whether a group may yet be erased for good is not answered here: the age
+    rule and the two fences behind it (a label that was scanned, a label a
+    half-finished run still owes paper for) live with the write that enforces
+    them, in `production_service`, and this module imports nothing from there.
+    """
+    start_day, end_day, start, end = _label_range(start_day, end_day)
+    in_range = (
+        BatteryUnit.current_stage == "discarded",
+        BatteryUnit.discarded_at >= start,
+        BatteryUnit.discarded_at < end,
+    )
+    total = int(
+        (
+            await db.execute(select(func.count()).select_from(BatteryUnit).where(*in_range))
+        ).scalar_one()
+    )
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    shown = 0
+    for row in (
+        await db.execute(
+            select(
+                BatteryUnit.serial,
+                BatteryUnit.battery_id,
+                BatteryConfig.name,
+                BatteryUnit.created_at,
+                BatteryUnit.created_by_id,
+                Worker.full_name,
+                BatteryUnit.discarded_at,
+                BatteryUnit.discarded_by_name,
+            )
+            .join(BatteryConfig, BatteryConfig.id == BatteryUnit.battery_id)
+            .outerjoin(Worker, Worker.id == BatteryUnit.created_by_id)
+            .where(*in_range)
+            .order_by(BatteryUnit.discarded_at.desc(), BatteryUnit.serial)
+            .limit(LABEL_ROWS_LIMIT)
+        )
+    ).all():
+        key = (str(_iso(row.discarded_at)), row.discarded_by_name or "")
+        group = groups.setdefault(
+            key,
+            {
+                "discarded_at": _iso(row.discarded_at),
+                "discarded_by_name": row.discarded_by_name,
+                "count": 0,
+                "labels": [],
+            },
+        )
+        group["count"] += 1
+        group["labels"].append(
+            {
+                "serial": row.serial,
+                "battery_id": row.battery_id,
+                "battery_name": row.name,
+                "printed_at": _iso(row.created_at),
+                "worker_id": row.created_by_id,
+                # Null over both cases, as the runs list does: a card deleted
+                # since and a table nobody held look the same from here, and
+                # the card writes «нікому не зараховано» over the pair.
+                "worker_name": row.full_name,
+            }
+        )
+        shown += 1
+    return {
+        "start": start_day.isoformat(),
+        "end": end_day.isoformat(),
+        "total": total,
+        "shown": shown,
+        "limit": LABEL_ROWS_LIMIT,
+        "groups": list(groups.values()),
+    }
+
+
+async def erased_labels(db: AsyncSession, start_day: date, end_day: date) -> dict[str, Any]:
+    """«Стерті»: every label erased for good inside a range of erase days.
+
+    All that survives an erase is the tombstone, and this is the one screen
+    that reads it whole: the number, the article, the day it was printed and
+    by whom, who threw it away and when, who erased it and when, and how many
+    reprints went into the bin with it. That list is the reason «надруковано»
+    for a past day keeps its figure — the number is still accounted for, row
+    by row, even though the label itself is no longer in `battery_units`.
+
+    The range is the day of the erase. Who printed the label is read live
+    where the card still exists and from the text copy where it does not, so a
+    person deleted next year does not turn into a blank in a past list.
+    """
+    start_day, end_day, start, end = _label_range(start_day, end_day)
+    in_range = (ErasedLabel.erased_at >= start, ErasedLabel.erased_at < end)
+    total = int(
+        (
+            await db.execute(select(func.count()).select_from(ErasedLabel).where(*in_range))
+        ).scalar_one()
+    )
+    labels = [
+        {
+            "serial": row.serial,
+            "battery_id": row.battery_id,
+            "battery_name": row.battery_name,
+            "printed_at": _iso(row.printed_at),
+            "worker_id": row.printed_by_id,
+            "worker_name": row.worker_name,
+            "discarded_at": _iso(row.discarded_at),
+            "discarded_by_name": row.discarded_by_name,
+            "erased_at": _iso(row.erased_at),
+            "erased_by_name": row.erased_by_name,
+            "reprints": row.reprints,
+        }
+        for row in (
+            await db.execute(
+                select(
+                    ErasedLabel.serial,
+                    ErasedLabel.battery_id,
+                    ErasedLabel.battery_name,
+                    ErasedLabel.printed_at,
+                    ErasedLabel.printed_by_id,
+                    func.coalesce(Worker.full_name, ErasedLabel.printed_by_name).label(
+                        "worker_name"
+                    ),
+                    ErasedLabel.discarded_at,
+                    ErasedLabel.discarded_by_name,
+                    ErasedLabel.erased_at,
+                    ErasedLabel.erased_by_name,
+                    ErasedLabel.reprints,
+                )
+                .outerjoin(Worker, Worker.id == ErasedLabel.printed_by_id)
+                .where(*in_range)
+                .order_by(ErasedLabel.erased_at.desc(), ErasedLabel.serial)
+                .limit(LABEL_ROWS_LIMIT)
+            )
+        ).all()
+    ]
+    return {
+        "start": start_day.isoformat(),
+        "end": end_day.isoformat(),
+        "total": total,
+        "shown": len(labels),
+        "limit": LABEL_ROWS_LIMIT,
+        "labels": labels,
+    }
+
+
+UNIT_STATES_LIMIT = 200
+
+
+async def unit_states(db: AsyncSession, serials: list[str]) -> list[dict[str, Any]]:
+    """What became of the serials a run just minted («П-1» D7, 20.09.2026).
+
+    The list a station and a phone draw under «щойно надруковано» is not the
+    list the browser remembers: a Chromium restart empties that, a second
+    screen at the same table never had it, and the whole point of the card is
+    to tell paper from packs. So it is asked of the database, by serial.
+
+    `assembled_at` is the assembly scan of the unit's CURRENT pass, which is
+    what the screen means by «зібрано»: a pack sent back for rework is a blank
+    again until somebody scans it on its new pass, and the card must say so
+    rather than show the first pass's time next to a stage that moved.
+
+    A serial the caller names and the database does not hold is simply absent
+    from the answer — it was erased for good («П-8»), and the screen draws
+    the rest rather than refusing the whole list over one row.
+    """
+    wanted = [serial for serial in dict.fromkeys(serials) if serial][:UNIT_STATES_LIMIT]
+    if not wanted:
+        return []
+
+    units = (
+        await db.execute(
+            select(
+                BatteryUnit.id,
+                BatteryUnit.serial,
+                BatteryUnit.current_stage,
+                BatteryUnit.rework_pass,
+            ).where(BatteryUnit.serial.in_(wanted))
+        )
+    ).all()
+    if not units:
+        return []
+
+    # Keyed by (unit, pass) and read back with the unit's CURRENT pass, so a
+    # reworked pack's first assembly scan cannot be shown beside its new stage.
+    assembled: dict[tuple[int, int], datetime] = {}
+    for unit_id, pass_no, scanned_at in (
+        await db.execute(
+            select(StageEvent.unit_id, StageEvent.pass_no, func.max(StageEvent.scanned_at))
+            .where(
+                StageEvent.unit_id.in_([row[0] for row in units]),
+                StageEvent.stage == "assembled",
+            )
+            .group_by(StageEvent.unit_id, StageEvent.pass_no)
+        )
+    ).all():
+        assembled[(int(unit_id), int(pass_no))] = scanned_at
+
+    by_serial = {
+        serial: {
+            "serial": serial,
+            "current_stage": stage,
+            "assembled_at": _iso(assembled.get((int(unit_id), int(rework_pass)))),
+        }
+        for unit_id, serial, stage, rework_pass in units
+    }
+    # In the order the caller asked, which is the order the labels came off the
+    # printer: the person reads down the list and down the stack at once.
+    return [by_serial[serial] for serial in wanted if serial in by_serial]

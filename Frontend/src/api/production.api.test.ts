@@ -105,7 +105,9 @@ const EVENT = {
     defect_stage: null,
 };
 
-const COUNTS = { welded: 4, soldered: 0, tested_ok: 0, tested_defect: 0 };
+// «П-1»: the bench that fills the holders scans it now, so `assembled` is
+// an event like the rest and rides in the same counts.
+const COUNTS = { assembled: 6, welded: 4, soldered: 0, tested_ok: 0, tested_defect: 0 };
 
 // «М-1»: a run of labels is awaited label by label, so every print answer
 // carries the run it belongs to and the two lists that say what came out.
@@ -174,6 +176,7 @@ const DASHBOARD = {
         {
             battery_id: 5,
             battery_name: '8S4P',
+            assembled: 6,
             welded: 4,
             soldered: 3,
             ready: 9,
@@ -386,7 +389,11 @@ describe('the schemas accept what the contract promises', () => {
         ['NormArticle', NormArticleSchema, NORM_ARTICLE],
         ['NormTask', NormTaskSchema, NORM_TASK],
         ['NormDay', NormDaySchema, NORM_DAY],
-        ['ProductionToday', ProductionTodaySchema, { welded: 12, soldered: 9, ready: 9 }],
+        [
+            'ProductionToday',
+            ProductionTodaySchema,
+            { assembled: 15, welded: 12, soldered: 9, ready: 9 },
+        ],
         ['StationBattery', StationBatterySchema, STATION_BATTERY],
         [
             'a hand-named card with no cell and no weld norm',
@@ -434,10 +441,12 @@ describe('the schemas refuse a code the contract does not have', () => {
             { ...UNIT, current_stage: 'tested_ok' },
         ],
         [
-            // `assembled` is where a unit stands, never what a scan records.
+            // `discarded` is where a label stands — in the bin — and no bench
+            // ever records it. `assembled` used to sit here and cannot any
+            // more: since «П-1» it is a scan the assembly bench writes.
             'ScanEvent: a unit stage used as an event stage',
             ScanEventSchema,
-            { ...EVENT, stage: 'assembled' },
+            { ...EVENT, stage: 'discarded' },
         ],
         [
             'ScanEvent: a Ukrainian word for the stage',
@@ -455,7 +464,7 @@ describe('the schemas refuse a code the contract does not have', () => {
         [
             'StationView: its last scan',
             StationViewSchema,
-            { ...STATION, last_scan: { ...EVENT, stage: 'assembled' } },
+            { ...STATION, last_scan: { ...EVENT, stage: 'discarded' } },
         ],
         [
             'ScanResult: its unit',
@@ -465,7 +474,7 @@ describe('the schemas refuse a code the contract does not have', () => {
         [
             'ScanResult: its event',
             ScanResultSchema,
-            { ...SCAN_RESULT, event: { ...EVENT, stage: 'assembled' } },
+            { ...SCAN_RESULT, event: { ...EVENT, stage: 'discarded' } },
         ],
         [
             'BindResult: its workplace',

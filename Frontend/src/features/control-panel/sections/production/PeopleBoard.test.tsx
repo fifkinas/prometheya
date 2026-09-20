@@ -17,6 +17,7 @@ describe('PeopleBoard', () => {
                         workplace_code: 'sold_1',
                         counts: {
                             printed: 0,
+                            assembled: 0,
                             welded: 0,
                             soldered: 31,
                             tested_ok: 0,
