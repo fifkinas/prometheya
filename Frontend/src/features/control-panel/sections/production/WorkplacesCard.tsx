@@ -1,6 +1,6 @@
 import { useState, type SyntheticEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, Plus, QrCode, Table2, Users } from 'lucide-react';
+import { ExternalLink, Plus, QrCode, Table2, UserMinus, UserPlus, Users } from 'lucide-react';
 
 import {
     productionApi,
@@ -24,7 +24,9 @@ import {
 } from '@/components/ui';
 import { STATION_KIND_LABELS, stationKindLabel } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
+import IdleThresholdForm from './IdleThresholdForm';
 import { kyivClock } from './kyivClock';
+import SeatDialog from './SeatDialog';
 import TableAccessDialog from './TableAccessDialog';
 import {
     ANYONE,
@@ -33,6 +35,7 @@ import {
     shutsOutOccupant,
     shutsOutQuestion,
 } from './tableAccess';
+import { useSeating } from './useSeating';
 
 /** The server's own rule for a table code, word for word (production_service.WORKPLACE_CODE_RULE). */
 const CODE_RULE = 'Код столу — латиниця, цифри й підкреслення, до 16 символів';
@@ -96,6 +99,10 @@ export default function WorkplacesCard() {
         queryFn: () => productionApi.getPostOptions(),
     });
     const postOptions = posts.data ?? [];
+
+    // «Посадити» / «Звільнити» («Р-18»): the same flow the foreman's phone
+    // runs, its refusals landing in this card's own failure line.
+    const seating = useSeating(setFailure);
 
     // Every change moves the stations too — a renamed table's header, a table
     // switched off refusing its next scan — so the whole branch is refreshed.
@@ -464,18 +471,73 @@ export default function WorkplacesCard() {
                                             />
                                         </td>
                                         <td className="px-3 py-2">
-                                            {workplace.binding ? (
-                                                <span className="flex flex-col">
-                                                    <span className="text-ink">
-                                                        {workplace.binding.full_name}
+                                            {/* Who holds the table, and the two
+                                                acts on that fact («Р-18»): a
+                                                person without a phone is seated
+                                                from here, one who left is
+                                                released. A switched-off table
+                                                refuses a bind, so it offers
+                                                neither. */}
+                                            <span className="flex flex-col items-start gap-1">
+                                                {workplace.binding ? (
+                                                    <span className="flex flex-col">
+                                                        <span className="text-ink">
+                                                            {workplace.binding.full_name}
+                                                        </span>
+                                                        <span className="text-xs text-ink-muted">
+                                                            з{' '}
+                                                            {kyivClock(workplace.binding.bound_at)}
+                                                        </span>
                                                     </span>
-                                                    <span className="text-xs text-ink-muted">
-                                                        з {kyivClock(workplace.binding.bound_at)}
+                                                ) : (
+                                                    <span className="text-ink-subtle">нікого</span>
+                                                )}
+                                                {workplace.is_active && (
+                                                    <span className="flex gap-1">
+                                                        <Button
+                                                            size="sm"
+                                                            variant="ghost"
+                                                            className="px-2 py-1"
+                                                            disabled={
+                                                                seating.busyCode === workplace.code
+                                                            }
+                                                            aria-label={`Посадити за стіл ${workplace.code}`}
+                                                            onClick={() =>
+                                                                seating.openSeat(workplace)
+                                                            }
+                                                        >
+                                                            <UserPlus
+                                                                size={14}
+                                                                aria-hidden="true"
+                                                            />
+                                                            {workplace.binding
+                                                                ? 'Пересадити'
+                                                                : 'Посадити'}
+                                                        </Button>
+                                                        {workplace.binding && (
+                                                            <Button
+                                                                size="sm"
+                                                                variant="ghost"
+                                                                className="px-2 py-1"
+                                                                disabled={
+                                                                    seating.busyCode ===
+                                                                    workplace.code
+                                                                }
+                                                                aria-label={`Звільнити стіл ${workplace.code}`}
+                                                                onClick={() =>
+                                                                    void seating.free(workplace)
+                                                                }
+                                                            >
+                                                                <UserMinus
+                                                                    size={14}
+                                                                    aria-hidden="true"
+                                                                />
+                                                                Звільнити
+                                                            </Button>
+                                                        )}
                                                     </span>
-                                                </span>
-                                            ) : (
-                                                <span className="text-ink-subtle">нікого</span>
-                                            )}
+                                                )}
+                                            </span>
                                         </td>
                                         <td className="px-3 py-2">
                                             {/* Only a table that mints labels
@@ -639,10 +701,23 @@ export default function WorkplacesCard() {
                 </Button>
             </form>
 
+            <IdleThresholdForm />
+
             {/* Mounted only while a row is picked, so the dialog always opens on
                 the restriction that row carries now -- a dialog kept mounted
                 with a `open` flag would show the list the panel held before the
                 last refresh. */}
+            {seating.seating && (
+                <SeatDialog
+                    code={seating.seating.code}
+                    label={seating.seating.label_uk}
+                    onClose={seating.closeSeat}
+                    onPick={(person) => {
+                        if (seating.seating) void seating.pick(seating.seating, person);
+                    }}
+                />
+            )}
+
             {narrowing && (
                 <TableAccessDialog
                     label={narrowing.label_uk}

@@ -242,6 +242,15 @@ BEFORE_PRINTED_BLANK = "b5d9a2c7e134"
 # posts inside one. See POSTS_AND_SECTIONS_BY_HAND.
 BEFORE_POSTS_AND_SECTIONS = "e4c9a7b2f150"
 
+# a7d2e9c4b163 is the last revision before c3f8b1d6e295 adds five columns to
+# five tables -- who seated whom, the idle threshold, a card's sticker size, the
+# «Нововведення» read-stamp and a catalogue file's state. Five shapes worth
+# rehearsing: a seating that names a person nobody holds, a threshold typed
+# below its floor, a sticker size nobody has heard of under a default this
+# release does not want, a catalogue file with an unreadable state and half a
+# stamp, and a stamp left on a job that failed. See FLOOR_EXTRAS_BY_HAND.
+BEFORE_FLOOR_EXTRAS = "a7d2e9c4b163"
+
 failures: list[str] = []
 
 
@@ -1439,7 +1448,7 @@ INSERT INTO battery_configs (id, name, norm, is_active) VALUES
 #   * a sixth pack, `100017`, which pads to a serial whose check digit is
 #     wrong: every station would refuse it, so it is re-minted, not kept;
 #   * two of the five name no battery card -- one a card that does not exist,
-#     one none at all. That is refused, not repaired, so [21/40] reaches the floor
+#     one none at all. That is refused, not repaired, so [21/41] reaches the floor
 #     twice: the refusal, then the deploy once a person has pointed both packs
 #     at their card (PACKS_GIVEN_THEIR_CARD).
 #
@@ -2117,6 +2126,54 @@ WHERE code IN ('welder', 'senior_welder');
 """
 
 
+# --------------------------------------------------------------------------
+# Planted at BEFORE_FLOOR_EXTRAS, where nobody could be seated by somebody else,
+# the idle threshold was a thought, a card had no sticker size of its own and a
+# catalogue file had no state. The five columns are added by hand ahead of the
+# file, one of them with a default this release does not want (every card would
+# otherwise read «Велика» after the deploy, a choice nobody made). Two seatings
+# of their own on the soldering table of «О-4», so the rehearsal does not lean on
+# rows an earlier stage may have released differently: one names the person who
+# really seated her, one names an id nobody holds. Two files on the card the
+# shop floor was built on, since a card holds one photo and one model at most.
+# --------------------------------------------------------------------------
+FLOOR_EXTRAS_BY_HAND = (
+    """
+ALTER TABLE workplace_bindings ADD COLUMN bound_by_id INTEGER;
+INSERT INTO workplace_bindings
+    (id, workplace_id, worker_id, bound_at, released_at, release_reason, bound_by_id) VALUES
+    (9851, 9821, 9820, '2026-09-21 06:30+03', '2026-09-21 14:00+03', 'left', 9797),
+    (9852, 9821, 9820, '2026-09-22 06:30+03', '2026-09-22 14:00+03', 'left', 99999);
+
+ALTER TABLE production_settings ADD COLUMN idle_after_minutes INTEGER;
+UPDATE production_settings SET idle_after_minutes = 10 WHERE id = 1;
+
+ALTER TABLE battery_configs ADD COLUMN preferred_label_kind VARCHAR(16) DEFAULT 'battery_spec';
+UPDATE battery_configs SET preferred_label_kind = 'велика' WHERE id = 9790;
+
+ALTER TABLE worker_ui_settings ADD COLUMN seen_changes_at TIMESTAMPTZ;
+INSERT INTO worker_ui_settings (worker_id, show_employment_tint) VALUES (9820, true)
+ON CONFLICT (worker_id) DO NOTHING;
+UPDATE worker_ui_settings SET seen_changes_at = '2026-09-20 10:00+03' WHERE worker_id = 9820;
+
+ALTER TABLE catalog_media ADD COLUMN status VARCHAR(12);
+ALTER TABLE catalog_media ADD COLUMN confirmed_at TIMESTAMPTZ;
+ALTER TABLE catalog_media ADD COLUMN confirmed_by_name VARCHAR(120);
+INSERT INTO catalog_media (battery_id, cell_id, material_id, kind, content, content_type,
+    content_encoding, byte_size, sha256, uploaded_by_name, status, confirmed_at,
+    confirmed_by_name) VALUES
+    (9790, NULL, NULL, 'photo', decode('52494646', 'hex'), 'image/webp', 'identity', 4, '"""
+    + MEDIA_SHA_PHOTO
+    + """',
+     'Директор Заводу', 'готово', '2026-09-20 11:00+03', NULL),
+    (9790, NULL, NULL, 'model3d', decode('1f8b08', 'hex'), 'model/gltf-binary', 'gzip', 3, '"""
+    + MEDIA_SHA_MODEL
+    + """',
+     'Директор Заводу', 'failed', '2026-09-20 11:05+03', 'Директор Заводу');
+"""
+)
+
+
 def main() -> int:
     base_url = os.getenv("DATABASE_URL")
     if not base_url:
@@ -2134,7 +2191,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/40] schema at {BEFORE}")
+        print(f"[1/41] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -2143,11 +2200,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/40] seeding a thoroughly broken database")
+        print("[2/41] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/40] alembic upgrade {MIDPOINT}")
+        print(f"[3/41] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -2156,12 +2213,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/40] drifting the schema the way production has drifted before")
+        print("[4/41] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/40] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/41] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -2179,7 +2236,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/40] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/41] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -2198,7 +2255,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/40] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/41] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -2212,7 +2269,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/40] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/41] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -2226,7 +2283,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/40] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/41] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -2240,7 +2297,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/40] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/41] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -2255,7 +2312,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/40] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/41] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -2271,7 +2328,7 @@ def main() -> int:
             PRICING_BEFORE = pricing_census(conn)
 
         print(
-            f"[12/40] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            f"[12/41] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
             "for the internship-date backfill to read"
         )
         subprocess.run(
@@ -2285,7 +2342,7 @@ def main() -> int:
             conn.execute(INTERNSHIP_HISTORY)
 
         print(
-            f"[13/40] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
+            f"[13/41] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
             "with no password, only one of which should be handed a grace window"
         )
         subprocess.run(
@@ -2299,14 +2356,14 @@ def main() -> int:
             conn.execute(PASSWORDLESS_MANAGERS)
 
         print(
-            f"[14/40] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
+            f"[14/41] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
             "weight was typed eight different ways, three of them unreadable"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(WEIGHTS_AS_TYPED)
 
         print(
-            f"[15/40] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
+            f"[15/41] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
             "wearing the bundle at the top with a hand-made right in each of his two "
             "overlay arrays, the director beside him under the other job title, and a "
             "stranger already sitting under the code the new bundle wants"
@@ -2331,7 +2388,7 @@ def main() -> int:
         # refusal at all. Pass one is the refusal; then the database is walked
         # back down and the stranger cleared, the way the refusal tells a human
         # to clear it; pass two is the deploy, and it is the one verify() reads.
-        print("[16/40] alembic upgrade head, over the stranger")
+        print("[16/41] alembic upgrade head, over the stranger")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -2346,12 +2403,12 @@ def main() -> int:
             print("Refusing to touch one row is not the same as refusing to deploy.")
             return 1
 
-        print("[17/40] checking what the refusal protected")
+        print("[17/41] checking what the refusal protected")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_refusal(conn)
 
         print(
-            f"[18/40] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
+            f"[18/41] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
             "by hand and the post typed in by hand — the two things the refusal asks "
             "a human for"
         )
@@ -2391,7 +2448,7 @@ def main() -> int:
         # the captured cells — which is the log a director compares against the
         # staging rehearsal before the push to `main`.
         print(
-            f"[19/40] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
+            f"[19/41] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
             "cards named nine different ways and two specification lines, one of them "
             "naming a card that does not exist, and five people whose rights are not "
             "their bundle's"
@@ -2414,7 +2471,7 @@ def main() -> int:
             conn.execute(OVERLAYS_BEFORE_THE_SPLIT)
 
         print(
-            f"[20/40] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
+            f"[20/41] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
             "somebody started by hand: two settings rows under one id, tables with no key, "
             "a table code in Ukrainian and two that differ by case, six packs with short "
             "serials (one with a wrong check digit, two with no card), two post bundles"
@@ -2434,7 +2491,7 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(PRODUCTION_BY_HAND)
 
-        # The floor is reached twice here too, for the reason [16/40] gives:
+        # The floor is reached twice here too, for the reason [16/41] gives:
         # two packs name no card, which a3f7d1c5e982 refuses outright, and the
         # refusal and the deploy cannot both be true of one database. Pass one
         # must stop with both packs named and leave the floor as it found it;
@@ -2442,7 +2499,7 @@ def main() -> int:
         # stop at a3f7d1c5e982 rather than head, so the instructions somebody
         # typed in by hand can go in above the floor and below c6e2a8d4f175.
         print(
-            f"[21/40] alembic upgrade {BEFORE_INSTRUCTIONS}, over two packs with no card, "
+            f"[21/41] alembic upgrade {BEFORE_INSTRUCTIONS}, over two packs with no card, "
             "then again"
         )
         result = subprocess.run(
@@ -2484,7 +2541,7 @@ def main() -> int:
             return 1
 
         print(
-            "[22/40] four instructions somebody typed in by hand -- one addressed to nobody "
+            "[22/41] four instructions somebody typed in by hand -- one addressed to nobody "
             "under a blank title, one nameless on a card, one on a card that does not "
             f"exist, one filed properly -- then alembic upgrade {BEFORE_STATION_PIN}"
         )
@@ -2508,7 +2565,7 @@ def main() -> int:
         # The instructions stop one revision short of head so the table PIN
         # somebody added by hand can go in above them and below e7b3c9d5a216.
         print(
-            "[23/40] a table PIN started by hand -- a hash with no date, a date with no "
+            "[23/41] a table PIN started by hand -- a hash with no date, a date with no "
             "hash, the digits in clear, one done properly -- then alembic upgrade "
             f"{BEFORE_SKIP_RANGE}"
         )
@@ -2532,7 +2589,7 @@ def main() -> int:
         # Batch «К» from here, one stage per migration in the chain order, each
         # planting its own hand-made damage one revision short of the next.
         print(
-            "[24/40] a Drive pause end added by hand as text, typed before its start "
+            "[24/41] a Drive pause end added by hand as text, typed before its start "
             f"-- then alembic upgrade {BEFORE_RETENTION}"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -2553,7 +2610,7 @@ def main() -> int:
         skip_range_log = result.stdout
 
         print(
-            "[25/40] a retention row started by hand -- a second row, a TEXT column, an "
+            "[25/41] a retention row started by hand -- a second row, a TEXT column, an "
             "empty window, one under its floor and one over its ceiling -- then alembic "
             f"upgrade {BEFORE_WORKER_UI_TOGGLES}"
         )
@@ -2575,7 +2632,7 @@ def main() -> int:
         retention_log = result.stdout
 
         print(
-            "[26/40] the roster's two list switches added by hand -- one TEXT holding "
+            "[26/41] the roster's two list switches added by hand -- one TEXT holding "
             "«ні» and a word nobody can read, one with a NULL -- then alembic upgrade "
             f"{BEFORE_SLOT_TEMPO}"
         )
@@ -2596,7 +2653,7 @@ def main() -> int:
             return 1
 
         print(
-            "[27/40] a per-announcement tempo added by hand as text -- one past the "
+            "[27/41] a per-announcement tempo added by hand as text -- one past the "
             "ceiling, one under the floor, one a word nobody can read -- then alembic "
             f"upgrade {BEFORE_ARCHIVE_REASON}"
         )
@@ -2618,7 +2675,7 @@ def main() -> int:
         slot_tempo_log = result.stdout
 
         print(
-            "[28/40] an archive reason and a trial result added by hand -- two words "
+            "[28/41] an archive reason and a trial result added by hand -- two words "
             "typed in Ukrainian, a reason on somebody who works here, a word neither "
             f"column knows -- then alembic upgrade {BEFORE_NOTIFICATION_PREFS}"
         )
@@ -2640,7 +2697,7 @@ def main() -> int:
         archive_reason_log = result.stdout
 
         print(
-            "[29/40] a notification table started by hand -- no key, one person saved "
+            "[29/41] a notification table started by hand -- no key, one person saved "
             "twice, a mode nothing recognises, a list typed as a string, a row for "
             f"nobody -- then alembic upgrade {BEFORE_VIEW_AS_OTHER}"
         )
@@ -2662,7 +2719,7 @@ def main() -> int:
         notification_prefs_log = result.stdout
 
         print(
-            "[30/40] the right to see the site as somebody else already ticked onto a "
+            "[30/41] the right to see the site as somebody else already ticked onto a "
             "bundle of the director's own, granted to one person by hand and refused to "
             "another -- then alembic upgrade head"
         )
@@ -2683,7 +2740,7 @@ def main() -> int:
             return 1
         view_as_other_log = result.stdout
 
-        print("[31/40] checking what it did")
+        print("[31/41] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             # First: it puts the export row back the way verify() expects it.
             verify_skip_range(conn, skip_range_log)
@@ -2706,7 +2763,7 @@ def main() -> int:
         # rehearsed before the fixture is planted rather than after -- then the
         # hand-made shapes, then up.
         print(
-            f"[32/40] alembic downgrade {BEFORE_RANKS_FOLLOW_THE_POST}, then a group "
+            f"[32/41] alembic downgrade {BEFORE_RANKS_FOLLOW_THE_POST}, then a group "
             "leader's post base a director left at rank 2 with a right of his own on "
             "it, five people around it -- then alembic upgrade head"
         )
@@ -2779,34 +2836,34 @@ def main() -> int:
         # there is instead is eight rules that have never met a row. They meet
         # eleven here.
         print(
-            "[33/40] a battery card, a cell and a material at head, then every media "
+            "[33/41] a battery card, a cell and a material at head, then every media "
             "row the catalogue must refuse and the four it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(CATALOG_MEDIA_OWNERS)
             verify_catalog_media(conn)
 
-        # Still at head, and the same shape of stage as [33/40] above:
+        # Still at head, and the same shape of stage as [33/41] above:
         # d5c9b3e7a142 adds three columns to a table that already exists, so
         # there is no earlier revision to damage and no repair to rehearse.
         # What there is instead is three rules that have never met a row, and
         # a fourth that was rewritten to cover a seventh column -- the one
         # thing in this migration that can silently stop biting.
         print(
-            "[34/40] a battery card at head, then every bench fact the card must "
+            "[34/41] a battery card at head, then every bench fact the card must "
             "refuse and the three it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(BENCH_FACT_CARD)
             verify_bench_facts(conn)
 
-        # d4f8b2c6e910 is the newest link, so like [32/40] it goes down before
+        # d4f8b2c6e910 is the newest link, so like [32/41] it goes down before
         # it goes up: the upgrades above have already run it, and a fixture that
         # assumed the columns were absent would be describing a database nobody
         # has. Down to c7e3a1d9b620 -- its own downgrade, rehearsed here rather
         # than only at the end -- then the hand-made shapes, then up.
         print(
-            f"[35/40] alembic downgrade {BEFORE_STATION_PRINTERS}, then a station "
+            f"[35/41] alembic downgrade {BEFORE_STATION_PRINTERS}, then a station "
             "printer started by hand: a transport nobody can read, five agent rows "
             "and a table pointing at a printer that is gone -- then upgrade head"
         )
@@ -2846,7 +2903,7 @@ def main() -> int:
         # old CHECK refuses -- the downgrade either reads it as something the
         # old set admits or it stops a rollback at half past six.
         print(
-            f"[36/40] alembic downgrade {BEFORE_PRINTER_CONDITION}, then a printer "
+            f"[36/41] alembic downgrade {BEFORE_PRINTER_CONDITION}, then a printer "
             "state typed by hand: a literal from the withdrawn batch «Н», a state "
             "with no time and a time with no state -- then upgrade head"
         )
@@ -2912,7 +2969,7 @@ def main() -> int:
         # downgrade either reads it as something the old set admits or it stops
         # a rollback at half past six.
         print(
-            f"[37/40] alembic downgrade {BEFORE_TABLE_ACCESS}, then a restriction "
+            f"[37/41] alembic downgrade {BEFORE_TABLE_ACCESS}, then a restriction "
             "typed by hand: a column carrying a default nobody wants, an empty list "
             "where NULL is the only spelling, and a release reason written with the "
             "CHECK off -- then upgrade head"
@@ -2978,7 +3035,7 @@ def main() -> int:
         # The last rehearsal before the floor is taken apart, and the one that
         # changes what every scan on the plant means.
         print(
-            f"[38/40] alembic downgrade {BEFORE_PRINTED_BLANK}, then a bench that "
+            f"[38/41] alembic downgrade {BEFORE_PRINTED_BLANK}, then a bench that "
             "printed ahead of itself: labels nobody scanned, a pack with a weld on "
             "it, two assembly scans typed onto one pass, half a discard and a stage "
             "nobody can read -- then upgrade head"
@@ -3057,7 +3114,7 @@ def main() -> int:
         # The dictionary's own rehearsal: who may assign a post, what a bundle
         # opens in the panel, and which group a post is in.
         print(
-            f"[39/40] alembic downgrade {BEFORE_POSTS_AND_SECTIONS}, then a dictionary "
+            f"[39/41] alembic downgrade {BEFORE_POSTS_AND_SECTIONS}, then a dictionary "
             "somebody had started sorting by hand: an emptied section list, a group "
             "nobody has heard of, a default post outside any group and two inside one "
             "-- then upgrade head"
@@ -3116,8 +3173,70 @@ def main() -> int:
             print("\nFAIL: head could not be reached after the dictionary rehearsal.")
             return 1
 
+        # The floor's extras: who seated whom, the idle threshold, a card's
+        # sticker, the read-stamp and a catalogue file's state.
         print(
-            f"[40/40] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
+            f"[40/41] alembic downgrade {BEFORE_FLOOR_EXTRAS}, then five columns "
+            "somebody had added by hand: a seating by nobody, a threshold of ten minutes, "
+            "a sticker size nobody has heard of, a file with an unreadable state and half "
+            "a stamp, a stamp on a failed job -- then upgrade head"
+        )
+        result = subprocess.run(
+            ["alembic", "downgrade", BEFORE_FLOOR_EXTRAS],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: c3f8b1d6e295 could not be taken back down over its own work.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(FLOOR_EXTRAS_BY_HAND)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: the floor's extras could not be added over a hand-started schema.")
+            print("On the plant's server that is the backend refusing to start.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            verify_floor_extras(conn, result.stdout)
+        result = subprocess.run(
+            ["alembic", "downgrade", BEFORE_FLOOR_EXTRAS],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            check(False, "c3f8b1d6e295 comes back down over the five columns it added")
+        else:
+            with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_floor_extras_downgrade(conn, result.stdout)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: head could not be reached after the floor's extras rehearsal.")
+            return 1
+
+        print(
+            f"[41/41] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
             f"{BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -3146,6 +3265,7 @@ def main() -> int:
             check(False, "a3f7d1c5e982 comes back down over a floor with a scan on it")
         else:
             with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_floor_extras_downgrade(conn)
                 verify_posts_and_sections_downgrade(conn)
                 verify_printed_blank_downgrade(conn)
                 verify_table_access_downgrade(conn)
@@ -5535,6 +5655,149 @@ def verify_posts_and_sections_downgrade(conn: psycopg.Connection) -> None:
         == 0,
         "and the two rights the group leader lost do NOT come back: taking them was a decision "
         "about her post, not a schema change, and «Права посади» is where a person undoes it",
+    )
+
+
+def verify_floor_extras(conn: psycopg.Connection, log: str) -> None:
+    """What c3f8b1d6e295 made of five columns somebody had started by hand."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n who seated whom, the idle threshold, a sticker size, a read-stamp, a file's state")
+    check(
+        one("SELECT bound_by_id FROM workplace_bindings WHERE id = 9851") == 9797
+        and one("SELECT bound_by_id IS NULL FROM workplace_bindings WHERE id = 9852")
+        and "Посилань «хто посадив» на неіснуючих людей очищено: 1" in log,
+        "a seating that names a real person keeps that person, and one that names an id "
+        "nobody holds is emptied before the key -- the key would otherwise refuse the deploy",
+    )
+    check(
+        refused(conn, "UPDATE workplace_bindings SET bound_by_id = 99999 WHERE id = 9851"),
+        "and from here on the key refuses a seating by somebody who does not exist",
+    )
+    conn.execute(
+        "INSERT INTO workers (id, full_name, unique_code, system_role) VALUES "
+        "(9853, 'Посадив І Звільнився', 'O853', 'worker')"
+    )
+    conn.execute("UPDATE workplace_bindings SET bound_by_id = 9853 WHERE id = 9852")
+    conn.execute("DELETE FROM workers WHERE id = 9853")
+    check(
+        one("SELECT bound_by_id IS NULL FROM workplace_bindings WHERE id = 9852")
+        and one("SELECT count(*) FROM workplace_bindings WHERE id = 9852") == 1,
+        "a card deleted takes its name off the seatings it made and leaves the seating: "
+        "who sat at the table is the credit, who put her there is only its footnote",
+    )
+    check(
+        one("SELECT idle_after_minutes FROM production_settings WHERE id = 1") == 30
+        and "Поріг простою: задано 120 хв — 0, підтягнуто до меж — 1" in log,
+        "a threshold of ten minutes is pulled up to the floor, not reset to two hours: "
+        "whoever typed 10 meant «soon», and 30 keeps that",
+    )
+    check(
+        refused(conn, "UPDATE production_settings SET idle_after_minutes = 481 WHERE id = 1")
+        and refused(conn, "UPDATE production_settings SET idle_after_minutes = NULL WHERE id = 1"),
+        "above eight hours is refused, and so is no threshold at all -- the job reads it on "
+        "every tick and has nothing to fall back on",
+    )
+    check(
+        one("SELECT preferred_label_kind IS NULL FROM battery_configs WHERE id = 9790")
+        and "Невідомих розмірів наклейки знято (стало «Авто»): 1" in log,
+        "a sticker size nobody has heard of becomes «Авто», which is what the card would have "
+        "said had nobody touched it",
+    )
+    check(
+        one(
+            "SELECT column_default IS NULL FROM information_schema.columns WHERE "
+            "table_name = 'battery_configs' AND column_name = 'preferred_label_kind'"
+        ),
+        "and the default somebody gave the column is gone: a card created tomorrow has made "
+        "no choice, and a default of «Велика» would make one on its behalf",
+    )
+    check(
+        refused(conn, "UPDATE battery_configs SET preferred_label_kind = 'box' WHERE id = 9790"),
+        "a third kind is refused: the «Батареї» tab offers two stickers, and the box label is "
+        "not one of them",
+    )
+    check(
+        one("SELECT seen_changes_at IS NOT NULL FROM worker_ui_settings WHERE worker_id = 9820")
+        and "Людей, що вже прочитали «Нововведення»: " in log,
+        "a read-stamp already there is kept, and the count of them is said out loud",
+    )
+    check(
+        one(
+            "SELECT status FROM catalog_media WHERE battery_id = 9790 AND kind = 'photo'"
+        )
+        == "confirmed"
+        and one(
+            "SELECT count(*) FROM catalog_media WHERE kind <> 'model3d' OR battery_id IS NULL "
+            "OR battery_id <> 9790"
+        )
+        == one("SELECT count(*) FROM catalog_media WHERE status = 'confirmed'")
+        and "Файлів каталогу позначено підтвердженими: " in log,
+        "every file already stored reads «confirmed», an unreadable state included: the plant "
+        "has been serving each of them, so that is the true state of each one",
+    )
+    check(
+        one(
+            "SELECT confirmed_at IS NULL AND confirmed_by_name IS NULL FROM catalog_media "
+            "WHERE battery_id = 9790 AND kind = 'photo'"
+        )
+        and one(
+            "SELECT status = 'failed' AND confirmed_at IS NULL AND confirmed_by_name IS NULL "
+            "FROM catalog_media WHERE battery_id = 9790 AND kind = 'model3d'"
+        )
+        and "Неповних відміток підтвердження очищено: 2" in log,
+        "half a stamp is cleared, and so is a stamp on a job that failed -- a failed job keeps "
+        "its state, and nobody confirmed a refusal",
+    )
+    check(
+        refused(
+            conn,
+            "UPDATE catalog_media SET status = 'готово' WHERE battery_id = 9790 "
+            "AND kind = 'photo'",
+        )
+        and refused(
+            conn,
+            "UPDATE catalog_media SET confirmed_at = now() WHERE battery_id = 9790 "
+            "AND kind = 'photo'",
+        )
+        and refused(
+            conn,
+            "UPDATE catalog_media SET confirmed_at = now(), confirmed_by_name = 'Директор' "
+            "WHERE battery_id = 9790 AND kind = 'model3d'",
+        ),
+        "from here on the schema refuses an unknown state, half a stamp, and a stamp on a file "
+        "that is not confirmed",
+    )
+
+
+def verify_floor_extras_downgrade(conn: psycopg.Connection, log: str | None = None) -> None:
+    """Read twice: at BEFORE_FLOOR_EXTRAS, where the log is at hand, and again at the
+    bottom of the chain, where two of the five tables are gone."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns WHERE "
+            "(table_name = 'workplace_bindings' AND column_name = 'bound_by_id') "
+            "OR (table_name = 'production_settings' AND column_name = 'idle_after_minutes') "
+            "OR (table_name = 'battery_configs' AND column_name = 'preferred_label_kind') "
+            "OR (table_name = 'worker_ui_settings' AND column_name = 'seen_changes_at') "
+            "OR (table_name = 'catalog_media' AND column_name IN "
+            "('status', 'confirmed_at', 'confirmed_by_name'))"
+        )
+        == 0,
+        "all seven columns of c3f8b1d6e295 are gone below it",
+    )
+    if log is None:
+        return
+    check(
+        "Посадок бригадиром, чий автор буде втрачено: " in log
+        and "Поріг простою, який буде втрачено: 30 хв" in log
+        and "Карток із вибраною наклейкою, вибір яких буде втрачено: " in log
+        and "Відміток «Прочитано» у «Нововведеннях» буде втрачено: " in log
+        and "Файлів каталогу, що ще не підтверджені (стануть видимими всім): 1" in log,
+        "and every value a person set is printed before its column goes: a morning that goes "
+        "backwards leaves the threshold, the sticker choices and the seatings in the log",
     )
 
 

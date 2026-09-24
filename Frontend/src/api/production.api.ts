@@ -282,6 +282,22 @@ export const ReleaseResultSchema = z.object({
 export type ReleaseResult = z.infer<typeof ReleaseResultSchema>;
 
 /**
+ * Somebody a foreman may put at a table («Р-18»).
+ *
+ * The server's own list — the same filter the seat route applies — so the
+ * dialog never offers a name the route then refuses. `workplace_code` is the
+ * table the person holds now, if any: seating them elsewhere moves them.
+ */
+export const SeatablePersonSchema = z.object({
+    worker_id: z.number().int(),
+    full_name: z.string(),
+    unique_code: z.string(),
+    post_label: z.string().nullable(),
+    workplace_code: z.string().nullable(),
+});
+export type SeatablePerson = z.infer<typeof SeatablePersonSchema>;
+
+/**
  * What a run of labels actually did («М-1»).
  *
  * Printing stopped being fire-and-forget the moment a printer stood on a
@@ -389,6 +405,9 @@ export type PostOption = z.infer<typeof PostOptionSchema>;
 
 export const ProductionSettingsSchema = z.object({
     current_battery: CurrentBatterySchema.nullable(),
+    /** «Р-18»: how long a bound person may go without a scan before the foremen
+        are told. Optional only so a cached answer from before the field parses. */
+    idle_after_minutes: z.number().int().optional(),
 });
 export type ProductionSettings = z.infer<typeof ProductionSettingsSchema>;
 
@@ -415,6 +434,9 @@ export const DashboardPersonSchema = z.object({
         percent: z.number().nullable(),
         without_norm: z.number().int(),
     }),
+    /** Minutes at a table without a scan, past the threshold — today only
+        («Р-18»). Null for everybody else and for every row of a past day. */
+    idle_minutes: z.number().int().nullable().optional(),
 });
 export type DashboardPerson = z.infer<typeof DashboardPersonSchema>;
 
@@ -449,6 +471,14 @@ export const ProductionDashboardSchema = z.object({
     defect_shelf: z.array(DefectShelfUnitSchema),
     people: z.array(DashboardPersonSchema),
     unattributed: z.number().int(),
+    /** Today's idle tile («Р-18»); null on a past day, where idleness means nothing. */
+    idle: z
+        .object({
+            after_minutes: z.number().int(),
+            count: z.number().int(),
+        })
+        .nullable()
+        .optional(),
 });
 export type ProductionDashboard = z.infer<typeof ProductionDashboardSchema>;
 
@@ -1014,6 +1044,50 @@ export const productionApi = {
     release: async (): Promise<ReleaseResult> => {
         const res = await api.post<Envelope>(`${BASE}/release`);
         return validate(ReleaseResultSchema, res.data, 'production/release');
+    },
+
+    /** Everybody the seat dialog may offer, in the house order («Р-18»). */
+    getSeatable: async (): Promise<SeatablePerson[]> => {
+        const res = await api.get<Envelope>(`${BASE}/seatable`);
+        return validateList(SeatablePersonSchema, res.data ?? [], 'production/seatable');
+    },
+
+    /**
+     * A foreman puts somebody at a table («Р-18»). The phone's own answer comes
+     * back: `occupied` names whoever sits there, and the second call carries
+     * `displace` with that person's id, exactly as the phone does.
+     */
+    seat: async (
+        workplaceCode: string,
+        workerId: number,
+        displace?: boolean,
+        expectedOccupantId?: number,
+    ): Promise<BindResult> => {
+        const res = await api.post<Envelope>(
+            `${BASE}/workplaces/${encodeURIComponent(workplaceCode)}/seat`,
+            {
+                worker_id: workerId,
+                ...(displace === undefined ? {} : { displace }),
+                ...(expectedOccupantId === undefined
+                    ? {}
+                    : { expected_occupant_id: expectedOccupantId }),
+            },
+        );
+        return validate(BindResultSchema, res.data, 'production/seat');
+    },
+
+    /** Free a table on somebody's behalf — the person has left the bench. */
+    releaseTable: async (workplaceCode: string): Promise<ReleaseResult> => {
+        const res = await api.post<Envelope>(
+            `${BASE}/workplaces/${encodeURIComponent(workplaceCode)}/release`,
+        );
+        return validate(ReleaseResultSchema, res.data, 'production/release-table');
+    },
+
+    /** 30…480 minutes; outside it the server's own sentence comes back on a 422. */
+    setIdleThreshold: async (minutes: number): Promise<ProductionSettings> => {
+        const res = await api.put<Envelope>(`${BASE}/idle-threshold`, { minutes });
+        return validate(ProductionSettingsSchema, res.data, 'production/idle-threshold');
     },
 
     /** Which printers a table may be sent to, and what prints when none is chosen. */

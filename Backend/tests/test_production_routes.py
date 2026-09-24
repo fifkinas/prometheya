@@ -309,7 +309,8 @@ async def test_the_shift_lead_views_and_manages(client, db, make_worker, auth_co
 
     assert listed.status_code == 200, listed.text
     assert settings.status_code == 200, settings.text
-    assert set(settings.json()["data"]) == {"current_battery"}
+    # «Р-18» added the idle threshold: the panel's «Столи» card reads it here.
+    assert set(settings.json()["data"]) == {"current_battery", "idle_after_minutes"}
     row = listed.json()["data"][0]
     # «М-6» widened the row: the panel now chooses which machine a table prints
     # on, so the table has to say which one it points at and what that machine

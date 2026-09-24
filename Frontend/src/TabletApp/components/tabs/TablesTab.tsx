@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Users } from 'lucide-react';
+import { UserMinus, UserPlus, Users } from 'lucide-react';
 
 import { productionApi, type WorkplaceWithBinding } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { Badge, Button, EmptyState, Skeleton, useConfirm, useToast } from '@/components/ui';
 import { stationKindLabel } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
+import SeatDialog from '@/features/control-panel/sections/production/SeatDialog';
 import TableAccessDialog from '@/features/control-panel/sections/production/TableAccessDialog';
 import {
     ANYONE,
@@ -15,6 +16,7 @@ import {
     shutsOutOccupant,
     shutsOutQuestion,
 } from '@/features/control-panel/sections/production/tableAccess';
+import { useSeating } from '@/features/control-panel/sections/production/useSeating';
 
 /**
  * «Столи»: who may work at each table, changed from the aisle («О-4»).
@@ -27,6 +29,10 @@ import {
  *
  * Switched-off tables are left out: they refuse every scan already, so their
  * restriction answers a question nobody is asking at the bench.
+ *
+ * Since «Р-18» a table also carries «Посадити» and «Звільнити»: the person
+ * with no phone is seated from here, and one who went home is released —
+ * the same flow the panel runs, from the same hook.
  */
 export default function TablesTab() {
     const queryClient = useQueryClient();
@@ -49,6 +55,8 @@ export default function TablesTab() {
         queryFn: () => productionApi.getPostOptions(),
     });
     const postOptions = posts.data ?? [];
+
+    const seating = useSeating(setFailure);
 
     const narrow = useMutation({
         mutationFn: ({ id, posts: allowed }: { id: number; posts: string[] | null }) =>
@@ -165,19 +173,53 @@ export default function TablesTab() {
 
                             {/* Who is standing there now, so a narrowing that shuts
                                 somebody out is visible before the question is asked. */}
-                            {table.binding && (
-                                <p className="mt-1 text-sm text-ink-muted">
-                                    {`Зараз за столом: ${table.binding.full_name}${
-                                        table.binding.post_label
-                                            ? ` (${table.binding.post_label})`
-                                            : ''
-                                    }`}
-                                </p>
-                            )}
+                            <p className="mt-1 text-sm text-ink-muted">
+                                {table.binding
+                                    ? `Зараз за столом: ${table.binding.full_name}${
+                                          table.binding.post_label
+                                              ? ` (${table.binding.post_label})`
+                                              : ''
+                                      }`
+                                    : 'Зараз за столом нікого.'}
+                            </p>
+
+                            <div className="mt-2 flex flex-wrap gap-2">
+                                <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    disabled={seating.busyCode === table.code}
+                                    onClick={() => seating.openSeat(table)}
+                                >
+                                    <UserPlus size={14} aria-hidden="true" />
+                                    {table.binding ? 'Пересадити' : 'Посадити'}
+                                </Button>
+                                {table.binding && (
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        disabled={seating.busyCode === table.code}
+                                        onClick={() => void seating.free(table)}
+                                    >
+                                        <UserMinus size={14} aria-hidden="true" />
+                                        Звільнити
+                                    </Button>
+                                )}
+                            </div>
                         </li>
                     );
                 })}
             </ul>
+
+            {seating.seating && (
+                <SeatDialog
+                    code={seating.seating.code}
+                    label={seating.seating.label_uk}
+                    onClose={seating.closeSeat}
+                    onPick={(person) => {
+                        if (seating.seating) void seating.pick(seating.seating, person);
+                    }}
+                />
+            )}
 
             {narrowing && (
                 <TableAccessDialog

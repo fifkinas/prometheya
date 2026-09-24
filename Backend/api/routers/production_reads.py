@@ -22,6 +22,7 @@ from core.security import Permission, RequirePermission
 from core.timeutils import today_kyiv
 from database.config import get_db
 from services import norms_service, production_reads
+from services import production_service as production
 
 router = APIRouter(prefix="/api/v1/production", tags=["production"])
 
@@ -42,7 +43,8 @@ _end = Query(None, alias="end")
 async def get_dashboard(
     day: date | None = _day, db: AsyncSession = Depends(get_db)
 ) -> dict[str, Any]:
-    data = await production_reads.dashboard(db, day or today_kyiv())
+    board = await production_reads.dashboard(db, day or today_kyiv())
+    data = await production.mark_idle(db, board)
     return {"status": "success", "data": data}
 
 

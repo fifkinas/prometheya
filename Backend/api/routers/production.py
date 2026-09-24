@@ -110,6 +110,10 @@ _scan_rate = Depends(
 _scan_addr_rate = Depends(RateLimit("production_scan_addr", limit=3000, window=600))
 _bind_rate = Depends(RateLimit("production_bind", limit=30, window=600))
 _card_rate = Depends(RateLimit("workplace_qr", limit=60, window=600))
+# A foreman seating people from the panel («Р-18»): a whole brigade at the
+# start of a shift is twenty taps, so 120 per ten minutes is room to spare and
+# still a stop for a script.
+_seat_rate = Depends(RateLimit("production_seat", limit=120, window=600))
 _my_table_rate = Depends(RateLimit("my_table_units", limit=30, window=600))
 _labels_panel_rate = Depends(RateLimit("labels_panel", limit=60, window=600))
 # Five an hour. Erasing is the one act here nobody can undo, and nobody has
@@ -169,6 +173,18 @@ class BindBody(BaseModel):
     # The occupant the phone showed before «Пересісти сюди». With displace, a
     # different person at the table by now is answered `occupied`, not released.
     expected_occupant_id: int | None = None
+
+
+class SeatBody(BaseModel):
+    """A foreman seats somebody at a table («Р-18»); the phone's own shape plus who."""
+
+    worker_id: int
+    displace: bool = False
+    expected_occupant_id: int | None = None
+
+
+class IdleThresholdBody(BaseModel):
+    minutes: int
 
 
 class WorkplaceCreateBody(BaseModel):
@@ -477,6 +493,46 @@ async def update_workplace(
     # Only the keys the client sent: an absent key is «не чіпати».
     changes = body.model_dump(include=body.model_fields_set)
     return _ok(await production.update_workplace(db, user, workplace_id, changes))
+
+
+@router.get("/seatable", dependencies=[Depends(_manage)])
+async def get_seatable(db: AsyncSession = Depends(get_db)) -> dict:
+    """Whom the seat dialog offers -- the same people the seat route accepts."""
+    return _ok(await production.seatable_people(db))
+
+
+@router.post("/workplaces/{code}/seat", dependencies=[_seat_rate])
+async def seat_worker(
+    code: str,
+    body: SeatBody,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_manage),
+) -> dict:
+    """Put a person without a phone at a table («Р-18», 20.09.2026).
+
+    The answer is `bind_worker`'s, word for word — an occupied table comes back
+    as `occupied` with the person sitting there, and the panel asks before it
+    displaces anybody, exactly as the phone does.
+    """
+    return _ok(
+        await production.seat_worker(
+            db, user, code, body.worker_id, body.displace, body.expected_occupant_id
+        )
+    )
+
+
+@router.post("/workplaces/{code}/release", dependencies=[_seat_rate])
+async def release_table(
+    code: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> dict:
+    return _ok(await production.release_table(db, user, code))
+
+
+@router.put("/idle-threshold")
+async def put_idle_threshold(
+    body: IdleThresholdBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> dict:
+    return _ok(await production.set_idle_threshold(db, body.minutes, user))
 
 
 @router.get("/settings", dependencies=[Depends(_view)])

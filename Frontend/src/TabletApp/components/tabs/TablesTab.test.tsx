@@ -27,6 +27,9 @@ vi.mock('@/api/production.api', async (importOriginal) => {
             getWorkplaces: vi.fn(),
             getPostOptions: vi.fn(),
             updateWorkplace: vi.fn(),
+            getSeatable: vi.fn(),
+            seat: vi.fn(),
+            releaseTable: vi.fn(),
         },
     };
 });
@@ -230,5 +233,62 @@ describe('TablesTab', () => {
 
         expect(await screen.findByText('Увімкнених столів немає')).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Хто працює' })).not.toBeInTheDocument();
+    });
+});
+
+describe('TablesTab, seating from the aisle («Р-18»)', () => {
+    it('seats a person at a free table from the phone', async () => {
+        vi.mocked(productionApi.getWorkplaces).mockResolvedValue([SOLDERING]);
+        vi.mocked(productionApi.getPostOptions).mockResolvedValue([]);
+        vi.mocked(productionApi.getSeatable).mockResolvedValue([
+            {
+                worker_id: 8,
+                full_name: 'Гнатюк Олена',
+                unique_code: '044',
+                post_label: 'Паяльник',
+                workplace_code: null,
+            },
+        ]);
+        vi.mocked(productionApi.seat).mockResolvedValue({
+            result: 'bound',
+            binding: null,
+            workplace: SOLDERING,
+            occupant: null,
+            moved_from: null,
+        });
+        renderTab();
+
+        const row = (await screen.findByText('Паяння 1')).closest('li') as HTMLElement;
+        expect(within(row).getByText('Зараз за столом нікого.')).toBeInTheDocument();
+        // Nobody to release at an empty table.
+        expect(within(row).queryByRole('button', { name: 'Звільнити' })).not.toBeInTheDocument();
+
+        await userEvent.click(within(row).getByRole('button', { name: 'Посадити' }));
+        const dialog = await screen.findByRole('dialog', { name: 'Посадити за стіл «Паяння 1»' });
+        await userEvent.click(await within(dialog).findByText('Гнатюк Олена'));
+
+        await waitFor(() =>
+            expect(productionApi.seat).toHaveBeenCalledWith('sold_1', 8, undefined, undefined),
+        );
+        expect(await screen.findByText('Гнатюк Олена за столом «Паяння 1».')).toBeInTheDocument();
+    });
+
+    it('releases the person at a table after asking', async () => {
+        vi.mocked(productionApi.getWorkplaces).mockResolvedValue([WELDING]);
+        vi.mocked(productionApi.getPostOptions).mockResolvedValue([]);
+        vi.mocked(productionApi.releaseTable).mockResolvedValue({
+            released: true,
+            workplace: null,
+        });
+        renderTab();
+
+        const row = (await screen.findByText('Зварювання 1')).closest('li') as HTMLElement;
+        await userEvent.click(within(row).getByRole('button', { name: 'Звільнити' }));
+        const question = await screen.findByRole('dialog', {
+            name: 'Звільнити стіл «Зварювання 1»?',
+        });
+        await userEvent.click(within(question).getByRole('button', { name: 'Звільнити стіл' }));
+
+        await waitFor(() => expect(productionApi.releaseTable).toHaveBeenCalledWith('weld_1'));
     });
 });

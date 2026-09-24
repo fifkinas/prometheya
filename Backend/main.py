@@ -490,6 +490,16 @@ CONSTRAINT_MESSAGES = {
     "uq_specializations_group_default": (
         "У цій групі вже є посада за замовчуванням — спершу зніміть позначку з неї"
     ),
+    # Batch «Р», items «Р-18», «Р-19» and «Р-25»: the idle threshold, a card's
+    # sticker size and a catalogue file's state. The threshold is typed into a
+    # number field, so its sentence gives both bounds; the other three are
+    # floors under code that only ever writes the known literals.
+    "ck_production_settings_idle_after": "Поріг простою — від 30 хвилин до 8 годин",
+    "ck_battery_configs_preferred_label_kind": "Невідомий розмір наклейки батареї",
+    "ck_catalog_media_status": "Невідомий стан файлу каталогу",
+    "ck_catalog_media_confirmed": (
+        "Підтвердження файлу записують разом — час і ім'я, і лише для підтвердженого файлу"
+    ),
 }
 
 

@@ -85,8 +85,10 @@ from services import unit_labels
 # HR reads when assigning it to a person.
 from services.admin_posts import RETIRED_POST
 from services.defect_service import get_defect_reasons
+from services.foreman_service import on_the_floor_today
 from services.print_agent_service import agent_for_printer, agent_state, not_ready_detail
 from services.printer_service import PROBE_SERIAL, TRANSPORT_AGENT
+from services.spec_order import sort_workers
 from services.station_pin import STATION_SESSION_LABEL
 from services.workplace_qr import PAGE_SIZE, page_count, render_qr_card, render_qr_sheet
 from services.ws_manager import manager
@@ -106,6 +108,18 @@ JOURNAL_ACTION = "Виробництво"
 # backend comes up belongs to a shift that has ended.
 SHIFT_STARTS_HOUR = 6
 MAX_UNITS_PER_RUN = 200
+
+# The idle threshold's bounds («Р-18», owner 20.09.2026: «два часа» by
+# default). The same numbers as `ck_production_settings_idle_after`; checked
+# here first so a foreman typing 20 reads the range and the repair, not the
+# constraint's name.
+IDLE_MIN_MINUTES = 30
+IDLE_MAX_MINUTES = 480
+
+# The stages that are a person's own work at a table. A reprint is a print, not
+# a scan -- a label replaced at welding says nothing about whether anybody is
+# welding -- so it never resets the idle clock.
+_WORK_STAGES = ("assembled", "welded", "soldered", "tested_ok", "tested_defect")
 
 # Where a table's QR points when PUBLIC_BASE_URL is unset. The sticker is scanned
 # by a phone camera, so it has to be the address the phones actually open.
@@ -207,6 +221,15 @@ BAD_CHECK_DIGIT = (
 UNKNOWN_SERIAL = "Виріб з номером {serial} не знайдено. Перевірте етикетку."
 UNKNOWN_WORKPLACE = "Стіл «{code}» не знайдено. Перевірте QR на столі."
 INACTIVE_WORKPLACE = "Стіл «{label}» вимкнено. Попросіть керівника зміни увімкнути його."
+# Seating somebody else («Р-18»). One sentence for every reason a person cannot
+# be seated today -- archived, not started yet, or hidden -- because naming the
+# reason would name a hidden person to whoever typed their number.
+SEAT_NOBODY = (
+    "Цього працівника немає серед тих, кого можна посадити сьогодні. "
+    "Оновіть список і оберіть людину з нього."
+)
+TABLE_ALREADY_FREE = "За столом «{label}» уже нікого немає."
+IDLE_OUT_OF_RANGE = "Поріг простою — від 30 хвилин до 8 годин. Введіть число хвилин від 30 до 480."
 RETIRED_NO_STICKER = "Стіл вимкнено — наклейка не друкується."
 NO_STAGES_HERE = "На цьому столі не сканують етапи — це стіл «{label}»."
 NO_CURRENT_BATTERY = (
@@ -1075,8 +1098,30 @@ async def current_battery(db: AsyncSession) -> BatteryConfig | None:
 
 
 async def settings_view(db: AsyncSession) -> dict[str, Any]:
+    settings = await ensure_settings(db)
     battery = await current_battery(db)
-    return {"current_battery": battery_dict(battery) if battery else None}
+    return {
+        "current_battery": battery_dict(battery) if battery else None,
+        "idle_after_minutes": settings.idle_after_minutes,
+    }
+
+
+async def set_idle_threshold(db: AsyncSession, minutes: int, actor: Worker) -> dict[str, Any]:
+    """How long a bound person may go without a scan before the foremen are told.
+
+    The same value answered twice writes nothing: a foreman pressing «Зберегти»
+    on the number already there is not a decision the journal has to keep.
+    """
+    if not IDLE_MIN_MINUTES <= minutes <= IDLE_MAX_MINUTES:
+        raise ValidationError(IDLE_OUT_OF_RANGE)
+    settings = await ensure_settings(db)
+    if settings.idle_after_minutes != minutes:
+        before = settings.idle_after_minutes
+        settings.idle_after_minutes = minutes
+        _journal(db, actor, f"Поріг простою: {before} → {minutes} хв")
+        await db.commit()
+        await _notify(["production"], "settings")
+    return await settings_view(db)
 
 
 async def set_current_battery(
@@ -2350,8 +2395,10 @@ async def bind_worker(
     workplace_code: str,
     displace: bool = False,
     expected_occupant_id: int | None = None,
+    *,
+    seated_by: Worker | None = None,
 ) -> dict[str, Any]:
-    """Put a worker at a table from his phone.
+    """Put a worker at a table -- from his phone, or by a foreman (`seated_by`).
 
     - the table he already holds: nothing changes (a second scan of the same
       sticker is harmless);
@@ -2368,6 +2415,13 @@ async def bind_worker(
 
     The two partial unique indexes settle a race between two phones; their
     violation reaches main.py and answers the index's own sentence.
+
+    `seated_by` is the foreman who did it from the panel («Р-18», 20.09.2026),
+    written to `bound_by_id` and to the journal, because a disputed credit is
+    answered by who put the person at the table. Everything else -- the access
+    gate, the occupant shown before anybody is displaced -- is the phone's own
+    path, word for word: a person seated by somebody else is no more entitled to
+    a restricted bench than one who scanned it.
     """
     workplace = await _active_workplace(db, workplace_code)
     occupant, own = await _open_bindings_locked(db, workplace.id, worker.id)
@@ -2406,9 +2460,13 @@ async def bind_worker(
     now = now_kyiv()
     touched = [workplace.code]
     ended: list[tuple[int | None, str]] = []
+    displaced_name: str | None = None
     # An open binding whose card was deleted names nobody; it is cleared
     # without asking, or the table would stay occupied by no one for good.
     if occupant is not None:
+        if seated_by is not None and occupant.worker_id is not None:
+            gone = await db.get(Worker, occupant.worker_id)
+            displaced_name = gone.full_name if gone is not None else None
         _release(occupant, "displaced", now)
         ended.append((occupant.worker_id, workplace.code))
     moved_from: dict[str, str] | None = None
@@ -2424,8 +2482,22 @@ async def bind_worker(
     await db.flush()
     await _end_station_sessions(db, ended)
 
-    binding = WorkplaceBinding(workplace_id=workplace.id, worker_id=worker.id, bound_at=now)
+    binding = WorkplaceBinding(
+        workplace_id=workplace.id,
+        worker_id=worker.id,
+        bound_at=now,
+        bound_by_id=seated_by.id if seated_by is not None else None,
+    )
     db.add(binding)
+    if seated_by is not None:
+        line = (
+            f"Посадив «{worker.full_name}» (№{worker.unique_code}) за стіл «{workplace.label_uk}»"
+        )
+        if displaced_name:
+            line += f", звільнивши місце «{displaced_name}»"
+        if moved_from is not None:
+            line += f"; стіл «{moved_from['label_uk']}» звільнено"
+        _journal(db, seated_by, line)
     await db.flush()
     bound = bound_worker_dict(binding, worker, await _photo_version(db, worker.id))
     await db.commit()
@@ -2455,6 +2527,159 @@ async def release_binding(db: AsyncSession, worker: Worker, reason: str = "left"
         return {"released": True, "workplace": None}
     await _notify([_station_topic(workplace.code), "production"], "binding")
     return {"released": True, "workplace": workplace_dict(workplace)}
+
+
+async def seat_worker(
+    db: AsyncSession,
+    actor: Worker,
+    workplace_code: str,
+    worker_id: int,
+    displace: bool = False,
+    expected_occupant_id: int | None = None,
+) -> dict[str, Any]:
+    """A foreman puts somebody at a table from the panel («Р-18», 20.09.2026).
+
+    For the person with no phone: until this route the only way onto a table
+    was one's own scan, so every scan at his bench was credited to nobody
+    («нікому не зараховано»). The person must be somebody a foreman could mark today --
+    `on_the_floor_today`, the tuple the roster and the print route share -- and
+    one refusal covers every reason he is not, so a hidden card is never named
+    to whoever typed its number.
+
+    A foreman seating himself is his own scan by another door, so `bound_by_id`
+    stays NULL for him: the column says «somebody else put this person here»,
+    and it would be a lie about his own act.
+    """
+    worker = (
+        await db.execute(select(Worker).where(Worker.id == worker_id, *on_the_floor_today()))
+    ).scalar_one_or_none()
+    if worker is None:
+        raise NotFoundError(SEAT_NOBODY)
+    return await bind_worker(
+        db,
+        worker,
+        workplace_code,
+        displace,
+        expected_occupant_id,
+        seated_by=actor if actor.id != worker.id else None,
+    )
+
+
+async def release_table(db: AsyncSession, actor: Worker, workplace_code: str) -> dict[str, Any]:
+    """A foreman frees a table on somebody's behalf -- the unseat twin of `seat_worker`.
+
+    Written `left`, the reason a person's own «Звільнити стіл» writes: the
+    person HAS left the bench, and a person seated without a phone has no
+    other way of saying so. Who pressed the button is the journal's line, the
+    same place the seating was recorded.
+    """
+    workplace = await _workplace(db, workplace_code)
+    binding = (
+        await db.execute(
+            select(WorkplaceBinding)
+            .where(
+                WorkplaceBinding.workplace_id == workplace.id,
+                WorkplaceBinding.released_at.is_(None),
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if binding is None:
+        raise ConflictError(TABLE_ALREADY_FREE.format(label=workplace.label_uk))
+    person = await db.get(Worker, binding.worker_id) if binding.worker_id is not None else None
+    _release(binding, "left", now_kyiv())
+    await _end_station_sessions(db, [(binding.worker_id, workplace.code)])
+    who = f"«{person.full_name}»" if person is not None else "картку видалено"
+    _journal(db, actor, f"Звільнив стіл «{workplace.label_uk}»: {who}")
+    await db.commit()
+
+    await _notify([_station_topic(workplace.code), "production"], "binding")
+    return {"released": True, "workplace": workplace_dict(workplace)}
+
+
+class IdleSeat(NamedTuple):
+    """One open binding whose person has scanned nothing for too long."""
+
+    binding_id: int
+    worker: Worker
+    workplace: Workplace
+    since: datetime
+    minutes: int
+
+
+async def idle_seats(db: AsyncSession, now: datetime | None = None) -> tuple[int, list[IdleSeat]]:
+    """The threshold, and every bound person past it right now («Р-18»).
+
+    «Idle» is measured from the later of two moments: when the person sat down,
+    and their last scan at work since then. A reprint does not count -- it is a
+    replaced label, not a pack. Only tables that record something are asked
+    about: at a bench whose stage nobody has set there is no scan to wait for,
+    and a notice there would say «nobody scanned» about a table where nobody
+    could have.
+
+    The people are the floor's (`on_the_floor_today`), so a hidden card never
+    reaches a foreman's phone by this road either.
+    """
+    moment = now or now_kyiv()
+    threshold = int((await ensure_settings(db)).idle_after_minutes)
+    last_work = (
+        select(func.max(StageEvent.scanned_at))
+        .where(
+            StageEvent.worker_id == WorkplaceBinding.worker_id,
+            StageEvent.scanned_at >= WorkplaceBinding.bound_at,
+            StageEvent.stage.in_(_WORK_STAGES),
+        )
+        .correlate(WorkplaceBinding)
+        .scalar_subquery()
+    )
+    rows = (
+        await db.execute(
+            select(WorkplaceBinding.id, WorkplaceBinding.bound_at, last_work, Worker, Workplace)
+            .join(Worker, Worker.id == WorkplaceBinding.worker_id)
+            .join(Workplace, Workplace.id == WorkplaceBinding.workplace_id)
+            .where(
+                WorkplaceBinding.released_at.is_(None),
+                Workplace.is_active.is_(True),
+                *on_the_floor_today(),
+            )
+            .order_by(Workplace.display_order, Workplace.code)
+        )
+    ).all()
+
+    seats: list[IdleSeat] = []
+    for binding_id, bound_at, last_scan, worker, workplace in rows:
+        if await _effective_kind(db, workplace, worker) is None:
+            continue
+        since = max(bound_at, last_scan) if last_scan is not None else bound_at
+        minutes = int((moment - since).total_seconds() // 60)
+        if minutes >= threshold:
+            seats.append(IdleSeat(binding_id, worker, workplace, since, minutes))
+    return threshold, seats
+
+
+async def mark_idle(db: AsyncSession, board: dict[str, Any]) -> dict[str, Any]:
+    """Add who has gone quiet at a table to the day's board («Р-18»).
+
+    Here and not in `production_reads`, which imports nothing from this module
+    on purpose: the rule for which tables record anything is `_effective_kind`,
+    and a second copy of it on the read side would drift. The board route
+    hands its dict through this one function.
+
+    A past day has no idle people -- idleness is a fact about a binding that is
+    open now -- so every row reads None and the tile is absent, never zero.
+    """
+    people = board.get("people", [])
+    if board.get("date") != today_kyiv().isoformat():
+        for row in people:
+            row["idle_minutes"] = None
+        board["idle"] = None
+        return board
+    threshold, seats = await idle_seats(db)
+    minutes = {seat.worker.id: seat.minutes for seat in seats}
+    for row in people:
+        row["idle_minutes"] = minutes.get(row["worker_id"])
+    board["idle"] = {"after_minutes": threshold, "count": len(seats)}
+    return board
 
 
 async def release_for_worker(db: AsyncSession, worker_id: int, *, reason: str) -> str | None:
@@ -2943,6 +3168,42 @@ async def list_workplaces(db: AsyncSession) -> list[dict[str, Any]]:
             "printer_label": printers.get(wp.printer_id) if wp.printer_id else None,
         }
         for wp in workplaces
+    ]
+
+
+async def seatable_people(db: AsyncSession) -> list[dict[str, Any]]:
+    """Everybody a foreman may put at a table today, with the table each holds («Р-18»).
+
+    The list the seat dialog draws, filtered by the same `on_the_floor_today`
+    tuple `seat_worker` checks, so the dialog never offers a name the route
+    then answers with «немає серед тих, кого можна посадити». In the house
+    order -- post, surname, id -- because a foreman looks for a welder among
+    the welders.
+    """
+    workers = list((await db.execute(select(Worker).where(*on_the_floor_today()))).scalars().all())
+    held: dict[int | None, str] = dict(
+        (
+            await db.execute(
+                select(WorkplaceBinding.worker_id, Workplace.code)
+                .join(Workplace, Workplace.id == WorkplaceBinding.workplace_id)
+                .where(
+                    WorkplaceBinding.released_at.is_(None),
+                    WorkplaceBinding.worker_id.isnot(None),
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    return [
+        {
+            "worker_id": worker.id,
+            "full_name": worker.full_name,
+            "unique_code": worker.unique_code,
+            "post_label": post_label(worker.specialization) or None,
+            "workplace_code": held.get(worker.id),
+        }
+        for worker in await sort_workers(db, workers)
     ]
 
 

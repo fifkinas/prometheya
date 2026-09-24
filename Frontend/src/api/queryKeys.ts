@@ -406,8 +406,10 @@ export const productionKeys = {
         Not the post dictionary's key: that route is gated on rights a shift
         lead narrowing a table does not hold. */
     postOptions: () => ['production', 'posts'] as const,
-    /** The current battery. */
+    /** The current battery and the idle threshold. */
     settings: () => ['production', 'settings'] as const,
+    /** Whom the seat dialog offers («Р-18», GET /production/seatable). */
+    seatable: () => ['production', 'seatable'] as const,
     /** The assembly station's article picker (GET /production/batteries). */
     batteries: () => ['production', 'batteries'] as const,
     /** The testing station's defect picker (GET /production/defect-reasons). */

@@ -1,5 +1,8 @@
-import type { DashboardPerson } from '@/api/production.api';
+import type { DashboardPerson, ProductionDashboard } from '@/api/production.api';
+import { Badge } from '@/components/ui';
 import { EVENT_STAGE_LABELS } from '@/features/production/stageLabels';
+import { plural } from '@/lib/plural';
+import { idleText } from './idle';
 import NormBar from './NormBar';
 import { kyivClock } from './kyivClock';
 
@@ -37,6 +40,12 @@ interface PeopleBoardProps {
     people: DashboardPerson[];
     /** Scans on the day that nobody was bound for — credited to no one. */
     unattributed: number;
+    /**
+     * Today's idle count and the threshold it was measured against («Р-18»).
+     * Null or absent on a past day: a silence that ended yesterday is not
+     * something a foreman can walk over and ask about.
+     */
+    idle?: ProductionDashboard['idle'];
 }
 
 /**
@@ -55,7 +64,7 @@ interface PeopleBoardProps {
  * printing, and a figure under a bar that cannot move would read as a target
  * missed. Nor is it work — it is how many labels this person minted.
  */
-export default function PeopleBoard({ people, unattributed }: PeopleBoardProps) {
+export default function PeopleBoard({ people, unattributed, idle }: PeopleBoardProps) {
     return (
         <div className="flex flex-col gap-3">
             {people.length === 0 ? (
@@ -100,6 +109,17 @@ export default function PeopleBoard({ people, unattributed }: PeopleBoardProps) 
                                                     .filter(Boolean)
                                                     .join(', ') || 'Без посади'}
                                             </span>
+                                            {/* The server marks only a person
+                                                sitting at a table past the
+                                                threshold, today; everybody else
+                                                carries null and draws nothing. */}
+                                            {person.idle_minutes != null && (
+                                                <span className="mt-1">
+                                                    <Badge tone="warning" size="sm">
+                                                        {`простій ${idleText(person.idle_minutes)}`}
+                                                    </Badge>
+                                                </span>
+                                            )}
                                         </span>
                                     </th>
                                     {COUNTED.map((stage) => (
@@ -141,6 +161,19 @@ export default function PeopleBoard({ people, unattributed }: PeopleBoardProps) 
             {unattributed > 0 && (
                 <p className="text-sm text-warning">
                     Не зараховано нікому: {unattributed} — на столі ніхто не був закріплений.
+                </p>
+            )}
+
+            {/* Nothing at zero: «0 людей без сканувань» is a line that says
+                nothing happened, and the board already says that. */}
+            {idle && idle.count > 0 && (
+                <p className="text-sm text-warning">
+                    {`Без сканувань понад ${idleText(idle.after_minutes)}: ${idle.count} ${plural(
+                        idle.count,
+                        'людина',
+                        'людини',
+                        'людей',
+                    )} за столами.`}
                 </p>
             )}
         </div>

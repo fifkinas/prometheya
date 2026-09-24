@@ -1764,6 +1764,13 @@ class BatteryConfig(Base):
     # a default the person printing may override for one run.
     units_per_box: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
+    # Which of the two battery stickers this card prints by default («Р-19»,
+    # owner 20.09.2026): `battery_small` (65 x 20) or `battery_spec` (58 x 40).
+    # NULL is «Авто» -- the print screen decides -- and is what every card
+    # carries until somebody chooses. The two label kinds and their bytes are
+    # untouched; this only says which one the «Батареї» tab queues.
+    preferred_label_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
     # Ordered, so the label prints the lines in the order they were arranged.
     label_lines: Mapped[list["BatteryLabelLine"]] = relationship(
         "BatteryLabelLine",
@@ -1777,6 +1784,11 @@ class BatteryConfig(Base):
         # allowed and means the question has not been answered yet.
         CheckConstraint(
             "units_per_box IS NULL OR units_per_box > 0", name="ck_battery_configs_units_per_box"
+        ),
+        CheckConstraint(
+            "preferred_label_kind IS NULL "
+            "OR preferred_label_kind IN ('battery_small', 'battery_spec')",
+            name="ck_battery_configs_preferred_label_kind",
         ),
         # The hard limiter the owner asked for after the «кг кг» stickers: a
         # number, optionally fractional, and nothing else. Three decimals is far
@@ -2151,6 +2163,20 @@ class CatalogMedia(Base):
     # The name and not the id, the shape every tombstone in this schema uses:
     # who put a picture on a card outlives their account.
     uploaded_by_name: Mapped[str] = mapped_column(String, nullable=False)
+    # Where the file stands («Р-25», 20.09.2026): a large model is compressed
+    # by a worker (`queued`, `processing`), shown to its uploader (`ready`, or
+    # `failed` with the refusal in `report`) and served to the plant only once
+    # he presses «Підтвердити». The 6 MB path writes `confirmed` directly --
+    # its uploader has read the report before anybody else sees the file --
+    # and every row stored before the column existed was marked the same way.
+    status: Mapped[str] = mapped_column(
+        String(12), nullable=False, server_default=sa_text("'confirmed'")
+    )
+    # The pipeline's «Підтвердити», as a moment and a name. NULL on a row the
+    # 6 MB path wrote: it was confirmed by being uploaded, and a second date
+    # nobody pressed a button at would be invented.
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmed_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -2199,6 +2225,18 @@ class CatalogMedia(Base):
         UniqueConstraint("battery_id", "kind", name="uq_catalog_media_battery_kind"),
         UniqueConstraint("cell_id", "kind", name="uq_catalog_media_cell_kind"),
         UniqueConstraint("material_id", "kind", name="uq_catalog_media_material_kind"),
+        CheckConstraint(
+            "status IN ('queued', 'processing', 'ready', 'failed', 'confirmed')",
+            name="ck_catalog_media_status",
+        ),
+        # A confirmation is a moment AND a name, and it belongs to a confirmed
+        # row only: half a stamp says nobody knows who pressed the button, and
+        # a stamp on a failed job says somebody confirmed a refusal.
+        CheckConstraint(
+            "(confirmed_at IS NULL) = (confirmed_by_name IS NULL) "
+            "AND (confirmed_at IS NULL OR status = 'confirmed')",
+            name="ck_catalog_media_confirmed",
+        ),
     )
 
 
@@ -2670,11 +2708,23 @@ class ProductionSettings(Base):
         ),
         nullable=True,
     )
+    # How long a person bound to a table may go without a scan before the
+    # foremen are told («Р-18», owner 20.09.2026: «два часа»). 30..480: under
+    # half an hour fires on a cigarette break, over eight outlasts the shift
+    # the notice is about.
+    idle_after_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa_text("120")
+    )
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
-    __table_args__ = (CheckConstraint("id = 1", name="ck_production_settings_singleton"),)
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_production_settings_singleton"),
+        CheckConstraint(
+            "idle_after_minutes BETWEEN 30 AND 480", name="ck_production_settings_idle_after"
+        ),
+    )
 
 
 class Workplace(Base):
@@ -2786,6 +2836,15 @@ class WorkplaceBinding(Base):
     )
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     release_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Who put this person at the table, when it was not the person («Р-18»,
+    # 20.09.2026): a foreman seats somebody without a phone from the panel,
+    # and a disputed credit is answered by who did the seating. NULL is the
+    # person's own scan -- every phone binding, before and after.
+    bound_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_workplace_bindings_bound_by", ondelete="SET NULL"),
+        nullable=True,
+    )
 
     __table_args__ = (
         CheckConstraint(
@@ -3617,6 +3676,11 @@ class WorkerUiSettings(Base):
     show_absent: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=sa_text("true")
     )
+    # When this person last pressed «Прочитано» under «Нововведення» («Р-24»,
+    # 20.09.2026). The one nullable column here, and on purpose: NULL is
+    # «never», which shows every entry once -- there is no server default
+    # that reads as «as it always was» for a list that did not exist.
+    seen_changes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

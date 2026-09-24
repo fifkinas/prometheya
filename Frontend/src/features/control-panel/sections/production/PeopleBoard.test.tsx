@@ -53,4 +53,38 @@ describe('PeopleBoard', () => {
 
         expect(screen.getByText(/Не зараховано нікому: 3/)).toBeInTheDocument();
     });
+
+    it('marks who sits past the idle threshold, and counts them under the board', () => {
+        render(
+            <PeopleBoard
+                people={[
+                    person({ worker_id: 1, idle_minutes: 150 }),
+                    person({ worker_id: 2, full_name: 'Шевченко Іван', idle_minutes: null }),
+                ]}
+                unattributed={0}
+                idle={{ after_minutes: 120, count: 1 }}
+            />,
+        );
+
+        const rows = screen.getAllByRole('row').slice(1);
+        expect(within(rows[0]!).getByText('простій 2 год 30 хв')).toBeInTheDocument();
+        expect(within(rows[1]!).queryByText(/простій/)).not.toBeInTheDocument();
+        expect(
+            screen.getByText('Без сканувань понад 2 год: 1 людина за столами.'),
+        ).toBeInTheDocument();
+    });
+
+    it('says nothing about idleness on a day with none, or on a past day', () => {
+        const { rerender } = render(
+            <PeopleBoard
+                people={[person()]}
+                unattributed={0}
+                idle={{ after_minutes: 120, count: 0 }}
+            />,
+        );
+        expect(screen.queryByText(/Без сканувань/)).not.toBeInTheDocument();
+
+        rerender(<PeopleBoard people={[person()]} unattributed={0} idle={null} />);
+        expect(screen.queryByText(/Без сканувань/)).not.toBeInTheDocument();
+    });
 });

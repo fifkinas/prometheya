@@ -335,6 +335,20 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="employment_dates.unarchive_started",
         audience_note="whoever finishes the card",
     ),
+    # «Р-18», owner 20.09.2026: somebody bound to a table has scanned nothing
+    # for longer than the threshold in «Столи». Offered to SUBMIT_REPORTS --
+    # every MANAGE_PRODUCTION bundle on the plant holds it too, so the switch
+    # reaches everybody the notice does -- and narrowed at the emitter by reach:
+    # a senior hears about his own trade, a foreman about the plant.
+    NotificationKind(
+        code="worker_idle",
+        label_uk="Людина за столом довго без сканувань",
+        importance=ROUTINE,
+        offered_to=Permission.SUBMIT_REPORTS,
+        mutable=True,
+        sent_by="idle_watch.notify_idle_workers",
+        audience_note="SUBMIT_REPORTS holders by reach, MANAGE_PRODUCTION holders for the plant",
+    ),
     # ---- The warehouse.
     NotificationKind(
         code="warehouse_confirm",

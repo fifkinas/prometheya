@@ -32,6 +32,7 @@ from services.export_job import (
     scheduled_daily_export,
 )
 from services.heartbeat import pulse
+from services.idle_watch import notify_idle_workers
 from services.journal_retention import purge_cosmetic_entries
 from services.production_service import close_open_bindings
 from services.role_service import reload_role_registry
@@ -246,6 +247,17 @@ def start_scheduler():
         job_guard("Звільнення столів у кінці зміни")(close_open_bindings),
         CronTrigger(hour=23, minute=50),
         misfire_grace_time=3600,
+    )
+
+    # «Р-18»: who has sat at a table past the idle threshold without a scan.
+    # Every quarter hour through the working day only -- a binding left open
+    # at night is the 23:50 job's to close, not a notice at 02:00. The watch
+    # tells each crossing once (a Redis key per binding and last scan), so the
+    # quarter hour sets how late a notice can be, not how often it repeats.
+    scheduler.add_job(
+        job_guard("Перевірка простою за столами")(notify_idle_workers),
+        CronTrigger(hour="6-22", minute="*/15"),
+        misfire_grace_time=300,
     )
 
     scheduler.start()

@@ -165,7 +165,11 @@ export default function ProductionPanel({ attDate, canManage, canErase }: Produc
             <TabPanel id="people" active={tab}>
                 {dashboardBody((d) => (
                     <Card padding="lg" className="min-w-0">
-                        <PeopleBoard people={d.people} unattributed={d.unattributed} />
+                        <PeopleBoard
+                            people={d.people}
+                            unattributed={d.unattributed}
+                            idle={d.idle}
+                        />
                     </Card>
                 ))}
             </TabPanel>
