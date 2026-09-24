@@ -39,9 +39,11 @@ const ROSTER: WorkerInfo[] = [
     welder({ id: 7, unique_code: '031', full_name: 'Шевчук Андрій' }),
     welder({ id: 6, unique_code: '027', full_name: 'Іваненко Олена' }),
     welder({ id: 8, unique_code: '040', full_name: 'Коваль Марія', is_hidden: true }),
-    // Management, which a senior may print for: a lower post rank than the
-    // welders and a name that sorts after all of them, so only
-    // `compareWorkers` puts this row first.
+    // Management: a lower post rank than the welders and a name that sorts
+    // after all of them, so only `compareWorkers` puts this row first. No
+    // `can_print_for` on the fixture, which is the roster of somebody who may
+    // print for everyone — on a senior's the server flags this row false and
+    // the list drops it, which is «Р-2»'s own block at the end of this file.
     welder({
         id: 9,
         unique_code: '052',
@@ -321,5 +323,69 @@ describe('what the picker knows about a run and a sticker', () => {
         ]) {
             expect(hint).toContain('Посаду змінює бригадир або відділ кадрів.');
         }
+    });
+});
+
+/**
+ * «Р-2», the owner on 20.09.2026:
+ * «старший паяльщик может распечатать только паяльщикам или себе».
+ *
+ * The roster this list is built from is the attendance roster, and that one
+ * carries management on purpose — somebody has to be able to mark the
+ * director's day (owner, 19.08.2026). So the server flags each row with
+ * whether THIS caller may print for it, and the list draws the flag rather
+ * than second-guessing the reach it cannot see.
+ */
+describe('PrintTargetList and whom the caller may print for', () => {
+    it('drops a row the server says this caller may not print for', () => {
+        renderList({
+            workers: [
+                welder({ id: 5, unique_code: '014', full_name: 'Петренко Іван' }),
+                welder({
+                    id: 9,
+                    unique_code: '052',
+                    full_name: 'Ярошенко Богдан',
+                    specialization: 'shift_supervisor',
+                    can_print_for: false,
+                }),
+            ],
+        });
+
+        expect(screen.getByText('Петренко Іван')).toBeInTheDocument();
+        expect(screen.queryByText('Ярошенко Богдан')).not.toBeInTheDocument();
+    });
+
+    it('keeps a row an older server says nothing about', () => {
+        // A bundle running against a server without the flag would otherwise
+        // show an empty picker and send the senior to HR for people who are
+        // already there.
+        renderList({
+            workers: [welder({ id: 5, unique_code: '014', full_name: 'Петренко Іван' })],
+        });
+
+        expect(screen.getByText('Петренко Іван')).toBeInTheDocument();
+    });
+
+    it('keeps every row of a whole-plant roster', () => {
+        renderList({
+            workers: [
+                welder({
+                    id: 5,
+                    unique_code: '014',
+                    full_name: 'Петренко Іван',
+                    can_print_for: true,
+                }),
+                welder({
+                    id: 9,
+                    unique_code: '052',
+                    full_name: 'Ярошенко Богдан',
+                    specialization: 'shift_supervisor',
+                    can_print_for: true,
+                }),
+            ],
+        });
+
+        expect(screen.getByText('Петренко Іван')).toBeInTheDocument();
+        expect(screen.getByText('Ярошенко Богдан')).toBeInTheDocument();
     });
 });

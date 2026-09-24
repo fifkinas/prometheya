@@ -31,7 +31,12 @@ from core.security import Permission, permissions_for
 from core.timeutils import now_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import BatteryConfig, BatteryLabelLine, Printer, Worker
-from services.foreman_service import get_allowed_workers, on_the_floor_today, reach_of
+from services.foreman_service import (
+    may_print_for,
+    on_the_floor_today,
+    print_reach_of,
+    reach_of,
+)
 from services.label_render import (
     QR_INPUT_MODES_TRIED,
     UNIT_QR_BITMAP,
@@ -690,8 +695,8 @@ async def _assert_target_on_roster(
 ) -> None:
     """Refuse a print for somebody outside the caller's own roster.
 
-    The roster is `get_allowed_workers`, the list the foreman panel's print
-    picker is built from, so this refusal meets a code typed by hand or a
+    The rule is `foreman_service.may_print_for`, the one the roster route
+    flags every row with, so this refusal meets a code typed by hand or a
     person who left the list after the page loaded — never a name the screen
     offered.
 
@@ -723,9 +728,15 @@ async def _target_on_the_floor(db: AsyncSession, target_code: str) -> Worker:
 
 
 async def _assert_on_roster(db: AsyncSession, current_user: Worker, target: Worker) -> None:
-    """The 403 half: this person exists and is simply not the caller's to print for."""
-    roster = await get_allowed_workers(db, current_user)
-    if target.id not in {worker.id for worker in roster}:
+    """The 403 half: this person exists and is simply not the caller's to print for.
+
+    `may_print_for`, not the attendance roster. The two lists were one until
+    «Р-2» (owner, 20.09.2026), and the attendance one carries management so
+    that somebody can mark the director's day — which handed a senior the
+    director's card with a «Друк» button on it.
+    """
+    reach, own_posts = await print_reach_of(db, current_user)
+    if not may_print_for(current_user, target, reach, own_posts):
         raise HTTPException(
             status_code=403,
             detail=f"{target.full_name} не з вашої ділянки — етикетки для нього друкує бригадир.",

@@ -66,6 +66,14 @@ export interface WorkerInfo {
      * this person stood at this morning, and the post does not.
      */
     print_role?: string | null | undefined;
+    /**
+     * Whether whoever is reading this roster may print for this person
+     * («Р-2», owner 20.09.2026). False is a row the print route would refuse:
+     * the roster itself is the attendance list, which carries management so
+     * that somebody can mark the director's day. Absent is an older server and
+     * means nothing is known, so the row stays.
+     */
+    can_print_for?: boolean | null | undefined;
 }
 
 export interface OrderInfo {

@@ -63,11 +63,17 @@ export default function PrintTargetList({
     const labelId = useId();
     const errorId = useId();
 
-    // Hidden people and rows without a code are nobody a label can carry.
+    // Hidden people and rows without a code are nobody a label can carry —
+    // and neither is a row the server has flagged as outside this caller's
+    // print reach («Р-2»). The roster arrives as the attendance list, which
+    // carries management so that the director's day can be marked, so a senior
+    // was offered the director's card with a «Друк» button under it. `!== false`
+    // rather than `=== true`: an older server sends no flag at all, and a
+    // silent empty list would be the worse of the two wrongs.
     const roster = useMemo(
         () =>
             (Array.isArray(workers) ? workers : []).filter(
-                (w: WorkerInfo) => w && !w.is_hidden && w.unique_code,
+                (w: WorkerInfo) => w && !w.is_hidden && w.unique_code && w.can_print_for !== false,
             ),
         [workers],
     );

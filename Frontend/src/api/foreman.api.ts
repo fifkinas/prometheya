@@ -51,6 +51,12 @@ export const WorkerInfoSchema = z.object({
     // above, and forgetting it would fail the same silent way: the print
     // picker back to starting blank, with nothing refusing to compile.
     print_role: z.string().nullable().optional(),
+    // Whether the person reading this roster may print for this person
+    // («Р-2»). The roster is the attendance list and carries management, so
+    // that the director's day can be marked; the print picker offers a
+    // narrower list, and the server says per row which rows those are.
+    // Absent is an older server, and reads as «leave the row where it is».
+    can_print_for: z.boolean().nullable().optional(),
 });
 
 export const OrderInfoSchema = z.object({

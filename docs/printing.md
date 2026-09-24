@@ -290,7 +290,7 @@ There is one rule now, `foreman_service.reach_of(user) -> Reach`, and both calle
 | reach | when | who that is |
 |---|---|---|
 | `plant` | `VIEW_ALL_LOGS` is held | every visible person, hidden and not-yet-started included |
-| `trade` | the post is a `SENIOR_TRADES` key | that ділянка and its trainees, plus management |
+| `trade` | the post is a `SENIOR_TRADES` key | that ділянка and its trainees, and himself |
 | `no_trade` | neither | nobody but oneself |
 
 The gate is two stages and the order matters: the right is checked before any lookup, so a
@@ -319,6 +319,19 @@ answer nothing, and the picker says so rather than starting on a guess.
 `print_roles.py` is the third place that maps a post onto a trade — `SENIOR_TRADES` and the
 client's `TRADE_GROUPS` are the other two. `tests/test_print_role_hint.py` is what holds the
 three in step until «Л-2a» turns them into one column of «Довідник посад».
+
+**The print list is not the attendance list** («Р-2», owner 20.09.2026: «старший паяльщик
+может распечатать только паяльщикам или себе»). Both used to be `get_allowed_workers`, and that
+one carries management for everybody — because somebody has to be able to mark the director's
+day, which is an owner decision of 19.08.2026 and stays exactly as it was. Marking a director
+present and printing a welder's sticker under his payroll number are not the same act, so the
+print side has a rule of its own: `foreman_service.may_print_for(caller, target, reach,
+own_posts)` — the whole plant for a `VIEW_ALL_LOGS` holder, the trade and its trainees for a
+senior, and the caller himself in both cases. `GET /foreman/workers` flags every row with
+`can_print_for` from that same rule and the picker drops the rows flagged false, so the list a
+senior is shown and the list the route accepts still cannot come apart. A row with no flag at
+all is an older server and is left where it is: an empty picker would be the worse of the two
+wrongs. The attendance tab reads no flag and shows the roster whole.
 
 **Л-1 carries no migration.** No table, no column, no constraint: there is no harness stage for
 it and no `CONSTRAINT_MESSAGES` line, and the stage count stays where К wave 1 left it. Nothing

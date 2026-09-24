@@ -108,6 +108,13 @@ class WorkerResponse(BaseModel):
     # nothing and whoever prints chooses — core/print_roles.py says why this is
     # a suggestion and never a rule the route enforces.
     print_role: str | None = None
+    # Whether THIS caller may print for this person («Р-2», owner 20.09.2026).
+    # The row is on the roster because the roster is the attendance list, which
+    # carries management so the director's day can be marked; printing under
+    # his payroll number is a different act and a narrower list. The picker
+    # drops a row flagged false; a row with no flag at all is an older server
+    # and is left where it is.
+    can_print_for: bool | None = None
     model_config = {"from_attributes": True}
 
 
@@ -442,6 +449,10 @@ async def get_foreman_workers(
     spec_facts: dict[str, tuple[bool, list[str] | None]] = {
         str(code): (bool(is_trainee), next_posts) for code, is_trainee, next_posts in spec_rows
     }
+    # And one answer for the whole list: how far this caller may print, and
+    # which posts that covers («Р-2»). Resolved once here rather than per row —
+    # the print route asks the same pair of questions of the same function.
+    print_reach, print_posts = await foreman_service.print_reach_of(db, current_user)
     out = []
     for w in workers:
         item = WorkerResponse.model_validate(w)
@@ -452,6 +463,9 @@ async def get_foreman_workers(
         is_trainee, next_posts = spec_facts.get(spec_code, (False, None))
         item.print_role = print_role_for(
             spec_code, is_trainee=is_trainee, trainee_next_posts=next_posts
+        )
+        item.can_print_for = foreman_service.may_print_for(
+            current_user, w, print_reach, print_posts
         )
         out.append(item)
     return out

@@ -585,3 +585,120 @@ async def test_the_whole_plant_branch_still_prints_for_somebody_off_the_roster(
 
     assert res.status_code == 200, res.text
     assert [job["unique_code"] for job in queued_jobs()] == [welder.unique_code]
+
+
+# --------------------------------------------------------------------------
+# «Р-2»: the print list is not the attendance list
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bundle,post,name",
+    [
+        ("sub_admin", "foreman", "Бригадир Тест"),
+        ("super_admin", "director", "Директор Тест"),
+        ("shift_lead", "shift_supervisor", "Керівник Зміни"),
+        ("programmer", "programmer", "Програміст Тест"),
+    ],
+)
+async def test_a_senior_is_refused_management_by_name(
+    client, db, make_worker, auth_cookie, queued_jobs, bundle, post, name
+):
+    """The owner, 20.09.2026: «старший паяльщик может распечатать только паяльщикам или себе».
+
+    Management is on his roster and stays there — somebody has to be able to
+    mark the director's day (owner, 19.08.2026), which is what
+    `test_senior_trade_roster.test_a_senior_still_sees_management_whatever_their_trade`
+    pins. Printing under that person's payroll number is a different act, and
+    the print route read the attendance list for want of a list of its own.
+    """
+    senior = await make_worker("senior", specialization="senior_welder")
+    boss = await make_worker(bundle, specialization=post, full_name=name)
+
+    res = await print_for(client, auth_cookie, senior, boss.unique_code)
+
+    assert res.status_code == 403, res.text
+    assert res.json()["detail"] == outside_the_roster(name)
+    assert queued_jobs() == []
+    assert await logs_for(db, boss) == []
+
+
+async def test_a_senior_still_prints_for_himself(client, db, make_worker, auth_cookie, queued_jobs):
+    """«или себе» — the half of the owner's sentence that must not move. His
+    own row is not in `get_allowed_workers` unless `can_mark_self` is on, so
+    narrowing on the roster is exactly how it would have been lost."""
+    senior = await make_worker("senior", specialization="senior_welder")
+
+    res = await print_for(client, auth_cookie, senior, senior.unique_code)
+
+    assert res.status_code == 200, res.text
+    assert [job["unique_code"] for job in queued_jobs()] == [senior.unique_code]
+    [log] = await logs_for(db, senior)
+    assert log.printed_by_id == senior.id
+
+
+async def test_a_senior_still_prints_for_a_trainee_of_his_trade(
+    client, make_worker, auth_cookie, queued_jobs, db
+):
+    """The trade is the trade and its trainees, as `_trade_posts` reads it —
+    narrowing management away must not narrow them away with it."""
+    db.add(
+        Specialization(
+            code="trainee_welder_r2",
+            label_uk="Стажер зварника",
+            is_trainee=True,
+            trainee_next_posts=["welder"],
+        )
+    )
+    await db.flush()
+    senior = await make_worker("senior", specialization="senior_welder")
+    trainee = await make_worker("worker", specialization="trainee_welder_r2")
+
+    res = await print_for(client, auth_cookie, senior, trainee.unique_code)
+
+    assert res.status_code == 200, res.text
+    assert [job["unique_code"] for job in queued_jobs()] == [trainee.unique_code]
+
+
+async def test_a_whole_plant_holder_still_prints_for_management(
+    client, make_worker, auth_cookie, queued_jobs
+):
+    """The narrowing is the senior's, not everybody's: a foreman printing a
+    badge for the director is the case «Р-2» must leave alone."""
+    foreman = await make_worker("sub_admin", specialization="foreman")
+    director = await make_worker("super_admin", specialization="director")
+
+    res = await print_for(client, auth_cookie, foreman, director.unique_code)
+
+    assert res.status_code == 200, res.text
+    assert [job["unique_code"] for job in queued_jobs()] == [director.unique_code]
+
+
+async def test_the_roster_flags_which_rows_this_caller_may_print_for(
+    client, make_worker, auth_cookie
+):
+    """The picker draws the flag, so the list and the route cannot come apart:
+    the director's card is on a senior's roster for the attendance tab and is
+    not offered by the print tab."""
+    senior = await make_worker("senior", specialization="senior_welder")
+    welder = await make_worker("worker", specialization="welder")
+    director = await make_worker("super_admin", specialization="director")
+
+    res = await client.get("/api/v1/foreman/workers", headers=auth_cookie(senior))
+
+    assert res.status_code == 200, res.text
+    flags = {row["unique_code"]: row["can_print_for"] for row in res.json()}
+    assert flags[welder.unique_code] is True
+    assert flags[director.unique_code] is False
+
+
+async def test_the_roster_of_a_whole_plant_holder_flags_every_row(client, make_worker, auth_cookie):
+    """Nothing is hidden from the picker of somebody who may print for all."""
+    foreman = await make_worker("sub_admin", specialization="foreman")
+    director = await make_worker("super_admin", specialization="director")
+
+    res = await client.get("/api/v1/foreman/workers", headers=auth_cookie(foreman))
+
+    assert res.status_code == 200, res.text
+    flags = {row["unique_code"]: row["can_print_for"] for row in res.json()}
+    assert flags[director.unique_code] is True

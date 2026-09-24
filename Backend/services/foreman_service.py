@@ -207,6 +207,43 @@ async def _trade_posts(db: AsyncSession, trade: frozenset[str]) -> set[str]:
     return posts
 
 
+async def print_reach_of(db: AsyncSession, caller: Worker) -> tuple[Reach, set[str]]:
+    """The caller's reach and, for a senior, the posts it covers.
+
+    One round trip to the dictionary for the two consumers that ask the same
+    question at opposite ends of a print: the roster route, which flags every
+    row the picker may offer, and the print route, which refuses a target that
+    was not one of them. They used to ask `get_allowed_workers`, which answers
+    a different question — see `may_print_for`.
+    """
+    reach = reach_of(caller)
+    own_posts = await _trade_posts(db, reach.trade) if reach.kind == "trade" else set()
+    return reach, own_posts
+
+
+def may_print_for(caller: Worker, target: Worker, reach: Reach, own_posts: set[str]) -> bool:
+    """Whether this person may put labels under that person's payroll number.
+
+    Narrower than `get_allowed_workers`, and deliberately so since «Р-2».
+    The owner, 20.09.2026: «старший паяльщик может распечатать только паяльщикам или себе».
+    The attendance roster carries management for everybody,
+    because somebody has to be able to mark the director's day (owner,
+    19.08.2026) — but marking a director present and printing a welder's
+    sticker under his payroll number are not the same act, and the print route
+    read the attendance list for want of a list of its own.
+
+    So: the whole plant for a VIEW_ALL_LOGS holder, own trade and its trainees
+    for a senior, and in both cases the caller himself. Nobody else.
+    """
+    if target.id == caller.id:
+        return True
+    if reach.kind == "plant":
+        return True
+    if reach.kind == "no_trade":
+        return False
+    return str(target.specialization or "") in own_posts
+
+
 def on_the_floor_today() -> tuple:
     """Who can be picked today at all, before any question of whose list.
 
