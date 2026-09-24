@@ -28,6 +28,7 @@ import TablesTab from '@/TabletApp/components/tabs/TablesTab';
 import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 import AbsenceModal from '@/TabletApp/components/modals/AbsenceModal';
 import TraineePromotionModal from '@/TabletApp/components/modals/TraineePromotionModal';
+import { useTraineeSnooze } from '@/TabletApp/components/useTraineeSnooze';
 import PrintPanel from '@/features/staff/PrintPanel';
 import type { PrintFor } from '@/features/staff/printTargets';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
@@ -79,7 +80,7 @@ export default function ForemanDashboard({
     foremanCode,
     permissions,
     printFor = 'nobody',
-    mayEndTrial = false,
+    askedAboutTrials = false,
     onLogout,
     logoutLabel = 'Вийти',
 }: {
@@ -92,11 +93,12 @@ export default function ForemanDashboard({
      */
     printFor?: PrintFor;
     /**
-     * Whether this session may answer «Не пройшов стажування» («К-N16b»).
-     * Straight from check-session for the same reason as `printFor`: the rule
-     * is a rank, the client knows only a permission list.
+     * Whether the trial question is put to this session at all («Р-17»,
+     * owner 20.09.2026: «Груп лідер» and «Керівник зміни»). Straight from
+     * check-session for the same reason as `printFor`: the rule is a rank,
+     * the client knows only a permission list.
      */
-    mayEndTrial?: boolean;
+    askedAboutTrials?: boolean;
     onLogout: () => void;
     /**
      * What that button actually does on this screen. A director who opened the
@@ -131,7 +133,10 @@ export default function ForemanDashboard({
     // Trial periods that ended overnight. Gated on the right rather than on
     // the screen: a director who opened this panel from the control panel is
     // standing at the same tablet and may answer the same question.
-    const traineePromotions = useTraineePromotionsQuery(canSubmit);
+    // Nobody else's tablet even asks for the list («Р-17»): a senior or a
+    // foreman who may not answer has no use for the rows.
+    const traineePromotions = useTraineePromotionsQuery(canSubmit && askedAboutTrials);
+    const trainees = useTraineeSnooze(traineePromotions.data);
 
     const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
     const [profileOpen, setProfileOpen] = useState(false);
@@ -220,14 +225,14 @@ export default function ForemanDashboard({
 
                 {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
 
-                {/* Over everything, and closed only by an answer. The plant has
-                    been paying a trainee rate to somebody who stopped being a
-                    trainee since the sixth day, and a dialog this one can wave
-                    away is a dialog that is waved away every morning. */}
-                {(traineePromotions.data?.length ?? 0) > 0 && (
+                {/* Over everything, with a cross that brings it back in an
+                    hour («Р-17», owner 20.09.2026 — the undismissable dialog of
+                    03.09.2026 is withdrawn). Only the questions still waiting:
+                    those closed within the hour stay away until it passes. */}
+                {trainees.waiting.length > 0 && (
                     <TraineePromotionModal
-                        promotions={traineePromotions.data ?? []}
-                        mayEndTrial={mayEndTrial}
+                        promotions={trainees.waiting}
+                        onSnooze={trainees.snoozeAll}
                     />
                 )}
 

@@ -13,6 +13,12 @@ export interface ModalProps {
     /** Disable closing by backdrop click and by the Escape key. */
     dismissible?: boolean;
     /**
+     * What the header's cross says to a screen reader. «Закрити» by default;
+     * a dialog whose close means something more — the trial question comes
+     * back in an hour («Р-17») — names that instead.
+     */
+    closeLabel?: string;
+    /**
      * bottom -- a sheet from the bottom of the screen. Not cosmetic: on a shop
      * tablet the top of the screen is out of thumb reach, so choosing an absence
      * reason and filing a shift complaint open down there.
@@ -77,6 +83,7 @@ export const Modal: React.FC<ModalProps> = ({
     footer,
     size = 'md',
     dismissible = true,
+    closeLabel = 'Закрити',
     placement = 'center',
     chrome = true,
     className = '',
@@ -277,7 +284,7 @@ export const Modal: React.FC<ModalProps> = ({
                                     <button
                                         type="button"
                                         onClick={onClose}
-                                        aria-label="Закрити"
+                                        aria-label={closeLabel}
                                         // 44px, the touch minimum Button's
                                         // `icon` size already uses. This one
                                         // was 36 — and it is the close button

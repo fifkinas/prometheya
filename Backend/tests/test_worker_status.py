@@ -127,15 +127,21 @@ class TestTheStatusRule:
 
 
 class TestAFailedTrialPeriod:
+    """What the second ending writes, answered by «Керівник зміни».
+
+    A foreman answered it here until 20.09.2026; «Р-17» moved the question one
+    step up the ladder, so the actor below is the rank that is asked now.
+    """
+
     async def test_it_archives_the_person_with_the_reason_and_closes_the_question(
         self, db, make_worker
     ):
-        foreman = await make_worker(role="sub_admin")
+        lead = await make_worker(role="shift_lead")
         trainee = await make_worker(role="worker", specialization="trial_solderer")
         trainee_id = trainee.id
         question = await _question(db, trainee)
 
-        await trainee_promotions.resolve_promotion(db, question.id, None, foreman, outcome="failed")
+        await trainee_promotions.resolve_promotion(db, question.id, None, lead, outcome="failed")
 
         person = await _reload(db, trainee_id)
         assert person.archived_at is not None
@@ -145,18 +151,18 @@ class TestAFailedTrialPeriod:
         assert status_of(person.archived_at, person.archive_reason) == "Не пройшов стажування"
 
     async def test_the_question_closes_as_failed_and_names_who_answered(self, db, make_worker):
-        foreman = await make_worker(role="sub_admin", full_name="Бригадир Перший")
+        lead = await make_worker(role="shift_lead", full_name="Керівник Перший")
         trainee = await make_worker(role="worker", specialization="trial_solderer")
         question = await _question(db, trainee)
         question_id = question.id
 
-        await trainee_promotions.resolve_promotion(db, question_id, None, foreman, outcome="failed")
+        await trainee_promotions.resolve_promotion(db, question_id, None, lead, outcome="failed")
 
         closed = (
             await db.execute(select(TraineePromotion).where(TraineePromotion.id == question_id))
         ).scalar_one()
         assert closed.resolved_at is not None
-        assert closed.resolved_by_name == "Бригадир Перший"
+        assert closed.resolved_by_name == "Керівник Перший"
         assert closed.outcome == "failed"
         # No post, and the CHECK is written so a failed row may carry none.
         assert closed.chosen_spec is None
@@ -166,13 +172,13 @@ class TestAFailedTrialPeriod:
         # «отдельная колонка, отдельный фильтр, в отдельном всём». Until that
         # evening this list WAS the archive filtered by reason. The two are one
         # predicate apart now, and neither may ever hold the other's people.
-        foreman = await make_worker(role="sub_admin")
+        lead = await make_worker(role="shift_lead")
         trainee = await make_worker(
             role="worker", specialization="trial_solderer", full_name="Стажер Степан"
         )
         question = await _question(db, trainee)
 
-        await trainee_promotions.resolve_promotion(db, question.id, None, foreman, outcome="failed")
+        await trainee_promotions.resolve_promotion(db, question.id, None, lead, outcome="failed")
 
         assert await list_archived_workers(db) == []
         [row] = await list_failed_trainees(db)
@@ -186,14 +192,14 @@ class TestAFailedTrialPeriod:
         # `admin_archive.archive` writes nothing for this ending, so the trial's
         # own door is the only writer. Two lines would be two sentences about
         # one event, and the one from the archive would call it archiving.
-        foreman = await make_worker(role="sub_admin", full_name="Бригадир Перший")
+        lead = await make_worker(role="shift_lead", full_name="Керівник Перший")
         trainee = await make_worker(
             role="worker", specialization="trial_solderer", full_name="Стажер Степан"
         )
         trainee_id = trainee.id
         question = await _question(db, trainee)
 
-        await trainee_promotions.resolve_promotion(db, question.id, None, foreman, outcome="failed")
+        await trainee_promotions.resolve_promotion(db, question.id, None, lead, outcome="failed")
 
         logged = (
             (
@@ -226,14 +232,14 @@ class TestAFailedTrialPeriod:
         # difference between «в архіві» and an account that still signs in from
         # anywhere. Asserted on THIS path because it is the newer of the two
         # doors: the dossier's has had them since the archive shipped.
-        foreman = await make_worker(role="sub_admin")
+        lead = await make_worker(role="shift_lead")
         trainee = await make_worker(role="worker", specialization="trial_solderer")
         trainee_id = trainee.id
         before = trainee.token_version or 0
         db.add(_device(trainee, "failed-trial-tablet"))
         question = await _question(db, trainee)
 
-        await trainee_promotions.resolve_promotion(db, question.id, None, foreman, outcome="failed")
+        await trainee_promotions.resolve_promotion(db, question.id, None, lead, outcome="failed")
 
         person = await _reload(db, trainee_id)
         # The bump reaches cookies minted before `sid` existed; the revoke is
@@ -254,22 +260,22 @@ class TestAFailedTrialPeriod:
         assert live == []
 
     async def test_a_second_press_is_told_how_the_trial_ended(self, db, make_worker):
-        foreman = await make_worker(role="sub_admin", full_name="Бригадир Перший")
+        lead = await make_worker(role="shift_lead", full_name="Керівник Перший")
         trainee = await make_worker(role="worker", specialization="trial_solderer")
         question = await _question(db, trainee)
         question_id = question.id
-        await trainee_promotions.resolve_promotion(db, question_id, None, foreman, outcome="failed")
+        await trainee_promotions.resolve_promotion(db, question_id, None, lead, outcome="failed")
 
         with pytest.raises(ConflictError) as refusal:
             await trainee_promotions.resolve_promotion(
-                db, question_id, None, foreman, outcome="failed"
+                db, question_id, None, lead, outcome="failed"
             )
 
         # A closed failed row carries no post, so the sentence names the ending.
         # Without this the wording regresses to an empty post label and the
-        # second foreman reads «Це вже вирішив(ла) Петро: «»».
+        # second person to answer reads «Це вже вирішив(ла) Петро: «»».
         assert "Не пройшов стажування" in refusal.value.detail
-        assert "Бригадир Перший" in refusal.value.detail
+        assert "Керівник Перший" in refusal.value.detail
 
 
 class TestArchivingSomebodyWithAnOpenQuestion:
@@ -336,8 +342,9 @@ class TestWhoMayEndATrialThisWay:
     `apply_post_rights`.
 
     Since 12.09.2026 there is a fourth question, asked first: the owner's
-    «бригадир и выше». SUBMIT_REPORTS is what opens the tablet's list, and
-    «Старший» holds it at rank 1 — so the right alone cannot decide this, and
+    «бригадир и выше», moved one step up on 20.09.2026 («Р-17») to
+    «груп лідер и выше». SUBMIT_REPORTS is what opens the tablet's list, and «Старший»
+    holds it at rank 1 — so the right alone cannot decide this, and
     `may_end_a_trial` asks the rank instead. It lives in the service rather
     than in either route, because the tablet door and the office door would
     otherwise be free to answer differently about the same person.
@@ -359,7 +366,7 @@ class TestWhoMayEndATrialThisWay:
                 db, question.id, None, senior, outcome="failed"
             )
 
-        assert "бригадир або вище" in refusal.value.detail
+        assert "груп лідер або вище" in refusal.value.detail
         # Nothing is re-read after a refusal here, and the three refusals below
         # do not either: `resolve_promotion` rolls the session back before it
         # re-raises, and this suite's session joins the fixture's transaction
@@ -368,16 +375,49 @@ class TestWhoMayEndATrialThisWay:
         # the rank is right is the test underneath.
         assert trainee_id is not None
 
-    async def test_a_foreman_ends_one(self, db, make_worker):
-        # The rank the rule names, and the ordinary case on the floor.
+    async def test_a_foreman_may_not_end_one_any_more(self, db, make_worker):
+        # «Р-17», owner 20.09.2026: «только груп лидер и керівник зміни». The
+        # foreman answered this from 12.09.2026 until today; the refusal says
+        # the question is already waiting for the two who answer it now.
         foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(role="worker", specialization="trial_solderer")
+        question = await _question(db, trainee)
+
+        with pytest.raises(ForbiddenError) as refusal:
+            await trainee_promotions.resolve_promotion(
+                db, question.id, None, foreman, outcome="failed"
+            )
+
+        assert refusal.value.detail == trainee_promotions.TRIAL_ENDING_REFUSAL
+
+    @pytest.mark.parametrize("role", ["hr", "shift_lead"])
+    async def test_rank_four_and_five_end_one(self, db, make_worker, role):
+        # The two ranks the rule names. «HR-Менеджер» stands on rank 4 too: she
+        # is not ASKED (she holds no SUBMIT_REPORTS), but the office door is
+        # hers and she may still answer there.
+        actor = await make_worker(role=role)
         trainee = await make_worker(role="worker", specialization="trial_solderer")
         trainee_id = trainee.id
         question = await _question(db, trainee)
 
-        await trainee_promotions.resolve_promotion(db, question.id, None, foreman, outcome="failed")
+        await trainee_promotions.resolve_promotion(db, question.id, None, actor, outcome="failed")
 
         assert (await _reload(db, trainee_id)).archive_reason == "internship_failed"
+
+    async def test_the_director_is_excused_not_refused(self, db, make_worker):
+        # «Р-17»: the question stops chasing the director, and he may still
+        # close a trial by hand from «Люди → Стажування».
+        director = await make_worker(role="super_admin")
+        trainee = await make_worker(role="worker", specialization="trial_solderer")
+        trainee_id = trainee.id
+        question = await _question(db, trainee)
+
+        await trainee_promotions.resolve_promotion(
+            db, question.id, None, director, outcome="failed"
+        )
+
+        assert (await _reload(db, trainee_id)).archive_reason == "internship_failed"
+        assert trainee_promotions.asked_about_trials(director) is False
 
     async def test_nobody_archives_themselves_with_it(self, db, make_worker):
         # A senior on a trial post sees his OWN question on the plant-wide list.

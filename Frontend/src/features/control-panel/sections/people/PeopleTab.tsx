@@ -26,6 +26,11 @@ interface PeopleTabProps {
     canOverrideAttendance: boolean;
     /** Whether the viewer may add people — «Новий працівник» is absent without it. */
     canRegister: boolean;
+    /**
+     * Whether the viewer may answer «Не пройшов стажування» — «Груп лідер» and
+     * above since 20.09.2026 («Р-17»), from check-session.
+     */
+    mayEndTrial?: boolean;
     /** archive_workers — «В архів», «Повернути» and the «Архів» section. */
     canArchive: boolean;
     /** delete_workers — «Видалити» on the person's card. Split in batch «Г5». */
@@ -86,6 +91,7 @@ export default function PeopleTab({
     canAssignRoles,
     canOverrideAttendance,
     canRegister,
+    mayEndTrial = false,
     canArchive,
     canDelete,
     canSetEmployment,
@@ -207,7 +213,13 @@ export default function PeopleTab({
                 nobody's trial has ended, so it costs that reader nothing.
                 Behind register_workers, which is the right the route itself
                 asks for. */}
-            {canRegister && <TraineePromotionsPanel workers={workers} loadData={loadData} />}
+            {canRegister && (
+                <TraineePromotionsPanel
+                    workers={workers}
+                    loadData={loadData}
+                    mayEndTrial={mayEndTrial}
+                />
+            )}
 
             <Tabs
                 label="Розділи"

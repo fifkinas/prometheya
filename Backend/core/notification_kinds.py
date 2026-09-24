@@ -49,9 +49,9 @@ Four things a row states, and each one is a decision:
   answers `mutable` per person rather than per kind.
 * `sent_by` — the module and function that composes it. The audit column.
 
-`offered_to` is the right the audience is DERIVED from, and three emitters
-narrow it further by rank («Керівник зміни» and above) or by being the subject
-of the event. Those rows say so in `audience_note`; the emitter still decides
+`offered_to` is the right the audience is DERIVED from, and four emitters
+narrow it further by rank («Керівник зміни» and above; for the trial question
+«Груп лідер» and «Керівник зміни») or by being the subject of the event. Those rows say so in `audience_note`; the emitter still decides
 who is written to, and a preference on a kind that never reaches somebody is a
 no-op rather than a promise.
 """
@@ -214,7 +214,7 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         offered_to=Permission.SUBMIT_REPORTS,
         mutable=True,
         sent_by="trainee_promotions._tell_the_foremen",
-        audience_note="whoever stands in front of a tablet",
+        audience_note="narrowed at the emitter to «Груп лідер» and «Керівник зміни»",
     ),
     # Owner, 12.09.2026, overruling the recommendation that it be fixed for
     # everybody: «старший пайщик» and «старший зварник» must not be able to

@@ -137,9 +137,9 @@ export default function ForemanDashboardDirect() {
             // Absent on an older bundle answering a newer server, and the
             // other way round; «nobody» is the honest reading of silence.
             printFor={data.print_for ?? 'nobody'}
-            // Same reading of silence: an older bundle answering a newer
-            // server offers «Пізніше» rather than a button the server refuses.
-            mayEndTrial={data.may_end_trial ?? false}
+            // Same reading of silence: an older server that does not say
+            // whom the trial question is for puts it to nobody here.
+            askedAboutTrials={data.asked_about_trials ?? false}
             // Back, not out: this is management visiting the foreman panel,
             // and their own session has to survive the trip.
             onLogout={() => navigate(-1)}

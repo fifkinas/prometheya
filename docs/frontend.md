@@ -605,16 +605,31 @@ them was the dialog's own content.
   and the «Люди» card be two frames around one subject rather than two
   implementations of it.
 
-## The one dialog a foreman cannot get out of
+## The trial question: put to two ranks, closed for an hour
 
-`TraineePromotionModal` is the only `dismissible={false}` dialog in the product,
-and the reason is not that the question is important — plenty of them are. It is
-that the plant has been paying a trainee rate to somebody who stopped being a
-trainee since the sixth day, and the cost of the question going unanswered is
-money, every day, silently. A dialog that can be waved away is a dialog that is
-waved away every morning.
+`TraineePromotionModal` was the product's one `dismissible={false}` dialog from
+03.09.2026 until 20.09.2026: the plant pays a trainee rate to somebody who
+stopped being a trainee since the sixth day, and a question that goes unanswered
+costs money every day, silently. **The owner withdrew the blocking rule on
+20.09.2026 («Р-17»)** and narrowed the question in the same sentence: «не
+старшие, не директор и не программист — только груп лидер и керівник зміни».
 
-Four things about it are worth keeping if it is ever touched:
+- **Who is asked comes from the server.** `GET /foreman/check-session` ships
+  `asked_about_trials` («Груп лідер» and «Керівник зміни» — rank 4 and 5 with
+  `submit_reports`); the tablet does not even request the list without it, and
+  the control panel counts the open questions on «Люди» from the same flag
+  (`useOpenTrialCount`, the section's own query key, a dashboard signal from the
+  night that opens a question). `may_end_trial` («Груп лідер» and above) is a
+  separate answer — the panel's «Стажування» list draws «Не пройшов стажування»
+  from it and shows HR, who promotes but may not end a trial, the rank instead.
+- **The cross is «Пізніше, через годину».** Escape, the backdrop and the cross
+  all hand the close to `useTraineeSnooze`, which hides every question on the
+  list for an hour in `sessionStorage['trainee_prompt_snooze']` — every one, not
+  the one on screen, because hiding only that one opens the next at once, the
+  same lock with an extra tap. A 60-s tick brings them back; a question that
+  arrives after the close is shown at once; a new browser session asks again.
+
+Four more things about it are worth keeping if it is ever touched:
 
 - **The choices are the server's, never the screen's.** `choices` arrives in the
   payload, already filtered against the live dictionary and against the posts

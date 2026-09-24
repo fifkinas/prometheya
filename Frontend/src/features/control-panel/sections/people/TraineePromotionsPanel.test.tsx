@@ -47,7 +47,7 @@ const PERSON: StaffMember = {
 
 const loadData = vi.fn();
 
-function renderPanel(workers: StaffMember[] = [PERSON]) {
+function renderPanel(workers: StaffMember[] = [PERSON], mayEndTrial = true) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -58,7 +58,10 @@ function renderPanel(workers: StaffMember[] = [PERSON]) {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<TraineePromotionsPanel workers={workers} loadData={loadData} />, { wrapper });
+    return render(
+        <TraineePromotionsPanel workers={workers} loadData={loadData} mayEndTrial={mayEndTrial} />,
+        { wrapper },
+    );
 }
 
 /** Pick a post and press through the confirmation to the actual write. */
@@ -162,6 +165,25 @@ describe('TraineePromotionsPanel', () => {
         expect(
             await screen.findByText(/Картка у вкладці «Не пройшли стажування»/),
         ).toBeInTheDocument();
+    });
+
+    /**
+     * «Р-17», owner 20.09.2026: the second ending is for «Груп лідер» and
+     * above. HR registers trainees and promotes them here all day; the button
+     * the service would refuse her is replaced by the name of who presses it.
+     */
+    it('says who ends a trial instead of offering a button the server refuses', async () => {
+        vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([QUESTION]);
+        renderPanel([PERSON], false);
+
+        expect(
+            await screen.findByText('Позначити «Не пройшов стажування» може груп лідер або вище.'),
+        ).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Не пройшов стажування' }),
+        ).not.toBeInTheDocument();
+        // Promoting stays hers.
+        expect(screen.getByRole('button', { name: 'Змінити посаду' })).toBeInTheDocument();
     });
 
     it('says so instead of offering a dead dropdown when nothing qualifies', async () => {

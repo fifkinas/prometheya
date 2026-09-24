@@ -259,16 +259,23 @@ export const SessionCheckSchema = z.object({
     /**
      * Whether this person may answer «Не пройшов стажування» («К-N16b»).
      *
-     * The owner, 12.09.2026: brigadier and above. «Старший» holds the right
-     * that opens the tablet's question and stands below that rank, so the
-     * button he may not press is not drawn for him — the server decides it
-     * once, in the service both doors call, and ships the answer here.
+     * «Груп лідер» and above since 20.09.2026 («Р-17»; brigadier and above
+     * from 12.09 until then). The server decides it once, in the service both
+     * doors call, and ships the answer here — the panel's «Стажування» list
+     * draws the button from it, so nobody is offered one the server refuses.
      *
      * Optional like the fields above: this is also the error answer, and a
-     * tablet may be running yesterday's bundle. Absent reads as «may not» —
-     * the question is still asked, and the other answer is still open.
+     * browser may be running yesterday's bundle. Absent reads as «may not».
      */
     may_end_trial: z.boolean().optional(),
+    /**
+     * Whether the end of somebody's trial is put to this person at all
+     * («Р-17», owner 20.09.2026): «Груп лідер» and «Керівник зміни» — not a
+     * senior, a foreman, the director or the programmer. The tablet opens its
+     * dialog on this, and the control panel counts the open questions on
+     * «Люди» from it. Absent reads as «not asked».
+     */
+    asked_about_trials: z.boolean().optional(),
     /**
      * The rank of the bundle this person wears («Л-2d», fix 8).
      *

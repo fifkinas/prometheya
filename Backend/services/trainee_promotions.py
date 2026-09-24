@@ -44,8 +44,14 @@ from core.logger import logger
 from core.permissions import Permission
 from core.plural import plural
 from core.post_groups import MANAGEMENT_GROUP, POST_GROUP_LABELS, group_label
-from core.role_registry import FOREMAN_RANK, management_roles, role_rank
+from core.role_registry import (
+    FOREMAN_RANK,
+    FULL_AUTHORITY_RANK,
+    management_roles,
+    role_rank,
+)
 from core.schemas import post_label
+from core.security import permissions_for
 from core.timeutils import now_kyiv, today_kyiv
 from core.trainee_policy import QUALIFYING_DAYS, promotion_refusal, qualifying_mark
 from core.worker_status import INTERNSHIP_FAILED, INTERNSHIP_FAILED_LABEL
@@ -65,6 +71,7 @@ from services.admin_rights import apply_post_rights
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.telegram_service import escape_html, notify_chats
+from services.ws_manager import manager
 
 # The two ways a trial period ends, as `ck_trainee_promotions_outcome` spells
 # them. Until «К-N16» there was only one: a foreman who had watched somebody
@@ -73,19 +80,32 @@ from services.telegram_service import escape_html, notify_chats
 OUTCOME_PROMOTED = "promoted"
 OUTCOME_FAILED = "failed"
 
+# «Р-17», owner 20.09.2026: the end of a trial belongs to «Груп лідер»
+# (rank 4) and «Керівник зміни» (rank 5) — one step above the foreman, who
+# answered it from 12.09.2026 until then.
+TRIAL_ANSWER_RANK = FOREMAN_RANK + 1
+
 TRIAL_ENDING_REFUSAL = (
-    "Відмова: позначити «Не пройшов стажування» може бригадир або вище. "
-    "Покличте бригадира — питання залишиться на планшеті."
+    "Відмова: позначити «Не пройшов стажування» може груп лідер або вище. "
+    "Питання вже чекає на груп лідера й керівника зміни."
 )
 
 
 def may_end_a_trial(actor: Worker) -> bool:
     """Whether this person may answer that a trial period was not passed.
 
-    The owner, 12.09.2026: «бригадир и выше» — a senior may not. What this
-    guards is not a status word: the card is archived, every session is
-    revoked and the account stops signing in, so it is the one answer on the
-    tablet that pressing the other one cannot undo.
+    The owner, 12.09.2026: «бригадир и выше» — a senior may not. Moved one
+    step up on 20.09.2026 («Р-17»), in one sentence:
+    «не старшие, не директор и не программист — только груп лидер и керівник зміни».
+    That sentence is two rules, and this function is the second of them —
+    who MAY answer. Who is ASKED is `asked_about_trials` below. The top of the
+    ladder keeps this one:
+    the director is excused from the question, not refused it, and may still
+    close a trial by hand from «Люди → Стажування».
+
+    What this guards is not a status word: the card is archived, every
+    session is revoked and the account stops signing in, so it is the one
+    answer on the tablet that pressing the other one cannot undo.
 
     It lives in the service rather than on either route so that the tablet's
     door (SUBMIT_REPORTS, which a senior holds) and the office's door
@@ -100,7 +120,28 @@ def may_end_a_trial(actor: Worker) -> bool:
     of a rank, refused because that right is about the archive and the owner
     asked that this ending never be called archiving.
     """
-    return role_rank(actor.system_role) >= FOREMAN_RANK
+    return role_rank(actor.system_role) >= TRIAL_ANSWER_RANK
+
+
+def asked_about_trials(actor: Worker) -> bool:
+    """Whether the end of somebody's trial is put to this person unprompted.
+
+    «Р-17», owner 20.09.2026: «Груп лідер» and «Керівник зміни» — on the
+    tablet, in the control panel and by Telegram — and not a senior, a
+    foreman, the director or the programmer. Read as the ranks between the
+    foreman and full authority among people who stand at a tablet
+    (SUBMIT_REPORTS): that last half is what keeps «HR-Менеджер», also rank
+    4, off the list. She registers trainees from her own calendar and was
+    never in front of the tablet's question.
+
+    Everybody asked may answer (`may_end_a_trial`); the reverse is not true,
+    and that gap is the director's.
+    """
+    rank = role_rank(actor.system_role)
+    return (
+        TRIAL_ANSWER_RANK <= rank < FULL_AUTHORITY_RANK
+        and Permission.SUBMIT_REPORTS in permissions_for(actor)
+    )
 
 
 def _finished_trials_query() -> Select[Any]:
@@ -436,6 +477,9 @@ async def open_promotions() -> int:
             logger.info("[СТАЖУВАННЯ] Opened %d promotion(s), all awaiting an answer", len(new_ids))
 
             await _tell_the_foremen(db, to_ask)
+            # «Р-17»: an open control panel counts the questions on «Люди».
+            # A signal and not the rows — each panel refetches what it may read.
+            await manager.notify_dashboard("trainees")
             return len(new_ids)
         except Exception:
             await db.rollback()
@@ -444,15 +488,21 @@ async def open_promotions() -> int:
 
 
 async def _tell_the_foremen(db: AsyncSession, to_ask: list[TraineePromotion]) -> None:
-    """One message per night, to whoever hands in shifts.
+    """One message per night, to whoever the question is put to.
 
-    By the right and not by the role code, like every audience since the audit
-    of 26.08.2026: whoever may submit a report is whoever stands in front of a
-    tablet, and that is who the blocking question will be waiting for.
+    Derived from the right, like every audience since the audit of
+    26.08.2026 — whoever may submit a report stands in front of a tablet —
+    and narrowed here to the people `asked_about_trials` names («Р-17», owner
+    20.09.2026). Every foreman, senior and director used to be told about a
+    question only two ranks now see.
     """
     if not to_ask:
         return
-    recipients = await workers_with_permission(db, Permission.SUBMIT_REPORTS)
+    recipients = [
+        person
+        for person in await workers_with_permission(db, Permission.SUBMIT_REPORTS)
+        if asked_about_trials(person)
+    ]
     chat_ids = await filter_chats(db, "trainee_prompt", recipients)
     if not chat_ids:
         return

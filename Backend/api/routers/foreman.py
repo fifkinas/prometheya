@@ -303,6 +303,11 @@ async def check_session(
     # view-as mode this is the screen being worn, and that mode refuses every
     # POST anyway.
     may_end_trial = trainee_promotions.may_end_a_trial(worker)
+    # And whether the question is put to this person at all («Р-17», owner
+    # 20.09.2026: «Груп лідер» and «Керівник зміни» only). The tablet opens
+    # the dialog on this and not on the right that opens the list, which a
+    # senior, a foreman and the director all hold.
+    asked_about_trials = trainee_promotions.asked_about_trials(worker)
 
     # The posts this person may put on somebody else's card, «Р-15»
     # (24.09.2026). Answered here for the same reason `print_for` is: the
@@ -400,11 +405,13 @@ async def check_session(
                 "refusal": None if stealth_editable else STEALTH_REFUSAL,
             }
         },
-        # True for «Бригадир» and above. The tablet's trainee question draws its
-        # second button from this; below the rank the screen says who to call
-        # and offers a way out, rather than holding somebody in front of a
-        # question they may only half answer.
+        # True for «Груп лідер» and above («Р-17»). The panel's «Стажування»
+        # list draws «Не пройшов стажування» from this, so the button is never
+        # offered to somebody the service would refuse.
         "may_end_trial": may_end_trial,
+        # True for «Груп лідер» and «Керівник зміни». The tablet's dialog and
+        # the badge on «Люди» are drawn from this.
+        "asked_about_trials": asked_about_trials,
         # The password was issued by a director and is known to two people. The
         # frontend holds every panel shut behind a change form until this goes
         # false; the flag rides the session answer rather than a route of its

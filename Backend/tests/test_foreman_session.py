@@ -6,7 +6,8 @@ was the first of them («Л-1»); `may_end_trial` is the second; `landing`,
 `rank`, `role_label`, `admin_view` and `guards` are «Л-2d».
 
 «К-N16b», owner 12.09.2026: «бригадир и выше» may press the tablet's
-«Не пройшов стажування». The rank rule lives in
+«Не пройшов стажування» — one step higher since 20.09.2026 («Р-17»), and
+`asked_about_trials` beside it says whom the question is put to at all. The rank rule lives in
 `trainee_promotions.may_end_a_trial`, so the tablet door (SUBMIT_REPORTS) and
 the office door (REGISTER_WORKERS) cannot disagree about it. What is pinned here is that the phone is TOLD that rule
 rather than guessing it: a button drawn from a guess is a button that answers
@@ -89,28 +90,45 @@ FOREMAN_RIGHTS = [
 # --------------------------------------------------------------------------
 
 
-async def test_a_foreman_is_told_he_may_end_a_trial(client, make_worker, auth_cookie):
-    foreman = await make_worker("sub_admin")
+async def test_a_foreman_is_neither_asked_nor_allowed(client, make_worker, auth_cookie):
+    # «Р-17», owner 20.09.2026: «только груп лидер и керівник зміни». The
+    # foreman answered from 12.09.2026 until then.
+    body = await session_of(client, auth_cookie, await make_worker("sub_admin"))
 
-    assert (await session_of(client, auth_cookie, foreman))["may_end_trial"] is True
-
-
-async def test_a_senior_is_told_he_may_not(client, make_worker, auth_cookie):
-    # Rank 1, and the reversal the owner asked for on 12.09.2026: the senior
-    # keeps the promoting half of the tablet's question and loses the other.
-    # He is the reason the field exists — his screen must offer «Пізніше»
-    # instead of a button the service would refuse.
-    senior = await make_worker("senior")
-
-    assert (await session_of(client, auth_cookie, senior))["may_end_trial"] is False
+    assert body["may_end_trial"] is False
+    assert body["asked_about_trials"] is False
 
 
-async def test_a_shift_lead_stands_above_the_line(client, make_worker, auth_cookie):
-    # «бригадир и выше» — the rule is a floor, not an equality, and everybody
-    # above the foreman answers the question too.
-    lead = await make_worker("shift_lead")
+async def test_a_senior_is_neither_asked_nor_allowed(client, make_worker, auth_cookie):
+    body = await session_of(client, auth_cookie, await make_worker("senior"))
 
-    assert (await session_of(client, auth_cookie, lead))["may_end_trial"] is True
+    assert body["may_end_trial"] is False
+    assert body["asked_about_trials"] is False
+
+
+async def test_a_shift_lead_is_asked_and_may_answer(client, make_worker, auth_cookie):
+    body = await session_of(client, auth_cookie, await make_worker("shift_lead"))
+
+    assert body["may_end_trial"] is True
+    assert body["asked_about_trials"] is True
+
+
+async def test_the_group_leaders_own_base_is_asked(client, db, make_worker, auth_cookie):
+    # What the plant's group leader wears since «Л-2c»: her post's own base at
+    # rank 4, not a builtin — the rule is a rank, so it reaches her there.
+    base = await post_bundle(db, "post_9401", FOREMAN_RIGHTS, rank=4)
+    body = await session_of(client, auth_cookie, await make_worker(base, tg_chat_id="1000000"))
+
+    assert body["may_end_trial"] is True
+    assert body["asked_about_trials"] is True
+
+
+async def test_the_director_may_answer_and_is_not_asked(client, make_worker, auth_cookie):
+    # Excused, not refused: «Люди → Стажування» still takes his answer.
+    body = await session_of(client, auth_cookie, await make_worker("super_admin"))
+
+    assert body["may_end_trial"] is True
+    assert body["asked_about_trials"] is False
 
 
 # --------------------------------------------------------------------------

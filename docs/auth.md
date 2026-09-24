@@ -937,14 +937,22 @@ after their trial ended.
   again five qualifying days after the previous trial ended rather than counting from scratch. The
   answer carries `restored_to`, `post_label` and `is_trial_post`, because a post the director has
   since turned into an ordinary one gives no second trial and the screen must not promise one.
-- **Who may end a trial: rank ≥ `FOREMAN_RANK` (3)** — owner decision, question 5-b. The check is
-  `trainee_promotions.may_end_a_trial(actor)`, in the service rather than at either route, so the
-  tablet door (`SUBMIT_REPORTS`) and the office door (`REGISTER_WORKERS`) cannot disagree about it.
-  A senior is refused with «Відмова: позначити «Не пройшов стажування» може бригадир або вище.
-  Покличте бригадира — питання залишиться на планшеті.» `GET /foreman/check-session` ships
-  `may_end_trial` so the tablet draws the button only where the server would take it, and offers
-  «Пізніше» where it would not — the promotion dialog is undismissable, and a person who can give
-  only one of its two answers must not be shut in front of it.
+- **Who may end a trial: rank ≥ 4 («Груп лідер» and above)** — owner decision 5-b of 12.09.2026
+  (rank ≥ `FOREMAN_RANK`), moved one step up on 20.09.2026 («Р-17»). The check is
+  `trainee_promotions.may_end_a_trial(actor)` (`TRIAL_ANSWER_RANK = FOREMAN_RANK + 1`), in the
+  service rather than at either route, so the tablet door (`SUBMIT_REPORTS`) and the office door
+  (`REGISTER_WORKERS`) cannot disagree about it. A foreman or a senior is refused with «Відмова:
+  позначити «Не пройшов стажування» може груп лідер або вище. Питання вже чекає на груп лідера й
+  керівника зміни.»
+- **Who is asked: rank 4–5 holding `SUBMIT_REPORTS`** — `asked_about_trials(actor)`, the other
+  half of the owner's sentence of 20.09.2026 («не старшие, не директор и не программист — только
+  груп лидер и керівник зміни»). It decides the tablet's dialog, the badge on «Люди» and the
+  Telegram audience of `trainee_prompt`. Everybody asked may answer; the reverse is not true, on
+  purpose: the director is excused from the question, not refused it, and «HR-Менеджер» (rank 4,
+  no `SUBMIT_REPORTS`) is neither asked nor shown the button, though the service would take her
+  answer at the office door. `GET /foreman/check-session` ships both `may_end_trial` and
+  `asked_about_trials`; the dialog is closable since the same day and comes back an hour later
+  (`docs/frontend.md`, «The trial question»).
 - **The word «архів» is never written about these people** — not in either dialog, not in the
   journal line, not on the card, not in the payments grid where they still appear for days already
   worked. That is a copy rule with no enforcement in code, so it is a review item, not a test.
@@ -1260,7 +1268,7 @@ the resolve test is there so the column cannot rot again.
 | `draft_reminder` | Нагадування здати звіт | routine | `SUBMIT_REPORTS` | yes | `export_job.draft_reminder_to_foremen` |
 | `conflict_warning` | Розбіжності у звітах за день | important | `SUBMIT_REPORTS` | yes | `conflict_watch._warn_involved_foremen` |
 | `complaint` | Скарга на ваш звіт | important | `SUBMIT_REPORTS` | yes | `foreman_service.process_complaint` |
-| `trainee_prompt` | Закінчилось стажування | routine | `SUBMIT_REPORTS` | yes | `trainee_promotions._tell_the_foremen` |
+| `trainee_prompt` | Закінчилось стажування | routine | `SUBMIT_REPORTS`, narrowed at the emitter to «Груп лідер» and «Керівник зміни» («Р-17») | yes | `trainee_promotions._tell_the_foremen` |
 | `broadcast` | Повідомлення від керівництва | important | `SUBMIT_REPORTS` | **бригадир і вище** | `broadcast_service.send_telegram_broadcast` |
 | `appeal` | Апеляція бригадира | important | `SUBMIT_REPORTS` | yes | `auth_bot.process_appeal_step` |
 | `export_done` | Табель дня вивантажено | routine | `SUBMIT_REPORTS` | yes | `export_job._notify_export_result` |

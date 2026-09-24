@@ -1164,10 +1164,12 @@ What changed is who reads which list:
   tablet's dialog, not in HR's, not in the journal line `_fail_promotion` writes, not on the card,
   and not in the payments grid — where they do still appear, because the plant goes on paying for
   days already worked, and the mark there reads «Не пройшов стажування».
-- Who may give that answer: rank ≥ `FOREMAN_RANK` (3), decided in `may_end_a_trial` in the service
-  rather than at either route, so the tablet door (`SUBMIT_REPORTS`) and the office door
-  (`REGISTER_WORKERS`) cannot disagree. `GET /foreman/check-session` ships `may_end_trial` so the
-  tablet draws the button only where the server would accept it.
+- Who may give that answer: rank ≥ 4 («Груп лідер» and above; rank ≥ `FOREMAN_RANK` from
+  12.09.2026 until «Р-17» on 20.09.2026), decided in `may_end_a_trial` in the service rather than
+  at either route, so the tablet door (`SUBMIT_REPORTS`) and the office door (`REGISTER_WORKERS`)
+  cannot disagree. Who is asked unprompted is narrower — rank 4–5 with `SUBMIT_REPORTS`
+  (`asked_about_trials`) — and `GET /foreman/check-session` ships both, so the tablet opens the
+  dialog and the panel draws the button only where the server would take the answer.
 
 `outcome = 'failed'` still means «not promoted» and is still not a count of failed trials — that
 reading is `workers.archive_reason`, and it is now also what decides which of the two lists a

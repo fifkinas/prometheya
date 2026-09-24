@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Search } from 'lucide-react';
 import { usePersistentState } from '@/hooks/usePersistentState';
+import { useOpenTrialCount } from '@/features/control-panel/useOpenTrialCount';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useLogout } from '@/features/auth/hooks/useLogout';
@@ -53,6 +54,8 @@ export default function ControlPanel() {
         printFor,
         guards,
         sections,
+        mayEndTrial,
+        askedAboutTrials,
     } = useManagementSession('access_control_panel');
     const logout = useLogout();
 
@@ -80,10 +83,19 @@ export default function ControlPanel() {
     // the bundle was narrowed in the database («Р-16», 24.09.2026; the group
     // leader's base is) — its id on the bundle's list. The list never widens:
     // a section it names but the rights do not open stays hidden.
+    // The open trial questions, counted on «Люди» for the two ranks they are
+    // put to («Р-17», owner 20.09.2026). The list lives in «Люди», so the badge
+    // needs the right that opens it there.
+    const openTrials = useOpenTrialCount(
+        askedAboutTrials && permissions.includes('register_workers'),
+    );
+
     const visibleNav = NAV.filter(
         (item) =>
             (!item.permission || permissions.includes(item.permission)) &&
             (!sections || sections.includes(item.id)),
+    ).map((item) =>
+        item.id === 'people' && openTrials > 0 ? { ...item, badge: openTrials } : item,
     );
     // Nothing at all is a state of its own, and it is reachable: every section
     // in NAV carries a right, and `access_control_panel` opens none of them —
@@ -290,6 +302,7 @@ export default function ControlPanel() {
                         canAssignRoles={permissions.includes('assign_roles')}
                         canOverrideAttendance={permissions.includes('override_attendance')}
                         canRegister={permissions.includes('register_workers')}
+                        mayEndTrial={mayEndTrial}
                         // Two rights since batch «Г5»: «This person has left»
                         // lands on HR's desk first, so HR archives and
                         // restores; deleting a row outright stays a separate,

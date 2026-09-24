@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ControlPanel from './ControlPanel';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
+import { useOpenTrialCount } from '@/features/control-panel/useOpenTrialCount';
 
 vi.mock('@/features/auth/hooks/useManagementSession', () => ({
     useManagementSession: vi.fn(),
@@ -13,6 +14,10 @@ vi.mock('@/features/control-panel/sections/useDirectorData', () => ({
     useDirectorData: vi.fn(),
 }));
 vi.mock('@/features/auth/hooks/useLogout', () => ({ useLogout: () => vi.fn() }));
+// The count itself is the hook's own test; here it is only a number to draw.
+vi.mock('@/features/control-panel/useOpenTrialCount', () => ({
+    useOpenTrialCount: vi.fn(() => 0),
+}));
 
 // The shell is chrome, and every section is its own test file. What this file
 // is about is what ControlPanel itself decides: which sections the shell is
@@ -24,14 +29,17 @@ vi.mock('@/components/layout/AppShell', () => ({
         children,
     }: {
         title: string;
-        nav: { id: string; label: string }[];
+        nav: { id: string; label: string; badge?: number }[];
         children: ReactNode;
     }) => (
         <div>
             <h1>{title}</h1>
             <ul aria-label="Розділи">
                 {nav.map((item) => (
-                    <li key={item.id}>{item.label}</li>
+                    <li key={item.id}>
+                        {item.label}
+                        {item.badge ? ` · ${item.badge}` : ''}
+                    </li>
                 ))}
             </ul>
             {children}
@@ -64,6 +72,7 @@ function withSession(
     permissions: string[],
     printFor: 'plant' | 'trade' | 'nobody' = 'nobody',
     sections: string[] | null = null,
+    askedAboutTrials = false,
 ) {
     vi.mocked(useManagementSession).mockReturnValue({
         isLoading: false,
@@ -76,11 +85,15 @@ function withSession(
         printFor,
         guards: null,
         sections,
+        mayEndTrial: askedAboutTrials,
+        askedAboutTrials,
     } as unknown as ReturnType<typeof useManagementSession>);
 }
 
 beforeEach(() => {
     vi.clearAllMocks();
+    // clearAllMocks keeps a return value set by an earlier test.
+    vi.mocked(useOpenTrialCount).mockReturnValue(0);
     window.localStorage.clear();
     vi.mocked(useDirectorData).mockReturnValue({
         data: { workers: [], materials: [] },
@@ -198,5 +211,38 @@ describe('ControlPanel narrowed to a list of sections', () => {
         const nav = within(screen.getByRole('list', { name: 'Розділи' }));
         expect(nav.getByText('Люди')).toBeInTheDocument();
         expect(nav.getByText('Батареї')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Р-17», owner 20.09.2026: the trial question reaches «Груп лідер» and
+ * «Керівник зміни» in the control panel too — as a count on «Люди», where the
+ * list of questions lives.
+ */
+describe('ControlPanel and the open trial questions', () => {
+    const LEAD = ['access_control_panel', 'view_all_logs', 'register_workers'];
+
+    it('counts the open questions on «Люди» for the ranks they are put to', () => {
+        vi.mocked(useOpenTrialCount).mockReturnValue(2);
+        withSession(LEAD, 'nobody', null, true);
+        render(<ControlPanel />);
+
+        const nav = within(screen.getByRole('list', { name: 'Розділи' }));
+        expect(nav.getByText('Люди · 2')).toBeInTheDocument();
+        expect(useOpenTrialCount).toHaveBeenLastCalledWith(true);
+    });
+
+    it('asks nothing for somebody the question is not put to', () => {
+        withSession(LEAD, 'nobody', null, false);
+        render(<ControlPanel />);
+
+        expect(useOpenTrialCount).toHaveBeenLastCalledWith(false);
+    });
+
+    it('asks nothing without the right that opens the list in «Люди»', () => {
+        withSession(['access_control_panel', 'view_all_logs'], 'nobody', null, true);
+        render(<ControlPanel />);
+
+        expect(useOpenTrialCount).toHaveBeenLastCalledWith(false);
     });
 });

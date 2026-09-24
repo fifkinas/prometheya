@@ -841,8 +841,8 @@ describe('the internship dates on somebody’s card', () => {
 });
 
 /**
- * «Стажування закінчилось» — the office door to the questions the foremen's
- * tablets block on («Е6»). Above the section strip on purpose: burying it in one
+ * «Стажування закінчилось» — the office door to the questions the leads'
+ * tablets put up («Е6», «Р-17»). Above the section strip on purpose: burying it in one
  * of three sections would hide it from whoever last left this panel on «Архів».
  */
 describe('trial periods waiting for an answer, in «Люди»', () => {

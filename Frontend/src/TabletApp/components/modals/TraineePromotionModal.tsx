@@ -41,11 +41,12 @@ function surnameOf(fullName: string): string {
  * notice that five days have passed; what somebody now IS belongs to whoever
  * watched them work, and this dialog is the only way a question leaves.
  *
- * Blocking on purpose, and the only dialog in the product that is. Every other
- * modal interrupts something the person chose to start; this one interrupts
- * them for something the plant has been paying for since the sixth day — a
- * trainee's low rate against somebody who stopped being a trainee. A dialog
- * that can be waved away is a dialog that is waved away every morning.
+ * Put only to «Груп лідер» and «Керівник зміни», and closable («Р-17», owner
+ * 20.09.2026). It blocked every foreman and senior until then (03.09.2026); the
+ * owner narrowed it to the two people who decide and gave them a cross that
+ * brings the question back an hour later — `useTraineeSnooze` keeps the hour.
+ * The question itself never goes away until it is answered: it is on this
+ * tablet again after the hour, and in «Люди» all day.
  *
  * One question at a time, oldest first, with «1 з 3» so the foreman can see the
  * end of it. Whoever answers first answers for every brigade: the list is
@@ -54,37 +55,23 @@ function surnameOf(fullName: string): string {
  */
 export default function TraineePromotionModal({
     promotions,
-    mayEndTrial = false,
+    onSnooze,
 }: {
     promotions: TraineePromotion[];
     /**
-     * Whether this session may give the second answer («К-N16b», owner
-     * 12.09.2026, Q5-b: brigadier and above). From check-session, never
-     * computed here — the rule is a rank, and only the server holds it.
-     *
-     * Absent reads as may-not, which is the safe direction: an older bundle
-     * answering a newer server offers «Пізніше» instead of a button the
-     * server would refuse.
+     * The cross: every question on the list goes away for an hour. All of
+     * them, not the one on screen — hiding only that one would open the next
+     * at once, the same lock with an extra tap.
      */
-    mayEndTrial?: boolean;
+    onSnooze: () => void;
 }) {
     // How many this tablet has answered in this sitting, so the counter counts
     // UP. Deriving it from the list alone would read «1 з 3», «1 з 2», «1 з 1»
     // — three questions that never appear to advance.
     const [answered, setAnswered] = useState(0);
-    /**
-     * «Пізніше», and only reachable without the right.
-     *
-     * For this sitting, not for this question: hiding one question would open
-     * the next one immediately, which is the same lock with an extra tap. It
-     * comes back on the next load of the panel, and the question itself is
-     * still in the list — the person who can answer it sees it on their own
-     * tablet, and in «Люди» all day.
-     */
-    const [postponed, setPostponed] = useState(false);
 
     const current = promotions[0];
-    if (!current || postponed) return null;
+    if (!current) return null;
 
     return (
         <PromotionQuestion
@@ -96,15 +83,11 @@ export default function TraineePromotionModal({
             promotion={current}
             position={answered + 1}
             total={answered + promotions.length}
-            mayEndTrial={mayEndTrial}
             onAnswered={() => setAnswered((n) => n + 1)}
-            onPostpone={() => setPostponed(true)}
+            onSnooze={onSnooze}
         />
     );
 }
-
-/** Nothing closes this dialog but an answer; the primitive still wants a handler. */
-const stayOpen = () => undefined;
 
 /** One pressable row of the pick — a group or a post, full width, glove-sized. */
 function choiceClass(selected: boolean): string {
@@ -142,16 +125,14 @@ function PromotionQuestion({
     promotion,
     position,
     total,
-    mayEndTrial,
     onAnswered,
-    onPostpone,
+    onSnooze,
 }: {
     promotion: TraineePromotion;
     position: number;
     total: number;
-    mayEndTrial: boolean;
     onAnswered: () => void;
-    onPostpone: () => void;
+    onSnooze: () => void;
 }) {
     const toast = useToast();
     const confirm = useConfirm();
@@ -236,9 +217,10 @@ function PromotionQuestion({
     return (
         <Modal
             isOpen
-            onClose={stayOpen}
-            // No Escape, no backdrop, no cross in the header.
-            dismissible={false}
+            // Escape, the backdrop and the cross all mean the same thing here:
+            // «ask me again in an hour», and the cross says so to a reader.
+            onClose={onSnooze}
+            closeLabel="Пізніше, через годину"
             // One name, one sentence and two or three posts do not need 672px.
             // The choices are full-width buttons either way, so `lg` bought
             // nothing but a wider gap between the finger and the text.
@@ -259,42 +241,22 @@ function PromotionQuestion({
                         buttons of equal weight side by side is how the wrong
                         one gets pressed. It stays reachable when no post
                         qualifies — that case is exactly when it is the only
-                        answer left.
-
-                        Below brigadier it is not the answer at all («К-N16b»,
-                        Q5-b), and then the dialog must stop blocking: a senior
-                        alone on a shift who can only promote would otherwise
-                        get out of an undismissable question by promoting the
-                        very person the plant wanted off the job. «Пізніше»
-                        leaves the question standing for whoever may answer
-                        it. */}
-                    {mayEndTrial ? (
-                        <Button
-                            variant="secondary"
-                            size="lg"
-                            className="w-full sm:w-auto"
-                            disabled={busy}
-                            onClick={() => void handleFailed()}
-                        >
-                            Не пройшов стажування
-                        </Button>
-                    ) : (
-                        <Button
-                            variant="ghost"
-                            size="lg"
-                            className="w-full sm:w-auto"
-                            disabled={busy}
-                            onClick={onPostpone}
-                        >
-                            Пізніше
-                        </Button>
-                    )}
+                        answer left. Always drawn: the dialog is only ever put
+                        to the two ranks that may press it («Р-17»). */}
+                    <Button
+                        variant="secondary"
+                        size="lg"
+                        className="w-full sm:w-auto"
+                        disabled={busy}
+                        onClick={() => void handleFailed()}
+                    >
+                        Не пройшов стажування
+                    </Button>
                     <Button
                         variant="primary"
                         size="lg"
-                        // Full width on a phone: this is the one button of a
-                        // dialog nothing else can close, and it is pressed with
-                        // a work glove on.
+                        // Full width on a phone: this is the answer the
+                        // dialog is for, and it is pressed with a work glove on.
                         className="w-full sm:w-auto"
                         disabled={!answer || busy}
                         onClick={handleConfirm}
@@ -374,15 +336,11 @@ function PromotionQuestion({
                         </div>
                     )}
                     {hint && <p className="mt-3 text-sm text-ink-muted">{hint}</p>}
-                    {!mayEndTrial && (
-                        // Says who to fetch rather than leaving the missing
-                        // button unexplained: a senior who remembers this
-                        // dialog having two answers would otherwise read the
-                        // absence as a broken tablet.
-                        <p className="mt-3 text-sm text-ink-muted">
-                            Позначити «Не пройшов стажування» може бригадир або вище.
-                        </p>
-                    )}
+                    {/* The cross is the only way out that is not an answer, and
+                        what it does is not obvious from a cross. */}
+                    <p className="mt-3 text-sm text-ink-muted">
+                        Можна закрити хрестиком — питання повернеться через годину.
+                    </p>
                     {promotion.choices.length === 0 && (
                         // The dictionary named posts that no longer qualify —
                         // all retired, or all turned into trial posts of their

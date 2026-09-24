@@ -7,6 +7,7 @@ import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { useForemanStore, type ShiftModalConfig } from '@/store/useForemanStore';
 import type { AttendanceRecord } from '@/TabletApp/components/tabs/AttendanceTab';
 import type { WorkerInfo } from '@/types';
+import type { TraineePromotion } from '@/api/foreman.api';
 import ForemanDashboard from './ForemanDashboard';
 
 // The dashboard's data plumbing is not under test — only the header's
@@ -38,6 +39,17 @@ vi.mock('@/TabletApp/components/modals/ConfirmModal', () => ({
     },
 }));
 vi.mock('@/TabletApp/components/modals/AbsenceModal', () => ({ default: () => null }));
+// The trial questions the tablet would poll for, and what it asked for them
+// with: «Р-17» puts the question to «Груп лідер» and «Керівник зміни» only.
+let trialQuestions: TraineePromotion[] = [];
+const askedForTrials = vi.fn();
+vi.mock('@/features/foreman/api/foremanQueries', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/features/foreman/api/foremanQueries')>()),
+    useTraineePromotionsQuery: (enabled: boolean) => {
+        askedForTrials(enabled);
+        return { data: enabled ? trialQuestions : undefined };
+    },
+}));
 
 const SENIOR: WorkerInfo = {
     id: 7,
@@ -57,7 +69,7 @@ const MARKED: AttendanceRecord = {
     lockedAt: null,
 };
 
-function renderDashboard(permissions: string[]) {
+function renderDashboard(permissions: string[], askedAboutTrials = false) {
     // The dashboard now pulls useConfirm/useToast (the reopen flow) and a
     // React Query mutation, so the real providers wrap it — same pattern as
     // useManagementSession.test.tsx.
@@ -70,6 +82,7 @@ function renderDashboard(permissions: string[]) {
                         <ForemanDashboard
                             foremanCode="F1"
                             permissions={permissions}
+                            askedAboutTrials={askedAboutTrials}
                             onLogout={() => {}}
                         />
                     </MemoryRouter>
@@ -84,6 +97,10 @@ beforeEach(() => {
     me = null;
     attendance = {};
     lastModal = null;
+    trialQuestions = [];
+    askedForTrials.mockClear();
+    // The hour a closed question stays away is kept for the browser session.
+    window.sessionStorage.clear();
     // The modal's state lives in a persisted zustand store, so it outlives the
     // render that opened it and would leak into the next test. The remembered
     // tab is in the same store and outlives it the same way — which is the
@@ -217,5 +234,45 @@ describe('the tabs this session may actually open', () => {
 
         expect(screen.getByText('Панель бригадира')).toBeInTheDocument();
         expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Р-17», owner 20.09.2026:
+ * «не старшие, не директор и не программист — только груп лидер и керівник зміни».
+ * The tablet asks for the questions only
+ * when check-session says this person is asked, and the dialog closes with a
+ * cross that brings it back an hour later.
+ */
+describe('ForemanDashboard and the trial question', () => {
+    const QUESTION: TraineePromotion = {
+        id: 11,
+        worker_id: 42,
+        worker_name: 'Коваль Петро',
+        spec_code: 'trial_solderer',
+        spec_label: 'Стажер паяльник',
+        qualifying_days: 5,
+        ended_on: '2026-09-20',
+        choices: [{ code: 'solderer', label: 'Паяльник' }],
+    };
+
+    it('does not even ask for the questions on a tablet they are not put to', () => {
+        trialQuestions = [QUESTION];
+        renderDashboard(['submit_reports']);
+
+        expect(askedForTrials).toHaveBeenLastCalledWith(false);
+        expect(screen.queryByText('Стажування закінчилось')).not.toBeInTheDocument();
+    });
+
+    it('puts the question to the lead, closable for an hour', () => {
+        trialQuestions = [QUESTION];
+        renderDashboard(['submit_reports'], true);
+
+        expect(askedForTrials).toHaveBeenLastCalledWith(true);
+        expect(screen.getByText('Стажування закінчилось')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Пізніше, через годину' }));
+
+        expect(screen.queryByText('Стажування закінчилось')).not.toBeInTheDocument();
     });
 });

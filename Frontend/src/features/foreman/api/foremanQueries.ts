@@ -50,10 +50,11 @@ export const useDefectOptionsQuery = () => {
 };
 
 /**
- * The blocking questions waiting on this tablet.
+ * The trial questions waiting on this tablet — asked for only where
+ * check-session says the person is asked («Р-17»).
  *
  * Polled, unlike everything else in this file, and that is the whole point of
- * the interval: the row is closed by whichever foreman answers first, and the
+ * the interval: the row is closed by whichever lead answers first, and the
  * other tablets are standing in front of a modal that has no reason to be
  * there any more. Thirty seconds is short enough that nobody argues with a
  * screen and long enough to be nothing on a LAN.

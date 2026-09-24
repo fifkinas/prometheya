@@ -33,7 +33,7 @@ const question = (over: Partial<TraineePromotion> = {}): TraineePromotion => ({
     ...over,
 });
 
-function show(promotions: TraineePromotion[], mayEndTrial = true) {
+function show(promotions: TraineePromotion[], onSnooze: () => void = vi.fn()) {
     const client = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -43,7 +43,7 @@ function show(promotions: TraineePromotion[], mayEndTrial = true) {
                 {/* «Не пройшов стажування» asks for the surname before it takes
                     anybody off the floor, and the dialog that asks lives here. */}
                 <ConfirmProvider>
-                    <TraineePromotionModal promotions={promotions} mayEndTrial={mayEndTrial} />
+                    <TraineePromotionModal promotions={promotions} onSnooze={onSnooze} />
                 </ConfirmProvider>
             </ToastProvider>
         </QueryClientProvider>,
@@ -67,12 +67,13 @@ beforeEach(() => {
 });
 
 /**
- * The one dialog in the product a foreman cannot get out of.
+ * The trial question, put to «Груп лідер» and «Керівник зміни» («Р-17»).
  *
  * The plant has been paying a trainee rate to somebody who stopped being a
- * trainee since the sixth day, so this question outranks whatever the foreman
- * opened the tablet to do. Everything below is about that being true and about
- * it not costing anybody an accidental promotion.
+ * trainee since the sixth day, so this question stands over whatever the lead
+ * opened the tablet to do — closable, and back in an hour. Everything below is
+ * about that being true and about it not costing anybody an accidental
+ * promotion.
  */
 describe('TraineePromotionModal', () => {
     it('names the person, the post and the day the period ran out', async () => {
@@ -170,17 +171,6 @@ describe('TraineePromotionModal', () => {
         });
     });
 
-    it('cannot be closed by Escape', async () => {
-        show([question()]);
-        expect(await screen.findByRole('dialog')).toBeInTheDocument();
-
-        await userEvent.keyboard('{Escape}');
-
-        // Nor by a cross in the header, which `dismissible={false}` does not draw.
-        expect(screen.getByRole('dialog')).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: /Закрити/ })).not.toBeInTheDocument();
-    });
-
     it('counts the questions so the foreman can see the end of them', async () => {
         show([question(), question({ id: 2, worker_name: 'Друга Людина' })]);
 
@@ -213,7 +203,7 @@ describe('TraineePromotionModal', () => {
             <QueryClientProvider client={client}>
                 <ToastProvider>
                     <ConfirmProvider>
-                        <TraineePromotionModal promotions={[second]} />
+                        <TraineePromotionModal promotions={[second]} onSnooze={vi.fn()} />
                     </ConfirmProvider>
                 </ToastProvider>
             </QueryClientProvider>,
@@ -246,49 +236,57 @@ describe('TraineePromotionModal', () => {
 });
 
 /**
- * Below brigadier the dialog has one answer, so it stops being a trap.
+ * The cross («Р-17», owner 20.09.2026): «крестик, и через час снова».
  *
- * The owner, 12.09.2026 (Q5-b): «Не пройшов стажування» is for a brigadier and
- * above. A senior alone on a shift who can only promote, in front of a dialog
- * nothing closes, gets out of it by promoting the very person the plant wanted
- * off the job — so the missing answer has to come with a way to leave.
+ * The undismissable dialog of 03.09.2026 is withdrawn: the two people the
+ * question is put to may close it, and it comes back an hour later. The hour
+ * itself is `useTraineeSnooze`'s; the dialog only has to hand the close over,
+ * whichever way the person closes it, and say what the cross does.
  */
-describe('TraineePromotionModal when the viewer may not end a trial', () => {
-    it('does not offer the answer the server would refuse', async () => {
-        show([question()], false);
-
-        expect(await screen.findByRole('dialog')).toBeInTheDocument();
-        expect(
-            screen.queryByRole('button', { name: 'Не пройшов стажування' }),
-        ).not.toBeInTheDocument();
-        // Promoting is still this person's to do.
-        expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeInTheDocument();
-    });
-
-    it('says who can answer it instead', async () => {
-        show([question()], false);
+describe('TraineePromotionModal — closed for an hour', () => {
+    it('names what the cross does', async () => {
+        show([question()]);
 
         expect(
-            await screen.findByText('Позначити «Не пройшов стажування» може бригадир або вище.'),
+            await screen.findByRole('button', { name: 'Пізніше, через годину' }),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText('Можна закрити хрестиком — питання повернеться через годину.'),
         ).toBeInTheDocument();
     });
 
-    it('lets the question be left for whoever may answer it', async () => {
-        show([question()], false);
+    it('hands the close over and answers nothing', async () => {
+        const onSnooze = vi.fn();
+        show([question()], onSnooze);
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Пізніше' }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Пізніше, через годину' }));
 
-        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(onSnooze).toHaveBeenCalledTimes(1);
         // Left, not answered: the row is still the server's to close.
         expect(failTraineePromotion).not.toHaveBeenCalled();
         expect(resolveTraineePromotion).not.toHaveBeenCalled();
     });
 
-    it('offers no way out to somebody who can answer both ways', async () => {
+    it('reads Escape as the same close', async () => {
+        const onSnooze = vi.fn();
+        show([question()], onSnooze);
+        expect(await screen.findByRole('dialog')).toBeInTheDocument();
+
+        await userEvent.keyboard('{Escape}');
+
+        expect(onSnooze).toHaveBeenCalledTimes(1);
+    });
+
+    it('always offers both answers to the people it is put to', async () => {
         show([question()]);
 
-        expect(await screen.findByRole('dialog')).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Пізніше' })).not.toBeInTheDocument();
+        expect(
+            await screen.findByRole('button', { name: 'Не пройшов стажування' }),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeInTheDocument();
+        // The «brigadier or above» line of 12.09.2026 described a dialog shown
+        // to seniors; nobody who sees this one now lacks the right.
+        expect(screen.queryByText(/може бригадир або вище/)).not.toBeInTheDocument();
     });
 });
 
@@ -310,11 +308,10 @@ describe('TraineePromotionModal is sized for the question it asks', () => {
         expect(await screen.findByRole('dialog')).toHaveClass('max-w-sm');
     });
 
-    it('gives the only way out of this dialog the full width of a phone', async () => {
+    it('gives the answer the full width of a phone', async () => {
         show([question()]);
 
-        // Pressed with a work glove, and the one control that ends a dialog
-        // Escape and the backdrop cannot.
+        // Pressed with a work glove.
         expect(await screen.findByRole('button', { name: 'Підтвердити посаду' })).toHaveClass(
             'w-full',
             'sm:w-auto',

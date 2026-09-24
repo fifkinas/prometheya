@@ -28,23 +28,31 @@ interface TraineePromotionsPanelProps {
     workers: StaffMember[];
     /** The section's own roster refetch: a promotion moves the person in it. */
     loadData: () => void;
+    /**
+     * Whether «Не пройшов стажування» is this viewer's to press — «Груп лідер»
+     * and above since 20.09.2026 («Р-17»). HR registers trainees and still
+     * promotes them here; the other ending is not hers, and the button the
+     * service would refuse is not drawn.
+     */
+    mayEndTrial?: boolean;
 }
 
 /**
  * «Стажування закінчилось — ким тепер буде ця людина?», in the panel.
  *
- * The same questions the foremen's tablets block on, opened by the same nightly
- * pass and closed by the same service — one list behind two doors, so neither
- * can drift from the other. The office door exists because HR sits here all day
- * and the foremen are on the floor: a question only a tablet could answer waits
- * for somebody to walk to one, and every day it waits is a day the plant pays
- * the trainee rate to somebody who stopped being a trainee.
+ * The same questions the tablets of «Груп лідер» and «Керівник зміни» put up
+ * («Р-17»), opened by the same nightly pass and closed by the same service —
+ * one list behind two doors, so neither can drift from the other. The office
+ * door exists because HR sits here all day and the leads are on the floor: a
+ * question only a tablet could answer waits for somebody to walk to one, and
+ * every day it waits is a day the plant pays the trainee rate to somebody who
+ * stopped being a trainee.
  *
- * Not a blocking dialog, unlike the tablet's. There the modal is right —
- * a foreman opens the panel to hand in a shift and would otherwise never look
- * at this. Here the reader came to «Люди» on purpose, and a section that seizes
- * the screen before they can reach the person they came for would be answering
- * a question nobody asked yet.
+ * Not a dialog, unlike the tablet's. There the modal is right — a lead opens
+ * the panel to hand in a shift and would otherwise never look at this. Here the
+ * reader came to «Люди» on purpose, and a section that seizes the screen before
+ * they can reach the person they came for would be answering a question nobody
+ * asked yet; the count on «Люди» is what tells the two leads it is waiting.
  *
  * Renders nothing at all when nothing is waiting, exactly like
  * «Стажування закінчено» beside it: this is an interruption in somebody else's
@@ -52,7 +60,11 @@ interface TraineePromotionsPanelProps {
  * taking up room. An error still speaks, though — a panel that vanished on a
  * failed request would say «нікого немає», which is a claim it cannot make.
  */
-export default function TraineePromotionsPanel({ workers, loadData }: TraineePromotionsPanelProps) {
+export default function TraineePromotionsPanel({
+    workers,
+    loadData,
+    mayEndTrial = false,
+}: TraineePromotionsPanelProps) {
     const { data, isLoading, isError, error } = useQuery({
         queryKey: staffKeys.traineePromotions(),
         queryFn: staffApi.getTraineePromotions,
@@ -75,7 +87,7 @@ export default function TraineePromotionsPanel({ workers, loadData }: TraineePro
                         )}
                     </span>
                 }
-                subtitle="Відпрацювали випробувальний термін. Оберіть посаду — питання зникне і з планшетів бригадирів"
+                subtitle="Відпрацювали випробувальний термін. Оберіть посаду — питання зникне і з планшетів"
             />
 
             {isError ? (
@@ -93,6 +105,7 @@ export default function TraineePromotionsPanel({ workers, loadData }: TraineePro
                                 promotion={promotion}
                                 person={workers.find((w) => w.id === promotion.worker_id) ?? null}
                                 loadData={loadData}
+                                mayEndTrial={mayEndTrial}
                             />
                         </li>
                     ))}
@@ -121,10 +134,12 @@ function PromotionRow({
     promotion,
     person,
     loadData,
+    mayEndTrial,
 }: {
     promotion: TraineePromotion;
     person: StaffMember | null;
     loadData: () => void;
+    mayEndTrial: boolean;
 }) {
     const toast = useToast();
     const confirm = useConfirm();
@@ -316,16 +331,23 @@ function PromotionRow({
 
             {/* Outside the branch above on purpose: when the dictionary offers
                 no post at all, this is the only answer left, and it is exactly
-                then that it must still be reachable. */}
+                then that it must still be reachable. Below «Груп лідер» the
+                line says who presses it rather than leaving a gap («Р-17»). */}
             <div className="flex flex-wrap justify-end">
-                <Button
-                    variant="secondary"
-                    disabled={resolveMut.isPending}
-                    isLoading={failMut.isPending}
-                    onClick={() => void handleFailed()}
-                >
-                    Не пройшов стажування
-                </Button>
+                {mayEndTrial ? (
+                    <Button
+                        variant="secondary"
+                        disabled={resolveMut.isPending}
+                        isLoading={failMut.isPending}
+                        onClick={() => void handleFailed()}
+                    >
+                        Не пройшов стажування
+                    </Button>
+                ) : (
+                    <p className="text-sm text-ink-muted">
+                        Позначити «Не пройшов стажування» може груп лідер або вище.
+                    </p>
+                )}
             </div>
         </div>
     );

@@ -110,5 +110,11 @@ export function useManagementSession(requiredPermission?: string) {
         // The control-panel sections the bundle was narrowed to («Р-16»), or
         // null for every one its rights allow.
         sections: data?.status === 'success' ? (data.sections ?? null) : null,
+        // The trial question («Р-17»): who may press «Не пройшов стажування»
+        // («Груп лідер» and above), and who is asked it unprompted
+        // («Груп лідер» and «Керівник зміни» — the badge on «Люди»). Silence
+        // reads as no to both, as it does on the tablet.
+        mayEndTrial: data?.status === 'success' ? (data.may_end_trial ?? false) : false,
+        askedAboutTrials: data?.status === 'success' ? (data.asked_about_trials ?? false) : false,
     };
 }

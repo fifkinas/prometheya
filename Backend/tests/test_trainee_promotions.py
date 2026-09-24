@@ -397,6 +397,25 @@ class TestTheNightlyPass:
         assert await trainee_promotions.open_promotions() == 0
         assert len(await open_rows(db)) == 1
 
+    async def test_an_open_panel_is_told_to_count_again(
+        self, db, make_worker, make_post, worked, job_session, quiet_telegram, monkeypatch
+    ):
+        # «Р-17»: the badge on «Люди» counts the open questions, and a night
+        # that opened one says so to every open panel — a signal, not the rows.
+        reasons: list[str] = []
+
+        async def record(reason: str) -> None:
+            reasons.append(reason)
+
+        monkeypatch.setattr(trainee_promotions.manager, "notify_dashboard", record)
+        await make_post("trial_welder", is_trainee=True, trainee_next_posts=["welder"])
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(specialization="trial_welder")
+        await worked(foreman, trainee, 5)
+
+        assert await trainee_promotions.open_promotions() == 1
+        assert reasons == ["trainees"]
+
     async def test_a_quiet_night_writes_nothing_and_says_nothing(
         self, db, make_worker, make_post, worked, job_session, quiet_telegram
     ):
@@ -423,7 +442,12 @@ class TestTheNightlyPass:
             is_trainee=True,
             trainee_next_posts=["solder_end", "connector_end"],
         )
+        # «Р-17», owner 20.09.2026: the question is put to «Груп лідер» and
+        # «Керівник зміни», and so is the message about it. The foreman who
+        # marked the five days and the director are no longer told.
         foreman = await make_worker(role="sub_admin", tg_chat_id="777001")
+        lead = await make_worker(role="shift_lead", tg_chat_id="777002")
+        await make_worker(role="super_admin", tg_chat_id="777003")
         one_ended = await make_worker(specialization="trial_welder", full_name="Зварник Один")
         two_ended = await make_worker(specialization="trial_solderer", full_name="Паяльник Два")
         await worked(foreman, one_ended, 5)
@@ -433,7 +457,9 @@ class TestTheNightlyPass:
 
         assert len(quiet_telegram) == 1
         chat_ids, text = quiet_telegram[0]
-        assert "777001" in chat_ids
+        assert lead.tg_chat_id in chat_ids
+        assert "777001" not in chat_ids
+        assert "777003" not in chat_ids
         assert "Зварник Один" in text
         assert "Паяльник Два" in text
         assert "планшеті" in text
@@ -1279,7 +1305,7 @@ class TestComingBackToAnUnfinishedTrial:
         await worked(foreman, trainee, 5, start=20)
         await trainee_promotions.open_promotions()
         [row] = await open_rows(db)
-        await trainee_promotions.resolve_promotion(db, row.id, None, foreman, outcome="failed")
+        await trainee_promotions.resolve_promotion(db, row.id, None, boss, outcome="failed")
         await restore_worker(db, trainee_id, boss)
 
         assert await trainee_promotions.open_promotions() == 0
@@ -1301,7 +1327,7 @@ class TestComingBackToAnUnfinishedTrial:
         await worked(foreman, trainee, 5, start=20)
         await trainee_promotions.open_promotions()
         [row] = await open_rows(db)
-        await trainee_promotions.resolve_promotion(db, row.id, None, foreman, outcome="failed")
+        await trainee_promotions.resolve_promotion(db, row.id, None, boss, outcome="failed")
         await restore_worker(db, trainee_id, boss)
 
         await worked(foreman, trainee, 5, start=1)
