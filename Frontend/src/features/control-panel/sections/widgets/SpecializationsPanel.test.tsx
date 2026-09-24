@@ -338,6 +338,48 @@ describe('SpecializationsPanel post rights', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Забрати права' }));
         await waitFor(() => expect(staffApi.updatePostRights).toHaveBeenCalled());
     });
+
+    it('narrows the post’s panel to the sections left ticked («Р-16»)', async () => {
+        const panelRights = ['access_control_panel', 'manage_printers', 'view_action_logs'];
+        vi.mocked(staffApi.getPostRights).mockResolvedValue(
+            postRights({
+                rank: 4,
+                permissions: panelRights,
+                all_permissions: [
+                    { code: 'access_control_panel', label: 'Відкриває панель керування' },
+                    { code: 'manage_printers', label: 'Керує принтерами' },
+                    { code: 'view_action_logs', label: 'Читає журнал дій' },
+                ],
+                viewer_permissions: panelRights,
+            }),
+        );
+        vi.mocked(staffApi.updatePostRights).mockResolvedValue({
+            status: 'success',
+            data: { code: 'post_1', changed: true, sessions_ended: 0, session_refreshed: false },
+        });
+        renderPanel();
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Права посади: Паяльщик' }),
+        );
+        await userEvent.click(
+            await screen.findByRole('switch', { name: /Усі, які відкривають права/ }),
+        );
+        // Anchored: the «Усі…» switch's own name carries the section names,
+        // and the right «Читає журнал дій» sits in the matrix above.
+        await userEvent.click(screen.getByRole('switch', { name: /^Журнал/ }));
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => {
+            expect(staffApi.updatePostRights).toHaveBeenCalledWith(1, {
+                rank: 4,
+                permissions: panelRights,
+                is_management: false,
+                long_session: false,
+                control_panel_sections: ['printers'],
+            });
+        });
+    });
 });
 
 /**
@@ -481,6 +523,44 @@ describe('SpecializationsPanel rights matrix', () => {
         expect(
             screen.getByRole('button', { name: /Видалити \(спочатку звільніть\)/ }),
         ).toBeDisabled();
+    });
+
+    it('sends null when a narrowed bundle is opened back to every section («Р-16»)', async () => {
+        vi.mocked(staffApi.getSystemRoles).mockResolvedValue(
+            rolesPayload([
+                bundle({
+                    role: 'testers',
+                    label: 'Контролери якості',
+                    rank: 2,
+                    is_builtin: false,
+                    control_panel_sections: ['main'],
+                    permissions: [
+                        { code: 'access_control_panel', label: 'Відкриває панель керування' },
+                        { code: 'view_all_logs', label: 'Бачить явку і виробіток усіх' },
+                    ],
+                }),
+            ]),
+        );
+        vi.mocked(staffApi.updateSystemRole).mockResolvedValue({
+            status: 'success',
+            data: { code: 'testers', changed: true, sessions_ended: 0, session_refreshed: false },
+        });
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: /Контролери якості/ }));
+        await userEvent.click(screen.getByRole('switch', { name: /Усі, які відкривають права/ }));
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => {
+            expect(staffApi.updateSystemRole).toHaveBeenCalledWith('testers', {
+                label: 'Контролери якості',
+                rank: 2,
+                permissions: ['access_control_panel', 'view_all_logs'],
+                is_management: false,
+                long_session: false,
+                control_panel_sections: null,
+            });
+        });
     });
 });
 

@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import Sidebar from '@/components/layout/Sidebar';
-import { NAV } from './nav';
+import { NAV, sectionsFor } from './nav';
 
 /**
  * «Система» («К-N13»): the panel's own gate is `access_control_panel`; the
@@ -25,6 +25,25 @@ function renderNav(permissions: string[]) {
         </MemoryRouter>,
     );
 }
+
+describe('sectionsFor', () => {
+    it('names every section the rights open when the bundle is not narrowed', () => {
+        expect(sectionsFor(['manage_printers', 'view_action_logs'])).toEqual([
+            'Принтери',
+            'Журнал',
+        ]);
+        expect(sectionsFor(['manage_printers', 'view_action_logs'], null)).toEqual([
+            'Принтери',
+            'Журнал',
+        ]);
+    });
+
+    it('names the overlap of the rights and the bundle’s list, never more', () => {
+        expect(
+            sectionsFor(['view_all_logs', 'manage_printers'], ['main', 'printers', 'audit']),
+        ).toEqual(['Огляд', 'Принтери']);
+    });
+});
 
 describe('the «Журнал» section', () => {
     it('is offered to whoever holds view_action_logs, without manage_system', () => {

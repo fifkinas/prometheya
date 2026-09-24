@@ -69,8 +69,17 @@ export const sectionLabel = (id: TabId): string =>
  * and the dossier's rights matrix, where «Відкриває панель керування» has to
  * name what it would actually open for THIS person — a right that opens a door
  * onto nothing is the switch the owner reported as doing nothing.
+ *
+ * `allowed` is the bundle's own section list («Р-16»), null or absent for
+ * «every one the rights open»: the panel draws the overlap of the two, so the
+ * row must name the overlap too.
  */
-export const sectionsFor = (permissions: readonly string[]): string[] =>
-    NAV.filter((item) => !item.permission || permissions.includes(item.permission)).map(
-        (item) => item.label,
-    );
+export const sectionsFor = (
+    permissions: readonly string[],
+    allowed?: readonly string[] | null,
+): string[] =>
+    NAV.filter(
+        (item) =>
+            (!item.permission || permissions.includes(item.permission)) &&
+            (!allowed || allowed.includes(item.id)),
+    ).map((item) => item.label);

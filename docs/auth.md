@@ -707,7 +707,27 @@ lost the screen. The tablet-password card on that tab stays on `MANAGE_SYSTEM`
 and is not drawn without it: rotating the password relocks every station on the
 floor, which is a settings act, not a printer one. `tests/test_printer_admin.py`.
 
-Neither is a ceiling. Both are ordinary rows in `role_permissions`, so the
+**A bundle's own section list — `roles.control_panel_sections` («Р-16»).** The
+two rights above decide which sections a person *may* open; the list decides
+which of those a bundle's panel *draws*. NULL is «every section the rights
+open», the state of every bundle but one; the group leader's post base carries
+`{main, printers, audit}` from `a7d2e9c4b163`. The list narrows and never
+widens: a section still needs its own right, so a ticked section whose right is
+missing is drawn by nobody. Check-session ships it as `sections`, the nav and
+the global search filter on it, and the dossier's «Відкриває панель керування»
+row names the overlap. It is edited in «Системні ролі» and «Права посади» by the
+row «Розділи панелі керування» (`PanelSectionsField.tsx`), on the same PUT as
+the rights with a three-way field: absent — left alone, `null` — every section,
+a list — those and no others. The server stores it in nav order, journals it in
+words («розділи панелі: усі, які відкривають права → Огляд, Принтери») and ends
+nobody's session over it: it is not a right, and the next check-session reads
+it. Three shapes are refused: an empty list (keeping a bundle out of the panel
+is `ACCESS_CONTROL_PANEL`'s job, and the sentence says so), an id that names no
+section, and any list on a bundle of rank 5 and above — the seventh guard below.
+The ids are a copy of `NAV` in `nav.ts` (`role_registry.PANEL_SECTIONS`), and
+`tests/test_panel_sections_edit.py` fails the day the two disagree.
+
+Neither right is a ceiling. Both are ordinary rows in `role_permissions`, so the
 owner puts either back with one tick in «Системні ролі» and no deploy.
 
 **`DELETE_ACTION_LOGS` — a key that no longer opens a door («Р-9», the owner,
@@ -777,7 +797,7 @@ The split is narrower than «gate the stealth fields», and deliberately so. The
 
 **This assumes one backend replica.** The API refreshes after every write and on a 60 s scheduler job; `auth_bot.py` is a separate process and catches up through `ensure_roles_fresh` (same 60 s TTL). A second API replica would need a version key in Redis to invalidate the other process's cache. Today there is one.
 
-### The six guards on editing a bundle
+### The seven guards on editing a bundle
 
 Rights that are data can be switched off with a click, including the click that locks out the last director. `services/role_service.py`:
 
@@ -787,6 +807,7 @@ Rights that are data can be switched off with a click, including the click that 
 - **A bundle somebody wears cannot be deleted.** The FK is RESTRICT, so this survives a hand-written UPDATE too.
 - **Revoking a right bumps `token_version` for every holder** — including the actor, now that a director may edit the bundle on their own back. A right taken away at 16:00 that keeps working until the cookie expires is not taken away; and the answer carries `session_refreshed` with a replacement cookie in the same response, the same repair a self role change already has.
 - **A maintenance key may end up only on a bundle at rank 6** (`TOP_TIER_ONLY_PERMISSIONS`, «К-N15b», 12.09.2026; `erase_labels` joined it with «П-8» on 20.09.2026 — the two members today). The guard reads the rank and the rights **together**, and about the state the edit would end on, because ticking the key onto a rank-3 bundle and walking a rank-6 bundle that holds it down to rank 5 leave the same row in the same place. It is computed before the first write, like every other guard here: one placed after the rights DELETE/INSERT would be leaning on the rollback to undo a change it had already issued. The refusal names the repair both ways — «Зніміть це право або підніміть рівень набору до 6».
+- **A bundle of rank 5 and up carries no section list** («Р-16», 24.09.2026). «Керівник зміни» and above see every section their rights open, now and later; asked, like the maintenance key, about the rank the edit ends on, so walking a narrowed rank-4 bundle up to 5 is refused until the same save sets the list back to «Усі, які відкривають права» — which is what both editors send on their own when the rank crosses the line.
 
 `GET /admin/roles` ships `viewer_rank` **and** `viewer_permissions` so the panel can grey a checkbox out instead of letting the save come back 403 — the client never guesses the viewer's rights from their role code.
 

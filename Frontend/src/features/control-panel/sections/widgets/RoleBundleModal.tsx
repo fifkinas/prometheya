@@ -4,7 +4,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Badge, Button, Input, Modal, Select, Switch, useConfirm, useToast } from '@/components/ui';
 import { staffApi, type SystemRole, type SystemRolesPayload } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
+import PanelSectionsField from './PanelSectionsField';
 import PermissionMatrix from './PermissionMatrix';
+import { SECTIONS_OPEN_FROM_RANK, sameSections } from './panelSections';
 import { rankOptions } from './rankOptions';
 import { BUNDLE_KIND_LABEL, canManageRank, roleCodeFromLabel } from '@/lib/roles';
 
@@ -57,6 +59,9 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
     const [granted, setGranted] = useState<string[]>(
         () => bundle?.permissions.map((p) => p.code) ?? [],
     );
+    const [sections, setSections] = useState<string[] | null>(
+        bundle?.control_panel_sections ?? null,
+    );
 
     const isNew = bundle === null;
     // A post's own bundle is read-only here whatever the reader's rank
@@ -78,6 +83,14 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
         () => (bundle?.permissions ?? []).filter((p) => !toSave.includes(p.code)),
         [bundle, toSave],
     );
+    // The same three facts «Права посади» works out (see PanelSectionsField):
+    // rank 5 and up saves «all», the list is sent only when it changed, and an
+    // empty list holds the save.
+    const savedSections = rank >= SECTIONS_OPEN_FROM_RANK ? null : sections;
+    const sectionsChanged = !sameSections(savedSections, bundle?.control_panel_sections ?? null);
+    const sectionsEmpty = savedSections !== null && savedSections.length === 0;
+    const labelOf = (permission: string) =>
+        payload.all_permissions.find((p) => p.code === permission)?.label ?? permission;
 
     const refresh = () => {
         void queryClient.invalidateQueries({ queryKey: staffKeys.systemRoles() });
@@ -111,6 +124,7 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
                 permissions: toSave,
                 is_management: isManagement,
                 long_session: longSession,
+                ...(sectionsChanged ? { control_panel_sections: savedSections } : {}),
             });
             return {
                 code: bundle.role,
@@ -327,6 +341,19 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
                     />
                 </div>
 
+                {/* Edited on a bundle that exists: a new one opens every
+                    section its rights allow until somebody narrows it. */}
+                {!isNew && (
+                    <PanelSectionsField
+                        value={sections}
+                        onChange={setSections}
+                        granted={toSave}
+                        rank={rank}
+                        disabled={!editable}
+                        labelOf={labelOf}
+                    />
+                )}
+
                 <div className="flex flex-wrap justify-between gap-2 border-t border-line pt-4">
                     {bundle && !bundle.is_builtin && editable ? (
                         <Button
@@ -350,6 +377,7 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
                         {editable && (
                             <Button
                                 type="button"
+                                disabled={sectionsEmpty}
                                 isLoading={saveMut.isPending}
                                 onClick={() => void submit()}
                             >

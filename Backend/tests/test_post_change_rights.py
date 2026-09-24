@@ -22,10 +22,17 @@ import pytest
 from sqlalchemy import select
 
 from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions
-from core.role_registry import BUILTIN_ROLES, get_role, refresh_roles, role_label
+from core.role_registry import (
+    BUILTIN_ROLES,
+    SUPERVISOR_RANK,
+    get_role,
+    refresh_roles,
+    role_label,
+)
 from core.security import permissions_for
 from database.models import Specialization, Worker, WorkerJournalEntry
 from services.admin_rights import has_custom_rights, update_post_rights
+from services.role_service import KEEP_SECTIONS
 
 pytestmark = pytest.mark.db
 
@@ -65,6 +72,10 @@ async def _arm_post(db, boss, code: str = "group_leader", rank: int = 3) -> Spec
             + [Permission.SUBMIT_REPORTS.value],
         ),
         boss,
+        # «Р-16»: the group leader's base arrives narrowed to three sections
+        # by its migration, and a bundle of rank 5 and up carries no list —
+        # the «Права посади» modal sends null on that walk, so this does too.
+        panel_sections=None if rank >= SUPERVISOR_RANK else KEEP_SECTIONS,
     )
     return spec
 

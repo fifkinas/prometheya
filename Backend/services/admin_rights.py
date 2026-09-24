@@ -43,6 +43,7 @@ from core.role_registry import (
     DEFAULT_ROLE_CODE,
     FULL_AUTHORITY_RANK,
     get_role,
+    panel_sections_for_role,
     post_role_code,
     role_label,
     role_rank,
@@ -66,9 +67,11 @@ from services.admin_authority import (
 # only ever points one way.
 from services.admin_roles import open_first_password_window
 from services.role_service import (
+    KEEP_SECTIONS,
     PROTECTED_PERMISSIONS,
     PROTECTED_ROLE_CODE,
     TOP_TIER_ONLY_PERMISSIONS,
+    PanelSectionsEdit,
     default_role_for_specialization,
     update_role,
 )
@@ -394,6 +397,11 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
             ],
             "loses_password_login": plan.loses_password_login,
         },
+        # The sections this person's bundle is narrowed to («Р-16»), or null.
+        # The panel row names what the right would open for THIS person, and a
+        # list of every section the rights allow would overstate it for a
+        # bundle the director cut down.
+        "panel_sections": panel_sections_for_role(worker.system_role),
         "locked": [p.value for p in locked],
         "editable": refusal is None,
         "refusal": refusal,
@@ -905,6 +913,9 @@ async def post_rights_payload(db: AsyncSession, spec_id: int, viewer: Worker) ->
         "is_management": bool(row.is_management),
         "long_session": bool(row.long_session),
         "holders": int(holders or 0),
+        "control_panel_sections": (
+            None if row.control_panel_sections is None else list(row.control_panel_sections)
+        ),
         "permissions": [p.value for p in _known(list(permission_codes))],
         "all_permissions": [
             {"code": p.value, "label": PERMISSION_LABELS.get(p, p.value)} for p in Permission
@@ -948,6 +959,7 @@ async def update_post_rights(
     data: PostRightsDraft,
     current_user: Worker,
     keep_session: str | None = None,
+    panel_sections: PanelSectionsEdit = KEEP_SECTIONS,
 ) -> dict:
     """«Права посади»: edit the post's own bundle.
 
@@ -977,4 +989,5 @@ async def update_post_rights(
         current_user,
         keep_session=keep_session,
         allow_post_base=True,
+        panel_sections=panel_sections,
     )

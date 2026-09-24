@@ -336,6 +336,11 @@ export const WorkerRightsSchema = z.object({
             loses_password_login: z.boolean().optional(),
         })
         .optional(),
+    /**
+     * The panel sections this person's bundle is narrowed to, or null for
+     * every one the rights open («Р-16») — what the panel row names.
+     */
+    panel_sections: z.array(z.string()).nullable().optional(),
     /** The break-glass pair on a «Директор» wearer — not strippable by anybody. */
     locked: z.array(z.string()),
     editable: z.boolean(),

@@ -9,7 +9,9 @@ import {
     type SystemRolesPayload,
 } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
+import PanelSectionsField from './PanelSectionsField';
 import PermissionMatrix from './PermissionMatrix';
+import { SECTIONS_OPEN_FROM_RANK, sameSections } from './panelSections';
 import { rankOptions } from './rankOptions';
 
 /**
@@ -59,10 +61,19 @@ function PostRightsForm({
     const [isManagement, setIsManagement] = useState(rights.is_management);
     const [longSession, setLongSession] = useState(rights.long_session);
     const [granted, setGranted] = useState<string[]>(rights.permissions);
+    const [sections, setSections] = useState<string[] | null>(
+        rights.control_panel_sections ?? null,
+    );
 
     const labelOf = (code: string) =>
         rights.all_permissions.find((p) => p.code === code)?.label ?? code;
     const removed = rights.permissions.filter((code) => !granted.includes(code));
+    // From rank 5 up the list is not an option, so the save carries «all»
+    // whatever the switch was left on; sent only when it differs from what
+    // is stored — absent is «не чіпати» on the server.
+    const savedSections = rank >= SECTIONS_OPEN_FROM_RANK ? null : sections;
+    const sectionsChanged = !sameSections(savedSections, rights.control_panel_sections ?? null);
+    const sectionsEmpty = savedSections !== null && savedSections.length === 0;
 
     const saveMut = useMutation({
         mutationFn: () => {
@@ -71,6 +82,7 @@ function PostRightsForm({
                 permissions: granted,
                 is_management: isManagement,
                 long_session: longSession,
+                ...(sectionsChanged ? { control_panel_sections: savedSections } : {}),
             };
             return staffApi.updatePostRights(specId, body);
         },
@@ -197,6 +209,15 @@ function PostRightsForm({
                 />
             </div>
 
+            <PanelSectionsField
+                value={sections}
+                onChange={setSections}
+                granted={granted}
+                rank={rank}
+                disabled={!editable}
+                labelOf={labelOf}
+            />
+
             <div className="flex justify-end gap-2 border-t border-line pt-4">
                 <Button type="button" variant="ghost" onClick={onClose}>
                     Закрити
@@ -204,6 +225,7 @@ function PostRightsForm({
                 {editable && (
                     <Button
                         type="button"
+                        disabled={sectionsEmpty}
                         isLoading={saveMut.isPending}
                         onClick={() => void submit()}
                     >

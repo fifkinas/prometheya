@@ -178,6 +178,9 @@ class PostRightsUpdate(BaseModel):
     permissions: list[str] | None = None
     is_management: bool | None = None
     long_session: bool | None = None
+    # «Р-16»: absent leaves the list alone, an explicit null means «every
+    # section the rights allow», a list names the sections and no others.
+    control_panel_sections: list[str] | None = Field(default=None, max_length=20)
 
 
 class WorkerPermissionUpdate(BaseModel):
@@ -331,6 +334,16 @@ class RoleEdit(BaseModel):
     permissions: list[str] | None = None
     is_management: bool | None = None
     long_session: bool | None = None
+    # «Р-16», the same three-way contract as on «Права посади».
+    control_panel_sections: list[str] | None = Field(default=None, max_length=20)
+
+
+def _sections_edit(data: RoleEdit | PostRightsUpdate) -> role_service.PanelSectionsEdit:
+    """The one field in this router where absent and null differ: absent is
+    «не чіпати», null is «усі розділи», so it is read off `model_fields_set`."""
+    if "control_panel_sections" not in data.model_fields_set:
+        return role_service.KEEP_SECTIONS
+    return data.control_panel_sections
 
 
 @router.get("/roles")
@@ -409,7 +422,12 @@ async def update_system_role(
     already fixed for.
     """
     result = await role_service.update_role(
-        db, code, data, current_user, keep_session=session_id_of(request)
+        db,
+        code,
+        data,
+        current_user,
+        keep_session=session_id_of(request),
+        panel_sections=_sections_edit(data),
     )
     if result.get("session_refreshed"):
         minutes = session_expire_minutes(current_user.system_role)
@@ -745,7 +763,12 @@ async def update_specialization_permissions(
     says the bump reached them too.
     """
     result = await admin_rights.update_post_rights(
-        db, spec_id, data, current_user, keep_session=session_id_of(request)
+        db,
+        spec_id,
+        data,
+        current_user,
+        keep_session=session_id_of(request),
+        panel_sections=_sections_edit(data),
     )
     if result.get("session_refreshed"):
         minutes = session_expire_minutes(current_user.system_role)

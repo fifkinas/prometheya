@@ -29,8 +29,8 @@ export const RIGHTS_TAB_REFUSAL =
  * lands on an empty shell. The row says which sections this person's other
  * rights already open, and says so before the tick rather than after it.
  */
-function panelHint(effective: readonly string[]): string {
-    const sections = sectionsFor(effective);
+function panelHint(effective: readonly string[], allowed: readonly string[] | null): string {
+    const sections = sectionsFor(effective, allowed);
     if (sections.length === 0) {
         return (
             'Жодного розділу: панель відкриється порожньою. Кожен розділ відкриває окреме ' +
@@ -421,7 +421,12 @@ export default function DossierRights({
                                         // nothing behind it — so the row says
                                         // what is behind it for this person.
                                         code === 'access_control_panel'
-                                        ? { description: panelHint(rights.effective) }
+                                        ? {
+                                              description: panelHint(
+                                                  rights.effective,
+                                                  rights.panel_sections ?? null,
+                                              ),
+                                          }
                                         : {}),
                                 // A deviation, and only a deviation: a right
                                 // the base already carries is not «змінено вручну»

@@ -198,6 +198,12 @@ export const SystemRoleSchema = z.object({
      */
     is_post_base: z.boolean().default(false),
     /**
+     * The control-panel sections this bundle is narrowed to, or null for
+     * «every one its rights open» («Р-16»). Defaulted for an older server,
+     * which narrowed nothing.
+     */
+    control_panel_sections: z.array(z.string()).nullable().optional(),
+    /**
      * Rights this bundle may not be stripped of, sent rather than hardcoded
      * so the panel and `role_service.PROTECTED_PERMISSIONS` cannot drift.
      * Empty for every bundle but «Директор».
@@ -240,6 +246,8 @@ export interface SystemRoleUpdatePayload {
     permissions?: string[];
     is_management?: boolean;
     long_session?: boolean;
+    /** Omitted — left alone; null — every section the rights open («Р-16»). */
+    control_panel_sections?: string[] | null;
 }
 
 /**
@@ -257,6 +265,8 @@ export const PostRightsSchema = z.object({
     long_session: z.boolean(),
     /** How many people wear the bundle right now — narrowing it logs them out. */
     holders: z.number(),
+    /** The panel sections the post's bundle opens, or null for all («Р-16»). */
+    control_panel_sections: z.array(z.string()).nullable().optional(),
     permissions: z.array(z.string()),
     all_permissions: z.array(PermissionInfoSchema),
     viewer_permissions: z.array(z.string()),
@@ -280,6 +290,8 @@ export interface PostRightsUpdatePayload {
     permissions?: string[];
     is_management?: boolean;
     long_session?: boolean;
+    /** Omitted — left alone; null — every section the rights open («Р-16»). */
+    control_panel_sections?: string[] | null;
 }
 
 export const CreatedWorkerSchema = z.object({

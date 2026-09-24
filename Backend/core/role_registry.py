@@ -730,6 +730,27 @@ def role_rank(code: str | None) -> int:
     return role.rank if role else 0
 
 
+# The control panel's sections, id -> name, in nav order («Р-16», 24.09.2026).
+# A copy of `NAV` in Frontend/src/features/control-panel/nav.ts, kept here so a
+# bundle's list is refused on an id that names no section and is journalled in
+# words rather than codes. `test_panel_sections_edit.py` reads nav.ts wherever
+# the checkout carries it and fails the day the two lists disagree.
+PANEL_SECTIONS: dict[str, str] = {
+    "main": "Огляд",
+    "quality": "Якість",
+    "warehouse": "Склад",
+    "batteries": "Батареї",
+    "people": "Люди",
+    "payments": "Оплати",
+    "print": "Друк",
+    "instructions": "Інструкції",
+    "printers": "Принтери",
+    "audio": "Звук",
+    "system": "Система",
+    "audit": "Журнал",
+}
+
+
 def panel_sections_for_role(code: str | None) -> list[str] | None:
     """The control-panel sections a bundle opens, or None for «every one its
     rights allow» («Р-16», 24.09.2026). Never a widening: the client still

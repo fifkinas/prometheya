@@ -120,6 +120,19 @@ describe('DossierRights and the panel right', () => {
         expect(screen.getByText(/Огляд, Якість, Батареї, Люди/)).toBeInTheDocument();
     });
 
+    it('names only the sections the person’s bundle was narrowed to', async () => {
+        renderRights({
+            base: ['submit_reports', 'view_all_logs', 'manage_printers'],
+            effective: ['submit_reports', 'view_all_logs', 'manage_printers'],
+            // «Р-16»: the panel draws the overlap of the rights and the list,
+            // so the row names the overlap — «Якість» is behind a right the
+            // person holds and still is not drawn.
+            panel_sections: ['main', 'printers', 'audit'],
+        });
+
+        expect(await screen.findByText('Відкриє розділи: Огляд, Принтери.')).toBeInTheDocument();
+    });
+
     it('says plainly that the panel would open empty, and what to add first', async () => {
         renderRights();
 

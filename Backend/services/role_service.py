@@ -29,9 +29,10 @@ map. The registry is also reloaded on a timer (see scheduler_service) — that i
 for `auth_bot.py`, which is a different process and sees none of these writes.
 """
 
+import enum
 import re
 from collections.abc import Iterable
-from typing import Any, Protocol, cast
+from typing import Any, Final, Literal, Protocol, cast
 
 from sqlalchemy import ColumnElement, CursorResult, and_, any_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,6 +44,8 @@ from core.role_registry import (
     BUILTIN_ROLES,
     DEFAULT_ROLE_CODE,
     FULL_AUTHORITY_RANK,
+    PANEL_SECTIONS,
+    SUPERVISOR_RANK,
     management_roles,
     permissions_for_role,
     refresh_roles,
@@ -163,6 +166,57 @@ def _assert_grants_own_rights(actor: Worker, permissions: Iterable[Permission]) 
         raise ForbiddenError(f"Не можна видати право, якого немає у вас: {names}")
 
 
+class _KeepSections(enum.Enum):
+    KEEP = "keep"
+
+
+# «Не чіпати» for a bundle's section list. None already means «every section
+# the rights allow», so an absent field needs a value of its own.
+KEEP_SECTIONS: Final = _KeepSections.KEEP
+PanelSectionsEdit = list[str] | None | Literal[_KeepSections.KEEP]
+
+EMPTY_SECTIONS_REFUSAL = (
+    "Позначте хоча б один розділ панелі — або увімкніть «Усі, які відкривають права». "
+    "Якщо панель цьому набору не потрібна, зніміть право "
+    f"«{PERMISSION_LABELS[Permission.ACCESS_CONTROL_PANEL]}»."
+)
+
+
+def _clean_panel_sections(sections: list[str]) -> list[str]:
+    """Nav order, no repeats, nothing unknown and never empty («Р-16»).
+
+    An empty list would read «жодного розділу», and keeping a bundle out of the
+    panel is the panel right's job: the migration repairs that shape to NULL
+    for the same reason, so it is not spellable here either.
+    """
+    unknown = sorted({s for s in sections if s not in PANEL_SECTIONS})
+    if unknown:
+        raise ValidationError(f"Невідомий розділ панелі: {', '.join(unknown)}")
+    wanted = set(sections)
+    ordered = [s for s in PANEL_SECTIONS if s in wanted]
+    if not ordered:
+        raise ValidationError(EMPTY_SECTIONS_REFUSAL)
+    return ordered
+
+
+def _assert_sections_below_supervisor(rank: int, sections: list[str] | None) -> None:
+    """«Керівник зміни» and up see every section their rights open, now and
+    later («Р-16», 24.09.2026). Asked about the END state like the maintenance
+    key below: narrowing a rank-5 bundle and walking a narrowed rank-4 one up to
+    5 leave the same row in the same place."""
+    if sections is not None and rank >= SUPERVISOR_RANK:
+        raise ValidationError(
+            f"Набір рівня {SUPERVISOR_RANK} і вище бачить усі розділи, які відкривають його "
+            "права. Увімкніть «Усі, які відкривають права» або знизьте рівень набору."
+        )
+
+
+def _sections_text(sections: Iterable[str] | None) -> str:
+    if sections is None:
+        return "усі, які відкривають права"
+    return ", ".join(PANEL_SECTIONS.get(s, s) for s in sections)
+
+
 def _assert_top_tier_only(rank: int, permissions: Iterable[Permission]) -> None:
     """Where a maintenance key may end up, asked about the END state.
 
@@ -277,6 +331,7 @@ async def list_roles(db: AsyncSession, *, include_post_bases: bool = False) -> l
         Role.is_management,
         Role.long_session,
         Role.is_post_base,
+        Role.control_panel_sections,
     )
     if not include_post_bases:
         query = query.where(Role.is_post_base.isnot(True))
@@ -328,6 +383,12 @@ async def list_roles(db: AsyncSession, *, include_post_bases: bool = False) -> l
             # asked for these rows can tell the two kinds apart, and one that
             # did not sees the field constantly false.
             "is_post_base": bool(is_post_base),
+            # The sections the bundle is narrowed to, or null for «every one
+            # its rights allow» («Р-16»). Shipped so the editor starts from
+            # what is stored, not from a guess.
+            "control_panel_sections": (
+                None if control_panel_sections is None else list(control_panel_sections)
+            ),
             "is_protected": code == PROTECTED_ROLE_CODE,
             # The rights this bundle may not be stripped of. Sent rather than
             # hardcoded in the panel, so the two lists cannot drift apart.
@@ -349,6 +410,7 @@ async def list_roles(db: AsyncSession, *, include_post_bases: bool = False) -> l
             is_management,
             long_session,
             is_post_base,
+            control_panel_sections,
         ) in rows
     ]
     data.sort(key=lambda item: (item["display_order"], item["role"]))
@@ -439,6 +501,7 @@ async def update_role(
     current_user: Worker,
     keep_session: str | None = None,
     allow_post_base: bool = False,
+    panel_sections: PanelSectionsEdit = KEEP_SECTIONS,
 ) -> dict:
     """Rename a bundle, move it on the ladder, or re-tick its rights.
 
@@ -470,6 +533,18 @@ async def update_role(
         ),
     )
 
+    # The section list («Р-16») is resolved and refused here too, before any
+    # write, and against the rank the edit ends on. It is not a right: a
+    # changed list ends nobody's session, and the next check-session reads it.
+    stored_sections = (
+        None if row.control_panel_sections is None else list(row.control_panel_sections)
+    )
+    if isinstance(panel_sections, _KeepSections):
+        wanted_sections = stored_sections
+    else:
+        wanted_sections = None if panel_sections is None else _clean_panel_sections(panel_sections)
+    _assert_sections_below_supervisor(row.rank if data.rank is None else data.rank, wanted_sections)
+
     changes: list[str] = []
     revoked = False
 
@@ -499,6 +574,12 @@ async def update_role(
             # Both flags decide how a person signs in and how long the cookie
             # lives, so a live session minted under the old rule is wrong now.
             revoked = True
+
+    if wanted_sections != stored_sections:
+        changes.append(
+            f"розділи панелі: {_sections_text(stored_sections)} → {_sections_text(wanted_sections)}"
+        )
+        row.control_panel_sections = wanted_sections
 
     if data.permissions is not None:
         wanted = _decode_permissions(data.permissions)
