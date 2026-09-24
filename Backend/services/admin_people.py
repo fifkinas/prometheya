@@ -17,8 +17,10 @@ from sqlalchemy.future import select
 
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
+from core.permissions import Permission
 from core.role_registry import role_label
 from core.schemas import EMPLOYMENT_KIND_LABELS, post_label
+from core.security import permissions_for
 from core.sessions import revoke_all
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from core.worker_status import INTERNSHIP_FAILED
@@ -35,6 +37,7 @@ from services.admin_authority import (
 )
 from services.admin_posts import (
     assert_assignable_specialization,
+    assert_may_assign_trade_post,
     assert_registrable_bundle,
 )
 from services.admin_rights import apply_post_rights
@@ -506,6 +509,17 @@ async def update_worker_profile(
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
     assert_can_manage(current_user, worker)
+
+    # «Р-15» (24.09.2026): which of the route's two doors this was. The wide
+    # one is REGISTER_WORKERS and changes nothing below; the narrow one opens
+    # the post field alone, for the caller's own people, onto the posts his own
+    # section of the floor is worked under. A caller holding both walks through
+    # the wide door -- he was given it, and taking it back here would make the
+    # narrower right a demotion instead of an addition.
+    if Permission.REGISTER_WORKERS not in permissions_for(current_user):
+        await assert_may_assign_trade_post(
+            db, current_user, worker, data.specialization, set(data.model_fields_set)
+        )
 
     # Stealth is the DIRECTOR'S switch: it used to sit inside a super_admin-only
     # branch, so a director toggling it in the dossier had the change silently

@@ -1175,3 +1175,33 @@ class RequirePermission:
                 detail=f"Відмова в доступі. Потрібне право: {self.required_permission.value}",
             )
         return user
+
+
+class RequireAnyPermission:
+    """One route, two doors: hold any one of these rights and you are let in.
+
+    Added for «Р-15» (24.09.2026), where the post editor gained a narrow right
+    beside the wide one it always had. The alternative -- a second route for the
+    narrow right -- would have been two URLs writing the same column, and the
+    service would still have had to tell them apart to know which rules to
+    apply. So the gate admits both and the service asks which door this was.
+
+    The refusal names every right that would have opened it, because a person
+    who is told «потрібне право: X» when Y would also have done goes and asks
+    the director for the wrong one.
+    """
+
+    def __init__(self, *required: Permission):
+        if not required:
+            raise ValueError("a gate that requires nothing is not a gate")
+        self.required = required
+
+    async def __call__(self, user: Worker = Depends(get_current_user)) -> Worker:
+        held = permissions_for(user)
+        if not any(permission in held for permission in self.required):
+            names = " або ".join(permission.value for permission in self.required)
+            raise HTTPException(
+                status_code=403,
+                detail=f"Відмова в доступі. Потрібне право: {names}",
+            )
+        return user

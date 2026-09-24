@@ -805,6 +805,58 @@ This is a **reversal of the original strictly-below-everywhere design**, which l
 
 The power is mutual and has no undo short of database access. `tests/test_role_changes.py`, `tests/test_worker_removal.py`, `tests/test_specializations.py`.
 
+### Two doors onto one field: the post editor («Р-15», 24.09.2026)
+
+`PUT /admin/worker/{id}/specialization` is the one route in the system behind
+`RequireAnyPermission`. `REGISTER_WORKERS` is the door it has always had: the
+whole card, the whole plant, every post in the dictionary. `ASSIGN_TRADE_POSTS`
+is the door added for a senior, and it opens **one field, for his own people,
+onto the posts his own section of the floor is worked under**. The owner, on
+20.09.2026: a senior welder should be able to make his own welder a welder
+without walking to the foreman — and he should not be able to do anything else.
+
+A gate can only say yes or no, so which door this was is decided a second time
+in the service. `update_worker_profile` asks for `REGISTER_WORKERS` in the
+caller's effective set; a holder walks through the wide door and nothing below
+applies to him (taking the wide door back from somebody who also holds the
+narrow one would make the narrower right a demotion instead of an addition).
+Everybody else meets `assert_may_assign_trade_post`, which asks four questions
+in the order a person meets them, each with the repair in the same sentence:
+
+1. **Is this only the post?** The payload may carry `specialization` and
+   `keep_overrides` and nothing else, and the post must be a real one —
+   clearing it takes a person off every roster, including the one that admitted
+   the caller. Otherwise: «Ви змінюєте лише посаду…».
+2. **Does the caller lead a section at all?** `foreman_service.print_reach_of`
+   answers, and only `trade` passes: a `plant` reach belongs to somebody who
+   holds `VIEW_ALL_LOGS` and is therefore management, and `no_trade` is a post
+   that leads nobody however the bundle was ticked. Otherwise: «Ваша посада не
+   веде жодної ділянки…».
+3. **Is this person one of his?** `foreman_service.reaches` — the same function
+   the print route uses. A senior who sees a welder in his print picker and is
+   then refused that welder's post would be reading two definitions of his own
+   section, and neither screen could tell him which one the plant means.
+   Otherwise the refusal names the person.
+4. **Is this post one his section is worked under?** `trade_line_posts` — the
+   live post dictionary filtered twice: the trade from `core/print_roles.py`
+   (the map that already decides which sticker series a post prints in), and
+   rank 0 from the post's own base bundle. So a senior welder may assign
+   «Зварник» and not «Старший зварник»; a senior solderer may assign both
+   «Паяльник» and «Паяльник конекторів», because that post was split off for
+   the pay tier and not because the trade changed. A post on his own section
+   but above him gets its own sentence, because «не ваша ділянка» would be a
+   lie and would send him looking through the list for a post that is on it.
+
+The rank ladder above still runs first and still runs afterwards: a senior
+never reaches a card he may not manage, and `apply_post_rights` refuses a base
+at or above his own rank in any case. The narrow door exists so that the
+refusal a senior actually meets names something he can act on.
+
+The right is seeded by `a7d2e9c4b163` to «Старший», to every `is_post_base`
+clone of a senior post — the shape every senior appointed since Д1 actually
+wears — and to the three bundles at rank 5 and above, which could already do
+all of it through `REGISTER_WORKERS`. `tests/test_trade_post_door.py`.
+
 ## Leaving the plant: archive or delete
 
 `DELETE /admin/worker/{id}` takes a `mode`, because taking somebody off the roster is two different acts and the owner asked for the choice at the moment of pressing (20.08.2026). The difference is the payroll number.

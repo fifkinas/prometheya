@@ -223,8 +223,16 @@ async def print_reach_of(db: AsyncSession, caller: Worker) -> tuple[Reach, set[s
     return reach, own_posts
 
 
-def may_print_for(caller: Worker, target: Worker, reach: Reach, own_posts: set[str]) -> bool:
-    """Whether this person may put labels under that person's payroll number.
+def reaches(caller: Worker, target: Worker, reach: Reach, own_posts: set[str]) -> bool:
+    """Whether `target` is one of `caller`'s own people.
+
+    The one answer to «чиї це люди», asked by everything that acts on somebody
+    else rather than merely looking at them: putting labels under their payroll
+    number, and, since «Р-15» (24.09.2026), changing the post on their card.
+    Two callers, one function -- a senior who sees a welder in his print picker
+    and is then refused that welder's post would be reading two different
+    definitions of his own section of the floor, and neither screen could tell
+    him which one is the plant's.
 
     Narrower than `get_allowed_workers`, and deliberately so since «Р-2».
     The owner, 20.09.2026: «старший паяльщик может распечатать только паяльщикам или себе».
@@ -244,6 +252,17 @@ def may_print_for(caller: Worker, target: Worker, reach: Reach, own_posts: set[s
     if reach.kind == "no_trade":
         return False
     return str(target.specialization or "") in own_posts
+
+
+def may_print_for(caller: Worker, target: Worker, reach: Reach, own_posts: set[str]) -> bool:
+    """Whether this person may put labels under that person's payroll number.
+
+    The print route's name for `reaches` above, kept because that is what the
+    roster row is flagged with and what the refusal is written about: a sentence
+    that says «не з вашої ділянки — етикетки для нього друкує бригадир» is about
+    printing, and the guard that raises it should read as being about printing.
+    """
+    return reaches(caller, target, reach, own_posts)
 
 
 def on_the_floor_today() -> tuple:

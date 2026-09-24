@@ -27,6 +27,7 @@ from core.role_registry import (
 from core.schemas import EmploymentKind
 from core.security import (
     COOKIE_PARAMS,
+    RequireAnyPermission,
     RequirePermission,
     create_session_token,
     get_current_user,
@@ -809,7 +810,16 @@ async def update_worker_specialization(
     worker_id: int,
     data: SpecUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+    current_user: Worker = Depends(
+        # Two doors since «Р-15» (24.09.2026). REGISTER_WORKERS opens the whole
+        # card for the whole plant, as it always has; ASSIGN_TRADE_POSTS opens
+        # the post field alone, for the people on the caller's own section of
+        # the floor. Which one this was is decided again in the service, where
+        # the narrow door's four refusals live -- a gate can only say yes or no,
+        # and a refusal with no repair in it is the thing this plant does not
+        # ship.
+        RequireAnyPermission(Permission.REGISTER_WORKERS, Permission.ASSIGN_TRADE_POSTS)
+    ),
 ):
     rights_reset = await admin_service.update_worker_profile(db, worker_id, data, current_user)
     # `rights_reset` is a report, not a question: the question was asked

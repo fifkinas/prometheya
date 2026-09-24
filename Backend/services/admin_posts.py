@@ -15,6 +15,7 @@ from sqlalchemy.future import select
 
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.permissions import Permission
+from core.print_roles import print_role_for
 from core.role_registry import (
     get_role,
     refresh_roles,
@@ -23,9 +24,11 @@ from core.role_registry import (
 from core.spec_registry import refresh_specs, slugify_post_code
 from database.models import (
     AdminActionLog,
+    Role,
     Specialization,
     Worker,
 )
+from services.foreman_service import print_reach_of, reaches
 from services.notification_prefs import filter_chats
 from services.role_service import (
     workers_with_permission,
@@ -308,6 +311,128 @@ async def reorder_specializations(
 # («О-4», 19.09.2026), and two screens saying it two ways would read as two
 # different rules.
 RETIRED_POST = "Посаду «{label}» виведено з ужитку — призначати її не можна"
+
+
+# --------------------------------------------------------------------------
+# «Р-15» (owner, 20.09.2026): the narrow door onto one field of the card.
+#
+# Until this, a senior could change nobody's post. PUT /worker/{id}/specialization
+# asked for REGISTER_WORKERS, which opens the whole plant -- registering, the
+# dossier, every post in the dictionary -- and which a senior rightly does not
+# hold, so making a welder a welder was a walk to the foreman.
+#
+# The right that opens this door is deliberately not that one cut smaller: it
+# opens ONE field, for the people already inside `foreman_service.reaches`, and
+# only onto the posts his own section of the floor is worked under. The route
+# admits either right; everything the wide one would have allowed and this one
+# does not is refused here, by name, with the repair in the same sentence.
+# --------------------------------------------------------------------------
+
+# The only two keys a payload through this door may carry. `keep_overrides` is
+# «К-N6»'s answer to «Змінити посаду?» and travels with the post itself, so it
+# is part of the same act rather than a second edit.
+_TRADE_DOOR_FIELDS = frozenset({"specialization", "keep_overrides"})
+
+TRADE_DOOR_ONLY_POST = "Ви змінюєте лише посаду. Решту картки редагує бригадир або відділ кадрів."
+TRADE_DOOR_NO_TRADE = (
+    "Ваша посада не веде жодної ділянки, тому призначати посади вона не може. "
+    "Посаду змінює бригадир або відділ кадрів."
+)
+TRADE_DOOR_OFF_SECTION = (
+    "{name} не з вашої ділянки — посаду йому змінює бригадир або відділ кадрів."
+)
+TRADE_DOOR_OTHER_POST = (
+    "Ви призначаєте лише посади своєї ділянки: {labels}. "
+    "Іншу посаду призначає бригадир або відділ кадрів."
+)
+TRADE_DOOR_SENIOR_POST = (
+    "Посаду «{label}» призначає бригадир або відділ кадрів — вона старша за робітничу."
+)
+
+
+async def trade_line_posts(db: AsyncSession, actor: Worker) -> dict[str, str]:
+    """The posts this person may assign: his own trade, worked by a line worker.
+
+    Two filters, and each one is a different refusal. The trade comes from
+    `core/print_roles.py`, the map that already decides which series a post's
+    label is printed in -- a senior welder leads welders because welders weld,
+    and a second list saying so is how `SENIOR_TRADES` and the client's
+    `TRADE_GROUPS` came to disagree about who is a solderer. The rank comes
+    from the post's own base bundle: rank 0 is a line worker, so a senior can
+    make somebody a welder and cannot make him a senior welder -- the post
+    above his own is the foreman's to hand out, and the ladder in
+    `admin_authority` would refuse it anyway on the day it were tried.
+
+    Ordered by the director's own «Довідник посад» order, because the refusal
+    below reads the labels out and a list in row-id order reads as a dump.
+    """
+    mine = print_role_for(str(actor.specialization or ""))
+    if mine is None:
+        return {}
+    rows = (
+        await db.execute(
+            select(
+                Specialization.code,
+                Specialization.label_uk,
+                Specialization.is_trainee,
+                Specialization.trainee_next_posts,
+                Role.rank,
+            )
+            .join(Role, Role.code == Specialization.default_role_code)
+            .where(Specialization.is_retired.is_(False))
+            .order_by(Specialization.display_order, Specialization.id)
+        )
+    ).all()
+    return {
+        code: label
+        for code, label, is_trainee, next_posts, rank in rows
+        if rank == 0
+        and print_role_for(code, is_trainee=is_trainee, trainee_next_posts=next_posts) == mine
+    }
+
+
+async def assert_may_assign_trade_post(
+    db: AsyncSession,
+    actor: Worker,
+    target: Worker,
+    new_code: str | None,
+    changed_fields: set[str],
+) -> None:
+    """The four questions the narrow door asks, in the order a person meets them.
+
+    Ordered so that the refusal names the nearest thing the caller can act on:
+    what he sent, then whether he leads a section at all, then whether this
+    person is on it, then whether this post is worked on it. Asking about the
+    post first would tell a senior welder that «Пакувальник» is not his to
+    assign, when the real answer is that the person he opened is not his either.
+    """
+    if changed_fields - _TRADE_DOOR_FIELDS or not new_code:
+        raise ForbiddenError(TRADE_DOOR_ONLY_POST)
+
+    reach, own_posts = await print_reach_of(db, actor)
+    if reach.kind != "trade":
+        raise ForbiddenError(TRADE_DOOR_NO_TRADE)
+    if not reaches(actor, target, reach, own_posts):
+        raise ForbiddenError(TRADE_DOOR_OFF_SECTION.format(name=target.full_name))
+
+    assignable = await trade_line_posts(db, actor)
+    if new_code in assignable:
+        return
+
+    # The one case worth its own sentence: the post IS on his section and is
+    # simply above him. «Не ваша ділянка» would be a lie, and he would read the
+    # list of what he may assign looking for a post that is on it.
+    spec = (
+        await db.execute(select(Specialization).where(Specialization.code == new_code))
+    ).scalar_one_or_none()
+    if spec is not None and print_role_for(
+        spec.code, is_trainee=spec.is_trainee, trainee_next_posts=spec.trainee_next_posts
+    ) == print_role_for(str(actor.specialization or "")):
+        raise ForbiddenError(TRADE_DOOR_SENIOR_POST.format(label=spec.label_uk))
+
+    raise ForbiddenError(
+        TRADE_DOOR_OTHER_POST.format(labels=", ".join(assignable.values()) or "жодної")
+    )
 
 
 async def assert_assignable_specialization(db: AsyncSession, code: str) -> None:
