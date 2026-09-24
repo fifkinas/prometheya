@@ -126,6 +126,9 @@ describe('directorKeys payments', () => {
         // clicked out of, and the tab that was just used to settle them.
         for (const key of [
             directorKeys.payments('2026-08-01'),
+            // «Р-21»: a period is the same grid, so paying a day from it
+            // must move it as well.
+            directorKeys.paymentsPeriod('2026-08-25', '2026-09-05'),
             directorKeys.workerPayments(7, '2026-08-01'),
         ]) {
             expect(invalidates(directorKeys.allPayments, key)).toBe(true);

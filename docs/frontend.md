@@ -1028,6 +1028,24 @@ the dossier and as a dialog opened out of the payments grid — because «скі
   invalidates `directorKeys.allPayments` in `onSettled`, on failure as well as
   success, and reports `error.message` (invariant 29 — «Ці дні вже оплачені:
   04.08.2026» names the day).
+- **The grid is a period, and a month is only its ordinary case («Р-21»,
+  24.09.2026).** `GET /director/payments` takes `?month=` or `?start=&end=` (up
+  to 92 days, `payments.MAX_PERIOD_DAYS`); the server draws both through one
+  `period_grid`, so a month and the same dates asked as a period are the same
+  answer, and cells are keyed by ISO date because a period may cross the end
+  of a month. The screen mirrors the two refusals (`periodProblem`) and asks
+  for nothing it knows will be refused. The arrows step months only; «Період»
+  opens on «this month so far».
+- **Filters narrow rows; they never re-price anything.** Surname search, one
+  «Посада» select (a whole group, «Без групи», or a single post — only the
+  groups and posts somebody in the grid holds) and «Оформлення» are client-side
+  over the rows the server sent. Each row carries its post's name, its group and
+  the person's «Оформлення» from the server, because the viewer holds
+  `export_salary`, which does not open the post dictionary. The foot of the
+  table («Усього до виплати») adds up the **visible** rows — narrowed to the
+  welders it is what the welders are owed — while «Борг заводу» above stays the
+  whole plant. A post picked in one month that nobody holds in the next stands
+  aside rather than answer «нікого» under a dropdown that no longer offers it.
 - **Both screens are behind `export_salary`**, the same right as the payroll
   workbook, because this is salary information. The nav entry, the «Оплати» tab
   in the dossier and on a «Люди» card, and the «Оплатити зараз» button are all

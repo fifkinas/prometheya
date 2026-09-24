@@ -410,7 +410,7 @@ class TestWhoMarkedTheDay:
         card = await payments.worker_payments(db, person.id, today_kyiv())
 
         [row] = [r for r in grid["people"] if r["worker_id"] == person.id]
-        cell = row["cells"]["4"]
+        cell = row["cells"][day.isoformat()]
         [calendar_day] = [d for d in card["days"] if d["date"] == day.isoformat()]
         assert cell["marked_by"] == calendar_day["marked_by"] == "Шпак Жанна"
         assert cell["marked_at"] == calendar_day["marked_at"]
@@ -515,8 +515,8 @@ class TestTheArchivedAndTheGrid:
         grid = await payments.month_grid(db, today_kyiv())
 
         row = next(r for r in grid["people"] if r["worker_id"] == person.id)
-        assert row["cells"][str(early.day)]["paid"] is True
-        assert row["cells"][str(later.day)]["paid"] is False
+        assert row["cells"][early.isoformat()]["paid"] is True
+        assert row["cells"][later.isoformat()]["paid"] is False
         assert row["debt_days"] == 1
 
     async def test_the_grid_debt_reaches_back_beyond_the_month_shown(
@@ -766,6 +766,123 @@ class TestWhoMayLook:
 
         assert again.status_code == 409
         assert "вже оплачені" in again.json()["detail"]
+
+
+class TestAPeriodNotAMonth:
+    """«Р-21» (owner 20.09.2026, item #31): «Оплати» for any stretch up to a
+    quarter, and every row says what it is filtered by.
+
+    The month is now just the period `month_bounds` names, so the one thing
+    that must never happen is a day priced differently by the two doors.
+    """
+
+    async def test_a_period_across_the_end_of_a_month_keys_its_days_by_date(
+        self, db, make_worker, make_post, worked
+    ):
+        await make_post("pay_p1", is_high_rate=False)
+        foreman = await make_worker("sub_admin")
+        person = await make_worker("worker", specialization="pay_p1")
+        first_of_this, _ = payments.month_bounds(today_kyiv())
+        last_of_previous = first_of_this - timedelta(days=1)
+        await worked(foreman, person, last_of_previous)
+        await worked(foreman, person, first_of_this)
+
+        grid = await payments.period_grid(
+            db, last_of_previous - timedelta(days=2), first_of_this + timedelta(days=2)
+        )
+        before = await payments.month_grid(db, last_of_previous)
+        after = await payments.month_grid(db, first_of_this)
+
+        [row] = [r for r in grid["people"] if r["worker_id"] == person.id]
+        [row_before] = [r for r in before["people"] if r["worker_id"] == person.id]
+        [row_after] = [r for r in after["people"] if r["worker_id"] == person.id]
+        assert set(row["cells"]) == {last_of_previous.isoformat(), first_of_this.isoformat()}
+        assert row["period_amount"] == row_before["period_amount"] + row_after["period_amount"]
+        assert grid["month"] is None
+        assert len(grid["days"]) == 6  # three days of each month
+        assert grid["days"][0] == (last_of_previous - timedelta(days=2)).isoformat()
+
+    async def test_a_month_asked_as_a_period_is_the_same_answer(
+        self, db, make_worker, make_post, worked
+    ):
+        await make_post("pay_p2", is_high_rate=False)
+        foreman = await make_worker("sub_admin")
+        person = await make_worker("worker", specialization="pay_p2")
+        await worked(foreman, person, days_ago(1))
+        first, last = payments.month_bounds(days_ago(1))
+
+        as_month = await payments.month_grid(db, days_ago(1))
+        as_period = await payments.period_grid(db, first, last)
+
+        assert as_month == as_period
+        assert as_month["month"] == f"{first:%Y-%m}"
+        assert len(as_month["days"]) == last.day
+
+    async def test_a_row_says_its_post_its_group_and_its_paperwork(
+        self, db, make_worker, make_post, worked
+    ):
+        """The viewer holds `export_salary`, which does not open the post
+        dictionary — so the grid itself names the post and its group."""
+        await make_post(
+            "pay_p3", is_high_rate=False, label_uk="Паяльник плат", group_code="solderer"
+        )
+        foreman = await make_worker("sub_admin")
+        person = await make_worker("worker", specialization="pay_p3", employment_kind="official")
+        loose = await make_worker("worker", specialization="pay_free_text_post")
+        await worked(foreman, person, days_ago(2))
+        await worked(foreman, loose, days_ago(2))
+
+        grid = await payments.month_grid(db, days_ago(2))
+
+        [row] = [r for r in grid["people"] if r["worker_id"] == person.id]
+        assert row["post_label"] == "Паяльник плат"
+        assert row["group_code"] == "solderer"
+        assert row["employment_kind"] == "official"
+        [free] = [r for r in grid["people"] if r["worker_id"] == loose.id]
+        assert free["post_label"] == "pay_free_text_post"
+        assert free["group_code"] is None
+        assert {"code": "solderer", "label": "Паяльники"} in grid["groups"]
+
+    async def test_a_quarter_is_the_longest_period(self, db):
+        first = date(2026, 6, 1)
+
+        await payments.period_grid(db, first, first + timedelta(days=91))
+        with pytest.raises(ValidationError) as refusal:
+            await payments.period_grid(db, first, first + timedelta(days=92))
+
+        assert "не більше 92 днів" in refusal.value.detail
+
+    async def test_an_end_before_the_start_is_refused_by_name(self, db):
+        with pytest.raises(ValidationError) as refusal:
+            await payments.period_grid(db, date(2026, 9, 10), date(2026, 9, 1))
+
+        assert "Кінець періоду раніше" in refusal.value.detail
+
+    async def test_the_route_takes_a_period(self, client, make_worker, auth_cookie):
+        boss = await make_worker("super_admin")
+
+        res = await client.get(
+            GRID,
+            params={"start": "2026-08-25", "end": "2026-09-05"},
+            headers=auth_cookie(boss),
+        )
+
+        assert res.status_code == 200, res.text
+        data = res.json()["data"]
+        assert data["start"] == "2026-08-25"
+        assert data["end"] == "2026-09-05"
+        assert len(data["days"]) == 12
+
+    async def test_the_route_refuses_half_a_period(self, client, make_worker, auth_cookie):
+        boss = await make_worker("super_admin")
+
+        half = await client.get(GRID, params={"start": "2026-08-25"}, headers=auth_cookie(boss))
+        nothing = await client.get(GRID, headers=auth_cookie(boss))
+
+        assert half.status_code == 422
+        assert "двома датами" in half.json()["detail"]
+        assert nothing.status_code == 422
+        assert "Оберіть місяць або період" in nothing.json()["detail"]
 
 
 class TestTheMonthAsked:

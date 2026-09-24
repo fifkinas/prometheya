@@ -6,11 +6,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { directorApi, type PaymentsRow } from '@/api/director.api';
+import { money, monthStart } from '@/features/control-panel/sections/payments/payments.utils';
+import { todayLocalISO } from '@/lib/date';
 import PaymentsTab from './PaymentsTab';
 
 vi.mock('@/api/director.api', () => ({
     directorApi: {
         getPaymentsMonth: vi.fn(),
+        getPaymentsPeriod: vi.fn(),
         getPayrollRates: vi.fn(),
         savePayrollRates: vi.fn(),
         exportSalary: vi.fn(),
@@ -18,10 +21,19 @@ vi.mock('@/api/director.api', () => ({
     },
 }));
 
+const AUGUST = Array.from({ length: 31 }, (_, i) => `2026-08-${String(i + 1).padStart(2, '0')}`);
+
 const MONTH = {
-    month: '2026-08-01',
-    days_in_month: 31,
-    totals: { debt_amount: 0, debt_days: 0, month_amount: 0 },
+    start: '2026-08-01',
+    end: '2026-08-31',
+    month: '2026-08',
+    days: AUGUST,
+    groups: [
+        { code: 'solderer', label: 'Паяльники' },
+        { code: 'welder', label: 'Зварники' },
+        { code: 'handyman', label: 'Різноробочі' },
+    ],
+    totals: { debt_amount: 0, debt_days: 0, period_amount: 0 },
     rates: { rate_high: 90, rate_low: 70, source: 'розрахунок 01.08.2026–15.08.2026' },
     people: [],
 };
@@ -46,6 +58,7 @@ function renderTab(canPay = true) {
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue(MONTH);
+    vi.mocked(directorApi.getPaymentsPeriod).mockResolvedValue({ ...MONTH, month: null });
     vi.mocked(directorApi.getPayrollRates).mockResolvedValue({
         rate_high: 120,
         rate_low: 95,
@@ -188,8 +201,8 @@ describe('the mark beside somebody who is no longer on the roster', () => {
         is_archived: true,
         archive_reason: null,
         cells: {},
-        month_hours: 8,
-        month_amount: 760,
+        period_hours: 8,
+        period_amount: 760,
         debt_days: 1,
         debt_amount: 760,
         ...over,
@@ -250,8 +263,8 @@ describe('who marked a day, on the grid', () => {
         is_archived: false,
         archive_reason: null,
         cells,
-        month_hours: 8,
-        month_amount: 1440,
+        period_hours: 8,
+        period_amount: 1440,
         debt_days: 1,
         debt_amount: 1440,
     });
@@ -261,7 +274,7 @@ describe('who marked a day, on the grid', () => {
             ...MONTH,
             people: [
                 row({
-                    '4': {
+                    '2026-08-04': {
                         hours: 8,
                         amount: 1440,
                         paid: false,
@@ -274,7 +287,9 @@ describe('who marked a day, on the grid', () => {
         renderTab();
 
         const grid = await screen.findByRole('table');
-        const cell = within(grid).getAllByTitle(/^4: /).at(0);
+        const cell = within(grid)
+            .getAllByTitle(/^04\.08: /)
+            .at(0);
         expect(cell).toHaveAttribute('title', expect.stringContaining('не оплачено'));
         expect(cell).toHaveAttribute('title', expect.stringContaining('Відмітив Шпак Жанна'));
     });
@@ -284,12 +299,14 @@ describe('who marked a day, on the grid', () => {
         // the day modal is, and it does.
         vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
             ...MONTH,
-            people: [row({ '4': { hours: 8, amount: 1440, paid: false } })],
+            people: [row({ '2026-08-04': { hours: 8, amount: 1440, paid: false } })],
         });
         renderTab();
 
         const grid = await screen.findByRole('table');
-        const cell = within(grid).getAllByTitle(/^4: /).at(0);
+        const cell = within(grid)
+            .getAllByTitle(/^04\.08: /)
+            .at(0);
         expect(cell).toHaveAttribute('title', expect.not.stringContaining('Відмітив'));
     });
 });
@@ -308,8 +325,8 @@ describe('PaymentsTab on a phone', () => {
         is_archived: false,
         archive_reason: null,
         cells: {},
-        month_hours: 160,
-        month_amount: 12400,
+        period_hours: 160,
+        period_amount: 12400,
         debt_days: 4,
         debt_amount: 3200,
         ...over,
@@ -350,5 +367,204 @@ describe('PaymentsTab on a phone', () => {
         await userEvent.click(await phoneRow());
 
         expect(screen.getByRole('dialog')).toHaveAccessibleName(/Оплати: Бражник С\./);
+    });
+});
+
+/**
+ * «Р-21» (the owner, 20.09.2026, item #31): «Оплати» for any stretch up to a
+ * quarter, narrowed by surname, post or group and «Оформлення», with what the
+ * visible rows are owed summed at the foot.
+ */
+describe('narrowing the grid', () => {
+    const person = (over: Record<string, unknown> = {}) => ({
+        worker_id: 1,
+        full_name: 'Бражник Станіслав',
+        specialization: 'welder',
+        post_label: 'Зварник',
+        group_code: 'welder',
+        employment_kind: 'official',
+        is_archived: false,
+        archive_reason: null,
+        cells: {},
+        period_hours: 80,
+        period_amount: 7200,
+        debt_days: 4,
+        debt_amount: 3200,
+        ...over,
+    });
+    const PEOPLE = [
+        person(),
+        person({
+            worker_id: 2,
+            full_name: 'Ковальова Наталія',
+            specialization: 'solderer',
+            post_label: 'Паяльник',
+            group_code: 'solderer',
+            employment_kind: 'unofficial',
+            period_amount: 5000,
+            debt_days: 1,
+            debt_amount: 1000,
+        }),
+        person({
+            worker_id: 3,
+            full_name: 'Шпак Жанна',
+            specialization: 'packer',
+            post_label: 'Пакувальниця',
+            group_code: null,
+            employment_kind: null,
+            period_amount: 900,
+            debt_days: 0,
+            debt_amount: 0,
+        }),
+    ];
+
+    beforeEach(() => {
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({ ...MONTH, people: PEOPLE });
+    });
+
+    const tableNames = async () => {
+        const grid = within(await screen.findByRole('table'));
+        return grid
+            .getAllByRole('row')
+            .slice(1, -1)
+            .map((tr) => within(tr).getAllByRole('button')[0]?.textContent);
+    };
+    // toHaveTextContent collapses the element's no-break spaces to plain ones
+    // and leaves the expected string alone, so the figure is flattened the
+    // same way before it is compared.
+    const sum = (amount: number) => money(amount).replace(/\s/g, ' ');
+    const foot = async () => {
+        const grid = within(await screen.findByRole('table'));
+        return grid.getByText('Усього до виплати').closest('tr');
+    };
+
+    it('sums what the whole list is owed at the foot', async () => {
+        renderTab();
+
+        expect(await foot()).toHaveTextContent(sum(4200));
+        expect(await foot()).toHaveTextContent(sum(13100));
+    });
+
+    it('finds a person by part of the surname and says how many are shown', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.type(await screen.findByLabelText('Пошук за прізвищем'), 'ков');
+
+        expect(await tableNames()).toEqual(['Ковальова Н.']);
+        expect(screen.getByText('Показано 1 з 3')).toBeInTheDocument();
+        expect(await foot()).toHaveTextContent(sum(1000));
+    });
+
+    it('narrows to a group, and the foot counts only that group', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.selectOptions(await screen.findByLabelText('Посада або група'), 'group:welder');
+
+        expect(await tableNames()).toEqual(['Бражник С.']);
+        expect(await foot()).toHaveTextContent(sum(3200));
+    });
+
+    it('offers only the groups somebody in the grid belongs to', async () => {
+        renderTab();
+
+        const select = await screen.findByLabelText('Посада або група');
+        const values = within(select)
+            .getAllByRole('option')
+            .map((o) => (o as HTMLOptionElement).value);
+        expect(values).toEqual([
+            'all',
+            'group:solderer',
+            'group:welder',
+            'group:-',
+            'post:welder',
+            'post:solderer',
+            'post:packer',
+        ]);
+    });
+
+    it('narrows to a single post', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.selectOptions(await screen.findByLabelText('Посада або група'), 'post:packer');
+
+        expect(await tableNames()).toEqual(['Шпак Ж.']);
+    });
+
+    it('finds the people the office has not filed yet', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.selectOptions(await screen.findByLabelText('Оформлення'), '-');
+
+        expect(await tableNames()).toEqual(['Шпак Ж.']);
+    });
+
+    it('says nobody matches and offers the way back', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.type(await screen.findByLabelText('Пошук за прізвищем'), 'Яременко');
+
+        expect(screen.getByText('Нікого не знайдено')).toBeInTheDocument();
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Скинути фільтри' }));
+        expect(await tableNames()).toHaveLength(3);
+    });
+
+    it('names the month on the first column and the day alone after it', async () => {
+        renderTab();
+
+        const grid = within(await screen.findByRole('table'));
+        const headings = grid.getAllByRole('columnheader').map((th) => th.textContent);
+        expect(headings.slice(1, 4)).toEqual(['01.08', '2', '3']);
+    });
+});
+
+describe('a period that is not a month', () => {
+    it('asks the server for this month so far when switched to a period', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.click(await screen.findByRole('button', { name: 'Період' }));
+
+        const today = todayLocalISO();
+        await waitFor(() =>
+            expect(directorApi.getPaymentsPeriod).toHaveBeenCalledWith(monthStart(today), today),
+        );
+        expect(screen.getByText('Нараховано за період')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Попередній місяць' })).not.toBeInTheDocument();
+    });
+
+    it('refuses a period longer than 92 days before asking the server', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.click(await screen.findByRole('button', { name: 'Період' }));
+        await waitFor(() => expect(directorApi.getPaymentsPeriod).toHaveBeenCalledTimes(1));
+        const from = screen.getByLabelText('Від');
+        await user.clear(from);
+        await user.type(from, '2020-01-01');
+
+        expect(await screen.findByText(/Період — не більше 92 днів/)).toBeInTheDocument();
+        expect(directorApi.getPaymentsPeriod).toHaveBeenCalledTimes(1);
+    });
+
+    it('says an end before the start is the wrong way round', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.click(await screen.findByRole('button', { name: 'Період' }));
+        const from = screen.getByLabelText('Від');
+        await user.clear(from);
+        await user.type(from, '2099-01-01');
+
+        expect(
+            await screen.findByText(
+                'Кінець періоду раніше за його початок. Поміняйте дати місцями.',
+            ),
+        ).toBeInTheDocument();
     });
 });

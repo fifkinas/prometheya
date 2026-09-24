@@ -486,6 +486,15 @@ export const PaymentsRowSchema = z.object({
     worker_id: z.number(),
     full_name: z.string(),
     specialization: z.string().nullable(),
+    /**
+     * «Р-21»: the post's name and group, and the person's «Оформлення», so the
+     * grid filters by them. From the server because the viewer holds
+     * `export_salary`, which does not open the post dictionary. Optional for
+     * an older server, whose rows then fall under «усі».
+     */
+    post_label: z.string().nullable().optional(),
+    group_code: z.string().nullable().optional(),
+    employment_kind: z.string().nullable().optional(),
     is_archived: z.boolean(),
     /**
      * WHY they are off the roster, for the mark beside the name («К-N16b»).
@@ -496,7 +505,11 @@ export const PaymentsRowSchema = z.object({
      * before the column existed, which reads as «Архів» like any leaver.
      */
     archive_reason: z.string().nullable().optional(),
-    /** Keyed by day-of-month as a string; a missing key means «не працював». */
+    /**
+     * Keyed by ISO date («Р-21»: a period may cross the end of a month, and a
+     * day-of-month key would then name two days). A missing key means
+     * «не працював».
+     */
     cells: z.record(
         z.string(),
         z.object({
@@ -508,26 +521,35 @@ export const PaymentsRowSchema = z.object({
             marked_at: z.string().nullish(),
         }),
     ),
-    month_hours: z.number(),
-    month_amount: z.number(),
-    /** NOT bounded by the month on screen — see the panel's own note. */
+    period_hours: z.number(),
+    period_amount: z.number(),
+    /** NOT bounded by the period on screen — see the panel's own note. */
     debt_days: z.number(),
     debt_amount: z.number(),
 });
 export type PaymentsRow = z.infer<typeof PaymentsRowSchema>;
 
-export const PaymentsMonthSchema = z.object({
-    month: z.string(),
-    days_in_month: z.number(),
+/**
+ * The whole plant's payments over a period: a calendar month, or any stretch
+ * up to 92 days («Р-21»). `month` is set only when the period is exactly one
+ * calendar month; `days` are the columns, in order.
+ */
+export const PaymentsGridSchema = z.object({
+    start: z.string(),
+    end: z.string(),
+    month: z.string().nullable(),
+    days: z.array(z.string()),
+    /** The post groups the filter offers, named by the server. */
+    groups: z.array(z.object({ code: z.string(), label: z.string() })),
     rates: PayRatesSchema,
     people: z.array(PaymentsRowSchema),
     totals: z.object({
         debt_days: z.number(),
         debt_amount: z.number(),
-        month_amount: z.number(),
+        period_amount: z.number(),
     }),
 });
-export type PaymentsMonth = z.infer<typeof PaymentsMonthSchema>;
+export type PaymentsGrid = z.infer<typeof PaymentsGridSchema>;
 
 /**
  * The office worklist: everything the shop floor has asked for.
@@ -1536,11 +1558,19 @@ export const directorApi = {
 
     // --- PAYMENTS ---
 
-    getPaymentsMonth: async (month: string): Promise<PaymentsMonth> => {
+    getPaymentsMonth: async (month: string): Promise<PaymentsGrid> => {
         const res = await api.get<{ status: string; data: unknown }>(
             `/api/v1/director/payments?month=${month}`,
         );
-        return validate(PaymentsMonthSchema, res.data, 'director/payments');
+        return validate(PaymentsGridSchema, res.data, 'director/payments');
+    },
+
+    /** «Р-21»: any stretch up to 92 days; the server refuses a longer one by name. */
+    getPaymentsPeriod: async (start: string, end: string): Promise<PaymentsGrid> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/director/payments?start=${start}&end=${end}`,
+        );
+        return validate(PaymentsGridSchema, res.data, 'director/payments');
     },
 
     getWorkerPayments: async (workerId: number, month: string): Promise<WorkerPayments> => {

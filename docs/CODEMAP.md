@@ -136,7 +136,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/label_render.py` — a label as printer commands, and the same label as a picture — `plan_label`, `ezpl_items`, `render_items`
 - `Backend/services/norms_service.py` — one person's scanned day and the percent of norm it comes to — `worker_norms`
 - `Backend/services/notification_prefs.py` — what a person has muted, and who is left to notify
-- `Backend/services/payments.py` — which worked days are paid, and settling the ones that are not — `worker_payments`, `month_grid`
+- `Backend/services/payments.py` — which worked days are paid, and settling the ones that are not — `worker_payments`, `month_grid`, `period_grid`
 - `Backend/services/photo_service.py` — decoding, cropping and storing a worker's photograph
 - `Backend/services/post_roles.py` — one person's sticker series, read from the post dictionary — `print_role_of`
 - `Backend/services/print_agent_service.py` — the server half of a station's print agent: enrol, dispatch, poll, ack — `dispatch`, `wait_for_jobs`, `probe_agent_printer`

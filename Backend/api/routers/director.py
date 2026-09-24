@@ -1607,14 +1607,31 @@ class PayDaysRequest(BaseModel):
 
 @router.get("/payments")
 async def payments_month(
-    month: date = Query(description="Any day of the month to show; the 1st is the convention"),
+    month: date | None = Query(
+        default=None, description="Any day of the month to show; the 1st is the convention"
+    ),
+    start: date | None = Query(default=None, description="First day of a period, with `end`"),
+    end: date | None = Query(default=None, description="Last day of a period, with `start`"),
     db: AsyncSession = Depends(get_db),
     # EXPORT_SALARY throughout this block, on the owner's instruction of
     # 27.08.2026: this IS salary information, and it is the right he already
     # hands out in «Системні ролі» without a deploy.
     current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
 ):
-    """People down the side, the month's days across, and what is still owed."""
+    """People down the side, the period's days across, and what is still owed.
+
+    A month by `?month=`, or any stretch up to `payments.MAX_PERIOD_DAYS` by
+    `?start=&end=` («Р-21»). Both shapes answer from the same function.
+    """
+    if start is not None or end is not None:
+        if start is None or end is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Період задають двома датами — «від» і «до».",
+            )
+        return {"status": "success", "data": await payments.period_grid(db, start, end)}
+    if month is None:
+        raise HTTPException(status_code=422, detail="Оберіть місяць або період.")
     return {"status": "success", "data": await payments.month_grid(db, month)}
 
 

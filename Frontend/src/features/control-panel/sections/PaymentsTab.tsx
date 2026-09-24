@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Banknote, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 
@@ -12,7 +12,9 @@ import {
     EmptyState,
     Input,
     Modal,
+    Select,
     StatCard,
+    type SelectOption,
 } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
@@ -20,13 +22,27 @@ import SalaryRatesPanel from '@/features/control-panel/sections/widgets/SalaryRa
 import SalaryRunsList from '@/features/control-panel/sections/widgets/SalaryRunsList';
 import WorkerRequestsPanel from '@/features/control-panel/sections/widgets/WorkerRequestsPanel';
 import {
+    NO_EMPLOYMENT,
+    NO_FILTERS,
+    NO_GROUP,
+    dayHeading,
+    dayMonth,
+    filtersActive,
     markedByLine,
     money,
     monthLabel,
     monthStart,
+    periodLabel,
+    periodProblem,
+    postsInGrid,
+    rowMatches,
     shiftMonth,
+    visibleTotals,
+    type PaymentsFilters,
+    type PostFilter,
 } from '@/features/control-panel/sections/payments/payments.utils';
 import { todayLocalISO } from '@/lib/date';
+import { EMPLOYMENT_OPTIONS } from '@/lib/employment';
 import { WORKER_STATUS_LABELS, WORKER_STATUS_TONE } from '@/lib/workerStatus';
 
 interface PaymentsTabProps {
@@ -36,20 +52,36 @@ interface PaymentsTabProps {
     canOverride: boolean;
 }
 
+type Mode = 'month' | 'period';
+
 /**
- * The whole plant's month: people down the side, days across, money owed.
+ * The whole plant's payments: people down the side, days across, money owed.
  *
  * The grid answers «what did August cost and what of it is still owed». The
- * debt column at the right does NOT belong to the month — it is everything the
- * person is owed, whenever it was worked — and that is the point of it: money
- * that was forgotten is by definition not in the month somebody is looking at.
+ * debt column at the right does NOT belong to the period — it is everything
+ * the person is owed, whenever it was worked — and that is the point of it:
+ * money that was forgotten is by definition not in the days somebody is
+ * looking at.
+ *
+ * A month is the ordinary view and the only one the arrows step through;
+ * since «Р-21» (owner 20.09.2026, item #31) any stretch up to 92 days is drawn
+ * the same way, and the rows can be narrowed by surname, post or group, and
+ * «Оформлення», with what the visible rows are owed summed at the foot.
  *
  * Archived people are in the list, flagged. Every other screen in the product
  * hides them; this one must not, because settling somebody who has left is the
  * case that gets forgotten.
  */
 export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
-    const [month, setMonth] = useState<string>(monthStart(todayLocalISO()));
+    const today = todayLocalISO();
+    const [mode, setMode] = useState<Mode>('month');
+    const [month, setMonth] = useState<string>(monthStart(today));
+    // A period opens on «this month so far»: the question it is usually asked
+    // is «what do we owe for the days since the 1st», and a range that starts
+    // there answers it before anybody touches a date.
+    const [periodStart, setPeriodStart] = useState<string>(monthStart(today));
+    const [periodEnd, setPeriodEnd] = useState<string>(today);
+    const [filters, setFilters] = useState<PaymentsFilters>(NO_FILTERS);
     const [openWorker, setOpenWorker] = useState<{ id: number; name: string } | null>(null);
 
     // «Розрахунок ЗП» lived in the panel's header until batch «Д6», where it
@@ -61,9 +93,19 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
     const [salaryEnd, setSalaryEnd] = useState<string>('');
     const [salaryError, setSalaryError] = useState<string | null>(null);
 
+    const problem = mode === 'period' ? periodProblem(periodStart, periodEnd) : null;
     const query = useQuery({
-        queryKey: directorKeys.payments(month),
-        queryFn: () => directorApi.getPaymentsMonth(month),
+        queryKey:
+            mode === 'month'
+                ? directorKeys.payments(month)
+                : directorKeys.paymentsPeriod(periodStart, periodEnd),
+        queryFn: () =>
+            mode === 'month'
+                ? directorApi.getPaymentsMonth(month)
+                : directorApi.getPaymentsPeriod(periodStart, periodEnd),
+        // The server refuses the same periods with the same sentences; the
+        // screen says them first and asks for nothing it knows will be refused.
+        enabled: problem === null,
     });
 
     const salaryExport = useMutation({
@@ -81,8 +123,47 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
         salaryExport.mutate();
     };
 
-    const data = query.data;
-    const dayNumbers = Array.from({ length: data?.days_in_month ?? 0 }, (_, i) => i + 1);
+    const data = problem === null ? query.data : undefined;
+    const people = useMemo(() => data?.people ?? [], [data]);
+
+    const postOptions = useMemo<SelectOption[]>(() => {
+        // Only the groups somebody in the grid belongs to: a group offered
+        // with nobody in it is a choice that can only answer «нікого».
+        const present = new Set(people.map((row) => row.group_code ?? NO_GROUP));
+        const groups: SelectOption[] = (data?.groups ?? [])
+            .filter((group) => present.has(group.code))
+            .map((group) => ({ value: `group:${group.code}`, label: group.label, group: 'Групи' }));
+        if (present.has(NO_GROUP)) {
+            groups.push({ value: `group:${NO_GROUP}`, label: 'Без групи', group: 'Групи' });
+        }
+        const posts: SelectOption[] = postsInGrid(people).map((post) => ({
+            value: `post:${post.code}`,
+            label: post.label,
+            group: 'Посади',
+        }));
+        return [{ value: 'all', label: 'Усі посади' }, ...groups, ...posts];
+    }, [data, people]);
+
+    // A post picked in one month may hold nobody in the next. The filter then
+    // stands aside rather than answer «нікого» under a dropdown that no longer
+    // offers the choice, and comes back when a month that has the post does.
+    const effective: PaymentsFilters = postOptions.some((o) => o.value === filters.post)
+        ? filters
+        : { ...filters, post: 'all' };
+    const visible = people.filter((row) => rowMatches(row, effective));
+    const sums = visibleTotals(visible);
+    const narrowed = filtersActive(effective);
+
+    const employmentOptions: SelectOption[] = [
+        { value: 'all', label: 'Будь-яке оформлення' },
+        ...EMPLOYMENT_OPTIONS,
+        { value: NO_EMPLOYMENT, label: 'Не вказано' },
+    ];
+
+    const days = data?.days ?? [];
+    const spanWord = mode === 'month' ? 'місяць' : 'період';
+    const spanTitle =
+        mode === 'month' ? monthLabel(data?.month ?? month) : periodLabel(periodStart, periodEnd);
 
     return (
         <div className="flex flex-col gap-5">
@@ -103,9 +184,9 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                     tone={data && data.totals.debt_amount > 0 ? 'danger' : 'success'}
                 />
                 <StatCard
-                    label="Нараховано за місяць"
-                    value={data ? money(data.totals.month_amount) : '—'}
-                    hint={data ? monthLabel(data.month) : undefined}
+                    label={`Нараховано за ${spanWord}`}
+                    value={data ? money(data.totals.period_amount) : '—'}
+                    hint={data ? spanTitle : undefined}
                 />
                 {/* Named for the run it came from, because the editor below
                     now carries the word «Ставки» too. */}
@@ -131,53 +212,157 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
             <WorkerRequestsPanel />
 
             <Card padding="none">
-                <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setMonth(shiftMonth(month, -1))}
-                        aria-label="Попередній місяць"
-                    >
-                        <ChevronLeft size={16} aria-hidden="true" />
-                    </Button>
-                    <CardHeader
-                        title={monthLabel(data?.month ?? month)}
-                        subtitle={
+                <div className="flex flex-col gap-3 border-b border-line px-4 py-3">
+                    <div className="flex items-center justify-between gap-2">
+                        {mode === 'month' ? (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setMonth(shiftMonth(month, -1))}
+                                aria-label="Попередній місяць"
+                            >
+                                <ChevronLeft size={16} aria-hidden="true" />
+                            </Button>
+                        ) : null}
+                        <CardHeader
+                            title={spanTitle}
+                            subtitle={
+                                <>
+                                    {/* Below `sm` there is no grid to be green or
+                                        yellow, so the sentence about its colours
+                                        would be about nothing («Л-3»). */}
+                                    <span className="hidden sm:inline">
+                                        Зелений — оплачено, жовтий — відпрацьовано й не оплачено
+                                    </span>
+                                    <span className="sm:hidden">
+                                        Торкніться прізвища — відкриється календар людини
+                                    </span>
+                                </>
+                            }
+                        />
+                        {mode === 'month' ? (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setMonth(shiftMonth(month, 1))}
+                                aria-label="Наступний місяць"
+                            >
+                                <ChevronRight size={16} aria-hidden="true" />
+                            </Button>
+                        ) : null}
+                    </div>
+
+                    {/* Two buttons, not a tablist: the grid below is the same
+                        grid either way, only the days it covers change. */}
+                    <div className="flex flex-wrap items-end gap-2">
+                        <div className="flex gap-1" role="group" aria-label="Що показати">
+                            <Button
+                                variant={mode === 'month' ? 'secondary' : 'ghost'}
+                                size="sm"
+                                aria-pressed={mode === 'month'}
+                                onClick={() => setMode('month')}
+                            >
+                                Місяць
+                            </Button>
+                            <Button
+                                variant={mode === 'period' ? 'secondary' : 'ghost'}
+                                size="sm"
+                                aria-pressed={mode === 'period'}
+                                onClick={() => setMode('period')}
+                            >
+                                Період
+                            </Button>
+                        </div>
+                        {mode === 'period' && (
                             <>
-                                {/* Below `sm` there is no grid to be green or
-                                    yellow, so the sentence about its colours
-                                    would be about nothing («Л-3»). */}
-                                <span className="hidden sm:inline">
-                                    Зелений — оплачено, жовтий — відпрацьовано й не оплачено
-                                </span>
-                                <span className="sm:hidden">
-                                    Торкніться прізвища — відкриється календар людини
-                                </span>
+                                <div className="w-40">
+                                    <Input
+                                        label="Від"
+                                        type="date"
+                                        inputSize="sm"
+                                        value={periodStart}
+                                        onChange={(e) => setPeriodStart(e.target.value)}
+                                    />
+                                </div>
+                                <div className="w-40">
+                                    <Input
+                                        label="До"
+                                        type="date"
+                                        inputSize="sm"
+                                        value={periodEnd}
+                                        onChange={(e) => setPeriodEnd(e.target.value)}
+                                    />
+                                </div>
                             </>
-                        }
-                    />
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setMonth(shiftMonth(month, 1))}
-                        aria-label="Наступний місяць"
-                    >
-                        <ChevronRight size={16} aria-hidden="true" />
-                    </Button>
+                        )}
+                    </div>
+                    {problem && (
+                        <p role="alert" className="text-sm text-danger">
+                            {problem}
+                        </p>
+                    )}
+
+                    {data && people.length > 0 && (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                            <Input
+                                type="search"
+                                inputSize="sm"
+                                aria-label="Пошук за прізвищем"
+                                placeholder="Прізвище"
+                                value={filters.query}
+                                onChange={(e) => setFilters({ ...filters, query: e.target.value })}
+                            />
+                            <Select
+                                aria-label="Посада або група"
+                                selectSize="sm"
+                                options={postOptions}
+                                value={effective.post}
+                                onChange={(e) =>
+                                    setFilters({ ...filters, post: e.target.value as PostFilter })
+                                }
+                            />
+                            <Select
+                                aria-label="Оформлення"
+                                selectSize="sm"
+                                options={employmentOptions}
+                                value={filters.employment}
+                                onChange={(e) =>
+                                    setFilters({ ...filters, employment: e.target.value })
+                                }
+                            />
+                        </div>
+                    )}
+                    {data && narrowed && visible.length > 0 && (
+                        <div className="flex items-center justify-between gap-2 text-sm text-ink-muted">
+                            <span className="tnum">
+                                Показано {visible.length} з {people.length}
+                            </span>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setFilters(NO_FILTERS)}
+                            >
+                                Скинути фільтри
+                            </Button>
+                        </div>
+                    )}
                 </div>
 
-                {query.isLoading && (
+                {query.isLoading && problem === null && (
                     <div className="flex items-center justify-center gap-2 py-10 text-ink-muted">
                         <Loader2 size={16} aria-hidden="true" className="animate-spin" />
-                        Рахуємо місяць…
+                        Рахуємо {spanWord}…
                     </div>
                 )}
 
-                {query.isError && (
+                {query.isError && problem === null && (
                     <div className="p-6">
                         <EmptyState
                             title="Не вдалося завантажити оплати"
-                            description="Немає зв'язку із сервером. Спробуйте ще раз."
+                            description={
+                                query.error.message ||
+                                "Немає зв'язку із сервером. Спробуйте ще раз."
+                            }
                             action={
                                 <Button variant="secondary" onClick={() => void query.refetch()}>
                                     Спробувати ще раз
@@ -187,11 +372,25 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                     </div>
                 )}
 
-                {data && data.people.length === 0 && (
+                {data && people.length === 0 && (
                     <div className="p-6">
                         <EmptyState
-                            title="За цей місяць ніхто не працював"
+                            title={`За цей ${spanWord} ніхто не працював`}
                             description="Дні зʼявляються тут після того, як бригадир здав зміну."
+                        />
+                    </div>
+                )}
+
+                {data && people.length > 0 && visible.length === 0 && (
+                    <div className="p-6">
+                        <EmptyState
+                            title="Нікого не знайдено"
+                            description={`Жоден із ${people.length} рядків не підходить під фільтри.`}
+                            action={
+                                <Button variant="secondary" onClick={() => setFilters(NO_FILTERS)}>
+                                    Скинути фільтри
+                                </Button>
+                            }
                         />
                     </div>
                 )}
@@ -199,70 +398,84 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                 {/* One row per person, below `sm` only. Thirty-one day
                     columns cannot be made to fit a phone, and the honest
                     answer is not a narrower table but a different shape: the
-                    two figures that are actually read — the month and the
+                    two figures that are actually read — the period and the
                     debt — with the calendar itself one tap away in the modal
                     this table already opens («Л-3»). */}
-                {data && data.people.length > 0 && (
-                    <ul className="divide-y divide-line sm:hidden">
-                        {data.people.map((row) => (
-                            <li key={row.worker_id}>
-                                <button
-                                    type="button"
-                                    onClick={() =>
-                                        setOpenWorker({ id: row.worker_id, name: row.full_name })
-                                    }
-                                    // The whole row, not only the name: what
-                                    // the figures say is the reason to open it.
-                                    aria-label={`Відкрити календар оплат: ${shortenName(
-                                        row.full_name,
-                                    )}, за місяць ${money(row.month_amount)}${
-                                        row.debt_days > 0
-                                            ? `, борг ${money(row.debt_amount)} за ${
-                                                  row.debt_days
-                                              } дн.`
-                                            : ''
-                                    }`}
-                                    className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-surface-hover"
-                                >
-                                    <span className="flex min-w-0 flex-wrap items-center gap-2">
-                                        <span className="font-semibold">
-                                            {shortenName(row.full_name)}
-                                        </span>
-                                        {row.is_archived && (
-                                            <Badge
-                                                tone={
-                                                    row.archive_reason === 'internship_failed'
-                                                        ? WORKER_STATUS_TONE.internship_failed
-                                                        : 'neutral'
-                                                }
-                                                size="sm"
-                                            >
-                                                {row.archive_reason === 'internship_failed'
-                                                    ? WORKER_STATUS_LABELS.internship_failed
-                                                    : 'Архів'}
-                                            </Badge>
-                                        )}
-                                    </span>
-                                    {/* Both figures captioned: «12 400 ₴» over
-                                        «3 200 ₴» with nothing said is one
-                                        number read twice (docs/frontend.md). */}
-                                    <span className="tnum flex shrink-0 flex-col items-end text-xs">
-                                        <span className="text-ink-muted">
-                                            За місяць {money(row.month_amount)}
-                                        </span>
-                                        {row.debt_days > 0 && (
-                                            <span className="font-semibold text-warning">
-                                                Борг {money(row.debt_amount)} за {row.debt_days} дн.
+                {visible.length > 0 && (
+                    <div className="sm:hidden">
+                        <ul className="divide-y divide-line">
+                            {visible.map((row) => (
+                                <li key={row.worker_id}>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setOpenWorker({
+                                                id: row.worker_id,
+                                                name: row.full_name,
+                                            })
+                                        }
+                                        // The whole row, not only the name: what
+                                        // the figures say is the reason to open it.
+                                        aria-label={`Відкрити календар оплат: ${shortenName(
+                                            row.full_name,
+                                        )}, за ${spanWord} ${money(row.period_amount)}${
+                                            row.debt_days > 0
+                                                ? `, борг ${money(row.debt_amount)} за ${
+                                                      row.debt_days
+                                                  } дн.`
+                                                : ''
+                                        }`}
+                                        className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-surface-hover"
+                                    >
+                                        <span className="flex min-w-0 flex-wrap items-center gap-2">
+                                            <span className="font-semibold">
+                                                {shortenName(row.full_name)}
                                             </span>
-                                        )}
-                                    </span>
-                                </button>
-                            </li>
-                        ))}
-                    </ul>
+                                            {row.is_archived && (
+                                                <Badge
+                                                    tone={
+                                                        row.archive_reason === 'internship_failed'
+                                                            ? WORKER_STATUS_TONE.internship_failed
+                                                            : 'neutral'
+                                                    }
+                                                    size="sm"
+                                                >
+                                                    {row.archive_reason === 'internship_failed'
+                                                        ? WORKER_STATUS_LABELS.internship_failed
+                                                        : 'Архів'}
+                                                </Badge>
+                                            )}
+                                        </span>
+                                        {/* Both figures captioned: «12 400 ₴» over
+                                            «3 200 ₴» with nothing said is one
+                                            number read twice (docs/frontend.md). */}
+                                        <span className="tnum flex shrink-0 flex-col items-end text-xs">
+                                            <span className="text-ink-muted">
+                                                За {spanWord} {money(row.period_amount)}
+                                            </span>
+                                            {row.debt_days > 0 && (
+                                                <span className="font-semibold text-warning">
+                                                    Борг {money(row.debt_amount)} за {row.debt_days}{' '}
+                                                    дн.
+                                                </span>
+                                            )}
+                                        </span>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                        <div className="tnum flex flex-col gap-0.5 border-t border-line px-4 py-3 text-sm">
+                            <span className="font-semibold">
+                                Усього до виплати: {money(sums.debtAmount)}
+                            </span>
+                            <span className="text-ink-muted">
+                                Нараховано за {spanWord}: {money(sums.periodAmount)}
+                            </span>
+                        </div>
+                    </div>
                 )}
 
-                {data && data.people.length > 0 && (
+                {visible.length > 0 && (
                     // The month is thirty-one columns wide and the plant is
                     // read on a laptop: the table scrolls inside its own box
                     // rather than pushing the page sideways.
@@ -273,16 +486,16 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                                     <th className="sticky left-0 z-10 bg-surface px-3 py-2 text-left font-semibold">
                                         Працівник
                                     </th>
-                                    {dayNumbers.map((day) => (
+                                    {days.map((iso, index) => (
                                         <th
-                                            key={day}
-                                            className="w-7 px-0 py-2 text-center text-xs font-semibold text-ink-muted"
+                                            key={iso}
+                                            className="w-7 px-0 py-2 text-center text-xs font-semibold whitespace-nowrap text-ink-muted"
                                         >
-                                            {day}
+                                            {dayHeading(iso, index === 0)}
                                         </th>
                                     ))}
                                     <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">
-                                        За місяць
+                                        За {spanWord}
                                     </th>
                                     <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">
                                         Борг
@@ -290,7 +503,7 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                                 </tr>
                             </thead>
                             <tbody>
-                                {data.people.map((row) => (
+                                {visible.map((row) => (
                                     <tr
                                         key={row.worker_id}
                                         className="border-b border-line last:border-0 hover:bg-surface-hover"
@@ -335,8 +548,8 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                                                 </Badge>
                                             )}
                                         </td>
-                                        {dayNumbers.map((day) => {
-                                            const cell = row.cells[String(day)];
+                                        {days.map((iso) => {
+                                            const cell = row.cells[iso];
                                             let look = '';
                                             if (cell?.paid) look = 'bg-success/25';
                                             else if (cell) look = 'bg-warning/30';
@@ -351,12 +564,12 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                                                 ? markedByLine(cell.marked_by, cell.marked_at)
                                                 : null;
                                             return (
-                                                <td key={day} className="px-0 py-1.5">
+                                                <td key={iso} className="px-0 py-1.5">
                                                     <div
                                                         className={`mx-auto h-5 w-5 rounded-sm ${look}`}
                                                         title={
                                                             cell
-                                                                ? `${day}: ${cell.hours} год, ${money(cell.amount)}${
+                                                                ? `${dayMonth(iso)}: ${cell.hours} год, ${money(cell.amount)}${
                                                                       cell.paid
                                                                           ? ' — оплачено'
                                                                           : ' — не оплачено'
@@ -373,7 +586,7 @@ ${marked}`
                                             );
                                         })}
                                         <td className="px-3 py-1.5 text-right whitespace-nowrap">
-                                            {money(row.month_amount)}
+                                            {money(row.period_amount)}
                                         </td>
                                         <td className="px-3 py-1.5 text-right whitespace-nowrap">
                                             {row.debt_days === 0 ? (
@@ -387,6 +600,34 @@ ${marked}`
                                     </tr>
                                 ))}
                             </tbody>
+                            {/* The foot adds up the rows on screen, not the
+                                plant: narrowed to the welders, it is what the
+                                welders are owed — which is the question the
+                                filter was set to answer. The plant's own
+                                total stays in «Борг заводу» above. */}
+                            <tfoot>
+                                <tr className="tnum border-t-2 border-line">
+                                    <th
+                                        scope="row"
+                                        className="sticky left-0 z-10 bg-surface px-3 py-2 text-left font-semibold whitespace-nowrap"
+                                    >
+                                        Усього до виплати
+                                    </th>
+                                    <td colSpan={days.length} />
+                                    <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">
+                                        {money(sums.periodAmount)}
+                                    </td>
+                                    <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">
+                                        {sums.debtDays === 0 ? (
+                                            <span className="text-ink-muted">—</span>
+                                        ) : (
+                                            <span className="text-warning">
+                                                {money(sums.debtAmount)}
+                                            </span>
+                                        )}
+                                    </td>
+                                </tr>
+                            </tfoot>
                         </table>
                     </div>
                 )}

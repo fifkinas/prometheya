@@ -6,6 +6,9 @@
  * other is two numbers as far as anybody comparing them is concerned.
  */
 
+import { matchesQuery } from '@/lib/batteryMakers';
+import { daysInRange } from '@/lib/date';
+
 const UK_MONTHS = [
     'січень',
     'лютий',
@@ -164,4 +167,153 @@ export function markedByLine(
         minute: '2-digit',
     });
     return `Відмітив ${markedBy} · ${stamp}`;
+}
+
+/**
+ * The longest period «Оплати» draws, mirrored from the server's
+ * `payments.MAX_PERIOD_DAYS` («Р-21»). The server refuses a longer one with
+ * its own sentence; the screen says it first so nobody waits for a refusal.
+ */
+export const MAX_PERIOD_DAYS = 92;
+
+/**
+ * Why a period cannot be drawn, or null when it can — the server's two
+ * sentences, word for word, so the screen and the refusal never disagree.
+ */
+export function periodProblem(start: string, end: string): string | null {
+    if (!start || !end) return 'Оберіть обидві дати — «від» і «до».';
+    if (end < start) return 'Кінець періоду раніше за його початок. Поміняйте дати місцями.';
+    if (daysInRange(start, end) > MAX_PERIOD_DAYS) {
+        return `Період — не більше ${MAX_PERIOD_DAYS} днів. Оберіть коротший проміжок або дивіться помісячно.`;
+    }
+    return null;
+}
+
+/** «01.08.2026 – 05.09.2026» — a period that is not one calendar month. */
+export function periodLabel(start: string, end: string): string {
+    const full = (iso: string) => {
+        const [year, month, day] = iso.split('-');
+        return day && month && year ? `${day}.${month}.${year}` : iso;
+    };
+    return `${full(start)} – ${full(end)}`;
+}
+
+/**
+ * The column heading for one day of the grid: the bare day number, except
+ * where the reader needs the month to know which day it is — the 1st of a
+ * month (a period may cross into the next one) and the first column (a period
+ * may start mid-month).
+ */
+export function dayHeading(iso: string, isFirstColumn: boolean): string {
+    const day = iso.slice(8, 10);
+    if (isFirstColumn || day === '01') return dayMonth(iso);
+    return String(Number(day));
+}
+
+/** The one post filter: everybody, a whole group, or a single post. */
+export type PostFilter = 'all' | `group:${string}` | `post:${string}`;
+
+/** «Без групи» — a post the dictionary files under no group, or no post at all. */
+export const NO_GROUP = '-';
+
+/** «Не вказано» in the employment filter — the office has not filed the person. */
+export const NO_EMPLOYMENT = '-';
+
+/** The fields of a grid row the filters read, and nothing else. */
+export interface FilterableRow {
+    full_name: string;
+    specialization: string | null;
+    post_label?: string | null | undefined;
+    group_code?: string | null | undefined;
+    employment_kind?: string | null | undefined;
+}
+
+/** What the three controls above the grid hold. */
+export interface PaymentsFilters {
+    query: string;
+    post: PostFilter;
+    /** 'all', an employment code, or `NO_EMPLOYMENT`. */
+    employment: string;
+}
+
+export const NO_FILTERS: PaymentsFilters = { query: '', post: 'all', employment: 'all' };
+
+/** Whether any of the three controls narrows the list. */
+export function filtersActive(filters: PaymentsFilters): boolean {
+    return filters.query.trim() !== '' || filters.post !== 'all' || filters.employment !== 'all';
+}
+
+/**
+ * Whether a row survives the three filters.
+ *
+ * The search reads the surname — the whole name, so «Ков» and «Наталія» both
+ * find «Ковальова Наталія», which is what a person typing in a hurry expects.
+ * A row from an older server carries no group or employment: it falls under
+ * «усі», and under «Без групи» / «Не вказано» when those are asked for,
+ * because that is exactly what the screen knows about it.
+ */
+export function rowMatches(row: FilterableRow, filters: PaymentsFilters): boolean {
+    if (!matchesQuery(filters.query, [row.full_name])) return false;
+
+    if (filters.post.startsWith('group:')) {
+        const group = filters.post.slice('group:'.length);
+        const rowGroup = row.group_code ?? NO_GROUP;
+        if (rowGroup !== group) return false;
+    } else if (filters.post.startsWith('post:')) {
+        if (row.specialization !== filters.post.slice('post:'.length)) return false;
+    }
+
+    if (filters.employment !== 'all') {
+        const kind = row.employment_kind ?? NO_EMPLOYMENT;
+        if (kind !== filters.employment) return false;
+    }
+    return true;
+}
+
+/** A post present in the grid, for the «Посада» filter. */
+export interface PostOption {
+    code: string;
+    label: string;
+}
+
+/**
+ * The posts the grid's people hold, each once, in the order the grid already
+ * sorts people (invariant 28 puts posts first) — so the dropdown reads in the
+ * same order as the rows below it.
+ */
+export function postsInGrid(rows: readonly FilterableRow[]): PostOption[] {
+    const seen = new Map<string, string>();
+    for (const row of rows) {
+        if (row.specialization && !seen.has(row.specialization)) {
+            seen.set(row.specialization, row.post_label ?? row.specialization);
+        }
+    }
+    return [...seen].map(([code, label]) => ({ code, label }));
+}
+
+/** The money of the rows on screen — what the footer adds up. */
+export interface VisibleTotals {
+    periodAmount: number;
+    debtAmount: number;
+    debtDays: number;
+}
+
+/**
+ * The footer's sums over the rows the filters left.
+ *
+ * Summed in kopiykas and divided once: adding 0.1 hryvnia a hundred times in
+ * floating point is how a footer ends up one kopiyka off the rows above it.
+ */
+export function visibleTotals(
+    rows: readonly { period_amount: number; debt_amount: number; debt_days: number }[],
+): VisibleTotals {
+    let period = 0;
+    let debt = 0;
+    let days = 0;
+    for (const row of rows) {
+        period += Math.round(row.period_amount * 100);
+        debt += Math.round(row.debt_amount * 100);
+        days += row.debt_days;
+    }
+    return { periodAmount: period / 100, debtAmount: debt / 100, debtDays: days };
 }

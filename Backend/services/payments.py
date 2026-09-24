@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from core.errors import ConflictError, NotFoundError, ValidationError
+from core.post_groups import POST_GROUP_LABELS
 from core.timeutils import today_kyiv
 from database.models import (
     AdminActionLog,
@@ -40,6 +41,7 @@ from database.models import (
     Payout,
     PayrollSettings,
     SalaryReportRun,
+    Specialization,
     Worker,
 )
 from services import worker_journal
@@ -59,6 +61,12 @@ logger = logging.getLogger(__name__)
 # route has defaulted to since it was written.
 FALLBACK_HIGH = Decimal(180)
 FALLBACK_LOW = Decimal(150)
+
+# The longest stretch «Оплати» draws as a grid («Р-21», owner 20.09.2026,
+# item #31). A quarter: long enough for «what did the summer cost», short
+# enough that ninety-odd columns still scroll inside their own box. The debt
+# beside the grid is never bounded by it.
+MAX_PERIOD_DAYS = 92
 
 
 async def payroll_settings(db: AsyncSession) -> PayrollSettings:
@@ -526,10 +534,52 @@ async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
     return {"payout_id": payout_id, "days": days_count, "total_amount": total}
 
 
-async def month_grid(db: AsyncSession, month: date) -> dict:
-    """The payments panel: everybody down the side, the month's days across.
+def check_period(first: date, last: date) -> None:
+    """Refuse a period the grid cannot draw, naming the repair."""
+    if last < first:
+        raise ValidationError("Кінець періоду раніше за його початок. Поміняйте дати місцями.")
+    if (last - first).days + 1 > MAX_PERIOD_DAYS:
+        raise ValidationError(
+            f"Період — не більше {MAX_PERIOD_DAYS} днів. Оберіть коротший проміжок "
+            "або дивіться помісячно."
+        )
 
-    The grid is the month. The debt column beside it is NOT — it is everything
+
+async def _posts_of(db: AsyncSession, codes: set[str]) -> dict[str, tuple[str, str | None]]:
+    """post code → (its name, its group), for the posts the grid's people hold.
+
+    One query, and from the dictionary itself rather than the label cache: the
+    cache refreshes on a timer, and a post renamed a minute ago must not be
+    filtered under its old name on the one screen that pays for it.
+    """
+    if not codes:
+        return {}
+    rows = (
+        await db.execute(
+            select(Specialization.code, Specialization.label_uk, Specialization.group_code).where(
+                Specialization.code.in_(codes)
+            )
+        )
+    ).all()
+    return {row.code: (row.label_uk, row.group_code) for row in rows}
+
+
+async def month_grid(db: AsyncSession, month: date) -> dict:
+    """The payments panel for one calendar month — `period_grid` over its bounds."""
+    first, last = month_bounds(month)
+    return await period_grid(db, first, last)
+
+
+async def period_grid(db: AsyncSession, first: date, last: date) -> dict:
+    """The payments panel: everybody down the side, the period's days across.
+
+    A month is the ordinary period and the only one the arrows step through;
+    since «Р-21» any stretch up to `MAX_PERIOD_DAYS` is drawn the same way, so
+    a month is simply the period `month_bounds` names, and the two can never
+    price one day differently. Cells are keyed by ISO date, because a period
+    may cross the end of a month and «4» would then name two days.
+
+    The grid is the period. The debt column beside it is NOT — it is everything
     the person is owed, whenever it was worked, because a fortnight left unpaid
     in March is invisible in a September grid and is exactly what somebody is
     looking for when they open this screen.
@@ -538,8 +588,12 @@ async def month_grid(db: AsyncSession, month: date) -> dict:
     the same pass the payroll workbook makes for one month, over a longer
     window; if it ever stops being fast enough, the fix is a materialised
     balance per person, not a smaller answer.
+
+    Each row carries the post's name, its group and the person's
+    «Оформлення», so the screen filters by them without a second request —
+    the viewer holds `export_salary`, which does not open the post dictionary.
     """
-    first, last = month_bounds(month)
+    check_period(first, last)
 
     days = await load_worked_days(db)
     high_codes = await load_high_rate_codes(db)
@@ -556,6 +610,7 @@ async def month_grid(db: AsyncSession, month: date) -> dict:
         w.id: w
         for w in (await db.execute(select(Worker).where(Worker.id.in_(worker_ids)))).scalars().all()
     }
+    posts = await _posts_of(db, {w.specialization for w in workers.values() if w.specialization})
 
     rows: dict[int, dict] = {}
     for day in days:
@@ -564,12 +619,20 @@ async def month_grid(db: AsyncSession, month: date) -> dict:
         worker = workers.get(day.worker_id)
         if worker is None:
             continue
+        post = worker.specialization
+        # A free-text post the dictionary never held keeps its own spelling
+        # and no group: it is still somebody's post, and «без групи» is what
+        # the filter calls it.
+        post_label, group_code = posts.get(post, (post, None)) if post else (None, None)
         row = rows.setdefault(
             day.worker_id,
             {
                 "worker_id": worker.id,
                 "full_name": worker.full_name,
-                "specialization": worker.specialization,
+                "specialization": post,
+                "post_label": post_label,
+                "group_code": group_code,
+                "employment_kind": worker.employment_kind,
                 "is_archived": worker.archived_at is not None,
                 # «К-N16b»: the grid goes on paying for days already worked,
                 # so the mark beside the name has to say which ending this
@@ -578,8 +641,8 @@ async def month_grid(db: AsyncSession, month: date) -> dict:
                 # of person — here the grid is the one live screen they stay on.
                 "archive_reason": worker.archive_reason,
                 "cells": {},
-                "month_hours": Decimal(0),
-                "month_amount": Decimal(0),
+                "period_hours": Decimal(0),
+                "period_amount": Decimal(0),
                 "debt_days": 0,
                 "debt_amount": Decimal(0),
             },
@@ -588,7 +651,7 @@ async def month_grid(db: AsyncSession, month: date) -> dict:
         receipt = paid_keys.get((day.worker_id, day.work_date))
 
         if first <= day.work_date <= last:
-            row["cells"][str(day.work_date.day)] = {
+            row["cells"][day.work_date.isoformat()] = {
                 "hours": day.hours.quantize(Decimal("0.01")),
                 "amount": receipt.amount if receipt is not None else amount,
                 "paid": receipt is not None,
@@ -600,8 +663,8 @@ async def month_grid(db: AsyncSession, month: date) -> dict:
                 ),
                 "marked_at": day.marked_at.isoformat() if day.marked_at is not None else None,
             }
-            row["month_hours"] += day.hours
-            row["month_amount"] += receipt.amount if receipt is not None else amount
+            row["period_hours"] += day.hours
+            row["period_amount"] += receipt.amount if receipt is not None else amount
 
         if receipt is None:
             row["debt_days"] += 1
@@ -616,16 +679,25 @@ async def month_grid(db: AsyncSession, month: date) -> dict:
         for w in sorted((workers[wid] for wid in rows), key=lambda w: worker_sort_key(ranks, w))
     ]
     for row in people:
-        row["month_hours"] = row["month_hours"].quantize(Decimal("0.01"))
+        row["period_hours"] = row["period_hours"].quantize(Decimal("0.01"))
 
+    whole_month = month_bounds(first) == (first, last)
     return {
-        "month": f"{first:%Y-%m}",
-        "days_in_month": last.day,
+        "start": first.isoformat(),
+        "end": last.isoformat(),
+        # Set only when the period is exactly one calendar month — what the
+        # arrows step through and what the title names.
+        "month": f"{first:%Y-%m}" if whole_month else None,
+        "days": [
+            (first + timedelta(days=offset)).isoformat()
+            for offset in range((last - first).days + 1)
+        ],
+        "groups": [{"code": code, "label": label} for code, label in POST_GROUP_LABELS.items()],
         "rates": rates,
         "people": people,
         "totals": {
             "debt_days": sum(r["debt_days"] for r in people),
             "debt_amount": sum((r["debt_amount"] for r in people), Decimal(0)),
-            "month_amount": sum((r["month_amount"] for r in people), Decimal(0)),
+            "period_amount": sum((r["period_amount"] for r in people), Decimal(0)),
         },
     }

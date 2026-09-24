@@ -330,6 +330,12 @@ export const directorKeys = {
      */
     payments: (month: string) => ['director', 'payments', month] as const,
     /**
+     * The same grid over a stretch that is not a calendar month («Р-21»).
+     * Under the payments prefix, so paying a day invalidates it too.
+     */
+    paymentsPeriod: (start: string, end: string) =>
+        ['director', 'payments', 'period', start, end] as const,
+    /**
      * One person's «Оплати» tab.
      *
      * Keyed by the month it draws AND the person, because the debt travelling
