@@ -561,12 +561,27 @@ export function useForemanDashboard({
         ],
     );
 
+    /**
+     * The last real number each field held, so an emptied one can be put back.
+     *
+     * A ref and not state: nothing renders from it, and a render per keystroke
+     * on a roster of fifteen is what this screen least needs.
+     */
+    const lastHours = useRef<Record<number, number>>({});
+
     const handleHoursChange = useCallback(
         (workerId: number, value: string) => {
             if (refuseIfLocked(workerId)) return;
             updateCacheOptimistically(workerId, (current) => {
+                // A value with no digits in it is an empty field, not a zero
+                // («Р-7»). `parseInt('')` is NaN and `|| 0` turned «abc», a
+                // stray letter or a pasted dash into a person present for no
+                // hours — which payroll pays as nothing and the export shows
+                // as a worked day.
+                const digits = value.replace(/\D/g, '');
                 const newHours: number | string =
-                    value !== '' ? Math.min(parseInt(value.replace(/\D/g, ''), 10) || 0, 24) : '';
+                    digits === '' ? '' : Math.min(parseInt(digits, 10), 24);
+                if (typeof newHours === 'number') lastHours.current[workerId] = newHours;
                 return { ...current, hours: newHours };
             });
         },
@@ -578,7 +593,19 @@ export function useForemanDashboard({
             if (refuseIfLocked(workerId)) return;
             let newData: AttendanceRecord | undefined;
             updateCacheOptimistically(workerId, (current) => {
-                newData = { ...current, hours: current.hours === '' ? 0 : current.hours };
+                // An emptied field is «I cleared it and walked away», never
+                // «nought hours» («Р-7», owner 20.09.2026). It used to write 0,
+                // so a present person could be stored as present for no time at
+                // all — with the switch still on and nothing on screen saying
+                // the number had been decided for them. What goes back is what
+                // the field last really held, or the plant's nine for a present
+                // row nobody has typed a number into yet. A typed «0» is left
+                // alone: that one somebody meant.
+                const restored =
+                    current.hours === ''
+                        ? (lastHours.current[workerId] ?? (current.isPresent ? 9 : 0))
+                        : current.hours;
+                newData = { ...current, hours: restored };
                 return newData;
             });
             if (currentShiftId && newData) {
