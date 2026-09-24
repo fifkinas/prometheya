@@ -11,9 +11,14 @@ import { ToastProvider } from '@/components/ui';
 import SettingsPanel from './SettingsPanel';
 
 vi.mock('@/api/authService', () => ({
-    authApi: { updateUiSettings: vi.fn(), getMyStationPin: vi.fn(), setMyStationPin: vi.fn() },
+    authApi: {
+        updateUiSettings: vi.fn(),
+        getMyStationPin: vi.fn(),
+        setMyStationPin: vi.fn(),
+        getProfile: vi.fn(),
+    },
 }));
-vi.mock('@/api/foreman.api', () => ({ foremanApi: { checkSession: vi.fn() } }));
+vi.mock('@/api/foreman.api', () => ({ foremanApi: { checkSession: vi.fn(), changePin: vi.fn() } }));
 
 function renderPanel() {
     const queryClient = new QueryClient({
@@ -51,6 +56,17 @@ beforeEach(() => {
         is_set: true,
         set_at: '2026-09-11T06:00:00Z',
     });
+    vi.mocked(authApi.getProfile).mockResolvedValue(profile(true));
+});
+
+const profile = (passwordLogin: boolean) => ({
+    full_name: 'Погорєлов Сергій',
+    unique_code: '027',
+    specialization: 'director',
+    phone: null,
+    email: null,
+    editable: ['phone', 'email'],
+    password_login: passwordLogin,
 });
 
 /**
@@ -182,5 +198,31 @@ describe('the table PIN', () => {
         await user.click(screen.getByRole('button', { name: 'Задати пароль для столу' }));
 
         expect(await screen.findByText('Пароль для столу — від 4 до 6 цифр.')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Р-10», the owner, 20.09.2026: the route to change your own password has
+ * existed since 28.08.2026 and only the forced-change curtain reached it. The
+ * card is drawn from the server's own answer, because this modal opens in the
+ * worker cabinet too.
+ */
+describe('the password card', () => {
+    it('is drawn for an account that signs in with a password', async () => {
+        renderPanel();
+
+        expect(
+            await screen.findByRole('heading', { name: 'Пароль для входу' }),
+        ).toBeInTheDocument();
+    });
+
+    it('is absent for a worker who signs in by QR', async () => {
+        vi.mocked(authApi.getProfile).mockResolvedValue(profile(false));
+        renderPanel();
+
+        // Waited for something that IS drawn, so the absence below is read
+        // after the panel has settled rather than before it has rendered.
+        await screen.findByRole('switch', { name: /Підсвічувати оформлення/ });
+        expect(screen.queryByRole('heading', { name: 'Пароль для входу' })).not.toBeInTheDocument();
     });
 });

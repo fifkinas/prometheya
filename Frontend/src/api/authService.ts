@@ -114,6 +114,17 @@ export const ProfileSchema = z.object({
     phone: z.string().nullable(),
     email: z.string().nullable(),
     editable: z.array(z.string()),
+    /**
+     * Whether this account signs in with a password at all — what decides
+     * whether «Налаштування» offers to change one («Р-10»).
+     *
+     * The server's own gate, shipped once, for the reason `print_for` exists:
+     * this modal is mounted in the worker cabinet as well as in the three
+     * panels, and a screen working it out from a role code would offer a form
+     * the route refuses. Optional so a rolled-back server, which answers
+     * without the field, hides the card rather than failing validation.
+     */
+    password_login: z.boolean().optional(),
     /** Only on the answer to a save — whether anything actually moved. */
     changed: z.boolean().optional(),
 });

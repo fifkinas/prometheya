@@ -7,12 +7,13 @@ import { foremanApi } from '@/api/foreman.api';
 import { authKeys, foremanKeys } from '@/api/queryKeys';
 import { Button, Input, useToast } from '@/components/ui';
 
-import { isUnattendedRoute } from './unattendedRoutes';
+import {
+    MAX_PASSWORD_LENGTH,
+    MIN_PASSWORD_LENGTH,
+    passwordFormError,
+} from '@/features/profile/passwordRules';
 
-/** The backend's own floor: four characters, so a tablet PIN still fits. */
-const MIN_LENGTH = 4;
-/** bcrypt's input limit, the same cap `/foreman/change-pin` enforces. */
-const MAX_LENGTH = 72;
+import { isUnattendedRoute } from './unattendedRoutes';
 
 /**
  * Holds every panel shut while a director-issued password is still in force.
@@ -74,16 +75,9 @@ export function PasswordChangeGate() {
     if (data?.status !== 'success' || !data.must_change_password) return null;
 
     const submit = () => {
-        if (newPin.length < MIN_LENGTH) {
-            setError(`Новий пароль має містити щонайменше ${MIN_LENGTH} символи.`);
-            return;
-        }
-        if (newPin !== repeatPin) {
-            setError('Паролі не збігаються.');
-            return;
-        }
-        if (newPin === currentPin) {
-            setError('Новий пароль має відрізнятися від тимчасового.');
+        const wrong = passwordFormError(newPin, repeatPin, currentPin, 'тимчасового');
+        if (wrong) {
+            setError(wrong);
             return;
         }
         setError(null);
@@ -118,16 +112,16 @@ export function PasswordChangeGate() {
                     type="password"
                     autoComplete="current-password"
                     value={currentPin}
-                    maxLength={MAX_LENGTH}
+                    maxLength={MAX_PASSWORD_LENGTH}
                     onChange={(e) => setCurrentPin(e.target.value)}
                 />
                 <Input
                     label="Новий пароль"
                     type="password"
                     autoComplete="new-password"
-                    hint={`Щонайменше ${MIN_LENGTH} символи. Нікому не називайте його.`}
+                    hint={`Щонайменше ${MIN_PASSWORD_LENGTH} символи. Нікому не називайте його.`}
                     value={newPin}
-                    maxLength={MAX_LENGTH}
+                    maxLength={MAX_PASSWORD_LENGTH}
                     onChange={(e) => setNewPin(e.target.value)}
                 />
                 <Input
@@ -135,7 +129,7 @@ export function PasswordChangeGate() {
                     type="password"
                     autoComplete="new-password"
                     value={repeatPin}
-                    maxLength={MAX_LENGTH}
+                    maxLength={MAX_PASSWORD_LENGTH}
                     onChange={(e) => setRepeatPin(e.target.value)}
                 />
 

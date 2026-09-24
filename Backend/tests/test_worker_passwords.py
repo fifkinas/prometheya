@@ -8,8 +8,11 @@ the credential spent its life known to two people and travelling by voice across
 a workshop. It is gone, and two narrower acts replaced it.
 
   change   the person's current password goes in the form, so they are standing
-           there. Their devices survive it, exactly as `change_own_pin` leaves
-           them alone.
+           there, and their devices survive it: this is consent rather than a
+           seizure. Changing your OWN password is the other shape and lives in
+           test_own_password.py — since «Р-10» it ends every other device,
+           because a person replacing their own credential is usually replacing
+           it for a reason.
   reset    «Директор» and «Програміст» only. The password is taken without
            knowing it, so everything goes with it — the hash, the legacy pin,
            every session, the lockout — and the account lands back in the state

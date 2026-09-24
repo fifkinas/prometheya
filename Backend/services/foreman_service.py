@@ -28,6 +28,7 @@ from core.role_registry import (
 )
 from core.schemas import SyncShiftRequest
 from core.security import permissions_for
+from core.sessions import revoke_others
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -1735,9 +1736,35 @@ async def process_offline_sync(
 
 
 async def change_own_pin(
-    db: AsyncSession, current_user: Worker, current_pin: str, new_pin: str
-) -> None:
-    """Changes the caller's own management/senior password."""
+    db: AsyncSession, current_user: Worker, current_pin: str, new_pin: str, keep_session: str | None
+) -> int:
+    """Changes the caller's own management/senior password.
+
+    One route for two doors («Р-10», the owner, 20.09.2026, item #15). It was
+    written for the forced-change curtain a director's issued password raises,
+    and until now that curtain was the only screen that reached it: somebody
+    who simply wanted to change their own password had nowhere to do it. The
+    card in «Мій профіль» → «Налаштування» calls this same function, because
+    the alternative was a second route doing one thing on two screens.
+
+    Two things it did not do, and now does.
+
+    **It ends the other devices.** A password change is usually made because
+    somebody might know the old one, and leaving four phones signed in on the
+    old credential answers nothing. `revoke_others` is what makes the person's
+    own «Пристрої» list say what happened; the `token_version` bump beside it is
+    the only thing that reaches a cookie minted before that list existed — which
+    is exactly the cookie a worried person cannot see. The device asking is kept
+    and re-minted by the route, so changing a password never signs anybody out
+    of the screen they are standing at.
+
+    **It writes a line.** Every other password act in the plant is a «Паролі»
+    row — a director changing somebody's, a director resetting one — and this
+    one was silent, so the journal read as though passwords only ever moved by
+    management's hand. Under the person's own name, because it is their own act.
+
+    Returns how many other devices were ended, which is what the card says.
+    """
     if current_user.system_role not in password_2fa_roles():
         raise HTTPException(status_code=403, detail="Пароль мають лише облікові записи керівництва")
 
@@ -1755,11 +1782,26 @@ async def change_own_pin(
     # issued was spoken aloud and is known to two people; this is the moment it
     # stops being the account's credential, so it is the moment the gate lifts.
     current_user.must_change_password = False
+
+    ended = await revoke_others(db, current_user.id, keep_session, "Змінено власний пароль")
+    current_user.token_version = (current_user.token_version or 0) + 1
+
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Паролі",
+            description=(
+                f"Змінив власний пароль (№{current_user.unique_code}); "
+                f"інших пристроїв завершено: {ended}"
+            ),
+        )
+    )
     try:
         await db.commit()
     except Exception:
         await db.rollback()
         raise
+    return ended
 
 
 async def _touch_shift_activity(db: AsyncSession, shift_id: int) -> None:

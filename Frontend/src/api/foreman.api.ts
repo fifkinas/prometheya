@@ -426,12 +426,21 @@ export const foremanApi = {
      * way out of `must_change_password`, and the only self-service password
      * change in the system — everything else is a director issuing a temporary
      * one to somebody else.
+     *
+     * Two screens call it: the curtain that flag raises, and the password card
+     * in the settings tab of «Мій профіль» («Р-10»). `ended` is how many OTHER
+     * devices the change signed out; the one asking is re-minted in the same
+     * response, so changing a password never signs anybody out of the screen
+     * they are standing on.
      */
     changePin: (currentPin: string, newPin: string) =>
-        api.post<{ status: string; message?: string }>('/api/v1/foreman/change-pin', {
-            current_pin: currentPin,
-            new_pin: newPin,
-        }),
+        api.post<{ status: string; message?: string; ended?: number }>(
+            '/api/v1/foreman/change-pin',
+            {
+                current_pin: currentPin,
+                new_pin: newPin,
+            },
+        ),
 
     // ADDED: shift sync/close (IDOR fixed)
     syncShift: (payload: SyncShiftPayload) =>

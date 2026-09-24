@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.logger import logger
+from core.role_registry import password_2fa_roles
 from core.schemas import post_label
 from database.models import AdminActionLog, Worker
 from services import worker_journal
@@ -64,6 +65,14 @@ def own_profile(worker: Worker) -> dict[str, object]:
         "phone": worker.phone,
         "email": worker.email,
         "editable": ["phone", "email"],
+        # Whether this account signs in with a password at all, which is what
+        # decides whether «Мій профіль» offers to change one («Р-10»). Sent by
+        # the server rather than worked out from a role code on the screen,
+        # for the reason `print_for` exists: this modal is mounted in the
+        # cabinet as well as in the three panels, so a QR-only worker opens it
+        # too, and a client deciding for itself would offer a form the route
+        # refuses. It is the route's own gate, said once.
+        "password_login": worker.system_role in password_2fa_roles(),
     }
 
 

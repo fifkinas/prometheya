@@ -6,6 +6,7 @@ import { Switch, ThemeToggle, useToast } from '@/components/ui';
 import { useUiSettings } from '@/features/auth/hooks/useUiSettings';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { StationPinEditor } from '@/features/workplace/StationPinEditor';
+import PasswordCard from './PasswordCard';
 
 /**
  * «Налаштування» — how this person wants their own screens to look.
@@ -48,6 +49,14 @@ export default function SettingsPanel() {
         },
         onError: (error: Error) =>
             toast.error(error.message || 'Не вдалося зберегти налаштування', 6000),
+    });
+
+    // Whether this account signs in with a password at all. The same query
+    // key «Мій профіль» itself reads, so opening this tab costs no request:
+    // react-query serves the answer the modal already has.
+    const profile = useQuery({
+        queryKey: authKeys.myProfile(),
+        queryFn: authApi.getProfile,
     });
 
     // «З-5b»: the digits this person types at a station. Per ACCOUNT, like the
@@ -98,6 +107,8 @@ export default function SettingsPanel() {
                     description="Зелений фон картки — офіційно, червоний — неофіційно, жовтий — стажер. Фільтр «Оформлення» працює незалежно від цього."
                 />
             </section>
+
+            {profile.data?.password_login && <PasswordCard />}
 
             <section className="flex flex-col gap-3 rounded-md border border-line bg-surface-raised p-4">
                 <div>

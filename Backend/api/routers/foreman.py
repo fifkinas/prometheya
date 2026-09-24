@@ -29,6 +29,7 @@ from core.security import (
     permissions_for,
     resolved_session_id,
     session_expire_minutes,
+    session_id_of,
     session_matches,
     verify_token_safe,
     view_as_target,
@@ -409,15 +410,35 @@ async def deny_foreman_auth(confirm_token: str):
 @router.post("/change-pin", dependencies=[Depends(RateLimit("change_pin", limit=10, window=600))])
 async def change_pin(
     payload: ChangePinRequest,
+    request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(get_current_user),
 ):
+    """Changing your own password, from the curtain or from «Мій профіль».
+
+    Until now PINs were edited by hand in the database -- the system had no
+    supported way to issue or change a password at all. Since «Р-10» this is
+    also the card in «Налаштування»: one route, because the operation is one.
+
+    The cookie is re-minted here rather than in the service, for the reason
+    `POST /auth/sessions/others` states about the same pair: the service ends
+    the other devices and bumps `token_version`, and only a route holds the
+    response that can hand this device a cookie at the new version. Without
+    that line the person would change their password and be signed out of the
+    screen they changed it on -- by their own act, with no explanation.
     """
-    Changing your own password. Until now PINs were edited by hand in the database --
-    the system had no supported way to issue or change a password at all.
-    """
-    await foreman_service.change_own_pin(db, current_user, payload.current_pin, payload.new_pin)
-    return {"status": "success", "message": "Пароль змінено"}
+    keep = session_id_of(request)
+    ended = await foreman_service.change_own_pin(
+        db, current_user, payload.current_pin, payload.new_pin, keep
+    )
+
+    minutes = session_expire_minutes(current_user.system_role)
+    token = create_session_token(
+        current_user, expires_delta=timedelta(minutes=minutes), session_id=keep
+    )
+    response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
+    return {"status": "success", "message": "Пароль змінено", "ended": ended}
 
 
 @router.get("/workers", response_model=list[WorkerResponse])
