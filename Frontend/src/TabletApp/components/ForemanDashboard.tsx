@@ -332,6 +332,7 @@ export default function ForemanDashboard({
                                 othersComments={computed.othersComments}
                                 toggleAttendance={actions.toggleAttendance}
                                 clearAttendance={actions.clearAttendance}
+                                markEverybodyPresent={actions.markEverybodyPresent}
                                 handleHoursChange={actions.handleHoursChange}
                                 handleHoursBlur={actions.handleHoursBlur}
                                 handleMinutesChange={actions.handleMinutesChange}

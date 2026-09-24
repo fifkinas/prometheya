@@ -356,6 +356,17 @@ export const foremanApi = {
         }),
 
     /**
+     * «Скинути явку»: the whole roster present, nine hours («Р-6»).
+     *
+     * A reset, not a toggle — it overwrites what is on each row. Answers how
+     * many rows it wrote, which is what the screen says afterwards.
+     */
+    markEverybodyPresent: (shiftId: number) =>
+        api.post<{ status: string; marked: number }>(
+            `/api/v1/foreman/shift/${shiftId}/attendance/all-present`,
+        ),
+
+    /**
      * Take the mark off entirely — the person goes back to «Не відмічено».
      *
      * Not the same as marking somebody absent, which is a decision payroll pays

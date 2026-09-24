@@ -505,6 +505,24 @@ async def update_attendance(
     return {"status": "success"}
 
 
+@router.post("/shift/{shift_id}/attendance/all-present")
+async def mark_everybody_present(
+    shift_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
+):
+    """«Скинути явку»: the whole roster present, nine hours («Р-6»).
+
+    A reset and not an «all present» toggle — it overwrites whatever is on each
+    row, which is what makes it the repair for a morning marked in the wrong
+    direction as well as the one tap for the ordinary full brigade.
+    """
+    await foreman_service.assert_can_edit_shift(db, shift_id, current_user)
+    written = await foreman_service.mark_everybody_present(db, shift_id, current_user)
+    await manager.notify_dashboard("attendance")
+    return {"status": "success", "marked": written}
+
+
 @router.delete("/shift/{shift_id}/attendance/{worker_id}")
 async def clear_attendance(
     shift_id: int,

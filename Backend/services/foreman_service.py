@@ -5,6 +5,7 @@ import traceback
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -1783,6 +1784,77 @@ async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, dat
     await write_attendance_row(db, shift_id, worker_id, data)
     await _touch_shift_activity(db, shift_id)
     await db.commit()
+
+
+async def mark_everybody_present(db: AsyncSession, shift_id: int, actor: Worker) -> int:
+    """«Скинути явку»: every unlocked roster row present, nine hours («Р-6»).
+
+    The ordinary morning is a full brigade, and the panel made the foreman tap
+    every name for it. This is the one tap, and it is a reset rather than an
+    «all present» button: it overwrites what is already on the row, so a day
+    half-marked in the wrong direction is repaired by it too.
+
+    Nine hours because that is the plant's day everywhere else the number is
+    assumed — `Attendance.hours` defaults to it, the toggle seeds it and
+    `_ensure_self_attendance` writes it.
+
+    Three rows are left alone. **A locked row**, for the reason every other
+    writer leaves it alone: the director has settled that person's day.
+    **The foreman's own**, because «Моя явка» is his own answer and a bulk
+    control must not answer it for him — the submit still refuses a day he has
+    not answered, and that refusal is the point. **Nobody else**: every worker
+    the roster shows him is set, marked or not, present or absent.
+
+    Returns how many rows it wrote, which is what the screen says afterwards.
+    """
+    roster = [w for w in await get_allowed_workers(db, actor) if w.id != actor.id]
+    if not roster:
+        return 0
+
+    locked = set(
+        (
+            await db.execute(
+                select(Attendance.worker_id).where(
+                    Attendance.shift_id == shift_id, Attendance.locked_at.isnot(None)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    written = 0
+    for worker in roster:
+        if worker.id in locked:
+            continue
+        # Through the shared row writer rather than one bulk upsert: it is what
+        # carries the tombstone rule, the `marked_at` stamp and the lock guard,
+        # and a second copy of those would be a second set of rules about them.
+        await write_attendance_row(
+            db,
+            shift_id,
+            worker.id,
+            SimpleNamespace(is_present=True, hours=9, minutes=0, absence_reason=None),
+            edited_by_id=actor.id,
+        )
+        written += 1
+
+    shift_date = (
+        await db.execute(select(Shift.date).where(Shift.id == shift_id))
+    ).scalar_one_or_none()
+    day = shift_date.strftime("%d.%m.%Y") if shift_date else "?"
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type="Явка",
+            description=(
+                f"Скинув явку за {day}: усі присутні по 9 годин — {written} осіб"
+                + (f", закріплених керівництвом не чіпав: {len(locked)}" if locked else "")
+            ),
+        )
+    )
+    await _touch_shift_activity(db, shift_id)
+    await db.commit()
+    return written
 
 
 async def clear_attendance(db: AsyncSession, shift_id: int, worker_id: int, actor: Worker) -> None:

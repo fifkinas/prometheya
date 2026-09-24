@@ -98,6 +98,8 @@ interface AttendanceTabProps {
      * when it is passed.
      */
     clearAttendance?: ((workerId: number) => void) | undefined;
+    /** «Скинути явку» («Р-6»); absent means the button is not drawn. */
+    markEverybodyPresent?: (() => void) | undefined;
     handleHoursChange: (workerId: number, value: string) => void;
     handleHoursBlur: (workerId: number) => void;
     handleMinutesChange: (workerId: number, value: number) => void;
@@ -118,6 +120,7 @@ export default function AttendanceTab({
     othersComments,
     toggleAttendance,
     clearAttendance,
+    markEverybodyPresent,
     handleHoursChange,
     handleHoursBlur,
     handleMinutesChange,
@@ -496,6 +499,15 @@ export default function AttendanceTab({
                         Показано {filteredWorkers.length} з {rosterInTab}
                         {isNarrowed && ` · ${narrowing.join(' · ')}`}
                     </span>
+                    {/* The ordinary morning in one tap («Р-6»). It sits on the
+                        counter line rather than above the list: it is about the
+                        whole roster, which is what that line is about, and the
+                        row of switches below stays about one person each. */}
+                    {markEverybodyPresent && (
+                        <Button variant="secondary" size="md" onClick={markEverybodyPresent}>
+                            Скинути явку
+                        </Button>
+                    )}
                 </div>
 
                 {/* LIST */}

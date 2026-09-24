@@ -159,6 +159,8 @@ function renderTab(overrides: {
     tabCounts?: { present: number; absent: number };
     /** «Зняти відмітку» («Р-5»); absent means the button is not drawn at all. */
     clearAttendance?: (workerId: number) => void;
+    /** «Скинути явку» («Р-6»); absent means the button is not drawn. */
+    markEverybodyPresent?: () => void;
 }) {
     // WorkerInfoModal inside the tab pulls useConfirm, the two presence
     // switches pull a query and a toast, so all three providers wrap it.
@@ -181,6 +183,7 @@ function renderTab(overrides: {
                         othersComments={overrides.othersComments ?? []}
                         toggleAttendance={vi.fn()}
                         clearAttendance={overrides.clearAttendance}
+                        markEverybodyPresent={overrides.markEverybodyPresent}
                         handleHoursChange={vi.fn()}
                         handleHoursBlur={vi.fn()}
                         handleMinutesChange={vi.fn()}
@@ -1065,5 +1068,28 @@ describe('AttendanceTab lets a mark be taken off', () => {
         expect(
             screen.queryByRole('button', { name: 'Зняти відмітку: Іван Коментований' }),
         ).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Скинути явку» («Р-6», owner 20.09.2026): the ordinary morning in one tap.
+ *
+ * It sits on the counter line because it is about the whole roster, which is
+ * what that line is about; the switches below stay about one person each.
+ */
+describe('AttendanceTab offers the whole roster in one tap', () => {
+    it('calls back when the button is pressed', async () => {
+        const reset = vi.fn();
+        renderTab({ markEverybodyPresent: reset });
+
+        await userEvent.click(screen.getByRole('button', { name: 'Скинути явку' }));
+
+        expect(reset).toHaveBeenCalledTimes(1);
+    });
+
+    it('draws nothing where the screen cannot reset a day', () => {
+        renderTab({});
+
+        expect(screen.queryByRole('button', { name: 'Скинути явку' })).not.toBeInTheDocument();
     });
 });

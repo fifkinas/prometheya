@@ -63,6 +63,24 @@ export const useClearAttendanceMutation = () => {
     });
 };
 
+/**
+ * «Скинути явку» («Р-6»): the whole roster present, nine hours.
+ *
+ * No optimistic edit: this writes as many rows as the brigade has, and drawing
+ * a full roster of marks the server may refuse — a locked day, a shift somebody
+ * closed — would put the tablet a whole morning out of step with the truth.
+ * The refetch is what shows the result.
+ */
+export const useMarkEverybodyPresentMutation = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (shiftId: number) => foremanApi.markEverybodyPresent(shiftId),
+        onSettled: () => {
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+        },
+    });
+};
+
 export const useAddWorkLogMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({

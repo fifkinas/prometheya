@@ -8,6 +8,7 @@ import { ApiError } from '@/api/client';
 import { useWorkersQuery, useCurrentShiftQuery } from '@/features/foreman/api/foremanQueries';
 import {
     useClearAttendanceMutation,
+    useMarkEverybodyPresentMutation,
     useUpdateAttendanceMutation,
     useSyncShiftMutation,
     useDeleteWorkerMutation,
@@ -62,6 +63,7 @@ export function useForemanDashboard({
 
     const updateAttMut = useUpdateAttendanceMutation();
     const clearAttMut = useClearAttendanceMutation();
+    const allPresentMut = useMarkEverybodyPresentMutation();
     const syncShiftMut = useSyncShiftMutation();
     const deleteWorkerMut = useDeleteWorkerMutation();
     const reopenShiftMut = useReopenShiftMutation();
@@ -320,6 +322,43 @@ export function useForemanDashboard({
             showStatus,
         ],
     );
+
+    /**
+     * «Скинути явку» — the whole roster present, nine hours («Р-6», 20.09.2026).
+     *
+     * The ordinary morning is a full brigade and the panel asked for a tap per
+     * name. A reset rather than an «all present» button: it overwrites what is
+     * on each row, so a morning marked in the wrong direction is repaired by the
+     * same tap. The foreman's own «Моя явка» and any row the director settled
+     * are left alone by the server.
+     *
+     * The confirm is the house two-button `danger` one with no typed word: the
+     * act is undone by marking people again, and a typed box on something a
+     * foreman may do most mornings teaches him to type past it.
+     */
+    const markEverybodyPresent = useCallback(() => {
+        if (!currentShiftId) return;
+        if (shiftStatus === 'closed' || shiftStatus === 'exported') {
+            showStatus('Зміну вже здано — спершу відкличте звіт', 'warning');
+            return;
+        }
+        void (async () => {
+            const ok = await confirm({
+                title: 'Скинути явку?',
+                message:
+                    'Усі працівники стануть присутніми по 9 годин — уже проставлені години ' +
+                    'та відсутності буде перезаписано. Вашу власну відмітку і ті, що ' +
+                    'закріпило керівництво, це не чіпає.',
+                confirmLabel: 'Скинути явку',
+                danger: true,
+            });
+            if (!ok) return;
+            allPresentMut.mutate(currentShiftId, {
+                onSuccess: (data) => showStatus(`Відмічено присутніми: ${data.marked}`, 'success'),
+                onError: reportMarkError,
+            });
+        })();
+    }, [allPresentMut, confirm, currentShiftId, reportMarkError, shiftStatus, showStatus]);
 
     const sendMark = useCallback(
         (payload: ReturnType<typeof toMarkPayload> & { comment?: string }) => {
@@ -780,6 +819,7 @@ export function useForemanDashboard({
         actions: {
             toggleAttendance,
             clearAttendance,
+            markEverybodyPresent,
             handleHoursChange,
             handleHoursBlur,
             handleMinutesChange,
