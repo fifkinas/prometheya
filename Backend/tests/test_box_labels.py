@@ -63,6 +63,13 @@ class BoxRequest:
         self.date_str = date_str
 
 
+class BatteryPrintRequest:
+    def __init__(self, battery_id, amount, date_str=""):
+        self.battery_id = battery_id
+        self.amount = amount
+        self.date_str = date_str
+
+
 class PreviewRequest:
     def __init__(
         self,
@@ -530,3 +537,87 @@ async def test_the_queued_box_label_carries_the_three_rows_it_was_given(
     text = drain_queue()[0]["ezpl"].decode("cp1251")
     for item in printer_service.box_items("PRO-6S3P", 9, "08.2026"):
         assert f"A{item.font},{item.x},{item.y},{item.mult},{item.mult},0,0,{item.text}" in text
+
+
+# ---------------------------------------------------------------------------
+# The roll the fixed layout was written for («Р-3», owner's photograph 20.09.2026)
+# ---------------------------------------------------------------------------
+#
+# `box_items` and `battery_small_items` place their text at literal coordinates
+# taken off the plant's GoLabel templates for the 65 x 20 roll, and neither has
+# ever read the printer's width. Point the kind at the 30 x 20 badge machine —
+# one dropdown in «Принтери» — and the same bytes run the article off the paper
+# with nothing said anywhere. `box_items` has admitted this in its own docstring
+# since 22.08.2026; what is new is that the routes now refuse instead.
+
+
+@pytest.fixture
+def narrow_roll(monkeypatch):
+    """Point every label kind at the 30 x 20 badge machine, as a dropdown can."""
+    people = printer_for_kind("people")
+    assert (people.width_mm, people.height_mm) == (30, 20)
+    monkeypatch.setattr(printer_service, "printer_for_kind", lambda _kind: people)
+    return people
+
+
+@pytest.mark.asyncio
+async def test_a_box_label_pointed_at_the_badge_roll_is_refused_not_printed(
+    db, make_worker, drain_queue, narrow_roll
+):
+    director = await make_worker(role="super_admin")
+    battery = await make_battery(db, name="PRO-3S4P-21700-EVE50PL-C01")
+
+    with pytest.raises(HTTPException) as refusal:
+        await printer_service.submit_box_print_job(
+            db, BoxRequest(battery.id, units_per_box=9, boxes=4, date_str="08.2026"), director
+        )
+
+    assert refusal.value.status_code == 422
+    assert "30 x 20" in refusal.value.detail and "Працівники" in refusal.value.detail
+    assert "Принтери" in refusal.value.detail, "the sentence names where to repoint the kind"
+    assert drain_queue() == [], "no run is queued when the next would overflow"
+
+
+@pytest.mark.asyncio
+async def test_a_battery_sticker_pointed_at_the_badge_roll_is_refused_too(
+    db, make_worker, drain_queue, narrow_roll
+):
+    director = await make_worker(role="super_admin")
+    battery = await make_battery(db, name="PRO-3S4P-21700-EVE50PL-C01", weight="1,95")
+
+    with pytest.raises(HTTPException) as refusal:
+        await printer_service.submit_battery_print_job(
+            db,
+            BatteryPrintRequest(battery_id=battery.id, amount=2, date_str="24.09.2026"),
+            director,
+        )
+
+    assert refusal.value.status_code == 422
+    assert "PRO-3S4P-21700-EVE50PL-C01" in refusal.value.detail
+    assert drain_queue() == []
+
+
+@pytest.mark.asyncio
+async def test_the_preview_refuses_where_the_print_would(db, drain_queue, narrow_roll):
+    """A picture with the text running past the canvas reads as a rendering quirk."""
+    battery = await make_battery(db, name="PRO-3S4P-21700-EVE50PL-C01")
+
+    with pytest.raises(HTTPException) as refusal:
+        await printer_service.render_label_preview(db, PreviewRequest("box", battery.id))
+
+    assert refusal.value.status_code == 422
+    assert drain_queue() == []
+
+
+@pytest.mark.asyncio
+async def test_the_roll_it_was_written_for_still_prints(db, make_worker, drain_queue):
+    """The guard is the printer, not the article: the same card on 65 x 20."""
+    director = await make_worker(role="super_admin")
+    battery = await make_battery(db, name="PRO-3S4P-21700-EVE50PL-C01")
+
+    result = await printer_service.submit_box_print_job(
+        db, BoxRequest(battery.id, units_per_box=9, boxes=4, date_str="08.2026"), director
+    )
+
+    assert result["labels"] == 4
+    assert len(drain_queue()) == 1

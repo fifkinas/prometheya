@@ -178,6 +178,13 @@ def _refuse_a_name_the_label_cannot_hold(name: str) -> None:
     """
     if title_fits(name):
         return
+    # A card may be named by hand and never parse as an article («Р-3»,
+    # 24.09.2026) — calling that name «артикул» in the refusal sends the person
+    # looking for a cell code and a form factor that the name does not have.
+    if parse(name) is None:
+        raise ValidationError(
+            f"Назва «{name}» має {len(name)} символів, а на велику наклейку 58×40 вміщується {SPEC_TITLE_MAX}. Скоротіть назву"
+        )
     raise ValidationError(
         f"Артикул «{name}» має {len(name)} символів, а на велику наклейку 58×40 вміщується {SPEC_TITLE_MAX}. Скоротіть артикул — наприклад, код елемента або форм-фактор"
     )

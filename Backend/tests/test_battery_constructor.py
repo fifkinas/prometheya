@@ -354,6 +354,59 @@ async def test_an_article_one_character_too_long_for_the_roll_is_refused_by_the_
         BatteryConfigPayload(name=too_long)
 
 
+@pytest.mark.asyncio
+async def test_a_card_named_by_hand_is_refused_as_a_name_not_as_an_article(db, make_worker):
+    """«Р-3», 24.09.2026: the refusal has to name what the person actually typed.
+
+    A card may be named by hand and never parse as an article — that door has
+    been open since the constructor shipped, and «Five NULLs is a legal and
+    meaningful answer» is what `_apply_article` says about it. The refusal did
+    not know that. A thirty-character hand-typed name used to be answered with
+    «Скоротіть артикул — наприклад, код елемента або форм-фактор», which sends the
+    person looking for a cell code and a form factor the name does not contain.
+    """
+    director = await make_worker(role="super_admin")
+    too_long = "Літій-іонний-акумулятор-3S4P"
+    assert len(too_long) == SPEC_TITLE_MAX + 1
+    assert parse(too_long) is None, "this is a name, not an article"
+
+    with pytest.raises(ValidationError) as refusal:
+        await director_batteries.create_battery_config(
+            db, BatteryConfigPayload.model_construct(name=too_long), director
+        )
+
+    assert refusal.value.status_code == 422
+    assert refusal.value.detail.startswith("Назва")
+    assert "Артикул" not in refusal.value.detail
+    assert "28 символів" in refusal.value.detail
+    assert "58×40" in refusal.value.detail
+    assert await _stored(db, too_long) is None
+
+
+@pytest.mark.asyncio
+async def test_a_battery_without_an_article_saves_under_the_name_it_was_given(db, make_worker):
+    """«Р-3»: «нельзя создать батарею без артикула» — you can, and here it is.
+
+    The owner reported it as impossible because of what the only door was called.
+    «Ввести артикул вручну» reads as «type the article yourself», not as «this
+    card may have no article at all». The button says so now; what the server
+    does has not changed, and this test is what says it did not.
+    """
+    director = await make_worker(role="super_admin")
+    name = f"Li-ion-3S4P-{uuid.uuid4().hex[:6]}"
+    assert parse(name) is None
+
+    await director_batteries.create_battery_config(
+        db, BatteryConfigPayload(name=name, norm=4), director
+    )
+
+    card = await _stored(db, name)
+    assert card is not None
+    assert card.name == name
+    # Five NULLs together: the card has no article, and nothing was invented.
+    assert await _parts_of(db, name) == (None, None, None, None, None)
+
+
 # ---------------------------------------------------------------------------
 # The article is the card's identity, and identities do not get edited
 # ---------------------------------------------------------------------------

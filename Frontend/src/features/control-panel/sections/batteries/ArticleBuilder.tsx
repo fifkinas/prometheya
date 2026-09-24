@@ -139,7 +139,7 @@ export default function ArticleBuilder({
                 <div className="flex flex-col gap-2">
                     <Input
                         ref={fieldRef}
-                        label="Артикул"
+                        label="Назва"
                         value={draft.manualName}
                         maxLength={40}
                         // No spaces: an article is one token, and the server
@@ -148,7 +148,7 @@ export default function ArticleBuilder({
                         // card the director believes he typed character for
                         // character, right up to the day the plant has two.
                         onChange={(e) => set({ manualName: e.target.value.replace(/\s/g, '') })}
-                        hint="Наприклад PRO-6S3P-21700-EVE50E-01"
+                        hint="Артикул PRO-6S3P-21700-EVE50E-01 або будь-яка назва — наприклад Li-ion-3S4P"
                     />
 
                     {typed && typedCell && (
@@ -301,7 +301,9 @@ export default function ArticleBuilder({
                         )
                     }
                 >
-                    {draft.manual ? 'Повернутися до конструктора' : 'Ввести артикул вручну'}
+                    {draft.manual
+                        ? 'Повернутися до конструктора'
+                        : 'Ввести назву вручну — можна без артикула'}
                 </Button>
             )}
 

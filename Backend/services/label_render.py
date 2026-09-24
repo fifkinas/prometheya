@@ -155,6 +155,54 @@ class LabelOverflowError(ValueError):
     """
 
 
+def assert_items_fit(items: list[TextItem], printer: PrinterRecord, repair: str) -> None:
+    """Refuse a fixed-coordinate label whose ink would leave the roll.
+
+    `plan_label` searches for a size that fits and refuses when none does. The
+    two labels that are NOT searched — the small battery sticker and the box
+    label — carry the positions the plant's own GoLabel templates use, written
+    down as literals for a 65 x 20 roll. Nothing in them reads the printer's
+    width, so the same bytes go to a 30 mm roll as to a 65 mm one and the text
+    runs off the edge: «visibly on the preview and silently on the paper», as
+    `box_items` has said in its own docstring since 22.08.2026 without anything
+    acting on it. The owner photographed it on 20.09.2026 («Р-3»).
+
+    Two ways to get there, and the sentence names the repair for both: a model
+    name longer than the roll takes, and a label kind pointed at a machine with
+    a narrower roll than the layout was written for.
+
+    Font D only. Its cell is measured off two labels the plant has printed for
+    years; font G's is a reconstruction (see `EZPL_CELLS`), and a guard built on
+    a reconstruction would start refusing the worker badges the plant prints
+    every morning. A G item is skipped, and so is anything at a negative x —
+    neither is a shape this system emits.
+    """
+    limit = printer.width_mm * DOTS_PER_MM
+    cell = EZPL_CELLS["D"][0]
+    for item in items:
+        if item.font != "D" or item.x < 0:
+            continue
+        width = len(item.text) * cell * item.mult
+        if item.x + width <= limit:
+            continue
+        fits = max(0, (limit - item.x) // (cell * item.mult))
+        raise LabelOverflowError(
+            f"Рядок «{item.text}» не вміщається на наклейку "
+            f"{printer.width_mm} x {printer.height_mm} мм принтера «{printer.label_uk}»: "
+            f"{len(item.text)} символів, а входить {fits}. {repair}"
+        )
+
+
+# What to do about it, for the two labels that carry fixed positions. Both
+# repairs are real and the person at the form can only be sure which one they
+# need by looking at the roll, so the sentence offers both in the order they
+# are likely: a name typed too long, then a kind pointing at the wrong machine.
+FIXED_LABEL_REPAIR = (
+    "Скоротіть назву в картці батареї або перевірте, на який принтер спрямовано цей тип "
+    "наклейки: «Принтери» → «Що на якому принтері друкується»."
+)
+
+
 @dataclass(frozen=True)
 class LabelRow:
     """One «підпис: значення» line of a big label."""

@@ -23,11 +23,14 @@ from services.label_render import (
     CELL_H,
     CELL_W,
     DOTS_PER_MM,
+    FIXED_LABEL_REPAIR,
     LINE_PITCH,
     MARGIN_MM,
     MAX_LINE_PITCH,
     LabelOverflowError,
     LabelRow,
+    TextItem,
+    assert_items_fit,
     ezpl_graphic,
     ezpl_text_label,
     label_png,
@@ -38,6 +41,11 @@ from services.label_render import (
 )
 
 SPEC = PrinterRecord("spec", "Великі наклейки", "254607F6", "MOCK", 58, 40, 3, 12, 4)
+# The two other rolls the plant owns, for the fixed-coordinate guard below: the
+# 65 mm one the small sticker and the box label were laid out for, and the 30 mm
+# badge roll that the same bytes silently overran.
+BATTERIES = PrinterRecord("batteries", "Батареї", "254607F5", "MOCK", 65, 20, 3, 12, 4)
+PEOPLE = PrinterRecord("people", "Працівники", "254607F4", "MOCK", 30, 20, 2, 12, 4)
 SPEC_INVERTED = PrinterRecord(
     "spec", "Великі наклейки", "254607F6", "MOCK", 58, 40, 3, 12, 4, graphic_invert=True
 )
@@ -336,3 +344,80 @@ def test_the_printer_card_decides_which_bit_is_black():
     assert header is not None
     span = slice(header.end(), header.end() + int(header.group(1)) * int(header.group(2)))
     assert normal[span] == bytes(byte ^ 0xFF for byte in flipped[span])
+
+
+# ---------------------------------------------------------------------------
+# The fixed-coordinate labels and the roll they were written for («Р-3»)
+# ---------------------------------------------------------------------------
+#
+# `plan_label` searches for a size and refuses when none fits. The small battery
+# sticker and the box label do not search: their coordinates are the plant's own
+# GoLabel positions, written for 65 x 20, and nothing in them ever read the
+# printer's width. The owner photographed the result on 20.09.2026 — an article
+# running off the edge of the paper, with no refusal anywhere. The guard is pure,
+# so it is tested here over hand-built items; the two builders that feed it are
+# tested where they live.
+
+
+def fits_the_width(text: str, printer: PrinterRecord, mult: int = 1) -> bool:
+    """Whether `text` at x=0 stays on `printer`, by the card's own arithmetic."""
+    return len(text) * CELL_W * mult <= printer.width_mm * DOTS_PER_MM
+
+
+def test_ink_that_stays_on_the_roll_is_not_refused():
+    text = "PRO-3S4P-21700-EVE50PL-C01"
+    assert fits_the_width(text, BATTERIES)
+
+    items = [TextItem(font="D", x=0, y=0, mult=1, text=text)]
+    assert assert_items_fit(items, BATTERIES, FIXED_LABEL_REPAIR) is None
+
+
+def test_the_same_ink_on_a_narrower_roll_is_refused_before_the_paper():
+    """The guard is the printer, not the name: identical bytes, two rolls."""
+    text = "PRO-3S4P-21700-EVE50PL-C01"
+    assert not fits_the_width(text, PEOPLE)
+    items = [TextItem(font="D", x=0, y=0, mult=1, text=text)]
+
+    with pytest.raises(LabelOverflowError) as refusal:
+        assert_items_fit(items, PEOPLE, FIXED_LABEL_REPAIR)
+
+    said = str(refusal.value)
+    assert text in said, "the person has to see which line"
+    assert "30 x 20" in said and "Працівники" in said, "and which machine refused"
+    assert "26 символів" in said and "входить 15" in said, "by how much, in characters"
+    assert "Скоротіть назву" in said and "Принтери" in said, "both repairs, in one sentence"
+
+
+def test_an_item_pushed_right_is_measured_from_where_it_starts():
+    """x is not decoration: the box label's second line begins mid-roll."""
+    text = "12345678901234567890"
+    assert fits_the_width(text, BATTERIES)
+    at_zero = [TextItem(font="D", x=0, y=0, mult=1, text=text)]
+    pushed = [TextItem(font="D", x=300, y=0, mult=1, text=text)]
+
+    assert assert_items_fit(at_zero, BATTERIES, FIXED_LABEL_REPAIR) is None
+    with pytest.raises(LabelOverflowError):
+        assert_items_fit(pushed, BATTERIES, FIXED_LABEL_REPAIR)
+
+
+def test_a_doubled_multiplier_doubles_the_width_it_needs():
+    text = "PRO-6S3P-21700-EVE50E-01"
+    single = [TextItem(font="D", x=0, y=0, mult=1, text=text)]
+    doubled = [TextItem(font="D", x=0, y=0, mult=2, text=text)]
+
+    assert assert_items_fit(single, BATTERIES, FIXED_LABEL_REPAIR) is None
+    with pytest.raises(LabelOverflowError):
+        assert_items_fit(doubled, BATTERIES, FIXED_LABEL_REPAIR)
+
+
+def test_the_badge_font_is_left_alone():
+    """Font G's cell is a reconstruction, so a guard on it would refuse real work.
+
+    `EZPL_CELLS["G"]` was never measured off a printed label the way D's was, and
+    the worker badges the plant prints every morning are font G. A guard built on
+    a number nobody verified would start refusing them; it skips G, and the pin
+    here is what keeps somebody from «fixing» that later.
+    """
+    wide = [TextItem(font="G", x=0, y=0, mult=1, text="Ж" * 40)]
+
+    assert assert_items_fit(wide, PEOPLE, FIXED_LABEL_REPAIR) is None

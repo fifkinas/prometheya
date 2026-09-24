@@ -38,6 +38,7 @@ from services.foreman_service import (
     reach_of,
 )
 from services.label_render import (
+    FIXED_LABEL_REPAIR,
     QR_INPUT_MODES_TRIED,
     UNIT_QR_BITMAP,
     UNIT_QR_MODES,
@@ -45,6 +46,7 @@ from services.label_render import (
     LabelOverflowError,
     LabelRow,
     TextItem,
+    assert_items_fit,
     ezpl_field,
     ezpl_graphic,
     ezpl_items,
@@ -907,6 +909,21 @@ async def submit_battery_print_job(db: AsyncSession, request, current_user: Work
     weight: str | None = row[1]
     weight_unit: str | None = row[2]
 
+    # Before the queue, not inside the drain task («Р-3»). The layout is fixed
+    # for a 65 x 20 roll and nothing in it reads the printer's width, so a kind
+    # pointed at a narrower machine — or a name longer than the roll takes —
+    # used to run the text off the edge with nothing said. The drain task has
+    # nobody to say it to; this route has the person at the form.
+    printer = printer_for_kind("battery_small")
+    try:
+        assert_items_fit(
+            battery_small_items(name, weight, request.date_str, weight_unit),
+            printer,
+            FIXED_LABEL_REPAIR,
+        )
+    except LabelOverflowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     await print_queue.put(
         {
             "job_type": "batteries",
@@ -1372,6 +1389,16 @@ async def submit_box_print_job(db: AsyncSession, request, current_user: Worker) 
 
     date_text = request.date_str or default_production_month()
     printer = printer_for_kind("box")
+    # The twin of the guard in `submit_battery_print_job`, for the same reason:
+    # this label's positions are literals for a 65 x 20 roll too. Every run of
+    # the batch carries the same name and date, so one check answers for all of
+    # them and no run is queued if the next would overflow («Р-3»).
+    try:
+        assert_items_fit(
+            box_items(card.name, runs[0].units, date_text), printer, FIXED_LABEL_REPAIR
+        )
+    except LabelOverflowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     for run in runs:
         # Fixed coordinates, so there is nothing to search and nothing that can
         # overflow — the job is built here rather than through `_render_job`,
@@ -1392,6 +1419,21 @@ async def submit_box_print_job(db: AsyncSession, request, current_user: Worker) 
         "labels": labels,
         "runs": [{"units": run.units, "labels": run.labels} for run in runs],
     }
+
+
+async def _fixed_preview(items: list[TextItem], printer: PrinterRecord) -> bytes:
+    """The preview of a fixed-coordinate label, refusing where the print would.
+
+    The picture used to be drawn with the overflowing text simply running past
+    the edge of the canvas, which reads as a rendering quirk rather than as the
+    ruined roll it is. The form now gets the sentence the print route would
+    answer with, before anybody presses the button («Р-3»).
+    """
+    try:
+        assert_items_fit(items, printer, FIXED_LABEL_REPAIR)
+    except LabelOverflowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return await _preview_png(items, printer)
 
 
 async def _preview_png(items: list[TextItem], printer: PrinterRecord) -> bytes:
@@ -1441,7 +1483,7 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
             request.date_str or default_production_month(),
             card.weight_unit,
         )
-        return await _preview_png(items, printer_for_kind("battery_small"))
+        return await _fixed_preview(items, printer_for_kind("battery_small"))
 
     if request.lines is not None:
         title = (request.title or "").strip()
@@ -1458,7 +1500,7 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
 
     if request.kind == "box":
         items = box_items(title, per_box or 1, request.date_str or default_production_month())
-        return await _preview_png(items, printer_for_kind("box"))
+        return await _fixed_preview(items, printer_for_kind("box"))
 
     rows = card_rows
     printer = printer_for_kind("battery_spec")
