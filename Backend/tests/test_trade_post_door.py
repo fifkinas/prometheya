@@ -287,6 +287,49 @@ class TestTheWideDoorIsUntouched:
 
 
 # --------------------------------------------------------------------------
+# What the session says the control may offer
+# --------------------------------------------------------------------------
+
+
+class TestTheSessionShipsTheList:
+    """The cabinet draws the «Посада» control from the session and from nothing
+    else, so the list it offers and the list the save accepts are one list."""
+
+    async def test_a_senior_is_shipped_his_own_trades_posts(self, client, make_worker, auth_cookie):
+        senior = await make_worker("senior", specialization="senior_welder")
+
+        res = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(senior))
+
+        assert res.status_code == 200, res.text
+        assert res.json()["assignable_posts"] == [{"code": "welder", "label_uk": "Зварник"}]
+
+    async def test_a_holder_whose_post_leads_no_section_is_shipped_nothing(
+        self, client, make_worker, auth_cookie
+    ):
+        """«Старший» on a packer's card holds the right and leads nobody — the
+        same shape `print_for` answers «nobody» for. A control drawn on an
+        empty list is a control that can only refuse."""
+        no_trade = await make_worker("senior", specialization="packer")
+
+        res = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(no_trade))
+
+        assert res.status_code == 200, res.text
+        assert res.json()["assignable_posts"] == []
+
+    async def test_a_register_workers_holder_is_shipped_nothing_on_purpose(
+        self, client, make_worker, auth_cookie
+    ):
+        """He edits the whole card from the panel; a control offering four
+        posts would understate what he may do, not protect anybody."""
+        foreman = await make_worker("sub_admin")
+
+        res = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(foreman))
+
+        assert res.status_code == 200, res.text
+        assert res.json()["assignable_posts"] == []
+
+
+# --------------------------------------------------------------------------
 # What the section is worked under
 # --------------------------------------------------------------------------
 

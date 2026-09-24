@@ -53,6 +53,7 @@ from services import (
 )
 from services.admin_authority import has_full_authority
 from services.admin_people import STEALTH_REFUSAL
+from services.admin_posts import trade_line_posts
 from services.photo_service import photo_versions
 from services.role_service import is_management_worker
 from services.spec_order import spec_priority_map, spec_rank
@@ -297,6 +298,24 @@ async def check_session(
     # POST anyway.
     may_end_trial = trainee_promotions.may_end_a_trial(worker)
 
+    # The posts this person may put on somebody else's card, «Р-15»
+    # (24.09.2026). Answered here for the same reason `print_for` is: the
+    # cabinet's person list is the only screen that draws the control, and a
+    # list it worked out for itself from a post code would be the fourth copy
+    # of «which trade is this» in the codebase. Empty for a REGISTER_WORKERS
+    # holder on purpose -- that person edits the whole card from the panel,
+    # and a control offering four posts would understate what he may do.
+    assignable_posts = (
+        [
+            {"code": code, "label_uk": label}
+            for code, label in (await trade_line_posts(db, worker)).items()
+        ]
+        if Permission.ASSIGN_TRADE_POSTS in allowed
+        and Permission.REGISTER_WORKERS not in allowed
+        and reach.kind == "trade"
+        else []
+    )
+
     # The rank of the bundle this person wears, and the screen the phone opens
     # on («Л-2d», fix 7i and fix 8). Both used to be worked out on the client
     # from the role CODE — `SYSTEM_ROLE_RANK` has no row for a post bundle, and
@@ -344,6 +363,12 @@ async def check_session(
         "permissions": [p.value for p in allowed],
         # «plant» | «trade» | «nobody» — see above.
         "print_for": print_for,
+        # The posts the «Посада» control on the cabinet's person list offers,
+        # empty for everybody the control is not drawn for. The route the
+        # control saves through refuses anything outside this list anyway
+        # («Р-15»); shipping it is what keeps a senior from being offered a
+        # post the save will answer with a sentence.
+        "assignable_posts": assignable_posts,
         # «control_panel» | «hr» | «cabinet» — which screen the phone opens on.
         "landing": landing,
         # Whether the cabinet draws the whole-plant roster («Панель бригадира»

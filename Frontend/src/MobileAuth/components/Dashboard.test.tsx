@@ -216,7 +216,7 @@ describe('Dashboard printing for somebody else', () => {
         const user = userEvent.setup();
         const onPrint = vi.fn();
         renderCabinet({
-            printForOthers: { foremanCode: '042', isPrinting: false, onPrint },
+            printForOthers: { foremanCode: '042', assignablePosts: [], isPrinting: false, onPrint },
         });
 
         // Tap one: the tab. Tap two: the face. Tap three: print.
@@ -236,7 +236,12 @@ describe('Dashboard printing for somebody else', () => {
     it('says whose output the labels land in', async () => {
         const user = userEvent.setup();
         renderCabinet({
-            printForOthers: { foremanCode: '042', isPrinting: false, onPrint: vi.fn() },
+            printForOthers: {
+                foremanCode: '042',
+                assignablePosts: [],
+                isPrinting: false,
+                onPrint: vi.fn(),
+            },
         });
 
         await user.click(screen.getByRole('tab', { name: 'Друк' }));
@@ -250,7 +255,7 @@ describe('Dashboard printing for somebody else', () => {
         const user = userEvent.setup();
         const onPrint = vi.fn();
         renderCabinet({
-            printForOthers: { foremanCode: '042', isPrinting: false, onPrint },
+            printForOthers: { foremanCode: '042', assignablePosts: [], isPrinting: false, onPrint },
         });
 
         await user.click(screen.getByRole('tab', { name: 'Друк' }));
@@ -263,7 +268,12 @@ describe('Dashboard printing for somebody else', () => {
     it('keeps its own button out of reach while a run is on its way', async () => {
         const user = userEvent.setup();
         renderCabinet({
-            printForOthers: { foremanCode: '042', isPrinting: true, onPrint: vi.fn() },
+            printForOthers: {
+                foremanCode: '042',
+                assignablePosts: [],
+                isPrinting: true,
+                onPrint: vi.fn(),
+            },
         });
 
         await user.click(screen.getByRole('tab', { name: 'Друк' }));

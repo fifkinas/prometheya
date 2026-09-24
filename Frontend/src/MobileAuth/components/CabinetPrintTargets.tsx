@@ -1,16 +1,28 @@
 import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Printer } from 'lucide-react';
 
 import { Button, Card, Input, Select } from '@/components/ui';
+import { adminApi } from '@/api/admin.api';
+import type { AssignablePost } from '@/api/foreman.api';
+import { foremanKeys } from '@/api/queryKeys';
 import type { PrintRole } from '@/api/staff.api';
+import { getRoleLabel } from '@/lib/roles';
 import PrintTargetList from '@/features/staff/PrintTargetList';
 import { ROLES, clampAmount, printRoleOf, roleHint } from '@/features/staff/printTargets';
 import { useWorkersQuery } from '@/features/foreman/api/foremanQueries';
 import type { PrintForTarget } from '@/MobileAuth/hooks/useMobilePrint';
+import type { WorkerInfo } from '@/types';
 
 export interface PrintForOthers {
     /** Whose roster to ask for — the reader's own payroll number. */
     foremanCode: string;
+    /**
+     * The posts this reader may put on one of these cards, from check-session
+     * («Р-15»). Empty for everybody else, and then the control is not drawn: a
+     * dropdown with nothing in it can only refuse.
+     */
+    assignablePosts: AssignablePost[];
     /** A run is already on its way; paper is irreversible, so the button waits. */
     isPrinting: boolean;
     onPrint: (job: PrintForTarget) => void;
@@ -37,8 +49,14 @@ export interface PrintForOthers {
  * and it is why the dialog opens straight at «Друк» instead of asking
  * «Хто ви сьогодні?» about a man who is not holding the phone.
  */
-export function CabinetPrintTargets({ foremanCode, isPrinting, onPrint }: PrintForOthers) {
+export function CabinetPrintTargets({
+    foremanCode,
+    assignablePosts,
+    isPrinting,
+    onPrint,
+}: PrintForOthers) {
     const workersQuery = useWorkersQuery(foremanCode);
+    const queryClient = useQueryClient();
 
     const [targetCode, setTargetCode] = useState('');
     const [role, setRole] = useState<PrintRole>('solderer');
@@ -48,11 +66,58 @@ export function CabinetPrintTargets({ foremanCode, isPrinting, onPrint }: PrintF
     // field nobody touches is a field in the way of the button below it.
     const [startOpen, setStartOpen] = useState(false);
     const [targetError, setTargetError] = useState<string | null>(null);
+    // The post shown in the «Посада» field. Its own state rather than a read of
+    // the picked row, because the field has to hold what was just chosen while
+    // the roster refetches — a control that snapped back to the old post for
+    // half a second would read as a save that did not happen.
+    const [postCode, setPostCode] = useState('');
+    const [postNotice, setPostNotice] = useState<string | null>(null);
 
     const picked = targetCode
         ? workersQuery.data?.find((w) => w.unique_code === targetCode)
         : undefined;
     const hintedRole = printRoleOf(picked);
+    const mayAssignPosts = assignablePosts.length > 0;
+    const pickedPost = picked?.specialization ?? '';
+
+    const postMutation = useMutation({
+        mutationFn: ({ id, code }: { id: number; code: string; name: string; label: string }) =>
+            adminApi.updateWorkerProfile(id, { specialization: code }),
+        onSuccess: (_res, { name, label }) => {
+            setPostNotice(`${name} — тепер «${label}».`);
+            // The roster is what the next person to open this screen reads,
+            // and the post travels on it.
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
+        },
+    });
+
+    /**
+     * Follow the pick.
+     *
+     * The field shows this person's post when it is one of the caller's to
+     * assign, and nothing when it is not — a trainee's post is on the senior's
+     * roster and is not his to hand out, so showing it selected would offer to
+     * «save» a post the route refuses.
+     */
+    const followPick = (row: WorkerInfo | undefined) => {
+        const post = row?.specialization ?? '';
+        setPostCode(assignablePosts.some((p) => p.code === post) ? post : '');
+        setPostNotice(null);
+        postMutation.reset();
+    };
+
+    const choosePost = (code: string) => {
+        setPostNotice(null);
+        postMutation.reset();
+        setPostCode(code);
+        if (!picked || !code || code === pickedPost) return;
+        postMutation.mutate({
+            id: picked.id,
+            code,
+            name: picked.full_name,
+            label: assignablePosts.find((p) => p.code === code)?.label_uk ?? code,
+        });
+    };
 
     const submit = () => {
         if (!picked) {
@@ -93,20 +158,49 @@ export function CabinetPrintTargets({ foremanCode, isPrinting, onPrint }: PrintF
                         // Re-read on every pick: tapping through three welders
                         // must not carry the second man's hand-changed role
                         // onto the third.
-                        const hinted = printRoleOf(
-                            workersQuery.data?.find((w) => w.unique_code === code),
-                        );
+                        const row = workersQuery.data?.find((w) => w.unique_code === code);
+                        const hinted = printRoleOf(row);
                         if (hinted) setRole(hinted);
+                        followPick(row);
                     }}
                     error={targetError}
                 />
+
+                {mayAssignPosts && (
+                    <div className="flex flex-col gap-1">
+                        <Select
+                            label="Посада"
+                            value={postCode}
+                            disabled={!picked || postMutation.isPending}
+                            onChange={(e) => choosePost(e.target.value)}
+                            options={assignablePosts.map((p) => ({
+                                value: p.code,
+                                label: p.label_uk,
+                            }))}
+                            placeholder={
+                                picked
+                                    ? `Зараз — «${getRoleLabel(pickedPost)}»`
+                                    : 'Спершу оберіть працівника'
+                            }
+                            hint="Ви призначаєте лише посади своєї ділянки. Решту картки редагує бригадир або відділ кадрів."
+                            error={postMutation.isError ? postMutation.error.message : undefined}
+                        />
+                        {/* Always mounted, the sentence inside it conditional:
+                            a live region inserted in the same commit as its
+                            text is routinely not announced. Empty, it is a
+                            flex item of no height. */}
+                        <p aria-live="polite" className="m-0 pl-1 text-sm text-ink">
+                            {postMutation.isPending ? 'Зберігаємо…' : (postNotice ?? '')}
+                        </p>
+                    </div>
+                )}
 
                 <Select
                     label="Роль"
                     value={role}
                     onChange={(e) => setRole(e.target.value as PrintRole)}
                     options={ROLES}
-                    hint={roleHint(hintedRole, !!picked)}
+                    hint={roleHint(hintedRole, !!picked, mayAssignPosts)}
                 />
 
                 <Input

@@ -328,6 +328,13 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                             ? {
                                   printForOthers: {
                                       foremanCode: workerNumber,
+                                      // Empty for everybody the control is not
+                                      // for — the server decides that, exactly
+                                      // as it decides the reach above.
+                                      assignablePosts:
+                                          (session?.status === 'success'
+                                              ? session.assignable_posts
+                                              : undefined) ?? [],
                                       isPrinting:
                                           printLogic.isPrintModalOpen &&
                                           printLogic.printStep === 'PRINTING',

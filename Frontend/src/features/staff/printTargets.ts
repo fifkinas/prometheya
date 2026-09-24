@@ -70,8 +70,19 @@ export const printRoleOf = (worker: WorkerInfo | undefined): PrintRole | null =>
  * task differs from their post often enough (a solderer sent to the welding
  * bench for a morning) that the prefill has to read as a suggestion.
  */
-export const roleHint = (hinted: PrintRole | null, hasPick: boolean): string => {
-    const changed = 'Посаду змінює бригадир або відділ кадрів.';
+export const roleHint = (
+    hinted: PrintRole | null,
+    hasPick: boolean,
+    mayAssignPosts = false,
+): string => {
+    // «Р-15» (24.09.2026): the standing sentence was written when nobody on
+    // this screen could change a post. A senior can now — his own trade's
+    // posts, for his own people — and sending him to the foreman for something
+    // the field beside him does would be the screen lying about itself.
+    // Default false, so the panel's copy does not move.
+    const changed = mayAssignPosts
+        ? 'Посаду цієї людини ви змінюєте в полі «Посада».'
+        : 'Посаду змінює бригадир або відділ кадрів.';
     if (!hasPick) return changed;
     if (hinted) {
         return `Роль підставлено з посади — «${ROLE_LABELS[hinted]}». Змініть, якщо сьогодні він робить інше. ${changed}`;

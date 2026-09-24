@@ -173,6 +173,12 @@ export const CurrentShiftSchema = z.object({
     work_logs: z.array(ServerWorkLogSchema),
 });
 
+/** One row of `assignable_posts` — a post code under its Ukrainian name. */
+export interface AssignablePost {
+    code: string;
+    label_uk: string;
+}
+
 export const SessionCheckSchema = z.object({
     status: z.string(),
     // Present only on success; the error answer carries `detail` instead.
@@ -203,6 +209,21 @@ export const SessionCheckSchema = z.object({
      * reads as «nobody» — offers nothing, refuses nothing.
      */
     print_for: z.enum(['plant', 'trade', 'nobody']).optional(),
+    /**
+     * The posts this person may put on somebody else's card («Р-15»).
+     *
+     * The cabinet's person list draws its «Посада» control from this and from
+     * nothing else, so the list it offers and the list the save accepts are
+     * one list. The server filters it twice — the caller's own trade, and a
+     * post a line worker wears — and answers an empty array for everybody the
+     * control is not drawn for, a `register_workers` holder included: he edits
+     * the whole card from the panel, and four posts would understate that.
+     *
+     * Optional like the fields above: this is also the error answer, and a
+     * phone may be running yesterday's bundle. Absent reads as «nothing», and
+     * then the control is simply not there.
+     */
+    assignable_posts: z.array(z.object({ code: z.string(), label_uk: z.string() })).optional(),
     /**
      * Whether this person may answer «Не пройшов стажування» («К-N16b»).
      *
