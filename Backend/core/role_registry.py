@@ -224,6 +224,15 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # MANAGE_PRODUCTION. Deleting the row for good is not, and
             # `TOP_TIER_ONLY_PERMISSIONS` admits no bundle below this one.
             Permission.ERASE_LABELS,
+            # 24.09.2026, «Р-15» and «Р-16». Both by the same rule: rank 5 and
+            # above hold every right this batch adds, on the morning it is
+            # added, so no screen appears for a foreman before it appears for
+            # the people who answer for him. Neither one opens anything new
+            # here -- REGISTER_WORKERS already assigns any post, and
+            # MANAGE_SYSTEM already opened «Принтери» -- they keep the two
+            # bundles whole now that a narrower holder exists for each.
+            Permission.ASSIGN_TRADE_POSTS,
+            Permission.MANAGE_PRINTERS,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -282,6 +291,15 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # 19.09.2026, «П-8», on the same tier as «Директор» above and for
             # the same reason: the act leaves no way back from any screen.
             Permission.ERASE_LABELS,
+            # 24.09.2026, «Р-15» and «Р-16». Both by the same rule: rank 5 and
+            # above hold every right this batch adds, on the morning it is
+            # added, so no screen appears for a foreman before it appears for
+            # the people who answer for him. Neither one opens anything new
+            # here -- REGISTER_WORKERS already assigns any post, and
+            # MANAGE_SYSTEM already opened «Принтери» -- they keep the two
+            # bundles whole now that a narrower holder exists for each.
+            Permission.ASSIGN_TRADE_POSTS,
+            Permission.MANAGE_PRINTERS,
         ],
     ),
     # The person who settles the working day, one step under the two who own
@@ -339,6 +357,13 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.PRINT_FOR_OTHERS,
             Permission.VIEW_PRODUCTION,
             Permission.MANAGE_PRODUCTION,
+            # 24.09.2026, «Р-15» and «Р-16», the rank-5 rule above. The
+            # printers one does open a screen here: «Принтери» left
+            # MANAGE_SYSTEM, which this bundle never held, and a shift lead
+            # who runs the floor at night is who the plant asks about a
+            # printer that stopped.
+            Permission.ASSIGN_TRADE_POSTS,
+            Permission.MANAGE_PRINTERS,
         ],
     ),
     "sub_admin": RoleRecord(
@@ -465,6 +490,12 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # the trade he marks. Before 11.09.2026 (owner item N4) he saw his
             # welders in the print picker and every print was refused.
             Permission.PRINT_FOR_OTHERS,
+            # Assigning the posts of his own trade, and nothing wider:
+            # «Р-15» (owner, 20.09.2026). Until this he could change nobody's
+            # post at all -- the route asked for REGISTER_WORKERS, which opens
+            # the whole plant and which a senior rightly does not hold -- so
+            # a welder made a welder was a walk to the foreman.
+            Permission.ASSIGN_TRADE_POSTS,
         ],
     ),
     "worker": RoleRecord(

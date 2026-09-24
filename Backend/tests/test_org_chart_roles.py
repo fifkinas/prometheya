@@ -95,6 +95,14 @@ OPERATIONAL_DAY = (
     # not a split — and neither is one of the director's keys below.
     Permission.VIEW_PRODUCTION,
     Permission.MANAGE_PRODUCTION,
+    # 24.09.2026, a7d2e9c4b163 (batch «Р», items «Р-15» and «Р-16»). Neither
+    # is a key of the director's kind, and neither widens what this bundle
+    # could already do: REGISTER_WORKERS above already assigns any post, and
+    # «Принтери» stood behind MANAGE_SYSTEM, which this bundle never held —
+    # so the printers one is a real grant, made by the rule that rank 5 and
+    # above hold every right batch «Р» adds on the morning it adds it.
+    Permission.ASSIGN_TRADE_POSTS,
+    Permission.MANAGE_PRINTERS,
 )
 
 # The keys the shift supervisor deliberately does NOT get, each named because
@@ -146,13 +154,19 @@ def migration():
 
 
 def test_the_shift_lead_holds_exactly_the_operational_day():
-    """Fourteen rights, in order, and not a fifteenth.
+    """Sixteen rights, in order, and not a seventeenth.
 
     Eleven until 11.09.2026, when PRINT_FOR_OTHERS was split off VIEW_ALL_LOGS
     and every bundle that held both that and PRINT_LABELS kept printing for
     others under the new name — a rename of a capability, not a grant. The
     same day batch «З» added the two shop-floor rights, and those ARE a grant:
     the owner's plan names this bundle among the four that run the floor.
+
+    Sixteen since 24.09.2026: batch «Р» set itself the rule that rank 5 and
+    above hold every right it adds, on the morning it adds it, so that no
+    screen appears for a foreman before it appears for the people who answer
+    for him. `assign_trade_posts` opens nothing new here; `manage_printers`
+    does, because «Принтери» left MANAGE_SYSTEM, which this bundle never held.
 
     Equality rather than a subset check: the owner may tick another box in
     «Системні ролі» any morning and that is the point of bundles being data,
@@ -260,13 +274,20 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
     on «Програміст» and nowhere lower, for the same reason as the view-as key
     — the act cannot be undone from any screen, so it belongs to the two
     people who answer for the plant's numbers.
+
+    Twenty-six since 24.09.2026 (batch «Р»): `assign_trade_posts`, which a
+    senior needed and which this bundle could already do through
+    REGISTER_WORKERS, and `manage_printers`, which is «Принтери» split off
+    MANAGE_SYSTEM so a group leader can be handed the machines without the
+    audit log. Neither is a key of the two above — both are held by every
+    bundle of rank 5 and up, by the rule batch «Р» set for itself.
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 24
+    assert len(director.permissions) == 26
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 
@@ -313,6 +334,17 @@ def print_for_others_migration():
 
 
 @pytest.fixture(scope="module")
+def posts_and_sections_migration():
+    """`a7d2e9c4b163`, loaded the same way and for the same reason as above."""
+    path = MIGRATION.parent / "a7d2e9c4b163_posts_and_sections.py"
+    spec = importlib.util.spec_from_file_location("a7d2e9c4b163_posts_and_sections", path)
+    assert spec and spec.loader, path
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
 def production_migration():
     """`a3f7d1c5e982`, loaded the same way and for the same reason as above."""
     path = MIGRATION.parent / "a3f7d1c5e982_production_floor.py"
@@ -323,8 +355,8 @@ def production_migration():
     return module
 
 
-def test_the_migrations_freeze_the_same_fourteen_rights(
-    migration, print_for_others_migration, production_migration
+def test_the_migrations_freeze_the_same_sixteen_rights(
+    migration, print_for_others_migration, production_migration, posts_and_sections_migration
 ):
     """The copies of shape A, compared as text.
 
@@ -343,16 +375,22 @@ def test_the_migrations_freeze_the_same_fourteen_rights(
     is not edited to match; a migration that already ran on the plant is a
     record of what it wrote that day. Later the same day it became three deep:
     a3f7d1c5e982 appends the two shop-floor rights, in the order `Permission`
-    declares them.
+    declares them. Four deep since 24.09.2026: a7d2e9c4b163 appends the two
+    rights of batch «Р», and seeds them here by code because this bundle is one
+    of the three the batch's own rank rule names.
     """
     shipped = [permission.value for permission in BUILTIN_ROLES[SHIFT_LEAD].permissions]
 
     assert SHIFT_LEAD in print_for_others_migration.BUILTIN_HOLDERS
     assert SHIFT_LEAD in production_migration.BUILTIN_HOLDERS
+    assert SHIFT_LEAD in posts_and_sections_migration.TRADE_ASSIGNERS
+    assert SHIFT_LEAD in posts_and_sections_migration.FULL_AUTHORITY
     assert shipped == [
         *migration.SHIFT_LEAD_PERMISSIONS,
         print_for_others_migration.PRINT_FOR_OTHERS,
         *production_migration.RIGHTS,
+        posts_and_sections_migration.ASSIGN_TRADE_POSTS,
+        posts_and_sections_migration.MANAGE_PRINTERS,
     ]
 
 

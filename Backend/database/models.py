@@ -543,6 +543,16 @@ class Role(Base):
         Boolean, default=False, server_default="false", nullable=False
     )
 
+    # Which sections of «Панель керування» this bundle opens («Р-16»,
+    # 24.09.2026). NULL is the rule that held before this column existed:
+    # every section the bundle's own rights already allow. A list narrows that
+    # further and can never widen it -- the per-section permission stays the
+    # floor, and an id the nav does not recognise is simply skipped. The ids
+    # are the client's (`features/control-panel/nav.ts`), which is why there is
+    # no CHECK over them: a section renamed in a deploy would otherwise turn
+    # into a failed migration.
+    control_panel_sections: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
+
     __table_args__ = (
         UniqueConstraint("code", name="uq_roles_code"),
         # The ladder is comparative and small; a rank outside it is a typo that
@@ -641,6 +651,23 @@ class Specialization(Base):
     # the service filters what it finds here against the live dictionary.
     trainee_next_posts: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
 
+    # Which trade a post belongs to («Р-20», 24.09.2026). The trainee picker
+    # asks for the group first and the post second, so the group is what makes
+    # a list of twenty posts answerable on a tablet. NULL means «nobody has
+    # said yet» and is the honest state for most of the dictionary: the
+    # migration filled in only what the repository already knew -- the two
+    # trades from core/print_roles.py and the fixed head of management -- and
+    # left the rest for the head of HR to name on the post card.
+    group_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
+    # The post the picker falls back to when somebody chooses a group and no
+    # post inside it. One per group, and only on a post that has a group:
+    # both halves are constraints below rather than service rules, because the
+    # picker reads this column with no second opinion to fall back on.
+    is_group_default: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+
     __table_args__ = (
         # Named so the central IntegrityError handler can translate a race
         # between two directors adding the same post (invariant 9).
@@ -648,6 +675,77 @@ class Specialization(Base):
         # The owner's English-only rule as schema: no reader has to wonder
         # which alphabet a stored code is in. Labels are free Ukrainian.
         CheckConstraint("code ~ '^[a-z0-9_]+$'", name="ck_specializations_code_slug"),
+        # «Р-20»: the five groups, spelled out here and in the migration that
+        # created them. A sixth would be a code change and a deploy -- which is
+        # the point: a group is read by the trainee picker and by the roster
+        # order, and both would have to learn it.
+        CheckConstraint(
+            "group_code IS NULL OR group_code IN "
+            "('solderer', 'welder', 'handyman', 'feeder', 'management')",
+            name="ck_specializations_group",
+        ),
+        CheckConstraint(
+            "NOT is_group_default OR group_code IS NOT NULL",
+            name="ck_specializations_group_default_in_a_group",
+        ),
+        Index(
+            "uq_specializations_group_default",
+            "group_code",
+            unique=True,
+            postgresql_where=sa_text("is_group_default"),
+        ),
+    )
+
+
+class PostDeletionRequest(Base):
+    """«Видаліть цю посаду» from somebody who may not delete it («Р-16»).
+
+    Below rank 5 the delete button stopped being a delete and became this row:
+    a foreman or a group leader asks, the people who answer for the dictionary
+    are told, and one of them accepts or declines. The alternative -- handing
+    the delete itself further down -- would put an irreversible act behind the
+    rank that has the least context about who still wears the post.
+
+    The post is named by a text copy and not by a foreign key on purpose: an
+    accepted request ends with that row gone from `specializations`, and this
+    row is the record of why. A cascade would erase the answer together with
+    the question.
+
+    One open request per post, by a partial unique index: two foremen asking
+    the same thing twice is one question, and the second asker is told so.
+    """
+
+    __tablename__ = "post_deletion_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    spec_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    spec_label: Mapped[str] = mapped_column(String(120), nullable=False)
+    requested_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_post_deletion_requests_worker", ondelete="SET NULL"),
+        nullable=True,
+    )
+    requested_by_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    reason: Mapped[str] = mapped_column(String(300), server_default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(16), server_default="open", nullable=False)
+    decided_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('open', 'accepted', 'declined')",
+            name="ck_post_deletion_requests_status",
+        ),
+        Index("ix_post_deletion_requests_created_at", "created_at"),
+        Index(
+            "uq_post_deletion_requests_open",
+            "spec_code",
+            unique=True,
+            postgresql_where=sa_text("status = 'open'"),
+        ),
     )
 
 

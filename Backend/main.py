@@ -474,6 +474,22 @@ CONSTRAINT_MESSAGES = {
     # the code -- a director editing a row has no reason to know the literals.
     "ck_printers_last_condition": "Невідомий стан принтера",
     "ck_printers_condition_pair": ("Стан принтера записують разом із часом, коли його прочитали"),
+    # Batch «Р», items «Р-15», «Р-16» and «Р-20»: who may assign a post, what a
+    # bundle opens in the panel, and which group a post belongs to. The first
+    # two are read by a foreman on a phone, so they name the screen to go to
+    # rather than the column that refused.
+    "ck_post_deletion_requests_status": "Невідомий стан запиту на видалення посади",
+    "uq_post_deletion_requests_open": "Запит на видалення цієї посади вже відкрито",
+    "fk_post_deletion_requests_worker": "Такого працівника немає — оновіть сторінку",
+    "ck_specializations_group": (
+        "Група посади — паяльники, зварники, різноробочі, фідери або керівництво"
+    ),
+    "ck_specializations_group_default_in_a_group": (
+        "Посадою за замовчуванням може бути лише посада, якій задано групу"
+    ),
+    "uq_specializations_group_default": (
+        "У цій групі вже є посада за замовчуванням — спершу зніміть позначку з неї"
+    ),
 }
 
 

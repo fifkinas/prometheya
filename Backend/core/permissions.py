@@ -195,6 +195,26 @@ class Permission(str, Enum):
     # named. Appended rather than inserted: PERMISSION_ORDER is declaration
     # order, and a matrix whose columns move is one nobody can tick a box in.
     ERASE_LABELS = "erase_labels"
+    # Assigning a post to somebody on one's own section of the floor: a senior
+    # welder makes his welder a welder, and nothing else. «Р-15» (owner,
+    # 20.09.2026: «старший повинен могти змінити посаду своїм»).
+    #
+    # Deliberately not REGISTER_WORKERS cut smaller. That right opens the
+    # whole plant -- registering, the dossier, every post in the dictionary --
+    # and a senior needs one route over the people he already leads. So the
+    # route accepts either right, and under this one the service refuses a
+    # target outside `foreman_service.reach_of` and a post outside the
+    # caller's own trade. Held by somebody with no trade it reaches nobody,
+    # the PRINT_FOR_OTHERS rule above.
+    ASSIGN_TRADE_POSTS = "assign_trade_posts"
+    # The printers: the ones in the server room, the ones that stand at a
+    # table, their agents and their test prints. Split off MANAGE_SYSTEM on
+    # 24.09.2026 («Р-16») so that a group leader can be given the machines
+    # without the audit log, the kiosk password and the retention settings
+    # that MANAGE_SYSTEM also opens. Seeded to every bundle that already held
+    # MANAGE_SYSTEM, so nobody lost a screen on the morning of the split.
+    # Appended rather than inserted: PERMISSION_ORDER is declaration order.
+    MANAGE_PRINTERS = "manage_printers"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -239,4 +259,6 @@ PERMISSION_LABELS = {
     Permission.MANAGE_PRODUCTION: "Керує виробництвом: столи, поточний виріб, брак",
     Permission.VIEW_AS_OTHER: "Дивиться сайт очима іншого",
     Permission.ERASE_LABELS: "Стирає етикетки назавжди",
+    Permission.ASSIGN_TRADE_POSTS: "Призначає посади своєї ділянки",
+    Permission.MANAGE_PRINTERS: "Керує принтерами столів і сервера",
 }

@@ -343,7 +343,7 @@ def test_password_2fa_roles_is_exactly_management_plus_senior():
         assert role in ROLE_PERMISSIONS, f"{role} входить без QR, але прав не має"
 
 
-# The rights a senior holds that a line worker does not. Three, and each was
+# The rights a senior holds that a line worker does not. Four, and each was
 # granted for a stated reason:
 #
 # - PRINT_TRAINEE_LABELS, on the owner's instruction in batch 11: a trainee
@@ -358,23 +358,32 @@ def test_password_2fa_roles_is_exactly_management_plus_senior():
 #   because the route asked for VIEW_ALL_LOGS. The right was split off that
 #   read right rather than the read right handed over, so it reaches his
 #   roster and nothing more.
+# - ASSIGN_TRADE_POSTS, 24.09.2026 («Р-15», from the owner's list of 20.09).
+#   Until it existed he could change nobody's post at all: the route asked for
+#   REGISTER_WORKERS, which opens the whole plant and which a senior rightly
+#   does not hold, so making a welder a welder was a walk to the foreman. Like
+#   PRINT_FOR_OTHERS above it is a narrow right rather than a wide one handed
+#   down — the service refuses a target outside his own roster and a post
+#   outside his own trade.
 SENIOR_EXTRAS = {
     Permission.PRINT_TRAINEE_LABELS,
     Permission.SUBMIT_REPORTS,
     Permission.PRINT_FOR_OTHERS,
+    Permission.ASSIGN_TRADE_POSTS,
 }
 
 
-def test_senior_rights_are_a_workers_plus_three_named_extras():
+def test_senior_rights_are_a_workers_plus_four_named_extras():
     """
     The senior role carries the password login and nothing else that management
     has. The moment its permission list drifts further from the worker's than
     the lines above admit, it has silently become a fourth management tier
     nobody designed — so the difference is spelled out rather than allowed.
 
-    The set went from two to three on 11.09.2026 with printing for others, and
-    that third extra still is not management: without VIEW_ALL_LOGS it stops
-    at the senior's own roster.
+    The set went from two to three on 11.09.2026 with printing for others and
+    from three to four on 24.09.2026 with assigning his own trade's posts.
+    Neither extra is management: without VIEW_ALL_LOGS both stop at the
+    senior's own roster.
     """
     extra = set(ROLE_PERMISSIONS["senior"]) - set(ROLE_PERMISSIONS["worker"])
     assert extra == SENIOR_EXTRAS

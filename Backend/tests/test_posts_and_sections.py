@@ -1,0 +1,311 @@
+"""a7d2e9c4b163 («Р-15», «Р-16», «Р-20»): the constants it froze and the rules it added.
+
+Two halves. The first reads the migration as a module and holds its frozen
+copies against the living code they were copied from — a migration has to
+reproduce 24 September 2026 forever, so it spells its literals out, and the
+price of that is a file that can silently drift from the map it was copied out
+of. Each pin below names what drift would cost.
+
+The second half tries every constraint the file added against a row it has to
+throw out, and asserts the refusal by the constraint's NAME — that name is what
+`integrity_error_handler` looks up in CONSTRAINT_MESSAGES, so a refusal from
+the wrong constraint puts the wrong sentence on a director's screen. Rows go in
+as raw SQL inside a savepoint: the ORM is not the only writer these rules exist
+against, and the test's own transaction has to survive each refusal.
+"""
+
+import importlib.util
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
+from core.permissions import PERMISSION_LABELS, Permission
+from core.print_roles import PRINT_ROLE_BY_POST
+from core.role_registry import BUILTIN_ROLES, SUPERVISOR_RANK
+from main import CONSTRAINT_MESSAGES
+from services.foreman_service import SENIOR_TRADES
+
+# asyncio_mode is `auto` (pytest.ini), so async tests need no marker of their own.
+pytestmark = pytest.mark.db
+
+VERSIONS = Path(__file__).resolve().parent.parent / "alembic" / "versions"
+STEM = "a7d2e9c4b163_posts_and_sections"
+
+
+def load(stem: str) -> ModuleType:
+    """A migration as a module, read by path -- `alembic/versions` is not a package."""
+    spec = importlib.util.spec_from_file_location(stem, VERSIONS / f"{stem}.py")
+    assert spec and spec.loader, stem
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+MIGRATION = load(STEM)
+
+
+async def refusal(db, sql: str, **params) -> str | None:
+    """Run `sql` in a savepoint, expect the database to refuse it, and name
+    the constraint that did."""
+    with pytest.raises(IntegrityError) as caught:
+        async with db.begin_nested():
+            await db.execute(text(sql), params)
+    diag = getattr(caught.value.orig, "diag", None)
+    return getattr(diag, "constraint_name", None)
+
+
+async def accepted(db, sql: str, **params):
+    async with db.begin_nested():
+        return await db.execute(text(sql), params)
+
+
+async def one(db, sql: str, **params):
+    return (await db.execute(text(sql), params)).scalar_one()
+
+
+class TestTheFrozenCopies:
+    """What the file spelled out, against what it was spelled out of."""
+
+    def test_the_trade_groups_agree_with_the_map_that_decides_a_label(self):
+        """
+        `GROUP_BY_POST` says a welder is in the welders' group; `PRINT_ROLE_BY_POST`
+        says a welder prints a welder's label. They are two statements of the same
+        fact about the same post, and the migration copied the second to make the
+        first. If they ever disagree, the dictionary groups a person one way and the
+        tablet prints for him another — so the copy is held against the original
+        here rather than trusted.
+        """
+        for post, role in PRINT_ROLE_BY_POST.items():
+            assert MIGRATION.GROUP_BY_POST.get(post) == role, post
+        trades = {
+            post
+            for post, group in MIGRATION.GROUP_BY_POST.items()
+            if group in (MIGRATION.GROUP_WELDER, MIGRATION.GROUP_SOLDERER)
+        }
+        assert trades == set(PRINT_ROLE_BY_POST)
+
+    def test_every_group_the_backfill_names_is_a_group_the_check_admits(self):
+        """A backfill that wrote a group the CHECK refuses would abort the deploy at
+        half past six, after the rights had already been seeded."""
+        assert set(MIGRATION.GROUP_BY_POST.values()) <= set(MIGRATION.POST_GROUPS)
+        assert set(MIGRATION.GROUP_DEFAULT_POSTS) <= set(MIGRATION.POST_GROUPS)
+
+    def test_a_groups_default_post_is_the_one_that_carries_its_name(self):
+        """The defaults are derived, not chosen: the post whose code IS the group's
+        name. That is true of all four trade groups and of none of management, which
+        is never offered to a trainee anyway. A hand-picked default here would be a
+        seed set, and a seed set is a decision the head of HR makes."""
+        for group, post in MIGRATION.GROUP_DEFAULT_POSTS.items():
+            assert post == group, group
+        assert MIGRATION.GROUP_MANAGEMENT not in MIGRATION.GROUP_DEFAULT_POSTS
+
+    def test_the_senior_posts_are_the_posts_the_service_calls_senior(self):
+        """Arm two of the seed reaches a post base through this list. Let it drift
+        from `foreman_service.SENIOR_TRADES` and a senior appointed under the newer
+        name gets the right on the builtin bundle he does not wear."""
+        assert set(MIGRATION.SENIOR_POSTS) == set(SENIOR_TRADES)
+
+    def test_the_bundles_seeded_by_code_are_builtin_and_near_the_top(self):
+        """«Р-16»'s rule: rank 5 and above hold every right this batch adds, on the
+        morning it is added. A code here that is not builtin would seed a bundle a
+        director had made and could rename."""
+        for code in MIGRATION.FULL_AUTHORITY:
+            bundle = BUILTIN_ROLES[code]
+            assert bundle.is_builtin
+            assert bundle.rank >= SUPERVISOR_RANK, code
+        assert set(MIGRATION.TRADE_ASSIGNERS) == set(MIGRATION.FULL_AUTHORITY) | {"senior"}
+
+    def test_the_two_rights_are_the_two_the_enum_gained(self):
+        assert Permission.ASSIGN_TRADE_POSTS.value == MIGRATION.ASSIGN_TRADE_POSTS
+        assert Permission.MANAGE_PRINTERS.value == MIGRATION.MANAGE_PRINTERS
+        assert Permission.ASSIGN_TRADE_POSTS in PERMISSION_LABELS
+        assert Permission.MANAGE_PRINTERS in PERMISSION_LABELS
+
+    def test_every_constraint_the_file_names_has_a_sentence(self):
+        """`integrity_error_handler` looks the name up, and a miss falls back on
+        «Дані не відповідають правилам системи» -- a sentence that names neither
+        the cause nor the repair."""
+        for name in (
+            MIGRATION.CK_GROUP,
+            MIGRATION.CK_GROUP_DEFAULT,
+            MIGRATION.UQ_GROUP_DEFAULT,
+            MIGRATION.CK_REQUEST_STATUS,
+            MIGRATION.UQ_REQUEST_OPEN,
+        ):
+            assert name in CONSTRAINT_MESSAGES, name
+
+
+class TestTheGroupsRefuseWhatTheyMust:
+    """The three rules on `specializations`, each by the name of its constraint."""
+
+    async def test_a_sixth_group_is_refused(self, db):
+        name = await refusal(
+            db,
+            "INSERT INTO specializations (code, label_uk, default_role_code, group_code) "
+            "VALUES ('p_test_kuznia', 'Тест групи', 'worker', 'kuznia')",
+        )
+        assert name == MIGRATION.CK_GROUP
+
+    async def test_a_default_post_outside_every_group_is_refused(self, db):
+        name = await refusal(
+            db,
+            "INSERT INTO specializations (code, label_uk, default_role_code, is_group_default) "
+            "VALUES ('p_test_stray', 'Тест замовчування', 'worker', true)",
+        )
+        assert name == MIGRATION.CK_GROUP_DEFAULT
+
+    async def test_a_second_default_inside_one_group_is_refused(self, db):
+        """By the index, not by the service: the trainee picker reads this column
+        with nothing to fall back on, so «which of the two» may never be a question
+        the database can be asked."""
+        group = await one(
+            db,
+            "SELECT group_code FROM specializations WHERE is_group_default "
+            "ORDER BY display_order, id LIMIT 1",
+        )
+        name = await refusal(
+            db,
+            "INSERT INTO specializations "
+            "(code, label_uk, default_role_code, group_code, is_group_default) "
+            "VALUES ('p_test_second', 'Другий за замовчуванням', 'worker', :group, true)",
+            group=group,
+        )
+        assert name == MIGRATION.UQ_GROUP_DEFAULT
+
+    async def test_a_post_with_a_group_and_no_default_is_accepted(self, db):
+        """The ordinary shape: most of the dictionary carries a group and no
+        default, and the two CHECKs above must not stand in its way."""
+        await accepted(
+            db,
+            "INSERT INTO specializations (code, label_uk, default_role_code, group_code) "
+            "VALUES ('p_test_plain', 'Звичайна посада', 'worker', 'handyman')",
+        )
+
+
+class TestTheDeletionRequests:
+    """«Видалити посаду» below rank 5 is a request somebody answers."""
+
+    async def test_a_state_outside_the_three_is_refused(self, db):
+        name = await refusal(
+            db,
+            "INSERT INTO post_deletion_requests (spec_code, spec_label, requested_by_name, "
+            "status) VALUES ('packer', 'Пакувальник', 'Бригадир Вручну', 'розглядається')",
+        )
+        assert name == MIGRATION.CK_REQUEST_STATUS
+
+    async def test_one_open_request_per_post(self, db):
+        """Two foremen asking the same thing is one question. The second asker is
+        told so by the index rather than adding a second line for one decision."""
+        await accepted(
+            db,
+            "INSERT INTO post_deletion_requests (spec_code, spec_label, requested_by_name) "
+            "VALUES ('p_test_req', 'Тест запиту', 'Бригадир Вручну')",
+        )
+        name = await refusal(
+            db,
+            "INSERT INTO post_deletion_requests (spec_code, spec_label, requested_by_name) "
+            "VALUES ('p_test_req', 'Тест запиту', 'Груп Лідер Вручну')",
+        )
+        assert name == MIGRATION.UQ_REQUEST_OPEN
+
+    async def test_an_answered_request_frees_the_post_to_be_asked_about_again(self, db):
+        """The index is partial on «open», so a declined request does not block the
+        next one -- a post refused in March may be asked about again in June."""
+        await accepted(
+            db,
+            "INSERT INTO post_deletion_requests (spec_code, spec_label, requested_by_name, "
+            "status, decided_by_name, decided_at) VALUES ('p_test_again', 'Тест повтору', "
+            "'Бригадир Вручну', 'declined', 'Директор Вручну', NOW())",
+        )
+        await accepted(
+            db,
+            "INSERT INTO post_deletion_requests (spec_code, spec_label, requested_by_name) "
+            "VALUES ('p_test_again', 'Тест повтору', 'Бригадир Вручну')",
+        )
+
+
+class TestWhatTheSeedLeftBehind:
+    """The rows the deploy wrote, read back from the database it wrote them to."""
+
+    async def test_the_senior_may_assign_a_post_and_so_may_everyone_above_him(self, db):
+        held = {
+            row[0]
+            for row in (
+                await db.execute(
+                    text(
+                        "SELECT role_code FROM role_permissions "
+                        "WHERE permission_code = :right AND role_code = ANY(:codes)"
+                    ),
+                    {
+                        "right": Permission.ASSIGN_TRADE_POSTS.value,
+                        "codes": list(MIGRATION.TRADE_ASSIGNERS),
+                    },
+                )
+            ).all()
+        }
+        assert held == set(MIGRATION.TRADE_ASSIGNERS)
+
+    async def test_the_senior_posts_own_bundle_holds_it_too(self, db):
+        """Since «Д1» a live senior wears his post's own clone, so a right that
+        reached the builtin `senior` alone would change nothing on the floor."""
+        bases = await one(
+            db,
+            "SELECT count(*) FROM roles r JOIN specializations s "
+            "ON s.default_role_code = r.code WHERE r.is_post_base AND s.code = ANY(:posts)",
+            posts=list(MIGRATION.SENIOR_POSTS),
+        )
+        seeded = await one(
+            db,
+            "SELECT count(*) FROM role_permissions rp JOIN roles r ON r.code = rp.role_code "
+            "JOIN specializations s ON s.default_role_code = r.code "
+            "WHERE rp.permission_code = :right AND r.is_post_base AND s.code = ANY(:posts)",
+            right=Permission.ASSIGN_TRADE_POSTS.value,
+            posts=list(MIGRATION.SENIOR_POSTS),
+        )
+        assert seeded == bases
+
+    async def test_nobody_lost_a_screen_when_the_printers_left_manage_system(self, db):
+        """Every bundle that opened «Принтери» through MANAGE_SYSTEM opens it through
+        the new right. A bundle missed here is a foreman who came in on the morning
+        of the deploy to a tab that had gone."""
+        missed = await one(
+            db,
+            "SELECT count(*) FROM role_permissions rp WHERE rp.permission_code = :system "
+            "AND NOT EXISTS (SELECT 1 FROM role_permissions m WHERE m.role_code = rp.role_code "
+            "AND m.permission_code = :printers)",
+            system=Permission.MANAGE_SYSTEM.value,
+            printers=Permission.MANAGE_PRINTERS.value,
+        )
+        assert missed == 0
+
+    async def test_the_section_list_is_null_everywhere_but_the_one_bundle_seeded(self, db):
+        """NULL is the rule that held before the column existed -- every section the
+        bundle's rights already allow. Anything else here would have narrowed a
+        panel nobody asked to narrow."""
+        listed = {
+            row[0]
+            for row in (
+                await db.execute(
+                    text("SELECT code FROM roles WHERE control_panel_sections IS NOT NULL")
+                )
+            ).all()
+        }
+        lead_base = await one(
+            db,
+            "SELECT default_role_code FROM specializations WHERE code = :post",
+            post=MIGRATION.LEAD_POST,
+        )
+        assert listed <= {lead_base}
+
+    async def test_an_empty_section_list_is_refused_as_a_shape_nobody_means(self, db):
+        """Not by a constraint -- the ids are the client's nav and carry none -- but
+        by the repair, which is what the deploy runs. The shape is still worth a
+        test: «жодного розділу» and «усі, які дозволяють права» are different
+        answers, and only one of them is spellable."""
+        emptied = await one(
+            db, "SELECT count(*) FROM roles WHERE cardinality(control_panel_sections) = 0"
+        )
+        assert emptied == 0
