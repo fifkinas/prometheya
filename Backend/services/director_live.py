@@ -155,7 +155,22 @@ async def get_live_attendance_board(
         # worker has nothing actionable on a LIVE board; their hours still
         # reach payroll through the export's outer join.
         .join(Worker, Attendance.worker_id == Worker.id)
-        .where(Attendance.shift_id.in_(shift_ids))
+        .where(
+            Attendance.shift_id.in_(shift_ids),
+            # And the same for somebody archived after the morning marks
+            # («Р-8», owner 20.09.2026). His card was a tile on the conflict
+            # board that opened an archived dossier — a disagreement nobody
+            # could act on, about a person who no longer works here. The rule
+            # matches the foremen filter above, word for word: the archive is
+            # a fact about employment, not a visibility setting.
+            #
+            # **The hours of that morning are still exported and still paid.**
+            # `had_left_before` excludes only `archived_at.date() < work_date`,
+            # so a person marked at nine and archived at noon keeps that day's
+            # rows in the day merge and in the workbook; from the next day they
+            # are gone. This board is management's live view, not the record.
+            Worker.archived_at.is_(None),
+        )
     )
     attendances = res_att.all()
 

@@ -22,14 +22,15 @@ today whatever the picker said, so a director reading last Friday was told
 nobody had started.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import select
 
-from core.timeutils import today_kyiv
+from core.timeutils import KYIV_TZ, today_kyiv
 from database.models import Attendance, Shift
 from services import director_service
+from services.employment_dates import had_left_before
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -301,3 +302,51 @@ async def test_a_day_of_only_drafts_reads_as_an_empty_board(
 
     with_drafts = await _board(client, auth_cookie(director), drafts=True)
     assert any(r["worker_id"] == worker.id for r in with_drafts)
+
+
+async def test_somebody_archived_after_the_morning_marks_leaves_the_board(
+    db, make_worker, make_shift
+):
+    """«Р-8», owner 20.09.2026.
+
+    A person marked at nine and archived at noon stayed on the conflict board as
+    a tile that opened an archived dossier: a disagreement nobody could act on,
+    about somebody who no longer works here. The rule now matches the foremen
+    filter beside it — the archive is a fact about employment.
+    """
+    foreman = await make_worker(role="sub_admin")
+    stays = await make_worker(role="worker")
+    leaves = await make_worker(role="worker")
+    shift = await make_shift(foreman, status="closed")
+    for worker in (stays, leaves):
+        db.add(
+            Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9, minutes=0)
+        )
+    await db.flush()
+
+    _, before = await director_service.get_live_attendance_board(db, today_kyiv())
+    assert {leaves.id, stays.id} <= {row["worker_id"] for row in before}
+
+    leaves.archived_at = datetime.now(KYIV_TZ)
+    await db.flush()
+
+    _, after = await director_service.get_live_attendance_board(db, today_kyiv())
+    ids = {row["worker_id"] for row in after}
+    assert stays.id in ids
+    assert leaves.id not in ids
+
+
+async def test_that_mornings_hours_are_still_owed_and_still_exported(db, make_worker, make_shift):
+    """The board is management's live view; the export is the record.
+
+    `had_left_before` excludes only somebody archived BEFORE the work date, so
+    the hours of the morning somebody was dismissed are still merged, still in
+    the workbook and still paid. Taking the tile off the board must not be read
+    as taking the day off the payroll.
+    """
+    worker = await make_worker(role="worker")
+    worker.archived_at = datetime.now(KYIV_TZ)
+    await db.flush()
+
+    assert not had_left_before(worker, today_kyiv()), "dismissed today is not «left before today»"
+    assert had_left_before(worker, today_kyiv() + timedelta(days=1)), "and gone from tomorrow"
