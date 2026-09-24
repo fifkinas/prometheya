@@ -128,6 +128,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/health_service.py` — whether the database, Redis and the scheduler are alive
 - `Backend/services/heartbeat.py` — the outward pulse that lets an outage be noticed from outside
 - `Backend/services/host_metrics.py` — the processor, memory and disk figures on the system card
+- `Backend/services/idle_watch.py` — the 15-minute job that tells a trade's foremen and seniors about a bound person with no scans past the threshold — `notify_idle_workers`, `idle_text`
 - `Backend/services/instruction_service.py` — the instruction base: filing, ordering, attachments — `list_instructions`, `create_instruction`
 - `Backend/services/journal_retention.py` — the monthly pass over the action journal, and nothing else — `purge_cosmetic_entries`
 - `Backend/services/kiosk_service.py` — the shared tablet password: read it, change it, reset it — `change_kiosk_password`, `reset_kiosk_password`
@@ -194,6 +195,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/passwords.py` — pure: hashing and verifying a management password — `hash_secret`, `verify_secret`, `verify_and_upgrade_secret`
 - `Backend/core/permissions.py` — pure: the permission enum and its Ukrainian labels — `Permission`
 - `Backend/core/plural.py` — pure: the Ukrainian count form of a number — `plural`
+- `Backend/core/post_groups.py` — the four trades and management a post belongs to, and their names — `POST_GROUP_LABELS`, `group_label`, `MANAGEMENT_GROUP`
 - `Backend/core/print_roles.py` — pure: which sticker series a post suggests — `print_role_for`, `production_role_for`
 - `Backend/core/printer_condition.py` — pure: a printer status code turned into a Ukrainian sentence
 - `Backend/core/printer_registry.py` — the printers and label kinds as data, with the image's floor under them — `refresh_printers`, `printer_for_kind`
