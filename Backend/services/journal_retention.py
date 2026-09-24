@@ -1,33 +1,31 @@
-"""The monthly pass over the action journal, and deleting one line by hand.
+"""The monthly pass over the action journal, and nothing else.
 
-Two different powers, deliberately in one file so the difference is on one
-screen:
+`purge_cosmetic_entries` is the whole module now, and it is a rule rather than a
+power: it can only ever touch rows the DATABASE has marked cosmetic
+(`admin_action_logs.keep_forever`, a generated column), and only those older
+than `retention_settings.cosmetic_journal_days`. It cannot be told to delete
+anything else, because it does not take an argument. It writes a journal line
+about what it did, and that line is itself «Журнал» — not cosmetic, and kept
+forever.
 
-`purge_cosmetic_entries` is the rule — it can only ever touch rows the DATABASE
-has marked cosmetic (`admin_action_logs.keep_forever`, a generated column), and
-only those older than `retention_settings.cosmetic_journal_days`. It cannot be
-told to delete anything else, because it does not take an argument.
-
-`delete_entry` is the exception — one row, named by id, by a person holding
-`DELETE_ACTION_LOGS`, which is seeded to «Програміст» and to nobody else. It
-works on any row, `keep_forever` included, and that is the point: it exists for
-the line that should never have been written, not for tidying up.
-
-Both write a journal line about what they did. A journal that can lose rows
-without saying so is not a journal, and the line they write is itself
-«Журнал» — not cosmetic, and therefore kept forever.
+**Deleting one line by hand is gone («Р-9», owner 20.09.2026.)** `delete_entry`
+stood beside the purge here as the named exception: one row, by id, by a holder
+of `DELETE_ACTION_LOGS`, on any row including `keep_forever` ones, for the line
+that should never have been written. The owner's instruction is that no line
+comes out of the journal at all, and one hand-removable row is one more way for
+a record to be wrong than a record should have. What the purge does stands: it
+is a retention window over rows the schema itself calls cosmetic, not a choice
+anybody makes about a particular line.
 """
 
 from datetime import timedelta
 
-from fastapi import HTTPException
 from sqlalchemy import delete, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.logger import logger
-from core.timeutils import now_kyiv, to_kyiv
+from core.timeutils import now_kyiv
 from database.config import AsyncSessionLocal
-from database.models import AdminActionLog, Worker
+from database.models import AdminActionLog
 from services import retention_settings
 
 # The action type both of them write under. Not in COSMETIC_ACTIONS, so the
@@ -99,43 +97,3 @@ async def purge_cosmetic_entries() -> int:
             await db.rollback()
             logger.exception("[ЖУРНАЛ] Failed to purge cosmetic entries")
             raise
-
-
-async def delete_entry(db: AsyncSession, entry_id: int, actor: Worker) -> dict:
-    """Deletes one journal line, and writes down that it did.
-
-    The replacement line names the id, the type, the author and the day — and
-    deliberately NOT the description. Keeping the text would make the deletion
-    a no-op with extra steps; keeping everything around it is what lets somebody
-    reading the journal next year see that a line was here and go and ask.
-    """
-    entry = (
-        await db.execute(select(AdminActionLog).where(AdminActionLog.id == entry_id))
-    ).scalar_one_or_none()
-    if entry is None:
-        raise HTTPException(status_code=404, detail="Запис журналу не знайдено")
-
-    # A deletion record that can itself be deleted is a loop with no bottom.
-    # One step is refused rather than the whole chain: nothing stops the holder
-    # of this right from deleting the record of an OLDER deletion, and that is
-    # accepted — what is refused is the tidy-up-your-own-tracks move.
-    if entry.action_type == JOURNAL_ACTION:
-        raise HTTPException(
-            status_code=409,
-            detail="Це запис про видалення — його видалити не можна",
-        )
-
-    when = to_kyiv(entry.timestamp).strftime("%d.%m.%Y") if entry.timestamp else "без дати"
-    marker = AdminActionLog(
-        admin_name=actor.full_name,
-        action_type=JOURNAL_ACTION,
-        description=(
-            f"Видалено запис журналу №{entry.id}: «{entry.action_type}», "
-            f"автор {entry.admin_name}, {when}"
-        ),
-    )
-    await db.delete(entry)
-    db.add(marker)
-    await db.commit()
-    logger.info("[ЖУРНАЛ] %s deleted entry %d", actor.full_name, entry_id)
-    return {"deleted_id": entry_id}

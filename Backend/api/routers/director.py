@@ -29,7 +29,6 @@ from services import (
     export_job,
     export_settings,
     host_metrics,
-    journal_retention,
     payments,
     retention_settings,
     worker_requests,
@@ -1577,23 +1576,6 @@ async def get_action_logs(
     """The plant's action journal — management only."""
     data = await director_service.get_action_logs(db, limit)
     return {"status": "success", "data": data}
-
-
-@router.delete("/action-logs/{entry_id}")
-async def delete_action_log(
-    entry_id: int,
-    db: AsyncSession = Depends(get_db),
-    # Its own right, and not MANAGE_SYSTEM above. Reading the journal is what
-    # management does; removing a line from it is what the person who
-    # maintains the system does, and «Директор» is who the journal is a record
-    # OF. c8f3d1a7b264 seeds DELETE_ACTION_LOGS to «Програміст» and nowhere
-    # else — the owner can still tick it elsewhere from «Системні ролі», which
-    # is the point of rights being data.
-    current_user: Worker = Depends(RequirePermission(Permission.DELETE_ACTION_LOGS)),
-):
-    """Removes one journal line, leaving a line saying that it did."""
-    data = await journal_retention.delete_entry(db, entry_id, current_user)
-    return {"status": "success", **data}
 
 
 class PayDaysRequest(BaseModel):

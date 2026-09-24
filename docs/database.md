@@ -432,12 +432,13 @@ older than thirty days.
   the monthly pass reads it the opposite way from every other reader: the oldest
   of a shrinking minority. The majority of rows are `keep_forever` and have no
   business in that index.
-- **One row can still be deleted by hand**, through `DELETE
-  /director/action-logs/{id}` behind `delete_action_logs` — seeded to
-  «Програміст» and to nobody else, the single right «Директор» does not hold.
-  It works on `keep_forever` rows too; that is the point of it. Both mechanisms
-  write a «Журнал» line about what they did, and that line is itself never
-  cosmetic, so the record of a deletion outlives what it recorded.
+- **No row is deleted by hand any more** («Р-9», the owner, 20.09.2026).
+  `DELETE /director/action-logs/{id}` behind `delete_action_logs` removed one
+  line by id, `keep_forever` rows included, and that was the point of it; the
+  route and the service function are gone, and the right stays only as the
+  marker separating «Програміст» from «Директор» (`docs/auth.md`). The monthly
+  pass is the whole mechanism now, and the «Журнал» line it writes about itself
+  is never cosmetic, so the record of a purge outlives what it purged.
 
 ## One person's journal (`worker_journal`, `b5d8e2c1a794`)
 

@@ -233,10 +233,13 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # whoever holds it. A rank of 7 would have made the programmer unremovable
     # by the person paying for the plant, which is the wrong way round.
     #
-    # It holds every right «Директор» holds plus DELETE_ACTION_LOGS, and that
-    # one right is the reason the bundle exists at all: erasing a line of the
-    # journal is maintenance, not management, and management should not be able
-    # to edit the record of what management did.
+    # It holds every right «Директор» holds plus DELETE_ACTION_LOGS. That one
+    # right was the reason the bundle exists at all: erasing a line of the
+    # journal was maintenance, not management, and management should not be
+    # able to edit the record of what management did. Since «Р-9» (the owner,
+    # 20.09.2026) nothing may erase a line, so the right opens no route — it
+    # stays as the marker of that difference, and the ladder below is what the
+    # bundle is now for in practice.
     "programmer": RoleRecord(
         code="programmer",
         label_uk="Програміст",
@@ -270,11 +273,11 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.MANAGE_PRODUCTION,
             # 11.09.2026, f1b3c5e7a802 («К-N15»); «Директор» joined it on
             # 12.09.2026 («К-N15b», the owner's question 7). It is NOT the
-            # DELETE_ACTION_LOGS case after all: erasing a journal line is a
-            # right the journal's own subject may not hold, while wearing a
-            # screen read-only writes nothing. So DELETE_ACTION_LOGS above is
-            # once again the single right that makes this bundle more than
-            # «Директор» — which is what the comment on this bundle says.
+            # DELETE_ACTION_LOGS case: erasing a journal line was a right the
+            # journal's own subject may not hold, while wearing a screen
+            # read-only writes nothing. So DELETE_ACTION_LOGS above stays the
+            # single member that makes this bundle more than «Директор», even
+            # now that it opens nothing.
             Permission.VIEW_AS_OTHER,
             # 19.09.2026, «П-8», on the same tier as «Директор» above and for
             # the same reason: the act leaves no way back from any screen.

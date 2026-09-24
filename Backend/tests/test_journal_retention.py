@@ -6,11 +6,12 @@ up»: «журнал целиком не чистится никогда». What
 the rest unreadable — a replaced photograph, a corrected telephone number, a
 reset password — and only once it is a month old.
 
-Two mechanisms, two different shapes of test below:
+One mechanism now, and one door that was closed («Р-9», owner 20.09.2026):
 
 * the **monthly pass**, which takes no argument and therefore cannot be aimed;
-* the **single deletion**, `DELETE /director/action-logs/{id}`, which can be
-  aimed at anything and is held by «Програміст» alone.
+* `DELETE /director/action-logs/{id}`, which could be aimed at anything and was
+  held by «Програміст» alone, is **gone** — the last group below pins that the
+  route answers nothing, for anybody.
 
 The third group is the one that catches the mistake nobody would notice: that
 `keep_forever` is computed by PostgreSQL, so no writer anywhere — ORM, raw SQL
@@ -250,115 +251,30 @@ class TestTheGeneratedColumn:
         assert "timestamp" in definition
 
 
-# --- one line, by hand -------------------------------------------------------
+# --- the door that was closed ------------------------------------------------
 
 
-class TestDeletingOneEntry:
-    async def test_a_foreman_cannot(self, client, db, make_worker, auth_cookie):
-        entry = await _write(db, "Явка", days_old=1)
-        foreman = await make_worker(role="sub_admin")
+class TestDeletingOneEntryIsGone:
+    """«Записи из журнала не должны удаляться» (the owner, 20.09.2026).
 
-        res = await client.delete(ROUTE.format(id=entry.id), headers=auth_cookie(foreman))
+    The route, `journal_retention.delete_entry` and the bin on every row of
+    «Журнал дій» went together. `DELETE_ACTION_LOGS` stays in the registry
+    because it is the one right that separates «Програміст» from «Директор»
+    and two structural tests read it as that marker, but it now opens nothing:
+    a holder of it is refused exactly like everybody else.
+    """
 
-        assert res.status_code == 403, res.text
-        assert entry.id in await _survivors(db)
-
-    async def test_not_even_the_owner_of_the_plant(self, client, db, make_worker, auth_cookie):
-        """`delete_action_logs` is the single right «Програміст» holds and
-        «Директор» does not — the one thing the top of the ladder cannot do to
-        its own audit trail. It is an editable row in «Системні ролі» like
-        every other, so this pins the DEFAULT, not a ceiling."""
-        entry = await _write(db, "Явка", days_old=1)
-        owner = await make_worker(role="super_admin")
-
-        res = await client.delete(ROUTE.format(id=entry.id), headers=auth_cookie(owner))
-
-        assert res.status_code == 403, res.text
-
-    async def test_the_programmer_may(self, client, db, make_worker, auth_cookie):
-        entry = await _write(db, "Профіль", days_old=1)
-        programmer = await make_worker(role="programmer")
-
-        entry_id = entry.id
-        res = await client.delete(ROUTE.format(id=entry_id), headers=auth_cookie(programmer))
-
-        assert res.status_code == 200, res.text
-        assert res.json()["deleted_id"] == entry_id
-        assert entry_id not in await _survivors(db)
-
-    async def test_it_leaves_a_line_saying_a_line_went(self, client, db, make_worker, auth_cookie):
-        entry = await _write(db, "Профіль", days_old=1, description="Телефон: 067… → 050…")
-        entry_id = entry.id
-        programmer = await make_worker(role="programmer", full_name="Петренко П.")
-
-        await client.delete(ROUTE.format(id=entry_id), headers=auth_cookie(programmer))
-
-        marker = (
-            (
-                await db.execute(
-                    select(AdminActionLog)
-                    .where(AdminActionLog.action_type == JOURNAL_ACTION)
-                    .order_by(AdminActionLog.id.desc())
-                )
-            )
-            .scalars()
-            .first()
-        )
-        assert marker is not None
-        assert f"№{entry_id}" in marker.description
-        assert "Профіль" in marker.description
-        assert marker.admin_name == "Петренко П."
-        # And NOT the text. Keeping it would make the deletion a no-op with
-        # extra steps; keeping everything AROUND it is what lets a reader next
-        # year see that a line was here and go and ask about it.
-        assert "067" not in marker.description
-
-    async def test_a_line_that_is_not_there(self, client, make_worker, auth_cookie):
-        programmer = await make_worker(role="programmer")
-
-        res = await client.delete(ROUTE.format(id=999_999_999), headers=auth_cookie(programmer))
-
-        assert res.status_code == 404, res.text
-
-    async def test_the_record_of_a_deletion_cannot_itself_be_deleted(
+    async def test_the_route_does_not_exist_even_for_the_programmer(
         self, client, db, make_worker, auth_cookie
     ):
-        """One step is refused, not the whole chain: deleting the record of an
-        OLDER deletion is allowed and accepted. What is refused is the
-        tidy-up-your-own-tracks move — delete a line, then the line about it."""
-        entry = await _write(db, "Профіль", days_old=1)
-        programmer = await make_worker(role="programmer")
-        await client.delete(ROUTE.format(id=entry.id), headers=auth_cookie(programmer))
-        db.expunge_all()
-
-        marker = (
-            (
-                await db.execute(
-                    select(AdminActionLog)
-                    .where(AdminActionLog.action_type == JOURNAL_ACTION)
-                    .order_by(AdminActionLog.id.desc())
-                )
-            )
-            .scalars()
-            .first()
-        )
-        assert marker is not None
-
-        res = await client.delete(ROUTE.format(id=marker.id), headers=auth_cookie(programmer))
-
-        assert res.status_code == 409, res.text
-        assert marker.id in await _survivors(db)
-
-    async def test_the_hand_may_reach_what_the_monthly_pass_may_not(
-        self, client, db, make_worker, auth_cookie
-    ):
-        """The whole point of the exception: it works on a `keep_forever` row.
-        It exists for the line that should never have been written."""
-        entry = await _write(db, "Ролі", days_old=1)
+        entry = await _write(db, "Явка", days_old=1)
         entry_id = entry.id
         programmer = await make_worker(role="programmer")
 
         res = await client.delete(ROUTE.format(id=entry_id), headers=auth_cookie(programmer))
 
-        assert res.status_code == 200, res.text
-        assert entry_id not in await _survivors(db)
+        assert res.status_code in (404, 405), res.text
+        assert entry_id in await _survivors(db)
+
+    async def test_the_service_no_longer_offers_a_way_to_delete_one_row(self):
+        assert not hasattr(journal_retention, "delete_entry")

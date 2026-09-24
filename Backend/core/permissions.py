@@ -123,18 +123,23 @@ class Permission(str, Enum):
     # touch the audit log or system settings, and that is also the whole shape
     # of «Керівник зміни» — the panel without the system behind it.
     ACCESS_CONTROL_PANEL = "access_control_panel"
-    # Erasing one row of the audit journal, and nothing else in it.
+    # Held by «Програміст» and by nobody else — and, since «Р-9» (the owner,
+    # 20.09.2026), opening nothing.
     #
-    # Deliberately not part of MANAGE_SYSTEM, which «Директор» holds: the
-    # journal is the record of what management did, and a record its subjects
-    # can edit is not a record. It is seeded to «Програміст» alone — the one
-    # bundle whose job is the system rather than the plant — and the deletion
-    # itself is journalled, so the hole it leaves has a name against it.
+    # It used to gate `DELETE /director/action-logs/{id}`: one row of the audit
+    # journal by hand, deliberately outside MANAGE_SYSTEM because the journal is
+    # the record of what management did and a record its subjects can edit is
+    # not a record. The owner's instruction is that no line leaves the journal
+    # at all, so the route, the service function and the bin on every row went
+    # together. What still shortens the journal is the monthly pass over rows
+    # the DATABASE marks cosmetic (`journal_retention`), which answers to no
+    # right because nobody aims it.
     #
-    # It exists at all because the journal now keeps most of its rows forever
-    # (see the monthly purge in scheduler_service): «tidy it up later» stopped
-    # being an option, so removing one wrong line needs to be possible on
-    # purpose rather than by wiping the table.
+    # The member stays because it is the one difference between «Програміст»
+    # and «Директор», and two structural tests read it as exactly that marker
+    # (test_view_as, test_hr_authority_and_programmer). Removing it would
+    # rewrite the ladder those tests describe, which is not what «no line
+    # leaves the journal» asked for. Its label says so on screen.
     DELETE_ACTION_LOGS = "delete_action_logs"
     # Printing labels under somebody else's payroll number. Split off
     # VIEW_ALL_LOGS on 11.09.2026 (owner item N4): the mobile print route asked
@@ -228,7 +233,7 @@ PERMISSION_LABELS = {
     Permission.ASSIGN_ROLES: "Призначає набори прав людям",
     Permission.MANAGE_SYSTEM: "Керує системою: налаштування, скидання явки за день",
     Permission.ACCESS_CONTROL_PANEL: "Відкриває панель керування",
-    Permission.DELETE_ACTION_LOGS: "Видаляє записи з журналу дій",
+    Permission.DELETE_ACTION_LOGS: "Службовий ключ «Програміста» — нічого не відкриває",
     Permission.PRINT_FOR_OTHERS: "Друкує етикетки за інших",
     Permission.VIEW_PRODUCTION: "Бачить виробництво за сканами",
     Permission.MANAGE_PRODUCTION: "Керує виробництвом: столи, поточний виріб, брак",

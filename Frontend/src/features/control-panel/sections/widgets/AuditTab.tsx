@@ -1,19 +1,10 @@
 import { useMemo, useState } from 'react';
-import { ShieldCheck, Trash2, User } from 'lucide-react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ShieldCheck, User } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 
 import { directorApi, type ActionLog } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
-import {
-    Card,
-    EmptyState,
-    Input,
-    Pagination,
-    TabPanel,
-    Tabs,
-    useConfirm,
-    useToast,
-} from '@/components/ui';
+import { Card, EmptyState, Input, Pagination, TabPanel, Tabs } from '@/components/ui';
 
 /**
  * «Журнал дій» — who did what, and when.
@@ -83,58 +74,24 @@ const haystack = (log: ActionLog) =>
 const PAGE_SIZE = 20;
 
 /**
- * @param canDelete holds `delete_action_logs` — «Програміст» and nobody else.
- *   The bin is not merely disabled for everybody else, it is absent: a control
- *   that says «you may not» on every screen it appears on is noise on all but
- *   one of them.
+ * Read-only, for everybody who reaches it («Р-9», owner 20.09.2026).
+ *
+ * There was a bin on every row, drawn for `delete_action_logs` holders. The
+ * owner's instruction is that no line leaves the journal, so the button, the
+ * route behind it and the service function are gone. What still shortens the
+ * journal is the monthly pass over rows the database itself marks cosmetic —
+ * a replaced photograph, a corrected telephone number — and that is a window,
+ * not a choice about a particular line.
  */
-export default function AuditTab({ canDelete = false }: { canDelete?: boolean }) {
+export default function AuditTab() {
     const [tab, setTab] = useState<TabId>('all');
     const [query, setQuery] = useState('');
     const [page, setPage] = useState(1);
-
-    const toast = useToast();
-    const confirm = useConfirm();
-    const queryClient = useQueryClient();
 
     const { data: logs = [] } = useQuery({
         queryKey: directorKeys.actionLogs(),
         queryFn: () => directorApi.getActionLogs(),
     });
-
-    const deleteMutation = useMutation({
-        mutationFn: (entryId: number) => directorApi.deleteActionLog(entryId),
-        // Refetched rather than spliced out of the cache: the server writes a
-        // NEW line saying the old one is gone, so the list after a deletion is
-        // not the list before it minus one row.
-        onSuccess: () => {
-            void queryClient.invalidateQueries({ queryKey: directorKeys.actionLogs() });
-        },
-        onError: (error: Error) => toast.error(error.message || 'Не вдалося видалити запис', 6000),
-    });
-
-    const askAndDelete = async (log: ActionLog) => {
-        const agreed = await confirm({
-            title: `Видалити запис №${log.id}?`,
-            // The text of the line is quoted back, because «запис №412» is not
-            // something anybody can check against what they meant to delete.
-            message: (
-                <>
-                    <span className="block font-semibold text-ink">{log.desc}</span>
-                    <span className="mt-1 block text-sm">
-                        {log.admin} · {log.time}
-                    </span>
-                    <span className="mt-2 block text-sm">
-                        У журналі залишиться рядок про те, що цей запис видалили. Скасувати не
-                        можна.
-                    </span>
-                </>
-            ),
-            confirmLabel: 'Видалити',
-            danger: true,
-        });
-        if (agreed) deleteMutation.mutate(log.id);
-    };
 
     // Searched first, so the counts on the tabs describe what the search found
     // rather than what the journal holds. A badge reading 12 beside a tab
@@ -245,26 +202,8 @@ export default function AuditTab({ canDelete = false }: { canDelete?: boolean })
                                             {log.action} · {log.time}
                                         </span>
                                     </div>
-                                    <div className="flex items-start justify-between gap-3">
-                                        <div className="text-ink-muted text-sm leading-relaxed">
-                                            {log.desc}
-                                        </div>
-                                        {canDelete && (
-                                            <button
-                                                type="button"
-                                                onClick={() => void askAndDelete(log)}
-                                                disabled={deleteMutation.isPending}
-                                                // Named per row, because a page
-                                                // of twenty «Видалити» buttons
-                                                // tells a screen reader nothing
-                                                // about which row it is on.
-                                                aria-label={`Видалити запис №${log.id}`}
-                                                title="Видалити запис"
-                                                className="-my-1 -mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors duration-100 hover:bg-danger/10 hover:text-danger disabled:opacity-50"
-                                            >
-                                                <Trash2 size={16} aria-hidden="true" />
-                                            </button>
-                                        )}
+                                    <div className="text-ink-muted text-sm leading-relaxed">
+                                        {log.desc}
                                     </div>
                                 </div>
                             ))}

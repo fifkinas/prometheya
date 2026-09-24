@@ -328,7 +328,7 @@ export default function ControlPanel() {
                 <SystemTab />
             </TabPanel>
             <TabPanel id="audit" active={activeTab}>
-                <AuditTab canDelete={permissions.includes('delete_action_logs')} />
+                <AuditTab />
             </TabPanel>
         </AppShell>
     );

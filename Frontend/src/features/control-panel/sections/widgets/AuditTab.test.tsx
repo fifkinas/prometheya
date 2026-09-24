@@ -9,7 +9,7 @@ import { directorApi, type ActionLog } from '@/api/director.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
 vi.mock('@/api/director.api', () => ({
-    directorApi: { getActionLogs: vi.fn(), deleteActionLog: vi.fn() },
+    directorApi: { getActionLogs: vi.fn() },
 }));
 
 /**
@@ -33,7 +33,7 @@ const log = (over: Partial<ActionLog> = {}): ActionLog => ({
 const manyLogs = (count: number, over: Partial<ActionLog> = {}) =>
     Array.from({ length: count }, (_, i) => log({ desc: `Дія ${i + 1}`, ...over }));
 
-function renderTab(canDelete = false) {
+function renderTab() {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -44,7 +44,7 @@ function renderTab(canDelete = false) {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<AuditTab canDelete={canDelete} />, { wrapper });
+    return render(<AuditTab />, { wrapper });
 }
 
 describe('AuditTab', () => {
@@ -290,115 +290,15 @@ describe('AuditTab', () => {
         expect(screen.queryByText('Відмітив зміну')).not.toBeInTheDocument();
     });
 
-    describe('deleting one line', () => {
-        it('offers no bin to somebody without the right', async () => {
-            vi.mocked(directorApi.getActionLogs).mockResolvedValue([log({ desc: 'Єдина дія' })]);
+    it('draws no bin on any row, for anybody', async () => {
+        // «Р-9», owner 20.09.2026: no line leaves the journal. The route, the
+        // service function and the button went together; a `delete_action_logs`
+        // holder sees the same read-only list as everybody else.
+        vi.mocked(directorApi.getActionLogs).mockResolvedValue([log({ desc: 'Єдина дія' })]);
 
-            renderTab();
-            await waitFor(() => expect(screen.getByText('Єдина дія')).toBeInTheDocument());
+        renderTab();
+        await waitFor(() => expect(screen.getByText('Єдина дія')).toBeInTheDocument());
 
-            // Absent rather than disabled: a control that says «you may not» on
-            // every screen but one is noise on all of them.
-            expect(
-                screen.queryByRole('button', { name: /Видалити запис/ }),
-            ).not.toBeInTheDocument();
-        });
-
-        it('asks before it deletes, quoting the line back', async () => {
-            vi.mocked(directorApi.getActionLogs).mockResolvedValue([
-                log({ id: 412, desc: 'Змінено телефон' }),
-            ]);
-            vi.mocked(directorApi.deleteActionLog).mockResolvedValue({
-                status: 'success',
-                deleted_id: 412,
-            });
-
-            const user = userEvent.setup();
-            renderTab(true);
-            await waitFor(() => expect(screen.getByText('Змінено телефон')).toBeInTheDocument());
-
-            await user.click(screen.getByRole('button', { name: 'Видалити запис №412' }));
-
-            const dialog = screen.getByRole('dialog');
-            expect(dialog).toHaveTextContent('Видалити запис №412?');
-            expect(dialog).toHaveTextContent('Змінено телефон');
-            expect(directorApi.deleteActionLog).not.toHaveBeenCalled();
-
-            await user.click(within(dialog).getByRole('button', { name: 'Видалити' }));
-
-            expect(directorApi.deleteActionLog).toHaveBeenCalledWith(412);
-        });
-
-        it('leaves the line alone when the question is answered no', async () => {
-            vi.mocked(directorApi.getActionLogs).mockResolvedValue([
-                log({ id: 7, desc: 'Змінено телефон' }),
-            ]);
-
-            const user = userEvent.setup();
-            renderTab(true);
-            await waitFor(() => expect(screen.getByText('Змінено телефон')).toBeInTheDocument());
-
-            await user.click(screen.getByRole('button', { name: 'Видалити запис №7' }));
-            await user.click(
-                within(screen.getByRole('dialog')).getByRole('button', { name: 'Скасувати' }),
-            );
-
-            expect(directorApi.deleteActionLog).not.toHaveBeenCalled();
-            expect(screen.getByText('Змінено телефон')).toBeInTheDocument();
-        });
-
-        it('says why the server refused instead of looking like it worked', async () => {
-            // Invariant 29: a write the server refused is never reported as done.
-            // The server refuses the record OF a deletion with a 409, and that
-            // sentence is the only thing that explains why the row is still there.
-            vi.mocked(directorApi.getActionLogs).mockResolvedValue([
-                log({ id: 9, action: 'Журнал', desc: 'Видалено запис журналу №8' }),
-            ]);
-            vi.mocked(directorApi.deleteActionLog).mockRejectedValue(
-                new Error('Це запис про видалення — його видалити не можна'),
-            );
-
-            const user = userEvent.setup();
-            renderTab(true);
-            await waitFor(() =>
-                expect(screen.getByText('Видалено запис журналу №8')).toBeInTheDocument(),
-            );
-
-            await user.click(screen.getByRole('button', { name: 'Видалити запис №9' }));
-            await user.click(
-                within(screen.getByRole('dialog')).getByRole('button', { name: 'Видалити' }),
-            );
-
-            expect(
-                await screen.findByText('Це запис про видалення — його видалити не можна'),
-            ).toBeInTheDocument();
-            expect(screen.getByText('Видалено запис журналу №8')).toBeInTheDocument();
-        });
-
-        it('re-reads the journal afterwards rather than crossing the row out', async () => {
-            // The server writes a NEW line saying the old one is gone, so the
-            // journal after a deletion is not the journal before it minus a row.
-            vi.mocked(directorApi.getActionLogs)
-                .mockResolvedValueOnce([log({ id: 5, desc: 'Змінено фото' })])
-                .mockResolvedValue([
-                    log({ id: 6, action: 'Журнал', desc: 'Видалено запис журналу №5' }),
-                ]);
-            vi.mocked(directorApi.deleteActionLog).mockResolvedValue({
-                status: 'success',
-                deleted_id: 5,
-            });
-
-            const user = userEvent.setup();
-            renderTab(true);
-            await waitFor(() => expect(screen.getByText('Змінено фото')).toBeInTheDocument());
-
-            await user.click(screen.getByRole('button', { name: 'Видалити запис №5' }));
-            await user.click(
-                within(screen.getByRole('dialog')).getByRole('button', { name: 'Видалити' }),
-            );
-
-            expect(await screen.findByText('Видалено запис журналу №5')).toBeInTheDocument();
-            expect(screen.queryByText('Змінено фото')).not.toBeInTheDocument();
-        });
+        expect(screen.queryByRole('button', { name: /Видалити/ })).not.toBeInTheDocument();
     });
 });

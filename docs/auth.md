@@ -618,7 +618,7 @@ The raise is one number and four consequences, and each one had to be built:
 2. **`ASSIGN_ROLES` was split off `MANAGE_SYSTEM`.** The raise buys nothing without a way to put a bundle on the card, and the only right that did that was `MANAGE_SYSTEM` — which is also the audit log, the printer registry and «скинути явку за день», deliberately withheld from her on 21.08.2026. So «putting a named bundle on a person» became a right of its own, exactly as `manage_posts`, `export_salary` and `override_attendance` were before it. It is **not** «editing what a bundle contains»; that is still `MANAGE_SYSTEM` and the three write routes on `/admin/roles` did not move. `GET /admin/roles` did, because a Select cannot be filled from a list its user is refused.
     The seed follows the capability, not a roster of names: every bundle already holding `manage_system` gets it, plus `hr` by name. Nobody gained a screen and nobody lost one. «Бригадир» never held `manage_system` and does not get it — a foreman who can hand out bundles below his own rank is a foreman promoting his friends.
     The right is a door, not a licence. Everything behind it still goes through the rank ladder in `services/admin_authority.py`, so HR may grant bundles strictly below rank 4 and no others.
-3. **«Програміст» — `programmer`, rank 6**, holding every right «Директор» holds plus `DELETE_ACTION_LOGS` — the right to erase one row of the audit journal, and nothing else in it. The right ships here; the route it guards arrives with the journal batch. It stands at full authority *on purpose*: that is the tier where equals manage equals, and a bundle nobody can demote is a bundle the person paying for the plant cannot remove. `DELETE_ACTION_LOGS` is seeded to this bundle and no other — not to «Директор», who is who the journal is a record **of**. Like every right it is data, so the owner can still tick it elsewhere from «Системні ролі»; a migration may not.
+3. **«Програміст» — `programmer`, rank 6**, holding every right «Директор» holds plus `DELETE_ACTION_LOGS`, which was the right to erase one row of the audit journal and nothing else in it. Since «Р-9» (20.09.2026) it opens no route and stays as the marker of that one difference — see «`DELETE_ACTION_LOGS` — a key that no longer opens a door» below. The bundle stands at full authority *on purpose*: that is the tier where equals manage equals, and a bundle nobody can demote is a bundle the person paying for the plant cannot remove. The code is seeded here and to no other bundle — not to «Директор», who is who the journal is a record **of**. Like every right it is data, so the owner can still tick it elsewhere from «Системні ролі»; a migration may not.
 4. **HR may hand «Програміст» out, and may not take it back.** The one upward grant in the system, so she can onboard whoever keeps the plant running without waiting for the owner to be at a computer. It is *named*, not computed — `UPWARD_GRANTABLE_ROLES` in `services/admin_authority.py` — so it cannot spread to a foreman by arithmetic. The one-way-ness is not a second rule: `assert_can_manage` runs before `role_grant_refusal` in `set_worker_role`, so the moment the bundle lands the person is rank 6, and their role, their post, their card and their deletion are all out of her reach. `TestGivingItAndNotTakingItBack`.
 
     **And since 04.09.2026 the appointee has to be somebody already** (M2-19-1). Every argument above is about who holds the bundle *afterwards*, and none of them noticed that HR can create the card first. A brand-new card has no password and no bound chat, so nothing about it can sign in as itself; the only way in is the phone number written on it, and the person who wrote that number is the one making the grant. She signs in as the programmer, binds her own Telegram, and the grant that only went one way has come back to her with full authority attached. The bounded first-password window narrows this to an hour and does not close it — she is the one who starts the clock. So an upward grant is refused unless the target already holds a credential (`password_hash` or `pin_code`) **and** a `tg_chat_id`, with a Ukrainian sentence naming which half is missing. The check is scoped to the carve-out branch and is deliberately **not** conditioned on `password_2fa_roles()`: that reads the registry, which falls back to `BUILTIN_ROLES` after a database blip, and a fallback answering «not a password bundle» would skip the check on exactly the grant it exists for.
@@ -681,19 +681,28 @@ shown a widget that would answer «Недостатньо прав».
 Neither is a ceiling. Both are ordinary rows in `role_permissions`, so the
 owner puts either back with one tick in «Системні ролі» and no deploy.
 
-**`DELETE_ACTION_LOGS` — erasing one line of it.** The route the right promised
-at `c8f3d1a7b264` is `DELETE /director/action-logs/{id}`, and it is the only
-one in this application a `super_admin` is refused: «Директор» is who the
-journal is a record **of**. It removes exactly one row, named by id, and refuses
-with a 409 when that row is itself a «Журнал» line — one step, not the whole
-chain, so deleting the record of an OLDER deletion stays possible and only the
-tidy-up-your-own-tracks move is blocked. What it writes in place of the deleted
-row names the id, the type, the author and the day, and deliberately not the
-description: keeping the text would make the deletion a no-op with extra steps,
-keeping everything around it is what lets a reader next year see that a line was
-here and go and ask. In the panel the bin is **absent** rather than disabled for
-anybody without the right. The monthly pass beside it is a different mechanism
-with a different shape — it takes no argument and therefore cannot be aimed;
+**`DELETE_ACTION_LOGS` — a key that no longer opens a door («Р-9», the owner,
+20.09.2026: «записи из журнала не должны удаляться»).** The route the right
+promised at `c8f3d1a7b264` was `DELETE /director/action-logs/{id}`, the only one
+in this application a `super_admin` was refused, because «Директор» is who the
+journal is a record **of**. It removed one row by id, refused a «Журнал» line
+with a 409 so nobody could tidy up their own tracks, and wrote a marker naming
+the id, the type, the author and the day in its place. All of it is gone — the
+route, `journal_retention.delete_entry`, the client call and the bin on every
+row of «Журнал дій». No line leaves the journal by anybody's hand now.
+
+The permission member stays, and its label says why: «Службовий ключ
+«Програміста» — нічого не відкриває». It is the one right that separates
+«Програміст» from «Директор», and the ladder is read as exactly that in two
+places — `test_view_as.py`, where it is the right a director lacks and therefore
+the reason a director cannot wear the programmer's screen, and
+`test_hr_authority_and_programmer.py`, which pins the difference between the two
+bundles as this single code. Deleting the member would rewrite that ladder,
+which is not what the instruction asked for.
+
+The monthly pass beside it is a different mechanism with a different shape — it
+takes no argument and therefore cannot be aimed, it can only ever reach rows the
+database itself marks cosmetic, and it answers to no right at all;
 `docs/database.md` and `docs/shifts-and-exports.md` have it.
 
 ### Archiving splits off deletion
