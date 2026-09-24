@@ -198,6 +198,18 @@ The consequences worth knowing:
   `archived_at` filter and the panel shows the debt of somebody who has left
   with an «Архів» badge beside it. What archiving removes is the person from
   daily lists and exports, not the money from the past.
+- **A day says who marked it and when** («Р-12», the owner, 20.09.2026).
+  `WorkedDay` carries `marked_by_id` and `marked_at`, taken from the same
+  record its name and post come from — the mark that WON the merge, which is a
+  different question from the smallest figure the merge chose. The id and not
+  the name, because `days_from_marks` is pure and payroll has no use for
+  either; `services/payments.py` resolves the ids in one query and both payment
+  screens print one sentence, «Відмітив {ПІБ} · {дата} {час}». A corrector
+  outranks the submitter: `attendances.edited_by_id` when it is set, the
+  shift's foreman otherwise. Null when the mark predates the column or the
+  person who wrote it has been deleted, and the day modal says so out loud —
+  a blank line there would read as «nobody marked it», which is the one thing
+  it cannot mean about a day on the calendar.
 - **The rates are prefilled from the last `salary_report_runs` row** and
   confirmed before use, so the cash matches the sheet without either being
   copied out of the other by hand. With no run yet recorded, the fallback pair

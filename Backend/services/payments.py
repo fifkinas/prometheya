@@ -23,6 +23,7 @@ Two consequences worth stating, because they are choices and not accidents:
 """
 
 import logging
+from collections.abc import Sequence
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -192,7 +193,29 @@ async def unpaid_worked_days(db: AsyncSession, worker_id: int) -> int:
     return sum(1 for day in days if day.work_date not in paid)
 
 
-def _day_view(day: WorkedDay, amount: Decimal, paid: PaidDay | None) -> dict:
+async def _marker_names(db: AsyncSession, days: Sequence[WorkedDay]) -> dict[int, str]:
+    """Who the `marked_by_id` on each day belongs to, in one query.
+
+    «Р-12» (the owner, 20.09.2026, item #20): a day on «Оплати» says who marked
+    it and when, because «мені не поставили» and «мені поставили не те» are
+    arguments that used to end with somebody walking to the shop floor to ask
+    which foreman had the tablet that morning.
+
+    A marker is almost always somebody who also worked that month, but not
+    necessarily — a director correcting a day may have no marks of his own —
+    so the ids are collected and looked up rather than read off a roster that
+    happens to be at hand.
+    """
+    ids = {day.marked_by_id for day in days if day.marked_by_id is not None}
+    if not ids:
+        return {}
+    rows = (await db.execute(select(Worker.id, Worker.full_name).where(Worker.id.in_(ids)))).all()
+    return {row.id: row.full_name for row in rows}
+
+
+def _day_view(
+    day: WorkedDay, amount: Decimal, paid: PaidDay | None, markers: dict[int, str]
+) -> dict:
     """One calendar cell: what was worked, what it is worth, whether it is settled.
 
     A paid day reports the amount from the receipt, not the recomputed one. The
@@ -217,6 +240,12 @@ def _day_view(day: WorkedDay, amount: Decimal, paid: PaidDay | None) -> dict:
             if paid is not None
             else None
         ),
+        # «Р-12». Null when the mark predates the column or the person who put
+        # it there has since been deleted — the screen says «невідомо» rather
+        # than inventing a name, because the whole point of the line is that it
+        # settles an argument.
+        "marked_by": (markers.get(day.marked_by_id) if day.marked_by_id is not None else None),
+        "marked_at": day.marked_at.isoformat() if day.marked_at is not None else None,
     }
 
 
@@ -252,6 +281,7 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
     # by contrast, stays unbounded — an absent day owes nothing and never
     # enters it.
     absent = await load_absent_days(db, first, last, worker_ids=[worker_id])
+    markers = await _marker_names(db, days)
 
     month_days = []
     unpaid = []
@@ -270,9 +300,9 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
         amount = day_amount(day, rates["rate_high"], rates["rate_low"], high_codes)
         receipt = paid.get(day.work_date)
         if first <= day.work_date <= last:
-            month_days.append(_day_view(day, amount, receipt))
+            month_days.append(_day_view(day, amount, receipt, markers))
         if receipt is None:
-            unpaid.append(_day_view(day, amount, None))
+            unpaid.append(_day_view(day, amount, None, markers))
             debt_hours += day.hours
             debt_amount += amount
         # A settled day counts at the receipt's figure, an open one at the
@@ -515,6 +545,7 @@ async def month_grid(db: AsyncSession, month: date) -> dict:
     high_codes = await load_high_rate_codes(db)
     rates = await default_rates(db)
 
+    markers = await _marker_names(db, days)
     paid_rows = (await db.execute(select(PaidDay))).scalars().all()
     paid_keys = {(row.worker_id, row.work_date): row for row in paid_rows}
 
@@ -561,6 +592,13 @@ async def month_grid(db: AsyncSession, month: date) -> dict:
                 "hours": day.hours.quantize(Decimal("0.01")),
                 "amount": receipt.amount if receipt is not None else amount,
                 "paid": receipt is not None,
+                # «Р-12»: the same pair the per-person calendar carries, so the
+                # grid's tooltip and the day modal answer «хто відмітив» with
+                # one sentence instead of two.
+                "marked_by": (
+                    markers.get(day.marked_by_id) if day.marked_by_id is not None else None
+                ),
+                "marked_at": day.marked_at.isoformat() if day.marked_at is not None else None,
             }
             row["month_hours"] += day.hours
             row["month_amount"] += receipt.amount if receipt is not None else amount

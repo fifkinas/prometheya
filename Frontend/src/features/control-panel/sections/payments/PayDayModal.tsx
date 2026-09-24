@@ -7,7 +7,11 @@ import { directorKeys } from '@/api/queryKeys';
 import { Button, Input, Modal, Select, useConfirm, useToast } from '@/components/ui';
 import { REASON_LABELS } from '@/features/control-panel/sections/director.utils';
 import { REASON_OPTIONS } from '@/features/control-panel/sections/dossier/attendance.utils';
-import { hours, money } from '@/features/control-panel/sections/payments/payments.utils';
+import {
+    hours,
+    markedByLine,
+    money,
+} from '@/features/control-panel/sections/payments/payments.utils';
 import { formatFullDate } from '@/lib/date';
 
 interface PayDayModalProps {
@@ -136,8 +140,19 @@ export default function PayDayModal({
             <div className="flex flex-col gap-4">
                 {/* WHAT THE CALENDAR SAYS */}
                 {day ? (
-                    <div className="text-sm text-ink-muted">
-                        {day.spec_label} · {hours(day.hours)} — {money(day.amount)}
+                    <div className="flex flex-col gap-1 text-sm text-ink-muted">
+                        <span>
+                            {day.spec_label} · {hours(day.hours)} — {money(day.amount)}
+                        </span>
+                        {/* «Р-12»: the answer to «хто мені це поставив», where
+                            the argument is actually had. An absence is said
+                            out loud rather than left as a gap — a blank line
+                            here reads as «nobody marked it», which is the one
+                            thing it does not mean. */}
+                        <span className="text-xs">
+                            {markedByLine(day.marked_by, day.marked_at) ??
+                                'Хто відмітив — не записано: позначка давніша за цей запис.'}
+                        </span>
                     </div>
                 ) : absenceReason ? (
                     <div className="text-sm text-ink-muted">

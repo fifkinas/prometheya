@@ -134,3 +134,34 @@ export function monthWeeks(monthIso: string): CalendarCell[][] {
     for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
     return weeks;
 }
+
+/**
+ * «Хто відмітив» as one line, or null when there is nobody to name («Р-12»).
+ *
+ * Both payment screens print the same sentence: the grid's cell tooltip and
+ * the day modal answer the same argument, and two wordings for one fact is
+ * how «мені поставили не те» turns into a discussion about which screen to
+ * believe. The name comes from the server, which resolves a corrector over the
+ * submitting foreman; the time is rendered in the reader's own locale because
+ * the plant and the office sit in one timezone and the browser knows it.
+ *
+ * Null means the mark carries no author — it predates the column, or the
+ * person who wrote it has been deleted. Each screen says so in its own words
+ * rather than this returning a sentence about an absence.
+ */
+export function markedByLine(
+    markedBy: string | null | undefined,
+    markedAt: string | null | undefined,
+): string | null {
+    if (!markedBy) return null;
+    if (!markedAt) return `Відмітив ${markedBy}`;
+    const at = new Date(markedAt);
+    if (Number.isNaN(at.getTime())) return `Відмітив ${markedBy}`;
+    const stamp = at.toLocaleString('uk-UA', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+    });
+    return `Відмітив ${markedBy} · ${stamp}`;
+}

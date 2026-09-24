@@ -20,7 +20,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from core.errors import ConflictError, ValidationError
 from core.timeutils import now_kyiv, today_kyiv
@@ -354,6 +354,90 @@ class TestPayingThem:
         settled = [d for d in data["days"] if d["date"] == day.isoformat()]
         assert settled and settled[0]["paid"] is True
         assert settled[0]["amount"] == Decimal("1280.00")
+
+
+class TestWhoMarkedTheDay:
+    """«Р-12» (the owner, 20.09.2026, item #20).
+
+    «Мені не поставили» and «мені поставили не те» used to end with somebody
+    walking to the shop floor to ask which foreman had the tablet that morning.
+    The day now names its author on both payment screens, and the two read the
+    same pair — a grid cell and the calendar's day are one fact.
+    """
+
+    async def test_the_day_names_the_foreman_who_handed_the_shift_in(
+        self, db, make_worker, make_post, worked
+    ):
+        await make_post("pay_m1", is_high_rate=False)
+        foreman = await make_worker("sub_admin", full_name="Шпак Жанна")
+        person = await make_worker("worker", specialization="pay_m1")
+        day = days_ago(3)
+        await worked(foreman, person, day)
+
+        data = await payments.worker_payments(db, person.id, today_kyiv())
+
+        [cell] = [d for d in data["unpaid"] if d["date"] == day.isoformat()]
+        assert cell["marked_by"] == "Шпак Жанна"
+        assert cell["marked_at"] is not None
+
+    async def test_whoever_corrected_the_row_outranks_the_foreman(
+        self, db, make_worker, make_post, worked
+    ):
+        """A director who reopened the day is who answers for what it says now."""
+        await make_post("pay_m2", is_high_rate=False)
+        foreman = await make_worker("sub_admin", full_name="Шпак Жанна")
+        boss = await make_worker("super_admin", full_name="Погорєлов Сергій")
+        person = await make_worker("worker", specialization="pay_m2")
+        day = days_ago(3)
+        await worked(foreman, person, day, edited_by_id=boss.id)
+
+        data = await payments.worker_payments(db, person.id, today_kyiv())
+
+        [cell] = [d for d in data["unpaid"] if d["date"] == day.isoformat()]
+        assert cell["marked_by"] == "Погорєлов Сергій"
+
+    async def test_the_grid_cell_says_the_same_thing_as_the_calendar(
+        self, db, make_worker, make_post, worked
+    ):
+        month_holds(4)
+        await make_post("pay_m3", is_high_rate=False)
+        foreman = await make_worker("sub_admin", full_name="Шпак Жанна")
+        person = await make_worker("worker", specialization="pay_m3")
+        day = in_this_month(4)
+        await worked(foreman, person, day)
+
+        grid = await payments.month_grid(db, today_kyiv())
+        card = await payments.worker_payments(db, person.id, today_kyiv())
+
+        [row] = [r for r in grid["people"] if r["worker_id"] == person.id]
+        cell = row["cells"]["4"]
+        [calendar_day] = [d for d in card["days"] if d["date"] == day.isoformat()]
+        assert cell["marked_by"] == calendar_day["marked_by"] == "Шпак Жанна"
+        assert cell["marked_at"] == calendar_day["marked_at"]
+
+    async def test_a_mark_whose_author_was_deleted_names_nobody(
+        self, db, make_worker, make_post, worked
+    ):
+        """Null rather than a guess: the line exists to settle an argument, and
+        a name nobody can check would start another one. `edited_by_id` is SET
+        NULL on deletion, so this is the shape a deleted director leaves."""
+        await make_post("pay_m4", is_high_rate=False)
+        foreman = await make_worker("sub_admin")
+        person = await make_worker("worker", specialization="pay_m4")
+        day = days_ago(3)
+        shift = await worked(foreman, person, day)
+        await db.execute(
+            update(Attendance)
+            .where(Attendance.shift_id == shift.id, Attendance.worker_id == person.id)
+            .values(edited_by_id=None)
+        )
+        await db.execute(update(Shift).where(Shift.id == shift.id).values(foreman_id=None))
+        await db.flush()
+
+        data = await payments.worker_payments(db, person.id, today_kyiv())
+
+        [cell] = [d for d in data["unpaid"] if d["date"] == day.isoformat()]
+        assert cell["marked_by"] is None
 
 
 class TestTheArchivedAndTheGrid:

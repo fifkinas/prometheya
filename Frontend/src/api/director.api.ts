@@ -495,7 +495,14 @@ export const PaymentsRowSchema = z.object({
     /** Keyed by day-of-month as a string; a missing key means «не працював». */
     cells: z.record(
         z.string(),
-        z.object({ hours: z.number(), amount: z.number(), paid: z.boolean() }),
+        z.object({
+            hours: z.number(),
+            amount: z.number(),
+            paid: z.boolean(),
+            /** «Р-12»: the same pair `PayDaySchema` carries, on the grid cell. */
+            marked_by: z.string().nullish(),
+            marked_at: z.string().nullish(),
+        }),
     ),
     month_hours: z.number(),
     month_amount: z.number(),

@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
-import { directorApi } from '@/api/director.api';
+import { directorApi, type PaymentsRow } from '@/api/director.api';
 import PaymentsTab from './PaymentsTab';
 
 vi.mock('@/api/director.api', () => ({
@@ -232,6 +232,65 @@ describe('the mark beside somebody who is no longer on the roster', () => {
         await waitFor(() => expect(directorApi.getPaymentsMonth).toHaveBeenCalled());
         expect(screen.queryByText('Архів')).not.toBeInTheDocument();
         expect(screen.queryByText('Не пройшов стажування')).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Р-12» (the owner, 20.09.2026, item #20). A day cell says who marked it and
+ * when, in the same words the calendar's day modal uses — one fact, one
+ * sentence, so the argument it settles cannot turn into an argument about
+ * which screen to believe.
+ */
+describe('who marked a day, on the grid', () => {
+    type Cell = PaymentsRow['cells'][string];
+    const row = (cells: Record<string, Cell>) => ({
+        worker_id: 31,
+        full_name: 'Бражник Станіслав',
+        specialization: 'welder',
+        is_archived: false,
+        archive_reason: null,
+        cells,
+        month_hours: 8,
+        month_amount: 1440,
+        debt_days: 1,
+        debt_amount: 1440,
+    });
+
+    it('puts the name and the time under the hours and the money', async () => {
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
+            ...MONTH,
+            people: [
+                row({
+                    '4': {
+                        hours: 8,
+                        amount: 1440,
+                        paid: false,
+                        marked_by: 'Шпак Жанна',
+                        marked_at: '2026-08-04T14:31:00+03:00',
+                    },
+                }),
+            ],
+        });
+        renderTab();
+
+        const grid = await screen.findByRole('table');
+        const cell = within(grid).getAllByTitle(/^4: /).at(0);
+        expect(cell).toHaveAttribute('title', expect.stringContaining('не оплачено'));
+        expect(cell).toHaveAttribute('title', expect.stringContaining('Відмітив Шпак Жанна'));
+    });
+
+    it('leaves the line out of a cell whose mark names nobody', async () => {
+        // A tooltip is not the place to explain that a record was not kept;
+        // the day modal is, and it does.
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
+            ...MONTH,
+            people: [row({ '4': { hours: 8, amount: 1440, paid: false } })],
+        });
+        renderTab();
+
+        const grid = await screen.findByRole('table');
+        const cell = within(grid).getAllByTitle(/^4: /).at(0);
+        expect(cell).toHaveAttribute('title', expect.not.stringContaining('Відмітив'));
     });
 });
 

@@ -20,6 +20,7 @@ import SalaryRatesPanel from '@/features/control-panel/sections/widgets/SalaryRa
 import SalaryRunsList from '@/features/control-panel/sections/widgets/SalaryRunsList';
 import WorkerRequestsPanel from '@/features/control-panel/sections/widgets/WorkerRequestsPanel';
 import {
+    markedByLine,
     money,
     monthLabel,
     monthStart,
@@ -339,6 +340,16 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                                             let look = '';
                                             if (cell?.paid) look = 'bg-success/25';
                                             else if (cell) look = 'bg-warning/30';
+                                            // «Р-12»: who marked the day, on a
+                                            // second line of the same tooltip.
+                                            // A mark with no author is left
+                                            // out — the day modal is where an
+                                            // absence is explained, and a
+                                            // tooltip is not the place to say
+                                            // that a record was not kept.
+                                            const marked = cell
+                                                ? markedByLine(cell.marked_by, cell.marked_at)
+                                                : null;
                                             return (
                                                 <td key={day} className="px-0 py-1.5">
                                                     <div
@@ -349,6 +360,11 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                                                                       cell.paid
                                                                           ? ' — оплачено'
                                                                           : ' — не оплачено'
+                                                                  }${
+                                                                      marked
+                                                                          ? `
+${marked}`
+                                                                          : ''
                                                                   }`
                                                                 : undefined
                                                         }

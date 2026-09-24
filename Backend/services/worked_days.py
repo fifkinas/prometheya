@@ -68,6 +68,16 @@ class WorkedDay:
     spec_code: str
     spec_label: str
     worker_name: str
+    # Who put this mark on the day, and when («Р-12», the owner, 20.09.2026,
+    # item #20). The id rather than the name: this function is pure and reads
+    # no database, and payroll — the other caller — has no use for either, so
+    # resolving a name here would be a query nobody but «Оплати» asked for.
+    #
+    # `edited_by_id` when somebody corrected the row, the shift's foreman
+    # otherwise, because the foreman who handed the shift in is who marked
+    # everybody on it. None on a mark older than the column.
+    marked_by_id: int | None = None
+    marked_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -131,6 +141,10 @@ def _daily_records(shifts: Sequence[Shift], attendances: Sequence[_Mark]) -> dic
                 # which stores codes, not labels. Deleted workers price LOW.
                 "spec_code": day_code,
                 "name": w.full_name if w else "Видалений працівник",
+                # «Р-12». The corrector outranks the submitter: a director who
+                # reopened the day is the one who answers for what it says now.
+                "marked_by_id": att.edited_by_id or shift.foreman_id,
+                "marked_at": att.marked_at,
             }
         )
 
@@ -174,6 +188,11 @@ def days_from_marks(shifts: Sequence[Shift], attendances: Sequence[_Mark]) -> li
                 spec_code=latest["spec_code"],
                 spec_label=latest["spec"],
                 worker_name=latest["name"],
+                # From the same record identity comes from, and for the same
+                # reason: «хто відмітив» is a fact about the mark that won, not
+                # about the smallest figure the merge chose.
+                marked_by_id=latest["marked_by_id"],
+                marked_at=latest["marked_at"],
             )
         )
 

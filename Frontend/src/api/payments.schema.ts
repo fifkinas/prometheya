@@ -37,6 +37,22 @@ export const PayDaySchema = z.object({
      * after payment — because the difference is the fact worth arguing about.
      */
     receipt: z.object({ hours: z.number(), amount: z.number() }).nullable(),
+    /**
+     * Who put the mark on this day, and when («Р-12»).
+     *
+     * «Мені не поставили» and «мені поставили не те» used to end with somebody
+     * walking to the shop floor to ask which foreman had the tablet that
+     * morning. A corrector outranks the submitter: a director who reopened the
+     * day is who answers for what it says now.
+     *
+     * Null when the mark predates the column or the person who wrote it has
+     * been deleted — the screen says so rather than inventing a name, because
+     * the whole point of the line is that it settles an argument. Optional as
+     * well, so a rolled-back server hides the line rather than failing
+     * validation and showing no calendar at all.
+     */
+    marked_by: z.string().nullish(),
+    marked_at: z.string().nullish(),
 });
 export type PayDay = z.infer<typeof PayDaySchema>;
 

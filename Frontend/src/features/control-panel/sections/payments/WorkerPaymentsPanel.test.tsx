@@ -270,6 +270,44 @@ describe('a day opened from the calendar', () => {
         );
     });
 
+    it('names who marked the day and when', async () => {
+        // «Р-12»: the answer to «хто мені це поставив», where the argument is
+        // actually had.
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(
+            payload({
+                days: [
+                    day('2026-08-04', {
+                        marked_by: 'Шпак Жанна',
+                        marked_at: '2026-08-04T14:31:00+03:00',
+                    }),
+                ],
+                unpaid: [day('2026-08-04')],
+            }),
+        );
+        renderPanel(true, true);
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Відкрити день 04.08.2026' }),
+        );
+
+        expect(screen.getByText(/Відмітив Шпак Жанна/)).toBeInTheDocument();
+    });
+
+    it('says a mark has no author rather than leaving a blank', async () => {
+        // A blank line reads as «nobody marked it», which is the one thing it
+        // does not mean: the day is on the calendar because somebody did.
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(
+            payload({ days: [day('2026-08-04')], unpaid: [day('2026-08-04')] }),
+        );
+        renderPanel(true, true);
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Відкрити день 04.08.2026' }),
+        );
+
+        expect(screen.getByText(/Хто відмітив — не записано/)).toBeInTheDocument();
+    });
+
     it("relays the server's refusal in its own words", async () => {
         vi.mocked(directorApi.overrideDayAttendance).mockRejectedValue(
             new Error('Немає змін за цю дату'),
