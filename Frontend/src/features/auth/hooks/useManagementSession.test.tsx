@@ -78,4 +78,36 @@ describe('useManagementSession', () => {
         await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/'));
         expect(await screen.findByText("Помилка зв'язку з сервером")).toBeInTheDocument();
     });
+
+    // The panel's «Друк» tab reads this and nothing else to decide whether to
+    // offer a list of people. It was not on the hook at all, so the tab fell
+    // back to the closed default and refused the programmer («Р-1»).
+    it("carries the server's print reach", async () => {
+        vi.mocked(foremanApi.checkSession).mockResolvedValue({
+            status: 'success',
+            worker_id: 'P001',
+            role: 'programmer',
+            permissions: ['access_control_panel', 'print_labels', 'print_for_others'],
+            print_for: 'plant',
+        });
+
+        const { result } = renderSession('access_control_panel');
+
+        await waitFor(() => expect(result.current.isReady).toBe(true));
+        expect(result.current.printFor).toBe('plant');
+    });
+
+    it('reads a server that does not answer it as «nobody»', async () => {
+        vi.mocked(foremanApi.checkSession).mockResolvedValue({
+            status: 'success',
+            worker_id: 'F001',
+            role: 'sub_admin',
+            permissions: ['access_control_panel'],
+        });
+
+        const { result } = renderSession('access_control_panel');
+
+        await waitFor(() => expect(result.current.isReady).toBe(true));
+        expect(result.current.printFor).toBe('nobody');
+    });
 });

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 
 import { foremanApi } from '@/api/foreman.api';
+import type { PrintFor } from '@/features/staff/printTargets';
 import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 import { useConfirm, useToast } from '@/components/ui';
 import { foremanKeys } from '@/api/queryKeys';
@@ -94,6 +95,14 @@ export function useManagementSession(requiredPermission?: string) {
         // What this session may NOT do, with the server's own sentence for
         // each — see `guards` in the check-session schema.
         guards: data?.status === 'success' ? (data.guards ?? null) : null,
+        // How far this session may print for somebody else, as the server
+        // worked it out once — the right AND the reach of the post behind it
+        // («Л-1»). The panel used to mount «Друк» without it, so the closed
+        // default drew the NO_TRADE sentence at the one screen where the
+        // programmer and the director may print for the whole plant («Р-1»,
+        // 20.09.2026). Silence reads as «nobody», as it does on the tablet.
+        printFor:
+            data?.status === 'success' ? (data.print_for ?? 'nobody') : ('nobody' as PrintFor),
         // Off the same answer, so the panel's first paint already knows how
         // this person wants their screens to look. Anything deeper in the tree
         // reads `useUiSettings`, which shares this query and cannot navigate.

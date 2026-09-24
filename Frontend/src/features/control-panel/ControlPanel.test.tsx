@@ -37,13 +37,17 @@ vi.mock('@/features/control-panel/sections/PrintersTab', () => ({ default: () =>
 vi.mock('@/features/control-panel/sections/AudioTab', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/people/PeopleTab', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/PaymentsTab', () => ({ default: () => null }));
-vi.mock('@/features/staff/PrintPanel', () => ({ default: () => null }));
+// Not a stub: what «Друк» shows depends entirely on the one prop the panel
+// used to leave out, so the mock prints it («Р-1»).
+vi.mock('@/features/staff/PrintPanel', () => ({
+    default: ({ printFor }: { printFor?: string }) => <div>printFor:{printFor ?? 'undefined'}</div>,
+}));
 vi.mock('@/features/control-panel/sections/widgets/AuditTab', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/InstructionsTab', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/SystemTab', () => ({ default: () => null }));
 
 /** What check-session answers for whoever opened the panel. */
-function withSession(permissions: string[]) {
+function withSession(permissions: string[], printFor: 'plant' | 'trade' | 'nobody' = 'nobody') {
     vi.mocked(useManagementSession).mockReturnValue({
         isLoading: false,
         isReady: true,
@@ -52,6 +56,7 @@ function withSession(permissions: string[]) {
         rank: 4,
         roleLabel: 'Груп лідер',
         permissions,
+        printFor,
         guards: null,
     } as unknown as ReturnType<typeof useManagementSession>);
 }
@@ -107,5 +112,28 @@ describe('ControlPanel with no section open', () => {
         expect(
             screen.queryByText('Панель відкрито, але жоден розділ вам не доступний'),
         ).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * The programmer holds `print_for_others` and `view_all_logs`, so the server
+ * answers «plant» — and the panel's «Друк» tab told him his post had no trade.
+ * The panel mounted the tab without the flag and the closed default did the
+ * rest; nothing on the server was wrong («Р-1», the owner's screenshot of
+ * 20.09.2026).
+ */
+describe('ControlPanel and the print tab', () => {
+    it("hands the print tab the server's own reach", () => {
+        withSession(['access_control_panel', 'print_labels', 'print_for_others'], 'plant');
+        render(<ControlPanel />);
+
+        expect(screen.getByText('printFor:plant')).toBeInTheDocument();
+    });
+
+    it('passes «nobody» through unchanged for a post with no trade', () => {
+        withSession(['access_control_panel', 'print_labels'], 'nobody');
+        render(<ControlPanel />);
+
+        expect(screen.getByText('printFor:nobody')).toBeInTheDocument();
     });
 });

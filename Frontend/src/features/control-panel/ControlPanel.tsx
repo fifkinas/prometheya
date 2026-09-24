@@ -50,6 +50,7 @@ export default function ControlPanel() {
         rank: viewerRank,
         roleLabel,
         permissions,
+        printFor,
         guards,
     } = useManagementSession('access_control_panel');
     const logout = useLogout();
@@ -303,9 +304,16 @@ export default function ControlPanel() {
                 />
             </TabPanel>
             {/* adminCode is the director's own payroll number -- PrintPanel only
-                uses it to gate the workers query, same as the foreman panel. */}
+                uses it to gate the workers query, same as the foreman panel.
+                `printFor` is the server's own answer and is threaded through:
+                without it the panel fell back to «nobody» and told a
+                whole-plant printer they had no trade («Р-1»). */}
             <TabPanel id="print" active={activeTab}>
-                <PrintPanel foremanCode={adminCode || ''} permissions={permissions} />
+                <PrintPanel
+                    foremanCode={adminCode || ''}
+                    permissions={permissions}
+                    printFor={printFor}
+                />
             </TabPanel>
             <TabPanel id="instructions" active={activeTab}>
                 <InstructionsTab />
