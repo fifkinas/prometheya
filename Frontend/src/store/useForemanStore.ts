@@ -77,7 +77,10 @@ interface ForemanUIState {
      * Both halves are persisted, so both outlive the shift, the person and the
      * browser restart: a post hidden by one accidental tap on «Групи посад»,
      * and yesterday's half-typed search. Neither leaves a mark on screen, so
-     * «Показати всіх» is the way back out.
+     * the «Показано N з M» line names every narrowing and «Скинути фільтри» in
+     * the «Всі фільтри» sheet is the way back out (it was a button on the list
+     * until «Р-4», 20.09.2026 — the owner had it off the densest screen a
+     * foreman touches in a morning).
      */
     clearRosterFilters: () => void;
     setSelectedWorkerId: (id: string) => void;

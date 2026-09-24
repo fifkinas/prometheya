@@ -257,23 +257,30 @@ describe('AttendanceTab says how much of the roster it is showing', () => {
     // The post filter and the search box are both persisted to localStorage
     // and neither is visible from the list, so a person could simply not be on
     // the tablet with nothing on screen to explain it.
-    it('prints the count and undoes both filters on «Показати всіх»', async () => {
+    it('prints the count and undoes both filters from the sheet', async () => {
         useForemanStore.setState({ activeFilters: { welder: false }, searchQuery: 'Іва' });
         renderTab({ rosterInTab: 12 });
 
         expect(screen.getByText(/Показано 1 з 12/)).toBeInTheDocument();
+        // «Показати всіх» left the list itself on 20.09.2026 («Р-4»): the
+        // counter line names every narrowing, and the way back lives beside
+        // the controls that did the narrowing.
+        expect(screen.queryByRole('button', { name: 'Показати всіх' })).not.toBeInTheDocument();
 
-        await userEvent.click(screen.getByRole('button', { name: 'Показати всіх' }));
+        await userEvent.click(await screen.findByRole('button', { name: /Всі фільтри/ }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Скинути фільтри' }));
+
         expect(useForemanStore.getState().activeFilters).toEqual({});
         expect(useForemanStore.getState().searchQuery).toBe('');
     });
 
-    it('offers nothing to reset when the list is whole', () => {
+    it('offers nothing to reset when the list is whole', async () => {
         useForemanStore.setState({ activeFilters: {}, searchQuery: '' });
         renderTab({ rosterInTab: 1 });
 
         expect(screen.getByText(/Показано 1 з 1/)).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Показати всіх' })).not.toBeInTheDocument();
+        await userEvent.click(await screen.findByRole('button', { name: /Всі фільтри/ }));
+        expect(screen.queryByRole('button', { name: 'Скинути фільтри' })).not.toBeInTheDocument();
     });
 });
 
@@ -512,8 +519,10 @@ describe('AttendanceTab says which emptiness this is', () => {
         renderTab({ workers: [], rosterInTab: 12, tabCounts: { present: 12, absent: 0 } });
 
         expect(screen.getByText('Нікого не знайдено')).toBeInTheDocument();
-        // One «Показати всіх», not two: the strip above the list already has it.
-        expect(screen.getAllByRole('button', { name: 'Показати всіх' })).toHaveLength(1);
+        // The one place the reset is still offered on the list itself: the
+        // roster is empty here, so the control competes with nobody's name
+        // («Р-4»).
+        expect(screen.getAllByRole('button', { name: 'Скинути фільтри' })).toHaveLength(1);
     });
 
     it('sends a foreman to «Штат» when nobody has been registered yet', () => {
@@ -971,7 +980,7 @@ describe('AttendanceTab moves its filters to the thumb', () => {
         expect(await screen.findByText(/список «Відсутні» вимкнено/)).toBeInTheDocument();
     });
 
-    it('turns both lists back on with «Показати всіх»', async () => {
+    it('turns both lists back on from the sheet', async () => {
         useForemanStore.setState({ activeFilters: { welder: false } });
         listsOff(true, false);
         vi.mocked(authApi.updateUiSettings).mockResolvedValue({
@@ -984,7 +993,8 @@ describe('AttendanceTab moves its filters to the thumb', () => {
         // The seeding write of this very mount is already on the counter, and
         // nothing in this file clears it between tests.
         vi.mocked(authApi.updateUiSettings).mockClear();
-        await userEvent.click(await screen.findByRole('button', { name: 'Показати всіх' }));
+        await userEvent.click(await screen.findByRole('button', { name: /Всі фільтри/ }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Скинути фільтри' }));
 
         expect(useForemanStore.getState().activeFilters).toEqual({});
         await waitFor(() => expect(useForemanStore.getState().showAbsent).toBe(true));

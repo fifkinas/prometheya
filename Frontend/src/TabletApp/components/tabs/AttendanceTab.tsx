@@ -209,8 +209,14 @@ export default function AttendanceTab({
      * The two switches go through the hook rather than the store: since
      * «К-N11» they belong to the account, so turning them back on has to reach
      * the server the same way tapping them does.
+     *
+     * It lives in the «Всі фільтри» sheet since «Р-4» (owner, 20.09.2026). The
+     * button used to sit on the list beside the «Показано N з M» line, where it
+     * cost a row of the densest screen a foreman touches to say something the
+     * counter line already says. The line still names every narrowing; the way
+     * back is one tap further in, next to the controls that did the narrowing.
      */
-    const showEverybody = () => {
+    const resetFilters = () => {
         clearRosterFilters();
         if (!showPresent) setShowPresent(true);
         if (!showAbsent) setShowAbsent(true);
@@ -253,6 +259,7 @@ export default function AttendanceTab({
                 categorySpecs={categorySpecs}
                 isCategoryActive={isCategoryActive}
                 toggleCategory={toggleCategory}
+                resetFilters={isNarrowed ? resetFilters : undefined}
             />
             <WorkerInfoModal
                 worker={infoModalWorker}
@@ -480,11 +487,6 @@ export default function AttendanceTab({
                         Показано {filteredWorkers.length} з {rosterInTab}
                         {isNarrowed && ` · ${narrowing.join(' · ')}`}
                     </span>
-                    {isNarrowed && (
-                        <Button variant="secondary" size="md" onClick={showEverybody}>
-                            Показати всіх
-                        </Button>
-                    )}
                 </div>
 
                 {/* LIST */}
@@ -510,12 +512,18 @@ export default function AttendanceTab({
                                 }
                             />
                         ) : filtersNarrow ? (
-                            // No button of its own: «Показати всіх» is
-                            // already directly above, and two identical
-                            // controls a centimetre apart is worse than one.
+                            // The one place the reset is still offered on the
+                            // list itself: here the roster is empty, so the
+                            // control is not competing with anybody's name
+                            // («Р-4»).
                             <EmptyState
                                 title="Нікого не знайдено"
-                                description="Пошук і фільтр посад разом не залишили жодного працівника — поверніть їх кнопкою «Показати всіх» вище."
+                                description="Пошук і фільтр посад разом не залишили жодного працівника."
+                                action={
+                                    <Button variant="secondary" size="md" onClick={resetFilters}>
+                                        Скинути фільтри
+                                    </Button>
+                                }
                             />
                         ) : rosterTotal === 0 ? (
                             <EmptyState

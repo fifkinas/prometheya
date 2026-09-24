@@ -31,6 +31,17 @@ interface AdvancedFiltersModalProps {
     categorySpecs: Record<string, string[]>;
     isCategoryActive: (catKey: string) => boolean;
     toggleCategory: (catKey: string) => void;
+    /**
+     * Everything that can quietly shorten the roster, undone in one tap.
+     *
+     * It used to be a button on the list itself, beside the «Показано N з M»
+     * line, and the owner had it removed on 20.09.2026 («Р-4») — the attendance
+     * screen is the densest thing a foreman touches in a morning, and a control
+     * that does nothing on the ordinary day earns no room there. The way back is
+     * where the way in is: undefined when nothing is narrowing, so the sheet
+     * draws no reset over an untouched roster.
+     */
+    resetFilters?: (() => void) | undefined;
 }
 
 export default function AdvancedFiltersModal({
@@ -48,6 +59,7 @@ export default function AdvancedFiltersModal({
     categorySpecs,
     isCategoryActive,
     toggleCategory,
+    resetFilters,
 }: AdvancedFiltersModalProps) {
     return (
         <Modal
@@ -58,9 +70,25 @@ export default function AdvancedFiltersModal({
             placement="bottom"
             className="max-w-[460px]"
             footer={
-                <Button variant="secondary" size="lg" onClick={onClose}>
-                    Готово
-                </Button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    {resetFilters ? (
+                        <Button
+                            variant="secondary"
+                            size="lg"
+                            onClick={() => {
+                                resetFilters();
+                                onClose();
+                            }}
+                        >
+                            Скинути фільтри
+                        </Button>
+                    ) : (
+                        <span />
+                    )}
+                    <Button variant="secondary" size="lg" onClick={onClose}>
+                        Готово
+                    </Button>
+                </div>
             }
         >
             {/* One scroller for the sheet, not one per section: the inner
