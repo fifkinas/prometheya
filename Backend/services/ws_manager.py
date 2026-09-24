@@ -460,6 +460,7 @@ class ConnectionManager:
         worker_id: str,
         worker_full_name: str,
         today_prints: dict | None = None,
+        print_role: str | None = None,
     ) -> bool:
         """
         Unlocks the tablet and burns the QR session.
@@ -492,6 +493,14 @@ class ConnectionManager:
                     "worker_full_name": worker_full_name,
                     "today_prints": today_prints or {},
                     "print_token": print_token,
+                    # Which sticker series this person's post suggests, so the
+                    # tablet can open on the run length rather than put the
+                    # day's series question to somebody whose post already
+                    # answers it («Р-13»). Null keeps the question: the screen is
+                    # the only thing that can settle it for a packer or an
+                    # undecided trainee, and a guessed series is a wasted
+                    # sticker.
+                    "print_role": print_role,
                 }
             )
             return True

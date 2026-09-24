@@ -48,6 +48,14 @@ export function useTabletCore() {
     // does not throw the worker back to the QR code.
     const [printToken, setPrintToken] = usePersistentState<string>('tablet_printToken', '');
     const [role, setRole] = usePersistentState<Role>('tablet_role', null);
+    // What the post answered at the unlock, kept apart from the role in
+    // hand: «Змінити роль» clears the choice and this remembers that the
+    // post did have an answer, so the picker does not tell a welder that
+    // his post says nothing.
+    const [suggestedRole, setSuggestedRole] = usePersistentState<Role>(
+        'tablet_suggestedRole',
+        null,
+    );
     const [amount, setAmount] = usePersistentState<string>('tablet_amount', '1');
     const [startFrom, setStartFrom] = usePersistentState<string>('tablet_startFrom', '1');
 
@@ -62,6 +70,7 @@ export function useTabletCore() {
         setWorkerId('');
         setPrintToken('');
         setRole(null);
+        setSuggestedRole(null);
         setAmount('1');
         setStartFrom('1');
         setTodayPrints({}); // Clear the statistics on reset
@@ -73,7 +82,15 @@ export function useTabletCore() {
         // Every dependency here is a useState setter, so listing them costs
         // nothing: their identity is stable and resetToStart keeps the identity
         // the WebSocket effect below depends on.
-    }, [setCurrentStep, setWorkerId, setPrintToken, setRole, setAmount, setStartFrom]);
+    }, [
+        setCurrentStep,
+        setWorkerId,
+        setPrintToken,
+        setRole,
+        setSuggestedRole,
+        setAmount,
+        setStartFrom,
+    ]);
 
     // Viewport and PWA meta tags for the kiosk. Zoom is deliberately NOT locked
     // any more -- see kioskViewport.ts for why the lock was the wrong trade.
@@ -88,7 +105,33 @@ export function useTabletCore() {
             setWorkerFullName(data.worker_full_name);
             setPrintToken(data.print_token || '');
             setTodayPrints(data.today_prints || {}); // Store the statistics from the backend
-            setCurrentStep('ROLE_SELECT');
+            // «Р-13», the owner, 20.09.2026: a welder scanning his badge was
+            // asked «Хто ви сьогодні?» every time, and his post had answered
+            // that before he touched the screen. When it answers, the tablet
+            // opens on the run length; when it does not -- a packer, a trainee
+            // the dictionary cannot place -- the question stands, because the
+            // person is the only thing that can settle it.
+            //
+            // Narrowed rather than cast: the frame is JSON from a socket, and
+            // a series the printer does not accept must not reach the print
+            // route dressed as one it does.
+            const suggested =
+                data.print_role === 'welder' || data.print_role === 'solderer'
+                    ? data.print_role
+                    : null;
+            setSuggestedRole(suggested);
+            setRole(suggested);
+            if (suggested) {
+                // The smart numbering lives in actions.setRole, and skipping
+                // the picker skips it: without this the tablet would open on
+                // «Почати з номера 1» while the counter says four, and the
+                // day's fourth label would carry the first label's number.
+                // Read from the frame, not from todayPrints -- the state set
+                // two lines above is not visible in this closure.
+                const printed = data.today_prints?.[suggested] ?? 0;
+                setStartFrom(String(printed + 1));
+            }
+            setCurrentStep(suggested ? 'AMOUNT_INPUT' : 'ROLE_SELECT');
         },
         onPrintProcessing: () => {
             setCurrentStep('PRINTING');
@@ -183,6 +226,7 @@ export function useTabletCore() {
             statusMessage,
             workerFullName,
             role,
+            suggestedRole,
             amount,
             startFrom,
         },

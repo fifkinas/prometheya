@@ -9,6 +9,16 @@ export type ServerMessage =
           worker_full_name: string;
           today_prints?: Record<string, number>;
           print_token?: string;
+          /**
+           * The sticker series this person's post suggests («Р-13»).
+           *
+           * Set, the tablet opens on the run length; null or absent, it asks
+           * «Хто ви сьогодні?» as it always did — a packer's post says nothing
+           * about a welding or a soldering label, and a guessed series is a
+           * wasted sticker. Optional so a tablet running yesterday's bundle
+           * against today's server keeps working, and the reverse.
+           */
+          print_role?: 'welder' | 'solderer' | null;
       }
     | { type: 'print_processing'; message: string }
     | { type: 'print_success'; message: string }

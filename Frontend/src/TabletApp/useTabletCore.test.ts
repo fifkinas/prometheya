@@ -151,6 +151,65 @@ describe('QR pairing over the WebSocket', () => {
         expect(result.current.state.startFrom).toBe('4');
     });
 
+    it('a post that names the series opens the kiosk on the run length', () => {
+        const { result } = renderHook(() => useTabletCore());
+
+        const socket = FakeSocket.instances[0]!;
+        socket.open();
+        socket.receive({
+            type: 'auth_success',
+            worker_id: 'W007',
+            worker_full_name: 'Тест Зварник',
+            print_token: 'grant-1',
+            today_prints: { welder: 3 },
+            print_role: 'welder',
+        });
+
+        expect(result.current.state.currentStep).toBe('AMOUNT_INPUT');
+        expect(result.current.state.role).toBe('welder');
+        expect(result.current.state.suggestedRole).toBe('welder');
+        // Skipping the picker must not skip the numbering it carried: the
+        // fourth label of the day starts at four, not at one.
+        expect(result.current.state.startFrom).toBe('4');
+    });
+
+    it('a post that names no series still asks, and says so', () => {
+        const { result } = renderHook(() => useTabletCore());
+
+        const socket = FakeSocket.instances[0]!;
+        socket.open();
+        socket.receive({
+            type: 'auth_success',
+            worker_id: 'W009',
+            worker_full_name: 'Тест Пакувальник',
+            print_token: 'grant-2',
+            today_prints: {},
+            print_role: null,
+        });
+
+        expect(result.current.state.currentStep).toBe('ROLE_SELECT');
+        expect(result.current.state.role).toBeNull();
+        expect(result.current.state.suggestedRole).toBeNull();
+    });
+
+    it('a series the printer does not accept is not taken from the frame', () => {
+        const { result } = renderHook(() => useTabletCore());
+
+        const socket = FakeSocket.instances[0]!;
+        socket.open();
+        socket.receive({
+            type: 'auth_success',
+            worker_id: 'W010',
+            worker_full_name: 'Тест',
+            print_token: 'grant-3',
+            today_prints: {},
+            print_role: 'packer',
+        });
+
+        expect(result.current.state.currentStep).toBe('ROLE_SELECT');
+        expect(result.current.state.role).toBeNull();
+    });
+
     it('printing goes over the socket and carries the print grant', () => {
         const { result } = renderHook(() => useTabletCore());
 

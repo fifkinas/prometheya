@@ -19,6 +19,7 @@ from core.security import payroll_number
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, PrintLog, Worker
 from services import telegram_service
+from services.post_roles import print_role_of
 from services.role_service import workers_with_permission
 from services.ws_manager import manager
 
@@ -462,7 +463,11 @@ async def process_login(
         # This used to catch any exception and hand the error text to the client in
         # detail -- leaking internal details outward.
         if not await manager.send_auth_success(
-            session_id, payroll_number(worker), worker.full_name, today_prints
+            session_id,
+            payroll_number(worker),
+            worker.full_name,
+            today_prints,
+            await print_role_of(db, worker.specialization),
         ):
             raise HTTPException(
                 status_code=409,

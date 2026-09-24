@@ -324,6 +324,19 @@ reader has no way to repair. A trainee post inherits the trade its `trainee_next
 when that is unambiguous; a trainee of two trades, and every post that does neither trade,
 answer nothing, and the picker says so rather than starting on a guess.
 
+The wall kiosk reads the same answer, and it is the one screen where the suggestion decides
+what is drawn rather than what is preselected («Р-13», owner 20.09.2026). `send_auth_success`
+carries `print_role` on the unlock frame — resolved by `services/post_roles.print_role_of`,
+which answers the five trade posts out of `PRINT_ROLE_BY_POST` with no query and falls back to
+one `specializations` read for a trainee post — and `useTabletCore` takes it only when it is
+`welder` or `solderer`: a badge scan then opens on the run length with the series already set,
+and `RoleSelectScreen` is what a post that answers nothing still gets. Two things ride on that
+branch and are easy to lose. The series is still editable, through «Змінити роль» on the print
+screen, and the picker it returns to says which of the two cases the person is in rather than
+telling a welder his post is silent. And the smart numbering lives in the picker's own handler,
+so the prefill repeats it: the kiosk opens on `today_prints[series] + 1`, never on 1, or the
+day's fourth label would carry the first label's number.
+
 `print_roles.py` is the third place that maps a post onto a trade — `SENIOR_TRADES` and the
 client's `TRADE_GROUPS` are the other two. `tests/test_print_role_hint.py` is what holds the
 three in step until «Л-2a» turns them into one column of «Довідник посад».

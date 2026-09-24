@@ -1,4 +1,5 @@
 import type { useTabletCore } from '@/TabletApp/useTabletCore';
+import { ROLE_TRANSLATIONS } from '@/lib/roles';
 import { KIOSK_INPUT, ROUND_BUTTON, PRIMARY, SECONDARY } from './kioskStyles';
 
 type TabletCore = ReturnType<typeof useTabletCore>;
@@ -18,9 +19,17 @@ export default function PrintOptionsScreen({ state, actions }: PrintOptionsScree
                 actions.handlePrint();
             }}
         >
-            <h1 className="mb-8 sm:mb-12 text-center text-3xl sm:text-5xl font-semibold text-ink">
+            <h1 className="mb-3 text-center text-3xl sm:text-5xl font-semibold text-ink">
                 Параметри друку
             </h1>
+
+            {/* Which series is about to come off the roll. Since «Р-13» the
+                tablet answers that from the post and opens here directly, so
+                the screen has to SAY the answer — a person who never chose it
+                would otherwise find out from the sticker. */}
+            <p className="mb-8 sm:mb-12 m-0 text-center text-xl sm:text-2xl text-ink-muted">
+                Наклейки: {state.role ? ROLE_TRANSLATIONS[state.role] : 'не обрано'}
+            </p>
 
             <div className="mb-10 flex w-full flex-col items-center gap-5">
                 <label
@@ -107,7 +116,7 @@ export default function PrintOptionsScreen({ state, actions }: PrintOptionsScree
                     actions.setAmount('1');
                 }}
             >
-                Назад до вибору ролі
+                Змінити роль
             </button>
         </form>
     );

@@ -27,6 +27,7 @@ const makeState = (over: Partial<TabletCore['state']> = {}): TabletCore['state']
     statusMessage: '',
     workerFullName: '',
     role: null,
+    suggestedRole: null,
     amount: '1',
     startFrom: '1',
     ...over,
@@ -68,13 +69,19 @@ describe('QrScreen', () => {
 
 describe('RoleSelectScreen', () => {
     it('greets the worker by name', () => {
-        render(<RoleSelectScreen workerFullName="Іван Коваль" actions={makeActions()} />);
+        render(
+            <RoleSelectScreen
+                workerFullName="Іван Коваль"
+                suggestedRole={null}
+                actions={makeActions()}
+            />,
+        );
         expect(screen.getByText('Хто ви сьогодні, Іван Коваль?')).toBeInTheDocument();
     });
 
     it('picking a role advances to the amount step', async () => {
         const actions = makeActions();
-        render(<RoleSelectScreen workerFullName="" actions={actions} />);
+        render(<RoleSelectScreen workerFullName="" suggestedRole={null} actions={actions} />);
 
         await userEvent.click(screen.getByRole('button', { name: 'Паяльник' }));
 
@@ -82,9 +89,33 @@ describe('RoleSelectScreen', () => {
         expect(actions.setCurrentStep).toHaveBeenCalledWith('AMOUNT_INPUT');
     });
 
+    it('a post that answered nothing asks the person to settle it', () => {
+        render(<RoleSelectScreen workerFullName="" suggestedRole={null} actions={makeActions()} />);
+
+        expect(
+            screen.getByText('Посада не каже, яка це етикетка. Оберіть роль.'),
+        ).toBeInTheDocument();
+    });
+
+    it('a welder who came back to change his series is not told his post is silent', () => {
+        // The screen is the fallback after «Р-13», but «Змінити роль» lands on
+        // it too. Telling a welder his post says nothing, when it is what put
+        // him on the print screen a moment ago, is a sentence that is false.
+        render(
+            <RoleSelectScreen
+                workerFullName="Іван Коваль"
+                suggestedRole="welder"
+                actions={makeActions()}
+            />,
+        );
+
+        expect(screen.getByText(/Посада каже «Зварник»/)).toBeInTheDocument();
+        expect(screen.queryByText(/не каже/)).not.toBeInTheDocument();
+    });
+
     it('«Назад до QR» hands the screen back to the next worker', async () => {
         const actions = makeActions();
-        render(<RoleSelectScreen workerFullName="" actions={actions} />);
+        render(<RoleSelectScreen workerFullName="" suggestedRole={null} actions={actions} />);
 
         await userEvent.click(screen.getByRole('button', { name: 'Назад до QR' }));
         expect(actions.resetToStart).toHaveBeenCalled();
@@ -92,7 +123,11 @@ describe('RoleSelectScreen', () => {
 
     it('has no accessibility violations', async () => {
         const { container } = render(
-            <RoleSelectScreen workerFullName="Іван Коваль" actions={makeActions()} />,
+            <RoleSelectScreen
+                workerFullName="Іван Коваль"
+                suggestedRole={null}
+                actions={makeActions()}
+            />,
         );
         await expectNoA11yViolations(container);
     });
@@ -114,11 +149,22 @@ describe('PrintOptionsScreen', () => {
         expect(screen.getByLabelText('Почати з номера')).toBeInTheDocument();
     });
 
+    it('names the series it is about to print', () => {
+        // The badge scan now brings the person straight here with the series
+        // already chosen, so the screen has to say which one -- otherwise the
+        // first thing a solderer learns about it is the paper.
+        render(
+            <PrintOptionsScreen state={makeState({ role: 'solderer' })} actions={makeActions()} />,
+        );
+
+        expect(screen.getByText(/Наклейки: Паяльник/)).toBeInTheDocument();
+    });
+
     it('going back to role selection resets the print form', async () => {
         const actions = makeActions();
         render(<PrintOptionsScreen state={makeState()} actions={actions} />);
 
-        await userEvent.click(screen.getByRole('button', { name: 'Назад до вибору ролі' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Змінити роль' }));
 
         expect(actions.setCurrentStep).toHaveBeenCalledWith('ROLE_SELECT');
         expect(actions.setRole).toHaveBeenCalledWith(null);

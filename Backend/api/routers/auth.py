@@ -75,6 +75,7 @@ from services.auth_service import (
     process_login,
     set_first_password,
 )
+from services.post_roles import print_role_of
 from services.ws_manager import manager
 
 # A child of "prometheya": a bare name propagates to the handler-less root
@@ -668,7 +669,11 @@ async def check_session(
             try:
                 today_prints = await get_today_prints(db, worker.id)
                 await manager.send_auth_success(
-                    session_id, payroll_number(worker), worker.full_name, today_prints
+                    session_id,
+                    payroll_number(worker),
+                    worker.full_name,
+                    today_prints,
+                    await print_role_of(db, worker.specialization),
                 )
             except Exception as e:
                 logger.warning(f"WS Error: {e}")

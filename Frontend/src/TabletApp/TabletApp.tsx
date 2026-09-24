@@ -34,7 +34,11 @@ export default function TabletApp() {
             )}
 
             {state.currentStep === 'ROLE_SELECT' && (
-                <RoleSelectScreen workerFullName={state.workerFullName} actions={actions} />
+                <RoleSelectScreen
+                    workerFullName={state.workerFullName}
+                    suggestedRole={state.suggestedRole}
+                    actions={actions}
+                />
             )}
 
             {state.currentStep === 'AMOUNT_INPUT' && (
