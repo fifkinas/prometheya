@@ -165,35 +165,40 @@ export default function PrintTargetList({
                 >
                     {found.map((w) => {
                         const isSelected = w.unique_code === selectedCode;
+                        // A 56px row with a 48px face: tapped with a thumb,
+                        // often in a glove. The face is its own button beside
+                        // the row rather than inside it («Р-11») — a button
+                        // within a button is markup the keyboard cannot
+                        // resolve, so the row lost its outer element and the
+                        // two controls became siblings. The border and the
+                        // hover live on the `li` now, so the row still reads
+                        // and highlights as one thing.
                         return (
-                            <li key={w.id}>
-                                {/* A 56px row with a 48px face: tapped with a
-                                    thumb, often in a glove. No `fullSrc` on
-                                    the avatar — the row is the button, and a
-                                    button inside it is markup the keyboard
-                                    cannot resolve. */}
+                            <li
+                                key={w.id}
+                                className={`flex min-h-14 items-center gap-3 rounded-md border px-3 py-2 transition-colors ${
+                                    isSelected
+                                        ? 'border-accent bg-accent/10'
+                                        : 'border-line hover:border-line-strong hover:bg-surface-raised'
+                                }`}
+                            >
+                                <Avatar
+                                    name={w.full_name}
+                                    src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
+                                    fullSrc={workerPhotoUrl(w.id, 'full', w.photo_version)}
+                                    size="md"
+                                />
                                 <button
                                     type="button"
                                     aria-pressed={isSelected}
                                     onClick={() => onSelect(w.unique_code)}
-                                    className={`flex min-h-14 w-full items-center gap-3 rounded-md border px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                                        isSelected
-                                            ? 'border-accent bg-accent/10'
-                                            : 'border-line hover:border-line-strong hover:bg-surface-raised'
-                                    }`}
+                                    className="-my-2 min-w-0 flex-1 rounded-md py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                                 >
-                                    <Avatar
-                                        name={w.full_name}
-                                        src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
-                                        size="md"
-                                    />
-                                    <span className="min-w-0 flex-1">
-                                        <span className="block truncate text-base font-semibold text-ink">
-                                            {w.full_name}
-                                        </span>
-                                        <span className="tnum block text-sm text-ink-muted">
-                                            № {w.unique_code}
-                                        </span>
+                                    <span className="block truncate text-base font-semibold text-ink">
+                                        {w.full_name}
+                                    </span>
+                                    <span className="tnum block text-sm text-ink-muted">
+                                        № {w.unique_code}
                                     </span>
                                 </button>
                             </li>

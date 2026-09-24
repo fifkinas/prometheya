@@ -83,8 +83,17 @@ function renderList(over: Partial<ComponentProps<typeof PrintTargetList>> = {}) 
 
 const searchBox = () =>
     screen.getByLabelText('Пошук працівника за прізвищем або табельним номером');
-const cards = () => within(screen.getByRole('list', { name: 'Працівник' })).getAllByRole('button');
-const card = (name: RegExp) => screen.getByRole('button', { name });
+// The rows themselves. Since «Р-11» a row holds two controls where there is a
+// photograph — the face, which opens it full screen, and the rest of the row,
+// which picks the person — so «the buttons in the list» is no longer the same
+// thing as «the people in the list». Selecting buttons are the ones whose name
+// carries the payroll number.
+const rows = () => within(screen.getByRole('list', { name: 'Працівник' })).getAllByRole('listitem');
+const cards = () =>
+    within(screen.getByRole('list', { name: 'Працівник' })).getAllByRole('button', { name: /№/ });
+const card = (name: RegExp) =>
+    screen.getByRole('button', { name: new RegExp(`${name.source}.*№`) });
+const rowOf = (name: RegExp) => card(name).closest('li') as HTMLElement;
 
 describe('the worker list in the print picker', () => {
     it('draws a face, the full name and the number for everybody on the roster', () => {
@@ -104,12 +113,12 @@ describe('the worker list in the print picker', () => {
         expect(screen.queryByRole('button', { name: /Коваль/ })).not.toBeInTheDocument();
 
         // The photograph where there is one, initials where there is not.
-        expect(card(/Петренко Іван/).querySelector('img')).toHaveAttribute(
+        expect(rowOf(/Петренко Іван/).querySelector('img')).toHaveAttribute(
             'src',
             '/api/v1/workers/5/photo?size=thumb&v=3',
         );
-        expect(card(/Іваненко Олена/).querySelector('img')).toBeNull();
-        expect(within(card(/Іваненко Олена/)).getByText('ІО')).toBeInTheDocument();
+        expect(rowOf(/Іваненко Олена/).querySelector('img')).toBeNull();
+        expect(within(rowOf(/Іваненко Олена/)).getByText('ІО')).toBeInTheDocument();
     });
 
     it('narrows by the name, whatever the case', async () => {
@@ -251,9 +260,11 @@ describe('picking a card', () => {
         const user = userEvent.setup();
         renderList();
 
-        // Four people, four buttons in the whole picker, each named by the
+        // Four people, four rows, four selecting buttons, each named by the
         // person on it. A pencil on a row, a control beside the picked line or
-        // a row turned into a link to the dossier would each break this.
+        // a row turned into a link to the dossier would each break this. The
+        // one face on this roster adds a second button to ITS row and nothing
+        // else does — «Р-11» below is where that button is tested.
         const picker = screen.getByRole('group', { name: 'Працівник' });
         const ROWS: [string, string][] = [
             ['Ярошенко Богдан', '052'],
@@ -261,17 +272,18 @@ describe('picking a card', () => {
             ['Петренко Іван', '014'],
             ['Шевчук Андрій', '031'],
         ];
-        expect(within(picker).getAllByRole('button')).toHaveLength(ROWS.length);
-        const rows = cards();
+        expect(rows()).toHaveLength(ROWS.length);
+        expect(within(picker).getAllByRole('button')).toHaveLength(ROWS.length + 1);
+        const picked = cards();
         ROWS.forEach(([name, code], i) => {
-            expect(rows[i]).toHaveAccessibleName(new RegExp(`${name}.*№ ${code}`));
+            expect(picked[i]).toHaveAccessibleName(new RegExp(`${name}.*№ ${code}`));
         });
 
         await user.click(card(/Петренко Іван/));
 
         // The tap picks, and that is the whole of what it does: no dossier
         // opens and the picker grew no control.
-        expect(within(picker).getAllByRole('button')).toHaveLength(ROWS.length);
+        expect(within(picker).getAllByRole('button')).toHaveLength(ROWS.length + 1);
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         // The «ПІБ — № код» dropdown is gone and nothing took its place.
         expect(screen.queryByRole('combobox', { name: 'Працівник' })).not.toBeInTheDocument();
@@ -387,5 +399,49 @@ describe('PrintTargetList and whom the caller may print for', () => {
 
         expect(screen.getByText('Петренко Іван')).toBeInTheDocument();
         expect(screen.getByText('Ярошенко Богдан')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Р-11» (the owner, 20.09.2026, item #17). A senior printing for one of his
+ * welders reads a 48px thumbnail, and on a roster holding two people of the
+ * same surname that is not enough to be sure before a sticker goes out under
+ * the wrong payroll number. The face opens full screen — as it already did in
+ * the dossier — and it had to become a button of its own beside the row,
+ * because a button inside a button is markup no keyboard resolves.
+ */
+describe('the face on a row', () => {
+    it('opens the photograph full screen without picking the person', async () => {
+        const user = userEvent.setup();
+        const { onSelect } = renderList();
+
+        await user.click(screen.getByRole('button', { name: 'Фото: Петренко Іван' }));
+
+        const dialog = await screen.findByRole('dialog');
+        expect(within(dialog).getByRole('img', { name: 'Фото: Петренко Іван' })).toHaveAttribute(
+            'src',
+            '/api/v1/workers/5/photo?size=full&v=3',
+        );
+        expect(onSelect).not.toHaveBeenCalled();
+    });
+
+    it('offers nothing to press where there is no photograph', () => {
+        // An initials circle has nothing to enlarge, and a button over it would
+        // promise one.
+        renderList();
+
+        expect(
+            screen.queryByRole('button', { name: 'Фото: Іваненко Олена' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('still picks the person when the row itself is tapped', async () => {
+        const user = userEvent.setup();
+        const { onSelect } = renderList();
+
+        await user.click(card(/Петренко Іван/));
+
+        expect(onSelect).toHaveBeenCalledWith('014');
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 });

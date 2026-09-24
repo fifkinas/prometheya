@@ -117,6 +117,19 @@ a nested one is markup the keyboard cannot resolve. So it is passed on
 card, «Додані щойно», and the HR calendar's non-editable cards; it is left off
 in `RosterPanel`, `PeopleList`, `IncompleteWorkersPanel`, the foreman's
 attendance row and the editable HR cards, each of which says so in a comment.
+
+**The exception is a shape, not a verdict, and «Р-11» (20.09.2026) is where one
+row changed shape rather than going without.** The print picker
+(`features/staff/PrintTargetList.tsx`) drew its whole row as one button, so the
+face could not open — and that face is the only thing on a picker row that tells
+two Петренки apart before a sticker is printed under the wrong payroll number.
+The repair is the row losing its outer button: the `li` carries the border and
+the hover, the face is one button and the name-and-number block is the other,
+and they are siblings. What that costs is stated because it is real — the
+selecting target is now the text block rather than the whole 56px row — and it
+is the price of the picture being reachable at all. Anywhere else the same
+change would be worth making, this is the pattern; a row that keeps its outer
+button keeps its comment saying why.
 `fullSrc` is a URL and not a boolean because the avatar is the 96px thumbnail:
 enlarging that fills a monitor with four pixels.
 

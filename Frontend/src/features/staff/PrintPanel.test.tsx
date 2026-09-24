@@ -96,7 +96,11 @@ function renderPanel(permissions: string[] = SENIOR, printFor: PrintFor = 'trade
 
 const searchBox = () =>
     screen.getByLabelText('Пошук працівника за прізвищем або табельним номером');
-const card = (name: RegExp) => screen.getByRole('button', { name });
+// The selecting button of a row, named by the person AND their number. Since
+// «Р-11» a row with a photograph holds a second button — «Фото: {ПІБ}» — so a
+// bare name would match two.
+const card = (name: RegExp) =>
+    screen.getByRole('button', { name: new RegExp(`${name.source}.*№`) });
 const roleBox = () => screen.getByRole('combobox', { name: 'Роль' });
 
 // jsdom has no object URLs, and picking somebody draws their sticker.
