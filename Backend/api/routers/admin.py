@@ -483,10 +483,16 @@ class LabelKindAssign(BaseModel):
     printer_code: str = Field(min_length=2, max_length=40)
 
 
+# «Принтери» — the server-room machines, the table printers and their agents,
+# the test prints and which kind of sticker goes where — open on MANAGE_PRINTERS
+# since 24.09.2026 («Р-16»), split off MANAGE_SYSTEM so a group leader can run
+# the machines without the settings MANAGE_SYSTEM also opens. The tablet
+# password further down stays on MANAGE_SYSTEM: rotating it relocks every
+# station on the floor, which is not a printer question.
 @router.get("/printers")
 async def list_printers(
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
     """«Принтери та формати»: the machines, and what prints on each.
 
@@ -499,7 +505,7 @@ async def list_printers(
 @router.get("/printers/discover")
 async def discover_printers(
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
     """The serials plugged in that no card names — for «Знайти новий принтер».
 
@@ -519,7 +525,7 @@ async def discover_printers(
 async def create_printer(
     data: PrinterCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
     return {
         "status": "success",
@@ -532,7 +538,7 @@ async def update_printer(
     code: str,
     data: PrinterEdit,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
     return {
         "status": "success",
@@ -544,7 +550,7 @@ async def update_printer(
 async def delete_printer(
     code: str,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
     await printer_admin_service.delete_printer(db, code, current_user)
     return {"status": "success"}
@@ -567,7 +573,7 @@ class StationPrinterDraft(BaseModel):
 @router.get("/printers/agents", dependencies=[_printer_admin_rate])
 async def list_station_printers(
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
     """The «Принтери столів» card: every station printer, its PC and its tables."""
     return {"status": "success", "data": await printer_admin_service.list_station_printers(db)}
@@ -577,7 +583,7 @@ async def list_station_printers(
 async def create_station_printer(
     data: StationPrinterDraft,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
     """Create the printer beside a table and the code that enrols its agent.
 
@@ -597,7 +603,7 @@ async def create_station_printer(
 async def revoke_print_agent(
     agent_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
     """Stop that station printing. Reversible with a new code, not by undoing this."""
     return {
@@ -610,7 +616,7 @@ async def revoke_print_agent(
 async def new_print_agent_code(
     agent_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
     """A fresh enrolment code for the same printer -- after a revoke, or a lost key."""
     return {
@@ -624,7 +630,7 @@ async def test_print(
     code: str,
     unit_qr_mode: Literal["native", "bitmap"] | None = None,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
     """One label at one machine, and the truth about what happened.
 
@@ -645,7 +651,7 @@ async def assign_label_kind(
     code: str,
     data: LabelKindAssign,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
     """Send one kind of sticker to a different machine — no deploy involved."""
     return {

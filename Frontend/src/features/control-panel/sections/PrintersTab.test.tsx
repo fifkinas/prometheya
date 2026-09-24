@@ -96,7 +96,7 @@ const PAYLOAD: PrintersPayload = {
     attached_unbound: [],
 };
 
-function renderTab(viewerRole = 'super_admin') {
+function renderTab(viewerRole = 'super_admin', canManageSystem = true) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -107,7 +107,9 @@ function renderTab(viewerRole = 'super_admin') {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<PrintersTab viewerRole={viewerRole} />, { wrapper });
+    return render(<PrintersTab viewerRole={viewerRole} canManageSystem={canManageSystem} />, {
+        wrapper,
+    });
 }
 
 /** Opens one machine's card by the name printed on it. */
@@ -400,6 +402,17 @@ describe('a machine that is plugged in and on no card', () => {
 });
 
 describe('the tablets password', () => {
+    it('is not drawn for a printers-only holder, and never asked for', async () => {
+        // The tab opens on manage_printers since 24.09.2026; the password's
+        // three routes stayed on manage_system, so a group leader must not
+        // meet a card that answers 403.
+        renderTab('sub_admin', false);
+
+        expect(await screen.findByText('Наклейки працівників')).toBeInTheDocument();
+        expect(screen.queryByRole('heading', { name: 'Пароль планшетів' })).not.toBeInTheDocument();
+        expect(staffApi.getKioskPassword).not.toHaveBeenCalled();
+    });
+
     it('says the kiosk is open until a password is set', async () => {
         vi.mocked(staffApi.getKioskPassword).mockResolvedValue({
             configured: false,

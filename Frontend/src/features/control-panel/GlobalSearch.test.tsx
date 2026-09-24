@@ -70,7 +70,7 @@ const MATERIALS: Material[] = [
     { id: 3, name: 'Нікелева стрічка 0.15', current_stock: 120, unit: 'м', kind: null },
 ];
 
-const ALL_RIGHTS = ['view_all_logs', 'view_warehouse', 'manage_posts', 'manage_system'];
+const ALL_RIGHTS = ['view_all_logs', 'view_warehouse', 'manage_posts', 'manage_printers'];
 
 function renderSearch(
     over: { permissions?: string[]; isOpen?: boolean; workers?: StaffMember[] } = {},

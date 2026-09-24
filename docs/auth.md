@@ -698,6 +698,15 @@ answers is already sanitised (stealth paperwork is never written there, money
 and contacts need `EXPORT_SALARY`), and the panel draws the tab on the journal's
 right. `tests/test_export_salary_right.py`, `tests/test_permissions.py`.
 
+**`MANAGE_PRINTERS` — «Принтери» on its own right since 24.09.2026 («Р-16»).**
+The same split, the other half: every route under `/admin/printers` (the cards,
+«Знайти новий принтер», the table printers and their agents, «Тестовий друк»)
+and `PUT /admin/label-kinds/{code}` open on it, and the nav entry and the global
+search's printer rows are drawn on it. Seeded by the same three arms, so nobody
+lost the screen. The tablet-password card on that tab stays on `MANAGE_SYSTEM`
+and is not drawn without it: rotating the password relocks every station on the
+floor, which is a settings act, not a printer one. `tests/test_printer_admin.py`.
+
 Neither is a ceiling. Both are ordinary rows in `role_permissions`, so the
 owner puts either back with one tick in «Системні ролі» and no deploy.
 

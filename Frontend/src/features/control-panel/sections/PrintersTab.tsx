@@ -273,6 +273,7 @@ function KioskPasswordCard({ canEmergencyReset }: { canEmergencyReset: boolean }
 export default function PrintersTab({
     viewerRole,
     viewerRank = null,
+    canManageSystem = false,
 }: {
     viewerRole: string;
     /**
@@ -281,6 +282,12 @@ export default function PrintersTab({
      * rank 0 and lost the emergency reset on the one screen that has it.
      */
     viewerRank?: number | null;
+    /**
+     * manage_system: the tablet-password card. The tab itself opens on
+     * manage_printers since 24.09.2026 («Р-16»); the password stayed behind,
+     * because rotating it relocks every station on the floor.
+     */
+    canManageSystem?: boolean;
 }) {
     const toast = useToast();
     const confirm = useConfirm();
@@ -609,11 +616,15 @@ export default function PrintersTab({
             <StationPrintersCard />
 
             {/* On this tab rather than its own, by the same logic as the roll
-                sizes: it is device administration, and MANAGE_SYSTEM is the
-                right that opens both. */}
-            <KioskPasswordCard
-                canEmergencyReset={rankOf(viewerRank, viewerRole) >= FULL_AUTHORITY_RANK}
-            />
+                sizes: it is device administration. Drawn on manage_system only
+                since the tab moved to manage_printers (24.09.2026) — its three
+                routes stayed there, and a card that answers 403 to the person
+                looking at it is the thing «Л-2d» took off every screen. */}
+            {canManageSystem && (
+                <KioskPasswordCard
+                    canEmergencyReset={rankOf(viewerRank, viewerRole) >= FULL_AUTHORITY_RANK}
+                />
+            )}
 
             <Modal
                 isOpen={modalOpen}

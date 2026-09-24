@@ -168,7 +168,7 @@ export default function StationPrintersCard() {
     });
 
     // Only while the dialog is open: the table list is view_production's, and
-    // this tab's own right is manage_system — a holder of one and not the other
+    // this tab's own right is manage_printers — a holder of one and not the other
     // would otherwise meet a 403 on a screen that never asked for tables.
     const tables = useQuery({
         queryKey: productionKeys.workplaces(),

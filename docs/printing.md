@@ -65,7 +65,7 @@ Do not "tidy" this into explicit `devices:` entries. A printer switched off at t
 
 The card is deliberately not labelled with a make. The scan reads a serial out of `/sys` and nothing else, so «Godex» on that card would be the office's assumption printed back at it as fact.
 
-To read the serials off a machine nobody has configured yet, the panel is also the primary way (batch «Г6»): «Знайти новий принтер» in the new-card form calls `GET /api/v1/admin/printers/discover` (`MANAGE_SYSTEM`), which scans `lp0..lp9` and answers only with serials no `printers` row claims — one hit is written into the field, several become a choice, an empty list is said out loud. The shell alternative still works:
+To read the serials off a machine nobody has configured yet, the panel is also the primary way (batch «Г6»): «Знайти новий принтер» in the new-card form calls `GET /api/v1/admin/printers/discover` (`MANAGE_PRINTERS`), which scans `lp0..lp9` and answers only with serials no `printers` row claims — one hit is written into the field, several become a choice, an empty list is said out loud. The shell alternative still works:
 
 ```bash
 python scripts/list_printers.py
@@ -228,7 +228,7 @@ What shipped, after the owner asked for a hard limiter and a chooser:
 
 ## Editing the cards (`services/printer_admin_service.py`)
 
-The table is only half the trade: a row nobody can edit is still a deploy. The other half is the control-panel tab «Принтери та формати», `MANAGE_SYSTEM`, five routes:
+The table is only half the trade: a row nobody can edit is still a deploy. The other half is the control-panel tab «Принтери та формати», `MANAGE_PRINTERS` (split off `MANAGE_SYSTEM` on 24.09.2026, «Р-16», so a group leader can run the machines without the settings `MANAGE_SYSTEM` opens; every former holder was seeded the new right, and the tablet-password card on the same tab stays on `MANAGE_SYSTEM`), five routes:
 
 | Route | What it does |
 |---|---|
@@ -405,7 +405,7 @@ The trailer was never documented as load-bearing: `0deaa4a` (12.06.2026) turned 
 
 The sequence starts at 1 and `mint_serial(0)` raises, so that number is never on a real pack: scanned on the floor, it answers «не знайдено» instead of crediting anybody. Nothing is written to the database. Without the parameter the button prints the text/bitmap pair exactly as before.
 
-The route is `POST /api/v1/admin/printers/{code}/test?unit_qr_mode=native` (or `bitmap`), behind the same `MANAGE_SYSTEM` as «Тестовий друк». No button in the panel sends the parameter — «Тестовий друк» still prints the text/bitmap pair — so the printer day calls the route directly (DevTools or `curl` with the signed-in cookie, from the plant LAN). On the printer day, in order:
+The route is `POST /api/v1/admin/printers/{code}/test?unit_qr_mode=native` (or `bitmap`), behind the same `MANAGE_PRINTERS` as «Тестовий друк». No button in the panel sends the parameter — «Тестовий друк» still prints the text/bitmap pair — so the printer day calls the route directly (DevTools or `curl` with the signed-in cookie, from the plant LAN). On the printer day, in order:
 
 1. `spec`, `native` — three labels. The first one whose symbol is sharp and which a wedge scanner at a station reads as `0000000000` is the verdict: data mode `1` changes nothing; `3` or `5` alone means `QR_MODE` becomes that value (one constant, one commit) and the plant stays native. **Count what comes off the roll**: since «М-15» the unit label carries no trailer, so three labels means three — a fourth, near-blank one now means the machine feeds one of its own, which is the eject question above.
 2. `spec`, `bitmap` — only if all three native labels came out blank or wrong: a readable symbol here means `UNIT_QR_RENDER=bitmap` on the server (next section).

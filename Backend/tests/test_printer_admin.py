@@ -10,7 +10,10 @@ import pytest
 from sqlalchemy import select
 
 from core.errors import ConflictError, NotFoundError, ValidationError
+from core.permissions import Permission
 from core.printer_registry import printer_for_kind
+from core.role_registry import refresh_roles
+from database.models import Role, RolePermission
 from services import printer_admin_service, printer_service
 
 
@@ -311,11 +314,11 @@ async def test_the_listing_reports_no_ghosts_when_every_machine_has_a_card(
 
 
 @pytest.mark.asyncio
-async def test_discover_is_behind_manage_system(
+async def test_discover_is_behind_manage_printers(
     db, client, make_worker, auth_cookie, monkeypatch, tmp_path
 ):
     # The same right as the rest of «Принтери та формати»: what is plugged
-    # into the server's USB bus is the system's business, not a foreman's.
+    # into the server's USB bus is the printers' business, not a foreman's.
     from tests.test_printer_service import _fake_usb_bus
 
     _fake_usb_bus(monkeypatch, tmp_path, {5: "NEWCOMER01"})
@@ -452,3 +455,66 @@ async def test_a_server_printer_cannot_be_left_without_a_serial(db, make_worker)
         )
 
     assert "Серійний номер USB порожній" in str(raised.value)
+
+
+# =============================================================================
+# «Принтери» on a right of its own («Р-16», 24.09.2026)
+# =============================================================================
+
+
+async def _bundle(db, code: str, rights: list[Permission]) -> str:
+    """A bundle built in «Системні ролі», live in the registry for this test."""
+    db.add(
+        Role(
+            code=code,
+            label_uk="Принтери",
+            rank=4,
+            display_order=96,
+            is_builtin=False,
+            is_management=True,
+            long_session=True,
+            is_post_base=False,
+        )
+    )
+    for right in rights:
+        db.add(RolePermission(role_code=code, permission_code=right.value))
+    await db.flush()
+    await refresh_roles(db)
+    return code
+
+
+@pytest.mark.asyncio
+async def test_the_printers_open_on_manage_printers_and_the_tablet_password_does_not(
+    db, client, make_worker, auth_cookie
+):
+    """The group leader's shape: the machines, without the settings. The
+    tablet password stayed on MANAGE_SYSTEM -- rotating it relocks every
+    station on the floor -- so the same person is refused it."""
+    code = await _bundle(
+        db, "printers_only", [Permission.ACCESS_CONTROL_PANEL, Permission.MANAGE_PRINTERS]
+    )
+    keeper = await make_worker(role=code, tg_chat_id="3100011")
+
+    listed = await client.get("/api/v1/admin/printers", headers=auth_cookie(keeper))
+    assert listed.status_code == 200
+    agents = await client.get("/api/v1/admin/printers/agents", headers=auth_cookie(keeper))
+    assert agents.status_code == 200
+
+    password = await client.get("/api/v1/admin/kiosk-password", headers=auth_cookie(keeper))
+    assert password.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_manage_system_alone_no_longer_opens_the_printers(
+    db, client, make_worker, auth_cookie
+):
+    """Every holder of MANAGE_SYSTEM was seeded MANAGE_PRINTERS on the morning
+    of the split, so nobody lost the screen -- but a bundle ticked by hand
+    afterwards with the old right only reads the printers no more."""
+    code = await _bundle(
+        db, "settings_only", [Permission.ACCESS_CONTROL_PANEL, Permission.MANAGE_SYSTEM]
+    )
+    keeper = await make_worker(role=code, tg_chat_id="3100012")
+
+    refused = await client.get("/api/v1/admin/printers", headers=auth_cookie(keeper))
+    assert refused.status_code == 403

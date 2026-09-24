@@ -44,6 +44,19 @@ describe('the «Журнал» section', () => {
     });
 });
 
+describe('the «Принтери» section', () => {
+    it('is offered on manage_printers, without manage_system', () => {
+        renderNav(['access_control_panel', 'manage_printers']);
+        expect(screen.getByRole('button', { name: 'Принтери' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Система' })).not.toBeInTheDocument();
+    });
+
+    it('is no longer opened by manage_system alone', () => {
+        renderNav(['access_control_panel', 'manage_system']);
+        expect(screen.queryByRole('button', { name: 'Принтери' })).not.toBeInTheDocument();
+    });
+});
+
 describe('the «Система» section', () => {
     it('is offered to whoever holds manage_system', () => {
         renderNav(['access_control_panel', 'manage_system']);

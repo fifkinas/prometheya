@@ -42,7 +42,9 @@ export const NAV = [
     // The instructions knowledge base («З-11»): writing it is MANAGE_SYSTEM's,
     // the same right every write route under /api/v1/instructions checks.
     { id: 'instructions', label: 'Інструкції', icon: BookOpen, permission: 'manage_system' },
-    { id: 'printers', label: 'Принтери', icon: Settings, permission: 'manage_system' },
+    // Its own right since 24.09.2026 («Р-16»), split off manage_system so a
+    // group leader can run the machines; every former holder was seeded it.
+    { id: 'printers', label: 'Принтери', icon: Settings, permission: 'manage_printers' },
     { id: 'audio', label: 'Звук', icon: Headphones, permission: 'manage_system' },
     // The server itself («К-N13»): its load now, the rest of «И-1» later.
     // MANAGE_SYSTEM, the right GET /director/host-load checks.

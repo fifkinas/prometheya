@@ -81,7 +81,7 @@ export default function GlobalSearch({
     const canSeeBatteries = can('view_all_logs');
     const canSeeWarehouse = can('view_warehouse');
     const canSeePosts = can('manage_posts');
-    const canSeePrinters = can('manage_system');
+    const canSeePrinters = can('manage_printers');
 
     const { data: batteries = [] } = useQuery({
         queryKey: directorKeys.batteries(),
