@@ -1,7 +1,7 @@
 import { AlertTriangle, Eraser, Lock, MessageSquare, RefreshCw } from 'lucide-react';
 
 import type { AttendanceHistoryEntry, LiveAttendanceRow } from '@/api/director.api';
-import { Button, Input, Select } from '@/components/ui';
+import { Badge, Button, Input, Select } from '@/components/ui';
 import {
     REASON_LABELS,
     formatTime,
@@ -10,6 +10,7 @@ import {
 import {
     REASON_OPTIONS,
     formatHistoryStamp,
+    groupMarks,
     type OverrideDraft,
 } from '@/features/control-panel/sections/dossier/attendance.utils';
 
@@ -53,6 +54,9 @@ export default function DossierAttendance({
     onSubmitOverride,
     isSubmitting,
 }: DossierAttendanceProps) {
+    const groups = groupMarks(record);
+    const marked = groups.some((group) => group.wins);
+
     return (
         <>
             {/* ATTENDANCE HISTORY */}
@@ -66,23 +70,30 @@ export default function DossierAttendance({
                         Оновити
                     </Button>
                 </div>
-                {/* The merge no longer picks whoever submitted last — it takes
-                    the smallest figure on the table (owner decision, 18.08.2026).
-                    That is right far more often than not, but it is silent, so
-                    the disagreement itself has to be loud: the day to fix it is
-                    today, not when the report is already out. */}
+                {/* The merge settles a disputed day by the director's rule
+                    («Р-22»: «Система» → «Правила злиття явки»), and the variant
+                    it settles to is marked below. The export itself says
+                    nothing about the choice, so the disagreement has to be loud
+                    here: the day to fix it is today, not when the report is
+                    already out. */}
                 {record?.has_conflict && (
                     <div className="mb-3 flex items-start gap-2 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-xs font-semibold text-danger">
                         <AlertTriangle size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
                         <span>
-                            Бригадири не згодні. У звіт піде найменший результат — якщо це не те, що
-                            потрібно, перезапишіть явку нижче.
+                            {marked
+                                ? 'Бригадири не згодні. У звіт піде позначений варіант — так вирішує правило злиття явки. Якщо це не те, що потрібно, перезапишіть явку нижче.'
+                                : 'Бригадири не згодні. У звіт піде варіант за правилом злиття явки — якщо це не те, що потрібно, перезапишіть явку нижче.'}
                         </span>
                     </div>
                 )}
-                {record && record.marks.length > 0 ? (
+                {groups.length > 0 ? (
                     <div className="flex flex-col gap-2">
-                        {record.marks.map((m) => {
+                        {groups.map((group) => {
+                            // Every mark in a group says the same thing; the
+                            // first carries the value for all of them.
+                            const m = group.first;
+                            const many = group.marks.length > 1;
+                            const locked = group.marks.find((mark) => mark.locked_at);
                             const reasonKey = m.absence_reason || 'truancy';
                             let absColor = 'border-danger text-danger';
                             if (reasonKey === 'sick') absColor = 'border-info text-info';
@@ -99,36 +110,52 @@ export default function DossierAttendance({
                                 : { classes: absColor, text: REASON_LABELS[reasonKey] || 'Прогул' };
 
                             return (
-                                // One attendance row per foreman, so att_id is the stable key.
+                                // The first mark's att_id: one attendance row
+                                // per foreman, so it is unique across groups.
                                 <div
                                     key={m.att_id}
                                     className={`bg-canvas px-4 py-2.5 rounded-md border-l-4 ${b.classes}`}
                                 >
                                     <div className="flex justify-between items-center gap-2">
-                                        <span className="min-w-0 truncate text-ink-muted text-sm font-semibold">
-                                            {shortenName(m.foreman)}
+                                        <span className="min-w-0 text-ink-muted text-sm font-semibold">
+                                            {group.marks
+                                                .map((mark) => shortenName(mark.foreman))
+                                                .join(', ')}
                                         </span>
-                                        <span className="shrink-0 whitespace-nowrap font-semibold text-sm">
+                                        <span className="flex shrink-0 items-center gap-2 whitespace-nowrap font-semibold text-sm">
+                                            {group.wins && (
+                                                <Badge tone="accent" size="sm">
+                                                    У звіт піде
+                                                </Badge>
+                                            )}
                                             {b.text}
                                         </span>
                                     </div>
-                                    {m.comment && (
-                                        <div className="mt-1 flex items-start gap-1 text-xs text-ink-muted">
-                                            <MessageSquare
-                                                size={12}
-                                                aria-hidden="true"
-                                                className="mt-0.5 shrink-0"
-                                            />
-                                            <span>{m.comment}</span>
-                                        </div>
-                                    )}
+                                    {group.marks
+                                        .filter((mark) => mark.comment)
+                                        .map((mark) => (
+                                            <div
+                                                key={mark.att_id}
+                                                className="mt-1 flex items-start gap-1 text-xs text-ink-muted"
+                                            >
+                                                <MessageSquare
+                                                    size={12}
+                                                    aria-hidden="true"
+                                                    className="mt-0.5 shrink-0"
+                                                />
+                                                <span>
+                                                    {many ? `${shortenName(mark.foreman)}: ` : ''}
+                                                    {mark.comment}
+                                                </span>
+                                            </div>
+                                        ))}
                                     {/* «Перезаписати явку» used to look like it
                                         did nothing: the tablet's next autosave
                                         overwrote the mark within seconds and
                                         the screen said nothing about it. The
                                         mark is now immune, and this is where
                                         that is visible. */}
-                                    {m.locked_at && (
+                                    {locked?.locked_at && (
                                         <div className="mt-1 flex items-start gap-1 text-xs font-semibold text-accent-text">
                                             <Lock
                                                 size={12}
@@ -137,8 +164,8 @@ export default function DossierAttendance({
                                             />
                                             <span>
                                                 Закріплено керівництвом{' '}
-                                                {formatHistoryStamp(m.locked_at)} — бригадири більше
-                                                не перезапишуть
+                                                {formatHistoryStamp(locked.locked_at)} — бригадири
+                                                більше не перезапишуть
                                             </span>
                                         </div>
                                     )}

@@ -1,4 +1,5 @@
 import HostLoadPanel from '@/features/control-panel/sections/system/HostLoadPanel';
+import MergeRulesPanel from '@/features/control-panel/sections/system/MergeRulesPanel';
 import RetentionPanel from '@/features/control-panel/sections/system/RetentionPanel';
 
 /**
@@ -18,6 +19,7 @@ export default function SystemTab() {
         <div className="flex flex-col gap-6">
             <HostLoadPanel />
             <RetentionPanel />
+            <MergeRulesPanel />
         </div>
     );
 }

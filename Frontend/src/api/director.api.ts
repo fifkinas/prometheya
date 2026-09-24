@@ -656,6 +656,15 @@ export const LiveAttendanceMarkSchema = z.object({
 });
 export type LiveAttendanceMark = z.infer<typeof LiveAttendanceMarkSchema>;
 
+/** One person's day as the merge settles it — `core.timesheet.consolidate_attendance`. */
+export const MergedDaySchema = z.object({
+    is_present: z.boolean(),
+    hours: z.number(),
+    minutes: z.number(),
+    absence_reason: z.string().nullable(),
+});
+export type MergedDay = z.infer<typeof MergedDaySchema>;
+
 export const LiveAttendanceRowSchema = z.object({
     // The id is the join key to the staff roster — matching by full_name
     // collapsed two same-named workers into one card.
@@ -670,6 +679,11 @@ export const LiveAttendanceRowSchema = z.object({
     // smallest figure and takes his. Optional so an older backend, or a
     // fixture written before batch 12, still parses.
     is_locked: z.boolean().optional(),
+    // «Р-22»: what the day settles to under the director's rule in
+    // «Система» → «Правила злиття явки» — the figure the export pays if these
+    // marks stand. The dossier marks the variant that matches it «У звіт піде».
+    // Optional so an older backend still parses; the dossier then marks nothing.
+    merged: MergedDaySchema.nullable().optional(),
 });
 export type LiveAttendanceRow = z.infer<typeof LiveAttendanceRowSchema>;
 
@@ -913,6 +927,23 @@ export const RetentionSettingsSchema = z.object({
 export type RetentionSettings = z.infer<typeof RetentionSettingsSchema>;
 export type RetentionWindow = keyof RetentionSettings['bounds'];
 
+/**
+ * GET/PUT /director/merge-settings («Р-22», owner #32, 20.09.2026). How a day
+ * two foremen marked differently is settled: `lowest` pays the smaller claim
+ * (an absence beats any presence), `highest` the larger one; `absence_order`
+ * is the four reason codes, most important first. One row for the plant.
+ */
+export const HoursRuleSchema = z.enum(['lowest', 'highest']);
+export type HoursRule = z.infer<typeof HoursRuleSchema>;
+
+export const MergeSettingsSchema = z.object({
+    hours_rule: HoursRuleSchema,
+    absence_order: z.array(z.string()),
+    // The PUT alone answers it, as on the retention card.
+    changed: z.boolean().optional(),
+});
+export type MergeSettings = z.infer<typeof MergeSettingsSchema>;
+
 export const directorApi = {
     /** CPU, memory and disk for the «Система» card, polled every 10 s. */
     getHostLoad: async (): Promise<HostLoad> => {
@@ -941,6 +972,26 @@ export const directorApi = {
             patch,
         );
         return validate(RetentionSettingsSchema, res.data, 'director/retention-settings PUT');
+    },
+
+    /** How a disputed day is settled, in every export and on every payslip. */
+    getMergeSettings: async (): Promise<MergeSettings> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/merge-settings',
+        );
+        return validate(MergeSettingsSchema, res.data, 'director/merge-settings');
+    },
+
+    /** Change the hours rule, the order of the reasons, or both; omitted halves stay. */
+    saveMergeSettings: async (patch: {
+        hours_rule?: HoursRule;
+        absence_order?: string[];
+    }): Promise<MergeSettings> => {
+        const res = await api.put<{ status: string; data: unknown }>(
+            '/api/v1/director/merge-settings',
+            patch,
+        );
+        return validate(MergeSettingsSchema, res.data, 'director/merge-settings PUT');
     },
 
     // --- ANALYTICS AND DASHBOARDS ---

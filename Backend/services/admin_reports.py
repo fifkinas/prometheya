@@ -28,6 +28,7 @@ from database.models import (
     Shift,
     Worker,
 )
+from services import merge_settings
 from services.employment_dates import had_left_before, on_the_books
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -262,9 +263,12 @@ async def _gather_consolidated_attendance(db: AsyncSession, shifts, work_date: d
     # core.timesheet, not a local copy: this export and the automated 17:40 one are
     # the same day's payroll figures in two documents, and they each used to
     # implement the rule themselves.
+    # And the director's rule («Р-22»), read once for the whole day, for the
+    # same reason: two documents, one settlement.
+    rule = await merge_settings.load_rule(db)
     consolidated_att = {}
     for wid, w_data in worker_attendances.items():
-        paid = consolidate_attendance(w_data["records"])
+        paid = consolidate_attendance(w_data["records"], rule)
         if paid:
             consolidated_att[wid] = {**w_data, **paid}
     return consolidated_att

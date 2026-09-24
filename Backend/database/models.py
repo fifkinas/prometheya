@@ -3861,6 +3861,52 @@ class RetentionSettings(Base):
     )
 
 
+class MergeSettings(Base):
+    """How a day two foremen marked differently is settled, in one row.
+
+    «Р-22» (owner #32, 20.09.2026). The rule lived in `core/timesheet.py` as
+    code: the lowest figure paid, the most recently submitted reason carried.
+    The owner fixed the order of the reasons -- «Лікарняний» before «Відпустка»
+    before «Відгул» before «Прогул» -- and asked for both halves as a setting,
+    so the director can turn the hours rule round without a deploy. Seeded by
+    d9a4c7e2f318 with exactly that order and `lowest`, the rule the plant ran
+    on that morning.
+
+    `absence_order` is an array rather than four rank columns because the order
+    is the fact: four integers would admit two reasons at one rank, and the
+    CHECK below says the array holds the four codes once each, nothing else.
+    The singleton shape of `retention_settings`.
+    """
+
+    __tablename__ = "merge_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # `lowest` pays the smaller claim (an absence beats any presence), `highest`
+    # the larger one (any presence beats an absence).
+    hours_rule: Mapped[str] = mapped_column(
+        String(8), nullable=False, server_default=sa_text("'lowest'")
+    )
+    # The four absence codes, most important first.
+    absence_order: Mapped[list[str]] = mapped_column(
+        ARRAY(String(16)),
+        nullable=False,
+        server_default=sa_text("ARRAY['sick','vacation','personal','truancy']::varchar(16)[]"),
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_merge_settings_singleton"),
+        CheckConstraint("hours_rule IN ('lowest', 'highest')", name="ck_merge_settings_hours_rule"),
+        CheckConstraint(
+            "cardinality(absence_order) = 4 AND absence_order @> "
+            "ARRAY['sick','vacation','personal','truancy']::varchar(16)[]",
+            name="ck_merge_settings_absence_order",
+        ),
+    )
+
+
 class TraineePromotion(Base):
     """A trial period that has ended, and what was decided about it.
 

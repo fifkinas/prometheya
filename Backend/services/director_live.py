@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.permissions import Permission
 from core.schemas import post_label
 from core.timesheet import (
+    consolidate_attendance,
     locked_record,
     manual_records,
     records_disagree,
@@ -24,6 +25,7 @@ from database.models import (
     Shift,
     Worker,
 )
+from services import merge_settings
 from services.director_common import KYIV_TZ
 from services.role_service import permission_predicate
 from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
@@ -258,6 +260,9 @@ async def get_live_attendance_board(
             }
         )
 
+    # The director's rule («Р-22»), read once for the board.
+    rule = await merge_settings.load_rule(db)
+
     for w_info in worker_data.values():
         w_info["marks"].sort(key=lambda x: x["submitted_at"], reverse=True)
         # core.timesheet.records_disagree, not a fourth hand-rolled copy of the
@@ -265,6 +270,11 @@ async def get_live_attendance_board(
         # not know about the director's lock, so a day he had settled kept
         # showing «Бригадири не згодні» on his own board.
         w_info["has_conflict"] = records_disagree(w_info["marks"])
+        # «Р-22». What the day settles to by that rule -- the figure the export
+        # would pay if these marks stood. The dossier marks the variant that
+        # matches it «У звіт піде» rather than describing the rule in words it
+        # cannot check against the marks it draws.
+        w_info["merged"] = consolidate_attendance(w_info["marks"], rule)
         # The badge and the read-only marks on the foreman's tablet both hang
         # off this one flag, so it is computed where the marks are.
         w_info["is_locked"] = locked_record(manual_records(w_info["marks"])) is not None

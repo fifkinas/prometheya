@@ -134,6 +134,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/journal_retention.py` — the monthly pass over the action journal, and nothing else — `purge_cosmetic_entries`
 - `Backend/services/kiosk_service.py` — the shared tablet password: read it, change it, reset it — `change_kiosk_password`, `reset_kiosk_password`
 - `Backend/services/label_render.py` — a label as printer commands, and the same label as a picture — `plan_label`, `ezpl_items`, `render_items`
+- `Backend/services/merge_settings.py` — the rule a disputed day is settled by, as a row a director may edit — `load_rule`, `set_rule`
 - `Backend/services/norms_service.py` — one person's scanned day and the percent of norm it comes to — `worker_norms`
 - `Backend/services/notification_prefs.py` — what a person has muted, and who is left to notify
 - `Backend/services/payments.py` — which worked days are paid, and settling the ones that are not — `worker_payments`, `month_grid`, `period_grid`
@@ -208,7 +209,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/serials.py` — pure: minting and checking the ten-digit serial with its check digit — `mint_serial`, `serial_is_wellformed`
 - `Backend/core/sessions.py` — a person's signed-in devices, and revoking them — `open_session`, `revoke_others`
 - `Backend/core/spec_registry.py` — the post code to Ukrainian label cache — `refresh_specs`
-- `Backend/core/timesheet.py` — pure: several foremen's rows consolidated into the one that pays
+- `Backend/core/timesheet.py` — pure: several foremen's rows consolidated into the one that pays, by the director's rule — `consolidate_attendance`, `MergeRule`
 - `Backend/core/timeutils.py` — pure: Kyiv-aware time, and nothing naive — `now_kyiv`, `today_kyiv`
 - `Backend/core/trainee_policy.py` — pure: when a trial is over, and which post it may end on — `promotion_refusal`
 - `Backend/core/worker_status.py` — pure: the one status a card shows, derived from the archive fields

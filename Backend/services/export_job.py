@@ -27,7 +27,7 @@ from core.timesheet import consolidate_attendance, records_disagree
 from core.timeutils import EPOCH, as_aware, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Attendance, DayExport, ProductionOrder, Shift, Worker, WorkLog
-from services import export_settings
+from services import export_settings, merge_settings
 from services.employment_dates import had_left_before
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
 from services.gdrive_service import NO_UPLOAD, mark_file_superseded, upload_excel_to_drive
@@ -157,6 +157,9 @@ async def _consolidate_shift_attendance(db, shift_ids, work_date: date):
 
     consolidated_att = {}
     conflict_flag = False
+    # The director's rule («Р-22»), once per export: the admin's download reads
+    # the same row, so the two documents settle a disputed day alike.
+    rule = await merge_settings.load_rule(db)
 
     # The rule lives in core.timesheet, shared with the admin's on-demand
     # export. Both produce the same day's payroll figures, and each used to
@@ -166,7 +169,7 @@ async def _consolidate_shift_attendance(db, shift_ids, work_date: date):
         if records_disagree(records):
             conflict_flag = True
 
-        paid = consolidate_attendance(records)
+        paid = consolidate_attendance(records, rule)
         if not paid:
             continue
 

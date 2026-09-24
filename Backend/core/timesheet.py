@@ -13,11 +13,11 @@ two different numbers, each looking authoritative.
 
 The rule, and why it is this way:
 
-* **The smallest figure on the table wins, always** (owner decision, 18.08.2026).
-  Whoever entered it -- a foreman on a tablet or «Директор» in the panel -- and
-  whenever their shift happened to be submitted. Two foremen who disagree get resolved in
-  the company's favour and the difference is raised with a person, rather than
-  the system quietly paying the higher claim.
+* **The smallest figure on the table wins, by default** (owner decision,
+  18.08.2026). Whoever entered it -- a foreman on a tablet or «Директор» in the
+  panel -- and whenever their shift happened to be submitted. Two foremen who
+  disagree get resolved in the company's favour and the difference is raised
+  with a person, rather than the system quietly paying the higher claim.
 * **Absence is zero hours, and zero is the smallest figure there is.** One
   foreman marking «Відгул» settles the day downwards even when another marked
   the person present for nine hours. This replaced "presence comes from the most
@@ -25,9 +25,21 @@ The rule, and why it is this way:
   «Здати зміну» last -- and `submitted_at` is the shift's submit time, not
   the moment anyone looked at the worker, so the winner was arbitrary.
 * **Among records that all say present, the lowest hours are paid.**
-* `submitted_at` now breaks exactly one tie: which *reason* an absence carries.
-  «Лікарняний» against «Прогул» is a signature rather than a quantity, and a
-  minimum over signatures means nothing -- so the most recent statement wins.
+* **Which reason an absence carries is a priority, not a clock** («Р-22», owner
+  #32, 20.09.2026): «Лікарняний» before «Відпустка» before «Відгул» before
+  «Прогул». A reason is a signature rather than a quantity, so no minimum
+  exists over it; until that evening the most recently submitted statement
+  carried it, which put the answer back in the hands of whoever pressed
+  «Здати зміну» last. A documented absence outranks an undocumented one --
+  the rule payroll systems apply to a doubly-marked day. `submitted_at` breaks
+  a tie only between two statements of the same reason.
+* **Both halves are a setting, not a constant** (the same decision). The
+  director may turn the hours rule round -- the *highest* claim paid, so one
+  foreman's presence outweighs another's absence -- and reorder the four
+  reasons, from «Система» → «Правила злиття явки». `MergeRule` is what every
+  caller hands in; `DEFAULT_RULE` is the owner's own order and is what the
+  settings row is seeded with, so a database without the row pays exactly as
+  the plant did before the card existed.
 
 * **A director's locked mark is not another vote.** The override button
   («Перезаписати явку в усіх бригадирів») writes one value into every foreman's
@@ -45,7 +57,48 @@ The rule, and why it is this way:
   submitted and about whom nobody said otherwise was there.
 """
 
+from dataclasses import dataclass
 from typing import Any
+
+# The four absence reasons, in the owner's order of 20.09.2026: a sick note
+# outranks leave, leave outranks a day off, and truancy -- nobody's statement
+# at all -- comes last. The codes are the ones the tablet writes.
+ABSENCE_REASONS: tuple[str, ...] = ("sick", "vacation", "personal", "truancy")
+
+# What each reason is called where a person reads the rule: the settings card's
+# journal line. The export and the panel keep their own label tables.
+ABSENCE_LABELS: dict[str, str] = {
+    "sick": "Лікарняний",
+    "vacation": "Відпустка",
+    "personal": "Відгул",
+    "truancy": "Прогул",
+}
+
+# How two present claims are settled: the lower one paid, or the higher.
+HOURS_RULES: tuple[str, ...] = ("lowest", "highest")
+
+# What an absence with no reason written reads as. Not a new rule: the export,
+# the payments grid and the director's override all read a missing reason as
+# «Прогул» already, so it takes truancy's place in the priority too.
+MISSING_REASON = "truancy"
+
+
+@dataclass(frozen=True)
+class MergeRule:
+    """How a day's disagreeing records are settled.
+
+    `hours_rule` is `lowest` or `highest`; `absence_order` is the four codes of
+    `ABSENCE_REASONS`, most important first. Built by
+    `services.merge_settings.load_rule` from the one settings row; the default
+    is the owner's own rule, so a caller that has no database at hand -- a test,
+    a pure helper -- pays the way the plant pays by default.
+    """
+
+    hours_rule: str = "lowest"
+    absence_order: tuple[str, ...] = ABSENCE_REASONS
+
+
+DEFAULT_RULE = MergeRule()
 
 
 def manual_records(records: list[dict]) -> list[dict]:
@@ -87,7 +140,25 @@ def locked_record(records: list[dict]) -> dict | None:
     return max(locked, key=lambda r: r["locked_at"])
 
 
-def consolidate_attendance(records: list[dict]) -> dict | None:
+def _absence_by_priority(absent: list[dict], order: tuple[str, ...]) -> dict:
+    """The absence whose reason stands first in `order`.
+
+    A reason the order does not name -- a word typed before the codes were
+    fixed -- ranks after all four: the director ordered the reasons he knows,
+    and an unknown one cannot jump the queue. Two statements of the same reason
+    fall back to the most recent, which is the only thing submit time still
+    decides.
+    """
+    rank = {code: place for place, code in enumerate(order)}
+    newest_first = sorted(absent, key=lambda r: r["submitted_at"], reverse=True)
+    # min() keeps the first of equals, and the list is newest first.
+    return min(
+        newest_first,
+        key=lambda r: rank.get(r.get("absence_reason") or MISSING_REASON, len(order)),
+    )
+
+
+def consolidate_attendance(records: list[dict], rule: MergeRule = DEFAULT_RULE) -> dict | None:
     """
     One worker's records for a day -> the record that is paid.
 
@@ -96,6 +167,10 @@ def consolidate_attendance(records: list[dict]) -> dict | None:
     timezone-aware (see `core.timeutils.as_aware`): a naive value alongside a
     timestamptz raises TypeError from the comparison, which is how a shift with
     no `submitted_at` used to take the whole evening export down.
+
+    `rule` is the director's setting (see the module docstring); every caller
+    that pays or reports loads it once per request and hands the same one in,
+    so the export, the grid and the live board cannot settle one day two ways.
 
     Returns None for an empty input so a caller cannot mistake "nobody submitted
     anything" for "everybody was absent".
@@ -111,29 +186,37 @@ def consolidate_attendance(records: list[dict]) -> dict | None:
     if settled is not None:
         if not settled["is_present"]:
             return _absent(settled.get("absence_reason"))
-        return {
-            "is_present": True,
-            "hours": settled["hours"] or 0,
-            "minutes": settled["minutes"] or 0,
-            "absence_reason": None,
-        }
+        return _paid(settled)
+
+    absent = [r for r in pool if not r["is_present"]]
+    present = [r for r in pool if r["is_present"]]
+
+    def claim(r: dict) -> tuple[int, int]:
+        return (r["hours"] or 0, r["minutes"] or 0)
+
+    if rule.hours_rule == "highest":
+        # The higher claim is paid, and any presence is higher than an absence:
+        # zero hours is the smallest figure a record can carry.
+        if present:
+            return _paid(max(present, key=claim))
+        return _absent(_absence_by_priority(absent, rule.absence_order).get("absence_reason"))
 
     # Zero hours is the smallest figure any record can carry, so a single
     # absence settles the day regardless of who else marked the person present
     # and regardless of submit order.
-    absent = [r for r in pool if not r["is_present"]]
     if absent:
-        # The reason is a signature, not a quantity: no minimum exists over
-        # «Лікарняний» and «Прогул», so the most recent statement carries it.
-        latest_absent = max(absent, key=lambda r: r["submitted_at"])
-        return _absent(latest_absent.get("absence_reason"))
+        return _absent(_absence_by_priority(absent, rule.absence_order).get("absence_reason"))
 
     # Everyone who marked at all says present; pay the lowest claim.
-    lowest = min(pool, key=lambda r: (r["hours"] or 0, r["minutes"] or 0))
+    return _paid(min(pool, key=claim))
+
+
+def _paid(record: dict) -> dict:
+    """A present day as it is paid."""
     return {
         "is_present": True,
-        "hours": lowest["hours"] or 0,
-        "minutes": lowest["minutes"] or 0,
+        "hours": record["hours"] or 0,
+        "minutes": record["minutes"] or 0,
         # No absence, so no reason to carry: a stale reason next to «Так» in the
         # export column reads as a contradiction.
         "absence_reason": None,

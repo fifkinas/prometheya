@@ -293,6 +293,8 @@ export const directorKeys = {
     exportSettings: () => ['director', 'export-settings'] as const,
     /** How long the plant keeps shifts, both journals and device history («К-N5»). */
     retentionSettings: () => ['director', 'retention-settings'] as const,
+    /** How a day two foremen marked differently is settled («Р-22»). */
+    mergeSettings: () => ['director', 'merge-settings'] as const,
     /** «Хто скільки зробив» for one day — the same figures the export will carry. */
     workerOutput: (workDate: string) => ['director', 'worker-output', workDate] as const,
     /** Scrap over a period: the «Якість» tab. */

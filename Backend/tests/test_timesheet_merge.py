@@ -17,7 +17,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from core.timesheet import consolidate_attendance, records_disagree
+from core.timesheet import (
+    ABSENCE_REASONS,
+    DEFAULT_RULE,
+    MergeRule,
+    consolidate_attendance,
+    records_disagree,
+)
 
 KYIV = ZoneInfo("Europe/Kyiv")
 EARLY = datetime(2026, 8, 7, 17, 0, tzinfo=KYIV)
@@ -129,11 +135,13 @@ class TestTwoForemenDisagreeing:
         assert paid["absence_reason"] == "personal"
         assert (paid["hours"], paid["minutes"]) == (0, 0)
 
-    def test_the_most_recent_absence_reason_is_carried(self):
+    def test_the_more_important_absence_reason_is_carried(self):
         """
         No minimum exists over «Лікарняний» and «Прогул» — a reason is a
-        signature, not a quantity. Submit order is the tie-break, and it is the
-        only thing it still decides.
+        signature, not a quantity. Until 20.09.2026 the most recently submitted
+        one was carried, which put the answer back in the hands of whoever
+        pressed «Здати зміну» last. The owner's rule («Р-22», #32): a sick note
+        outranks truancy whichever foreman submitted first.
         """
         paid = consolidate_attendance(
             [
@@ -141,7 +149,7 @@ class TestTwoForemenDisagreeing:
                 record(False, reason="truancy", at=LATE),
             ]
         )
-        assert paid["absence_reason"] == "truancy"
+        assert paid["absence_reason"] == "sick"
 
     def test_one_absence_among_three_marks_settles_the_day(self):
         paid = consolidate_attendance(
@@ -194,6 +202,105 @@ class TestTwoForemenDisagreeing:
             ]
         )
         assert (paid["hours"], paid["minutes"]) == (0, 0)
+
+
+class TestMergeRule:
+    """
+    «Р-22» (owner #32, 20.09.2026): the two halves of the rule are a setting.
+
+    `DEFAULT_RULE` is the owner's own order and the seed of `merge_settings`,
+    so every other test in this file runs under it; the cases here pin the
+    priority itself and the other hours rule the director may choose.
+    """
+
+    def test_the_default_order_is_sick_vacation_personal_truancy(self):
+        assert ABSENCE_REASONS == ("sick", "vacation", "personal", "truancy")
+        assert MergeRule("lowest", ABSENCE_REASONS) == DEFAULT_RULE
+
+    @pytest.mark.parametrize(
+        ("first", "second", "carried"),
+        [
+            ("sick", "vacation", "sick"),
+            ("vacation", "personal", "vacation"),
+            ("personal", "truancy", "personal"),
+            ("truancy", "sick", "sick"),
+        ],
+    )
+    def test_each_reason_outranks_the_one_after_it_whatever_the_order(self, first, second, carried):
+        for early, late in ((first, second), (second, first)):
+            paid = consolidate_attendance(
+                [record(False, reason=early, at=EARLY), record(False, reason=late, at=LATE)]
+            )
+            assert paid["absence_reason"] == carried
+
+    def test_two_statements_of_one_reason_fall_back_to_the_latest(self):
+        """The one thing submit time still decides: which of two equals stands."""
+        from core.timesheet import _absence_by_priority
+
+        early = record(False, reason="vacation", at=EARLY)
+        late = record(False, reason="vacation", at=LATE)
+        assert _absence_by_priority([early, late], ABSENCE_REASONS) is late
+        assert _absence_by_priority([late, early], ABSENCE_REASONS) is late
+
+    def test_a_missing_reason_reads_as_truancy(self):
+        """Everywhere else a blank reason is «Прогул»; the priority agrees."""
+        paid = consolidate_attendance(
+            [record(False, reason=None, at=LATE), record(False, reason="personal", at=EARLY)]
+        )
+        assert paid["absence_reason"] == "personal"
+
+    def test_an_unknown_reason_ranks_after_all_four(self):
+        """A word typed before the codes were fixed cannot jump the queue."""
+        paid = consolidate_attendance(
+            [record(False, reason="хворів", at=LATE), record(False, reason="truancy", at=EARLY)]
+        )
+        assert paid["absence_reason"] == "truancy"
+
+    def test_the_directors_order_is_the_one_applied(self):
+        reversed_order = MergeRule("lowest", tuple(reversed(ABSENCE_REASONS)))
+        paid = consolidate_attendance(
+            [record(False, reason="sick", at=LATE), record(False, reason="truancy", at=EARLY)],
+            reversed_order,
+        )
+        assert paid["absence_reason"] == "truancy"
+
+    def test_under_highest_a_presence_beats_an_absence(self):
+        """«Більше»: the higher claim is paid, and zero is the lowest claim."""
+        highest = MergeRule("highest")
+        paid = consolidate_attendance(
+            [record(False, reason="personal", at=LATE), record(True, 9, 0, at=EARLY)], highest
+        )
+        assert paid == {"is_present": True, "hours": 9, "minutes": 0, "absence_reason": None}
+
+    def test_under_highest_the_larger_hours_are_paid(self):
+        highest = MergeRule("highest")
+        paid = consolidate_attendance(
+            [record(True, 9, 0, at=EARLY), record(True, 9, 30, at=LATE), record(True, 4, 0)],
+            highest,
+        )
+        assert (paid["hours"], paid["minutes"]) == (9, 30)
+
+    def test_under_highest_an_all_absent_day_still_uses_the_priority(self):
+        highest = MergeRule("highest")
+        paid = consolidate_attendance(
+            [record(False, reason="truancy", at=LATE), record(False, reason="vacation", at=EARLY)],
+            highest,
+        )
+        assert paid["is_present"] is False
+        assert paid["absence_reason"] == "vacation"
+
+    def test_a_locked_mark_still_wins_under_highest(self):
+        """The director's lock stands above either hours rule."""
+        highest = MergeRule("highest")
+        paid = consolidate_attendance(
+            [
+                record(True, 9, 0, at=EARLY),
+                record(False, reason="sick", at=LATE, locked=LATE + timedelta(hours=1)),
+            ],
+            highest,
+        )
+        assert paid["is_present"] is False
+        assert paid["absence_reason"] == "sick"
 
 
 class TestForemanSelfAttendance:

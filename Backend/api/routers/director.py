@@ -29,6 +29,7 @@ from services import (
     export_job,
     export_settings,
     host_metrics,
+    merge_settings,
     payments,
     retention_settings,
     worker_requests,
@@ -812,6 +813,47 @@ async def put_retention_settings(
     """Change one window or several, each refused before the CHECK sees it."""
     changes = payload.model_dump(exclude_none=True)
     data = await retention_settings.set_windows(db, changes, current_user)
+    await db.commit()
+    return {"status": "success", "data": data}
+
+
+class MergeSettingsPayload(BaseModel):
+    """The rule a disputed day is settled by, each half optional.
+
+    Omitted means «не чіпати». The order is the four absence codes, most
+    important first; the service refuses anything but the four once each.
+    """
+
+    hours_rule: str | None = None
+    absence_order: list[str] | None = None
+
+
+@router.get("/merge-settings")
+async def get_merge_settings(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """How a day two foremen marked differently is settled («Р-22»)."""
+    settings = await merge_settings.get_settings(db)
+    await db.commit()
+    return {"status": "success", "data": merge_settings.as_dict(settings)}
+
+
+@router.put(
+    "/merge-settings",
+    dependencies=[Depends(RateLimit("merge_settings", limit=30, window=600))],
+)
+async def put_merge_settings(
+    payload: MergeSettingsPayload,
+    db: AsyncSession = Depends(get_db),
+    # MANAGE_SYSTEM, the right every card in «Система» is behind: this one
+    # decides what a disputed day pays, in every export and on every payslip.
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Change the hours rule, the order of the reasons, or both."""
+    data = await merge_settings.set_rule(
+        db, payload.hours_rule, payload.absence_order, current_user
+    )
     await db.commit()
     return {"status": "success", "data": data}
 

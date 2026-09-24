@@ -10,6 +10,7 @@ from core.security import Permission, permissions_for
 from core.timesheet import consolidate_attendance
 from core.timeutils import as_aware, start_of_day_kyiv, to_kyiv, today_kyiv
 from database.models import Attendance, PrintLog, Shift, Worker, WorkLog
+from services import merge_settings
 
 
 async def get_work_summary(worker: Worker, db: AsyncSession, day: date | None = None) -> dict:
@@ -128,8 +129,11 @@ async def get_work_summary(worker: Worker, db: AsyncSession, day: date | None = 
     month_minutes = 0
     month_days = 0
     today_mark = None
+    # The director's rule («Р-22»): the cabinet's month is the same money the
+    # payments grid shows, so it settles a disputed day the same way.
+    rule = await merge_settings.load_rule(db)
     for day, records in marks.items():
-        paid = consolidate_attendance(records)
+        paid = consolidate_attendance(records, rule)
         if paid is None:
             continue
         if day == today:

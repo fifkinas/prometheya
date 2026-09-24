@@ -28,8 +28,9 @@ from sqlalchemy import Row, Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.schemas import post_label
-from core.timesheet import consolidate_attendance, manual_records
+from core.timesheet import DEFAULT_RULE, MergeRule, consolidate_attendance, manual_records
 from database.models import Attendance, Shift, Specialization, Worker
+from services import merge_settings
 
 # Sort floor for shifts not yet submitted: an aware value, so a naive
 # datetime.min is never mixed with a timestamptz from the database (otherwise
@@ -151,12 +152,15 @@ def _daily_records(shifts: Sequence[Shift], attendances: Sequence[_Mark]) -> dic
     return daily_records
 
 
-def days_from_marks(shifts: Sequence[Shift], attendances: Sequence[_Mark]) -> list[WorkedDay]:
+def days_from_marks(
+    shifts: Sequence[Shift], attendances: Sequence[_Mark], rule: MergeRule = DEFAULT_RULE
+) -> list[WorkedDay]:
     """Settle every (person, day) down to the one figure that is paid.
 
     Days come back oldest first per person, which is the order both callers
     want: payroll prints «Стажер паяльщик → Паяльщик» left to right, and the
-    payments calendar reads down the month.
+    payments calendar reads down the month. `rule` is the director's setting
+    («Р-22»), loaded once by `load_worked_days`.
     """
     grouped = _daily_records(shifts, attendances)
     days: list[WorkedDay] = []
@@ -168,7 +172,7 @@ def days_from_marks(shifts: Sequence[Shift], attendances: Sequence[_Mark]) -> li
         pool = manual_records(records)
         if not pool:
             continue
-        paid = consolidate_attendance(records)
+        paid = consolidate_attendance(records, rule)
         if not paid or not paid["is_present"]:
             continue
         # Identity from the most recent record OF THAT DAY, which is a
@@ -199,7 +203,9 @@ def days_from_marks(shifts: Sequence[Shift], attendances: Sequence[_Mark]) -> li
     return days
 
 
-def absences_from_marks(shifts: Sequence[Shift], attendances: Sequence[_Mark]) -> list[AbsentDay]:
+def absences_from_marks(
+    shifts: Sequence[Shift], attendances: Sequence[_Mark], rule: MergeRule = DEFAULT_RULE
+) -> list[AbsentDay]:
     """The days the merge settled as absent, with the reason that won.
 
     The exact mirror of `days_from_marks`, run through the SAME
@@ -216,7 +222,7 @@ def absences_from_marks(shifts: Sequence[Shift], attendances: Sequence[_Mark]) -
         pool = manual_records(records)
         if not pool:
             continue
-        settled = consolidate_attendance(records)
+        settled = consolidate_attendance(records, rule)
         if settled is None or settled["is_present"]:
             continue
         latest = max(pool, key=lambda x: x["submitted_at"])
@@ -286,7 +292,7 @@ async def load_worked_days(
         return []
 
     attendances = (await db.execute(_marks_query(start_date, end_date, worker_ids))).all()
-    return days_from_marks(shifts, attendances)
+    return days_from_marks(shifts, attendances, await merge_settings.load_rule(db))
 
 
 async def load_absent_days(
@@ -317,7 +323,7 @@ async def load_absent_days(
         return []
 
     attendances = (await db.execute(_marks_query(start_date, end_date, worker_ids))).all()
-    return absences_from_marks(shifts, attendances)
+    return absences_from_marks(shifts, attendances, await merge_settings.load_rule(db))
 
 
 async def closed_shift_exists(db: AsyncSession, start_date: date, end_date: date) -> bool:

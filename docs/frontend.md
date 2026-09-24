@@ -775,6 +775,29 @@ changed them. Under the fields stands the list of what no window reaches
 (payroll, the journal's kept-forever lines, stock movements, catalogue media,
 worker requests), because that half of the answer cannot be read off a field.
 
+The third card is `MergeRulesPanel` («Р-22», 25.09.2026) over `GET/PUT
+/director/merge-settings`: how a day two foremen marked differently is paid. A
+two-option radiogroup for the hours rule («Менше» pays the smaller claim, so one
+absence settles the day; «Більше» the larger, so any presence does), each with
+its meaning printed under the heading, and the four absence reasons as an
+ordered list moved with «Підняти» / «Опустити» buttons rather than a drag — four
+rows need no drag library, and a button is reachable from the keyboard and a
+phone. As on the retention card, «Зберегти» is disabled until something moved
+and the PUT carries only the half that did; a save invalidates the whole
+`directorKeys.all` prefix, because the live board and the payments grid are
+settled by this rule. The server's refusal reaches the toast in the CHECK's own
+words (`services/merge_settings.py` keeps copies of them, pinned equal to
+`main.CONSTRAINT_MESSAGES` by a test).
+
+The same rule decides what the dossier marks. `DossierAttendance` draws one row
+per distinct value, not per foreman (`attendance.utils.groupMarks`: «Шпак Ж. І.,
+Бражник С. О.» over «9 год», each foreman's comment kept and named inside the
+shared row), and the row matching the live board's `merged` — the server's own
+`consolidate_attendance` under the setting — carries the badge «У звіт піде».
+Nothing is marked when every foreman agrees, or when the backend sent no
+`merged`: a mark the screen cannot check against the rule is worse than none,
+and the conflict sentence then names the rule instead of pointing at a badge.
+
 `Meter` (`components/ui/Meter.tsx`) is the kit's primitive for a measured
 amount against a known range: label, printed value, a `success|warning|danger`
 fill, `role="meter"` with `aria-valuenow/min/max/valuetext`. It is not a

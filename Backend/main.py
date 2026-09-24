@@ -500,6 +500,15 @@ CONSTRAINT_MESSAGES = {
     "ck_catalog_media_confirmed": (
         "Підтвердження файлу записують разом — час і ім'я, і лише для підтвердженого файлу"
     ),
+    # Batch «Р», item «Р-22»: how a day two foremen marked differently is
+    # settled. The card offers only the two rules and a reorderable list of the
+    # four reasons, so these are floors under it, worded for the person who
+    # reads them anyway.
+    "ck_merge_settings_singleton": "Правила злиття явки зберігаються одним рядком",
+    "ck_merge_settings_hours_rule": "Правило годин при розбіжності — менше або більше",
+    "ck_merge_settings_absence_order": (
+        "Порядок відсутностей має містити всі чотири причини по одному разу"
+    ),
 }
 
 
