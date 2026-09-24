@@ -271,13 +271,13 @@ one argument that survived it (ZPL has an offline renderer, EZPL has none) is in
 |---|---|---|---|
 | О-1 | The pilot network: mesh nodes in AP mode per zone with wired ports, two eight-port switches, the server moved onto `eno1` with its own reservation, the router's radio switched off; six connection rules, six day tests, a purchase list of ≈₴42,300 with live listings — `docs/network-pilot.md` | deployed | 19.09.2026 |
 | О-2 | The hundred-point build-out: gateway → core → one zone switch per zone → one drop per table, `/22` at the cut-over, ports counted from the hall workbook, cable by formula (three owner measurements owed), ≈₴860k with used thin clients or ≈₴1,475k with new — `docs/network-100.md` | deployed | 19.09.2026 |
-| О-3 | Hall codes (`s2_5`, `w1_3`, `a1_1`), placement by product flow, the three pilot rows renamed by create-and-retire (a code is immutable), sticker sheet paged past 35 tables | in progress (the paged sheet is on dev; the codes and the rename are owner acts the week after the pilot) | 19.09.2026 |
-| О-4 | Per-table access, rewritten 19.09.2026 (owner: a table is open to everyone until a foreman narrows it): `workplaces.allowed_posts`, no `universal` literal and `station_kind` kept as a settable field, the refusal at bind naming the allowed posts and the repair, «Хто працює за столом» in the panel and on the foreman's phone; a kind-less table takes its stage from the bound person's trade; the PC learns its table by scanning that table's own sticker. Migration `b5d9a2c7e134_table_access`, harness 37 → 38, and the release reason `retired` that lets a busy table be switched off at all — the panel asks first and names whose seat it spends | on dev | 19.09.2026 |
+| О-3 | Hall codes (`s2_5`, `w1_3`, `a1_1`), placement by product flow, the three pilot rows renamed by create-and-retire (a code is immutable), sticker sheet paged past 35 tables | in progress (the paged sheet went out with the 20.09.2026 push; the codes and the rename are owner acts the week after the pilot) | 20.09.2026 |
+| О-4 | Per-table access, rewritten 19.09.2026 (owner: a table is open to everyone until a foreman narrows it): `workplaces.allowed_posts`, no `universal` literal and `station_kind` kept as a settable field, the refusal at bind naming the allowed posts and the repair, «Хто працює за столом» in the panel and on the foreman's phone; a kind-less table takes its stage from the bound person's trade; the PC learns its table by scanning that table's own sticker. Migration `b5d9a2c7e134_table_access`, harness 37 → 38, and the release reason `retired` that lets a busy table be switched off at all — the panel asks first and names whose seat it spends | deployed | 20.09.2026 |
 | О-5 | The hall constructor: И-6's canvas pulled forward with hall item kinds, tables created on the plan with the right code, stickers printed from the same place, the live «who is where» board. One migration | planned | |
 | О-6 | Robustness: twelve checks with a fix and a test each — the boot menu, the power button, a pulled plug, a pulled cable, a missing monitor, a server slower to boot than the station, a dead CMOS clock, a nightly restart. `scripts/station-kiosk/install.md` section 7c | deployed | 19.09.2026 |
-| О-7 | The Godex state channel, replacing batch Н: four literals from the bench (`00` ready, `04` paper-or-cover, `01` busy, unknown), refusing a write before the first byte and never resolving a job, on both transports. Migration `f2c6a4e8b1d3_printer_condition`, harness 36 → 37 | on dev | 19.09.2026 |
+| О-7 | The Godex state channel, replacing batch Н: four literals from the bench (`00` ready, `04` paper-or-cover, `01` busy, unknown), refusing a write before the first byte and never resolving a job, on both transports. Migration `f2c6a4e8b1d3_printer_condition`, harness 36 → 37 | deployed | 20.09.2026 |
 | О-8 | Docs: the two network documents, `install.md` reversed to cable and given section 7c, `stations.md`, the UPS model, four new entries in `future-ideas.md`, this table | deployed | 19.09.2026 |
-| О-9 | The pilot day: the naming table (a PC is `station-N`, a table is its place, a printer belongs to its table), the 30 × 20 roll, and seven traps closed without a migration — archiving somebody frees their table, switching a busy table off frees its occupant with the reason `retired` and the panel asks first («О-4»), a retired table prints no sticker, the wall says whom it drew (`expected_worker_id`), the 23:50 job gains an hour of misfire grace and a boot-time catch-up, the pilot-day rate buckets are env-tunable. Plus the PWA navigation denylist that made every `/api` link open black | on dev | 19.09.2026 |
+| О-9 | The pilot day: the naming table (a PC is `station-N`, a table is its place, a printer belongs to its table), the 30 × 20 roll, and seven traps closed without a migration — archiving somebody frees their table, switching a busy table off frees its occupant with the reason `retired` and the panel asks first («О-4»), a retired table prints no sticker, the wall says whom it drew (`expected_worker_id`), the 23:50 job gains an hour of misfire grace and a boot-time catch-up, the pilot-day rate buckets are env-tunable. Plus the PWA navigation denylist that made every `/api` link open black | deployed | 20.09.2026 |
 
 ## Batch П — the floor as the owner sees it (19.09.2026)
 
@@ -295,6 +295,44 @@ one argument that survived it (ZPL has an offline renderer, EZPL has none) is in
 | П-9 | The label editor: QR alone by default, optional fields (article, date, digits) switched on and dragged into place in an explicit «Редагувати» mode, the preview is the server's render of the draft so it prints exactly as shown, undo / cancel / save, and an append-only history of layout versions with «Повернути цю версію». Storage on И-6's `canvas_documents` shape; the roll's tier rules and `title_fits` stay validators the editor cannot override; font G's cell is measured with a caliper first | planned | — |
 | П-10 | A table from the cabinet: an in-site camera scanner (the repair of the 19.09 browser hand-off — the scan happens in the signed-in page), a code field with the list of tables the person may take, the hall plan of О-5 in read mode, and a soft day-ahead reservation that is a visible claim, never a lock. Two repairs ride the next push regardless: the bind screen says the browser matters, and the Telegram-approval poll uses `GETDEL` so a password + Telegram login opens one session, not two | planned | — |
 | П-11 | The printer finds itself: agent 1.1 walks USB for any Godex and reports it, the server notices the transition and notifies `MANAGE_SYSTEM` / `MANAGE_PRODUCTION` holders «з'явився принтер … прикріпіть до столу», the card gains a «прикріпити» state whose one tap creates the station printer with the serial prefilled; the enrolment code stays the one thing typed; the printer code stops carrying a table | planned | — |
+
+## Batch Р — the owner's 34 items of 20.09.2026
+
+Dictated in one message the evening of the 20.09 deploy. Р-1…Р-14 are the defects, in the order
+he gave them, no migration among them; Р-15…Р-27 are the design items, three migrations in the
+chain after `e4c9a7b2f150`. Four of his points needed no work and are answered in the plan file
+(the roll, the station over SSH, returned packs, the artifact); three are П-9, П-10 and П-11 with
+his new wording.
+
+| # | What | Status | Date |
+|---|---|---|---|
+| Р-1 | «Друк → Працівники» read its own closed default instead of the server's answer, so the two people who may print for the whole plant were told they have no trade. Check-session's `print_for` now reaches the panel | on dev | 24.09.2026 |
+| Р-2 | A senior prints for his trade or himself, never for management — reversing the owner's own rule of 19.08.2026, and the test that pinned it is rewritten rather than deleted | on dev | 24.09.2026 |
+| Р-3 | The fixed-coordinate labels learn the roll they were written for instead of running off a narrower one; a battery card may be saved without an article; the catalogue gets a search and groups by cell manufacturer | on dev | 24.09.2026 |
+| Р-4 | «Показати всіх» leaves the attendance screen — the reset lives in the filters sheet, where the filters are | on dev | 24.09.2026 |
+| Р-5 | A second submit is the whole book: reopening a shift and handing in fewer marks now takes the dropped rows off, through the attendance history, instead of leaving the first submit's rows in the export | on dev | 24.09.2026 |
+| Р-6 | «Скинути явку» — the whole roster present at nine hours in one tap, behind a confirm, reversible until the shift is handed in | on dev | 24.09.2026 |
+| Р-7 | A present person is never stored for no hours by accident: every path that marks somebody present seeds the nine, and an emptied hours field restores its previous value rather than zero | on dev | 24.09.2026 |
+| Р-8 | Somebody archived after the morning marks leaves the conflict board; the hours of that morning stay in the export and the merge, which is the decision, not an oversight | on dev | 24.09.2026 |
+| Р-9 | No line leaves the action journal: the per-entry delete route and its button are gone, the right stays for «Очистити журнал» and says so | on dev | 24.09.2026 |
+| Р-10 | A person may change their own password from «Мій профіль», which ends every other device and writes the journal line; a QR-only account is refused by name | on dev | 24.09.2026 |
+| Р-11 | The face on a print-picker row opens full screen — a sibling button, because the row is itself a button | on dev | 24.09.2026 |
+| Р-12 | A paid day says who marked it and when, on the tooltip and in the day modal | on dev | 24.09.2026 |
+| Р-13 | The tablet stops asking a welder what a welder prints: the unlock frame carries the post's sticker series, the kiosk opens on the run length with the start number continued from today's counter, and the picker stays for a post that answers nothing | on dev | 24.09.2026 |
+| Р-14 | Verification only — the archive stamp «В архіві з {дата} · {хто}» and «HR-менеджер» in the post dropdown. Both confirmed in the source and in the seed; the two screenshots need a signed-in plant session | in progress | 24.09.2026 |
+| Р-15 | The rights ladder for posts: a new `ASSIGN_TRADE_POSTS` lets a senior assign his own trade's posts to his own people and nothing above them; the group leader's half is verified, not changed | planned | — |
+| Р-16 | The group leader's control panel narrowed to «Огляд», «Принтери», «Журнал» by a new `roles.control_panel_sections`; post deletion becomes a request with a notification to whoever decides. Migration Р-M1 | planned | — |
+| Р-17 | The trainee-end question goes to rank 4 and 5 only, gains a close, and comes back an hour later — withdrawing the on-mount, undismissable rule of `docs/frontend.md` | planned | — |
+| Р-18 | Seating somebody without a phone from the foreman's own screen, with the actor recorded; and an idle notice when a bound person has not scanned for a configurable N hours. Migration Р-M2 | planned | — |
+| Р-19 | One «Батареї» print tab, the sticker size chosen on the card or computed from the spec rows. Migration Р-M2 | planned | — |
+| Р-20 | Posts in four groups, the internship end asking the group first; a new post imports its rights from another post or from a named person. Migration Р-M1 | planned | — |
+| Р-21 | «Оплати» gains a surname search, a post and employment-kind filter, any period up to 92 days, and the sum owed under the column | planned | — |
+| Р-22 | The attendance merge priorities become a setting (lowest hours first, then the absence order); identical marks are grouped and a rank-5 viewer may pick the winner by hand. Migration Р-M3 | planned | — |
+| Р-23 | The second foreman's notice, editing a merged day, one merge per date, and a re-merged file named by its revision | planned | — |
+| Р-24 | «Нововведення» on the panel's first screen, read from a repo file kept in step with this table. Migration Р-M2 | planned | — |
+| Р-25 | 3D models up to 500 MB, compressed by a pipeline container and confirmed by the uploader before the plant sees them. Migration Р-M2, one new container | planned | — |
+| Р-26 | `docs/CODEMAP.md`, which the global rule says to read first and which does not exist; and the owner's own timer, whose ten-minute gap rule undercounts a long request — his tool, his call | planned | — |
+| Р-27 | The minimalist redesign, last and on Fable, one screen per pass with a before and after | planned | — |
 
 ## Batch И — infrastructure
 
