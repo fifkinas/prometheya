@@ -1,0 +1,211 @@
+# Code map
+
+One line per module: what it owns, and the two or three names a caller looks
+for. Read this before walking the files — it is the index the working rules
+point at, and it exists so a question like «who decides which printer a label
+goes to» costs one grep of this file instead of forty file reads.
+
+What it is not: an API reference or a call graph. It says where a thing lives
+and stops. The rules and the defects behind them live in the documents listed
+in `CLAUDE.md`; a module's own docstring is still the truth about it.
+
+**Keeping it true.** Nothing generates this file — a generated list of names
+carries no responsibilities — so `Backend/tests/test_codemap.py` is what holds
+it honest: every router, service and core module, and every frontend feature
+folder, must appear here, and nothing here may name a path that is gone. A
+rename updates this file in the same commit.
+
+## Frontend — features
+
+Each folder is a screen or a slice of one. The role who sees it is the most
+useful fact about it, so it comes first in the clause.
+
+- `Frontend/src/features/auth` — sign-in for both worker and management, plus the session hooks every screen reads — `UnifiedLogin`, `useWorkerAuth`, `useManagementSession`
+- `Frontend/src/features/catalog-media` — catalogue photos and the 3D viewer, opened from the control panel — `MediaPanel`, `ModelViewer`, `useModelScene`
+- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Принтери» hangs off here — `ControlPanel`, `GlobalSearch`, `nav`
+- `Frontend/src/features/foreman` — the foreman's shift, roster and battery queries and mutations, no screens of its own — `foremanQueries`, `foremanMutations`
+- `Frontend/src/features/instructions` — the instruction knowledge base as a worker and a station read it — `InstructionsViewer`, `InstructionBody`, `EmbeddedInstructions`
+- `Frontend/src/features/production` — pure labels and row state shared by every production screen — `stageLabels`, `unitRowState`, `printerLine`
+- `Frontend/src/features/profile` — «Мій профіль», which any signed-in person opens about themselves — `MyProfileModal`, `DevicesPanel`, `NotificationsPanel`
+- `Frontend/src/features/staff` — the HR panels inside the control panel: register, archive, print for somebody — `RegisterWorkerPanel`, `ArchivedWorkersPanel`, `PrintPanel`
+- `Frontend/src/features/stations` — the wall PC at one bench: assembly, weld or solder, testing — `StationApp`, `AssemblyStation`, `TestingStation`
+- `Frontend/src/features/workplace` — the worker's phone screen that binds them to a table and lets them leave it — `WorkplaceBindScreen`, `BoundCard`, `OccupiedDialog`
+
+## Frontend — everything else under `src/`
+
+- `Frontend/src/App` — the router, the lazy screens and the gates that run before any of them — `App`, `PasswordChangeGate`, `ViewAsBanner`
+- `Frontend/src/MobileAuth` — the worker's phone cabinet: overview, pay, print, instructions, table — `MobileAuth`, `Dashboard`, `AdminDashboard`
+- `Frontend/src/TabletApp` — the wall kiosk a badge unlocks, and the foreman dashboard it also carries — `TabletApp`, `useTabletCore`, `ForemanDashboard`
+- `Frontend/src/api` — the typed server contract: fetchers, zod schemas, cache keys (listed below)
+- `Frontend/src/components` — the shared UI kit and the app shell around every management screen — `AppShell`, `TopBar`, `Sidebar`
+- `Frontend/src/hooks` — cross-feature hooks: persistence, sockets, idle values — `usePersistentState`, `useStationChannel`, `useDashboardChannel`
+- `Frontend/src/lib` — pure helpers with no React in them: roles, dates, validators, plurals — `roles`, `date`, `validators`
+- `Frontend/src/store` — the zustand stores that outlive a screen — `useAuthStore`, `useForemanStore`, `useWarehouseStore`
+- `Frontend/src/test` — shared test setup and the assertions every suite reuses — `setup`, `a11y`
+- `Frontend/src/theme` — resolving and persisting the dark or light choice — `useTheme`, `applyTheme`, `setThemeChoice`
+
+## Frontend — the server contract, file by file
+
+These are where a wire shape is decided, so they are worth naming one by one.
+
+- `Frontend/src/api/admin.api.ts` — the staff roster and the admin-side reports — `adminApi`, `StaffMemberSchema`, `ArchivedWorkerSchema`
+- `Frontend/src/api/audio.api.ts` — the radio, the announcement slots and the «Звук» settings — `audioApi`, `RadioStatusSchema`, `AnnouncementSlotSchema`
+- `Frontend/src/api/authService.ts` — signing in, identifying, and one's own profile — `authApi`, `AuthResponseSchema`, `ProfileSchema`
+- `Frontend/src/api/catalog.api.ts` — catalogue photo and model URLs, and their uploads — `catalogApi`, `CatalogMediaSchema`, `CatalogLayerSchema`
+- `Frontend/src/api/client.ts` — the fetch wrapper every call goes through, and the error type they all throw — `api`, `ApiError`, `setSessionExpiredHandler`
+- `Frontend/src/api/director.api.ts` — materials, battery cards, label lines, payments — `directorApi`, `MaterialSchema`, `BatterySpecSchema`
+- `Frontend/src/api/foreman.api.ts` — the shift, the roster, the batteries and the defect reasons — `foremanApi`, `CurrentShiftSchema`, `WorkerInfoSchema`
+- `Frontend/src/api/instructions.api.ts` — the instruction base and its attachments — `instructionsApi`, `InstructionSummarySchema`, `InstructionMediaSchema`
+- `Frontend/src/api/notificationPrefs.schema.ts` — what a person may mute and what always reaches them — `NotificationPrefsSchema`, `NotificationModeSchema`
+- `Frontend/src/api/payments.schema.ts` — the pay day and the worker request, shared by office and phone — `PayDaySchema`, `WorkerRequestSchema`
+- `Frontend/src/api/production.api.ts` — the QR production contract: stations, bindings, scans, reconciliation — `productionApi`, `UnitStageSchema`, `StationKindSchema`
+- `Frontend/src/api/public.api.ts` — the shop-floor TV, the one surface with no cookie — `publicApi`, `PublicLeaderboardRowSchema`, `ProductionTodaySchema`
+- `Frontend/src/api/queryKeys.ts` — every react-query cache key in one place, so invalidation cannot drift — `authKeys`, `foremanKeys`, `productionKeys`
+- `Frontend/src/api/staff.api.ts` — registering people and printing labels for them — `staffApi`, `SpecializationSchema`, `ManagedSpecializationSchema`
+- `Frontend/src/api/stats.api.ts` — the worker's own counters on the cabinet's first screen — `statsApi`, `WorkerStatsSchema`, `WorkSummarySchema`
+- `Frontend/src/api/uiSettings.schema.ts` — the per-account screen preferences the server keeps — `UiSettingsSchema`
+- `Frontend/src/api/validate.ts` — report-only runtime validation of every response, and it strips unknown keys — `validate`, `validateList`
+- `Frontend/src/api/viewAs.api.ts` — the read-only «очима іншого» mode — `viewAsApi`, `ViewAsSchema`
+- `Frontend/src/api/workerPhotos.api.ts` — builds a photo URL and fetches nothing — `workerPhotoUrl`, `workerPhotoSourceUrl`, `WorkerPhotoSize`
+
+## Backend — routers (`Backend/api/routers/`)
+
+- `Backend/api/routers/admin.py` — the admin panel's writes: people, posts, roles, printers, photos — `create_worker`, `list_printers`, `get_worker_journal`
+- `Backend/api/routers/audio.py` — the radio, the announcement slots and the plant-wide audio settings — `radio_status`, `add_slot`, `get_settings`
+- `Backend/api/routers/auth.py` — signing in, the session, and everything a person may do about themselves — `login_worker`, `station_login`, `my_profile`
+- `Backend/api/routers/catalog_media.py` — the photo or 3D model on a catalogue card — `get_catalog_media`, `upload_catalog_media`, `delete_catalog_media`
+- `Backend/api/routers/director.py` — the director's panel: analytics, quality, payroll, the battery catalogue, worker requests — `get_live_shifts_status`, `export_salary_report`, `list_batteries`
+- `Backend/api/routers/foreman.py` — the foreman's own door: the session, the crew, the shift — `request_foreman_auth`, `get_foreman_workers`, `close_shift`
+- `Backend/api/routers/instructions.py` — the instruction base over HTTP, reads for everyone and writes for admins — `list_instructions`, `get_instruction`, `create_instruction`
+- `Backend/api/routers/print.py` — creating a label job and previewing one — `create_mobile_print_job`, `create_battery_print_job`, `preview_label`
+- `Backend/api/routers/print_agent.py` — the three routes a station's print agent speaks, and nothing else — `enroll`, `poll`, `ack_job`
+- `Backend/api/routers/production.py` — the floor's writes: minting units, scanning, taking a table — `create_units`, `scan`, `bind`
+- `Backend/api/routers/production_reads.py` — the floor's reads: the board, the reconciliation, one person's day — `get_dashboard`, `get_reconcile`, `get_worker_day`
+- `Backend/api/routers/public.py` — the shop-floor TV, the only routes with no cookie — `public_leaderboard`, `public_shifts_live`, `public_production_today`
+- `Backend/api/routers/stats.py` — one worker's own counters — `get_worker_stats`
+- `Backend/api/routers/view_as.py` — entering and leaving the read-only «очима іншого» mode — `enter_view_as`, `leave_view_as`
+- `Backend/api/routers/warehouse.py` — materials and the battery bill of materials — `get_materials`, `create_material`, `get_specs`
+- `Backend/api/routers/websocket.py` — `/ws`: the QR pairing socket, the dashboard topics and print dispatch — `websocket_endpoint`
+- `Backend/api/routers/workers.py` — a worker's photograph — `get_worker_photo`
+
+## Backend — services (`Backend/services/`)
+
+- `Backend/services/admin_archive.py` — archiving, restoring and removing a person without losing their history — `archive`, `remove_worker`, `restore_worker`
+- `Backend/services/admin_authority.py` — pure: the rank ladder that decides who may edit whose card — `can_manage`, `assert_can_manage`, `role_grant_refusal`
+- `Backend/services/admin_incomplete.py` — which cards are missing a field somebody has to fill — `list_incomplete_workers`, `missing_fields`
+- `Backend/services/admin_leaderboard.py` — the roster behind every management screen and the wall board — `get_public_leaderboard`, `get_leaderboard_data`
+- `Backend/services/admin_people.py` — creating and editing a worker card, and refusing a duplicate contact — `create_worker_manually`, `update_worker_profile`
+- `Backend/services/admin_posts.py` — the post dictionary: the assignable posts and their order — `create_specialization`, `reorder_specializations`
+- `Backend/services/admin_reports.py` — the admin panel's dataframes and the day's shift merge — `get_logs_dataframe`, `get_daily_shift_data`
+- `Backend/services/admin_rights.py` — a post's base rights and one person's overrides on top — `post_base_plan`, `set_worker_permission`, `apply_post_rights`
+- `Backend/services/admin_roles.py` — moving somebody between bundles, and their password — `update_worker_role`, `change_worker_password`, `reset_worker_password`
+- `Backend/services/admin_service.py` — the facade that re-exports the split admin modules
+- `Backend/services/announce_service.py` — scheduling, synthesising and playing the plant's announcements — `announce_due_slots`, `effective_tempo`
+- `Backend/services/audio_pipeline.py` — ElevenLabs synthesis and the two-pass loudness normalisation — `synthesize`, `normalize_loudness`
+- `Backend/services/auth_service.py` — identifying a person, issuing the login ticket, the first password — `process_login`, `set_first_password`
+- `Backend/services/backup_job.py` — the nightly encrypted dump and the restore that verifies it — `auto_backup_database`
+- `Backend/services/battery_import.py` — reading a catalogue spreadsheet and planning what it would change
+- `Backend/services/broadcast_service.py` — playing audio on the speakers and broadcasting over Telegram — `audio_selfcheck`
+- `Backend/services/catalog_media_service.py` — validating, stamping and storing a card's photo or model — `prepare_model`, `store`, `versions_for`
+- `Backend/services/conflict_watch.py` — warning about attendance conflicts, and the Friday defect report — `check_and_spam_conflicts`, `weekly_defect_report`
+- `Backend/services/defect_service.py` — the defect-reason dictionary and the quality figures built on it — `get_defect_reasons`, `create_defect_reason`
+- `Backend/services/director_analytics.py` — today's output, by stage and by person — `get_phases_analytics`, `get_worker_output`
+- `Backend/services/director_attendance.py` — the director's overrides and resets of a recorded day — `reset_worker_attendance`, `reset_day_attendance`
+- `Backend/services/director_batteries.py` — the battery cards: creating, editing, their label lines — `create_battery_config`, `update_battery_config`
+- `Backend/services/director_cells.py` — the cell, manufacturer and material-kind dictionaries an article is built from — `create_cell`, `update_cell`
+- `Backend/services/director_common.py` — pure: the one rule that an exported day is closed — `assert_day_not_exported`
+- `Backend/services/director_day_export.py` — reopening an exported day for correction — `reopen_exported_day`
+- `Backend/services/director_journal.py` — reading the action journal back — `get_action_logs`
+- `Backend/services/director_live.py` — the live shift and attendance boards, read-only — `get_live_shifts_status`, `get_live_attendance_board`
+- `Backend/services/director_salary.py` — the payroll workbook, built from merged hours — `generate_salary_report`
+- `Backend/services/director_service.py` — the facade that re-exports the split director modules
+- `Backend/services/employment_dates.py` — the daily passes that start and stamp employment by date — `had_left_before`
+- `Backend/services/excel_service.py` — building the workbooks every export hands back — `create_excel_response`
+- `Backend/services/export_job.py` — the evening export: consolidate the day, write the books, upload, report — `execute_export_for_date`
+- `Backend/services/export_settings.py` — when the export may upload to Drive, and when it may not — `upload_blocked_reason`
+- `Backend/services/foreman_service.py` — the shop floor's main write path: shifts, attendance, output, reach — `reach_of`, `get_allowed_workers`, `close_shift_and_notify`
+- `Backend/services/gdrive_service.py` — uploading books and backups to Drive, and pruning old ones — `upload_excel_to_drive`
+- `Backend/services/health_service.py` — whether the database, Redis and the scheduler are alive
+- `Backend/services/heartbeat.py` — the outward pulse that lets an outage be noticed from outside
+- `Backend/services/host_metrics.py` — the processor, memory and disk figures on the system card
+- `Backend/services/instruction_service.py` — the instruction base: filing, ordering, attachments — `list_instructions`, `create_instruction`
+- `Backend/services/journal_retention.py` — the monthly pass over the action journal, and nothing else — `purge_cosmetic_entries`
+- `Backend/services/kiosk_service.py` — the shared tablet password: read it, change it, reset it — `change_kiosk_password`, `reset_kiosk_password`
+- `Backend/services/label_render.py` — a label as printer commands, and the same label as a picture — `plan_label`, `ezpl_items`, `render_items`
+- `Backend/services/norms_service.py` — one person's scanned day and the percent of norm it comes to — `worker_norms`
+- `Backend/services/notification_prefs.py` — what a person has muted, and who is left to notify
+- `Backend/services/payments.py` — which worked days are paid, and settling the ones that are not — `worker_payments`, `month_grid`
+- `Backend/services/photo_service.py` — decoding, cropping and storing a worker's photograph
+- `Backend/services/post_roles.py` — one person's sticker series, read from the post dictionary — `print_role_of`
+- `Backend/services/print_agent_service.py` — the server half of a station's print agent: enrol, dispatch, poll, ack — `dispatch`, `wait_for_jobs`, `probe_agent_printer`
+- `Backend/services/printer_admin_service.py` — the printer cards, the rolls, and which label goes to which machine — `create_printer`, `update_printer`, `assign_label_kind`
+- `Backend/services/printer_service.py` — the print queue, the drain task per printer, and the write to the device — `submit_mobile_print_job`, `send_to_hardware`, `queue_test_print`
+- `Backend/services/production_reads.py` — the floor read-only: the board, the reconciliation, one person's day
+- `Backend/services/production_service.py` — the floor's writes: units, scans, bindings, defects, tables — `create_units`, `record_scan`, `bind_worker`
+- `Backend/services/radio_service.py` — talking to the music daemon about the station and the volume
+- `Backend/services/retention_settings.py` — how long each kind of row is kept, as a row a director may edit
+- `Backend/services/role_service.py` — the permission bundles themselves, and who may edit one — `create_role`, `update_role`, `list_roles`
+- `Backend/services/scheduler_service.py` — every background job, registered and guarded in one place — `start_scheduler`, `job_guard`
+- `Backend/services/self_attendance.py` — marking one's own day, and who is allowed to — `may_mark_self`
+- `Backend/services/self_production.py` — what a person may see about their own scanned day — `own_production`
+- `Backend/services/self_profile.py` — what a person may change about their own account — `own_profile`
+- `Backend/services/session_cleanup.py` — the nightly purge of old session rows
+- `Backend/services/shift_cleanup.py` — the nightly retention pass over exported shifts
+- `Backend/services/spec_order.py` — the canonical order of people: post, then surname, then id
+- `Backend/services/station_pin.py` — the table password: setting it, and signing in with it
+- `Backend/services/stats_service.py` — a worker's own summary for a day
+- `Backend/services/stealth_expiry.py` — the nightly pass that expires a hide-until date
+- `Backend/services/stock_prediction.py` — the nightly stock forecast
+- `Backend/services/telegram_service.py` — every message the plant sends over Telegram — `send_message`, `management_chat_ids`
+- `Backend/services/trainee_promotions.py` — finished trial periods, and how a promotion is resolved — `resolve_promotion`, `may_end_a_trial`
+- `Backend/services/ui_settings.py` — one person's own screen preferences
+- `Backend/services/unit_labels.py` — queueing the unit QR label for each serial just minted — `queue_unit_labels`
+- `Backend/services/view_as_service.py` — entering and leaving the read-only view-as-another mode
+- `Backend/services/warehouse_service.py` — materials, their movements, and the bill of materials — `process_transaction`
+- `Backend/services/worked_days.py` — which days a person worked, priced by the post they held that day — `days_from_marks`
+- `Backend/services/worker_journal.py` — the journal on a person's own dossier — `purge_worker_journal`
+- `Backend/services/worker_requests.py` — the worker's own requests: pay me, raise me, this day is wrong
+- `Backend/services/workplace_qr.py` — the sheet and the single card of table QR codes — `render_qr_sheet`, `render_qr_card`
+- `Backend/services/ws_manager.py` — the socket manager: QR sessions, print grants, topic pushes — `ConnectionManager`
+
+## Backend — core (`Backend/core/`)
+
+Most of this folder is pure by design: no database and no input or output, so
+it can be tested as arithmetic and called from anywhere without a session.
+
+- `Backend/core/backup_crypto.py` — pure: authenticated encryption for the nightly dump
+- `Backend/core/battery_article.py` — pure: composing and parsing an article name — `compose`, `parse`, `title_fits`
+- `Backend/core/battery_layers.py` — pure: which of the seven layers each mesh node belongs to — `classify`
+- `Backend/core/boxes.py` — pure: splitting an order into box-label runs
+- `Backend/core/crud.py` — the shared print-log writes and worker lookups — `create_print_log`
+- `Backend/core/defects.py` — pure: the defect stages, and validating what a station sends
+- `Backend/core/errors.py` — pure: the domain exceptions, translated to HTTP in one place — `NotFoundError`, `ConflictError`, `ForbiddenError`
+- `Backend/core/glb.py` — pure: reading and writing binary glTF with the standard library
+- `Backend/core/http.py` — the one outbound HTTP client the whole backend shares
+- `Backend/core/journal_policy.py` — pure: which journal entries are cosmetic enough to purge
+- `Backend/core/log_context.py` — pure: the correlation tag carried through one request or job
+- `Backend/core/logger.py` — the shared rotating-file and console logger
+- `Backend/core/material_looks.py` — pure: repairing the materials a CAD exporter renders wrong — `apply_looks`, `split_by_layer`
+- `Backend/core/netpolicy.py` — pure: whether a request came from the factory network — `require_factory_lan`
+- `Backend/core/norms.py` — pure: percent of norm, over-norm units, the bonus — `percent_of_norm`, `over_norm_units`
+- `Backend/core/notification_kinds.py` — pure: every notification kind, and which may be muted
+- `Backend/core/observability.py` — wiring error reporting for the backend
+- `Backend/core/output.py` — pure: two foremen's books consolidated into one figure — `consolidate_output`
+- `Backend/core/passwords.py` — pure: hashing and verifying a management password — `hash_secret`, `verify_secret`, `verify_and_upgrade_secret`
+- `Backend/core/permissions.py` — pure: the permission enum and its Ukrainian labels — `Permission`
+- `Backend/core/plural.py` — pure: the Ukrainian count form of a number — `plural`
+- `Backend/core/print_roles.py` — pure: which sticker series a post suggests — `print_role_for`, `production_role_for`
+- `Backend/core/printer_condition.py` — pure: a printer status code turned into a Ukrainian sentence
+- `Backend/core/printer_registry.py` — the printers and label kinds as data, with the image's floor under them — `refresh_printers`, `printer_for_kind`
+- `Backend/core/ratelimit.py` — the rate buckets, keyed by address or by whatever a route names — `RateLimit`, `client_ip`
+- `Backend/core/redis_client.py` — the shared Redis client
+- `Backend/core/role_registry.py` — the permission bundles as data, with the builtin set as the floor — `refresh_roles`, `BUILTIN_ROLES`
+- `Backend/core/schemas.py` — the request and response models, and the post label formatter — `post_label`
+- `Backend/core/security.py` — the cookie, the token, the kiosk, and the permission dependency — `get_current_user`, `create_session_token`, `RequirePermission`
+- `Backend/core/serials.py` — pure: minting and checking the ten-digit serial with its check digit — `mint_serial`, `serial_is_wellformed`
+- `Backend/core/sessions.py` — a person's signed-in devices, and revoking them — `open_session`, `revoke_others`
+- `Backend/core/spec_registry.py` — the post code to Ukrainian label cache — `refresh_specs`
+- `Backend/core/timesheet.py` — pure: several foremen's rows consolidated into the one that pays
+- `Backend/core/timeutils.py` — pure: Kyiv-aware time, and nothing naive — `now_kyiv`, `today_kyiv`
+- `Backend/core/trainee_policy.py` — pure: when a trial is over, and which post it may end on — `promotion_refusal`
+- `Backend/core/worker_status.py` — pure: the one status a card shows, derived from the archive fields

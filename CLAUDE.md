@@ -57,6 +57,7 @@ The deep rules live in `docs/`; each records defects that actually shipped. Read
 
 | Touching | Read first |
 |---|---|
+| Anything at all, before walking the files — which module owns what | `docs/CODEMAP.md` |
 | Migrations, `alembic/`, schema, constraints, indexes, timezones | `docs/database.md` |
 | Rehearsing a migration on real data, `docker-compose.staging.yml` | `docs/staging.md` |
 | Backup job, restore, `core/backup_crypto.py`, pg_dump | `docs/backups.md` |
