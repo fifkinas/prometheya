@@ -331,7 +331,7 @@ his new wording.
 | Р-23 | The second foreman's notice, editing a merged day, one merge per date, and a re-merged file named by its revision | planned | — |
 | Р-24 | «Нововведення» on the panel's first screen, read from a repo file kept in step with this table. Migration Р-M2 | planned | — |
 | Р-25 | 3D models up to 500 MB, compressed by a pipeline container and confirmed by the uploader before the plant sees them. Migration Р-M2, one new container | planned | — |
-| Р-26 | `docs/CODEMAP.md`, which the global rule says to read first and which does not exist; and the owner's own timer, whose ten-minute gap rule undercounts a long request — his tool, his call | planned | — |
+| Р-26 | `docs/CODEMAP.md`, which the global rule says to read first and which did not exist: 172 modules, one line each, held true by `tests/test_codemap.py` on three claims — every module named, nothing named that is gone, every symbol really defined where the map says. The other half, the owner's own timer whose ten-minute gap rule undercounts a long request, is his tool and waits on his word | on dev (the code map; the timer is owner-gated) | 24.09.2026 |
 | Р-27 | The minimalist redesign, last and on Fable, one screen per pass with a before and after | planned | — |
 
 ## Batch И — infrastructure
