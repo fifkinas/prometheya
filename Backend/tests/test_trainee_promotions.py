@@ -22,7 +22,7 @@ what somebody now is, and whoever answers first answers for every brigade.
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from core.errors import NotFoundError
 from core.timeutils import today_kyiv
@@ -1307,6 +1307,203 @@ class TestComingBackToAnUnfinishedTrial:
         await worked(foreman, trainee, 5, start=1)
 
         assert await trainee_promotions.open_promotions() == 1
+
+
+class TestTheGroupComesFirst:
+    """«Р-20», 24.09.2026: the end of a trial is picked group first, post second.
+
+    The post may be left empty, and then the trial ends on the group's
+    «типова посада». Management is never on offer. A post nobody has filed
+    under a group is still on offer, in a bucket of its own with no default —
+    the narrowing a director typed into `trainee_next_posts` is not quietly
+    shortened by a column he has not filled in yet.
+    """
+
+    async def _a_welders_trial(self, db, make_worker, make_post, worked):
+        # One default per group (a partial unique index): the seeded
+        # «Зварник» steps aside so this test's own post can carry the mark.
+        await db.execute(
+            update(Specialization)
+            .where(Specialization.group_code == "welder")
+            .values(is_group_default=False)
+        )
+        await make_post("g_weld_a", group_code="welder")
+        await make_post("g_weld_b", group_code="welder", is_group_default=True)
+        await make_post("g_solder_a", group_code="solderer")
+        await make_post(
+            "trial_weld",
+            is_trainee=True,
+            trainee_next_posts=["g_weld_a", "g_weld_b", "g_solder_a"],
+        )
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(specialization="trial_weld")
+        await worked(foreman, trainee, 5)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        await db.commit()
+        return foreman, trainee, row
+
+    async def test_the_offer_is_grouped_and_management_is_left_out(
+        self, db, make_worker, make_post, worked, job_session, quiet_telegram
+    ):
+        await make_post("g_solder_a", group_code="solderer")
+        await make_post("g_boss", group_code="management")
+        await make_post("g_loose")
+        await make_post(
+            "trial_mixed",
+            is_trainee=True,
+            trainee_next_posts=["g_solder_a", "g_boss", "g_loose"],
+        )
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(specialization="trial_mixed")
+        await worked(foreman, trainee, 5)
+        await trainee_promotions.open_promotions()
+
+        [question] = await trainee_promotions.list_open_promotions(db)
+
+        assert [(c["code"], c["group_code"]) for c in question["choices"]] == [
+            ("g_solder_a", "solderer"),
+            ("g_loose", None),
+        ]
+        # Whatever the group's default is, it is not on this trial's offer,
+        # so the group has none to fall back to and the screen asks for a post.
+        assert question["groups"] == [
+            {"code": "solderer", "label": "Паяльники", "default_code": None},
+            {"code": None, "label": "Інші посади", "default_code": None},
+        ]
+
+    async def test_the_groups_name_the_default_that_is_on_offer(
+        self, db, make_worker, make_post, worked, job_session, quiet_telegram
+    ):
+        await self._a_welders_trial(db, make_worker, make_post, worked)
+
+        [question] = await trainee_promotions.list_open_promotions(db)
+
+        assert question["groups"] == [
+            {"code": "solderer", "label": "Паяльники", "default_code": None},
+            {"code": "welder", "label": "Зварники", "default_code": "g_weld_b"},
+        ]
+
+    async def test_a_group_alone_ends_the_trial_on_its_default_post(
+        self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
+    ):
+        foreman, trainee, row = await self._a_welders_trial(db, make_worker, make_post, worked)
+
+        res = await client.post(
+            RESOLVE.format(id=row.id),
+            json={"chosen_group": "welder"},
+            headers=auth_cookie(foreman),
+        )
+
+        assert res.status_code == 200, res.text
+        assert res.json()["chosen_spec"] == "g_weld_b"
+        db.expunge_all()
+        moved = (await db.execute(select(Worker).where(Worker.id == trainee.id))).scalar_one()
+        assert moved.specialization == "g_weld_b"
+
+    async def test_a_post_picked_inside_the_group_wins_over_the_default(
+        self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
+    ):
+        foreman, _, row = await self._a_welders_trial(db, make_worker, make_post, worked)
+
+        res = await client.post(
+            RESOLVE.format(id=row.id),
+            json={"chosen_group": "welder", "chosen_spec": "g_weld_a"},
+            headers=auth_cookie(foreman),
+        )
+
+        assert res.status_code == 200, res.text
+        assert res.json()["chosen_spec"] == "g_weld_a"
+
+    async def test_a_group_without_a_default_asks_for_the_post(
+        self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
+    ):
+        foreman, _, row = await self._a_welders_trial(db, make_worker, make_post, worked)
+
+        res = await client.post(
+            RESOLVE.format(id=row.id),
+            json={"chosen_group": "solderer"},
+            headers=auth_cookie(foreman),
+        )
+
+        assert res.status_code == 422, res.text
+        assert "У групі «Паяльники» немає типової посади" in res.json()["detail"]
+        assert (await open_rows(db))[0].id == row.id
+
+    async def test_a_post_from_another_group_is_refused(
+        self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
+    ):
+        foreman, _, row = await self._a_welders_trial(db, make_worker, make_post, worked)
+
+        res = await client.post(
+            RESOLVE.format(id=row.id),
+            json={"chosen_group": "welder", "chosen_spec": "g_solder_a"},
+            headers=auth_cookie(foreman),
+        )
+
+        assert res.status_code == 422, res.text
+        assert "не з групи «Зварники»" in res.json()["detail"]
+
+    async def test_a_group_with_nothing_on_offer_is_refused(
+        self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
+    ):
+        foreman, _, row = await self._a_welders_trial(db, make_worker, make_post, worked)
+
+        for group in ("feeder", "management"):
+            res = await client.post(
+                RESOLVE.format(id=row.id),
+                json={"chosen_group": group},
+                headers=auth_cookie(foreman),
+            )
+            assert res.status_code == 422, res.text
+            assert "немає посади для цього стажування" in res.json()["detail"]
+
+        res = await client.post(
+            RESOLVE.format(id=row.id),
+            json={"chosen_group": "painter"},
+            headers=auth_cookie(foreman),
+        )
+        assert res.status_code == 422, res.text
+        assert "Невідома група посади: painter" in res.json()["detail"]
+
+    async def test_a_management_post_sent_by_hand_is_refused_by_its_group(
+        self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
+    ):
+        # A management post cloned from «Працівник» passes the bundle rule;
+        # the group is what keeps it off the internship's end.
+        await make_post("g_boss", group_code="management")
+        await make_post("trial_generic_boss", is_trainee=True)
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(specialization="trial_generic_boss")
+        await worked(foreman, trainee, 5)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        await db.commit()
+
+        res = await client.post(
+            RESOLVE.format(id=row.id),
+            json={"chosen_spec": "g_boss"},
+            headers=auth_cookie(foreman),
+        )
+
+        assert res.status_code == 422, res.text
+        assert "Посади керівництва не призначають на виході зі стажування" in res.json()["detail"]
+
+    async def test_the_office_door_takes_the_group_too(
+        self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
+    ):
+        _, _, row = await self._a_welders_trial(db, make_worker, make_post, worked)
+        hr = await make_worker(role="hr")
+        await db.commit()
+
+        res = await client.post(
+            OFFICE_RESOLVE.format(id=row.id),
+            json={"chosen_group": "welder"},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 200, res.text
+        assert res.json()["chosen_spec"] == "g_weld_b"
 
 
 class TestTheRuleOnItsOwn:

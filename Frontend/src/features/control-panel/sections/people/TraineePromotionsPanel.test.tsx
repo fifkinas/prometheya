@@ -196,7 +196,9 @@ describe('TraineePromotionsPanel', () => {
         await user.click(screen.getByRole('button', { name: 'Так, змінити посаду' }));
 
         await waitFor(() =>
-            expect(staffApi.resolveTraineePromotion).toHaveBeenCalledWith(7, 'solderer'),
+            expect(staffApi.resolveTraineePromotion).toHaveBeenCalledWith(7, {
+                chosenSpec: 'solderer',
+            }),
         );
     });
 
@@ -266,5 +268,72 @@ describe('TraineePromotionsPanel', () => {
         expect(await screen.findByText('Коваль Петро')).toBeInTheDocument();
         expect(screen.queryByText(/Стажується з/)).not.toBeInTheDocument();
         expect(screen.getByLabelText('Нова посада')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Р-20»: the office door asks the tablet's question the same way — the group
+ * first, the post second, the group's «типова посада» as an answer of its own.
+ */
+describe('TraineePromotionsPanel — group first, post second («Р-20»)', () => {
+    const GROUPED: TraineePromotion = {
+        ...QUESTION,
+        choices: [
+            { code: 'welder', label: 'Зварник', group_code: 'welder', is_group_default: true },
+            { code: 'spot_welder', label: 'Точковий зварник', group_code: 'welder' },
+            { code: 'solderer', label: 'Паяльщик', group_code: 'solderer' },
+        ],
+        groups: [
+            { code: 'solderer', label: 'Паяльники', default_code: null },
+            { code: 'welder', label: 'Зварники', default_code: 'welder' },
+        ],
+    };
+
+    it('shows no post field until a group is chosen', async () => {
+        vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([GROUPED]);
+        renderPanel();
+
+        expect(await screen.findByLabelText('Група посади')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Нова посада')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Змінити посаду' })).toBeDisabled();
+    });
+
+    it('offers the group default as an answer and sends the group alone', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([GROUPED]);
+        vi.mocked(staffApi.resolveTraineePromotion).mockResolvedValue({
+            status: 'success',
+            worker_name: 'Коваль Петро',
+            chosen_spec: 'welder',
+            chosen_label: 'Зварник',
+        });
+        renderPanel();
+
+        await user.selectOptions(await screen.findByLabelText('Група посади'), 'Зварники');
+        expect(screen.getByLabelText('Нова посада')).toHaveValue('');
+        expect(screen.getByRole('option', { name: 'Типова — Зварник' })).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Змінити посаду' }));
+        // The question names the post the default resolves to, not «типова».
+        expect(await screen.findByText(/на «Зварник»/)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Так, змінити посаду' }));
+
+        await waitFor(() =>
+            expect(staffApi.resolveTraineePromotion).toHaveBeenCalledWith(7, {
+                chosenGroup: 'welder',
+            }),
+        );
+    });
+
+    it('needs a post in a group that has no default', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([GROUPED]);
+        renderPanel();
+
+        await user.selectOptions(await screen.findByLabelText('Група посади'), 'Паяльники');
+        expect(screen.getByRole('button', { name: 'Змінити посаду' })).toBeDisabled();
+
+        await user.selectOptions(screen.getByLabelText('Нова посада'), 'Паяльщик');
+        expect(screen.getByRole('button', { name: 'Змінити посаду' })).toBeEnabled();
     });
 });

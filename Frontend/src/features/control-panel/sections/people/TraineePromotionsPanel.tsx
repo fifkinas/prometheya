@@ -8,6 +8,15 @@ import { directorKeys, staffKeys } from '@/api/queryKeys';
 import { Button, Card, CardHeader, Select, useConfirm, useToast } from '@/components/ui';
 import { formatFullDate } from '@/lib/date';
 import { plural } from '@/lib/plural';
+import {
+    answerFor,
+    answerLabel,
+    currentGroup,
+    groupKey,
+    groupsOf,
+    postsIn,
+    type TraineeAnswer,
+} from '@/lib/traineePick';
 
 interface TraineePromotionsPanelProps {
     /**
@@ -120,13 +129,23 @@ function PromotionRow({
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
+    // «Р-20»: the group first, then — optionally — the post inside it; ''
+    // means «the group's типова посада» once a group with one is picked.
+    const [pickedGroup, setPickedGroup] = useState<string | null>(null);
     const [chosen, setChosen] = useState('');
 
+    const groups = groupsOf(promotion);
+    const group = currentGroup(groups, pickedGroup);
+    const posts = group ? postsIn(promotion.choices, group) : [];
+    const answer = answerFor(group, chosen || null);
+    const defaultLabel = promotion.choices.find((c) => c.code === group?.default_code)?.label ?? '';
+
     const resolveMut = useMutation({
-        mutationFn: (chosenSpec: string) =>
-            staffApi.resolveTraineePromotion(promotion.id, chosenSpec),
+        mutationFn: (picked: TraineeAnswer) =>
+            staffApi.resolveTraineePromotion(promotion.id, picked),
         onSuccess: (result) => {
             setChosen('');
+            setPickedGroup(null);
             void queryClient.invalidateQueries({ queryKey: staffKeys.traineePromotions() });
             // The promotion applies the new post's base rights and wipes the
             // personal deviations (D1), so a dossier open on this person is
@@ -192,8 +211,8 @@ function PromotionRow({
     };
 
     const handleConfirm = async () => {
-        if (!chosen) return;
-        const label = promotion.choices.find((c) => c.code === chosen)?.label ?? chosen;
+        if (!answer) return;
+        const label = answerLabel(promotion.choices, answer, group);
         const ok = await confirm({
             title: 'Змінити посаду?',
             message:
@@ -202,7 +221,7 @@ function PromotionRow({
                 'Питання зникне з планшетів усіх бригадирів.',
             confirmLabel: 'Так, змінити посаду',
         });
-        if (ok) resolveMut.mutate(chosen);
+        if (ok) resolveMut.mutate(answer);
     };
 
     const started = person?.internship_started_on ?? null;
@@ -241,25 +260,52 @@ function PromotionRow({
                 </p>
             ) : (
                 <div className="flex flex-wrap items-end gap-3">
-                    {/* The field carries its own full width, so the sizing
+                    {/* The fields carry their own full width, so the sizing
                         belongs on a wrapper rather than on the <select>. */}
-                    <div className="min-w-[200px] flex-1">
-                        <Select
-                            label="Нова посада"
-                            selectSize="sm"
-                            className="font-semibold"
-                            placeholder="Оберіть посаду"
-                            options={promotion.choices.map((c) => ({
-                                value: c.code,
-                                label: c.label,
-                            }))}
-                            value={chosen}
-                            onChange={(e) => setChosen(e.target.value)}
-                        />
-                    </div>
+                    {groups.length > 1 && (
+                        <div className="min-w-[180px] flex-1">
+                            <Select
+                                label="Група посади"
+                                selectSize="sm"
+                                placeholder="Оберіть групу"
+                                options={groups.map((g) => ({
+                                    value: groupKey(g),
+                                    label: g.label,
+                                }))}
+                                value={pickedGroup ?? ''}
+                                onChange={(e) => {
+                                    setPickedGroup(e.target.value);
+                                    setChosen('');
+                                }}
+                            />
+                        </div>
+                    )}
+                    {group && (
+                        <div className="min-w-[200px] flex-1">
+                            <Select
+                                label="Нова посада"
+                                selectSize="sm"
+                                className="font-semibold"
+                                // With a default, the empty option IS an answer
+                                // and says which post it is; without one it is
+                                // the prompt, and cannot be picked.
+                                {...(group.default_code ? {} : { placeholder: 'Оберіть посаду' })}
+                                options={[
+                                    ...(group.default_code
+                                        ? [{ value: '', label: `Типова — ${defaultLabel}` }]
+                                        : []),
+                                    ...posts
+                                        .filter((c) => c.code !== group.default_code)
+                                        .map((c) => ({ value: c.code, label: c.label })),
+                                ]}
+                                value={chosen}
+                                onChange={(e) => setChosen(e.target.value)}
+                            />
+                        </div>
+                    )}
                     <Button
                         variant="primary"
-                        disabled={!chosen}
+                        disabled={!answer}
                         isLoading={resolveMut.isPending}
                         onClick={() => void handleConfirm()}
                     >

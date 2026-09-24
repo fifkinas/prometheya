@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { api } from '@/api/client';
 import { validate, validateList } from '@/api/validate';
 import { canAssignRank, canRegisterRank } from '@/lib/roles';
+import type { TraineeAnswer } from '@/lib/traineePick';
 
 /**
  * Staff registration and label printing straight from a management dashboard.
@@ -148,13 +149,51 @@ export const ManagedSpecializationSchema = z.object({
     holders: z.number().optional(),
     // No default_role_code since D1: the post owns its bundle outright, and
     // «Права посади» edits it through its own endpoint below.
+    // «Р-20»: the post's group — one of four trades or management — and
+    // whether an internship ends on this post when only its group is picked.
+    // Optional so yesterday's server still parses.
+    group_code: z.string().nullable().optional(),
+    is_group_default: z.boolean().optional(),
 });
 export type ManagedSpecialization = z.infer<typeof ManagedSpecializationSchema>;
+
+/** One post group, as the server names it («Р-20»). */
+export const PostGroupSchema = z.object({ code: z.string(), label: z.string() });
+export type PostGroup = z.infer<typeof PostGroupSchema>;
 
 const ManagedSpecializationsResponseSchema = z.object({
     status: z.string(),
     data: z.array(ManagedSpecializationSchema),
+    // The group names in the order the card offers them — sent by the server
+    // rather than copied here, so the two cannot drift.
+    groups: z.array(PostGroupSchema).optional(),
 });
+
+/** The dictionary together with the group names it is filed under. */
+export interface PostDictionary {
+    rows: ManagedSpecialization[];
+    groups: PostGroup[];
+}
+
+/**
+ * Where a new post's rights come from («Права як у», «Р-20»): another post by
+ * its code, or a person by id — never both. Neither: a clone of «Працівник».
+ */
+export interface CreatePostOptions {
+    groupCode?: string | null;
+    rightsFromPost?: string;
+    rightsFromWorker?: number;
+}
+
+async function fetchPostDictionary(): Promise<PostDictionary> {
+    const data = await api.get<unknown>('/api/v1/admin/specializations/manage');
+    const res = validate(
+        ManagedSpecializationsResponseSchema,
+        data,
+        'admin/specializations/manage',
+    );
+    return { rows: res.data || [], groups: res.groups ?? [] };
+}
 
 export const PermissionInfoSchema = z.object({ code: z.string(), label: z.string() });
 export type PermissionInfo = z.infer<typeof PermissionInfoSchema>;
@@ -392,7 +431,27 @@ export const TraineePromotionSchema = z.object({
     spec_label: z.string(),
     qualifying_days: z.number(),
     ended_on: z.string(),
-    choices: z.array(z.object({ code: z.string(), label: z.string() })),
+    choices: z.array(
+        z.object({
+            code: z.string(),
+            label: z.string(),
+            // «Р-20»: the post's group, and whether it is that group's
+            // «типова посада». Optional so yesterday's server still parses.
+            group_code: z.string().nullable().optional(),
+            is_group_default: z.boolean().optional(),
+        }),
+    ),
+    // The first step of the pick («Р-20»), in the order the screen asks it:
+    // the groups on offer, each with the post an empty pick ends on.
+    groups: z
+        .array(
+            z.object({
+                code: z.string().nullable(),
+                label: z.string(),
+                default_code: z.string().nullable(),
+            }),
+        )
+        .optional(),
 });
 export type TraineePromotion = z.infer<typeof TraineePromotionSchema>;
 
@@ -636,26 +695,44 @@ export const staffApi = {
 
     // ---- The dictionary itself (director only, owner decision D-5) ----
 
-    getSpecializationDictionary: async (): Promise<ManagedSpecialization[]> => {
-        const data = await api.get<unknown>('/api/v1/admin/specializations/manage');
-        const res = validate(
-            ManagedSpecializationsResponseSchema,
-            data,
-            'admin/specializations/manage',
-        );
-        return res.data || [];
-    },
+    getSpecializationDictionary: async (): Promise<ManagedSpecialization[]> =>
+        (await fetchPostDictionary()).rows,
+
+    /** The dictionary with its group names — the card that edits the groups. */
+    getPostDictionary: fetchPostDictionary,
 
     /**
      * Add a post. It seeds its own bundle as a clone of «Працівник» — the
-     * least privileged thing in the system — and whoever holds MANAGE_SYSTEM
-     * raises it afterwards from «Права посади».
+     * least privileged thing in the system — unless «Права як у» names a post
+     * or a person to copy, which the server bounds by the creator's own rank
+     * and rights. Whoever holds MANAGE_SYSTEM adjusts it from «Права посади».
      */
-    createSpecialization: (name: string) =>
+    createSpecialization: (name: string, options: CreatePostOptions = {}) =>
         api.post<{ status: string; data: { id: number; value: string; label: string } }>(
             '/api/v1/admin/specializations',
-            { name },
+            {
+                name,
+                ...(options.groupCode !== undefined && { group_code: options.groupCode }),
+                ...(options.rightsFromPost !== undefined && {
+                    rights_from_post: options.rightsFromPost,
+                }),
+                ...(options.rightsFromWorker !== undefined && {
+                    rights_from_worker: options.rightsFromWorker,
+                }),
+            },
         ),
+
+    /** Move a post to another group, or out of every group with null. */
+    setSpecializationGroup: (id: number, groupCode: string | null) =>
+        api.put<{ status: string }>(`/api/v1/admin/specializations/${id}`, {
+            group_code: groupCode,
+        }),
+
+    /** Make a post the one its group's internships end on, or take the mark off. */
+    setSpecializationGroupDefault: (id: number, isDefault: boolean) =>
+        api.put<{ status: string }>(`/api/v1/admin/specializations/${id}`, {
+            is_group_default: isDefault,
+        }),
 
     /** Retire or restore a post. Never touches the workers holding it. */
     setSpecializationRetired: (id: number, isRetired: boolean) =>
@@ -774,16 +851,18 @@ export const staffApi = {
      * The same refusals apply here as on the shop floor, because it is the same
      * answer to the same question: a post that hands out authority is refused
      * at both doors. The dossier remains the way to put somebody on a post this
-     * list may not offer.
+     * list may not offer. A group alone ends the trial on that group's
+     * «типова посада» («Р-20»), exactly as on the tablet.
      */
-    resolveTraineePromotion: (promotionId: number, chosenSpec: string) =>
+    resolveTraineePromotion: (promotionId: number, answer: TraineeAnswer) =>
         api.post<{
             status: string;
             worker_name: string;
             chosen_spec: string;
             chosen_label: string;
         }>(`/api/v1/admin/trainee-promotions/${promotionId}/resolve`, {
-            chosen_spec: chosenSpec,
+            ...(answer.chosenSpec !== undefined && { chosen_spec: answer.chosenSpec }),
+            ...(answer.chosenGroup !== undefined && { chosen_group: answer.chosenGroup }),
         }),
 
     /**

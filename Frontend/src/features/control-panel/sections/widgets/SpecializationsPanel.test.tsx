@@ -7,11 +7,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import SpecializationsPanel from './SpecializationsPanel';
 import { staffApi, type PostRights, type SystemRolesPayload } from '@/api/staff.api';
+import { useStaffQuery } from '@/features/staff/api/staffQueries';
 
 vi.mock('@/api/staff.api', () => ({
     staffApi: {
         getSpecializationDictionary: vi.fn(),
+        getPostDictionary: vi.fn(),
         createSpecialization: vi.fn(),
+        setSpecializationGroup: vi.fn(),
+        setSpecializationGroupDefault: vi.fn(),
         setSpecializationRetired: vi.fn(),
         setSpecializationHighRate: vi.fn(),
         reorderSpecializations: vi.fn(),
@@ -24,7 +28,22 @@ vi.mock('@/api/staff.api', () => ({
     },
 }));
 
-function renderPanel(props: { canEditBundles?: boolean } = {}) {
+// The roster behind «Права як у → Конкретна людина». Mocked at the hook: the
+// panel only needs to know it is asked for, and when.
+vi.mock('@/features/staff/api/staffQueries', () => ({
+    useStaffQuery: vi.fn(() => ({ data: [] })),
+}));
+
+// The group names the server ships beside the dictionary («Р-20»).
+const GROUPS = [
+    { code: 'solderer', label: 'Паяльники' },
+    { code: 'welder', label: 'Зварники' },
+    { code: 'handyman', label: 'Різноробочі' },
+    { code: 'feeder', label: 'Фідери' },
+    { code: 'management', label: 'Керівництво' },
+];
+
+function renderPanel(props: { canEditBundles?: boolean; canManageSystem?: boolean } = {}) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -82,26 +101,36 @@ function rolesPayload(data: Bundle[]): SystemRolesPayload {
 
 beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([
-        {
-            id: 1,
-            value: 'solderer',
-            label: 'Паяльщик',
-            is_retired: false,
-            is_high_rate: true,
-            display_order: 1,
-            holders: 7,
-        },
-        {
-            id: 2,
-            value: 'мотальник',
-            label: 'мотальник',
-            is_retired: true,
-            is_high_rate: false,
-            display_order: 2,
-            holders: 0,
-        },
-    ]);
+    vi.mocked(useStaffQuery).mockReturnValue({ data: [] } as unknown as ReturnType<
+        typeof useStaffQuery
+    >);
+    vi.mocked(staffApi.getPostDictionary).mockResolvedValue({
+        groups: GROUPS,
+        rows: [
+            {
+                id: 1,
+                value: 'solderer',
+                label: 'Паяльщик',
+                is_retired: false,
+                is_high_rate: true,
+                display_order: 1,
+                holders: 7,
+                group_code: 'solderer',
+                is_group_default: true,
+            },
+            {
+                id: 2,
+                value: 'мотальник',
+                label: 'мотальник',
+                is_retired: true,
+                is_high_rate: false,
+                display_order: 2,
+                holders: 0,
+                group_code: null,
+                is_group_default: false,
+            },
+        ],
+    });
     // The org chart «Ж-1b» leaves behind, plus one bundle the plant invented.
     // Deliberately handed over out of order, and with the two top bundles
     // sharing a rank: sorting by rank alone would leave that pair to the
@@ -156,7 +185,7 @@ describe('SpecializationsPanel', () => {
     it('shows every dictionary row with its state', async () => {
         renderPanel();
 
-        expect(await screen.findByText('Паяльщик')).toBeInTheDocument();
+        expect(await screen.findByText('Паяльщик', { selector: 'span' })).toBeInTheDocument();
         expect(screen.getByText('мотальник')).toBeInTheDocument();
         // The retired row offers restore, the active one offers retire.
         expect(screen.getByRole('button', { name: 'Повернути' })).toBeInTheDocument();
@@ -178,7 +207,7 @@ describe('SpecializationsPanel', () => {
         vi.mocked(staffApi.setSpecializationHighRate).mockResolvedValue({ status: 'success' });
         renderPanel();
 
-        await screen.findByText('Паяльщик');
+        await screen.findByText('Паяльщик', { selector: 'span' });
         // Two rows, two switches, roster order: solderer (high) first.
         const switches = screen.getAllByRole('switch');
         expect(switches[0]).toBeChecked();
@@ -207,7 +236,7 @@ describe('SpecializationsPanel', () => {
         // No bundle argument (D1): the server clones «Працівник» itself, and
         // MANAGE_POSTS alone must not be able to assemble authority.
         await waitFor(() => {
-            expect(staffApi.createSpecialization).toHaveBeenCalledWith('Фрезерувальник');
+            expect(staffApi.createSpecialization).toHaveBeenCalledWith('Фрезерувальник', {});
         });
     });
 
@@ -223,7 +252,7 @@ describe('SpecializationsPanel', () => {
     it('refuses a blank name without calling the API', async () => {
         renderPanel();
 
-        await screen.findByText('Паяльщик');
+        await screen.findByText('Паяльщик', { selector: 'span' });
         await userEvent.click(screen.getByRole('button', { name: /Додати$/ }));
 
         expect(staffApi.createSpecialization).not.toHaveBeenCalled();
@@ -577,14 +606,14 @@ describe('SpecializationsPanel without the rights matrix', () => {
         // The dictionary still loads; /admin/roles is every permission in the
         // system, and a payload fetched and then hidden is a payload in
         // somebody's browser.
-        expect(await screen.findByText('Паяльщик')).toBeInTheDocument();
+        expect(await screen.findByText('Паяльщик', { selector: 'span' })).toBeInTheDocument();
         expect(staffApi.getSystemRoles).not.toHaveBeenCalled();
     });
 
     it('drops the bundles section rather than hiding it', async () => {
         renderPanel({ canEditBundles: false });
 
-        await screen.findByText('Паяльщик');
+        await screen.findByText('Паяльщик', { selector: 'span' });
         expect(screen.queryByText('Системні ролі (набори прав)')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Додати набір прав' })).not.toBeInTheDocument();
         // With the query disabled the list would be empty, and an empty list
@@ -599,7 +628,7 @@ describe('SpecializationsPanel without the rights matrix', () => {
         });
         renderPanel({ canEditBundles: false });
 
-        await screen.findByText('Паяльщик');
+        await screen.findByText('Паяльщик', { selector: 'span' });
         // «Л-2d», fix 1 opened this door: the rights of a post are read by
         // whoever keeps the posts, and written by «Директор». Hiding the
         // button hid the rights of a post from the one person whose whole job
@@ -612,7 +641,7 @@ describe('SpecializationsPanel without the rights matrix', () => {
         // The new post starts on the server's own clone of «Працівник» — the
         // least privileged thing in the system.
         await waitFor(() => {
-            expect(staffApi.createSpecialization).toHaveBeenCalledWith('Фрезерувальник');
+            expect(staffApi.createSpecialization).toHaveBeenCalledWith('Фрезерувальник', {});
         });
     });
 
@@ -654,5 +683,118 @@ describe('SpecializationsPanel without the rights matrix', () => {
 
         const dialog = within(screen.getByRole('dialog'));
         expect(dialog.getByRole('button', { name: /Права посади/ })).toBeInTheDocument();
+    });
+});
+
+describe('SpecializationsPanel — groups and «Права як у» («Р-20»)', () => {
+    it('files each post under its group on the row', async () => {
+        renderPanel();
+
+        expect(await screen.findByText('Паяльники · типова посада групи')).toBeInTheDocument();
+        expect(screen.getByText('Група не задана')).toBeInTheDocument();
+    });
+
+    it('sends the group and a post to copy with the new post', async () => {
+        vi.mocked(staffApi.createSpecialization).mockResolvedValue({
+            status: 'success',
+            data: { id: 3, value: 'frezeruvalnyk', label: 'Фрезерувальник' },
+        });
+        renderPanel();
+
+        await userEvent.type(await screen.findByLabelText('Назва нової посади'), 'Фрезерувальник');
+        await userEvent.selectOptions(screen.getByLabelText('Група'), 'welder');
+        await userEvent.selectOptions(screen.getByLabelText('Права як у'), 'post:solderer');
+        expect(
+            screen.getByText('Посада отримає рівень і всі права посади «Паяльщик».'),
+        ).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Додати' }));
+
+        await waitFor(() => {
+            expect(staffApi.createSpecialization).toHaveBeenCalledWith('Фрезерувальник', {
+                groupCode: 'welder',
+                rightsFromPost: 'solderer',
+            });
+        });
+    });
+
+    it('asks for the roster only for «Конкретна людина», and needs somebody picked', async () => {
+        vi.mocked(useStaffQuery).mockImplementation(
+            (enabled = true) =>
+                ({
+                    data: enabled
+                        ? [{ id: 42, full_name: 'Коваль Ірина', unique_code: '031' }]
+                        : [],
+                }) as unknown as ReturnType<typeof useStaffQuery>,
+        );
+        vi.mocked(staffApi.createSpecialization).mockResolvedValue({
+            status: 'success',
+            data: { id: 3, value: 'frezeruvalnyk', label: 'Фрезерувальник' },
+        });
+        renderPanel();
+
+        await userEvent.type(await screen.findByLabelText('Назва нової посади'), 'Фрезерувальник');
+        expect(vi.mocked(useStaffQuery)).toHaveBeenLastCalledWith(false);
+
+        await userEvent.selectOptions(screen.getByLabelText('Права як у'), 'person');
+        expect(vi.mocked(useStaffQuery)).toHaveBeenLastCalledWith(true);
+        await userEvent.click(screen.getByRole('button', { name: 'Додати' }));
+        expect(await screen.findByText('Оберіть людину, чиї права скопіювати')).toBeInTheDocument();
+        expect(staffApi.createSpecialization).not.toHaveBeenCalled();
+
+        await userEvent.selectOptions(screen.getByLabelText('Людина'), '42');
+        await userEvent.click(screen.getByRole('button', { name: 'Додати' }));
+        await waitFor(() => {
+            expect(staffApi.createSpecialization).toHaveBeenCalledWith('Фрезерувальник', {
+                rightsFromWorker: 42,
+            });
+        });
+    });
+
+    it('takes a MANAGE_SYSTEM holder straight to the new post’s rights', async () => {
+        vi.mocked(staffApi.createSpecialization).mockResolvedValue({
+            status: 'success',
+            data: { id: 3, value: 'frezeruvalnyk', label: 'Фрезерувальник' },
+        });
+        renderPanel({ canManageSystem: true });
+
+        await userEvent.type(await screen.findByLabelText('Назва нової посади'), 'Фрезерувальник');
+        await userEvent.click(screen.getByRole('button', { name: 'Додати' }));
+
+        await waitFor(() => {
+            expect(staffApi.getPostRights).toHaveBeenCalledWith(3);
+        });
+    });
+
+    it('moves a post to another group and takes the default mark off it', async () => {
+        vi.mocked(staffApi.setSpecializationGroup).mockResolvedValue({ status: 'success' });
+        vi.mocked(staffApi.setSpecializationGroupDefault).mockResolvedValue({
+            status: 'success',
+        });
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Про посаду: Паяльщик' }));
+        const dialog = within(screen.getByRole('dialog'));
+
+        await userEvent.selectOptions(dialog.getByLabelText('Група посади'), 'welder');
+        await waitFor(() => {
+            expect(staffApi.setSpecializationGroup).toHaveBeenCalledWith(1, 'welder');
+        });
+
+        const mark = dialog.getByRole('switch', { name: /^Типова посада групи/ });
+        expect(mark).toBeChecked();
+        await userEvent.click(mark);
+        await waitFor(() => {
+            expect(staffApi.setSpecializationGroupDefault).toHaveBeenCalledWith(1, false);
+        });
+    });
+
+    it('says why a post without a group cannot be the default', async () => {
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Про посаду: мотальник' }));
+        const dialog = within(screen.getByRole('dialog'));
+
+        expect(dialog.getByRole('switch', { name: /^Типова посада групи/ })).toBeDisabled();
+        expect(dialog.getByText(/Спершу оберіть групу/)).toBeInTheDocument();
     });
 });

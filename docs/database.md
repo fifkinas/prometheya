@@ -1652,6 +1652,24 @@ enforced by the partial unique index `uq_specializations_group_default` rather
 than by hope, and only on a post that has a group
 (`ck_specializations_group_default_in_a_group`).
 
+The mark follows the dictionary card (`admin_posts._apply_group_edits`): making
+a post the default takes the mark off the previous holder in the same save,
+retiring the default or moving it to another group takes the mark off it, and
+the card refuses the mark on a post with no group, in management or retired —
+each change a «Посади» journal line naming both posts. The picker reads the two
+columns in `services/trainee_promotions.py`. A post filed under management never
+reaches the offer: the bundle rule already keeps a post that hands out authority
+off it, and the group says the same thing one step earlier for a management post
+cloned from «Працівник». `list_open_promotions` ships `groups` beside `choices`,
+each with `default_code` only when that default is itself on this trial's offer —
+a default the narrowing took away cannot be the answer. Posts nobody has filed
+under a group yet arrive as a last group «Інші посади» with no default, instead
+of dropping off an offer somebody narrowed on purpose. `resolve_promotion` takes
+`chosen_group`: alone, it ends the trial on the group's default and refuses a
+group that has none («У групі «…» немає типової посади — оберіть посаду зі
+списку»); beside a post, the post must be one of that group's; a bare post is
+still accepted from a tablet that has not reloaded since the deploy.
+
 `scripts/check_migration_repairs.py` stage `[39/40]` is the rehearsal, and it
 sits **before** the final downgrade stage rather than after it: `[40/40]` ends
 below this revision, and a stage numbered after it would run against a database

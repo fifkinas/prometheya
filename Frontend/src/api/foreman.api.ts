@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { api } from '@/api/client';
 import { UiSettingsSchema } from '@/api/uiSettings.schema';
 import { validate, validateList } from '@/api/validate';
+import type { TraineeAnswer } from '@/lib/traineePick';
 import type {
     BatteryOption,
     CurrentShift,
@@ -107,7 +108,27 @@ export const TraineePromotionSchema = z.object({
     spec_label: z.string(),
     qualifying_days: z.number(),
     ended_on: z.string(),
-    choices: z.array(z.object({ code: z.string(), label: z.string() })),
+    choices: z.array(
+        z.object({
+            code: z.string(),
+            label: z.string(),
+            // «Р-20»: the post's group, and whether it is that group's
+            // «типова посада». Optional so yesterday's server still parses.
+            group_code: z.string().nullable().optional(),
+            is_group_default: z.boolean().optional(),
+        }),
+    ),
+    // The first step of the pick («Р-20»), in the order the screen asks it:
+    // the groups on offer, each with the post an empty pick ends on.
+    groups: z
+        .array(
+            z.object({
+                code: z.string().nullable(),
+                label: z.string(),
+                default_code: z.string().nullable(),
+            }),
+        )
+        .optional(),
 });
 
 export type TraineePromotion = z.infer<typeof TraineePromotionSchema>;
@@ -566,15 +587,20 @@ export const foremanApi = {
         return validateList(TraineePromotionSchema, data, 'foreman/trainee-promotions');
     },
 
-    /** «Тепер він зварник» — the post changes and the question closes for everybody. */
-    resolveTraineePromotion: (promotionId: number, chosenSpec: string) =>
+    /**
+     * «Тепер він зварник» — the post changes and the question closes for everybody.
+     *
+     * A group alone ends the trial on that group's «типова посада» («Р-20»).
+     */
+    resolveTraineePromotion: (promotionId: number, answer: TraineeAnswer) =>
         api.post<{
             status: string;
             worker_name: string;
             chosen_spec: string;
             chosen_label: string;
         }>(`/api/v1/foreman/trainee-promotions/${promotionId}/resolve`, {
-            chosen_spec: chosenSpec,
+            ...(answer.chosenSpec !== undefined && { chosen_spec: answer.chosenSpec }),
+            ...(answer.chosenGroup !== undefined && { chosen_group: answer.chosenGroup }),
         }),
 
     /**

@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { foremanApi } from '@/api/foreman.api';
 import type { SyncShiftPayload, TaskType } from '@/types';
 import { foremanKeys } from '@/api/queryKeys';
+import type { TraineeAnswer } from '@/lib/traineePick';
 
 export const useUpdateAttendanceMutation = () => {
     const queryClient = useQueryClient();
@@ -176,8 +177,8 @@ const refetchAfterAnswering = (queryClient: ReturnType<typeof useQueryClient>) =
 export const useResolveTraineePromotionMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: ({ promotionId, chosenSpec }: { promotionId: number; chosenSpec: string }) =>
-            foremanApi.resolveTraineePromotion(promotionId, chosenSpec),
+        mutationFn: ({ promotionId, answer }: { promotionId: number; answer: TraineeAnswer }) =>
+            foremanApi.resolveTraineePromotion(promotionId, answer),
         onSettled: refetchAfterAnswering(queryClient),
     });
 };

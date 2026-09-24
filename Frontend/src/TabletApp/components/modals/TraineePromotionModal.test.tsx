@@ -12,8 +12,8 @@ const failTraineePromotion = vi.fn();
 
 vi.mock('@/api/foreman.api', () => ({
     foremanApi: {
-        resolveTraineePromotion: (promotionId: number, chosenSpec: string) =>
-            resolveTraineePromotion(promotionId, chosenSpec),
+        resolveTraineePromotion: (promotionId: number, answer: unknown) =>
+            resolveTraineePromotion(promotionId, answer),
         failTraineePromotion: (promotionId: number) => failTraineePromotion(promotionId),
     },
 }));
@@ -164,7 +164,9 @@ describe('TraineePromotionModal', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Підтвердити посаду' }));
 
         await waitFor(() => {
-            expect(resolveTraineePromotion).toHaveBeenCalledWith(1, 'connector_solderer');
+            expect(resolveTraineePromotion).toHaveBeenCalledWith(1, {
+                chosenSpec: 'connector_solderer',
+            });
         });
     });
 
@@ -317,5 +319,87 @@ describe('TraineePromotionModal is sized for the question it asks', () => {
             'w-full',
             'sm:w-auto',
         );
+    });
+});
+
+/**
+ * «Р-20», owner 20.09.2026: the end of a trial is picked group first, post
+ * second. The group is required; the post may be left empty, and then the
+ * trial ends on the group's «типова посада» — the server names it only when
+ * that post is itself on this trial's offer.
+ */
+describe('TraineePromotionModal — group first, post second («Р-20»)', () => {
+    const grouped = (): TraineePromotion =>
+        question({
+            choices: [
+                { code: 'welder', label: 'Зварник', group_code: 'welder', is_group_default: true },
+                { code: 'spot_welder', label: 'Точковий зварник', group_code: 'welder' },
+                { code: 'solderer', label: 'Паяльник', group_code: 'solderer' },
+            ],
+            groups: [
+                { code: 'solderer', label: 'Паяльники', default_code: null },
+                { code: 'welder', label: 'Зварники', default_code: 'welder' },
+            ],
+        });
+
+    it('asks for the group before any post', async () => {
+        show([grouped()]);
+
+        expect(await screen.findByRole('button', { name: 'Зварники' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Точковий зварник' })).not.toBeInTheDocument();
+        expect(screen.getByText('Оберіть групу, потім — посаду в ній.')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeDisabled();
+    });
+
+    it('ends on the group default when no post is picked', async () => {
+        show([grouped()]);
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Зварники' }));
+
+        expect(screen.getByText(/буде «Зварник» — типова посада групи/)).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Підтвердити посаду' }));
+
+        await waitFor(() => {
+            expect(resolveTraineePromotion).toHaveBeenCalledWith(1, { chosenGroup: 'welder' });
+        });
+    });
+
+    it('sends the post picked inside the group together with the group', async () => {
+        show([grouped()]);
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Зварники' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Точковий зварник' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Підтвердити посаду' }));
+
+        await waitFor(() => {
+            expect(resolveTraineePromotion).toHaveBeenCalledWith(1, {
+                chosenSpec: 'spot_welder',
+                chosenGroup: 'welder',
+            });
+        });
+    });
+
+    it('waits for a post in a group that has no default', async () => {
+        show([grouped()]);
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Паяльники' }));
+
+        expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeDisabled();
+        expect(screen.getByText(/типової посади в цій групі немає/)).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Паяльник' }));
+        expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeEnabled();
+    });
+
+    it('drops the post picked in one group when another group is pressed', async () => {
+        show([grouped()]);
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Зварники' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Точковий зварник' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Паяльники' }));
+
+        // A welder's post riding along into the solderers' group would be one
+        // tap from a promotion nobody picked.
+        expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeDisabled();
     });
 });

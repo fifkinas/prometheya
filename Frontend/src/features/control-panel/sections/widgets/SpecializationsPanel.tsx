@@ -25,11 +25,19 @@ import {
     EmptyState,
     Input,
     Modal,
+    Select,
     Switch,
     useToast,
 } from '@/components/ui';
-import { staffApi, type ManagedSpecialization, type SystemRole } from '@/api/staff.api';
+import {
+    staffApi,
+    type CreatePostOptions,
+    type ManagedSpecialization,
+    type PostDictionary,
+    type SystemRole,
+} from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
+import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { BUNDLE_KIND_LABEL } from '@/lib/roles';
 import PostRightsModal from './PostRightsModal';
 import RoleBundleModal from './RoleBundleModal';
@@ -69,8 +77,27 @@ function KindBadge({ kind }: { kind: keyof typeof BUNDLE_KIND_LABEL }) {
     );
 }
 
+// The management group: nobody leaves an internship into it, so it has no
+// «типова посада» and the switch says why instead of offering one.
+const MANAGEMENT_GROUP = 'management';
+
+/** «Права як у» — the Select's value for «a specific person». */
+const FROM_PERSON = 'person';
+const FROM_POST_PREFIX = 'post:';
+
+/** Why a post cannot be its group's default, or null when it can. */
+function defaultRefusal(spec: ManagedSpecialization): string | null {
+    if (!spec.group_code) return 'Спершу оберіть групу — типовою буває лише посада з групою.';
+    if (spec.group_code === MANAGEMENT_GROUP) {
+        return 'У керівництва немає типової посади: стажування завершується посадою з ділянки.';
+    }
+    if (spec.is_retired) return 'Виведена з ужитку посада не може бути типовою.';
+    return null;
+}
+
 function SortableSpecRow({
     spec,
+    groupLabel,
     onInfo,
     onRights,
     retirePending,
@@ -79,6 +106,8 @@ function SortableSpecRow({
     onRate,
 }: {
     spec: ManagedSpecialization;
+    /** The group's name, or null for a post filed under none («Р-20»). */
+    groupLabel: string | null;
     onInfo: (spec: ManagedSpecialization) => void;
     /**
      * Opens «Права посади». Drawn for every reader of this panel since
@@ -125,6 +154,10 @@ function SortableSpecRow({
                         className={`truncate font-semibold ${spec.is_retired ? 'text-ink-subtle line-through' : 'text-ink'}`}
                     >
                         {spec.label}
+                    </span>
+                    <span className="truncate text-xs text-ink-muted">
+                        {groupLabel ?? 'Група не задана'}
+                        {spec.is_group_default && ' · типова посада групи'}
                     </span>
                 </span>
                 {/* The post's own bundle: what everybody on this post may do,
@@ -199,17 +232,36 @@ export default function SpecializationsPanel({
     const toast = useToast();
     const queryClient = useQueryClient();
     const [newName, setNewName] = useState('');
+    const [newGroup, setNewGroup] = useState('');
+    /** «Права як у»: '' = «Працівник», `post:<code>` or FROM_PERSON. */
+    const [newSource, setNewSource] = useState('');
+    const [newPerson, setNewPerson] = useState('');
     const [infoSpec, setInfoSpec] = useState<ManagedSpecialization | null>(null);
-    /** «Права посади» for one row — the post whose bundle is being edited. */
-    const [rightsSpec, setRightsSpec] = useState<ManagedSpecialization | null>(null);
+    /**
+     * «Права посади» for one post — a row of the list, or the post just
+     * created, whose rights a MANAGE_SYSTEM holder adjusts straight away.
+     */
+    const [rightsSpec, setRightsSpec] = useState<{ id: number; label: string } | null>(null);
     // `null` in the tuple is create-mode; the outer null means the dialog is
     // shut. A bare `SystemRole | null` could not tell those two apart.
     const [bundleEdit, setBundleEdit] = useState<{ bundle: SystemRole | null } | null>(null);
 
-    const { data: dictionary = [], isLoading } = useQuery({
-        queryKey: staffKeys.specializationDictionary(),
-        queryFn: staffApi.getSpecializationDictionary,
+    const { data: dictionaryData, isLoading } = useQuery({
+        queryKey: staffKeys.postDictionary(),
+        queryFn: staffApi.getPostDictionary,
     });
+    const dictionary = dictionaryData?.rows ?? [];
+    const groups = dictionaryData?.groups ?? [];
+    const groupName = (code: string | null | undefined) =>
+        code ? (groups.find((g) => g.code === code)?.label ?? code) : null;
+    // The info dialog reads the row from the list, not the snapshot it was
+    // opened with: its group and default switches save at once, and the
+    // dialog must show what was just saved.
+    const infoRow = infoSpec ? (dictionary.find((s) => s.id === infoSpec.id) ?? infoSpec) : null;
+
+    // Only asked for once somebody picks «Конкретна людина»: the roster is not
+    // a cheap call, and most posts are copied from a post or from nothing.
+    const { data: staff = [] } = useStaffQuery(newSource === FROM_PERSON);
 
     // Short staleTime, not the hour it used to be: since batch 10 the bundles
     // are editable from this very screen, and a stale matrix would offer a
@@ -243,12 +295,44 @@ export default function SpecializationsPanel({
         void queryClient.invalidateQueries({ queryKey: staffKeys.specializations() });
 
     const createMut = useMutation({
-        mutationFn: (name: string) => staffApi.createSpecialization(name),
-        onSuccess: () => {
-            // The new post starts on a clone of «Працівник»; its rights are
-            // raised afterwards from the row's own «Права посади» button.
-            toast.success(`Посаду «${newName.trim()}» додано`);
+        mutationFn: ({ name, options }: { name: string; options: CreatePostOptions }) =>
+            staffApi.createSpecialization(name, options),
+        onSuccess: (res) => {
+            toast.success(`Посаду «${res.data.label}» додано`);
             setNewName('');
+            setNewGroup('');
+            setNewSource('');
+            setNewPerson('');
+            refresh();
+            // The copy is a starting point: whoever may edit a post's rights
+            // is taken straight to the grid to adjust it. Everybody else has
+            // the row's own «Права посади» button to read what was copied.
+            if (canEditBundles && canManageSystem) {
+                setRightsSpec({ id: res.data.id, label: res.data.label });
+            }
+        },
+        onError: (err: Error) => toast.error(err.message, 6000),
+    });
+
+    const groupMut = useMutation({
+        mutationFn: ({ id, groupCode }: { id: number; groupCode: string | null }) =>
+            staffApi.setSpecializationGroup(id, groupCode),
+        onSuccess: (_res, { groupCode }) => {
+            toast.success(groupCode ? `Групу змінено: ${groupName(groupCode)}` : 'Групу знято');
+            refresh();
+        },
+        onError: (err: Error) => toast.error(err.message, 6000),
+    });
+
+    const defaultMut = useMutation({
+        mutationFn: ({ id, isDefault }: { id: number; isDefault: boolean }) =>
+            staffApi.setSpecializationGroupDefault(id, isDefault),
+        onSuccess: (_res, { isDefault }) => {
+            toast.success(
+                isDefault
+                    ? 'Посаду зроблено типовою для групи'
+                    : 'Посада більше не типова для групи',
+            );
             refresh();
         },
         onError: (err: Error) => toast.error(err.message, 6000),
@@ -301,7 +385,10 @@ export default function SpecializationsPanel({
         if (oldIndex < 0 || newIndex < 0) return;
         const next = arrayMove(dictionary, oldIndex, newIndex);
         // Optimistic: the row lands where the director dropped it, instantly.
-        queryClient.setQueryData(staffKeys.specializationDictionary(), next);
+        queryClient.setQueryData<PostDictionary>(staffKeys.postDictionary(), {
+            rows: next,
+            groups,
+        });
         reorderMut.mutate(next.map((s) => s.id));
     };
 
@@ -312,8 +399,29 @@ export default function SpecializationsPanel({
             toast.error('Вкажіть назву посади');
             return;
         }
-        createMut.mutate(name);
+        const options: CreatePostOptions = {};
+        if (newGroup) options.groupCode = newGroup;
+        if (newSource.startsWith(FROM_POST_PREFIX)) {
+            options.rightsFromPost = newSource.slice(FROM_POST_PREFIX.length);
+        } else if (newSource === FROM_PERSON) {
+            if (!newPerson) {
+                toast.error('Оберіть людину, чиї права скопіювати');
+                return;
+            }
+            options.rightsFromWorker = Number(newPerson);
+        }
+        createMut.mutate({ name, options });
     };
+
+    const sourcePost = newSource.startsWith(FROM_POST_PREFIX)
+        ? dictionary.find((s) => s.value === newSource.slice(FROM_POST_PREFIX.length))
+        : undefined;
+    const sourceHint =
+        newSource === FROM_PERSON
+            ? 'Посада отримає всі права цієї людини разом з її особистими винятками; рівень і вхід за паролем — як у її набору.'
+            : sourcePost
+              ? `Посада отримає рівень і всі права посади «${sourcePost.label}».`
+              : 'Посада отримає два базові права «Працівника»; решту додають у «Права посади».';
 
     return (
         <Card padding="lg" className="min-w-0">
@@ -327,24 +435,66 @@ export default function SpecializationsPanel({
                 subtitle="Перетягніть посади у потрібному порядку — саме так вони сортуються у табелях, звітах і списках. Виведена з ужитку посада лишається в людей, які її мають."
             />
 
-            {/* One field: a new post starts on a clone of «Працівник» — the
-                least privileged thing in the system — and its rights are
-                raised afterwards from the row's «Права посади». Creating and
-                empowering are two acts on purpose: MANAGE_POSTS alone must
-                not assemble authority. */}
-            <form onSubmit={submit} className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end">
-                <div className="min-w-0 flex-1">
+            {/* Name, group, and where the rights come from («Р-20»). The copy
+                is bounded by the server — a source above the creator, or one
+                holding a right the creator lacks, is refused with the reason —
+                so MANAGE_POSTS alone still cannot assemble authority. */}
+            <form onSubmit={submit} className="mb-5 flex flex-col gap-3">
+                <div className="grid gap-3 sm:grid-cols-3">
                     <Input
-                        aria-label="Назва нової посади"
-                        placeholder="Нова посада, напр. «Фрезерувальник»"
+                        label="Назва нової посади"
+                        placeholder="Напр. «Фрезерувальник»"
                         value={newName}
                         maxLength={60}
                         onChange={(e) => setNewName(e.target.value)}
                     />
+                    <Select
+                        label="Група"
+                        value={newGroup}
+                        onChange={(e) => setNewGroup(e.target.value)}
+                        options={[
+                            { value: '', label: 'Не задана' },
+                            ...groups.map((g) => ({ value: g.code, label: g.label })),
+                        ]}
+                    />
+                    <Select
+                        label="Права як у"
+                        value={newSource}
+                        onChange={(e) => {
+                            setNewSource(e.target.value);
+                            setNewPerson('');
+                        }}
+                        options={[
+                            { value: '', label: 'Працівник — базові права' },
+                            ...dictionary
+                                .filter((s) => !s.is_retired)
+                                .map((s) => ({
+                                    value: `${FROM_POST_PREFIX}${s.value}`,
+                                    label: s.label,
+                                    group: 'Посада',
+                                })),
+                            { value: FROM_PERSON, label: 'Конкретна людина…' },
+                        ]}
+                    />
                 </div>
-                <Button type="submit" className="shrink-0" isLoading={createMut.isPending}>
-                    Додати
-                </Button>
+                {newSource === FROM_PERSON && (
+                    <Select
+                        label="Людина"
+                        value={newPerson}
+                        placeholder="Оберіть людину"
+                        onChange={(e) => setNewPerson(e.target.value)}
+                        options={staff.map((w) => ({
+                            value: w.id,
+                            label: `${w.full_name} · №${w.unique_code}`,
+                        }))}
+                    />
+                )}
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-xs text-ink-muted">{sourceHint}</p>
+                    <Button type="submit" className="shrink-0" isLoading={createMut.isPending}>
+                        Додати
+                    </Button>
+                </div>
             </form>
 
             {isLoading ? (
@@ -375,6 +525,7 @@ export default function SpecializationsPanel({
                                 <SortableSpecRow
                                     key={spec.id}
                                     spec={spec}
+                                    groupLabel={groupName(spec.group_code)}
                                     onInfo={setInfoSpec}
                                     // Offered to every reader of this screen
                                     // since «Л-2d» fix 1: the post's rights are
@@ -522,12 +673,12 @@ export default function SpecializationsPanel({
             )}
 
             {/* INFO MODAL — one «посада» in detail. */}
-            {infoSpec && (
+            {infoRow && (
                 <Modal
                     isOpen
                     onClose={() => setInfoSpec(null)}
                     size="sm"
-                    title={`Посада: ${infoSpec.label}`}
+                    title={`Посада: ${infoRow.label}`}
                 >
                     {/* gap-3 + shrink-0: «Ставка у зарплатному звіті» is long
                         enough that on a phone-width modal it pushed its own
@@ -535,19 +686,55 @@ export default function SpecializationsPanel({
                     <div className="flex flex-col gap-3 text-sm">
                         <div className="flex items-center justify-between gap-3">
                             <span className="text-ink-muted">Статус</span>
-                            <Badge tone={infoSpec.is_retired ? 'warning' : 'success'} size="sm">
-                                {infoSpec.is_retired ? 'Виведена з ужитку' : 'В ужитку'}
+                            <Badge tone={infoRow.is_retired ? 'warning' : 'success'} size="sm">
+                                {infoRow.is_retired ? 'Виведена з ужитку' : 'В ужитку'}
                             </Badge>
                         </div>
                         <div className="flex items-center justify-between gap-3">
                             <span className="text-ink-muted">Ставка у зарплатному звіті</span>
                             <span className="shrink-0 font-semibold">
-                                {infoSpec.is_high_rate ? 'Висока' : 'Звичайна'}
+                                {infoRow.is_high_rate ? 'Висока' : 'Звичайна'}
                             </span>
                         </div>
                         <div className="flex items-center justify-between gap-3">
                             <span className="text-ink-muted">Осіб на посаді</span>
-                            <span className="shrink-0 font-semibold">{infoSpec.holders ?? 0}</span>
+                            <span className="shrink-0 font-semibold">{infoRow.holders ?? 0}</span>
+                        </div>
+                        {/* The group and its default save at once, like the
+                            two controls on the row: each is one fact about
+                            the post, not a form to fill in («Р-20»). */}
+                        <div className="flex flex-col gap-3 border-t border-line pt-3">
+                            <Select
+                                label="Група посади"
+                                selectSize="sm"
+                                value={infoRow.group_code ?? ''}
+                                disabled={groupMut.isPending}
+                                onChange={(e) =>
+                                    groupMut.mutate({
+                                        id: infoRow.id,
+                                        groupCode: e.target.value || null,
+                                    })
+                                }
+                                options={[
+                                    { value: '', label: 'Не задана' },
+                                    ...groups.map((g) => ({ value: g.code, label: g.label })),
+                                ]}
+                            />
+                            <Switch
+                                label="Типова посада групи"
+                                description={
+                                    defaultRefusal(infoRow) ??
+                                    'Стажування, для якого обрали лише групу, завершується на цій посаді.'
+                                }
+                                checked={Boolean(infoRow.is_group_default)}
+                                disabled={
+                                    defaultMut.isPending ||
+                                    (!infoRow.is_group_default && defaultRefusal(infoRow) !== null)
+                                }
+                                onChange={(next) =>
+                                    defaultMut.mutate({ id: infoRow.id, isDefault: next })
+                                }
+                            />
                         </div>
                         {/* The same button for a reader and for a writer: the
                             dialog behind it opens read-only when the person
@@ -560,7 +747,7 @@ export default function SpecializationsPanel({
                                 size="sm"
                                 variant="outline"
                                 onClick={() => {
-                                    setRightsSpec(infoSpec);
+                                    setRightsSpec(infoRow);
                                     setInfoSpec(null);
                                 }}
                             >

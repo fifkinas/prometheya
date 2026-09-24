@@ -43,6 +43,7 @@ from core.errors import ConflictError, ForbiddenError, NotFoundError, Validation
 from core.logger import logger
 from core.permissions import Permission
 from core.plural import plural
+from core.post_groups import MANAGEMENT_GROUP, POST_GROUP_LABELS, group_label
 from core.role_registry import FOREMAN_RANK, management_roles, role_rank
 from core.schemas import post_label
 from core.timeutils import now_kyiv, today_kyiv
@@ -195,7 +196,14 @@ async def finished_trials(db: AsyncSession) -> list[Row[Any]]:
     return list((await db.execute(_finished_trials_query())).all())
 
 
-async def _choices_for(db: AsyncSession, trial_code: str) -> list[dict[str, str]]:
+# The bucket for posts nobody has filed under a group yet. They stay on
+# offer — dropping them would narrow an internship's end behind the back of
+# whoever set `trainee_next_posts` — but no group means no default post, so a
+# post has to be picked inside this one.
+UNGROUPED_LABEL = "Інші посади"
+
+
+async def _choices_for(db: AsyncSession, trial_code: str) -> list[dict[str, Any]]:
     """What this trial period may end in, as the tablet will offer it.
 
     The dictionary's `trainee_next_posts` narrows the list and never widens it:
@@ -210,6 +218,12 @@ async def _choices_for(db: AsyncSession, trial_code: str) -> list[dict[str, str]
     post of its own drops out of the list instead of reaching a screen. That is
     the whole answer to the array carrying no foreign key on its elements: the
     dictionary is read at the moment of asking, not at the moment of writing.
+
+    Posts filed under «Керівництво» never reach the list («Р-20», 24.09.2026):
+    the refusal above already keeps a post whose bundle hands out authority
+    off it, and the group says the same thing one step earlier, for a
+    management post a director cloned from «Працівник». Each row carries its
+    group so the screen can ask for the group first.
     """
     posts = list(
         (
@@ -228,9 +242,15 @@ async def _choices_for(db: AsyncSession, trial_code: str) -> list[dict[str, str]
     candidates = [p for p in posts if p.code in named] if named else posts
 
     return [
-        {"code": p.code, "label": post_label(p.code)}
+        {
+            "code": p.code,
+            "label": post_label(p.code),
+            "group_code": p.group_code,
+            "is_group_default": bool(p.is_group_default),
+        }
         for p in candidates
-        if promotion_refusal(
+        if p.group_code != MANAGEMENT_GROUP
+        and promotion_refusal(
             p.code,
             is_trainee_post=bool(p.is_trainee),
             is_retired=bool(p.is_retired),
@@ -238,6 +258,33 @@ async def _choices_for(db: AsyncSession, trial_code: str) -> list[dict[str, str]
         )
         is None
     ]
+
+
+def _groups_of(choices: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The first step of the pick: the groups this offer holds, in the house order.
+
+    Only groups with at least one post on offer — a group the foreman may pick
+    and then find empty is a dead end on a screen nothing else can close.
+    `default_code` is the group's «типова посада» when that post is itself on
+    offer, else None: a default the narrowing took away cannot be the answer,
+    and the screen then asks for a post inside the group.
+    """
+    present = {c["group_code"] for c in choices}
+    groups: list[dict[str, Any]] = [
+        {
+            "code": code,
+            "label": label,
+            "default_code": next(
+                (c["code"] for c in choices if c["group_code"] == code and c["is_group_default"]),
+                None,
+            ),
+        }
+        for code, label in POST_GROUP_LABELS.items()
+        if code != MANAGEMENT_GROUP and code in present
+    ]
+    if None in present:
+        groups.append({"code": None, "label": UNGROUPED_LABEL, "default_code": None})
+    return groups
 
 
 async def _apply_promotion(
@@ -461,19 +508,23 @@ async def list_open_promotions(db: AsyncSession) -> list[dict[str, Any]]:
         .scalars()
         .all()
     )
-    return [
-        {
-            "id": promotion.id,
-            "worker_id": promotion.worker_id,
-            "worker_name": promotion.worker_name,
-            "spec_code": promotion.spec_code,
-            "spec_label": post_label(promotion.spec_code),
-            "qualifying_days": promotion.qualifying_days,
-            "ended_on": promotion.ended_on.isoformat(),
-            "choices": await _choices_for(db, promotion.spec_code),
-        }
-        for promotion in rows
-    ]
+    result: list[dict[str, Any]] = []
+    for promotion in rows:
+        choices = await _choices_for(db, promotion.spec_code)
+        result.append(
+            {
+                "id": promotion.id,
+                "worker_id": promotion.worker_id,
+                "worker_name": promotion.worker_name,
+                "spec_code": promotion.spec_code,
+                "spec_label": post_label(promotion.spec_code),
+                "qualifying_days": promotion.qualifying_days,
+                "ended_on": promotion.ended_on.isoformat(),
+                "choices": choices,
+                "groups": _groups_of(choices),
+            }
+        )
+    return result
 
 
 async def _fail_promotion(
@@ -595,6 +646,7 @@ async def resolve_promotion(
     actor: Worker,
     *,
     outcome: str = OUTCOME_PROMOTED,
+    chosen_group: str | None = None,
 ) -> dict[str, Any]:
     """A foreman's answer: this trainee is now that — or did not pass.
 
@@ -603,6 +655,13 @@ async def resolve_promotion(
     stayed open on every tablet and the plant went on paying the trainee rate.
     `promoted` takes a post and changes it; `failed` takes none and archives
     the person with `internship_failed` on them.
+
+    Since «Р-20» (24.09.2026) the screen asks for the group first and the post
+    second, and the post may be left empty: `chosen_group` alone ends the trial
+    on that group's «типова посада». A post with a group must be one of that
+    group's. A post alone is still accepted — a tablet that has not reloaded
+    since the deploy sends exactly that, and the offer check below holds it to
+    the same list.
     """
     promotion = (
         await db.execute(
@@ -652,12 +711,38 @@ async def resolve_promotion(
             "chosen_label": INTERNSHIP_FAILED_LABEL,
         }
 
+    choices = await _choices_for(db, promotion.spec_code)
+    if chosen_group is not None:
+        if chosen_group not in POST_GROUP_LABELS:
+            raise ValidationError(f"Невідома група посади: {chosen_group}")
+        in_group = [c for c in choices if c["group_code"] == chosen_group]
+        if not in_group:
+            # Management lands here too: its posts are never on offer.
+            raise ValidationError(
+                f"У групі «{group_label(chosen_group)}» немає посади для цього "
+                "стажування — оберіть іншу групу"
+            )
+        if not chosen_spec:
+            chosen_spec = next((c["code"] for c in in_group if c["is_group_default"]), None)
+            if chosen_spec is None:
+                raise ValidationError(
+                    f"У групі «{group_label(chosen_group)}» немає типової посади — "
+                    "оберіть посаду зі списку"
+                )
+        elif chosen_spec in {c["code"] for c in choices} and chosen_spec not in {
+            c["code"] for c in in_group
+        }:
+            raise ValidationError(
+                f"Посада «{post_label(chosen_spec)}» не з групи "
+                f"«{group_label(chosen_group)}» — оберіть посаду цієї групи"
+            )
+
     if not chosen_spec:
         # Only the failed ending may arrive without a post. Saying which of the
         # two is missing beats a 422 about a field the screen never showed.
-        raise ValidationError("Оберіть посаду або позначте, що стажування не пройдено")
+        raise ValidationError("Оберіть групу посади або позначте, що стажування не пройдено")
 
-    allowed = {c["code"] for c in await _choices_for(db, promotion.spec_code)}
+    allowed = {c["code"] for c in choices}
     if chosen_spec not in allowed:
         # The list on the screen is the list that may be chosen. A code outside
         # it is either a stale tablet or a hand-made request, and the refusal
@@ -668,6 +753,11 @@ async def resolve_promotion(
         ).scalar_one_or_none()
         if spec is None:
             raise ValidationError("Невідома посада")
+        if spec.group_code == MANAGEMENT_GROUP:
+            raise ValidationError(
+                "Посади керівництва не призначають на виході зі стажування — "
+                "їх змінюють у картці працівника"
+            )
         raise ValidationError(
             promotion_refusal(
                 spec.code,

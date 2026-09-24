@@ -125,6 +125,10 @@ export const staffKeys = {
     /** The director's dictionary view, retired posts included. Nested under
      *  `specializations` so one prefix invalidation refreshes both. */
     specializationDictionary: () => ['staff', 'specializations', 'manage'] as const,
+    /** The same list with its group names («Р-20») — an object, not an array,
+     *  so it cannot share the entry above; nested under it so one prefix
+     *  invalidation still refreshes every copy. */
+    postDictionary: () => ['staff', 'specializations', 'manage', 'groups'] as const,
     /** The «набори прав» and the rights matrix built from them (GET /admin/roles). */
     systemRoles: () => ['staff', 'system-roles'] as const,
     /**

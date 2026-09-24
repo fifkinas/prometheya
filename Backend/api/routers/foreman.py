@@ -787,6 +787,9 @@ class ResolvePromotionRequest(BaseModel):
     # None when the tablet's answer is «Не пройшов стажування» — that ending
     # names no post and archives the person instead («К-N16»).
     chosen_spec: str | None = Field(default=None, min_length=1)
+    # «Р-20»: the group picked first. Alone, it ends the trial on the group's
+    # «типова посада»; beside a post, the post must be one of the group's.
+    chosen_group: str | None = Field(default=None, min_length=1)
     outcome: Literal["promoted", "failed"] = "promoted"
 
 
@@ -818,7 +821,12 @@ async def resolve_trainee_promotion(
     the person is archived with that reason and leaves every roster («К-N16»).
     """
     result = await trainee_promotions.resolve_promotion(
-        db, promotion_id, data.chosen_spec, current_user, outcome=data.outcome
+        db,
+        promotion_id,
+        data.chosen_spec,
+        current_user,
+        outcome=data.outcome,
+        chosen_group=data.chosen_group,
     )
     # The panels learn immediately, like an attendance edit does: a post change
     # moves the person in every roster that orders by «посада» (invariant 28).

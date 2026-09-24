@@ -30,6 +30,7 @@ The rank ladder is untouched on purpose: a personal checkbox never moves
 still edit nobody's card.
 """
 
+from collections.abc import Iterable
 from typing import NamedTuple, Protocol
 
 from sqlalchemy import func, select
@@ -824,16 +825,24 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
 
 
 async def seed_post_bundle(
-    db: AsyncSession, spec: Specialization, source_code: str = DEFAULT_ROLE_CODE
+    db: AsyncSession,
+    spec: Specialization,
+    source_code: str = DEFAULT_ROLE_CODE,
+    permissions: Iterable[Permission] | None = None,
 ) -> str:
     """Create the post's own bundle as a clone of `source_code`. No commit.
 
-    New posts clone «Працівник» (rank 0): MANAGE_POSTS on its own must not
-    assemble authority, and whoever holds MANAGE_SYSTEM raises the bundle
-    afterwards from «Права посади». The caller must have flushed `spec` —
-    the bundle's code is named after its id.
+    New posts clone «Працівник» (rank 0) unless the form named another source
+    in «Права як у» («Р-20», 24.09.2026) — which `admin_posts._rights_source`
+    has already bounded by the creator's own rank and rights. `permissions`
+    replaces the source's list when the source is a PERSON: their effective
+    set, overlays included, is what «як у цієї людини» means, while the rank,
+    the two flags and the section list still come from the bundle they wear.
+    The caller must have flushed `spec` — the bundle's code is named after its
+    id.
     """
     source = get_role(source_code) or BUILTIN_ROLES[DEFAULT_ROLE_CODE]
+    granted = tuple(source.permissions) if permissions is None else tuple(permissions)
     code = post_role_code(spec.id)
     db.add(
         Role(
@@ -854,9 +863,16 @@ async def seed_post_bundle(
             is_management=source.is_management,
             long_session=source.long_session,
             is_post_base=True,
+            # What the source's panel draws comes with its rights («Р-16»);
+            # NULL on «Працівник», which opens no panel at all.
+            control_panel_sections=(
+                None
+                if source.control_panel_sections is None
+                else list(source.control_panel_sections)
+            ),
         )
     )
-    for permission in source.permissions:
+    for permission in granted:
         db.add(RolePermission(role_code=code, permission_code=permission.value))
     spec.default_role_code = code
     return code

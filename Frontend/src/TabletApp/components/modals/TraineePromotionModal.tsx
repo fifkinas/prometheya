@@ -7,6 +7,14 @@ import {
     useFailTraineePromotionMutation,
     useResolveTraineePromotionMutation,
 } from '@/features/foreman/api/foremanMutations';
+import {
+    answerFor,
+    currentGroup,
+    groupKey,
+    groupsOf,
+    postsIn,
+    type PickGroup,
+} from '@/lib/traineePick';
 
 /**
  * «Коваль Петро» → «Коваль». Names are stored surname first throughout.
@@ -98,6 +106,38 @@ export default function TraineePromotionModal({
 /** Nothing closes this dialog but an answer; the primitive still wants a handler. */
 const stayOpen = () => undefined;
 
+/** One pressable row of the pick — a group or a post, full width, glove-sized. */
+function choiceClass(selected: boolean): string {
+    return [
+        'min-h-[52px] w-full rounded-lg border px-4 py-3 text-left',
+        'text-base font-medium transition-colors',
+        'focus-visible:outline focus-visible:-outline-offset-2',
+        'focus-visible:outline-accent',
+        selected
+            ? 'border-accent bg-accent/15 text-accent-text'
+            : 'border-line bg-surface text-ink hover:bg-surface-hover',
+    ].join(' ');
+}
+
+/**
+ * The line under the pick that says what is still missing — so a confirm
+ * button that stays grey is never grey without a reason on the screen.
+ */
+function pickHint(
+    hasChoices: boolean,
+    group: PickGroup | null,
+    chosen: string | null,
+    defaultLabel: string,
+): string | null {
+    if (!hasChoices || chosen) return null;
+    if (!group) return 'Оберіть групу, потім — посаду в ній.';
+    if (group.default_code) {
+        return `Посаду можна не обирати: буде «${defaultLabel}» — типова посада групи.`;
+    }
+    if (group.code !== null) return 'Оберіть посаду — типової посади в цій групі немає.';
+    return null;
+}
+
 function PromotionQuestion({
     promotion,
     position,
@@ -117,14 +157,29 @@ function PromotionQuestion({
     const confirm = useConfirm();
     const resolveMut = useResolveTraineePromotionMutation();
     const failMut = useFailTraineePromotionMutation();
+    // «Р-20»: the group first, then — optionally — the post inside it.
+    const [pickedGroup, setPickedGroup] = useState<string | null>(null);
     const [chosen, setChosen] = useState<string | null>(null);
 
+    const groups = groupsOf(promotion);
+    const group = currentGroup(groups, pickedGroup);
+    const posts = group ? postsIn(promotion.choices, group) : [];
+    const answer = answerFor(group, chosen);
+    const defaultLabel = promotion.choices.find((c) => c.code === group?.default_code)?.label ?? '';
+    const hint = pickHint(promotion.choices.length > 0, group, chosen, defaultLabel);
+
+    const pickGroup = (next: PickGroup) => {
+        setPickedGroup(groupKey(next));
+        // A post from the group left behind would ride along with the new one.
+        setChosen(null);
+    };
+
     const handleConfirm = async () => {
-        if (!chosen) return;
+        if (!answer) return;
         try {
             const result = await resolveMut.mutateAsync({
                 promotionId: promotion.id,
-                chosenSpec: chosen,
+                answer,
             });
             onAnswered();
             toast.success(`${result.worker_name} — тепер «${result.chosen_label}»`);
@@ -241,7 +296,7 @@ function PromotionQuestion({
                         // dialog nothing else can close, and it is pressed with
                         // a work glove on.
                         className="w-full sm:w-auto"
-                        disabled={!chosen || busy}
+                        disabled={!answer || busy}
                         onClick={handleConfirm}
                     >
                         {resolveMut.isPending ? 'Зберігаємо…' : 'Підтвердити посаду'}
@@ -262,30 +317,63 @@ function PromotionQuestion({
 
                 <div>
                     <p className="mb-2 text-sm font-medium text-ink">Ким він працюватиме далі?</p>
-                    <div className="flex flex-col gap-2">
-                        {promotion.choices.map((choice) => {
-                            const selected = chosen === choice.code;
-                            return (
-                                <button
-                                    key={choice.code}
-                                    type="button"
-                                    aria-pressed={selected}
-                                    onClick={() => setChosen(choice.code)}
-                                    className={[
-                                        'min-h-[52px] w-full rounded-lg border px-4 py-3 text-left',
-                                        'text-base font-medium transition-colors',
-                                        'focus-visible:outline focus-visible:-outline-offset-2',
-                                        'focus-visible:outline-accent',
-                                        selected
-                                            ? 'border-accent bg-accent/15 text-accent-text'
-                                            : 'border-line bg-surface text-ink hover:bg-surface-hover',
-                                    ].join(' ')}
-                                >
-                                    {choice.label}
-                                </button>
-                            );
-                        })}
-                    </div>
+                    {groups.length > 1 && (
+                        // The group is the required half of the answer («Р-20»);
+                        // with a single group on offer there is nothing to ask.
+                        <div className="mb-3">
+                            <p className="mb-2 text-sm text-ink-muted">Група посади</p>
+                            <div className="grid grid-cols-2 gap-2">
+                                {groups.map((g) => {
+                                    const selected =
+                                        group !== null && groupKey(g) === groupKey(group);
+                                    return (
+                                        <button
+                                            key={groupKey(g)}
+                                            type="button"
+                                            aria-pressed={selected}
+                                            onClick={() => pickGroup(g)}
+                                            className={choiceClass(selected)}
+                                        >
+                                            {g.label}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
+                    {group && (
+                        <div className="flex flex-col gap-2">
+                            {groups.length > 1 && <p className="text-sm text-ink-muted">Посада</p>}
+                            {posts.map((choice) => {
+                                const selected = chosen === choice.code;
+                                const isDefault = choice.code === group.default_code;
+                                return (
+                                    <button
+                                        key={choice.code}
+                                        type="button"
+                                        aria-pressed={selected}
+                                        // With a default behind it, a second press
+                                        // hands the answer back to the default.
+                                        onClick={() =>
+                                            setChosen(
+                                                selected && group.default_code ? null : choice.code,
+                                            )
+                                        }
+                                        className={choiceClass(selected)}
+                                    >
+                                        {choice.label}
+                                        {isDefault && (
+                                            <span className="text-sm font-normal text-ink-muted">
+                                                {' '}
+                                                · типова
+                                            </span>
+                                        )}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
+                    {hint && <p className="mt-3 text-sm text-ink-muted">{hint}</p>}
                     {!mayEndTrial && (
                         // Says who to fetch rather than leaving the missing
                         // button unexplained: a senior who remembers this

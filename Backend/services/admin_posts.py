@@ -7,20 +7,28 @@ it, retirement blocks NEW assignment and never touches holders (owner decision
 D-5), and the drag-order it keeps is what every report ranks people by.
 """
 
+import enum
 import html
+from dataclasses import dataclass
+from typing import Final, Literal
 
 from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
-from core.permissions import Permission
+from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions
+from core.post_groups import MANAGEMENT_GROUP, POST_GROUP_LABELS, group_label
 from core.print_roles import print_role_for
 from core.role_registry import (
+    DEFAULT_ROLE_CODE,
+    FULL_AUTHORITY_RANK,
     get_role,
+    permissions_for_role,
     refresh_roles,
     role_rank,
 )
+from core.security import permissions_for
 from core.spec_registry import refresh_specs, slugify_post_code
 from database.models import (
     AdminActionLog,
@@ -31,6 +39,7 @@ from database.models import (
 from services.foreman_service import print_reach_of, reaches
 from services.notification_prefs import filter_chats
 from services.role_service import (
+    TOP_TIER_ONLY_PERMISSIONS,
     workers_with_permission,
 )
 
@@ -108,20 +117,134 @@ def assert_registrable_bundle(actor: Worker, code: str, *, has_contact: bool) ->
         )
 
 
+class _KeepGroup(enum.Enum):
+    KEEP = "keep"
+
+
+# «Не чіпати» for a post's group. None already means «no group», so an absent
+# field needs a value of its own — the section list's three-way contract.
+KEEP_GROUP: Final = _KeepGroup.KEEP
+GroupEdit = str | None | Literal[_KeepGroup.KEEP]
+
+
+def _clean_group(code: str | None) -> str | None:
+    if code is None or code in POST_GROUP_LABELS:
+        return code
+    names = ", ".join(POST_GROUP_LABELS.values())
+    raise ValidationError(f"Невідома група посади: {code}. Оберіть одну з: {names}")
+
+
+@dataclass(frozen=True)
+class _RightsSource:
+    """Where a new post's rights are copied from («Права як у», «Р-20»)."""
+
+    # Read out in the journal, the Telegram notice and every refusal.
+    label: str
+    # The bundle the rank, the two flags and the section list come from.
+    role_code: str
+    permissions: tuple[Permission, ...]
+
+
+async def _rights_source(
+    db: AsyncSession,
+    actor: Worker,
+    from_post: str | None,
+    from_worker: int | None,
+) -> _RightsSource | None:
+    """The source a new post clones, bounded by the person creating it.
+
+    Until «Р-20» a new post always started on «Працівник», and the reason is
+    still the rule: MANAGE_POSTS on its own must not assemble authority. The
+    copy keeps it by the two checks every other door that hands out rights
+    already makes — the source stands no higher on the ladder than its creator
+    (strictly below, unless the creator has full authority) and holds nothing
+    the creator does not hold — plus the maintenance-key bound, so a post below
+    rank 6 never carries one. «Працівник»'s own rights are the floor of that
+    subset rule: every post created without a source receives them anyway, and
+    the HR manager, who keeps the dictionary, does not hold `print_labels`
+    herself — without the floor she could create a post «як у Працівник» and
+    be refused one «як у Зварник» that grants the very same two rights.
+    """
+    if from_post is not None and from_worker is not None:
+        raise ValidationError("Оберіть одне джерело прав — посаду або людину, не обидва")
+    if from_post is None and from_worker is None:
+        return None
+
+    # The registry is refreshed on a 60 s timer and answers «Працівник» for a
+    # post bundle it has not seen yet (`get_role`), so a copy read from it
+    # could quietly be a copy of the floor. The copy is of the bundle as it
+    # stands now; `seed_post_bundle` reads the same registry right after.
+    await refresh_roles(db)
+
+    if from_post is not None:
+        spec = (
+            await db.execute(select(Specialization).where(Specialization.code == from_post))
+        ).scalar_one_or_none()
+        role = get_role(spec.default_role_code) if spec and spec.default_role_code else None
+        if spec is None or role is None:
+            raise NotFoundError("Такої посади немає в довіднику — оновіть сторінку")
+        source = _RightsSource(
+            label=f"посади «{spec.label_uk}»",
+            role_code=role.code,
+            permissions=tuple(role.permissions),
+        )
+    else:
+        person = (
+            await db.execute(select(Worker).where(Worker.id == from_worker))
+        ).scalar_one_or_none()
+        role = get_role(person.system_role) if person is not None else None
+        if person is None or person.archived_at is not None or role is None:
+            raise NotFoundError("Цієї людини немає серед тих, хто працює — оновіть сторінку")
+        source = _RightsSource(
+            label=f"«{person.full_name}»",
+            role_code=role.code,
+            permissions=ordered_permissions(permissions_for(person)),
+        )
+
+    actor_rank = role_rank(actor.system_role)
+    if role.rank > actor_rank or (role.rank == actor_rank and actor_rank < FULL_AUTHORITY_RANK):
+        raise ForbiddenError(
+            f"Права {source.label} стоять на рівні {role.rank} — не нижче за ваш. "
+            "Оберіть інше джерело прав або попросіть того, хто стоїть вище."
+        )
+    held = set(permissions_for(actor)) | set(permissions_for_role(DEFAULT_ROLE_CODE))
+    missing = [p for p in source.permissions if p not in held]
+    if missing:
+        names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in missing)
+        raise ForbiddenError(
+            f"У {source.label} є права, яких немає у вас: {names}. "
+            "Оберіть інше джерело прав або попросіть того, хто їх має."
+        )
+    keys = [p for p in source.permissions if p in TOP_TIER_ONLY_PERMISSIONS]
+    if keys and role.rank < FULL_AUTHORITY_RANK:
+        names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in keys)
+        raise ForbiddenError(
+            f"«{names}» — ключ обслуговування, і посада нижче рівня {FULL_AUTHORITY_RANK} "
+            "його не отримає. Оберіть інше джерело прав."
+        )
+    return source
+
+
 async def create_specialization(
     db: AsyncSession,
     name: str,
     current_user: Worker,
     background_tasks=None,
+    *,
+    group_code: str | None = None,
+    rights_from_post: str | None = None,
+    rights_from_worker: int | None = None,
 ):
     """A new assignable post. The director types it in Ukrainian; that becomes
     `label_uk`, and the stored code is its transliterated slug — the database
     holds English identifiers only (owner rule 03.09.2026, f3b8d2c6a917).
 
     Since D1 every post owns its bundle, seeded here as a clone of
-    «Працівник» (rank 0): MANAGE_POSTS on its own must not assemble
-    authority, so a fresh post grants exactly what no post granted — whoever
-    holds MANAGE_SYSTEM raises it afterwards from «Права посади».
+    «Працівник» (rank 0) — or, since «Р-20», of the source the form named in
+    «Права як у»: another post, or a person, whose effective set is copied.
+    MANAGE_POSTS on its own still must not assemble authority, so the source
+    is bounded by its creator (`_rights_source`); whoever holds MANAGE_SYSTEM
+    adjusts the copy afterwards from «Права посади».
 
     Whoever keeps the dictionary is told it changed. The owner, 21.08.2026:
     «когда бригадир добавит специальность hr, а не только в права доступа» —
@@ -140,6 +263,10 @@ async def create_specialization(
     label = " ".join((name or "").split())
     if len(label) < 2:
         raise ValidationError("Вкажіть назву посади")
+    group = _clean_group(group_code)
+    # Resolved before anything is written: a refused source must leave no
+    # half-made post behind.
+    source = await _rights_source(db, current_user, rights_from_post, rights_from_worker)
 
     slug = slugify_post_code(label)
     if not slug:
@@ -180,17 +307,22 @@ async def create_specialization(
     max_order = (
         await db.execute(select(func.coalesce(func.max(Specialization.display_order), 0)))
     ).scalar_one()
-    spec = Specialization(code=slug, label_uk=label, display_order=max_order + 1)
+    spec = Specialization(code=slug, label_uk=label, display_order=max_order + 1, group_code=group)
     db.add(spec)
     # Flushed for its id: the bundle's code is `post_{id}`, so the row has to
     # exist before its bundle can be named after it.
     await db.flush()
-    await seed_post_bundle(db, spec)
+    if source is None:
+        await seed_post_bundle(db, spec)
+        rights_text = "базові права як у «Працівник»"
+    else:
+        await seed_post_bundle(db, spec, source.role_code, source.permissions)
+        rights_text = f"права як у {source.label}"
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Посади",
-            description=f"Додано посаду «{label}» — базові права як у «Працівник»",
+            description=f"Додано посаду «{label}» — {rights_text}; група: {group_label(group)}",
         )
     )
     # A race between two directors lands on uq_specializations_code and the
@@ -217,7 +349,7 @@ async def create_specialization(
                 chat_ids,
                 f"🗂 <b>Нова посада:</b> «{html.escape(label)}»\n"
                 f"Додав: {html.escape(current_user.full_name)}\n"
-                f"Права нових призначень: базові, як у «Працівник»",
+                f"Права нових призначень: {html.escape(rights_text)}",
             )
 
     return spec
@@ -229,6 +361,8 @@ async def update_specialization_flags(
     retired: bool | None,
     high_rate: bool | None,
     current_user: Worker,
+    group: GroupEdit = KEEP_GROUP,
+    group_default: bool | None = None,
 ):
     """Retire/restore a post, or flip its pay tier. Never touches holders (D-5).
 
@@ -271,9 +405,96 @@ async def update_specialization_flags(
         )
         changed = True
 
+    if await _apply_group_edits(db, spec, group, group_default, current_user):
+        changed = True
+
     if changed:
         await db.commit()
     return spec
+
+
+async def _apply_group_edits(
+    db: AsyncSession,
+    spec: Specialization,
+    group: GroupEdit,
+    group_default: bool | None,
+    current_user: Worker,
+) -> bool:
+    """The group and the «типова посада групи» mark («Р-20»). No commit.
+
+    The mark is what the trainee picker falls back to when somebody picks a
+    group and no post inside it, so a post that could never be handed out
+    loses it: retiring the post, moving it to another group, or asking for it
+    on a post with no group. Management has no default at all — nobody leaves
+    an internship into management, and the picker never offers that group.
+    """
+
+    def journal(text: str) -> None:
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name, action_type="Посади", description=text
+            )
+        )
+
+    changed = False
+    if spec.is_retired and spec.is_group_default:
+        spec.is_group_default = False
+        journal(f"Посада «{spec.label_uk}» виведена з ужитку і більше не типова для групи")
+        changed = True
+
+    if not isinstance(group, _KeepGroup):
+        wanted = _clean_group(group)
+        if wanted != spec.group_code:
+            journal(
+                f"Посада «{spec.label_uk}»: група «{group_label(spec.group_code)}» → "
+                f"«{group_label(wanted)}»"
+            )
+            if spec.is_group_default:
+                spec.is_group_default = False
+                journal(f"Посада «{spec.label_uk}» більше не типова для групи — її перенесено")
+            spec.group_code = wanted
+            changed = True
+
+    if group_default is True and not spec.is_group_default:
+        if spec.group_code is None:
+            raise ValidationError(
+                "Спершу оберіть групу посади — типовою буває лише посада з групою"
+            )
+        if spec.group_code == MANAGEMENT_GROUP:
+            raise ValidationError(
+                "У керівництва немає типової посади: стажування завершується посадою з ділянки"
+            )
+        if spec.is_retired:
+            raise ValidationError(
+                "Виведену з ужитку посаду не можна зробити типовою — спершу поверніть її в ужиток"
+            )
+        previous = (
+            await db.execute(
+                select(Specialization).where(
+                    Specialization.group_code == spec.group_code,
+                    Specialization.is_group_default.is_(True),
+                    Specialization.id != spec.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if previous is not None:
+            previous.is_group_default = False
+            # Flushed before the new mark is set: one default per group is a
+            # partial unique index, and the unit of work is free to issue the
+            # two UPDATEs in either order.
+            await db.flush()
+        spec.is_group_default = True
+        was = f"«{previous.label_uk}»" if previous is not None else "не було"
+        journal(f"Типова посада групи «{group_label(spec.group_code)}»: {was} → «{spec.label_uk}»")
+        changed = True
+    elif group_default is False and spec.is_group_default:
+        spec.is_group_default = False
+        journal(
+            f"Посада «{spec.label_uk}» більше не типова для групи «{group_label(spec.group_code)}»"
+        )
+        changed = True
+
+    return changed
 
 
 async def reorder_specializations(

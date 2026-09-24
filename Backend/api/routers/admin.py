@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import PERMISSION_LABELS, Permission
+from core.post_groups import POST_GROUP_LABELS
 from core.ratelimit import RateLimit
 from core.role_registry import (
     FULL_AUTHORITY_RANK,
@@ -40,6 +41,7 @@ from database.config import get_db
 from database.models import Worker
 from services import (
     admin_incomplete,
+    admin_posts,
     admin_rights,
     admin_service,
     kiosk_service,
@@ -159,9 +161,13 @@ class WorkerCreate(BaseModel):
 
 class SpecializationCreate(BaseModel):
     name: str = Field(min_length=2, max_length=60)
-    # No «набір прав» field any more: since D1 every post owns its bundle,
-    # seeded as a clone of «Працівник» and raised afterwards from
-    # «Права посади» by whoever holds MANAGE_SYSTEM.
+    # «Р-20»: the post's group, and «Права як у» — another post by its code or
+    # a person by id, never both. Neither given: a clone of «Працівник», as
+    # every post was created before. The service bounds the source by its
+    # creator's rank and rights.
+    group_code: str | None = Field(default=None, max_length=16)
+    rights_from_post: str | None = Field(default=None, max_length=64)
+    rights_from_worker: int | None = None
 
 
 class SpecializationUpdate(BaseModel):
@@ -169,6 +175,10 @@ class SpecializationUpdate(BaseModel):
     # a retire-only payload must not reset the pay tier, and vice versa.
     is_retired: bool | None = None
     is_high_rate: bool | None = None
+    # «Р-20». The group is the one three-way field here: absent leaves it,
+    # null clears it — read off `model_fields_set`, like the section list.
+    group_code: str | None = Field(default=None, max_length=16)
+    is_group_default: bool | None = None
 
 
 class PostRightsUpdate(BaseModel):
@@ -289,9 +299,16 @@ async def list_specializations_for_management(
                 "is_high_rate": row.is_high_rate,
                 "display_order": row.display_order,
                 "holders": holders.get(row.code, 0),
+                # «Р-20»: the post's group and whether the trainee picker
+                # falls back to it when only the group is chosen.
+                "group_code": row.group_code,
+                "is_group_default": bool(row.is_group_default),
             }
             for row in rows
         ],
+        # The group names in the order the card offers them — sent rather
+        # than copied into the client, so the two cannot drift.
+        "groups": [{"code": code, "label": label} for code, label in POST_GROUP_LABELS.items()],
     }
 
 
@@ -687,7 +704,15 @@ async def create_specialization(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_POSTS)),
 ):
-    spec = await admin_service.create_specialization(db, data.name, current_user, background_tasks)
+    spec = await admin_service.create_specialization(
+        db,
+        data.name,
+        current_user,
+        background_tasks,
+        group_code=data.group_code,
+        rights_from_post=data.rights_from_post,
+        rights_from_worker=data.rights_from_worker,
+    )
     return {
         "status": "success",
         "data": {"id": spec.id, "value": spec.code, "label": spec.label_uk},
@@ -702,7 +727,15 @@ async def update_specialization(
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_POSTS)),
 ):
     await admin_service.update_specialization_flags(
-        db, spec_id, data.is_retired, data.is_high_rate, current_user
+        db,
+        spec_id,
+        data.is_retired,
+        data.is_high_rate,
+        current_user,
+        group=(
+            data.group_code if "group_code" in data.model_fields_set else admin_posts.KEEP_GROUP
+        ),
+        group_default=data.is_group_default,
     )
     return {"status": "success"}
 
@@ -1361,6 +1394,8 @@ class AdminResolvePromotion(BaseModel):
     # carries none («К-N16»). `min_length` still holds for the post itself, so
     # an empty string is refused exactly as it was.
     chosen_spec: str | None = Field(default=None, min_length=1)
+    # «Р-20»: the group picked first — the tablet's rule, one list, two doors.
+    chosen_group: str | None = Field(default=None, min_length=1)
     outcome: Literal["promoted", "failed"] = "promoted"
 
 
@@ -1396,7 +1431,12 @@ async def admin_resolve_trainee_promotion(
     anything the list may not offer.
     """
     result = await trainee_promotions.resolve_promotion(
-        db, promotion_id, data.chosen_spec, current_user, outcome=data.outcome
+        db,
+        promotion_id,
+        data.chosen_spec,
+        current_user,
+        outcome=data.outcome,
+        chosen_group=data.chosen_group,
     )
     # Same signal the foreman route sends: a post change moves the person in
     # every roster ordered by «посада» (invariant 28). A failed trial moves
