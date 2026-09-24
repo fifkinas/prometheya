@@ -5700,7 +5700,7 @@ def verify_floor_extras(conn: psycopg.Connection, log: str) -> None:
     )
     check(
         one("SELECT preferred_label_kind IS NULL FROM battery_configs WHERE id = 9790")
-        and "Невідомих розмірів наклейки знято (стало «Авто»): 1" in log,
+        and "Невідомих розмірів наклейки знято (стало «не задано»): 1" in log,
         "a sticker size nobody has heard of becomes «Авто», which is what the card would have "
         "said had nobody touched it",
     )

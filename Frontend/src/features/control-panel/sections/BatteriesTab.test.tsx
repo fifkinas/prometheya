@@ -67,6 +67,8 @@ const BATTERY: BatteryConfig = {
     wire_length_mm: null,
     balancer_length_mm: null,
     weld_strip: null,
+    // «Р-19»: set, so the save below proves it travels back unchanged.
+    preferred_label_kind: 'battery_spec',
     label_lines: [{ label: 'Ємність', value: '15 Ah' }],
 };
 
@@ -291,8 +293,40 @@ describe('BatteriesTab', () => {
                 wire_length_mm: null,
                 balancer_length_mm: null,
                 weld_strip: null,
+                preferred_label_kind: 'battery_spec',
                 label_lines: [{ label: 'Ємність', value: '15 Ah' }],
             }),
+        );
+    });
+
+    it('saves the sticker size chosen on the card', async () => {
+        // «Р-19»: the print tab preselects this size for the card.
+        const user = await openCard();
+        const select = screen.getByLabelText('Наклейка');
+        expect(select).toHaveValue('battery_spec');
+
+        await user.selectOptions(select, 'battery_small');
+        await user.click(screen.getByRole('button', { name: /Зберегти/ }));
+
+        await waitFor(() =>
+            expect(directorApi.updateBattery).toHaveBeenCalledWith(
+                7,
+                expect.objectContaining({ preferred_label_kind: 'battery_small' }),
+            ),
+        );
+    });
+
+    it('saves «не задано» as null, which the print tab reads as «ask»', async () => {
+        const user = await openCard();
+
+        await user.selectOptions(screen.getByLabelText('Наклейка'), '');
+        await user.click(screen.getByRole('button', { name: /Зберегти/ }));
+
+        await waitFor(() =>
+            expect(directorApi.updateBattery).toHaveBeenCalledWith(
+                7,
+                expect.objectContaining({ preferred_label_kind: null }),
+            ),
         );
     });
 

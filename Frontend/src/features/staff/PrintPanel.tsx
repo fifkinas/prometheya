@@ -13,7 +13,7 @@ import {
 } from '@/components/ui';
 import { staffApi, type PrintRole } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
-import BatterySpecPrintForm from '@/features/staff/BatterySpecPrintForm';
+import BatteryPrintTab from '@/features/staff/BatteryPrintTab';
 import BoxPrintForm from '@/features/staff/BoxPrintForm';
 import TraineePrintForm from '@/features/staff/TraineePrintForm';
 import PrintTargetList from '@/features/staff/PrintTargetList';
@@ -43,7 +43,9 @@ import { useWorkersQuery } from '@/features/foreman/api/foremanQueries';
  * Five stickers, one tab each. They used to be five cards stacked in a 560px
  * column -- fine on the tablet it was drawn for, and about a metre of scrolling
  * on the desktop where the director actually prints, the owner on 21.08.2026:
- * «на компе вниз листать не удобно».
+ * «на компе вниз листать не удобно». Since «Р-19» (20.09.2026) the two battery
+ * stickers share one «Батареї» tab and the size comes from the battery card,
+ * so the strip holds four tabs (five with «Стажери»).
  *
  * Every tab shows the label before it prints. The two here were the last two
  * without a preview, and they are the two the plant prints most often -- the
@@ -52,7 +54,7 @@ import { useWorkersQuery } from '@/features/foreman/api/foremanQueries';
  */
 
 /** The label kinds, in the order the tab strip shows them. */
-type PrintTab = 'worker' | 'trainee' | 'battery' | 'spec' | 'box';
+type PrintTab = 'worker' | 'trainee' | 'battery' | 'box';
 
 // The two refusals `submit_mobile_print_job` would answer with, said here
 // before the request rather than after it («Л-1»). The tab stays in the strip
@@ -113,14 +115,7 @@ export default function PrintPanel({
         : undefined;
     const hintedRole = printRoleOf(picked);
 
-    // --- Battery labels ---
-    const now = new Date();
-    const [batteryId, setBatteryId] = useState('');
-    const [month, setMonth] = useState(String(now.getMonth() + 1).padStart(2, '0'));
-    const [year, setYear] = useState(String(now.getFullYear()));
-    const [batteryAmount, setBatteryAmount] = useState('1');
-
-    // One request for all three battery forms. Its own route under
+    // One request for both battery tabs. Its own route under
     // `print_labels`, not the director's catalogue — that one asks for
     // `view_all_logs`, which a foreman holds only by accident of their bundle.
     const { data: batteries = [] } = useQuery({
@@ -141,17 +136,6 @@ export default function PrintPanel({
         onError: (err: Error) => toast.error(err.message, 6000),
     });
 
-    const batteryPrintMut = useMutation({
-        mutationFn: () =>
-            staffApi.printBatteryLabels(
-                Number(batteryId),
-                `${month}.${year}`,
-                clampAmount(batteryAmount),
-            ),
-        onSuccess: (res) => toast.success(res.message || 'Черга батарей запущена'),
-        onError: (err: Error) => toast.error(err.message, 6000),
-    });
-
     // Null until somebody is chosen: the hook does not fire, and the card shows
     // its placeholder rather than an error about a code that is simply not
     // typed yet. `startFrom` is in here because it is printed on the sticker —
@@ -163,14 +147,6 @@ export default function PrintPanel({
               workerCode: targetCode,
               role,
               startFrom: clampAmount(startFrom),
-          }
-        : null;
-
-    const batteryPreview = batteryId
-        ? {
-              kind: 'battery_small' as const,
-              batteryId: Number(batteryId),
-              dateStr: `${month}.${year}`,
           }
         : null;
 
@@ -191,17 +167,6 @@ export default function PrintPanel({
         workerPrintMut.mutate();
     };
 
-    const submitBattery = (e: React.SyntheticEvent) => {
-        e.preventDefault();
-        if (!batteryId) {
-            toast.error('Оберіть батарею');
-            return;
-        }
-        batteryPrintMut.mutate();
-    };
-
-    const batteryOptions = batteries.map((b) => ({ value: String(b.id), label: b.name }));
-
     // Built here rather than as a module constant: «Стажери» is a permission
     // away, and a tab strip that draws a tab nobody may open is a strip with a
     // hole in it.
@@ -211,11 +176,10 @@ export default function PrintPanel({
             ? [{ id: 'trainee', label: 'Стажери' }]
             : []),
         { id: 'battery', label: 'Батареї' },
-        { id: 'spec', label: 'Великі наклейки' },
         { id: 'box', label: 'Коробки' },
     ];
 
-    // The three battery tabs all need the catalogue, so all three say the same
+    // Both battery tabs need the catalogue, so both say the same
     // thing when it is empty -- and it says where the batteries come from,
     // because the person reading it is not the person who enters them.
     const noBatteries = (
@@ -227,8 +191,8 @@ export default function PrintPanel({
 
     return (
         <div className="mx-auto flex w-full max-w-[560px] flex-col gap-4">
-            {/* Five tabs on a senior's phone, and this is the strip he
-                actually meets after tapping «Друк» in the dock. */}
+            {/* Up to five tabs on a senior's phone, and this is the strip
+                he actually meets after tapping «Друк» in the dock. */}
             <Tabs
                 tabs={tabs}
                 active={tab}
@@ -349,88 +313,16 @@ export default function PrintPanel({
             <TabPanel id="battery" active={tab}>
                 <Card padding="lg">
                     <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
-                        Маленькі етикетки батарей
+                        Наклейки на батарею
                     </h2>
                     <p className="mb-5 text-sm text-ink-muted">
-                        Назва і вага — з картки батареї. Окремий принтер, окрема черга.
-                    </p>
-
-                    {batteries.length === 0 ? (
-                        noBatteries
-                    ) : (
-                        <form onSubmit={submitBattery} className="flex flex-col gap-4">
-                            <Select
-                                label="Батарея"
-                                placeholder="Оберіть батарею"
-                                value={batteryId}
-                                onChange={(e) => setBatteryId(e.target.value)}
-                                options={batteryOptions}
-                            />
-
-                            <div className="flex gap-3">
-                                <Select
-                                    label="Місяць"
-                                    value={month}
-                                    onChange={(e) => setMonth(e.target.value)}
-                                    options={Array.from({ length: 12 }, (_, i) => {
-                                        const m = String(i + 1).padStart(2, '0');
-                                        return { value: m, label: m };
-                                    })}
-                                />
-                                <Select
-                                    label="Рік"
-                                    value={year}
-                                    onChange={(e) => setYear(e.target.value)}
-                                    options={Array.from({ length: 6 }, (_, i) => {
-                                        const y = String(now.getFullYear() - 1 + i);
-                                        return { value: y, label: y };
-                                    })}
-                                />
-                            </div>
-
-                            <Input
-                                label="Кількість"
-                                type="tel"
-                                inputMode="numeric"
-                                value={batteryAmount}
-                                onChange={(e) =>
-                                    setBatteryAmount(e.target.value.replace(/\D/g, ''))
-                                }
-                                onBlur={() => setBatteryAmount(String(clampAmount(batteryAmount)))}
-                                hint="1–1000"
-                            />
-
-                            <LabelPreview
-                                request={batteryPreview}
-                                placeholder="Оберіть батарею, щоб побачити наклейку"
-                                caption="Назва і вага — з картки батареї. Порожня вага прибирає рядок."
-                            />
-
-                            <Button
-                                type="submit"
-                                size="lg"
-                                variant="secondary"
-                                isLoading={batteryPrintMut.isPending}
-                            >
-                                Друкувати батареї
-                            </Button>
-                        </form>
-                    )}
-                </Card>
-            </TabPanel>
-
-            <TabPanel id="spec" active={tab}>
-                <Card padding="lg">
-                    <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
-                        Великі наклейки на батарею
-                    </h2>
-                    <p className="mb-5 text-sm text-ink-muted">
-                        Усе, що заповнено в картці батареї. Порожній рядок не друкується.
+                        Мала 65 × 20 — назва, вага і дата. Велика 58 × 40 — усе, що заповнено в
+                        картці батареї; порожній рядок не друкується.
                     </p>
                     {batteries.length === 0 ? (
                         noBatteries
                     ) : (
-                        <BatterySpecPrintForm batteries={batteries} />
+                        <BatteryPrintTab batteries={batteries} />
                     )}
                 </Card>
             </TabPanel>

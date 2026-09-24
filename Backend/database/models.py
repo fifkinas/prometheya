@@ -1766,7 +1766,7 @@ class BatteryConfig(Base):
 
     # Which of the two battery stickers this card prints by default («Р-19»,
     # owner 20.09.2026): `battery_small` (65 x 20) or `battery_spec` (58 x 40).
-    # NULL is «Авто» -- the print screen decides -- and is what every card
+    # NULL is «не задано» -- the print tab asks -- and is what every card
     # carries until somebody chooses. The two label kinds and their bytes are
     # untouched; this only says which one the «Батареї» tab queues.
     preferred_label_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)

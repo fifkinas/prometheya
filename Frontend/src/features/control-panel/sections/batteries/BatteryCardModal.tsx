@@ -57,6 +57,7 @@ import {
     type CardDraft,
     type ComponentRow,
 } from '@/features/control-panel/sections/batteries/cardDraft';
+import { BATTERY_LABEL_SIZES, labelKindOf } from '@/features/staff/batteryLabelSizes';
 import { formatFullDate } from '@/lib/date';
 import { plural } from '@/lib/plural';
 
@@ -951,6 +952,29 @@ export default function BatteryCardModal({
                                 />
                             </div>
                         </Collapsible>
+
+                        {/* «Р-19»: the print screen's «Батареї» tab
+                            preselects this size for the card. Empty is a real
+                            answer — the tab then asks — so it is an option,
+                            not a placeholder. */}
+                        <Select
+                            label="Наклейка"
+                            value={draft.preferred_label_kind ?? ''}
+                            onChange={(e) =>
+                                setDraft({
+                                    ...draft,
+                                    preferred_label_kind: labelKindOf(e.target.value),
+                                })
+                            }
+                            options={[
+                                { value: '', label: 'Не задано — обирати при друку' },
+                                ...BATTERY_LABEL_SIZES.map((size) => ({
+                                    value: size.kind,
+                                    label: `${size.label} — ${size.carries}`,
+                                })),
+                            ]}
+                            hint="Цей розмір вкладка «Друк → Батареї» пропонує першим"
+                        />
 
                         <LabelLinesEditor
                             lines={draft.label_lines}

@@ -22,6 +22,7 @@ import type {
     BatteryLabelLine,
     BatteryRoleBonusInput,
 } from '@/api/director.api';
+import type { BatteryLabelKind } from '@/api/staff.api';
 
 /** What the plant weighs batteries in, and what an empty card starts on. */
 export const DEFAULT_UNIT = 'кг';
@@ -52,6 +53,8 @@ export interface CardDraft {
     wire_length_cm: string;
     balancer_length_cm: string;
     weld_strip: string;
+    /** «Р-19»: the sticker the print tab offers first; null = «не задано». */
+    preferred_label_kind: BatteryLabelKind | null;
     label_lines: BatteryLabelLine[];
 }
 
@@ -177,6 +180,7 @@ export const draftFromCard = (card: BatteryConfig): CardDraft => ({
     wire_length_cm: mmToCm(card.wire_length_mm),
     balancer_length_cm: mmToCm(card.balancer_length_mm),
     weld_strip: card.weld_strip ?? '',
+    preferred_label_kind: card.preferred_label_kind ?? null,
     // Copied, not aliased: the editor rewrites this list on every keystroke, and
     // the cached query result must not move under it.
     label_lines: card.label_lines.map((line) => ({ ...line })),
@@ -201,6 +205,7 @@ export const emptyCardDraft = (): CardDraft => ({
     wire_length_cm: '',
     balancer_length_cm: '',
     weld_strip: '',
+    preferred_label_kind: null,
     label_lines: [],
 });
 
@@ -246,6 +251,7 @@ export function buildPayload(
         wire_length_mm: cmToMm(draft.wire_length_cm),
         balancer_length_mm: cmToMm(draft.balancer_length_cm),
         weld_strip: orNull(draft.weld_strip),
+        preferred_label_kind: draft.preferred_label_kind,
         // A line with no wording is a row somebody added and left blank; it
         // would print as «: значення». The value may be empty — that is how a
         // line is switched off.

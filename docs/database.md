@@ -1714,9 +1714,13 @@ here depends on anything else here.
   reset: somebody who typed 10 meant «soon», and 30 keeps that.
 - **`battery_configs.preferred_label_kind`** (`ck_battery_configs_preferred_label_kind`:
   NULL or `battery_small` / `battery_spec`) — which battery sticker the card
-  prints by default. NULL is «Авто», and it is what every card carries after the
-  deploy: nobody has chosen, and a migration may not choose for them, so a
-  default on the column is dropped rather than kept.
+  prints by default. NULL is «не задано», and it is what every card carries
+  after the deploy: nobody has chosen, and a migration may not choose for them,
+  so a default on the column is dropped rather than kept. The print tab
+  preselects nothing for a NULL card and asks. The plan's «Авто» (small when the
+  spec rows fit) is not built: the small sticker prints name, weight and date
+  and none of the rows, so «the rows fit» decides nothing — the rule is the
+  owner's question, and NULL keeps its meaning whatever he answers.
 - **`worker_ui_settings.seen_changes_at`** — when this person last pressed
   «Прочитано» under «Нововведення». The one nullable column of that table:
   NULL is «never», which shows every entry once.

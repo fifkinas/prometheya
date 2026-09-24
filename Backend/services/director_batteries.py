@@ -83,6 +83,8 @@ def _battery_dict(
         "wire_length_mm": bat.wire_length_mm,
         "balancer_length_mm": bat.balancer_length_mm,
         "weld_strip": bat.weld_strip,
+        # «Р-19»: the sticker the print tab offers first; None = not chosen.
+        "preferred_label_kind": bat.preferred_label_kind,
         "label_lines": [{"label": ln.label, "value": ln.value} for ln in lines],
         # Cache keys, never bytes («Ж-2»). Sixteen hex characters of each
         # file's own digest, which the panel appends as `?v=` to the URL it
@@ -311,6 +313,18 @@ def _weight_unit_for(data) -> str | None:
     return unit if (data.weight or data.weight_gross or data.weight_box) else None
 
 
+# How the journal names the sticker a card prints first («Р-19»). The sizes
+# are the rolls', so a reader of the log knows which machine that means.
+_STICKER_NOTES = {
+    "battery_small": "наклейка мала 65×20",
+    "battery_spec": "наклейка велика 58×40",
+}
+
+
+def _sticker_note(kind: str | None) -> str:
+    return _STICKER_NOTES.get(kind or "", "наклейка не задана")
+
+
 def _weld_note(norm_weld: int | None) -> str:
     """«норма зварювання 90 шт.», or that nobody has timed it.
 
@@ -355,6 +369,7 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
         wire_length_mm=data.wire_length_mm,
         balancer_length_mm=data.balancer_length_mm,
         weld_strip=data.weld_strip,
+        preferred_label_kind=data.preferred_label_kind,
     )
     # Before the row is added to the session, so a form factor that contradicts
     # the cell is refused with a sentence instead of leaving a half-built card
@@ -373,7 +388,7 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
         AdminActionLog(
             admin_name=director.full_name,
             action_type="Створення",
-            description=f"Додав батарею «{data.name}» ({identity}; норма паяння {data.norm} шт., {_weld_note(data.norm_weld)})",
+            description=f"Додав батарею «{data.name}» ({identity}; норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, {_sticker_note(data.preferred_label_kind)})",
         )
     )
     try:
@@ -429,6 +444,7 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
     bat.wire_length_mm = data.wire_length_mm
     bat.balancer_length_mm = data.balancer_length_mm
     bat.weld_strip = data.weld_strip
+    bat.preferred_label_kind = data.preferred_label_kind
     # Re-derived even though the name cannot have moved: a card named by hand
     # before its cell existed in the directory becomes structured on its next
     # save, without anybody being told to retype anything.
@@ -444,7 +460,7 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
         AdminActionLog(
             admin_name=director.full_name,
             action_type="Редагування",
-            description=f"Змінив батарею «{bat.name}» (норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, активна={data.is_active}{box_note}, рядків на наклейці: {len(data.label_lines)})",
+            description=f"Змінив батарею «{bat.name}» (норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, активна={data.is_active}{box_note}, рядків на наклейці: {len(data.label_lines)}, {_sticker_note(data.preferred_label_kind)})",
         )
     )
     try:

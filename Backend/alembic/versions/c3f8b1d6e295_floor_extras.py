@@ -25,8 +25,8 @@ fires on a cigarette break, over eight hours outlasts the shift the notice is
 about.
 
 **«Р-19». `battery_configs.preferred_label_kind`.** Which of the two battery
-stickers this card prints by default. NULL is «Авто» -- the print screen
-decides -- and it is what every card carries after this file: nobody has
+stickers this card prints by default. NULL is «не задано» -- the print tab
+then asks -- and it is what every card carries after this file: nobody has
 chosen yet, and a migration may not choose for them.
 
 **«Р-24». `worker_ui_settings.seen_changes_at`.** The moment this person last
@@ -188,7 +188,7 @@ def _idle_threshold(conn) -> None:
 
 
 def _preferred_label(conn) -> None:
-    """Which battery sticker a card prints by default; NULL is «Авто»."""
+    """Which battery sticker a card prints by default; NULL is «не задано»."""
     _drop_constraint(conn, "battery_configs", CK_LABEL)
     op.execute(f"ALTER TABLE battery_configs ADD COLUMN IF NOT EXISTS {LABEL_COLUMN} VARCHAR(16)")
     op.execute(f"ALTER TABLE battery_configs ALTER COLUMN {LABEL_COLUMN} DROP DEFAULT")
@@ -201,7 +201,7 @@ def _preferred_label(conn) -> None:
         "SELECT count(*) FROM fixed",
         {"kinds": list(LABEL_KINDS)},
     )
-    print(f"[МІГРАЦІЯ] Невідомих розмірів наклейки знято (стало «Авто»): {unknown}")
+    print(f"[МІГРАЦІЯ] Невідомих розмірів наклейки знято (стало «не задано»): {unknown}")
 
     op.execute(
         f"ALTER TABLE battery_configs ADD CONSTRAINT {CK_LABEL} "

@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { BatteryCell, BatteryConfig } from '@/api/director.api';
 import { Badge, Button, Card, EmptyState, Input, Skeleton } from '@/components/ui';
 import { directorKeys, foremanKeys } from '@/api/queryKeys';
+import { groupByMaker, matchesQuery } from '@/lib/batteryMakers';
 import BatteryCardModal, {
     type BatteryCardPrefill,
 } from '@/features/control-panel/sections/batteries/BatteryCardModal';
@@ -43,64 +44,6 @@ interface EditorState {
     seq: number;
 }
 
-/** The heading a card with no cell, or a cell the directory has lost, sits under. */
-const NO_MAKER = 'Інші';
-
-/**
- * The catalogue, narrowed by a search and cut into groups by cell maker («Р-3»).
- *
- * Eighteen cards in one flat grid ordered by article is a list the director
- * reads with his finger on the screen: the modifications of one cell sit apart
- * because their articles differ in the middle, and the newest card lands
- * wherever the alphabet puts it. So: the maker is the heading, its cards are
- * sorted by cell code so one cell's modifications are adjacent, and inside a
- * cell the id orders them — ids are minted in order, so the newest card of a
- * cell is the last one, which is where the director looks for what he just
- * added.
- *
- * Group order is by card count, biggest first, because the maker the plant
- * builds most of is the one searched most often; «Інші» is last whatever its
- * count, since it is not a maker but the absence of one.
- */
-function groupByMaker(
-    batteries: BatteryConfig[],
-    cells: BatteryCell[],
-    query: string,
-): { maker: string; items: BatteryConfig[] }[] {
-    const needle = query.trim().toLowerCase();
-    const makerOf = (b: BatteryConfig) =>
-        (b.cell_code && cells.find((cell) => cell.code === b.cell_code)?.manufacturer) || NO_MAKER;
-
-    const matches = (b: BatteryConfig) =>
-        needle === '' ||
-        [b.name, b.display_name, b.cell_code, b.modification].some((field) =>
-            (field ?? '').toLowerCase().includes(needle),
-        );
-
-    const byMaker = new Map<string, BatteryConfig[]>();
-    for (const b of batteries) {
-        if (!matches(b)) continue;
-        const maker = makerOf(b);
-        const bucket = byMaker.get(maker);
-        if (bucket) bucket.push(b);
-        else byMaker.set(maker, [b]);
-    }
-
-    for (const items of byMaker.values()) {
-        items.sort(
-            (a, b) => (a.cell_code ?? '').localeCompare(b.cell_code ?? '', 'uk') || a.id - b.id,
-        );
-    }
-
-    return [...byMaker.entries()]
-        .map(([maker, items]) => ({ maker, items }))
-        .sort((a, b) => {
-            if (a.maker === NO_MAKER) return 1;
-            if (b.maker === NO_MAKER) return -1;
-            return b.items.length - a.items.length || a.maker.localeCompare(b.maker, 'uk');
-        });
-}
-
 /**
  * «Моделі» — the battery catalogue, as a grid of cards over one editor.
  *
@@ -122,7 +65,21 @@ export default function ModelsPanel({
     const [editor, setEditor] = useState<EditorState | null>(null);
     const [query, setQuery] = useState('');
 
-    const groups = useMemo(() => groupByMaker(batteries, cells, query), [batteries, cells, query]);
+    const groups = useMemo(
+        () =>
+            groupByMaker(
+                batteries.filter((b) =>
+                    matchesQuery(query, [b.name, b.display_name, b.cell_code, b.modification]),
+                ),
+                // The catalogue row names its cell and nothing about whose it
+                // is, so the maker is looked up in the directory (see `cells`).
+                (b) =>
+                    b.cell_code
+                        ? cells.find((cell) => cell.code === b.cell_code)?.manufacturer
+                        : null,
+            ),
+        [batteries, cells, query],
+    );
     const shown = groups.reduce((total, group) => total + group.items.length, 0);
 
     const invalidateBatteries = () => {

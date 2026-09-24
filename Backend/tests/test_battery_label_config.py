@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 
 from api.routers.director import BatteryConfigPayload
 from database.models import (
+    AdminActionLog,
     BatteryConfig,
     BatteryLabelLine,
     BatterySpec,
@@ -80,6 +81,8 @@ class Payload:
         self.wire_length_mm = kw.get("wire_length_mm")
         self.balancer_length_mm = kw.get("balancer_length_mm")
         self.weld_strip = kw.get("weld_strip")
+        # «Р-19»: which sticker the print tab offers first; None = not chosen.
+        self.preferred_label_kind = kw.get("preferred_label_kind")
         self.label_lines = kw.get("label_lines", [])
 
 
@@ -162,6 +165,98 @@ async def test_clearing_the_weight_takes_its_unit_with_it(db, make_worker):
     ).scalar_one()
     assert fresh.weight is None
     assert fresh.weight_unit is None
+
+
+# ---------------------------------------------------------------------------
+# Which sticker the card prints first («Р-19», owner 20.09.2026)
+#
+# Two tabs on the print screen became one «Батареї» tab, and the size the tab
+# offers first is a fact of the card. None is «не задано»: the tab then asks,
+# and nothing on the server guesses for it.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_new_card_has_no_sticker_until_somebody_chooses(db, make_worker):
+    director = await make_worker(role="super_admin")
+    created = await director_service.create_battery_config(
+        db, Payload(name="PRO-БЕЗРОЗМІРУ"), director
+    )
+
+    assert created["preferred_label_kind"] is None
+
+
+@pytest.mark.asyncio
+async def test_the_chosen_sticker_is_kept_changed_and_cleared_by_the_card(db, make_worker):
+    director = await make_worker(role="super_admin")
+    created = await director_service.create_battery_config(
+        db, Payload(name="PRO-РОЗМІР", preferred_label_kind="battery_small"), director
+    )
+    assert created["preferred_label_kind"] == "battery_small"
+
+    async def stored() -> str | None:
+        return (
+            await db.execute(
+                select(BatteryConfig.preferred_label_kind).where(BatteryConfig.id == created["id"])
+            )
+        ).scalar_one()
+
+    await director_service.update_battery_config(
+        db, created["id"], Payload(name="PRO-РОЗМІР", preferred_label_kind="battery_spec"), director
+    )
+    assert await stored() == "battery_spec"
+
+    # The whole card every time: an edit that sends None is «не задано» again,
+    # the one reading a missing value has anywhere on this payload.
+    await director_service.update_battery_config(
+        db, created["id"], Payload(name="PRO-РОЗМІР"), director
+    )
+    assert await stored() is None
+
+
+@pytest.mark.asyncio
+async def test_the_journal_names_the_sticker_the_card_prints_first(db, make_worker):
+    director = await make_worker(role="super_admin")
+    created = await director_service.create_battery_config(
+        db, Payload(name="PRO-ЖУРНАЛ", preferred_label_kind="battery_spec"), director
+    )
+    await director_service.update_battery_config(
+        db, created["id"], Payload(name="PRO-ЖУРНАЛ"), director
+    )
+
+    lines = (
+        (
+            await db.execute(
+                select(AdminActionLog.description)
+                .where(AdminActionLog.description.contains("PRO-ЖУРНАЛ"))
+                .order_by(AdminActionLog.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert "наклейка велика 58×40" in lines[0]
+    assert "наклейка не задана" in lines[1]
+
+
+@pytest.mark.asyncio
+async def test_the_database_refuses_a_sticker_that_is_not_a_battery_label(db):
+    db.add(BatteryConfig(name="PRO-КОРОБКА", norm=1, preferred_label_kind="box"))
+    with pytest.raises(IntegrityError):
+        await db.flush()
+    await db.rollback()
+
+
+def test_the_payload_takes_only_the_two_battery_stickers():
+    assert BatteryConfigPayload(name="PRO-6S3P").preferred_label_kind is None
+    assert (
+        BatteryConfigPayload(
+            name="PRO-6S3P", preferred_label_kind="battery_small"
+        ).preferred_label_kind
+        == "battery_small"
+    )
+    with pytest.raises(PydanticValidationError):
+        BatteryConfigPayload(name="PRO-6S3P", preferred_label_kind="box")
 
 
 @pytest.mark.asyncio

@@ -16,7 +16,7 @@ from fastapi import HTTPException
 
 from core.boxes import BoxRun, box_runs, total_labels
 from core.printer_registry import printer_for_kind
-from database.models import BatteryConfig, BatteryLabelLine
+from database.models import BatteryCell, BatteryConfig, BatteryLabelLine, CellManufacturer
 from services import printer_service
 from services.label_render import LabelRow, render_items
 
@@ -417,6 +417,50 @@ async def test_the_print_forms_are_offered_every_card_with_what_its_labels_need(
     lines = by_name["PRO-6S3P"]["label_lines"]
     assert [line["position"] for line in lines] == [1, 2, 3, 4, 5], "positions, so a run can filter"
     assert lines[4] == {"position": 5, "label": "Елементи", "value": "EVE 50E"}
+
+
+@pytest.mark.asyncio
+async def test_the_print_forms_learn_which_sticker_each_card_prints_first(db):
+    # «Р-19»: one «Батареї» tab offers the card's own size first, and asks when
+    # the card does not say.
+    chosen = await make_battery(db, name="PRO-МАЛА")
+    chosen.preferred_label_kind = "battery_small"
+    await make_battery(db, name="PRO-НЕЗАДАНА")
+    await db.flush()
+
+    by_name = {row["name"]: row for row in await printer_service.list_printable_batteries(db)}
+
+    assert by_name["PRO-МАЛА"]["preferred_label_kind"] == "battery_small"
+    assert by_name["PRO-НЕЗАДАНА"]["preferred_label_kind"] is None
+
+
+@pytest.mark.asyncio
+async def test_the_print_forms_learn_whose_cells_each_card_is_built_on(db):
+    # «Р-19»: the dropdown is filed under makers, as «Моделі» is («Р-3»). A
+    # card named by hand has no cell and so no maker; a cell nobody has named
+    # a maker for says so in the directory's own words.
+    maker = CellManufacturer(code="test_maker", name="Тест-Виробник")
+    db.add(maker)
+    await db.flush()
+    db.add(BatteryCell(code="TSTA1", form_factor="21700", manufacturer_code=maker.code))
+    db.add(BatteryCell(code="TSTB1", form_factor="21700"))
+    await db.flush()
+    # ck_battery_configs_article_parts: a card on a cell is a composed article,
+    # its five parts spelled back into the name byte for byte.
+    for cell in ("TSTA1", "TSTB1"):
+        card = await make_battery(db, name=f"PRO-3S4P-21700-{cell}-01")
+        card.cells_series, card.cells_parallel = 3, 4
+        card.form_factor, card.cell_code, card.revision = "21700", cell, 1
+    await make_battery(db, name="PRO-ВРУЧНУ")
+    await db.flush()
+
+    by_name = {row["name"]: row for row in await printer_service.list_printable_batteries(db)}
+
+    assert by_name["PRO-3S4P-21700-TSTA1-01"]["manufacturer"] == "Тест-Виробник"
+    assert by_name["PRO-3S4P-21700-TSTA1-01"]["cell_code"] == "TSTA1"
+    assert by_name["PRO-3S4P-21700-TSTB1-01"]["manufacturer"] == "Виробник не вказано"
+    assert by_name["PRO-ВРУЧНУ"]["manufacturer"] is None
+    assert by_name["PRO-ВРУЧНУ"]["cell_code"] is None
 
 
 @pytest.mark.asyncio

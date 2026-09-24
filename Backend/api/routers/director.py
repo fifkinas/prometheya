@@ -170,6 +170,10 @@ class BatteryConfigPayload(BaseModel):
     wire_length_mm: int | None = Field(default=None, gt=0)
     balancer_length_mm: int | None = Field(default=None, gt=0)
     weld_strip: str | None = Field(default=None, max_length=120, pattern=r"^[^\r\n]*$")
+    # Which battery sticker the «Батареї» print tab offers first for this card
+    # («Р-19», owner 20.09.2026). None is «не задано» and the tab then asks the
+    # person to choose; the two label kinds and their printers are untouched.
+    preferred_label_kind: Literal["battery_small", "battery_spec"] | None = None
     # The whole list, every time: the screen edits a card as one thing, and a
     # wholesale replace is the only shape that cannot leave a reorder half done.
     # 20 lines is far past anything that fits on a 58x40 sticker.

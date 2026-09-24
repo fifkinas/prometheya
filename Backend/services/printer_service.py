@@ -30,7 +30,15 @@ from core.printer_registry import (
 from core.security import Permission, permissions_for
 from core.timeutils import now_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
-from database.models import BatteryConfig, BatteryLabelLine, Printer, Worker
+from database.models import (
+    BatteryCell,
+    BatteryConfig,
+    BatteryLabelLine,
+    CellManufacturer,
+    Printer,
+    Worker,
+)
+from services.director_cells import MANUFACTURER_UNKNOWN
 from services.foreman_service import (
     may_print_for,
     on_the_floor_today,
@@ -1150,6 +1158,13 @@ async def list_printable_batteries(db: AsyncSession) -> list[dict]:
 
     Retired cards are left out. The forms print, they do not administer, and a
     battery the plant stopped making is a wrong sticker waiting in a dropdown.
+
+    Each card carries its cell's maker since «Р-19» (20.09.2026), so the one
+    «Батареї» tab can file the dropdown under makers the way «Моделі» files
+    the catalogue («Р-3»). Outer joins twice over: a card named by hand has no
+    cell, and a cell may have no maker written down — the first is None here
+    and the second is the directory's own «Виробник не вказано», the same two
+    groups the catalogue draws.
     """
     batteries = (
         await db.execute(
@@ -1159,7 +1174,13 @@ async def list_printable_batteries(db: AsyncSession) -> list[dict]:
                 BatteryConfig.weight,
                 BatteryConfig.weight_unit,
                 BatteryConfig.units_per_box,
+                BatteryConfig.preferred_label_kind,
+                BatteryConfig.cell_code,
+                BatteryCell.id.label("cell_id"),
+                CellManufacturer.name.label("maker"),
             )
+            .outerjoin(BatteryCell, BatteryCell.code == BatteryConfig.cell_code)
+            .outerjoin(CellManufacturer, CellManufacturer.code == BatteryCell.manufacturer_code)
             .where(BatteryConfig.is_active.isnot(False))
             .order_by(BatteryConfig.name)
         )
@@ -1177,7 +1198,7 @@ async def list_printable_batteries(db: AsyncSession) -> list[dict]:
                 BatteryLabelLine.label,
                 BatteryLabelLine.value,
             )
-            .where(BatteryLabelLine.battery_id.in_([row[0] for row in batteries]))
+            .where(BatteryLabelLine.battery_id.in_([row.id for row in batteries]))
             .order_by(BatteryLabelLine.battery_id, BatteryLabelLine.position)
         )
     ).all()
@@ -1190,14 +1211,20 @@ async def list_printable_batteries(db: AsyncSession) -> list[dict]:
 
     return [
         {
-            "id": battery_id,
-            "name": name,
-            "weight": weight,
-            "weight_unit": weight_unit,
-            "units_per_box": units_per_box,
-            "label_lines": grouped.get(battery_id, []),
+            "id": row.id,
+            "name": row.name,
+            "weight": row.weight,
+            "weight_unit": row.weight_unit,
+            "units_per_box": row.units_per_box,
+            # «Р-19»: which sticker the «Батареї» tab offers first. None means
+            # the card does not say, and the tab asks instead of guessing.
+            "preferred_label_kind": row.preferred_label_kind,
+            "cell_code": row.cell_code,
+            "manufacturer": row.maker
+            or (MANUFACTURER_UNKNOWN if row.cell_id is not None else None),
+            "label_lines": grouped.get(row.id, []),
         }
-        for battery_id, name, weight, weight_unit, units_per_box in batteries
+        for row in batteries
     ]
 
 

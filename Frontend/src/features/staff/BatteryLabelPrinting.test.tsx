@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
+import type { BoundFunctions, queries } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +32,7 @@ const SIX_S_THREE_P = {
     name: 'PRO-6S3P-21700-EVE50E-01',
     weight: '1,32',
     units_per_box: 9,
+    preferred_label_kind: 'battery_spec' as const,
     label_lines: [
         { position: 1, label: 'Конфігурація', value: '6S3P' },
         { position: 2, label: 'Ємність', value: '15 Ah' },
@@ -44,7 +46,18 @@ const THREE_S_NINE_P = {
     name: 'PRO-3S9P-21700-EVE50E-01',
     weight: '1,95',
     units_per_box: 6,
+    preferred_label_kind: 'battery_small' as const,
     label_lines: [],
+};
+
+// A card nobody has chosen a sticker for: the tab asks instead of guessing.
+const EIGHT_S_FOUR_P = {
+    id: 9,
+    name: 'PRO-8S4P-21700-EVE50E-01',
+    weight: '2,40',
+    units_per_box: 4,
+    preferred_label_kind: null,
+    label_lines: [{ position: 1, label: 'Конфігурація', value: '8S4P' }],
 };
 
 function renderWithProviders(node: ReactNode) {
@@ -70,7 +83,11 @@ beforeAll(() => {
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(staffApi.previewLabel).mockResolvedValue(new Blob(['png'], { type: 'image/png' }));
-    vi.mocked(staffApi.getPrintableBatteries).mockResolvedValue([SIX_S_THREE_P, THREE_S_NINE_P]);
+    vi.mocked(staffApi.getPrintableBatteries).mockResolvedValue([
+        SIX_S_THREE_P,
+        THREE_S_NINE_P,
+        EIGHT_S_FOUR_P,
+    ]);
     vi.mocked(staffApi.printBatteryLabels).mockResolvedValue({ status: 'success', message: 'ok' });
     vi.mocked(staffApi.printBatterySpecLabels).mockResolvedValue({
         status: 'success',
@@ -86,19 +103,28 @@ beforeEach(() => {
 });
 
 /**
- * The five stickers are five tabs since 21.08.2026, and TabPanel unmounts the
- * ones nobody is looking at -- so a form has to be opened before it exists.
+ * The stickers are tabs since 21.08.2026, and TabPanel unmounts the ones
+ * nobody is looking at -- so a form has to be opened before it exists.
  */
 async function openTab(name: string) {
     await userEvent.click(await screen.findByRole('tab', { name }));
 }
 
-/** The three battery forms all label their dropdown «Батарея». */
-async function smallLabelCard() {
+/** The «Наклейки на батарею» card, queried inside itself. */
+type Card = BoundFunctions<typeof queries>;
+
+/** The one battery tab since «Р-19»: both sizes, one dropdown. */
+async function batteryTab(): Promise<Card> {
     await openTab('Батареї');
-    const heading = await screen.findByRole('heading', { name: 'Маленькі етикетки батарей' });
-    return within(heading.parentElement!);
+    const heading = await screen.findByRole('heading', { name: 'Наклейки на батарею' });
+    const card = within(heading.parentElement!);
+    await waitFor(() =>
+        expect(card.getByRole('option', { name: SIX_S_THREE_P.name })).toBeInTheDocument(),
+    );
+    return card;
 }
+
+const sizeButton = (card: Card, name: RegExp) => card.getByRole('button', { name });
 
 describe('the battery list the print forms offer', () => {
     it('comes from the plant catalogue, not from a literal in the code', async () => {
@@ -106,48 +132,190 @@ describe('the battery list the print forms offer', () => {
         // plant added afterwards could not be printed at all.
         renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
 
-        const card = await smallLabelCard();
-        await waitFor(() =>
-            expect(card.getByRole('option', { name: SIX_S_THREE_P.name })).toBeInTheDocument(),
-        );
+        const card = await batteryTab();
         expect(card.getByRole('option', { name: THREE_S_NINE_P.name })).toBeInTheDocument();
-    });
-
-    it('sends the card id, so the name and the weight are read from the row', async () => {
-        const user = userEvent.setup();
-        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
-
-        const card = await smallLabelCard();
-        await waitFor(() =>
-            expect(card.getByRole('option', { name: SIX_S_THREE_P.name })).toBeInTheDocument(),
-        );
-        await user.selectOptions(card.getByLabelText('Батарея'), '7');
-        await user.click(card.getByRole('button', { name: /Друкувати батареї/ }));
-
-        await waitFor(() => expect(staffApi.printBatteryLabels).toHaveBeenCalledTimes(1));
-        const [batteryId] = vi.mocked(staffApi.printBatteryLabels).mock.calls[0]!;
-        expect(batteryId).toBe(7);
+        expect(card.getByRole('option', { name: EIGHT_S_FOUR_P.name })).toBeInTheDocument();
     });
 
     it('says where cards are made rather than showing an empty dropdown', async () => {
         vi.mocked(staffApi.getPrintableBatteries).mockResolvedValue([]);
         renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
 
-        // In every battery tab, not once in the middle of the column: all
-        // three forms are equally unusable without a card to print from.
-        for (const name of ['Батареї', 'Великі наклейки', 'Коробки']) {
+        // In both battery tabs, not once in the middle of the column: both
+        // are equally unusable without a card to print from.
+        for (const name of ['Батареї', 'Коробки']) {
             await openTab(name);
             expect(await screen.findByText(/Жодної батареї не заведено/)).toBeInTheDocument();
         }
     });
 });
 
-describe('the big battery label', () => {
-    it('offers only the lines that carry a value', async () => {
-        const user = userEvent.setup();
-        renderWithProviders(<BatterySpecPrintForm batteries={[SIX_S_THREE_P]} />);
+describe('one «Батареї» tab, the size from the card («Р-19»)', () => {
+    it('no longer offers a tab of its own for the big sticker', async () => {
+        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
 
-        await user.selectOptions(screen.getByLabelText('Батарея', { selector: 'select' }), '7');
+        await screen.findByRole('tab', { name: 'Батареї' });
+        expect(screen.queryByRole('tab', { name: 'Великі наклейки' })).not.toBeInTheDocument();
+    });
+
+    it('preselects the small sticker a card asks for and prints it by the card id', async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
+
+        const card = await batteryTab();
+        await user.selectOptions(card.getByLabelText('Батарея'), '8');
+
+        expect(sizeButton(card, /Мала 65 × 20/)).toHaveAttribute('aria-pressed', 'true');
+        expect(sizeButton(card, /Велика 58 × 40/)).toHaveAttribute('aria-pressed', 'false');
+        expect(card.getByText(/Розмір — з картки батареї/)).toBeInTheDocument();
+
+        await user.click(card.getByRole('button', { name: /Друкувати малі наклейки/ }));
+
+        await waitFor(() => expect(staffApi.printBatteryLabels).toHaveBeenCalledTimes(1));
+        const [batteryId] = vi.mocked(staffApi.printBatteryLabels).mock.calls[0]!;
+        expect(batteryId).toBe(8);
+        expect(staffApi.printBatterySpecLabels).not.toHaveBeenCalled();
+    });
+
+    it('preselects the big sticker a card asks for', async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
+
+        const card = await batteryTab();
+        await user.selectOptions(card.getByLabelText('Батарея'), '7');
+
+        expect(sizeButton(card, /Велика 58 × 40/)).toHaveAttribute('aria-pressed', 'true');
+        expect(card.getByRole('button', { name: /Друкувати великі наклейки/ })).toBeInTheDocument();
+        expect(card.queryByRole('button', { name: /Друкувати малі/ })).not.toBeInTheDocument();
+    });
+
+    it('asks, and says where to set it for good, when the card does not say', async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
+
+        const card = await batteryTab();
+        await user.selectOptions(card.getByLabelText('Батарея'), '9');
+
+        expect(sizeButton(card, /Мала 65 × 20/)).toHaveAttribute('aria-pressed', 'false');
+        expect(sizeButton(card, /Велика 58 × 40/)).toHaveAttribute('aria-pressed', 'false');
+        expect(card.getByText(/розмір наклейки не задано/)).toBeInTheDocument();
+        expect(card.getByText(/розділ «Батареї» → «Наклейка»/)).toBeInTheDocument();
+        // Nothing to print until a size is chosen: a guessed size is a roll
+        // of the wrong sticker.
+        expect(card.queryByRole('button', { name: /Друкувати/ })).not.toBeInTheDocument();
+
+        await user.click(sizeButton(card, /Велика 58 × 40/));
+        await user.click(card.getByRole('button', { name: /Друкувати великі наклейки/ }));
+
+        await waitFor(() => expect(staffApi.printBatterySpecLabels).toHaveBeenCalledTimes(1));
+        expect(staffApi.printBatterySpecLabels).toHaveBeenCalledWith(9, 1, null);
+    });
+
+    it('re-reads the size on every pick, so a hand-changed size does not ride along', async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
+
+        const card = await batteryTab();
+        await user.selectOptions(card.getByLabelText('Батарея'), '8');
+        await user.click(sizeButton(card, /Велика 58 × 40/));
+        expect(sizeButton(card, /Велика 58 × 40/)).toHaveAttribute('aria-pressed', 'true');
+
+        await user.selectOptions(card.getByLabelText('Батарея'), '9');
+
+        expect(sizeButton(card, /Велика 58 × 40/)).toHaveAttribute('aria-pressed', 'false');
+        expect(sizeButton(card, /Мала 65 × 20/)).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('draws no size choice before a battery is picked', async () => {
+        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
+
+        const card = await batteryTab();
+
+        expect(card.queryByRole('button', { name: /Мала 65 × 20/ })).not.toBeInTheDocument();
+    });
+});
+
+describe('the battery dropdown: search and the makers («Р-19» with «Р-3»)', () => {
+    // Two cards on EVE cells, one named by hand with no cell at all.
+    const onMakers = () =>
+        vi.mocked(staffApi.getPrintableBatteries).mockResolvedValue([
+            { ...SIX_S_THREE_P, cell_code: 'EVE50E', manufacturer: 'Eve Energy' },
+            { ...THREE_S_NINE_P, cell_code: 'EVE50E', manufacturer: 'Eve Energy' },
+            { ...EIGHT_S_FOUR_P, cell_code: null, manufacturer: null },
+        ]);
+
+    const headings = (card: Card) =>
+        [...card.getByLabelText('Батарея').querySelectorAll('optgroup')].map((group) =>
+            group.getAttribute('label'),
+        );
+
+    it('files the batteries under their makers, the cell-less ones last', async () => {
+        onMakers();
+        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
+
+        const card = await batteryTab();
+
+        expect(headings(card)).toEqual(['Eve Energy', 'Інші']);
+    });
+
+    it('draws no heading when every battery sits under one', async () => {
+        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
+
+        const card = await batteryTab();
+
+        expect(headings(card)).toEqual([]);
+    });
+
+    it('narrows the list by a piece of the article', async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
+        const card = await batteryTab();
+
+        await user.type(card.getByLabelText('Пошук батареї'), '3s9p');
+
+        expect(card.getByRole('option', { name: THREE_S_NINE_P.name })).toBeInTheDocument();
+        expect(card.queryByRole('option', { name: SIX_S_THREE_P.name })).not.toBeInTheDocument();
+    });
+
+    it('finds a battery by its maker', async () => {
+        const user = userEvent.setup();
+        onMakers();
+        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
+        const card = await batteryTab();
+
+        await user.type(card.getByLabelText('Пошук батареї'), 'energy');
+
+        expect(card.getByRole('option', { name: SIX_S_THREE_P.name })).toBeInTheDocument();
+        expect(card.queryByRole('option', { name: EIGHT_S_FOUR_P.name })).not.toBeInTheDocument();
+    });
+
+    it('keeps the picked battery in the list whatever is typed after the pick', async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
+        const card = await batteryTab();
+        await user.selectOptions(card.getByLabelText('Батарея'), '8');
+
+        await user.type(card.getByLabelText('Пошук батареї'), '6s3p');
+
+        expect(card.getByLabelText('Батарея')).toHaveValue('8');
+        expect(card.getByRole('option', { name: SIX_S_THREE_P.name })).toBeInTheDocument();
+        expect(sizeButton(card, /Мала 65 × 20/)).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('says so when nothing matches, rather than showing an empty dropdown', async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
+        const card = await batteryTab();
+
+        await user.type(card.getByLabelText('Пошук батареї'), 'samsung');
+
+        expect(card.getByText(/За запитом «samsung» батарей немає/)).toBeInTheDocument();
+    });
+});
+
+describe('the big battery label', () => {
+    it('offers only the lines that carry a value', () => {
+        renderWithProviders(<BatterySpecPrintForm battery={SIX_S_THREE_P} />);
 
         expect(screen.getByText('Конфігурація')).toBeInTheDocument();
         expect(screen.getByText('Ємність')).toBeInTheDocument();
@@ -157,9 +325,8 @@ describe('the big battery label', () => {
 
     it('prints every line when nothing was switched off', async () => {
         const user = userEvent.setup();
-        renderWithProviders(<BatterySpecPrintForm batteries={[SIX_S_THREE_P]} />);
+        renderWithProviders(<BatterySpecPrintForm battery={SIX_S_THREE_P} />);
 
-        await user.selectOptions(screen.getByLabelText('Батарея', { selector: 'select' }), '7');
         await user.click(screen.getByRole('button', { name: /Друкувати великі наклейки/ }));
 
         await waitFor(() => expect(staffApi.printBatterySpecLabels).toHaveBeenCalledTimes(1));
@@ -170,14 +337,21 @@ describe('the big battery label', () => {
 
     it('leaves a line off one run by sending the positions it kept', async () => {
         const user = userEvent.setup();
-        renderWithProviders(<BatterySpecPrintForm batteries={[SIX_S_THREE_P]} />);
+        renderWithProviders(<BatterySpecPrintForm battery={SIX_S_THREE_P} />);
 
-        await user.selectOptions(screen.getByLabelText('Батарея', { selector: 'select' }), '7');
         await user.click(screen.getByRole('switch', { name: /Ємність/ }));
         await user.click(screen.getByRole('button', { name: /Друкувати великі наклейки/ }));
 
         await waitFor(() => expect(staffApi.printBatterySpecLabels).toHaveBeenCalledTimes(1));
         expect(staffApi.printBatterySpecLabels).toHaveBeenCalledWith(7, 1, [1]);
+    });
+
+    it('says so when the card has no line filled in', () => {
+        renderWithProviders(
+            <BatterySpecPrintForm battery={{ ...SIX_S_THREE_P, label_lines: [] }} />,
+        );
+
+        expect(screen.getByText(/не заповнено жодного рядка/)).toBeInTheDocument();
     });
 });
 

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { CatalogMediaSchema } from '@/api/catalog.api';
 import { api } from '@/api/client';
 import { PayDaySchema, WorkerRequestSchema } from '@/api/payments.schema';
+import { BatteryLabelKindSchema, type BatteryLabelKind } from '@/api/staff.api';
 import { validate, validateList } from '@/api/validate';
 
 // The two rows the worker's phone reads as well. Defined in their own module
@@ -119,6 +120,9 @@ export const BatteryConfigSchema = z.object({
     wire_length_mm: z.number().nullable(),
     balancer_length_mm: z.number().nullable(),
     weld_strip: z.string().nullable(),
+    // «Р-19»: the sticker the print tab offers first; null = not chosen.
+    // Optional for the reason `media` is: a card cached before the field.
+    preferred_label_kind: BatteryLabelKindSchema.nullable().optional(),
     label_lines: z.array(BatteryLabelLineSchema),
     // See `MaterialSchema.media` for why this one key is optional.
     media: CatalogMediaSchema.optional(),
@@ -767,6 +771,8 @@ export interface BatteryConfigPayload {
     wire_length_mm: number | null;
     balancer_length_mm: number | null;
     weld_strip: string | null;
+    // «Р-19»: which sticker the print tab offers first; null = «не задано».
+    preferred_label_kind: BatteryLabelKind | null;
     // The whole list every time: the server replaces it wholesale, so a line
     // left out here is a line deleted.
     label_lines: BatteryLabelLine[];

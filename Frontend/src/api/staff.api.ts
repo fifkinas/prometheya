@@ -499,11 +499,29 @@ export const PrintableBatteryLineSchema = z.object({
     value: z.string(),
 });
 
+/**
+ * The two battery stickers a card can print first («Р-19», owner 20.09.2026):
+ * the small 65 × 20 and the big 58 × 40. They are the two `label_kinds` rows of
+ * the same names, and `ck_battery_configs_preferred_label_kind` holds the
+ * column to exactly these.
+ */
+export const BatteryLabelKindSchema = z.enum(['battery_small', 'battery_spec']);
+export type BatteryLabelKind = z.infer<typeof BatteryLabelKindSchema>;
+
 export const PrintableBatterySchema = z.object({
     id: z.number(),
     name: z.string(),
     weight: z.string().nullable(),
     units_per_box: z.number().nullable(),
+    // Which sticker the «Батареї» tab offers first; null = the card does not
+    // say, and the tab asks. Optional so a list cached before «Р-19» still
+    // parses: an absent key reads exactly like null.
+    preferred_label_kind: BatteryLabelKindSchema.nullable().optional(),
+    // The card's cell and its maker, so the tab files the dropdown under makers
+    // the way «Моделі» does («Р-3»). null = a card named by hand, with no cell;
+    // a cell nobody has named a maker for arrives as «Виробник не вказано».
+    cell_code: z.string().nullable().optional(),
+    manufacturer: z.string().nullable().optional(),
     label_lines: z.array(PrintableBatteryLineSchema),
 });
 export type PrintableBattery = z.infer<typeof PrintableBatterySchema>;

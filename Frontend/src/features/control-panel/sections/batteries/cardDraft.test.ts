@@ -46,6 +46,7 @@ describe('the payload a card is saved as', () => {
             wire_length_cm: '15',
             balancer_length_cm: '7,5',
             weld_strip: 'Никелированная, 0.20x10 2 слоя',
+            preferred_label_kind: 'battery_small' as const,
         };
 
         expect(buildPayload(draft, 'PRO-6S3P-21700-EVE50E-01', true)).toEqual({
@@ -67,6 +68,7 @@ describe('the payload a card is saved as', () => {
             wire_length_mm: 150,
             balancer_length_mm: 75,
             weld_strip: 'Никелированная, 0.20x10 2 слоя',
+            preferred_label_kind: 'battery_small',
             label_lines: [],
         });
     });
