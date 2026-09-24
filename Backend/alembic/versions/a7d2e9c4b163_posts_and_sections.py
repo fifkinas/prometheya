@@ -29,11 +29,16 @@ can take a section away and can never hand one out.
 
 Two gates move so the group leader's three sections are reachable at all:
 «Принтери» leaves `manage_system` for the new `manage_printers`, and «Журнал»
-leaves it for `view_all_logs` (the button that empties the journal keeps
-`delete_action_logs`, so the reading and the erasing part company). Both are
-code changes; what this file does is seed the new right everywhere
-`manage_system` already sits, so nobody loses a screen on the morning of the
-deploy.
+leaves it for the new `view_action_logs` (the button that empties the journal
+keeps `delete_action_logs`, so the reading and the erasing part company).
+Amended in place on 24.09.2026, before this file reached the plant: the first
+draft moved «Журнал» onto `view_all_logs`, which every foreman and the HR
+manager hold, and the journal carries temporary passwords, role changes,
+stealth reasons and plain-text phone and e-mail edits -- the audit of
+26.08.2026 (L-1) keeps it off that key, and the owner chose a right of its own.
+Both gates are code changes; what this file does is seed each new right to the
+three full-authority builtins and everywhere `manage_system` already sits, so
+nobody loses a screen on the morning of the deploy.
 
 **«Р-20». Posts have groups.** Four trade groups and management. The dictionary
 is backfilled only where the repository already knows the answer -- the two
@@ -51,7 +56,7 @@ unique index rather than by hope.
 values a person typed; dropping the columns drops them, and no rollback can
 guess them back. They are printed row by row before the drop, so a morning that
 goes backwards leaves the list in the log that a morning going forwards again
-has to retype. The two rights are deleted from `role_permissions`, which is
+has to retype. The three rights are deleted from `role_permissions`, which is
 reversible by re-running this file.
 
 Every value is spelled out rather than imported from `core.*`: a migration has
@@ -71,10 +76,11 @@ down_revision: str | None = "e4c9a7b2f150"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-# -- «Р-15» and «Р-16»: the two rights ------------------------------------------
+# -- «Р-15» and «Р-16»: the three rights ----------------------------------------
 
 ASSIGN_TRADE_POSTS = "assign_trade_posts"
 MANAGE_PRINTERS = "manage_printers"
+VIEW_ACTION_LOGS = "view_action_logs"
 
 # The three bundles that hold everything, by the rule of «Р-16»: rank 5 and
 # above is the plant's full authority, and every right this batch adds reaches
@@ -206,7 +212,7 @@ def upgrade() -> None:
 
 
 def _rights(conn) -> None:
-    """Seed `assign_trade_posts` and `manage_printers` where each belongs."""
+    """Seed `assign_trade_posts`, `manage_printers` and `view_action_logs`."""
     # Arm one, the builtins, by code and only while the row is still the
     # image's own (`f1b3c5e7a802`, through `e4c9a7b2f150`).
     trade = conn.execute(
@@ -238,10 +244,22 @@ def _rights(conn) -> None:
     ).scalar_one()
     print(f"[МІГРАЦІЯ] Наборів посад старших, що отримали «assign_trade_posts»: {clones}")
 
-    # `manage_printers` reaches the top three by code, because «Керівник зміни»
-    # never held `manage_system` and the arm below would pass over him. The
-    # rule of «Р-16»: rank 5 and above hold every right this batch adds, on the
-    # morning it is added.
+    # The two rights split off `manage_system` on the same morning follow it
+    # the same way: the printers and the journal.
+    for right in (MANAGE_PRINTERS, VIEW_ACTION_LOGS):
+        _follow_manage_system(conn, right)
+
+
+def _follow_manage_system(conn, right: str) -> None:
+    """Seed a right split off `manage_system`: top three, its holders, the lead.
+
+    Arm one reaches the top three by code, because «Керівник зміни» never held
+    `manage_system` and arm two would pass over him -- the rule of «Р-16»: rank
+    5 and above hold every right this batch adds, on the morning it is added.
+    Arm two follows `manage_system` wherever it already sits, so the split of a
+    gate costs nobody a screen. Arm three is the group leader's own base, the
+    bundle the split was made for.
+    """
     top = conn.execute(
         sa.text(
             "WITH added AS ("
@@ -251,14 +269,11 @@ def _rights(conn) -> None:
             "ON CONFLICT DO NOTHING RETURNING role_code"
             ") SELECT count(DISTINCT role_code) FROM added"
         ),
-        {"right": MANAGE_PRINTERS, "codes": FULL_AUTHORITY},
+        {"right": right, "codes": FULL_AUTHORITY},
     ).scalar_one()
-    print(f"[МІГРАЦІЯ] Вбудованих наборів, що отримали «manage_printers»: {top}")
+    print(f"[МІГРАЦІЯ] Вбудованих наборів, що отримали «{right}»: {top}")
 
-    # `manage_printers` follows `manage_system` wherever it already sits, plus
-    # the group leader's own base -- so the split of the «Принтери» gate costs
-    # nobody a screen on the morning it happens.
-    printers = conn.execute(
+    holders = conn.execute(
         sa.text(
             "WITH added AS ("
             "INSERT INTO role_permissions (role_code, permission_code) "
@@ -267,9 +282,9 @@ def _rights(conn) -> None:
             "ON CONFLICT DO NOTHING RETURNING role_code"
             ") SELECT count(DISTINCT role_code) FROM added"
         ),
-        {"right": MANAGE_PRINTERS, "system": MANAGE_SYSTEM},
+        {"right": right, "system": MANAGE_SYSTEM},
     ).scalar_one()
-    print(f"[МІГРАЦІЯ] Наборів із «manage_system», що отримали «manage_printers»: {printers}")
+    print(f"[МІГРАЦІЯ] Наборів із «manage_system», що отримали «{right}»: {holders}")
 
     lead = conn.execute(
         sa.text(
@@ -281,9 +296,9 @@ def _rights(conn) -> None:
             "ON CONFLICT DO NOTHING RETURNING role_code"
             ") SELECT count(DISTINCT role_code) FROM added"
         ),
-        {"right": MANAGE_PRINTERS, "post": LEAD_POST},
+        {"right": right, "post": LEAD_POST},
     ).scalar_one()
-    print(f"[МІГРАЦІЯ] Набір посади «Груп лідер» отримав «manage_printers»: {lead}")
+    print(f"[МІГРАЦІЯ] Набір посади «Груп лідер» отримав «{right}»: {lead}")
 
 
 def _sections(conn) -> None:
@@ -527,7 +542,7 @@ def downgrade() -> None:
             "WHERE permission_code = ANY(CAST(:rights AS text[])) RETURNING 1) "
             "SELECT count(*) FROM removed"
         ),
-        {"rights": [ASSIGN_TRADE_POSTS, MANAGE_PRINTERS]},
+        {"rights": [ASSIGN_TRADE_POSTS, MANAGE_PRINTERS, VIEW_ACTION_LOGS]},
     ).scalar_one()
     print(f"[МІГРАЦІЯ] Рядків прав видалено: {gone}")
     print(

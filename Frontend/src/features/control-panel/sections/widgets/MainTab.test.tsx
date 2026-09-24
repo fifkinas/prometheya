@@ -106,6 +106,7 @@ function renderMainTab(data: DashboardData) {
             data={d}
             live={false}
             canManageSystem
+            canViewActionLogs
             canAssignRoles
             canOverrideAttendance
             canEditContacts

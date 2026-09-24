@@ -1300,9 +1300,12 @@ async def get_worker_journal(
     (the stealth paperwork, H-3) is never written here in the first place —
     see services/worker_journal.
 
-    VIEW_ALL_LOGS opens the tab and nothing more. It is «Бригадир»'s right,
-    and since audit L-1 it no longer opens the plant-wide journal these lines
-    are copied from — /director/action-logs is MANAGE_SYSTEM. So the rule
+    VIEW_ALL_LOGS opens this route and nothing more. It is «Бригадир»'s
+    right, and since audit L-1 it no longer opens the plant-wide journal these
+    lines are copied from — /director/action-logs is VIEW_ACTION_LOGS (its
+    own right since 24.09.2026, «Р-16»), and the panel draws the card's tab on
+    that same right, so the three journal readers open together. The route
+    stays on VIEW_ALL_LOGS because what it answers is already sanitised. So the rule
     here is: a foreman reads post, rights, archive and other entries plus the
     whole attendance history; money, employment kind and contact history need
     EXPORT_SALARY, the same right that gates each of them everywhere else

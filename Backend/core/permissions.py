@@ -215,6 +215,17 @@ class Permission(str, Enum):
     # MANAGE_SYSTEM, so nobody lost a screen on the morning of the split.
     # Appended rather than inserted: PERMISSION_ORDER is declaration order.
     MANAGE_PRINTERS = "manage_printers"
+    # Reading the plant-wide action journal: the control panel's «Журнал», the
+    # «Останні зміни» feed on the overview, and the «Журнал» tab of a person's
+    # card. Split off MANAGE_SYSTEM on 24.09.2026 («Р-16») so the group leader
+    # can read it without the settings MANAGE_SYSTEM also opens -- and
+    # deliberately NOT moved onto VIEW_ALL_LOGS, which every foreman and the HR
+    # manager hold: the journal carries temporary passwords, role changes,
+    # stealth reasons and plain-text phone and e-mail edits, and the audit of
+    # 26.08.2026 (L-1) keeps it off that key. Seeded to the three full-authority
+    # builtins, every bundle that held MANAGE_SYSTEM, and the group leader's
+    # base. Emptying the journal stays DELETE_ACTION_LOGS.
+    VIEW_ACTION_LOGS = "view_action_logs"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -261,4 +272,5 @@ PERMISSION_LABELS = {
     Permission.ERASE_LABELS: "Стирає етикетки назавжди",
     Permission.ASSIGN_TRADE_POSTS: "Призначає посади своєї ділянки",
     Permission.MANAGE_PRINTERS: "Керує принтерами столів і сервера",
+    Permission.VIEW_ACTION_LOGS: "Читає журнал дій",
 }

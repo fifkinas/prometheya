@@ -682,6 +682,22 @@ The two other readers now hide behind the same flag — the overview's «Ост�
 зміни» and a person's «Журнал» tab — so the plant's one elite foreman is not
 shown a widget that would answer «Недостатньо прав».
 
+**`VIEW_ACTION_LOGS` — the journal's own right since 24.09.2026 («Р-16»).** The
+group leader was to read the journal without the settings `MANAGE_SYSTEM` also
+opens, and the first draft of «Р-16» moved the gate onto `VIEW_ALL_LOGS` — which
+would have undone L-1, because every foreman and the HR manager hold that. The
+owner chose a right of its own, «Читає журнал дій». Migration `a7d2e9c4b163`
+seeds it to the three builtins of rank 5 and above by code («Керівник зміни»
+never held `MANAGE_SYSTEM`, and is the one reader added among them), to every
+bundle that held `MANAGE_SYSTEM`, and to the group leader's post base; nobody
+lost the journal on the morning of the split. All three readers move together
+— `GET /director/action-logs`, «Останні зміни» and the card's «Журнал» tab —
+because one left on the old key is a door around the new one. The card tab's
+route, `GET /admin/worker/{id}/journal`, stays on `VIEW_ALL_LOGS`: what it
+answers is already sanitised (stealth paperwork is never written there, money
+and contacts need `EXPORT_SALARY`), and the panel draws the tab on the journal's
+right. `tests/test_export_salary_right.py`, `tests/test_permissions.py`.
+
 Neither is a ceiling. Both are ordinary rows in `role_permissions`, so the
 owner puts either back with one tick in «Системні ролі» and no deploy.
 

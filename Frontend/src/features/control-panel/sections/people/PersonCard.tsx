@@ -40,8 +40,10 @@ import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
 interface PersonCardProps {
     worker: StaffMember;
-    /** manage_system — «Журнал», visibility and stealth are behind it. */
+    /** manage_system — visibility and stealth are behind it. */
     canManageSystem: boolean;
+    /** view_action_logs — the «Журнал» tab (since 24.09.2026, «Р-16»). */
+    canViewActionLogs: boolean;
     /** Whether the viewer may put a bundle on this person (`assign_roles`). */
     canAssignRoles: boolean;
     canOverrideAttendance: boolean;
@@ -120,6 +122,7 @@ function internshipLine(startedOn?: string | null, endedOn?: string | null): str
 export default function PersonCard({
     worker,
     canManageSystem,
+    canViewActionLogs,
     canAssignRoles,
     canOverrideAttendance,
     canEditContacts,
@@ -181,11 +184,12 @@ export default function PersonCard({
         // «rights read differently on different screens» complaint in tabs.
         { id: 'rights', label: 'Права' },
         // «Журнал» reads /admin/worker/:id/journal, which asks for
-        // view_all_logs. The tab is still drawn behind manage_system — the
-        // narrower of the two, and every bundle holding it holds the other —
-        // because who may read one person's whole history is the owner's
-        // decision, not a consequence of the endpoint being widened.
-        ...(canManageSystem ? [{ id: 'journal', label: 'Журнал' }] : []),
+        // view_all_logs. The tab is drawn behind view_action_logs — the right
+        // the plant-wide journal is behind since 24.09.2026 («Р-16») — so the
+        // three journal readers open together, and who may read one person's
+        // whole history stays the owner's decision rather than a consequence
+        // of the endpoint being wider.
+        ...(canViewActionLogs ? [{ id: 'journal', label: 'Журнал' }] : []),
     ];
     // The remembered tab may be one this viewer cannot see — «Права» is behind
     // assign_roles — so fall back rather than render an empty card.

@@ -13,8 +13,10 @@ Two gates the audit of 26.08.2026 tightened:
 
 * **L-1** — the journal (`/action-logs`) was on VIEW_ALL_LOGS as well, and it
   carries temporary passwords, role changes, stealth reasons and edited
-  contacts in plain text. It is MANAGE_SYSTEM now, matching the panel nav
-  that always filed «Журнал» under manage_system.
+  contacts in plain text. It was MANAGE_SYSTEM from the audit until
+  24.09.2026, and is its own right, VIEW_ACTION_LOGS, since («Р-16»): the
+  group leader reads it without the settings, and every former holder was
+  seeded the new right. It never moved back onto VIEW_ALL_LOGS.
 """
 
 import pytest
@@ -70,7 +72,7 @@ async def test_the_run_history_sits_behind_the_same_right(client, make_worker, a
 
 async def test_a_foreman_no_longer_reads_the_journal(client, make_worker, auth_cookie):
     """«Бригадир» holds VIEW_ALL_LOGS for the attendance calendar; the plant's
-    security journal is a different document and now asks for MANAGE_SYSTEM."""
+    security journal is a different document and asks for VIEW_ACTION_LOGS."""
     foreman = await make_worker(role="sub_admin")
 
     res = await client.get("/api/v1/director/action-logs", headers=auth_cookie(foreman))
@@ -84,6 +86,20 @@ async def test_neither_does_the_hr_manager(client, make_worker, auth_cookie):
     res = await client.get("/api/v1/director/action-logs", headers=auth_cookie(hr))
 
     assert res.status_code == 403, res.text
+
+
+async def test_the_shift_lead_reads_it_since_it_has_a_right_of_its_own(
+    client, make_worker, auth_cookie
+):
+    """«Р-16», 24.09.2026. «Керівник зміни» never held MANAGE_SYSTEM, so the
+    journal was shut to him; the split gave the three rank-5+ builtins the new
+    right by the batch's own rule, and this is the one reader it adds among
+    them. Not a foreman: that key is VIEW_ALL_LOGS, pinned above."""
+    lead = await make_worker(role="shift_lead")
+
+    res = await client.get("/api/v1/director/action-logs", headers=auth_cookie(lead))
+
+    assert res.status_code == 200, res.text
 
 
 async def test_the_owner_still_reads_it(client, make_worker, auth_cookie):

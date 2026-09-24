@@ -27,8 +27,14 @@ interface MainTabProps {
     data: DashboardData;
     /** The push channel is up — StatsRow shows the live dot. */
     live: boolean;
-    /** manage_system — the change feed, the final merge, stealth in the dossier. */
+    /** manage_system — the final merge, stealth in the dossier. */
     canManageSystem: boolean;
+    /**
+     * view_action_logs — the «Останні зміни» feed, a slice of the plant-wide
+     * journal. Its own right since 24.09.2026 («Р-16»), the same one the
+     * «Журнал» section and GET /director/action-logs are behind.
+     */
+    canViewActionLogs: boolean;
     /**
      * Whether the viewer may edit a person's rights — `assign_roles`, split
      * off manage_system on 27.08.2026 so the HR manager could keep a
@@ -114,6 +120,7 @@ export default function MainTab({
     data,
     live,
     canManageSystem,
+    canViewActionLogs,
     canAssignRoles,
     canOverrideAttendance,
     canEditContacts,
@@ -273,7 +280,7 @@ export default function MainTab({
                         phone numbers in plain text, and a foreman granted the
                         panel is exactly who ACCESS_CONTROL_PANEL says may
                         see the panel and not the log. */}
-                    {canManageSystem && <ChangeFeed goToJournal={goToJournal} />}
+                    {canViewActionLogs && <ChangeFeed goToJournal={goToJournal} />}
 
                     {/* scroll-mt: the app's header is sticky, so a bare
                         scrollIntoView parks the card's title underneath it. */}

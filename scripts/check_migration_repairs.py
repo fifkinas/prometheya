@@ -4361,22 +4361,25 @@ def verify_refusal(conn: psycopg.Connection) -> None:
         "the building and been unable to sign in and use it",
     )
     check(
-        one("SELECT count(*) FROM role_permissions WHERE role_code = 'shift_lead'") == 3
+        one("SELECT count(*) FROM role_permissions WHERE role_code = 'shift_lead'") == 4
         and one(
             "SELECT count(*) FROM role_permissions WHERE role_code = 'shift_lead' "
-            "AND permission_code IN ('manage_system', 'view_all_logs', 'manage_printers')"
+            "AND permission_code IN ('manage_system', 'view_all_logs', 'manage_printers', "
+            "'view_action_logs')"
         )
-        == 3,
+        == 4,
         "and its two rights were neither counted as ours nor topped up to eleven. The "
         "step compares the NUMBER of rights, not just the presence of the row, because "
         "a bundle at the right rank with the wrong rights is the failure that reads as "
         "success in every log line the deploy prints. Nor did e3a9f6c1b724 make it "
         "three: its by-code arm is guarded on is_builtin, and the stranger holds "
         "view_all_logs without print_labels, so the capability arm passes it by too. "
-        "The third is manage_printers, and it is not adoption either: a7d2e9c4b163 "
-        "split «Принтери» off manage_system and gave the new right to every bundle "
-        "that held the old one, stranger included -- the alternative was a director's "
-        "own bundle losing a screen on the morning of a deploy it never asked for",
+        "The third and fourth are manage_printers and view_action_logs, and they are "
+        "not adoption either: a7d2e9c4b163 split «Принтери» and «Журнал» off "
+        "manage_system and gave the new rights to every bundle that held the old one, "
+        "stranger included -- its by-code arm is guarded on is_builtin like "
+        "e3a9f6c1b724's -- the alternative was a director's own bundle losing a "
+        "screen on the morning of a deploy it never asked for",
     )
     check(
         one("SELECT is_builtin FROM roles WHERE code = 'shift_lead'") is False,
@@ -5347,6 +5350,27 @@ def verify_posts_and_sections(conn: psycopg.Connection, log: str) -> None:
     )
     check(
         one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code = 'view_action_logs' "
+            f"AND role_code = '{lead_base}'"
+        )
+        == 1
+        and one(
+            "SELECT count(*) FROM role_permissions rp WHERE rp.permission_code = 'manage_system' "
+            "AND NOT EXISTS (SELECT 1 FROM role_permissions m WHERE m.role_code = rp.role_code "
+            "AND m.permission_code = 'view_action_logs')"
+        )
+        == 0
+        and one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code = 'view_action_logs' "
+            "AND role_code IN ('sub_admin', 'hr', 'senior', 'worker')"
+        )
+        == 0,
+        "«Журнал» left MANAGE_SYSTEM for a right of its own and nobody lost it: every former "
+        "holder and the group leader read it, and no bundle that only reads the calendar does "
+        "(audit L-1 -- the journal never opens on VIEW_ALL_LOGS)",
+    )
+    check(
+        one(
             "SELECT count(*) FROM role_permissions "
             f"WHERE role_code = '{lead_base}' "
             "AND permission_code IN ('download_excel', 'view_warehouse')"
@@ -5496,10 +5520,10 @@ def verify_posts_and_sections_downgrade(conn: psycopg.Connection) -> None:
     check(
         one(
             "SELECT count(*) FROM role_permissions WHERE permission_code IN "
-            "('assign_trade_posts', 'manage_printers')"
+            "('assign_trade_posts', 'manage_printers', 'view_action_logs')"
         )
         == 0,
-        "both rights come off every bundle: a tick in «Системні ролі» that opens nothing is a "
+        "all three rights come off every bundle: a tick in «Системні ролі» that opens nothing is a "
         "lie told to the person reading the matrix",
     )
     check(
@@ -6120,14 +6144,14 @@ def verify(conn: psycopg.Connection) -> None:
             "SELECT count(*) FROM role_permissions rp JOIN specializations s "
             "ON rp.role_code = s.default_role_code WHERE s.code = 'director'"
         )
-        == 23,
+        == 24,
         "the director's post bundle is a clone of «Директор»: rank 6 and all nineteen "
         "rights, +1 print_for_others from e3a9f6c1b724, whose post arm reaches every "
         "post bundle carrying the trainee series, +2 shop-floor rights from "
         "a3f7d1c5e982, whose post arm reaches every post bundle holding the control "
-        "panel, +1 manage_printers from a7d2e9c4b163, whose arm reaches every bundle "
-        "holding manage_system — a post clone of «Директор» holds it, so the split "
-        "follows him onto his own row. The clone source is the whole safety "
+        "panel, +2 from a7d2e9c4b163 — manage_printers and view_action_logs, whose "
+        "arms reach every bundle holding manage_system — a post clone of «Директор» "
+        "holds it, so both splits follow him onto his own row. The clone source is the whole safety "
         "of this — cut from «Працівник», which is what seed_post_bundle defaults to, "
         "the first ordinary save in his dossier would drop the director to rank 0",
     )
@@ -6244,7 +6268,7 @@ def verify(conn: psycopg.Connection) -> None:
     # a right cannot untick it either, which is how he switches it off.
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'")
-        == 26,
+        == 27,
         "«Директор» kept every right it held in the hardcoded map, and gained only the "
         "trainee labels, the warehouse read, the posts dictionary, the attendance "
         "correction, the payroll export, the archive door split out of it, the "
@@ -6252,9 +6276,10 @@ def verify(conn: psycopg.Connection) -> None:
         "printing for others, split off view_all_logs by e3a9f6c1b724, the two "
         "shop-floor rights a3f7d1c5e982 seeded, the view-as key f1b3c5e7a802 "
         "seeds and the right to erase a label for good e4c9a7b2f150 seeds, "
-        "both onto this bundle and «Програміст» and nowhere else, and the two "
+        "both onto this bundle and «Програміст» and nowhere else, and the three "
         "a7d2e9c4b163 seeds onto every bundle of rank 5 and up — assigning a post on "
-        "one's own section of the floor, and the printers split off manage_system. "
+        "one's own section of the floor, and the printers and the journal split off "
+        "manage_system. "
         "b6e4d9a2c751 changed the word over this bundle and nothing inside it — this "
         "number is where a relabel that had quietly become a re-permission would show",
     )
@@ -7128,13 +7153,13 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'programmer'")
-        == 27,
-        "every right «Директор» holds, plus delete_action_logs — twenty-seven since "
+        == 28,
+        "every right «Директор» holds, plus delete_action_logs — twenty-eight since "
         "e3a9f6c1b724 put print_for_others (+1) and a3f7d1c5e982 the two shop-floor "
         "rights (+2) into both bundles, f1b3c5e7a802 the view-as key (+1), "
         "e4c9a7b2f150 the right to erase a label for good (+1) — those two sit "
-        "on this bundle and «Директор» and nowhere else — and a7d2e9c4b163 the two "
-        "of batch «Р» (+2), which sit on every bundle of rank 5 and up",
+        "on this bundle and «Директор» and nowhere else — and a7d2e9c4b163 the three "
+        "of batch «Р» (+3), which sit on every bundle of rank 5 and up",
     )
     check(
         one(
@@ -8515,13 +8540,14 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'shift_lead'")
-        == 16,
+        == 17,
         "and it carries the eleven rights of «Операційний день», the shape the owner "
         "picked on 05.09.2026, +1 print_for_others from e3a9f6c1b724 — split off the "
         "view_all_logs it already held, so the shape did not widen — +2 shop-floor "
-        "rights from a3f7d1c5e982, which did widen it, on purpose, and +2 from "
+        "rights from a3f7d1c5e982, which did widen it, on purpose, and +3 from "
         "a7d2e9c4b163: assigning a post on one's own section of the floor, which "
-        "register_workers above already allowed, and the printers, which it did not. "
+        "register_workers above already allowed, the printers, which it did not, and "
+        "the journal, which it never read (24.09.2026: rank 5 and up hold every right). "
         "The number is "
         "spelled out for the same reason «Директор» has one: a bundle that silently "
         "gains a right during a deploy is the thing this file exists to catch",

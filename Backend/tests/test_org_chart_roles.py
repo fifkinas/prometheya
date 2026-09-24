@@ -103,13 +103,18 @@ OPERATIONAL_DAY = (
     # above hold every right batch «Р» adds on the morning it adds it.
     Permission.ASSIGN_TRADE_POSTS,
     Permission.MANAGE_PRINTERS,
+    # The same morning «Журнал» left MANAGE_SYSTEM for a right of its own,
+    # and this bundle reads it by the same rank-5 rule — a real grant too.
+    Permission.VIEW_ACTION_LOGS,
 )
 
 # The keys the shift supervisor deliberately does NOT get, each named because
-# each was argued about: handing out a bundle, the audit log and the printer
-# registry and «скинути явку за день», the payroll workbook, the irreversible
-# deletion (archiving is reversible and the retired bundle of this name held no
-# DELETE_WORKERS either), the stock, the dictionary, and the two order rights.
+# each was argued about: handing out a bundle, the settings and
+# «скинути явку за день» (the journal and the printers left that key on
+# 24.09.2026 and reach this bundle on their own), the payroll workbook, the
+# irreversible deletion (archiving is reversible and the retired bundle of this
+# name held no DELETE_WORKERS either), the stock, the dictionary, and the two
+# order rights.
 NOT_THE_DIRECTORS_KEYS = (
     Permission.ASSIGN_ROLES,
     Permission.MANAGE_SYSTEM,
@@ -281,13 +286,17 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
     MANAGE_SYSTEM so a group leader can be handed the machines without the
     audit log. Neither is a key of the two above — both are held by every
     bundle of rank 5 and up, by the rule batch «Р» set for itself.
+
+    Twenty-seven the same day: `view_action_logs`, «Журнал» split off
+    MANAGE_SYSTEM onto a right of its own rather than VIEW_ALL_LOGS (audit
+    L-1), under the same rule.
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 26
+    assert len(director.permissions) == 27
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 
@@ -391,6 +400,7 @@ def test_the_migrations_freeze_the_same_sixteen_rights(
         *production_migration.RIGHTS,
         posts_and_sections_migration.ASSIGN_TRADE_POSTS,
         posts_and_sections_migration.MANAGE_PRINTERS,
+        posts_and_sections_migration.VIEW_ACTION_LOGS,
     ]
 
 

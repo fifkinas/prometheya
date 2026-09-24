@@ -26,6 +26,24 @@ function renderNav(permissions: string[]) {
     );
 }
 
+describe('the «Журнал» section', () => {
+    it('is offered to whoever holds view_action_logs, without manage_system', () => {
+        renderNav(['access_control_panel', 'view_all_logs', 'view_action_logs']);
+        expect(screen.getByRole('button', { name: 'Журнал' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Система' })).not.toBeInTheDocument();
+    });
+
+    it('is not offered on view_all_logs alone, which every foreman holds (audit L-1)', () => {
+        renderNav(['access_control_panel', 'view_all_logs']);
+        expect(screen.queryByRole('button', { name: 'Журнал' })).not.toBeInTheDocument();
+    });
+
+    it('is no longer opened by manage_system alone', () => {
+        renderNav(['access_control_panel', 'manage_system']);
+        expect(screen.queryByRole('button', { name: 'Журнал' })).not.toBeInTheDocument();
+    });
+});
+
 describe('the «Система» section', () => {
     it('is offered to whoever holds manage_system', () => {
         renderNav(['access_control_panel', 'manage_system']);

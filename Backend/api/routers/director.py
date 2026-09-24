@@ -1560,18 +1560,22 @@ async def create_material_kind(
 async def get_action_logs(
     limit: int = Query(500, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
-    # MANAGE_SYSTEM, not VIEW_ALL_LOGS (audit 26.08.2026, L-1). The journal
-    # carries temporary passwords, role changes, stealth reasons and — since
-    # 25.08.2026 — the old and new value of every edited phone number and
-    # email in plain text. VIEW_ALL_LOGS is held by «Бригадир» and by the HR
-    # manager, so the plant's security journal was readable by every foreman.
+    # VIEW_ACTION_LOGS — its own right since 24.09.2026 («Р-16») — and never
+    # VIEW_ALL_LOGS (audit 26.08.2026, L-1). The journal carries temporary
+    # passwords, role changes, stealth reasons and — since 25.08.2026 — the
+    # old and new value of every edited phone number and email in plain text.
+    # VIEW_ALL_LOGS is held by «Бригадир» and by the HR manager, so on that key
+    # the plant's security journal would be readable by every foreman. Until
+    # 24.09.2026 the gate was MANAGE_SYSTEM; the split lets the group leader
+    # read the journal without the settings, and every former holder was
+    # seeded the new right (`a7d2e9c4b163`), so nobody lost it.
     #
-    # This is the gate the screens already assume: «Журнал» is a manage_system
+    # This is the gate the screens assume: «Журнал» is a view_action_logs
     # section in the panel's nav, and the two other readers — the overview's
-    # «Останні зміни» and a person's «Журнал» tab — now hide themselves the
-    # same way. An elite foreman keeps the panel and loses the journal, which
-    # is exactly what ACCESS_CONTROL_PANEL's own docstring promises.
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    # «Останні зміни» and a person's «Журнал» tab — hide themselves on the
+    # same right. An elite foreman keeps the panel and never gets the journal,
+    # which is exactly what ACCESS_CONTROL_PANEL's own docstring promises.
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ACTION_LOGS)),
 ):
     """The plant's action journal — management only."""
     data = await director_service.get_action_logs(db, limit)

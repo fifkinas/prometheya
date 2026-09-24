@@ -118,11 +118,13 @@ class TestTheFrozenCopies:
             assert bundle.rank >= SUPERVISOR_RANK, code
         assert set(MIGRATION.TRADE_ASSIGNERS) == set(MIGRATION.FULL_AUTHORITY) | {"senior"}
 
-    def test_the_two_rights_are_the_two_the_enum_gained(self):
+    def test_the_three_rights_are_the_three_the_enum_gained(self):
         assert Permission.ASSIGN_TRADE_POSTS.value == MIGRATION.ASSIGN_TRADE_POSTS
         assert Permission.MANAGE_PRINTERS.value == MIGRATION.MANAGE_PRINTERS
+        assert Permission.VIEW_ACTION_LOGS.value == MIGRATION.VIEW_ACTION_LOGS
         assert Permission.ASSIGN_TRADE_POSTS in PERMISSION_LABELS
         assert Permission.MANAGE_PRINTERS in PERMISSION_LABELS
+        assert Permission.VIEW_ACTION_LOGS in PERMISSION_LABELS
 
     def test_every_constraint_the_file_names_has_a_sentence(self):
         """`integrity_error_handler` looks the name up, and a miss falls back on
@@ -280,6 +282,47 @@ class TestWhatTheSeedLeftBehind:
             printers=Permission.MANAGE_PRINTERS.value,
         )
         assert missed == 0
+
+    async def test_nobody_lost_the_journal_when_it_left_manage_system(self, db):
+        """The same promise for «Журнал», amended in on 24.09.2026: every bundle
+        that read the journal through MANAGE_SYSTEM reads it through the new
+        right."""
+        missed = await one(
+            db,
+            "SELECT count(*) FROM role_permissions rp WHERE rp.permission_code = :system "
+            "AND NOT EXISTS (SELECT 1 FROM role_permissions m WHERE m.role_code = rp.role_code "
+            "AND m.permission_code = :journal)",
+            system=Permission.MANAGE_SYSTEM.value,
+            journal=Permission.VIEW_ACTION_LOGS.value,
+        )
+        assert missed == 0
+
+    async def test_the_journal_reached_no_bundle_that_reads_only_the_calendar(self, db):
+        """Audit L-1: the journal must not open on VIEW_ALL_LOGS. Among the
+        builtins, the seed reached the three of rank 5 and above and nobody else
+        -- «Бригадир», the HR manager and the senior hold VIEW_ALL_LOGS or less
+        and must read nothing here. (The group leader's post base is the one
+        non-builtin reader, by the owner's decision, and is not in this list.)"""
+        rows = await db.execute(
+            text(
+                "SELECT rp.role_code FROM role_permissions rp JOIN roles r "
+                "ON r.code = rp.role_code WHERE rp.permission_code = :journal AND r.is_builtin"
+            ),
+            {"journal": Permission.VIEW_ACTION_LOGS.value},
+        )
+        assert set(rows.scalars().all()) == set(MIGRATION.FULL_AUTHORITY)
+
+    async def test_the_group_leaders_base_reads_the_journal(self, db):
+        """Arm three: the bundle the split was made for."""
+        held = await one(
+            db,
+            "SELECT count(*) FROM role_permissions rp JOIN specializations s "
+            "ON s.default_role_code = rp.role_code "
+            "WHERE s.code = :post AND rp.permission_code = :journal",
+            post=MIGRATION.LEAD_POST,
+            journal=Permission.VIEW_ACTION_LOGS.value,
+        )
+        assert held == 1
 
     async def test_the_section_list_is_null_everywhere_but_the_one_bundle_seeded(self, db):
         """NULL is the rule that held before the column existed -- every section the

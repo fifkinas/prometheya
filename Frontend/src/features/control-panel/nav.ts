@@ -47,7 +47,9 @@ export const NAV = [
     // The server itself («К-N13»): its load now, the rest of «И-1» later.
     // MANAGE_SYSTEM, the right GET /director/host-load checks.
     { id: 'system', label: 'Система', icon: Server, permission: 'manage_system' },
-    { id: 'audit', label: 'Журнал', icon: ShieldCheck, permission: 'manage_system' },
+    // Its own right since 24.09.2026 («Р-16»), the one GET /director/action-logs
+    // checks — never view_all_logs, which every foreman holds (audit L-1).
+    { id: 'audit', label: 'Журнал', icon: ShieldCheck, permission: 'view_action_logs' },
 ] as const satisfies readonly NavItem[];
 
 /** Exactly the sections that exist, because it is read off the list of them. */

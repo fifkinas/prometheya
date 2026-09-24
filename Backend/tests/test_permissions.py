@@ -201,9 +201,54 @@ def test_only_top_roles_manage_the_system():
     #
     # «Керівник зміни» is deliberately not among them, and it is the case that
     # makes this test worth keeping: the bundle added on 05.09.2026 runs the
-    # working day and stops short of the audit log, the printer registry and
-    # «скинути явку за день», all three of which live behind this one right.
+    # working day and stops short of the settings and «скинути явку за день»,
+    # which live behind this one right. (The audit log and the printer registry
+    # lived here too until 24.09.2026; each has a right of its own since, and
+    # this bundle holds both by batch «Р»'s rank-5 rule.)
     assert holders == {"super_admin", "programmer"}
+
+
+# The rights batch «Р» added (24.09.2026). Its own rule: rank 5 and above hold
+# every one of them on the morning it is added, so no screen appears for a
+# foreman before it appears for the people who answer for him.
+BATCH_R_RIGHTS = (
+    Permission.ASSIGN_TRADE_POSTS,
+    Permission.MANAGE_PRINTERS,
+    Permission.VIEW_ACTION_LOGS,
+)
+
+
+@pytest.mark.parametrize("right", BATCH_R_RIGHTS, ids=lambda p: p.value)
+def test_every_right_batch_r_added_reaches_all_three_top_bundles(right):
+    """«Р-16»: the three builtins of rank 5 and above each hold it."""
+    for code in ("shift_lead", "super_admin", "programmer"):
+        assert right in ROLE_PERMISSIONS[code], (code, right.value)
+
+
+def test_the_two_owners_hold_everything_but_the_named_exceptions():
+    """The completeness pin of «Р-16», as far as it is true.
+
+    «Програміст» holds every right the enum has; «Директор» holds every one but
+    the journal-emptying key, which is the programmer's alone. A right added
+    tomorrow fails here until one of the two is given it or the exception is
+    written down with its reason.
+
+    «Керівник зміни» is deliberately NOT pinned to the whole enum: the keys he
+    was refused on 05.09.2026 (tests/test_org_chart_roles.py,
+    NOT_THE_DIRECTORS_KEYS) stand, and «rank 5 holds everything» is true only
+    of the rights batch «Р» adds — the parametrised test above.
+    """
+    everything = set(Permission)
+    assert set(ROLE_PERMISSIONS["programmer"]) == everything
+    assert everything - set(ROLE_PERMISSIONS["super_admin"]) == {Permission.DELETE_ACTION_LOGS}
+
+
+def test_the_journal_is_not_read_on_the_calendar_key():
+    """Audit L-1, restated for the right of its own (24.09.2026): no builtin
+    below rank 5 reads the plant-wide journal — «Бригадир» and the HR manager
+    hold VIEW_ALL_LOGS, and that must open nothing here."""
+    readers = {r for r, p in ROLE_PERMISSIONS.items() if Permission.VIEW_ACTION_LOGS in p}
+    assert readers == {"shift_lead", "super_admin", "programmer"}
 
 
 def test_access_control_panel_holders():

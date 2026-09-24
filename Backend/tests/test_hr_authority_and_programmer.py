@@ -388,10 +388,13 @@ class TestTheDoorTheRaiseNeeded:
         assert sorted(holders) == ["hr", "programmer", "super_admin"]
 
     async def test_and_it_did_not_bring_manage_system_with_it(self):
-        # The point of the split. MANAGE_SYSTEM is the audit log, the printer
+        # The point of the split. MANAGE_SYSTEM was the audit log, the printer
         # registry and «скинути явку за день»; HR was refused all three on
-        # 21.08.2026 and is refused them still.
+        # 21.08.2026 and is refused them still — including after 24.09.2026,
+        # when the journal and the printers each got a right of their own.
         assert Permission.MANAGE_SYSTEM not in permissions_for_role("hr")
+        assert Permission.VIEW_ACTION_LOGS not in permissions_for_role("hr")
+        assert Permission.MANAGE_PRINTERS not in permissions_for_role("hr")
 
     async def test_hr_can_read_the_list_of_bundles_to_choose_from(
         self, client, db, make_worker, auth_cookie

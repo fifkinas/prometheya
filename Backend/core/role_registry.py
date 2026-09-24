@@ -233,6 +233,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # bundles whole now that a narrower holder exists for each.
             Permission.ASSIGN_TRADE_POSTS,
             Permission.MANAGE_PRINTERS,
+            # «Журнал» left MANAGE_SYSTEM the same morning, for a right of its
+            # own rather than VIEW_ALL_LOGS (audit 26.08.2026, L-1).
+            Permission.VIEW_ACTION_LOGS,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -300,6 +303,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # bundles whole now that a narrower holder exists for each.
             Permission.ASSIGN_TRADE_POSTS,
             Permission.MANAGE_PRINTERS,
+            # «Журнал» left MANAGE_SYSTEM the same morning, for a right of its
+            # own rather than VIEW_ALL_LOGS (audit 26.08.2026, L-1).
+            Permission.VIEW_ACTION_LOGS,
         ],
     ),
     # The person who settles the working day, one step under the two who own
@@ -320,7 +326,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # The rights are «Операційний день» (owner, 05.09.2026): everything the day
     # needs — attendance across every brigade, people in and out, the foreman
     # panel, reading stock, the control panel — and none of the director's
-    # keys. No ASSIGN_ROLES, no MANAGE_SYSTEM (the audit log, the printers,
+    # keys. No ASSIGN_ROLES, no MANAGE_SYSTEM (the settings, the kiosk password,
     # «скинути явку за день»), no EXPORT_SALARY, no DELETE_WORKERS: archiving
     # is reversible and deleting is not, and the retired bundle of this name
     # did not hold it either. The owner ticks anything else in «Системні ролі»
@@ -334,7 +340,14 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # and those two DO widen the shape, on purpose: they are new capabilities,
     # not a split, and the tables, the current article and the defect shelf
     # are the operational day's work if anything is. Still none of the
-    # director's keys — the shop floor is not the audit log.
+    # director's keys.
+    #
+    # The printers and the action journal joined on 24.09.2026 («Р-16»), when
+    # both were split off MANAGE_SYSTEM: rank 5 holds every right the batch
+    # adds. The journal is the one read here that the bundle never had -- a
+    # shift lead now sees who changed what overnight, which is the question
+    # the plant asks him in the morning. It is VIEW_ACTION_LOGS, never
+    # VIEW_ALL_LOGS widened: a foreman holds that one, and must not read this.
     "shift_lead": RoleRecord(
         code="shift_lead",
         label_uk="Керівник зміни",
@@ -364,6 +377,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # printer that stopped.
             Permission.ASSIGN_TRADE_POSTS,
             Permission.MANAGE_PRINTERS,
+            Permission.VIEW_ACTION_LOGS,
         ],
     ),
     "sub_admin": RoleRecord(
@@ -402,7 +416,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     #
     # MANAGE_POSTS joined on 21.08.2026. She registers everybody, so she is the
     # one who finds out a post is missing — and the alternative was handing her
-    # MANAGE_SYSTEM, which is the audit log and the printer registry too.
+    # MANAGE_SYSTEM, which was the audit log and the printer registry too
+    # (since 24.09.2026 each has a right of its own; she holds neither).
     #
     # OVERRIDE_ATTENDANCE joined on 22.08.2026 for the same reason it left
     # «Бригадир»: correcting the calendar IS the HR manager's work, and it was

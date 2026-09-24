@@ -103,7 +103,9 @@ describe('CabinetPrintTargets — «Посада»', () => {
         await user.click(screen.getByRole('button', { name: /Шевчук Андрій/ }));
 
         expect(screen.getByLabelText('Посада')).toBeEnabled();
-        expect(screen.getByText(/Посаду цієї людини ви змінюєте в полі «Посада»/)).toBeInTheDocument();
+        expect(
+            screen.getByText(/Посаду цієї людини ви змінюєте в полі «Посада»/),
+        ).toBeInTheDocument();
     });
 
     it('names the post the person wears when it is not one of his to assign', async () => {
