@@ -44,6 +44,25 @@ export const useUpdateAttendanceMutation = () => {
     });
 };
 
+/**
+ * «Зняти відмітку»: the row goes back to «Не відмічено» («Р-5»).
+ *
+ * `onSettled`, not `onSuccess`: the dashboard drops the row from its cache
+ * before the server answers, so a refusal — a locked day, a shift somebody
+ * closed a second ago — has to bring it back, and a success has to confirm
+ * that the row really is gone rather than leave the screen believing it.
+ */
+export const useClearAttendanceMutation = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ shiftId, workerId }: { shiftId: number; workerId: number }) =>
+            foremanApi.clearAttendance(shiftId, workerId),
+        onSettled: () => {
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+        },
+    });
+};
+
 export const useAddWorkLogMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({

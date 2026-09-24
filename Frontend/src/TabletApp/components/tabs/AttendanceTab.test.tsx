@@ -157,6 +157,8 @@ function renderTab(overrides: {
     justMarked?: number[];
     /** What each presence tab says it holds. */
     tabCounts?: { present: number; absent: number };
+    /** «Зняти відмітку» («Р-5»); absent means the button is not drawn at all. */
+    clearAttendance?: (workerId: number) => void;
 }) {
     // WorkerInfoModal inside the tab pulls useConfirm, the two presence
     // switches pull a query and a toast, so all three providers wrap it.
@@ -178,6 +180,7 @@ function renderTab(overrides: {
                         managementSpecs={new Set<string>()}
                         othersComments={overrides.othersComments ?? []}
                         toggleAttendance={vi.fn()}
+                        clearAttendance={overrides.clearAttendance}
                         handleHoursChange={vi.fn()}
                         handleHoursBlur={vi.fn()}
                         handleMinutesChange={vi.fn()}
@@ -1013,5 +1016,54 @@ describe('AttendanceTab moves its filters to the thumb', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Відкрити фільтри' }));
 
         expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Зняти відмітку» («Р-5», owner 20.09.2026).
+ *
+ * The switch flips present against absent and every write path upserts, so a
+ * person marked by mistake could only be recorded as an absence — a different
+ * fact, and one payroll pays out. «Не відмічено» is a state this list already
+ * draws; until now nothing could put anybody back into it.
+ */
+describe('AttendanceTab lets a mark be taken off', () => {
+    it('offers it on a marked row and calls back with the person', async () => {
+        const clear = vi.fn();
+        renderTab({ attendance: { 5: markedRecord }, clearAttendance: clear });
+
+        await userEvent.click(
+            screen.getByRole('button', { name: 'Зняти відмітку: Іван Коментований' }),
+        );
+
+        expect(clear).toHaveBeenCalledWith(5);
+    });
+
+    it('offers nothing on a row nobody has marked', () => {
+        renderTab({ attendance: {}, clearAttendance: vi.fn() });
+
+        expect(
+            screen.queryByRole('button', { name: 'Зняти відмітку: Іван Коментований' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('offers nothing on a mark the director settled', () => {
+        renderTab({
+            attendance: { 5: { ...markedRecord, lockedAt: '2026-09-24T06:00:00+03:00' } },
+            clearAttendance: vi.fn(),
+        });
+
+        expect(
+            screen.queryByRole('button', { name: 'Зняти відмітку: Іван Коментований' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('draws no button at all where the screen cannot clear a mark', () => {
+        // The read-only shift view and the older callers pass no handler.
+        renderTab({ attendance: { 5: markedRecord } });
+
+        expect(
+            screen.queryByRole('button', { name: 'Зняти відмітку: Іван Коментований' }),
+        ).not.toBeInTheDocument();
     });
 });

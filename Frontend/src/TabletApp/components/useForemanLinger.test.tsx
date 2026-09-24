@@ -68,6 +68,7 @@ const updateAttendance = vi.fn();
 
 vi.mock('@/features/foreman/api/foremanMutations', () => ({
     useUpdateAttendanceMutation: () => ({ mutate: updateAttendance }),
+    useClearAttendanceMutation: () => ({ mutate: vi.fn() }),
     useSyncShiftMutation: () => ({ mutateAsync: vi.fn() }),
     useDeleteWorkerMutation: () => ({ mutateAsync: vi.fn() }),
     useReopenShiftMutation: () => ({ mutateAsync: vi.fn() }),

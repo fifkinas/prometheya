@@ -7,6 +7,7 @@ import { todayLocalISO } from '@/lib/date';
 import { ApiError } from '@/api/client';
 import { useWorkersQuery, useCurrentShiftQuery } from '@/features/foreman/api/foremanQueries';
 import {
+    useClearAttendanceMutation,
     useUpdateAttendanceMutation,
     useSyncShiftMutation,
     useDeleteWorkerMutation,
@@ -60,6 +61,7 @@ export function useForemanDashboard({
     const { data: shiftData, isError: isShiftError } = useCurrentShiftQuery(foremanCode, enabled);
 
     const updateAttMut = useUpdateAttendanceMutation();
+    const clearAttMut = useClearAttendanceMutation();
     const syncShiftMut = useSyncShiftMutation();
     const deleteWorkerMut = useDeleteWorkerMutation();
     const reopenShiftMut = useReopenShiftMutation();
@@ -274,6 +276,49 @@ export function useForemanDashboard({
             if (error instanceof ApiError) showStatus(error.message, 'error');
         },
         [showStatus],
+    );
+
+    /**
+     * «Зняти відмітку» — the row goes back to «Не відмічено» («Р-5», 20.09.2026).
+     *
+     * Not the same as marking somebody absent. Until this existed the switch
+     * only flipped present against absent, so a person marked by mistake could
+     * be recorded as an absence and nothing else — a decision payroll pays out,
+     * and one that the merge reads as a foreman's answer about that day.
+     *
+     * A draft shift only. On a submitted one the mark path already offers
+     * «Відкликати і змінити», and offering the same conversation here would put
+     * a second recall dialog behind a button whose whole point is that it is one
+     * tap; the foreman recalls first, the same way he does to change hours.
+     */
+    const clearAttendance = useCallback(
+        (workerId: number) => {
+            if (!currentShiftId || refuseIfLocked(workerId)) return;
+            if (shiftStatus === 'closed' || shiftStatus === 'exported') {
+                showStatus('Зміну вже здано — спершу відкличте звіт', 'warning');
+                return;
+            }
+            queryClient.setQueryData<CurrentShift>(foremanKeys.currentShift(), (oldData) =>
+                oldData
+                    ? {
+                          ...oldData,
+                          attendances: (oldData.attendances || []).filter(
+                              (a) => a.worker_id !== workerId,
+                          ),
+                      }
+                    : oldData,
+            );
+            clearAttMut.mutate({ shiftId: currentShiftId, workerId }, { onError: reportMarkError });
+        },
+        [
+            clearAttMut,
+            currentShiftId,
+            queryClient,
+            refuseIfLocked,
+            reportMarkError,
+            shiftStatus,
+            showStatus,
+        ],
     );
 
     const sendMark = useCallback(
@@ -734,6 +779,7 @@ export function useForemanDashboard({
         state: { shiftStatus, submittedAt, statusMsg: visibleStatus, attendance, currentShiftId },
         actions: {
             toggleAttendance,
+            clearAttendance,
             handleHoursChange,
             handleHoursBlur,
             handleMinutesChange,

@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { Lock, MessageSquare, Search, SlidersHorizontal } from 'lucide-react';
+import { Lock, MessageSquare, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import type { OtherForemanComment, WorkerInfo } from '@/types';
 import { getWorkerSpec, tradeGroupOf } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
@@ -90,6 +90,14 @@ interface AttendanceTabProps {
     /** Notes other foremen left today — read-only in the comment modal. */
     othersComments: OtherForemanComment[];
     toggleAttendance: (workerId: number) => void;
+    /**
+     * «Зняти відмітку» — back to «Не відмічено», not to «Відсутній» («Р-5»).
+     *
+     * Optional so the read-only shift view and the tests that render this tab
+     * without the dashboard behind it keep working; the button is drawn only
+     * when it is passed.
+     */
+    clearAttendance?: ((workerId: number) => void) | undefined;
     handleHoursChange: (workerId: number, value: string) => void;
     handleHoursBlur: (workerId: number) => void;
     handleMinutesChange: (workerId: number, value: number) => void;
@@ -109,6 +117,7 @@ export default function AttendanceTab({
     managementSpecs,
     othersComments,
     toggleAttendance,
+    clearAttendance,
     handleHoursChange,
     handleHoursBlur,
     handleMinutesChange,
@@ -675,6 +684,26 @@ export default function AttendanceTab({
                                         aria-hidden="true"
                                         className="h-6 w-px shrink-0 bg-line"
                                     />
+
+                                    {/* Only on a row that carries a mark, and
+                                            never on one the director settled.
+                                            Marked by mistake used to have one
+                                            way out — «Відсутній» — which is a
+                                            different fact and one payroll pays
+                                            out («Р-5»). No confirm: the next
+                                            tap on the switch marks them again. */}
+                                    {clearAttendance && !isUnmarked && !isLocked && (
+                                        <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            className="shrink-0 text-ink-subtle"
+                                            aria-label={`Зняти відмітку: ${w.full_name}`}
+                                            title="Зняти відмітку"
+                                            onClick={() => clearAttendance(w.id)}
+                                        >
+                                            <RotateCcw size={16} aria-hidden="true" />
+                                        </Button>
+                                    )}
 
                                     <Button
                                         variant="ghost"

@@ -355,6 +355,15 @@ export const foremanApi = {
             ...(comment !== undefined && { comment }),
         }),
 
+    /**
+     * Take the mark off entirely — the person goes back to «Не відмічено».
+     *
+     * Not the same as marking somebody absent, which is a decision payroll pays
+     * out. Until «Р-5» (20.09.2026) there was no way back from a mark at all.
+     */
+    clearAttendance: (shiftId: number, workerId: number) =>
+        api.delete<{ status: string }>(`/api/v1/foreman/shift/${shiftId}/attendance/${workerId}`),
+
     // battery_name and is_defect are part of the payload on purpose: the backend
     // stores both, and for months the client sent neither — every entry landed as
     // battery "Невідомо" with is_defect NULL, so reports lost the battery column

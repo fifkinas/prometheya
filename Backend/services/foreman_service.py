@@ -1370,7 +1370,37 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
 
 
 async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, foreman: Worker) -> None:
-    """Write the payload's attendance over whatever the shift already holds."""
+    """Write the payload's attendance over whatever the shift already holds.
+
+    **A submit is the whole book («Р-5», owner 20.09.2026).** It used not to be:
+    the rows were upserted by `(shift_id, worker_id)` and nothing ever removed
+    one, so a mark made in a first submit outlived a second submit that left the
+    person out. Reopen a shift, hand in fewer people, and the first version's
+    marks were still in the shift and still in the export. Whoever the payload
+    does not name is now deleted from this shift, with one `AttendanceHistory`
+    row each so the removal is as traceable as the mark was.
+
+    Four kinds of row are spared, and each for a reason that is not a preference:
+
+    - **the ones the payload was forced to omit.** Off-roster and tombstoned ids
+      are dropped above rather than refused, so their absence from `by_worker`
+      says nothing about what the foreman decided.
+    - **a day the director settled** (`locked_at`). The same rule the upsert's
+      own `WHERE` carries: this panel does not rewrite an override, and deleting
+      one would be the loudest form of rewriting it.
+    - **the foreman's own row.** `_ensure_self_attendance` owns it and runs right
+      after this function; the client filters him out of the payload, so without
+      this his hours would be deleted and re-seeded at the default on every
+      resubmit.
+    - **an auto-self row** (`is_auto_self`). Placed for somebody by the act of
+      submitting rather than by a decision about them, and never in the payload.
+
+    A payload that lost every entry to the drops above returns before reaching
+    here, deliberately: an empty book is indistinguishable from a client that
+    sent nothing, and «delete every mark in the shift» is too much to infer from
+    silence. Clearing a shift on purpose is «Скинути явку» and the director's own
+    reset, both of which say so.
+    """
     # Last entry wins if the payload names a worker twice. A queue replayed
     # from IndexedDB can carry the same worker more than once, and
     # ON CONFLICT DO UPDATE refuses to touch one row twice in a statement --
@@ -1478,6 +1508,73 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
             # Python is the select-then-write race invariant 8 exists to stop.
             where=Attendance.locked_at.is_(None),
         )
+    )
+
+    await _delete_rows_the_payload_left_out(
+        db, shift, foreman, spared=set(by_worker) | set(off_roster) | set(tombstoned)
+    )
+
+
+async def _delete_rows_the_payload_left_out(
+    db: AsyncSession, shift: Shift, foreman: Worker, *, spared: set[int]
+) -> None:
+    """The second half of «a submit is the whole book» — see `_upsert_attendance`.
+
+    Separate function because the exclusions are the whole content of the rule
+    and reading them in one place is the only way to check them. One SELECT to
+    name whose marks are going (the history line is worth the row), then one
+    DELETE with the same predicate — the select-then-write race invariant 8
+    warns about cannot bite here: a row that appears between the two is one the
+    DELETE simply also removes, and one that vanishes leaves a history line for a
+    removal somebody else performed in the same breath, which is true either way.
+    """
+    doomed = (
+        select(Attendance.id, Attendance.worker_id, Attendance.is_present, Attendance.hours)
+        .where(
+            Attendance.shift_id == shift.id,
+            Attendance.locked_at.is_(None),
+            Attendance.is_auto_self.is_(False),
+            Attendance.worker_id != foreman.id,
+            # Never empty: every early return above fires on an empty payload.
+            Attendance.worker_id.notin_(spared),
+        )
+        .order_by(Attendance.worker_id)
+    )
+    rows = (await db.execute(doomed)).all()
+    if not rows:
+        return
+    worker_ids = [row.worker_id for row in rows]
+
+    # `AdminActionLog` and not `AttendanceHistory`, for one reason that is worth
+    # writing down rather than looking up later: `ck_attendance_history_action`
+    # admits four literals, all of them the director's, and widening it is a
+    # migration — which this batch deliberately does not carry. The per-person
+    # line belongs on the dossier's attendance history and should move there
+    # with the first migration of this batch; until then the plant journal has it.
+    names = await db.execute(select(Worker.id, Worker.full_name).where(Worker.id.in_(worker_ids)))
+    name_by_id = {row.id: row.full_name for row in names}
+    listed = ", ".join(
+        f"{name_by_id.get(row.worker_id, row.worker_id)} ({row.hours} год)"
+        if row.is_present
+        else f"{name_by_id.get(row.worker_id, row.worker_id)} (відсутній)"
+        for row in rows
+    )
+    db.add(
+        AdminActionLog(
+            admin_name=foreman.full_name,
+            action_type="Явка",
+            description=(
+                f"Повторна здача зміни #{shift.id} за {shift.date.strftime('%d.%m.%Y')}: "
+                f"знято відмітки, яких немає у новій здачі — {listed}"
+            ),
+        )
+    )
+    await db.execute(delete(Attendance).where(Attendance.id.in_([row.id for row in rows])))
+    logger.info(
+        "[SHIFT] Shift %s: removed %s attendance row(s) absent from the resubmit by foreman %s",
+        shift.id,
+        len(rows),
+        foreman.id,
     )
 
 
@@ -1684,6 +1781,82 @@ async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, dat
     `marked_at`, the lock and the tombstone, and they would drift.
     """
     await write_attendance_row(db, shift_id, worker_id, data)
+    await _touch_shift_activity(db, shift_id)
+    await db.commit()
+
+
+async def clear_attendance(db: AsyncSession, shift_id: int, worker_id: int, actor: Worker) -> None:
+    """Take one mark off the shift entirely, and commit («Р-5», 20.09.2026).
+
+    The panel could mark a person present or absent and never un-mark them: the
+    switch flips between the two, and every write path upserts. So a person
+    marked by mistake could only be turned into an absence — a different fact,
+    which the export pays out and the merge reads as a foreman's decision. The
+    owner's report was the visible half of that: reopen a shift, hand in fewer
+    people, and the first version's marks are still there.
+
+    «Absent» and «not marked» are two states this screen already draws
+    differently («Відсутній» against «Не відмічено»), and now both are reachable.
+
+    Refuses exactly what the mark path refuses: a day the director has settled
+    (`locked_at`) and a shift this person may not edit — the route checks the
+    second before calling. A row that is not there is not an error: the button
+    is one tap away from a row somebody else may have cleared a second ago, and
+    «нічого не сталося» is the honest answer to «зніміть відмітку» when the mark
+    is already gone.
+    """
+    # One statement with the lock in its WHERE, then the outcome read back —
+    # the shape `lock_attendance_row` uses a few functions down, and for the
+    # same reason: a director locking the day between a check and a delete
+    # would otherwise slip through.
+    gone = (
+        await db.execute(
+            delete(Attendance)
+            .where(
+                Attendance.shift_id == shift_id,
+                Attendance.worker_id == worker_id,
+                Attendance.locked_at.is_(None),
+            )
+            .returning(Attendance.is_present, Attendance.hours)
+        )
+    ).first()
+    if gone is None:
+        # Either there was no row, or the one there is locked. Only the second
+        # is something to say, and it is the same sentence the mark path gives.
+        still_there = (
+            await db.execute(
+                select(Attendance.locked_at).where(
+                    Attendance.shift_id == shift_id, Attendance.worker_id == worker_id
+                )
+            )
+        ).scalar_one_or_none()
+        if still_there is not None:
+            raise AttendanceLockedError(
+                "Явку цього працівника закріпив керівник — зняти її може лише він"
+            )
+        return
+
+    # See `_delete_rows_the_payload_left_out` for why this is the plant journal
+    # and not `AttendanceHistory`: the latter's CHECK admits four literals, all
+    # the director's, and widening it is a migration this batch does not carry.
+    shift_date = (
+        await db.execute(select(Shift.date).where(Shift.id == shift_id))
+    ).scalar_one_or_none()
+    name = (
+        await db.execute(select(Worker.full_name).where(Worker.id == worker_id))
+    ).scalar_one_or_none()
+    was = f"{gone.hours} год" if gone.is_present else "відсутній"
+    day = shift_date.strftime("%d.%m.%Y") if shift_date else "?"
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type="Явка",
+            description=(
+                f"Знято відмітку: {name or worker_id} за {day} (було: {was}). "
+                "Людина знову «Не відмічена»"
+            ),
+        )
+    )
     await _touch_shift_activity(db, shift_id)
     await db.commit()
 

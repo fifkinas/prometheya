@@ -505,6 +505,27 @@ async def update_attendance(
     return {"status": "success"}
 
 
+@router.delete("/shift/{shift_id}/attendance/{worker_id}")
+async def clear_attendance(
+    shift_id: int,
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
+):
+    """Take a mark off the shift, returning the person to «Не відмічено» («Р-5»).
+
+    The twin of the PUT above and gated identically. Before 20.09.2026 there was
+    no way back from a mark: the switch flips present against absent, and «marked
+    by mistake» could only be recorded as an absence, which payroll then pays out
+    as one.
+    """
+    await foreman_service.assert_can_edit_shift(db, shift_id, current_user)
+    await foreman_service.assert_worker_on_roster(db, current_user, worker_id)
+    await foreman_service.clear_attendance(db, shift_id, worker_id, current_user)
+    await manager.notify_dashboard("attendance")
+    return {"status": "success"}
+
+
 @router.post("/shift/{shift_id}/log")
 async def add_work_log(
     shift_id: int,
