@@ -225,6 +225,17 @@ export const SessionCheckSchema = z.object({
      */
     assignable_posts: z.array(z.object({ code: z.string(), label_uk: z.string() })).optional(),
     /**
+     * The control-panel sections this bundle opens («Р-16», 24.09.2026) —
+     * nav ids, or null for «every section its rights allow», the rule before
+     * the column existed. A list only narrows: the nav still draws a section
+     * for the right that section's routes check, and an id it does not know
+     * is skipped.
+     *
+     * Optional like the fields above: absent reads as null, so yesterday's
+     * server leaves every panel exactly as it was.
+     */
+    sections: z.array(z.string()).nullable().optional(),
+    /**
      * Whether this person may answer «Не пройшов стажування» («К-N16b»).
      *
      * The owner, 12.09.2026: brigadier and above. «Старший» holds the right

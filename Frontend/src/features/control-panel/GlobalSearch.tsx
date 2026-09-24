@@ -34,6 +34,12 @@ interface GlobalSearchProps {
     materials: Material[];
     /** Everything this viewer is allowed to hold; results outside are not offered. */
     permissions: string[];
+    /**
+     * The sections this viewer's nav draws. A result lands in a section, so a
+     * section the bundle was narrowed away from («Р-16») offers no results even
+     * where the right behind it is held. Absent reads as «every section».
+     */
+    sections?: readonly TabId[];
     onGo: (target: SearchTarget) => void;
 }
 
@@ -70,18 +76,21 @@ export default function GlobalSearch({
     workers,
     materials,
     permissions,
+    sections,
     onGo,
 }: GlobalSearchProps) {
     const [query, setQuery] = useState('');
     const [cursor, setCursor] = useState(0);
     const listRef = useRef<HTMLDivElement>(null);
 
-    const canSeePeople = permissions.includes('view_all_logs');
-    const can = (permission: string) => permissions.includes(permission);
-    const canSeeBatteries = can('view_all_logs');
-    const canSeeWarehouse = can('view_warehouse');
-    const canSeePosts = can('manage_posts');
-    const canSeePrinters = can('manage_printers');
+    const opens = (section: TabId) => !sections || sections.includes(section);
+    const can = (permission: string, section: TabId) =>
+        permissions.includes(permission) && opens(section);
+    const canSeePeople = can('view_all_logs', 'people');
+    const canSeeBatteries = can('view_all_logs', 'batteries');
+    const canSeeWarehouse = can('view_warehouse', 'warehouse');
+    const canSeePosts = can('manage_posts', 'main');
+    const canSeePrinters = can('manage_printers', 'printers');
 
     const { data: batteries = [] } = useQuery({
         queryKey: directorKeys.batteries(),

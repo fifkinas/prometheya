@@ -50,6 +50,7 @@ class RoleRecord:
 
     __slots__ = (
         "code",
+        "control_panel_sections",
         "display_order",
         "is_builtin",
         "is_management",
@@ -71,6 +72,7 @@ class RoleRecord:
         is_management: bool = False,
         long_session: bool = False,
         is_post_base: bool = False,
+        control_panel_sections: Iterable[str] | None = None,
     ) -> None:
         self.code = code
         self.label_uk = label_uk
@@ -80,6 +82,10 @@ class RoleRecord:
         self.is_management = is_management
         self.long_session = long_session
         self.is_post_base = is_post_base
+        # None = every section the rights allow; a tuple narrows that («Р-16»).
+        self.control_panel_sections = (
+            None if control_panel_sections is None else tuple(control_panel_sections)
+        )
         self.permissions = ordered_permissions(permissions)
 
 
@@ -577,7 +583,7 @@ async def _read_roles(db: AsyncSession) -> dict[str, RoleRecord]:
         granted.setdefault(role_code, []).append(permission)
 
     # Columns, not the entity: this runs on every registry refresh and needs
-    # seven fields, so there is no reason to build Role objects and no reason
+    # nine fields, so there is no reason to build Role objects and no reason
     # for the identity map to hold them afterwards.
     rows = (
         await db.execute(
@@ -590,6 +596,7 @@ async def _read_roles(db: AsyncSession) -> dict[str, RoleRecord]:
                 Role.is_management,
                 Role.long_session,
                 Role.is_post_base,
+                Role.control_panel_sections,
             )
         )
     ).all()
@@ -603,6 +610,7 @@ async def _read_roles(db: AsyncSession) -> dict[str, RoleRecord]:
             is_management=bool(row.is_management),
             long_session=bool(row.long_session),
             is_post_base=bool(row.is_post_base),
+            control_panel_sections=row.control_panel_sections,
             permissions=granted.get(row.code, []),
         )
         for row in rows
@@ -720,6 +728,16 @@ def permissions_for_role(code: str | None) -> tuple[Permission, ...]:
 def role_rank(code: str | None) -> int:
     role = get_role(code)
     return role.rank if role else 0
+
+
+def panel_sections_for_role(code: str | None) -> list[str] | None:
+    """The control-panel sections a bundle opens, or None for «every one its
+    rights allow» («Р-16», 24.09.2026). Never a widening: the client still
+    draws a section only when the bundle holds that section's own right."""
+    role = get_role(code)
+    if role is None or role.control_panel_sections is None:
+        return None
+    return list(role.control_panel_sections)
 
 
 def role_label(code: str | None) -> str:

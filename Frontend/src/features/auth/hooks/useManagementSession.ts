@@ -107,5 +107,8 @@ export function useManagementSession(requiredPermission?: string) {
         // this person wants their screens to look. Anything deeper in the tree
         // reads `useUiSettings`, which shares this query and cannot navigate.
         uiSettings: data?.ui_settings ?? UI_SETTINGS_DEFAULTS,
+        // The control-panel sections the bundle was narrowed to («Р-16»), or
+        // null for every one its rights allow.
+        sections: data?.status === 'success' ? (data.sections ?? null) : null,
     };
 }

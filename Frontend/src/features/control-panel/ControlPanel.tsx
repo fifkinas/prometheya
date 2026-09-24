@@ -52,6 +52,7 @@ export default function ControlPanel() {
         permissions,
         printFor,
         guards,
+        sections,
     } = useManagementSession('access_control_panel');
     const logout = useLogout();
 
@@ -74,8 +75,15 @@ export default function ControlPanel() {
     // The persisted tab may name a section this session cannot see (e.g.
     // «Журнал» remembered from before manage_system was revoked) — fall back
     // to the first visible section rather than an empty panel.
+    //
+    // Two conditions, both the server's: the section's own right, and — when
+    // the bundle was narrowed in the database («Р-16», 24.09.2026; the group
+    // leader's base is) — its id on the bundle's list. The list never widens:
+    // a section it names but the rights do not open stays hidden.
     const visibleNav = NAV.filter(
-        (item) => !item.permission || permissions.includes(item.permission),
+        (item) =>
+            (!item.permission || permissions.includes(item.permission)) &&
+            (!sections || sections.includes(item.id)),
     );
     // Nothing at all is a state of its own, and it is reachable: every section
     // in NAV carries a right, and `access_control_panel` opens none of them —
@@ -155,7 +163,7 @@ export default function ControlPanel() {
 
     return (
         <AppShell
-            nav={NAV}
+            nav={visibleNav}
             active={activeTab}
             onSelect={(id) => setActiveTab(id as TabId)}
             title={NAV.find((n) => n.id === activeTab)?.label ?? 'Панель керування'}
@@ -210,6 +218,7 @@ export default function ControlPanel() {
                 workers={dashboardData.workers}
                 materials={dashboardData.materials}
                 permissions={permissions}
+                sections={visibleNav.map((item) => item.id)}
                 onGo={goToHit}
             />
 

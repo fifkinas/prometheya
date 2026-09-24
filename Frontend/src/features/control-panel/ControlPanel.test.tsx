@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,12 +15,25 @@ vi.mock('@/features/control-panel/sections/useDirectorData', () => ({
 vi.mock('@/features/auth/hooks/useLogout', () => ({ useLogout: () => vi.fn() }));
 
 // The shell is chrome, and every section is its own test file. What this file
-// is about is the one thing ControlPanel itself decides: which section, if any,
-// this person lands on.
+// is about is what ControlPanel itself decides: which sections the shell is
+// handed, and which one, if any, this person lands on.
 vi.mock('@/components/layout/AppShell', () => ({
-    default: ({ title, children }: { title: string; children: ReactNode }) => (
+    default: ({
+        title,
+        nav,
+        children,
+    }: {
+        title: string;
+        nav: { id: string; label: string }[];
+        children: ReactNode;
+    }) => (
         <div>
             <h1>{title}</h1>
+            <ul aria-label="Розділи">
+                {nav.map((item) => (
+                    <li key={item.id}>{item.label}</li>
+                ))}
+            </ul>
             {children}
         </div>
     ),
@@ -47,7 +60,11 @@ vi.mock('@/features/control-panel/sections/InstructionsTab', () => ({ default: (
 vi.mock('@/features/control-panel/sections/SystemTab', () => ({ default: () => null }));
 
 /** What check-session answers for whoever opened the panel. */
-function withSession(permissions: string[], printFor: 'plant' | 'trade' | 'nobody' = 'nobody') {
+function withSession(
+    permissions: string[],
+    printFor: 'plant' | 'trade' | 'nobody' = 'nobody',
+    sections: string[] | null = null,
+) {
     vi.mocked(useManagementSession).mockReturnValue({
         isLoading: false,
         isReady: true,
@@ -58,6 +75,7 @@ function withSession(permissions: string[], printFor: 'plant' | 'trade' | 'nobod
         permissions,
         printFor,
         guards: null,
+        sections,
     } as unknown as ReturnType<typeof useManagementSession>);
 }
 
@@ -135,5 +153,50 @@ describe('ControlPanel and the print tab', () => {
         render(<ControlPanel />);
 
         expect(screen.getByText('printFor:nobody')).toBeInTheDocument();
+    });
+});
+
+/**
+ * The group leader's panel, narrowed in the database to three sections
+ * («Р-16», 24.09.2026). Her bundle still holds view_all_logs — the foreman's
+ * panel needs it — so the rights alone would draw «Люди» and «Батареї» too.
+ */
+describe('ControlPanel narrowed to a list of sections', () => {
+    const LEADER = [
+        'access_control_panel',
+        'view_all_logs',
+        'manage_printers',
+        'view_action_logs',
+        'print_labels',
+    ];
+
+    it('draws only the sections on the list', () => {
+        withSession(LEADER, 'nobody', ['main', 'printers', 'audit']);
+        render(<ControlPanel />);
+
+        const nav = within(screen.getByRole('list', { name: 'Розділи' }));
+        expect(nav.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+            'Огляд',
+            'Принтери',
+            'Журнал',
+        ]);
+    });
+
+    it('never widens past the rights: a listed section without its right stays hidden', () => {
+        withSession(['access_control_panel', 'view_all_logs'], 'nobody', ['main', 'printers']);
+        render(<ControlPanel />);
+
+        const nav = within(screen.getByRole('list', { name: 'Розділи' }));
+        expect(nav.queryByText('Принтери')).not.toBeInTheDocument();
+        expect(screen.getByText('main-tab-stub')).toBeInTheDocument();
+    });
+
+    it('falls back to every section the rights allow when the list is absent', () => {
+        withSession(LEADER);
+        render(<ControlPanel />);
+
+        const nav = within(screen.getByRole('list', { name: 'Розділи' }));
+        expect(nav.getByText('Люди')).toBeInTheDocument();
+        expect(nav.getByText('Батареї')).toBeInTheDocument();
     });
 });

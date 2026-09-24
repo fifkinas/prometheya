@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 
 from core.permissions import PERMISSION_LABELS, Permission
 from core.print_roles import PRINT_ROLE_BY_POST
-from core.role_registry import BUILTIN_ROLES, SUPERVISOR_RANK
+from core.role_registry import BUILTIN_ROLES, SUPERVISOR_RANK, refresh_roles
 from main import CONSTRAINT_MESSAGES
 from services.foreman_service import SENIOR_TRADES
 
@@ -352,3 +352,38 @@ class TestWhatTheSeedLeftBehind:
             db, "SELECT count(*) FROM roles WHERE cardinality(control_panel_sections) = 0"
         )
         assert emptied == 0
+
+
+class TestTheSessionShipsTheSections:
+    """The nav filters on the list the session ships and on nothing else, so the
+    sections a bundle was narrowed to in the database are the ones drawn."""
+
+    async def test_the_group_leader_is_shipped_the_three_sections_seeded(
+        self, db, client, make_worker, auth_cookie
+    ):
+        lead_base = await one(
+            db,
+            "SELECT default_role_code FROM specializations WHERE code = :post",
+            post=MIGRATION.LEAD_POST,
+        )
+        await refresh_roles(db)
+        # A post clone is not a management code, so the fixture links no
+        # Telegram by itself -- and check-session answers nobody without it.
+        leader = await make_worker(
+            lead_base, specialization=MIGRATION.LEAD_POST, tg_chat_id="1000000"
+        )
+
+        res = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(leader))
+
+        assert res.status_code == 200, res.text
+        assert res.json()["sections"] == MIGRATION.LEAD_SECTIONS
+
+    async def test_a_bundle_nobody_narrowed_is_shipped_null(self, client, make_worker, auth_cookie):
+        """Null, not every id: the rule before the column existed is «every
+        section the rights allow», and only the client knows the ids."""
+        director = await make_worker("super_admin")
+
+        res = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(director))
+
+        assert res.status_code == 200, res.text
+        assert res.json()["sections"] is None

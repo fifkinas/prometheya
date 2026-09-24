@@ -17,7 +17,13 @@ from sqlalchemy.future import select
 from core.defects import DEFECT_STAGES
 from core.print_roles import print_role_for
 from core.ratelimit import RateLimit
-from core.role_registry import SUPERVISOR_RANK, password_2fa_roles, role_label, role_rank
+from core.role_registry import (
+    SUPERVISOR_RANK,
+    panel_sections_for_role,
+    password_2fa_roles,
+    role_label,
+    role_rank,
+)
 from core.schemas import AttendanceUpdate, SyncShiftRequest, WorkLogCreate
 from core.security import (
     COOKIE_PARAMS,
@@ -361,6 +367,12 @@ async def check_session(
         # post bundle, which every foreman and senior on the plant wears.
         "rank": rank,
         "permissions": [p.value for p in allowed],
+        # Which control-panel sections this bundle opens («Р-16», 24.09.2026):
+        # null for «every one its rights allow», the rule before the column
+        # existed; a list narrows that and never widens it — the nav still
+        # draws a section only for the right that section's routes check.
+        # The group leader's base is the one bundle seeded a list.
+        "sections": panel_sections_for_role(worker.system_role),
         # «plant» | «trade» | «nobody» — see above.
         "print_for": print_for,
         # The posts the «Посада» control on the cabinet's person list offers,
