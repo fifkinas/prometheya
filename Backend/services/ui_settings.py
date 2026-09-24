@@ -13,6 +13,8 @@ to agree; the alternative is a NULL travelling to the browser as «off» for a
 switch nobody has ever touched.
 """
 
+from datetime import UTC, datetime
+
 from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -71,3 +73,47 @@ async def save(db: AsyncSession, worker_id: int, **values: bool | None) -> dict[
     if row is None:  # pragma: no cover - the upsert above just wrote it
         return dict(DEFAULTS)
     return {name: bool(getattr(row, name)) for name in DEFAULTS}
+
+
+async def seen_changes_at(db: AsyncSession, worker_id: int) -> datetime | None:
+    """The newest «Нововведення» entry this person has marked read («Р-24»).
+
+    None is «never», and the panel then shows every entry once. Kept out of
+    `DEFAULTS`: that dict is switches, and a timestamp is not a switch.
+    """
+    row = await db.get(WorkerUiSettings, worker_id)
+    return row.seen_changes_at if row is not None else None
+
+
+async def mark_changes_seen(db: AsyncSession, worker_id: int, up_to: datetime) -> datetime:
+    """Record that this person has read every entry up to `up_to`.
+
+    `up_to` is the newest entry the panel showed, not the moment «Прочитано»
+    was pressed. An entry reaches the plant with the build that carries it,
+    which can be days after the sentence was written; a read stamped with the
+    clock between those two moments would hide that entry forever. Stamped
+    with the entry's own date, the next entry — written later — is always
+    newer.
+
+    The stamp only moves forward (GREATEST, which Postgres reads past a NULL),
+    so an older bundle on a second device cannot bring back what was read, and
+    it never passes the server's clock, so a hand-made request cannot hide
+    entries that have not been written yet.
+    """
+    stamp = min(up_to, datetime.now(UTC))
+    statement = pg_insert(WorkerUiSettings).values(worker_id=worker_id, seen_changes_at=stamp)
+    await db.execute(
+        statement.on_conflict_do_update(
+            index_elements=[WorkerUiSettings.worker_id],
+            set_={
+                "seen_changes_at": func.greatest(
+                    WorkerUiSettings.seen_changes_at, statement.excluded.seen_changes_at
+                ),
+                "updated_at": func.now(),
+            },
+        )
+    )
+    row = await db.get(WorkerUiSettings, worker_id, populate_existing=True)
+    if row is None or row.seen_changes_at is None:  # pragma: no cover - just written
+        return stamp
+    return row.seen_changes_at

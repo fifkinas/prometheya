@@ -422,6 +422,14 @@ async def check_session(
         # second request racing that paint is a screen that flashes green and
         # then goes plain. A primary-key lookup on a table nothing else reads.
         "ui_settings": await ui_settings.read(db, worker.id),
+        # The newest «Нововведення» entry this person has read («Р-24»); null
+        # shows every entry once. On the session answer for the same reason
+        # as the settings above: the card is drawn on the panel's first paint.
+        "seen_changes_at": (
+            read_up_to.isoformat()
+            if (read_up_to := await ui_settings.seen_changes_at(db, worker.id))
+            else None
+        ),
         # Null on every ordinary session; «К-N15» fills it, and the banner in
         # App.tsx is drawn from it.
         "viewing_as": viewing_as,

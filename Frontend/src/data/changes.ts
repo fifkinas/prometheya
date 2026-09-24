@@ -1,0 +1,80 @@
+/**
+ * «Нововведення» — what changed, in the words of the people it changed for
+ * («Р-24», owner 20.09.2026: management learns about a deploy from the panel,
+ * not from a chat).
+ *
+ * One entry per change a person would notice, added in the same commit as the
+ * change itself, so the sentence reaches the plant with the build that carries
+ * it. `published_at` is when the sentence was written — never ahead of the
+ * clock: the server keeps, per person, the newest entry marked read, and an
+ * entry dated in the future would stay hidden until its date for whoever read
+ * the list before then. A new entry therefore always carries a later time
+ * than every entry already here.
+ *
+ * A typed module rather than JSON: the compiler checks every entry's shape,
+ * and a test checks the order and the dates.
+ */
+export interface ChangeEntry {
+    /** When the sentence was written, with its offset (Kyiv time). */
+    published_at: string;
+    /** One sentence: what changed and where to find it. */
+    text: string;
+}
+
+export const CHANGES: ChangeEntry[] = [
+    {
+        published_at: '2026-09-24T23:00:00+03:00',
+        text: '«Друк → Батареї»: одна вкладка для малої й великої наклейки. Розмір пропонується з картки батареї — поле «Наклейка» в «Батареї → Моделі».',
+    },
+    {
+        published_at: '2026-09-24T23:00:00+03:00',
+        text: '«Батареї → Моделі»: пошук за артикулом і групи за виробником елементів.',
+    },
+    {
+        published_at: '2026-09-24T23:00:00+03:00',
+        text: '«Мій профіль → Пароль для входу»: свій пароль тепер можна змінити самому. Після зміни інші пристрої виходять із системи.',
+    },
+    {
+        published_at: '2026-09-24T23:00:00+03:00',
+        text: '«Оплати»: у вікні дня видно, хто відмітив людину і коли.',
+    },
+    {
+        published_at: '2026-09-24T23:00:00+03:00',
+        text: '«Столи»: людину без телефона можна посадити за стіл кнопкою «Посадити». Якщо за столом довго немає сканувань, бригадири отримують сповіщення; поріг задається там само.',
+    },
+    {
+        published_at: '2026-09-24T23:00:00+03:00',
+        text: '«Довідник посад»: посади згруповані, а нова посада може взяти права іншої посади або конкретної людини — поле «Права як у».',
+    },
+    {
+        published_at: '2026-09-24T23:00:00+03:00',
+        text: '«Системні ролі → Розділи панелі керування»: для кожного набору прав можна обрати, які розділи панелі він бачить.',
+    },
+    {
+        published_at: '2026-09-24T23:00:00+03:00',
+        text: 'Питання про кінець стажування тепер ставиться лише груп лідеру й керівнику зміни, і його можна закрити на годину.',
+    },
+    {
+        published_at: '2026-09-24T23:00:00+03:00',
+        text: 'Старший друкує етикетки лише для своєї ділянки і для себе.',
+    },
+    {
+        published_at: '2026-09-24T23:00:00+03:00',
+        text: 'Явка на планшеті: «Скинути явку» ставить усіх присутніми по 9 годин, а повторна здача зміни знімає відмітки, яких у ній немає.',
+    },
+];
+
+/**
+ * The entries this person has not read yet, newest first.
+ *
+ * `seenAt` null is «never» — everything shows once. Entries written in the
+ * same minute keep the order they have here.
+ */
+export function unseenChanges(seenAt: string | null, entries: ChangeEntry[] = CHANGES) {
+    const seen = seenAt === null ? Number.NEGATIVE_INFINITY : Date.parse(seenAt);
+    return entries
+        .map((entry, index) => ({ entry, index, at: Date.parse(entry.published_at) }))
+        .filter(({ at }) => at > seen)
+        .sort((a, b) => b.at - a.at || a.index - b.index)
+        .map(({ entry }) => entry);
+}

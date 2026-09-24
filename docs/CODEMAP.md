@@ -37,6 +37,7 @@ useful fact about it, so it comes first in the clause.
 - `Frontend/src/MobileAuth` — the worker's phone cabinet: overview, pay, print, instructions, table — `MobileAuth`, `Dashboard`, `AdminDashboard`
 - `Frontend/src/TabletApp` — the wall kiosk a badge unlocks, and the foreman dashboard it also carries — `TabletApp`, `useTabletCore`, `ForemanDashboard`
 - `Frontend/src/api` — the typed server contract: fetchers, zod schemas, cache keys (listed below)
+- `Frontend/src/data` — typed content the bundle ships, checked by the compiler rather than parsed at run time — `CHANGES`, `unseenChanges`
 - `Frontend/src/components` — the shared UI kit and the app shell around every management screen — `AppShell`, `TopBar`, `Sidebar`
 - `Frontend/src/hooks` — cross-feature hooks: persistence, sockets, idle values — `usePersistentState`, `useStationChannel`, `useDashboardChannel`
 - `Frontend/src/lib` — pure helpers with no React in them: roles, dates, validators, plurals — `roles`, `date`, `validators`

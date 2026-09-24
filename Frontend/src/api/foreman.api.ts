@@ -216,6 +216,12 @@ export const SessionCheckSchema = z.object({
     // bundle against today's server. `useUiSettings` supplies the defaults.
     ui_settings: UiSettingsSchema.optional(),
     /**
+     * The newest «Нововведення» entry this person has marked read («Р-24»);
+     * null = never, so every entry shows once. Absent (an older server) means
+     * the card cannot record a read, and is not drawn.
+     */
+    seen_changes_at: z.string().nullable().optional(),
+    /**
      * How far this person may print for somebody else — the whole plant, their
      * own trade, or nobody («Л-1»).
      *

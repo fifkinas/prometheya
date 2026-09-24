@@ -47,6 +47,7 @@ vi.mock('@/components/layout/AppShell', () => ({
     ),
 }));
 vi.mock('@/features/control-panel/GlobalSearch', () => ({ default: () => null }));
+vi.mock('@/features/control-panel/ChangesCard', () => ({ default: () => null }));
 vi.mock('@/features/profile/MyProfileModal', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/widgets/MainTab.tsx', () => ({
     default: () => <div>main-tab-stub</div>,

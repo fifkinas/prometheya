@@ -17,6 +17,7 @@ import {
 import AppShell from '@/components/layout/AppShell';
 
 import GlobalSearch, { type SearchTarget } from '@/features/control-panel/GlobalSearch';
+import ChangesCard from '@/features/control-panel/ChangesCard';
 import MyProfileModal from '@/features/profile/MyProfileModal';
 import { NAV, type TabId } from '@/features/control-panel/nav';
 
@@ -233,6 +234,8 @@ export default function ControlPanel() {
                 sections={visibleNav.map((item) => item.id)}
                 onGo={goToHit}
             />
+
+            <ChangesCard />
 
             {hasNoSection && (
                 <Card padding="md" className="w-full max-w-2xl">

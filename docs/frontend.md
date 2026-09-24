@@ -402,6 +402,32 @@ switch arrives as a `goToJournal` callback threaded down from `ControlPanel`,
 the same way `goToHit` moves the global search between sections: the panel's
 sections are tab state, not URLs.
 
+## «Нововведення»: the same card rule, kept on the account («Р-24»)
+
+`ChangesCard` sits above every section of the panel and follows the rule above —
+it draws nothing unless something is unread, and «Прочитано» closes it. Two
+things differ from `ChangeFeed`, both on purpose:
+
+- **The watermark is on the account, not in the browser.** `ChangeFeed` records
+  that *this screen* has been read; «Нововведення» records that *this person*
+  has been told, and a director who read it at the office must not meet it
+  again on the phone. It rides check-session (`seen_changes_at`), the answer
+  the panel already reads on mount, so the card needs no request of its own.
+  An answer without the field (an older server) draws no card at all — a
+  «Прочитано» that cannot be saved would bring the list back on every load.
+- **The entries are code, not data.** `Frontend/src/data/changes.ts` is a typed
+  module (the compiler checks every entry's shape; `tsconfig` has no
+  `resolveJsonModule`). The rule for writing one: **the entry lands in the same
+  commit as the change it describes**, so it reaches the plant with the build
+  that carries it; `published_at` is when the sentence was written, with its
+  offset, never ahead of the clock, and always later than the entry before it —
+  `changes.test.ts` fails otherwise. One sentence, in the words of the person
+  it changed things for, naming where to find it. A change nobody on the floor
+  or in the office would notice gets no entry.
+
+«Прочитано» sends the newest entry shown, not the time of the press — the
+reason is in `docs/auth.md` («Нововведення» — what this person has already read).
+
 ## A measured indicator needs re-measuring for reasons React cannot see
 
 The `Tabs` pill is one absolutely positioned element moved with a transform, so

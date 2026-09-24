@@ -1224,6 +1224,29 @@ runs every two minutes on every open panel, and `WorkerPhoto` is the precedent.
 Each future setting is one more `NOT NULL` column with a server default and one
 more entry in `DEFAULTS`; there is no JSON blob, and `docs/database.md` has why.
 
+### «Нововведення» — what this person has already read («Р-24», 24.09.2026)
+
+`PUT /auth/changes-seen {up_to}` (`services/ui_settings.mark_changes_seen`)
+writes `worker_ui_settings.seen_changes_at`, and check-session carries it back
+as `seen_changes_at` (null = never read). The entries themselves live in the
+frontend bundle (`Frontend/src/data/changes.ts`); the server keeps one timestamp
+per account and nothing else. Self-scoped like the switches above: no
+`Permission`, `RateLimit("changes_seen", 60, 600)`, no journal line.
+
+- **`up_to` is the newest entry the card showed, never the moment of the
+  press.** An entry reaches the plant with the build that carries it, which can
+  be days after the sentence was written; a stamp taken from the clock between
+  those two moments would hide that entry forever from whoever pressed
+  «Прочитано» in the gap.
+- **The stamp only moves forward** — `GREATEST` in the upsert — so a second
+  device still on yesterday's bundle cannot bring back what was read.
+- **It never passes the server's clock**, so a hand-made request cannot hide
+  entries that have not been written yet.
+- **A naive time is refused** (422, `AwareDatetime`): «21:00» alone is a
+  different moment in Kyiv and on the server's UTC clock.
+
+Tests: `tests/test_changes_seen.py`.
+
 ## «Сповіщення» — who hears what, and what a person may switch off
 
 `GET`/`PUT /auth/notification-prefs` (`services/notification_prefs.py`), the
