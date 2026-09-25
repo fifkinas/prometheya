@@ -58,7 +58,7 @@ from pathlib import Path
 
 import pytest
 
-from core.permissions import Permission
+from core.permissions import Permission, ordered_permissions
 from core.role_registry import (
     BUILTIN_ROLES,
     FULL_AUTHORITY_RANK,
@@ -86,6 +86,13 @@ OPERATIONAL_DAY = (
     Permission.ARCHIVE_WORKERS,
     Permission.SUBMIT_REPORTS,
     Permission.VIEW_WAREHOUSE,
+    # 25.09.2026, a7d2e9c4b163 amended in place («Р-16»): the owner answered
+    # that only rank 5 and above retire a post, and that the requests from
+    # below go to «управляющие смены, директоры». The dictionary opens on this
+    # right, so it left the director's keys below — the one key that did. It
+    # stands here, not at the end: the map lists rights in `Permission`'s
+    # declaration order, and this one is older than everything after it.
+    Permission.MANAGE_POSTS,
     Permission.ACCESS_CONTROL_PANEL,
     # 11.09.2026, e3a9f6c1b724: split off VIEW_ALL_LOGS above, so the shape
     # did not widen — the bundle keeps printing for others as it did.
@@ -113,15 +120,14 @@ OPERATIONAL_DAY = (
 # «скинути явку за день» (the journal and the printers left that key on
 # 24.09.2026 and reach this bundle on their own), the payroll workbook, the
 # irreversible deletion (archiving is reversible and the retired bundle of this
-# name held no DELETE_WORKERS either), the stock, the dictionary, and the two
-# order rights.
+# name held no DELETE_WORKERS either), the stock, and the two order rights.
+# The dictionary was on this list until 25.09.2026 («Р-16», see above).
 NOT_THE_DIRECTORS_KEYS = (
     Permission.ASSIGN_ROLES,
     Permission.MANAGE_SYSTEM,
     Permission.EXPORT_SALARY,
     Permission.DELETE_WORKERS,
     Permission.MANAGE_WAREHOUSE,
-    Permission.MANAGE_POSTS,
     Permission.MANAGE_ORDERS,
     Permission.APPROVE_ORDERS,
     Permission.DELETE_ACTION_LOGS,
@@ -159,7 +165,7 @@ def migration():
 
 
 def test_the_shift_lead_holds_exactly_the_operational_day():
-    """Sixteen rights, in order, and not a seventeenth.
+    """Eighteen rights, in order, and not a nineteenth.
 
     Eleven until 11.09.2026, when PRINT_FOR_OTHERS was split off VIEW_ALL_LOGS
     and every bundle that held both that and PRINT_LABELS kept printing for
@@ -172,6 +178,8 @@ def test_the_shift_lead_holds_exactly_the_operational_day():
     screen appears for a foreman before it appears for the people who answer
     for him. `assign_trade_posts` opens nothing new here; `manage_printers`
     does, because «Принтери» left MANAGE_SYSTEM, which this bundle never held.
+    Eighteen since 25.09.2026: «Журнал» the same way, and `manage_posts`, the
+    owner's answer that the post requests are decided at rank 5 and above.
 
     Equality rather than a subset check: the owner may tick another box in
     «Системні ролі» any morning and that is the point of bundles being data,
@@ -364,7 +372,7 @@ def production_migration():
     return module
 
 
-def test_the_migrations_freeze_the_same_sixteen_rights(
+def test_the_migrations_freeze_the_same_rights(
     migration, print_for_others_migration, production_migration, posts_and_sections_migration
 ):
     """The copies of shape A, compared as text.
@@ -386,22 +394,31 @@ def test_the_migrations_freeze_the_same_sixteen_rights(
     a3f7d1c5e982 appends the two shop-floor rights, in the order `Permission`
     declares them. Four deep since 24.09.2026: a7d2e9c4b163 appends the two
     rights of batch «Р», and seeds them here by code because this bundle is one
-    of the three the batch's own rank rule names.
+    of the three the batch's own rank rule names. The same file seeds
+    `manage_posts` here since its in-place amendment of 25.09.2026.
     """
     shipped = [permission.value for permission in BUILTIN_ROLES[SHIFT_LEAD].permissions]
+
+    # Put back into declaration order, which is how the map lists them:
+    # `manage_posts` is older than the rights appended before it here.
+    def declared(codes: list[str]) -> list[str]:
+        return [p.value for p in ordered_permissions(Permission(code) for code in codes)]
 
     assert SHIFT_LEAD in print_for_others_migration.BUILTIN_HOLDERS
     assert SHIFT_LEAD in production_migration.BUILTIN_HOLDERS
     assert SHIFT_LEAD in posts_and_sections_migration.TRADE_ASSIGNERS
     assert SHIFT_LEAD in posts_and_sections_migration.FULL_AUTHORITY
-    assert shipped == [
-        *migration.SHIFT_LEAD_PERMISSIONS,
-        print_for_others_migration.PRINT_FOR_OTHERS,
-        *production_migration.RIGHTS,
-        posts_and_sections_migration.ASSIGN_TRADE_POSTS,
-        posts_and_sections_migration.MANAGE_PRINTERS,
-        posts_and_sections_migration.VIEW_ACTION_LOGS,
-    ]
+    assert shipped == declared(
+        [
+            *migration.SHIFT_LEAD_PERMISSIONS,
+            print_for_others_migration.PRINT_FOR_OTHERS,
+            *production_migration.RIGHTS,
+            posts_and_sections_migration.ASSIGN_TRADE_POSTS,
+            posts_and_sections_migration.MANAGE_PRINTERS,
+            posts_and_sections_migration.VIEW_ACTION_LOGS,
+            posts_and_sections_migration.MANAGE_POSTS,
+        ]
+    )
 
 
 def test_the_migration_writes_the_bundle_the_image_ships(migration):

@@ -49,9 +49,10 @@ Four things a row states, and each one is a decision:
   answers `mutable` per person rather than per kind.
 * `sent_by` — the module and function that composes it. The audit column.
 
-`offered_to` is the right the audience is DERIVED from, and four emitters
-narrow it further by rank («Керівник зміни» and above; for the trial question
-«Груп лідер» and «Керівник зміни») or by being the subject of the event. Those rows say so in `audience_note`; the emitter still decides
+`offered_to` is the right the audience is DERIVED from, and five emitters
+narrow it further by rank («Керівник зміни» and above — the post requests among
+them; for the trial question «Груп лідер» and «Керівник зміни») or by being
+the subject of the event. Those rows say so in `audience_note`; the emitter still decides
 who is written to, and a preference on a kind that never reaches somebody is a
 no-op rather than a promise.
 """
@@ -325,6 +326,28 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         mutable=True,
         sent_by="admin_posts.create_specialization",
         audience_note="everyone who keeps the dictionary, except its author",
+    ),
+    # «Р-16» as amended 25.09.2026: below rank 5 a post is retired by request.
+    # The ask is important -- nobody else will answer it, and the asker is
+    # waiting -- and the answer is never-mutable, being the answer to the
+    # person's own request (the `worker_request_answer` rule).
+    NotificationKind(
+        code="post_deletion_requested",
+        label_uk="Запит на видалення посади",
+        importance=IMPORTANT,
+        offered_to=Permission.MANAGE_POSTS,
+        mutable=True,
+        sent_by="post_requests._tell_the_deciders",
+        audience_note="rank 5 and above who keep the dictionary, except the asker",
+    ),
+    NotificationKind(
+        code="post_deletion_decided",
+        label_uk="Рішення щодо вашого запиту про посаду",
+        importance=IMPORTANT,
+        offered_to=None,
+        mutable=False,
+        sent_by="post_requests._tell_the_asker",
+        audience_note="the person who asked, and nobody else",
     ),
     NotificationKind(
         code="worker_starts_today",

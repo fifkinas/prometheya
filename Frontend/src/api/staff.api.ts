@@ -154,6 +154,10 @@ export const ManagedSpecializationSchema = z.object({
     // Optional so yesterday's server still parses.
     group_code: z.string().nullable().optional(),
     is_group_default: z.boolean().optional(),
+    // «Р-16»: whether THIS viewer may change the row — the rank ladder,
+    // answered by the server. Absent from yesterday's server: then true, the
+    // rule before the ladder.
+    may_edit: z.boolean().optional(),
 });
 export type ManagedSpecialization = z.infer<typeof ManagedSpecializationSchema>;
 
@@ -167,13 +171,41 @@ const ManagedSpecializationsResponseSchema = z.object({
     // The group names in the order the card offers them — sent by the server
     // rather than copied here, so the two cannot drift.
     groups: z.array(PostGroupSchema).optional(),
+    // «Р-16»: rank 5 and above retire a post and answer the requests.
+    may_retire: z.boolean().optional(),
 });
 
 /** The dictionary together with the group names it is filed under. */
 export interface PostDictionary {
     rows: ManagedSpecialization[];
     groups: PostGroup[];
+    /** Whether this viewer retires posts directly; false — they ask. */
+    mayRetire: boolean;
 }
+
+/** «Запросити видалення» («Р-16»): one ask about one post, and its answer. */
+export const PostDeletionRequestSchema = z.object({
+    id: z.number(),
+    spec_code: z.string(),
+    spec_label: z.string(),
+    requested_by_name: z.string(),
+    reason: z.string(),
+    status: z.enum(['open', 'accepted', 'declined']),
+    created_at: z.string().nullable(),
+    decided_by_name: z.string().nullable(),
+    decided_at: z.string().nullable(),
+    decision_note: z.string().nullable(),
+});
+export type PostDeletionRequest = z.infer<typeof PostDeletionRequestSchema>;
+
+const PostRequestsResponseSchema = z.object({
+    status: z.string(),
+    data: z.object({
+        open: z.array(PostDeletionRequestSchema),
+        decided: z.array(PostDeletionRequestSchema),
+    }),
+});
+export type PostRequests = z.infer<typeof PostRequestsResponseSchema>['data'];
 
 /**
  * Where a new post's rights come from («Права як у», «Р-20»): another post by
@@ -192,7 +224,13 @@ async function fetchPostDictionary(): Promise<PostDictionary> {
         data,
         'admin/specializations/manage',
     );
-    return { rows: res.data || [], groups: res.groups ?? [] };
+    return {
+        rows: res.data || [],
+        groups: res.groups ?? [],
+        // Yesterday's server did not say: its rule was that everybody who saw
+        // the dictionary retired from it.
+        mayRetire: res.may_retire ?? true,
+    };
 }
 
 export const PermissionInfoSchema = z.object({ code: z.string(), label: z.string() });
@@ -793,6 +831,25 @@ export const staffApi = {
         }>(`/api/v1/admin/specializations/${specId}/permissions`, payload),
 
     /** Persist the drag-order. Must name EVERY dictionary id, retired included. */
+    /** What is asked about the dictionary, and what was answered lately («Р-16»). */
+    getPostRequests: async (): Promise<PostRequests> => {
+        const data = await api.get<unknown>('/api/v1/admin/post-requests');
+        return validate(PostRequestsResponseSchema, data, 'admin/post-requests').data;
+    },
+
+    /** Ask for a post to be retired — below rank 5 the only way to do it. */
+    requestPostDeletion: (specId: number, reason: string) =>
+        api.post<{ status: string }>(`/api/v1/admin/specializations/${specId}/deletion-request`, {
+            reason,
+        }),
+
+    /** Accept (the post is retired) or decline with a line. Rank 5 and above. */
+    decidePostRequest: (requestId: number, accept: boolean, note: string | null) =>
+        api.post<{ status: string }>(`/api/v1/admin/post-requests/${requestId}/decide`, {
+            accept,
+            note,
+        }),
+
     reorderSpecializations: (orderedIds: number[]) =>
         api.put<{ status: string }>('/api/v1/admin/specializations/reorder', {
             ordered_ids: orderedIds,

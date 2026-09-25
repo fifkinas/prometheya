@@ -698,21 +698,20 @@ class Specialization(Base):
 
 
 class PostDeletionRequest(Base):
-    """«Видаліть цю посаду» from somebody who may not delete it («Р-16»).
+    """«Запросити видалення» from somebody who may not retire a post («Р-16»).
 
-    Below rank 5 the delete button stopped being a delete and became this row:
-    a foreman or a group leader asks, the people who answer for the dictionary
-    are told, and one of them accepts or declines. The alternative -- handing
-    the delete itself further down -- would put an irreversible act behind the
-    rank that has the least context about who still wears the post.
+    A post is never deleted -- «Вивести з ужитку» retires it, keeps everybody
+    wearing it (D-5) and «Повернути» undoes it -- and since 25.09.2026 only
+    rank 5 and above retire one directly. Below that, the group leader and the
+    HR manager ask with one line of reason; the people who decide are told, one
+    of them accepts (the post is retired in the same transaction) or declines
+    with a line of their own, and the asker is told the answer.
 
-    The post is named by a text copy and not by a foreign key on purpose: an
-    accepted request ends with that row gone from `specializations`, and this
-    row is the record of why. A cascade would erase the answer together with
-    the question.
+    The post is named by a text copy rather than a foreign key: the copy is
+    what the request said when it was made, and it survives a later rename.
 
-    One open request per post, by a partial unique index: two foremen asking
-    the same thing twice is one question, and the second asker is told so.
+    One open request per post, by a partial unique index: two people asking the
+    same thing is one question, and the second asker is told so.
     """
 
     __tablename__ = "post_deletion_requests"
@@ -730,6 +729,9 @@ class PostDeletionRequest(Base):
     status: Mapped[str] = mapped_column(String(16), server_default="open", nullable=False)
     decided_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The decider's one line. Required on a decline -- «відхилено» without the
+    # why is the answer the asker cannot act on -- optional on an accept.
+    decision_note: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

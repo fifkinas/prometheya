@@ -23,6 +23,7 @@ from core.ratelimit import RateLimit
 from core.role_registry import (
     FULL_AUTHORITY_RANK,
     password_2fa_roles,
+    refresh_roles,
     role_rank,
 )
 from core.schemas import EmploymentKind
@@ -46,6 +47,7 @@ from services import (
     admin_service,
     kiosk_service,
     photo_service,
+    post_requests,
     printer_admin_service,
     printer_service,
     role_service,
@@ -280,6 +282,9 @@ async def list_specializations_for_management(
 ):
     """The whole dictionary, retired entries included — the director's view."""
     rows = await admin_service.get_specializations(db, include_retired=True)
+    # `may_edit` below reads each post's rank from the registry, which answers
+    # «Працівник» for a post bundle it has not refreshed yet.
+    await refresh_roles(db)
     # Holders per post for the info modal: how many people would be affected
     # by retiring or re-pricing it.
     holders_res = await db.execute(
@@ -303,12 +308,19 @@ async def list_specializations_for_management(
                 # falls back to it when only the group is chosen.
                 "group_code": row.group_code,
                 "is_group_default": bool(row.is_group_default),
+                # «Р-16»: whether THIS viewer may change the row at all -- the
+                # ladder, answered by the server so the client never keeps a
+                # second copy of it.
+                "may_edit": admin_posts.may_edit_post(current_user, row),
             }
             for row in rows
         ],
         # The group names in the order the card offers them — sent rather
         # than copied into the client, so the two cannot drift.
         "groups": [{"code": code, "label": label} for code, label in POST_GROUP_LABELS.items()],
+        # «Р-16»: rank 5 and above retire a post and answer the requests;
+        # everybody else asks. One flag for both, because it is one rule.
+        "may_retire": admin_posts.may_retire_posts(current_user),
     }
 
 
@@ -738,6 +750,63 @@ async def update_specialization(
         group_default=data.is_group_default,
     )
     return {"status": "success"}
+
+
+class PostDeletionRequestCreate(BaseModel):
+    reason: str = Field(min_length=1, max_length=300)
+
+
+class PostDeletionDecision(BaseModel):
+    accept: bool
+    # Required on a decline -- the service says so in words; optional on an
+    # accept.
+    note: str | None = Field(default=None, max_length=300)
+
+
+@router.get("/post-requests")
+async def list_post_requests(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_POSTS)),
+):
+    """«Запросити видалення» («Р-16»): what is open, and what was answered lately."""
+    return {"status": "success", "data": await post_requests.list_requests(db)}
+
+
+@router.post("/specializations/{spec_id}/deletion-request", status_code=201)
+async def request_post_deletion(
+    spec_id: int,
+    data: PostDeletionRequestCreate,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_POSTS)),
+):
+    """Ask for a post to be retired. Whoever sees the dictionary may ask."""
+    row = await post_requests.open_request(
+        db, spec_id, reason=data.reason, actor=current_user, background_tasks=background_tasks
+    )
+    await manager.notify_dashboard("post_requests")
+    return {"status": "success", "data": row}
+
+
+@router.post("/post-requests/{request_id}/decide")
+async def decide_post_request(
+    request_id: int,
+    data: PostDeletionDecision,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_POSTS)),
+):
+    """Accept (the post is retired) or decline with a line. Rank 5 and above."""
+    row = await post_requests.decide_request(
+        db,
+        request_id,
+        accept=data.accept,
+        note=data.note,
+        actor=current_user,
+        background_tasks=background_tasks,
+    )
+    await manager.notify_dashboard("post_requests")
+    return {"status": "success", "data": row}
 
 
 @router.get("/specializations/{spec_id}/permissions")

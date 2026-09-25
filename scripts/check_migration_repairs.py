@@ -5591,6 +5591,26 @@ def verify_posts_and_sections(conn: psycopg.Connection, log: str) -> None:
         "taken from the bundle itself",
     )
     check(
+        one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code = 'manage_posts' "
+            f"AND role_code IN ('{lead_base}', 'shift_lead')"
+        )
+        == 2
+        and "Набір посади «Груп лідер» отримав «manage_posts»: 1" in log,
+        "the dictionary opens for the two bundles «Р-16» made askers and deciders (amended "
+        "25.09.2026): the group leader adds and edits the posts below her, and «Керівник "
+        "зміни» answers the requests -- a decision nobody can reach the screen of is no decision",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns WHERE table_name = "
+            "'post_deletion_requests' AND column_name = 'decision_note'"
+        )
+        == 1,
+        "and a request keeps the decider's line: «відхилено» without the why is an answer the "
+        "asker cannot act on",
+    )
+    check(
         one(f"SELECT control_panel_sections FROM roles WHERE code = '{lead_base}'")
         == ["main", "printers", "audit"],
         "her bundle names the three sections the owner named, in his order",
@@ -5740,6 +5760,16 @@ def verify_posts_and_sections_downgrade(conn: psycopg.Connection) -> None:
         == 0,
         "and the two rights the group leader lost do NOT come back: taking them was a decision "
         "about her post, not a schema change, and «Права посади» is where a person undoes it",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM role_permissions rp WHERE rp.permission_code = 'manage_posts' "
+            "AND (rp.role_code = 'shift_lead' OR rp.role_code IN (SELECT s.default_role_code "
+            "FROM specializations s WHERE s.code = 'group_leader'))"
+        )
+        == 0,
+        "`manage_posts` comes off the two bundles this file gave it to, and only those -- the "
+        "right itself is older than the file and stays with everybody who held it before",
     )
 
 
@@ -8977,15 +9007,17 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'shift_lead'")
-        == 17,
+        == 18,
         "and it carries the eleven rights of «Операційний день», the shape the owner "
         "picked on 05.09.2026, +1 print_for_others from e3a9f6c1b724 — split off the "
         "view_all_logs it already held, so the shape did not widen — +2 shop-floor "
         "rights from a3f7d1c5e982, which did widen it, on purpose, and +3 from "
         "a7d2e9c4b163: assigning a post on one's own section of the floor, which "
         "register_workers above already allowed, the printers, which it did not, and "
-        "the journal, which it never read (24.09.2026: rank 5 and up hold every right). "
-        "The number is "
+        "the journal, which it never read (24.09.2026: rank 5 and up hold every right), "
+        "and +1 more from the same file amended on 25.09.2026: manage_posts, because the "
+        "owner answered that only rank 5 and above retire a post or answer a request for "
+        "it. The number is "
         "spelled out for the same reason «Директор» has one: a bundle that silently "
         "gains a right during a deploy is the thing this file exists to catch",
     )
@@ -8993,14 +9025,16 @@ def verify(conn: psycopg.Connection) -> None:
         one(
             "SELECT count(*) FROM role_permissions WHERE role_code = 'shift_lead' "
             "AND permission_code IN ('assign_roles', 'manage_system', 'export_salary', "
-            "'delete_workers', 'manage_warehouse', 'manage_posts', 'manage_orders', "
+            "'delete_workers', 'manage_warehouse', 'manage_orders', "
             "'approve_orders', 'delete_action_logs')"
         )
         == 0,
         "and none of the director's keys came with them. The audit log, the printer "
         "registry, «скинути явку за день», the payroll workbook, the irreversible "
         "delete and the orders are the whole difference between running a shift and "
-        "running the plant, and a bundle handed all of them is a second director",
+        "running the plant, and a bundle handed all of them is a second director. The "
+        "post dictionary left this list on 25.09.2026 («Р-16»): retiring a post and "
+        "answering the requests for it is rank 5's work since the owner said so",
     )
     check(
         one("SELECT system_role FROM workers WHERE id = 9016") == "shift_lead",

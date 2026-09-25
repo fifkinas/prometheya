@@ -167,6 +167,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/warehouse_service.py` — materials, their movements, and the bill of materials — `process_transaction`
 - `Backend/services/worked_days.py` — which days a person worked, priced by the post they held that day — `days_from_marks`
 - `Backend/services/worker_journal.py` — the journal on a person's own dossier — `purge_worker_journal`
+- `Backend/services/post_requests.py` — «Запросити видалення»: a post retired by request below rank 5, and the answer — `open_request`, `decide_request`, `list_requests`
 - `Backend/services/worker_requests.py` — the worker's own requests: pay me, raise me, this day is wrong
 - `Backend/services/workplace_qr.py` — the sheet and the single card of table QR codes — `render_qr_sheet`, `render_qr_card`
 - `Backend/services/ws_manager.py` — the socket manager: QR sessions, print grants, topic pushes — `ConnectionManager`

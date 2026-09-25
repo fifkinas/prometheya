@@ -33,12 +33,14 @@ import {
     staffApi,
     type CreatePostOptions,
     type ManagedSpecialization,
+    type PostDeletionRequest,
     type PostDictionary,
     type SystemRole,
 } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { BUNDLE_KIND_LABEL } from '@/lib/roles';
+import PostRequestBand from './PostRequestBand';
 import PostRightsModal from './PostRightsModal';
 import RoleBundleModal from './RoleBundleModal';
 
@@ -104,6 +106,13 @@ function SortableSpecRow({
     ratePending,
     onRetire,
     onRate,
+    mayRetire,
+    openRequest,
+    decidedRequest,
+    onAsk,
+    askPending,
+    onDecide,
+    decidePending,
 }: {
     spec: ManagedSpecialization;
     /** The group's name, or null for a post filed under none («Р-20»). */
@@ -120,96 +129,147 @@ function SortableSpecRow({
     ratePending: boolean;
     onRetire: (spec: ManagedSpecialization) => void;
     onRate: (spec: ManagedSpecialization, next: boolean) => void;
+    /** Rank 5 and above retire directly; everybody else asks («Р-16»). */
+    mayRetire: boolean;
+    openRequest: PostDeletionRequest | undefined;
+    decidedRequest: PostDeletionRequest | undefined;
+    /** `done` runs once the ask is saved; a refusal keeps the typed reason. */
+    onAsk: (spec: ManagedSpecialization, reason: string, done: () => void) => void;
+    askPending: boolean;
+    onDecide: (request: PostDeletionRequest, accept: boolean, note: string | null) => void;
+    decidePending: boolean;
 }) {
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
         id: spec.id,
     });
+    const [asking, setAsking] = useState(false);
+    // The ladder («Р-16»): a post at or above the viewer's rank is not theirs
+    // to change. Yesterday's server sent nothing — then everything, as before.
+    const mayEdit = spec.may_edit ?? true;
 
     return (
         <div
             ref={setNodeRef}
             style={{ transform: CSS.Transform.toString(transform), transition }}
-            // Two storeys below `sm`, one line from `sm` up. Six zones on one
-            // line — handle, name, info, switch, badge, button — needed over
-            // 400px of fixed width, so on a phone the post name was the one
-            // thing squeezed to nothing.
-            className={`flex flex-col gap-2 rounded-md border border-line bg-canvas px-2 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
+            className={`flex flex-col gap-2 rounded-md border border-line bg-canvas px-2 py-2.5 ${
                 isDragging ? 'z-10 opacity-80 shadow-2' : ''
             }`}
         >
-            <div className="flex min-w-0 items-center gap-2 sm:flex-1 sm:gap-3">
-                {/* The handle takes the listeners, not the row: the row still
+            {/* Two storeys below `sm`, one line from `sm` up. Six zones on one
+                line — handle, name, info, switch, badge, button — needed over
+                400px of fixed width, so on a phone the post name was the one
+                thing squeezed to nothing. */}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                <div className="flex min-w-0 items-center gap-2 sm:flex-1 sm:gap-3">
+                    {/* The handle takes the listeners, not the row: the row still
                     holds buttons and a switch that must stay clickable. */}
-                <button
-                    type="button"
-                    aria-label={`Перетягнути: ${spec.label}`}
-                    className="shrink-0 cursor-grab touch-none rounded p-1.5 text-ink-subtle hover:text-ink active:cursor-grabbing"
-                    {...attributes}
-                    {...listeners}
-                >
-                    <GripVertical size={16} aria-hidden="true" />
-                </button>
-                <span className="flex min-w-0 flex-1 flex-col">
-                    <span
-                        className={`truncate font-semibold ${spec.is_retired ? 'text-ink-subtle line-through' : 'text-ink'}`}
+                    <button
+                        type="button"
+                        aria-label={`Перетягнути: ${spec.label}`}
+                        className="shrink-0 cursor-grab touch-none rounded p-1.5 text-ink-subtle hover:text-ink active:cursor-grabbing"
+                        {...attributes}
+                        {...listeners}
                     >
-                        {spec.label}
+                        <GripVertical size={16} aria-hidden="true" />
+                    </button>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                        <span
+                            className={`truncate font-semibold ${spec.is_retired ? 'text-ink-subtle line-through' : 'text-ink'}`}
+                        >
+                            {spec.label}
+                        </span>
+                        <span className="truncate text-xs text-ink-muted">
+                            {groupLabel ?? 'Група не задана'}
+                            {spec.is_group_default && ' · типова посада групи'}
+                        </span>
+                        {!mayEdit && (
+                            <span className="truncate text-xs text-ink-subtle">
+                                Змінює той, хто стоїть вище за рівнем
+                            </span>
+                        )}
                     </span>
-                    <span className="truncate text-xs text-ink-muted">
-                        {groupLabel ?? 'Група не задана'}
-                        {spec.is_group_default && ' · типова посада групи'}
-                    </span>
-                </span>
-                {/* The post's own bundle: what everybody on this post may do,
+                    {/* The post's own bundle: what everybody on this post may do,
                     and what a move onto it resets a person's rights to. */}
-                {onRights && (
+                    {onRights && (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="shrink-0"
+                            aria-label={`Права посади: ${spec.label}`}
+                            onClick={() => onRights(spec)}
+                        >
+                            <ShieldCheck size={16} aria-hidden="true" />
+                        </Button>
+                    )}
                     <Button
                         type="button"
                         variant="ghost"
                         size="icon"
                         className="shrink-0"
-                        aria-label={`Права посади: ${spec.label}`}
-                        onClick={() => onRights(spec)}
+                        aria-label={`Про посаду: ${spec.label}`}
+                        onClick={() => onInfo(spec)}
                     >
-                        <ShieldCheck size={16} aria-hidden="true" />
+                        <Info size={16} aria-hidden="true" />
                     </Button>
-                )}
-                <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="shrink-0"
-                    aria-label={`Про посаду: ${spec.label}`}
-                    onClick={() => onInfo(spec)}
-                >
-                    <Info size={16} aria-hidden="true" />
-                </Button>
-            </div>
-            {/* Lower storey on a phone, the tail of the line from `sm` up. */}
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 pl-9 sm:gap-3 sm:pl-0">
-                {/* The pay tier the salary report uses — a dictionary flag, not
+                </div>
+                {/* Lower storey on a phone, the tail of the line from `sm` up. */}
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 pl-9 sm:gap-3 sm:pl-0">
+                    {/* The pay tier the salary report uses — a dictionary flag, not
                     a name match, so «Стажер паяльщик» can stay on the low rate. */}
-                <Switch
-                    label={<span className="whitespace-nowrap text-xs">Висока ставка</span>}
-                    checked={spec.is_high_rate}
-                    disabled={ratePending}
-                    onChange={(next) => onRate(spec, next)}
-                    className="shrink-0"
-                />
-                <Badge tone={spec.is_retired ? 'warning' : 'success'} size="sm">
-                    {spec.is_retired ? 'Виведена' : 'В ужитку'}
-                </Badge>
-                <Button
-                    type="button"
-                    variant={spec.is_retired ? 'secondary' : 'outline'}
-                    size="sm"
-                    className="shrink-0 whitespace-nowrap"
-                    disabled={retirePending}
-                    onClick={() => onRetire(spec)}
-                >
-                    {spec.is_retired ? 'Повернути' : 'Вивести'}
-                </Button>
+                    <Switch
+                        label={<span className="whitespace-nowrap text-xs">Висока ставка</span>}
+                        checked={spec.is_high_rate}
+                        disabled={ratePending || !mayEdit}
+                        onChange={(next) => onRate(spec, next)}
+                        className="shrink-0"
+                    />
+                    <Badge tone={spec.is_retired ? 'warning' : 'success'} size="sm">
+                        {spec.is_retired ? 'Виведена' : 'В ужитку'}
+                    </Badge>
+                    {mayRetire && mayEdit && (
+                        <Button
+                            type="button"
+                            variant={spec.is_retired ? 'secondary' : 'outline'}
+                            size="sm"
+                            className="shrink-0 whitespace-nowrap"
+                            disabled={retirePending}
+                            onClick={() => onRetire(spec)}
+                        >
+                            {spec.is_retired ? 'Повернути' : 'Вивести'}
+                        </Button>
+                    )}
+                    {/* Below rank 5 the retire is an ask («Р-16», owner 25.09.2026).
+                    One open ask per post: the band below says it is waiting. */}
+                    {!mayRetire && !spec.is_retired && !openRequest && !asking && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="shrink-0 whitespace-nowrap"
+                            onClick={() => setAsking(true)}
+                        >
+                            Запросити видалення
+                        </Button>
+                    )}
+                </div>
             </div>
+            <PostRequestBand
+                // A fresh band per request: a decline half-typed under one ask
+                // must not reappear under the next.
+                key={openRequest?.id ?? 'none'}
+                label={spec.label}
+                mayRetire={mayRetire}
+                mayEdit={mayEdit}
+                open={openRequest}
+                decided={openRequest ? undefined : decidedRequest}
+                asking={asking && !openRequest && !spec.is_retired}
+                onCancelAsk={() => setAsking(false)}
+                onAsk={(reason) => onAsk(spec, reason, () => setAsking(false))}
+                askPending={askPending}
+                onDecide={onDecide}
+                decidePending={decidePending}
+            />
         </div>
     );
 }
@@ -252,6 +312,20 @@ export default function SpecializationsPanel({
     });
     const dictionary = dictionaryData?.rows ?? [];
     const groups = dictionaryData?.groups ?? [];
+    const mayRetire = dictionaryData?.mayRetire ?? true;
+
+    // «Запросити видалення» («Р-16»): the open ask and the latest answer per
+    // post, matched by the post's code — the request keeps a copy of it.
+    const { data: requestsData } = useQuery({
+        queryKey: staffKeys.postRequests(),
+        queryFn: staffApi.getPostRequests,
+    });
+    const openByCode = new Map((requestsData?.open ?? []).map((r) => [r.spec_code, r]));
+    const decidedByCode = new Map<string, PostDeletionRequest>();
+    // Newest first from the server, so the first seen per post is the latest.
+    for (const r of requestsData?.decided ?? []) {
+        if (!decidedByCode.has(r.spec_code)) decidedByCode.set(r.spec_code, r);
+    }
     const groupName = (code: string | null | undefined) =>
         code ? (groups.find((g) => g.code === code)?.label ?? code) : null;
     // The info dialog reads the row from the list, not the snapshot it was
@@ -362,6 +436,40 @@ export default function SpecializationsPanel({
         onError: (err: Error) => toast.error(err.message, 6000),
     });
 
+    const askMut = useMutation({
+        mutationFn: ({ id, reason }: { id: number; reason: string }) =>
+            staffApi.requestPostDeletion(id, reason),
+        onSuccess: () => {
+            toast.success('Запит на видалення надіслано керівнику зміни й директору');
+            refresh();
+        },
+        onError: (err: Error) => toast.error(err.message, 6000),
+    });
+
+    const decideMut = useMutation({
+        mutationFn: ({
+            request,
+            accept,
+            note,
+        }: {
+            request: PostDeletionRequest;
+            accept: boolean;
+            note: string | null;
+        }) => staffApi.decidePostRequest(request.id, accept, note),
+        onSuccess: (_res, { request, accept }) => {
+            toast.success(
+                accept
+                    ? `Запит прийнято: посаду «${request.spec_label}» виведено з ужитку`
+                    : `Запит щодо посади «${request.spec_label}» відхилено`,
+            );
+            refresh();
+        },
+        onError: (err: Error) => {
+            toast.error(err.message, 6000);
+            refresh();
+        },
+    });
+
     const reorderMut = useMutation({
         mutationFn: staffApi.reorderSpecializations,
         // The optimistic cache write happened in onDragEnd; success only
@@ -388,6 +496,7 @@ export default function SpecializationsPanel({
         queryClient.setQueryData<PostDictionary>(staffKeys.postDictionary(), {
             rows: next,
             groups,
+            mayRetire,
         });
         reorderMut.mutate(next.map((s) => s.id));
     };
@@ -542,6 +651,17 @@ export default function SpecializationsPanel({
                                     onRate={(s, next) =>
                                         rateMut.mutate({ id: s.id, isHighRate: next })
                                     }
+                                    mayRetire={mayRetire}
+                                    openRequest={openByCode.get(spec.value)}
+                                    decidedRequest={decidedByCode.get(spec.value)}
+                                    onAsk={(s, reason, done) =>
+                                        askMut.mutate({ id: s.id, reason }, { onSuccess: done })
+                                    }
+                                    askPending={askMut.isPending}
+                                    onDecide={(request, accept, note) =>
+                                        decideMut.mutate({ request, accept, note })
+                                    }
+                                    decidePending={decideMut.isPending}
                                 />
                             ))}
                         </div>
@@ -708,7 +828,7 @@ export default function SpecializationsPanel({
                                 label="Група посади"
                                 selectSize="sm"
                                 value={infoRow.group_code ?? ''}
-                                disabled={groupMut.isPending}
+                                disabled={groupMut.isPending || infoRow.may_edit === false}
                                 onChange={(e) =>
                                     groupMut.mutate({
                                         id: infoRow.id,
@@ -729,6 +849,7 @@ export default function SpecializationsPanel({
                                 checked={Boolean(infoRow.is_group_default)}
                                 disabled={
                                     defaultMut.isPending ||
+                                    infoRow.may_edit === false ||
                                     (!infoRow.is_group_default && defaultRefusal(infoRow) !== null)
                                 }
                                 onChange={(next) =>

@@ -129,6 +129,9 @@ export const staffKeys = {
      *  so it cannot share the entry above; nested under it so one prefix
      *  invalidation still refreshes every copy. */
     postDictionary: () => ['staff', 'specializations', 'manage', 'groups'] as const,
+    /** «Запросити видалення» («Р-16») — under `specializations`, so the panel's
+     *  one prefix invalidation refreshes the asks with the posts they name. */
+    postRequests: () => ['staff', 'specializations', 'requests'] as const,
     /** The «набори прав» and the rights matrix built from them (GET /admin/roles). */
     systemRoles: () => ['staff', 'system-roles'] as const,
     /**

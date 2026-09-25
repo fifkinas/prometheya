@@ -384,6 +384,11 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.ASSIGN_TRADE_POSTS,
             Permission.MANAGE_PRINTERS,
             Permission.VIEW_ACTION_LOGS,
+            # 25.09.2026, «Р-16» as amended: only rank 5 and above retire a
+            # post, and the requests below that rank come to this bundle to be
+            # answered -- the dictionary opens on this right, so without it
+            # he would hold the decision and not the screen it is made on.
+            Permission.MANAGE_POSTS,
         ],
     ),
     "sub_admin": RoleRecord(

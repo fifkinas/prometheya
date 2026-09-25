@@ -36,6 +36,12 @@ interface MainTabProps {
      */
     canViewActionLogs: boolean;
     /**
+     * manage_posts — the «Посади» tab. The dictionary is refused to anybody
+     * else, so the tab is not drawn for them rather than drawn empty
+     * («Р-16», 25.09.2026). Optional so an older caller keeps the tab.
+     */
+    canManagePosts?: boolean;
+    /**
      * Whether the viewer may edit a person's rights — `assign_roles`, split
      * off manage_system on 27.08.2026 so the HR manager could keep a
      * foreman's card whole. Separate from `canManageSystem` because the two
@@ -121,6 +127,7 @@ export default function MainTab({
     live,
     canManageSystem,
     canViewActionLogs,
+    canManagePosts = true,
     canAssignRoles,
     canOverrideAttendance,
     canEditContacts,
@@ -170,6 +177,7 @@ export default function MainTab({
     // because somebody looked at the print matrix last Tuesday would be a
     // screen that had silently moved.
     const [section, setSection] = useState('today');
+    const tabs = canManagePosts ? OVERVIEW_TABS : OVERVIEW_TABS.filter((tab) => tab.id !== 'specs');
 
     // The roster's attendance filter lives here, not inside RosterPanel: the
     // counters above drive it, and a counter cannot reach state below itself.
@@ -250,12 +258,7 @@ export default function MainTab({
 
             <MyAttendanceCard />
 
-            <Tabs
-                tabs={OVERVIEW_TABS}
-                active={section}
-                onChange={setSection}
-                label="Розділи огляду"
-            />
+            <Tabs tabs={tabs} active={section} onChange={setSection} label="Розділи огляду" />
 
             <TabPanel id="today" active={section}>
                 <div className="flex flex-col gap-8">
@@ -368,13 +371,15 @@ export default function MainTab({
                 <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canManageSystem} />
             </TabPanel>
 
-            <TabPanel id="specs" active={section}>
-                {/* «Л-2d», fix 2: the flag decides how the bundle list is
+            {canManagePosts && (
+                <TabPanel id="specs" active={section}>
+                    {/* «Л-2d», fix 2: the flag decides how the bundle list is
                     ASKED for — the posts' own bundles ride along only for a
                     MANAGE_SYSTEM reader, and the request is refused outright
                     for anybody else. */}
-                <SpecializationsPanel canManageSystem={canManageSystem} />
-            </TabPanel>
+                    <SpecializationsPanel canManageSystem={canManageSystem} />
+                </TabPanel>
+            )}
         </div>
     );
 }

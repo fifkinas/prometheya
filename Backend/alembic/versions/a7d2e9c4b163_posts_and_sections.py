@@ -40,6 +40,20 @@ Both gates are code changes; what this file does is seed each new right to the
 three full-authority builtins and everywhere `manage_system` already sits, so
 nobody loses a screen on the morning of the deploy.
 
+**«Р-16», amended in place on 25.09.2026, before this file reached the plant:
+there is no post deletion to hand down.** The first draft said an accepted
+request ends with the post gone from the dictionary; the code has never deleted
+a post -- «Вивести з ужитку» retires it, keeps everybody wearing it and is
+undone by «Повернути». The owner's answer of 25.09.2026: an accepted request
+retires the post, and only rank 5 and above retire one directly. So the two
+bundles that decide or ask gain `manage_posts`, the right the dictionary opens
+on: «Керівник зміни» (rank 5 holds every right, and without this one he would
+hold the decision and not the screen it is made on) and the group leader's own
+base (she adds and edits the posts below her rank, and asks for the rest). The
+request table gains `decision_note`: a decline carries one line, and the person
+who asked reads it a day later on the panel rather than only in a Telegram
+message they may have missed.
+
 **«Р-20». Posts have groups.** Four trade groups and management. The dictionary
 is backfilled only where the repository already knows the answer -- the two
 trades from the post→trade map, management from the fixed head of every roster,
@@ -97,6 +111,9 @@ TRADE_ASSIGNERS = [*FULL_AUTHORITY, "senior"]
 SENIOR_POSTS = ["senior_welder", "senior_solderer"]
 
 MANAGE_SYSTEM = "manage_system"
+# Not a new right: it has opened the post dictionary since 21.08.2026. Seeded
+# here to the two bundles «Р-16» made deciders and askers (see the docstring).
+MANAGE_POSTS = "manage_posts"
 DOWNLOAD_EXCEL = "download_excel"
 VIEW_WAREHOUSE = "view_warehouse"
 
@@ -249,6 +266,43 @@ def _rights(conn) -> None:
     for right in (MANAGE_PRINTERS, VIEW_ACTION_LOGS):
         _follow_manage_system(conn, right)
 
+    _manage_posts(conn)
+
+
+def _manage_posts(conn) -> None:
+    """`manage_posts` to «Керівник зміни» and to the group leader's base.
+
+    The builtin arm names the three full-authority bundles, as every arm of
+    this file does, although two of them have held the right since 21.08.2026:
+    ON CONFLICT makes that free, and the count printed is the one that moved.
+    """
+    top = conn.execute(
+        sa.text(
+            "WITH added AS ("
+            "INSERT INTO role_permissions (role_code, permission_code) "
+            "SELECT r.code, :right FROM roles r "
+            "WHERE r.code = ANY(CAST(:codes AS text[])) AND r.is_builtin "
+            "ON CONFLICT DO NOTHING RETURNING role_code"
+            ") SELECT count(DISTINCT role_code) FROM added"
+        ),
+        {"right": MANAGE_POSTS, "codes": FULL_AUTHORITY},
+    ).scalar_one()
+    print(f"[МІГРАЦІЯ] Вбудованих наборів, що отримали «{MANAGE_POSTS}»: {top}")
+
+    lead = conn.execute(
+        sa.text(
+            "WITH added AS ("
+            "INSERT INTO role_permissions (role_code, permission_code) "
+            "SELECT r.code, :right FROM roles r "
+            "JOIN specializations s ON s.default_role_code = r.code "
+            "WHERE r.is_post_base AND s.code = :post "
+            "ON CONFLICT DO NOTHING RETURNING role_code"
+            ") SELECT count(DISTINCT role_code) FROM added"
+        ),
+        {"right": MANAGE_POSTS, "post": LEAD_POST},
+    ).scalar_one()
+    print(f"[МІГРАЦІЯ] Набір посади «Груп лідер» отримав «{MANAGE_POSTS}»: {lead}")
+
 
 def _follow_manage_system(conn, right: str) -> None:
     """Seed a right split off `manage_system`: top three, its holders, the lead.
@@ -355,12 +409,12 @@ def _group_leader_bundle(conn) -> None:
 
 
 def _deletion_requests(conn) -> None:
-    """«Видалити посаду» below rank 5 becomes a request somebody answers.
+    """«Запросити видалення» below rank 5: a request somebody answers.
 
-    The post is named by a text copy and not by a foreign key on purpose: an
-    accepted request ends with that row gone from the dictionary, and the
-    request is the record of why -- a cascade would erase the answer together
-    with the question.
+    An accepted request retires the post -- it is never deleted (amended
+    25.09.2026, see the docstring). The post is still named by a text copy
+    rather than a foreign key: the copy is what the request said at the time,
+    and it survives a later rename of the post.
     """
     if _table_exists(conn, REQUESTS_TABLE):
         print(f"[МІГРАЦІЯ] Таблиця «{REQUESTS_TABLE}» вже існує — створення пропущено")
@@ -390,6 +444,7 @@ def _deletion_requests(conn) -> None:
             ),
             sa.Column("decided_by_name", sa.String(length=120), nullable=True),
             sa.Column("decided_at", sa.DateTime(timezone=True), nullable=True),
+            sa.Column("decision_note", sa.String(length=300), nullable=True),
             sa.Column(
                 "created_at",
                 sa.DateTime(timezone=True),
@@ -407,6 +462,9 @@ def _deletion_requests(conn) -> None:
             ["created_at"],
         )
         print("[МІГРАЦІЯ] Таблицю запитів на видалення посад створено порожньою: 0")
+
+    # A table made by the first draft of this file carries no note column.
+    op.execute(f"ALTER TABLE {REQUESTS_TABLE} ADD COLUMN IF NOT EXISTS decision_note VARCHAR(300)")
 
     # One open request per post, so two foremen asking twice is one question.
     op.execute(
@@ -545,6 +603,20 @@ def downgrade() -> None:
         {"rights": [ASSIGN_TRADE_POSTS, MANAGE_PRINTERS, VIEW_ACTION_LOGS]},
     ).scalar_one()
     print(f"[МІГРАЦІЯ] Рядків прав видалено: {gone}")
+
+    # `manage_posts` itself stays -- it is older than this file -- and comes
+    # off only the two bundles this file gave it to.
+    posts = conn.execute(
+        sa.text(
+            "WITH removed AS (DELETE FROM role_permissions rp WHERE rp.permission_code = :right "
+            "AND (rp.role_code = 'shift_lead' OR rp.role_code IN ("
+            "SELECT r.code FROM roles r JOIN specializations s ON s.default_role_code = r.code "
+            "WHERE r.is_post_base AND s.code = :post)) RETURNING 1) "
+            "SELECT count(*) FROM removed"
+        ),
+        {"right": MANAGE_POSTS, "post": LEAD_POST},
+    ).scalar_one()
+    print(f"[МІГРАЦІЯ] «{MANAGE_POSTS}» знято з «Керівник зміни» і «Груп лідер»: {posts}")
     print(
         "[МІГРАЦІЯ] Права «Завантажує Excel» і «Бачить склад» набору посади "
         "«Груп лідер» не повертаються — їх повертає людина у «Правах посади»."

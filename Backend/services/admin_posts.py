@@ -23,6 +23,7 @@ from core.print_roles import print_role_for
 from core.role_registry import (
     DEFAULT_ROLE_CODE,
     FULL_AUTHORITY_RANK,
+    SUPERVISOR_RANK,
     get_role,
     permissions_for_role,
     refresh_roles,
@@ -355,6 +356,45 @@ async def create_specialization(
     return spec
 
 
+# «Р-16» as amended 25.09.2026: the owner's «управляющие смены, директоры».
+RETIRE_REFUSAL = (
+    "Вивести посаду з ужитку може керівник зміни або директор. "
+    "Надішліть запит — вони отримають сповіщення."
+)
+
+
+def post_rank(spec: Specialization) -> int:
+    """The rank of the bundle a post dresses its wearer in; 0 without one."""
+    role = get_role(spec.default_role_code) if spec.default_role_code else None
+    return role.rank if role is not None else 0
+
+
+def may_edit_post(actor: Worker, spec: Specialization) -> bool:
+    """Whether this person may change this post's flags at all.
+
+    The predicate `_rights_source` bounds a new post by: strictly below the
+    actor's own rank, level with it only at full authority. A group leader
+    (rank 4) edits the posts of ranks 0–3 and never her own post, the HR
+    manager's or management's -- the owner's «лише ті, до яких має доступ».
+    """
+    rank = post_rank(spec)
+    actor_rank = role_rank(actor.system_role)
+    return not (rank > actor_rank or (rank == actor_rank and actor_rank < FULL_AUTHORITY_RANK))
+
+
+def may_retire_posts(actor: Worker) -> bool:
+    """Rank 5 and above retire a post directly; everybody else asks."""
+    return role_rank(actor.system_role) >= SUPERVISOR_RANK
+
+
+def assert_post_below(actor: Worker, spec: Specialization) -> None:
+    if not may_edit_post(actor, spec):
+        raise ForbiddenError(
+            f"Посада «{spec.label_uk}» стоїть на рівні {post_rank(spec)} — не нижче за ваш. "
+            "Її змінює той, хто стоїть вище."
+        )
+
+
 async def update_specialization_flags(
     db: AsyncSession,
     spec_id: int,
@@ -379,6 +419,28 @@ async def update_specialization_flags(
     spec = res.scalar_one_or_none()
     if not spec:
         raise NotFoundError("Посаду не знайдено")
+
+    # «Р-16» as amended 25.09.2026. The ladder first, for every edit: a post at
+    # or above the actor's rank is not theirs to touch, whatever the field.
+    # Then retirement, which below rank 5 is a request (`post_requests`).
+    wants_edit = (
+        retired is not None
+        or high_rate is not None
+        or not isinstance(group, _KeepGroup)
+        or group_default is not None
+    )
+    if wants_edit:
+        # The post's rank is its bundle's, read from the registry -- which
+        # answers «Працівник» for a post bundle it has not refreshed yet, and
+        # a stale 0 here would open «Директор» to a group leader.
+        await refresh_roles(db)
+        assert_post_below(current_user, spec)
+    if (
+        retired is not None
+        and bool(spec.is_retired) != retired
+        and not may_retire_posts(current_user)
+    ):
+        raise ForbiddenError(RETIRE_REFUSAL)
 
     changed = False
     if retired is not None and bool(spec.is_retired) != retired:

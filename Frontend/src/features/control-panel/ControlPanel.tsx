@@ -254,6 +254,7 @@ export default function ControlPanel() {
                         live={isLive}
                         canManageSystem={permissions.includes('manage_system')}
                         canViewActionLogs={permissions.includes('view_action_logs')}
+                        canManagePosts={permissions.includes('manage_posts')}
                         canAssignRoles={permissions.includes('assign_roles')}
                         canOverrideAttendance={permissions.includes('override_attendance')}
                         canEditContacts={permissions.includes('register_workers')}

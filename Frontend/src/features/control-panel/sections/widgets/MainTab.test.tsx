@@ -90,7 +90,7 @@ const dataWith = (workers: StaffMember[]): DashboardData => ({
     specs: [],
 });
 
-function renderMainTab(data: DashboardData) {
+function renderMainTab(data: DashboardData, options: { canManagePosts?: boolean } = {}) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -107,6 +107,7 @@ function renderMainTab(data: DashboardData) {
             live={false}
             canManageSystem
             canViewActionLogs
+            canManagePosts={options.canManagePosts ?? true}
             canAssignRoles
             canOverrideAttendance
             canEditContacts
@@ -169,6 +170,13 @@ describe('the sections of «Огляд»', () => {
 
         expect(screen.queryByRole('tab', { name: 'Ставки' })).not.toBeInTheDocument();
         expect(screen.queryByRole('tab', { name: 'Оголошення' })).not.toBeInTheDocument();
+    });
+
+    it('draws no «Посади» for a viewer the dictionary is refused to («Р-16»)', () => {
+        renderMainTab(dataWith([]), { canManagePosts: false });
+
+        expect(screen.queryByRole('tab', { name: 'Посади' })).not.toBeInTheDocument();
+        expect(screen.getAllByRole('tab')).toHaveLength(4);
     });
 });
 

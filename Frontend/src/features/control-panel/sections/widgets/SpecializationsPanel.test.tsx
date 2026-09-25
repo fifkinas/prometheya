@@ -6,7 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import SpecializationsPanel from './SpecializationsPanel';
-import { staffApi, type PostRights, type SystemRolesPayload } from '@/api/staff.api';
+import {
+    staffApi,
+    type ManagedSpecialization,
+    type PostDeletionRequest,
+    type PostRights,
+    type SystemRolesPayload,
+} from '@/api/staff.api';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 
 vi.mock('@/api/staff.api', () => ({
@@ -25,6 +31,9 @@ vi.mock('@/api/staff.api', () => ({
         createSystemRole: vi.fn(),
         updateSystemRole: vi.fn(),
         deleteSystemRole: vi.fn(),
+        getPostRequests: vi.fn(),
+        requestPostDeletion: vi.fn(),
+        decidePostRequest: vi.fn(),
     },
 }));
 
@@ -99,13 +108,67 @@ function rolesPayload(data: Bundle[]): SystemRolesPayload {
     };
 }
 
+/** One ask about a post, as GET /admin/post-requests ships it («Р-16»). */
+function postRequest(over: Partial<PostDeletionRequest> = {}): PostDeletionRequest {
+    return {
+        id: 41,
+        spec_code: 'solderer',
+        spec_label: 'Паяльщик',
+        requested_by_name: 'Шпак Жанна Іванівна',
+        reason: 'Дубль посади «Паяльник»',
+        status: 'open',
+        created_at: '2026-09-25T10:15:00+03:00',
+        decided_by_name: null,
+        decided_at: null,
+        decision_note: null,
+        ...over,
+    };
+}
+
+/** The dictionary of the first test, as a viewer of a given rank reads it. */
+function dictionaryAs(options: { mayRetire: boolean; firstMayEdit?: boolean }) {
+    const rows: ManagedSpecialization[] = [
+        {
+            id: 1,
+            value: 'solderer',
+            label: 'Паяльщик',
+            is_retired: false,
+            is_high_rate: true,
+            display_order: 1,
+            holders: 7,
+            group_code: 'solderer',
+            is_group_default: true,
+            may_edit: options.firstMayEdit ?? true,
+        },
+        {
+            id: 2,
+            value: 'мотальник',
+            label: 'мотальник',
+            is_retired: true,
+            is_high_rate: false,
+            display_order: 2,
+            holders: 0,
+            group_code: null,
+            is_group_default: false,
+            may_edit: true,
+        },
+    ];
+    vi.mocked(staffApi.getPostDictionary).mockResolvedValue({
+        groups: GROUPS,
+        mayRetire: options.mayRetire,
+        rows,
+    });
+}
+
 beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(staffApi.getPostRequests).mockResolvedValue({ open: [], decided: [] });
     vi.mocked(useStaffQuery).mockReturnValue({ data: [] } as unknown as ReturnType<
         typeof useStaffQuery
     >);
     vi.mocked(staffApi.getPostDictionary).mockResolvedValue({
         groups: GROUPS,
+        mayRetire: true,
         rows: [
             {
                 id: 1,
@@ -796,5 +859,134 @@ describe('SpecializationsPanel — groups and «Права як у» («Р-20»)
 
         expect(dialog.getByRole('switch', { name: /^Типова посада групи/ })).toBeDisabled();
         expect(dialog.getByText(/Спершу оберіть групу/)).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Запросити видалення» («Р-16», the owner's answers of 25.09.2026): a post is
+ * never deleted, an accepted ask retires it, and only rank 5 and above retire
+ * or answer. The ladder beside it: a post at or above the viewer's own rank is
+ * read, not edited.
+ */
+describe('SpecializationsPanel — post requests («Р-16»)', () => {
+    it('below rank 5 the retire becomes an ask with a reason', async () => {
+        dictionaryAs({ mayRetire: false });
+        vi.mocked(staffApi.requestPostDeletion).mockResolvedValue({ status: 'success' });
+        renderPanel();
+
+        await screen.findByText('Паяльщик', { selector: 'span' });
+        expect(screen.queryByRole('button', { name: 'Вивести' })).not.toBeInTheDocument();
+        // A retired post is not asked about, and not restored from below.
+        expect(screen.queryByRole('button', { name: 'Повернути' })).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Запросити видалення' }));
+        const send = screen.getByRole('button', { name: 'Надіслати запит' });
+        expect(send).toBeDisabled();
+        await userEvent.type(screen.getByLabelText('Чому посаду варто прибрати'), 'Дубль посади');
+        await userEvent.click(send);
+
+        await waitFor(() => {
+            expect(staffApi.requestPostDeletion).toHaveBeenCalledWith(1, 'Дубль посади');
+        });
+    });
+
+    it('an open ask says who waits for whom, and offers no second ask', async () => {
+        dictionaryAs({ mayRetire: false });
+        vi.mocked(staffApi.getPostRequests).mockResolvedValue({
+            open: [postRequest()],
+            decided: [],
+        });
+        renderPanel();
+
+        expect(await screen.findByText(/Дубль посади «Паяльник»/)).toBeInTheDocument();
+        expect(screen.getByText(/Шпак Жанна Іванівна/)).toBeInTheDocument();
+        expect(
+            screen.getByText('Чекає на рішення керівника зміни або директора.'),
+        ).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Запросити видалення' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('rank 5 accepts in the row, and the answer retires the post', async () => {
+        dictionaryAs({ mayRetire: true });
+        vi.mocked(staffApi.getPostRequests).mockResolvedValue({
+            open: [postRequest()],
+            decided: [],
+        });
+        vi.mocked(staffApi.decidePostRequest).mockResolvedValue({ status: 'success' });
+        renderPanel();
+
+        await userEvent.click(
+            await screen.findByRole('button', {
+                name: 'Прийняти запит і вивести посаду «Паяльщик» з ужитку',
+            }),
+        );
+
+        await waitFor(() => {
+            expect(staffApi.decidePostRequest).toHaveBeenCalledWith(41, true, null);
+        });
+    });
+
+    it('a decline carries its line to the person who asked', async () => {
+        dictionaryAs({ mayRetire: true });
+        vi.mocked(staffApi.getPostRequests).mockResolvedValue({
+            open: [postRequest()],
+            decided: [],
+        });
+        vi.mocked(staffApi.decidePostRequest).mockResolvedValue({ status: 'success' });
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Відхилити' }));
+        const decline = screen.getByRole('button', { name: 'Відхилити запит' });
+        expect(decline).toBeDisabled();
+        await userEvent.type(
+            screen.getByLabelText(/Чому відхилено/),
+            'Посада ще потрібна на складі',
+        );
+        await userEvent.click(decline);
+
+        await waitFor(() => {
+            expect(staffApi.decidePostRequest).toHaveBeenCalledWith(
+                41,
+                false,
+                'Посада ще потрібна на складі',
+            );
+        });
+    });
+
+    it('an answered ask stays under its post, with who answered and why', async () => {
+        dictionaryAs({ mayRetire: false });
+        vi.mocked(staffApi.getPostRequests).mockResolvedValue({
+            open: [],
+            decided: [
+                postRequest({
+                    status: 'declined',
+                    decided_by_name: 'Директор Тест',
+                    decided_at: '2026-09-24T09:00:00+03:00',
+                    decision_note: 'Посада ще потрібна',
+                }),
+            ],
+        });
+        renderPanel();
+
+        expect(
+            await screen.findByText(
+                'Запит на видалення відхилено 24.09, вирішив(ла) Директор Тест: Посада ще потрібна',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('a post at or above the viewer is read, not edited', async () => {
+        dictionaryAs({ mayRetire: true, firstMayEdit: false });
+        renderPanel();
+
+        await screen.findByText('Паяльщик', { selector: 'span' });
+        expect(screen.getAllByRole('switch')[0]).toBeDisabled();
+        expect(screen.getByText('Змінює той, хто стоїть вище за рівнем')).toBeInTheDocument();
+        // The only active post is the one above the viewer, so no «Вивести»;
+        // the retired one below is still restorable.
+        expect(screen.queryByRole('button', { name: 'Вивести' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Повернути' })).toBeInTheDocument();
     });
 });

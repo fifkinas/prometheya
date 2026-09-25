@@ -269,6 +269,44 @@ class TestWhatTheSeedLeftBehind:
         )
         assert seeded == bases
 
+    async def test_the_deciders_and_the_group_leader_keep_the_dictionary(self, db):
+        """Amended in on 25.09.2026 («Р-16»): «Керівник зміни» answers the post
+        requests and the group leader adds and edits the posts below her, and
+        both need the right the dictionary opens on."""
+        lead_base = await one(
+            db,
+            "SELECT count(*) FROM role_permissions rp JOIN roles r ON r.code = rp.role_code "
+            "JOIN specializations s ON s.default_role_code = r.code "
+            "WHERE rp.permission_code = :right AND r.is_post_base AND s.code = :post",
+            right=Permission.MANAGE_POSTS.value,
+            post=MIGRATION.LEAD_POST,
+        )
+        bases = await one(
+            db,
+            "SELECT count(*) FROM roles r JOIN specializations s "
+            "ON s.default_role_code = r.code WHERE r.is_post_base AND s.code = :post",
+            post=MIGRATION.LEAD_POST,
+        )
+        top = await one(
+            db,
+            "SELECT count(*) FROM role_permissions "
+            "WHERE permission_code = :right AND role_code = ANY(:codes)",
+            right=Permission.MANAGE_POSTS.value,
+            codes=list(MIGRATION.FULL_AUTHORITY),
+        )
+        assert lead_base == bases
+        assert top == len(MIGRATION.FULL_AUTHORITY)
+
+    async def test_a_request_carries_the_deciders_line(self, db):
+        """A decline is answered in words, and the words are kept on the row."""
+        await accepted(
+            db,
+            "INSERT INTO post_deletion_requests (spec_code, spec_label, requested_by_name, "
+            "status, decided_by_name, decided_at, decision_note) VALUES ('p_test_note', "
+            "'Тест відповіді', 'Груп Лідер Вручну', 'declined', 'Директор Вручну', NOW(), "
+            "'Посада ще потрібна')",
+        )
+
     async def test_nobody_lost_a_screen_when_the_printers_left_manage_system(self, db):
         """Every bundle that opened «Принтери» through MANAGE_SYSTEM opens it through
         the new right. A bundle missed here is a foreman who came in on the morning
