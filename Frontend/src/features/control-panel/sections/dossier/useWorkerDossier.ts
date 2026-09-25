@@ -693,18 +693,18 @@ export function useWorkerDossier({
         onError: (e: Error) => setModalError(e.message || 'Помилка сервера'),
     });
 
+    // The draft travels as the mutation's variable rather than being read
+    // from state: «Закріпити цей варіант» sets the form and writes it in one
+    // tap, and a state update is not visible to a function called in the
+    // same handler.
     const overrideMutation = useMutation({
-        mutationFn: () => {
-            if (!overrideData) throw new Error('Немає даних для перезапису');
-            return directorApi.overrideDayAttendance(worker.id, attDate, {
-                is_present: overrideData.is_present,
-                hours: overrideData.is_present ? overrideData.hours || 0 : 0,
-                minutes: overrideData.is_present ? overrideData.minutes || 0 : 0,
-                absence_reason: overrideData.is_present
-                    ? null
-                    : overrideData.absence_reason || 'sick',
-            });
-        },
+        mutationFn: (draft: OverrideDraft) =>
+            directorApi.overrideDayAttendance(worker.id, attDate, {
+                is_present: draft.is_present,
+                hours: draft.is_present ? draft.hours || 0 : 0,
+                minutes: draft.is_present ? draft.minutes || 0 : 0,
+                absence_reason: draft.is_present ? null : draft.absence_reason || 'sick',
+            }),
         onSuccess: (res) => {
             toast.success(res.message || 'Явку перезаписано в усіх бригадирів');
             void queryClient.invalidateQueries({ queryKey: directorKeys.all });
@@ -804,7 +804,17 @@ export function useWorkerDossier({
     const handleOverrideSubmit = () => {
         if (!overrideData) return;
         setModalError(null);
-        overrideMutation.mutate();
+        overrideMutation.mutate(overrideData);
+    };
+
+    // «Р-22», owner 25.09.2026: picking a foreman's variant by hand IS the
+    // director's lock with that variant's values — one mechanism, so the pick
+    // stands above the merge rule. It overwrites every foreman's row; a wrong
+    // pick is corrected with the override form, not undone to the old marks.
+    const handlePickVariant = (draft: OverrideDraft) => {
+        setModalError(null);
+        setOverrideData(draft);
+        overrideMutation.mutate(draft);
     };
 
     // The durable change log: who reset or overrode this worker's days.
@@ -876,6 +886,7 @@ export function useWorkerDossier({
         handleResetAttendance,
         isResetting: resetMutation.isPending,
         handleOverrideSubmit,
+        handlePickVariant,
         isOverriding: overrideMutation.isPending,
 
         isSelf,

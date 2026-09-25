@@ -33,7 +33,15 @@ export interface OverrideDraft {
  */
 export function draftFromRecord(record: LiveAttendanceRow | undefined): OverrideDraft | null {
     const mark = record?.marks[0];
-    if (!mark) return null;
+    return mark ? draftFromMark(mark) : null;
+}
+
+/**
+ * One foreman's mark as the director's correction — what
+ * «Закріпити цей варіант» writes into every shift of the day
+ * («Р-22», owner 25.09.2026).
+ */
+export function draftFromMark(mark: LiveAttendanceMark): OverrideDraft {
     return {
         is_present: mark.is_present,
         hours: mark.hours,

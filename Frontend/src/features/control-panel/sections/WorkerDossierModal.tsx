@@ -352,6 +352,7 @@ export default function WorkerDossierModal({
                     draft={d.overrideData}
                     setDraft={d.setOverrideData}
                     onSubmitOverride={d.handleOverrideSubmit}
+                    onPickVariant={d.handlePickVariant}
                     isSubmitting={d.isOverriding}
                 />
             </TabPanel>

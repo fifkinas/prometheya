@@ -798,6 +798,19 @@ Nothing is marked when every foreman agrees, or when the backend sent no
 `merged`: a mark the screen cannot check against the rule is worse than none,
 and the conflict sentence then names the rule instead of pointing at a badge.
 
+While the foremen disagree, a viewer holding `override_attendance` gets
+«Закріпити цей варіант» in every row. The button is the director's lock, not a
+second mechanism (owner, 25.09.2026): it writes `PUT
+/director/attendance/override-day` with that row's values
+(`attendance.utils.draftFromMark`) into every foreman's row, so the pick stands
+above the rule the way every lock does and the tablets stop overwriting the day.
+The other variants are overwritten, not kept beside it: a wrong pick is corrected
+with the form «Перезаписати явку» under the rows, and «Скинути явку» erases the
+day for the foremen to mark again. The draft travels as the mutation's variable rather than through the
+form's state, because the form is set and written in the same tap. A viewer
+without the right reads who may pick instead of a button that would 403, and a
+day already locked has no conflict, so it offers no pick.
+
 `Meter` (`components/ui/Meter.tsx`) is the kit's primitive for a measured
 amount against a known range: label, printed value, a `success|warning|danger`
 fill, `role="meter"` with `aria-valuenow/min/max/valuetext`. It is not a

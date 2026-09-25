@@ -407,6 +407,7 @@ export default function PersonCard({
                     draft={d.overrideData}
                     setDraft={d.setOverrideData}
                     onSubmitOverride={d.handleOverrideSubmit}
+                    onPickVariant={d.handlePickVariant}
                     isSubmitting={d.isOverriding}
                 />
             </TabPanel>

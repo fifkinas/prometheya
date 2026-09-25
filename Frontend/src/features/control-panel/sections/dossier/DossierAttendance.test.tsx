@@ -1,9 +1,10 @@
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { LiveAttendanceMark, LiveAttendanceRow } from '@/api/director.api';
 import DossierAttendance from './DossierAttendance';
-import { groupMarks } from './attendance.utils';
+import { draftFromMark, groupMarks, type OverrideDraft } from './attendance.utils';
 
 let nextId = 1;
 
@@ -36,23 +37,33 @@ function row(
     };
 }
 
-function renderBlock(record: LiveAttendanceRow | undefined) {
+function renderBlock(
+    record: LiveAttendanceRow | undefined,
+    options: {
+        canOverride?: boolean;
+        onPickVariant?: (draft: OverrideDraft) => void;
+        isSubmitting?: boolean;
+    } = {},
+) {
     return render(
         <DossierAttendance
             record={record}
             history={[]}
             attDate="2026-09-25"
-            canOverride={false}
+            canOverride={options.canOverride ?? false}
             onRefresh={vi.fn()}
             onReset={vi.fn()}
             isResetting={false}
             draft={null}
             setDraft={vi.fn()}
             onSubmitOverride={vi.fn()}
-            isSubmitting={false}
+            onPickVariant={options.onPickVariant ?? vi.fn()}
+            isSubmitting={options.isSubmitting ?? false}
         />,
     );
 }
+
+const PICK = /Закріпити цей варіант/;
 
 const SICK = { is_present: false, hours: 0, absence_reason: 'sick' } as const;
 
@@ -110,6 +121,17 @@ describe('groupMarks («Р-22»)', () => {
     });
 });
 
+describe('draftFromMark («Р-22»)', () => {
+    it('carries a blank reason as an empty string, the form’s own «none»', () => {
+        expect(draftFromMark(mark('А', { is_present: false, hours: 0 }))).toEqual({
+            is_present: false,
+            hours: 0,
+            minutes: 0,
+            absence_reason: '',
+        });
+    });
+});
+
 describe('DossierAttendance («Р-22»)', () => {
     it('draws one row per value with every foreman named, and marks the winner', () => {
         renderBlock(
@@ -152,6 +174,72 @@ describe('DossierAttendance («Р-22»)', () => {
 
         expect(screen.getByText(/У звіт піде варіант за правилом злиття явки/)).toBeInTheDocument();
         expect(screen.queryByText('У звіт піде')).not.toBeInTheDocument();
+    });
+
+    it('offers the pick in every variant row to whoever may override', () => {
+        renderBlock(
+            row([mark('Шпак Жанна Іванівна', {}), mark('Ковальова Наталія Петрівна', SICK)]),
+            {
+                canOverride: true,
+            },
+        );
+
+        expect(screen.getAllByRole('button', { name: /Закріпити варіант/ })).toHaveLength(2);
+        expect(
+            screen.getByText(/закріпіть інший варіант кнопкою в його рядку/),
+        ).toBeInTheDocument();
+    });
+
+    it('a pick sends that row’s values, not the newest mark’s', async () => {
+        const onPickVariant = vi.fn();
+        renderBlock(
+            row([
+                mark('Шпак Жанна Іванівна', { hours: 8, minutes: 30 }),
+                mark('Ковальова Наталія Петрівна', SICK),
+            ]),
+            { canOverride: true, onPickVariant },
+        );
+
+        await userEvent.click(
+            screen.getByRole('button', { name: /Закріпити варіант .* Ковальова/ }),
+        );
+
+        expect(onPickVariant).toHaveBeenCalledTimes(1);
+        expect(onPickVariant).toHaveBeenCalledWith({
+            is_present: false,
+            hours: 0,
+            minutes: 0,
+            absence_reason: 'sick',
+        });
+    });
+
+    it('offers no pick without the right, and says who has it', () => {
+        renderBlock(row([mark('А', {}), mark('Б', SICK)]));
+
+        expect(screen.queryByRole('button', { name: PICK })).not.toBeInTheDocument();
+        expect(
+            screen.getByText(/Закріпити інший варіант може той, хто має право/),
+        ).toBeInTheDocument();
+    });
+
+    it('offers no pick when the foremen agree or the day is already settled', () => {
+        // A lock clears `has_conflict` on the server; one answer is no choice.
+        renderBlock(row([mark('А', {}), mark('Б', {})], { has_conflict: false }), {
+            canOverride: true,
+        });
+
+        expect(screen.queryByRole('button', { name: PICK })).not.toBeInTheDocument();
+    });
+
+    it('holds the pick while a write is in flight', () => {
+        renderBlock(row([mark('А', {}), mark('Б', SICK)]), {
+            canOverride: true,
+            isSubmitting: true,
+        });
+
+        for (const button of screen.getAllByRole('button', { name: /Закріпити варіант/ })) {
+            expect(button).toBeDisabled();
+        }
     });
 
     it('says nobody has marked the person yet', () => {

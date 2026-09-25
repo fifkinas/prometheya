@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import WorkerDossierModal from './WorkerDossierModal';
 import { adminApi, type StaffMember, type WorkerRights } from '@/api/admin.api';
-import { directorApi } from '@/api/director.api';
+import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi, type SystemRolesPayload } from '@/api/staff.api';
 
@@ -99,6 +99,7 @@ function renderDossier(
         viewerRole?: string;
         /** Set to the subject's own code to render their own dossier. */
         viewerCode?: string | null;
+        liveAttendance?: LiveAttendanceRow[];
     } = {},
 ) {
     const queryClient = new QueryClient({
@@ -126,7 +127,7 @@ function renderDossier(
             viewerRole={overrides.viewerRole ?? 'super_admin'}
             onClose={vi.fn()}
             loadData={vi.fn()}
-            liveAttendance={liveAttendance}
+            liveAttendance={overrides.liveAttendance ?? liveAttendance}
             liveShifts={[]}
             attDate="2026-08-14"
         />,
@@ -1195,6 +1196,51 @@ describe('WorkerDossierModal override-all correction', () => {
                 hours: 9,
                 minutes: 0,
                 absence_reason: null,
+            });
+        });
+    });
+
+    it('«Закріпити цей варіант» locks the day with that foreman’s values in one tap', async () => {
+        // «Р-22», owner 25.09.2026: the manual pick is the director's lock,
+        // written with the picked variant — no second mechanism, no form.
+        vi.mocked(directorApi.overrideDayAttendance).mockResolvedValue({
+            status: 'success',
+            message: 'Явку перезаписано в усіх бригадирів (змін: 2)',
+        });
+        const first = liveAttendance[0]!;
+        const firstMark = first.marks[0]!;
+        renderDossier({
+            liveAttendance: [
+                {
+                    ...first,
+                    has_conflict: true,
+                    marks: [
+                        firstMark,
+                        {
+                            ...firstMark,
+                            att_id: 43,
+                            foreman: 'Бригадир Два',
+                            is_present: false,
+                            hours: 0,
+                            live_hours: 0,
+                            absence_reason: 'sick',
+                        },
+                    ],
+                },
+            ],
+        });
+        await showTab('Явка');
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: /Закріпити варіант .* Бригадир Д/ }),
+        );
+
+        await waitFor(() => {
+            expect(directorApi.overrideDayAttendance).toHaveBeenCalledWith(7, '2026-08-14', {
+                is_present: false,
+                hours: 0,
+                minutes: 0,
+                absence_reason: 'sick',
             });
         });
     });

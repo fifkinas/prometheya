@@ -9,6 +9,7 @@ import {
 } from '@/features/control-panel/sections/director.utils';
 import {
     REASON_OPTIONS,
+    draftFromMark,
     formatHistoryStamp,
     groupMarks,
     type OverrideDraft,
@@ -30,6 +31,8 @@ interface DossierAttendanceProps {
     draft: OverrideDraft | null;
     setDraft: (draft: OverrideDraft) => void;
     onSubmitOverride: () => void;
+    /** «Закріпити цей варіант»: the lock, written with that variant's values. */
+    onPickVariant: (draft: OverrideDraft) => void;
     isSubmitting: boolean;
 }
 
@@ -52,10 +55,15 @@ export default function DossierAttendance({
     draft,
     setDraft,
     onSubmitOverride,
+    onPickVariant,
     isSubmitting,
 }: DossierAttendanceProps) {
     const groups = groupMarks(record);
     const marked = groups.some((group) => group.wins);
+    // Offered only while the foremen still disagree: a locked day is already
+    // settled (`has_conflict` is false under a lock), and one answer leaves
+    // nothing to choose between.
+    const pickable = canOverride && !!record?.has_conflict && groups.length > 1;
 
     return (
         <>
@@ -81,8 +89,11 @@ export default function DossierAttendance({
                         <AlertTriangle size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
                         <span>
                             {marked
-                                ? 'Бригадири не згодні. У звіт піде позначений варіант — так вирішує правило злиття явки. Якщо це не те, що потрібно, перезапишіть явку нижче.'
-                                : 'Бригадири не згодні. У звіт піде варіант за правилом злиття явки — якщо це не те, що потрібно, перезапишіть явку нижче.'}
+                                ? 'Бригадири не згодні. У звіт піде позначений варіант — так вирішує правило злиття явки.'
+                                : 'Бригадири не згодні. У звіт піде варіант за правилом злиття явки.'}
+                            {canOverride
+                                ? ' Якщо це не те, що потрібно, закріпіть інший варіант кнопкою в його рядку або перезапишіть явку нижче.'
+                                : ' Закріпити інший варіант може той, хто має право «Виправляє чужу явку, скидає день».'}
                         </span>
                     </div>
                 )}
@@ -168,6 +179,21 @@ export default function DossierAttendance({
                                                 більше не перезапишуть
                                             </span>
                                         </div>
+                                    )}
+                                    {pickable && (
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            className="mt-2"
+                                            onClick={() => onPickVariant(draftFromMark(m))}
+                                            disabled={isSubmitting}
+                                            aria-label={`Закріпити варіант «${b.text}» — ${group.marks
+                                                .map((mark) => shortenName(mark.foreman))
+                                                .join(', ')}`}
+                                        >
+                                            <Lock size={14} aria-hidden="true" />
+                                            Закріпити цей варіант
+                                        </Button>
                                     )}
                                 </div>
                             );
