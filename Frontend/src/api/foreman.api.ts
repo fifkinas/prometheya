@@ -157,6 +157,17 @@ const OtherForemanCommentSchema = z.object({
     comment: z.string(),
 });
 
+/** Another foreman's handed-in mark on the same person today («Р-23»). */
+const OtherForemanMarkSchema = z.object({
+    worker_id: z.number(),
+    foreman_name: z.string(),
+    shift_status: z.enum(['closed', 'exported']),
+    is_present: z.boolean(),
+    hours: z.number(),
+    minutes: z.number(),
+    absence_reason: z.string().nullable(),
+});
+
 const ServerWorkLogSchema = z.object({
     id: z.number(),
     worker_id: z.number(),
@@ -191,6 +202,9 @@ export const CurrentShiftSchema = z.object({
     // Same omission as `comment` above: the panel reads this list to show what
     // other foremen wrote today, and it arrived stripped to undefined.
     others_comments: z.array(OtherForemanCommentSchema).optional(),
+    // Optional for the same reason as the line above: an older server, and the
+    // drafts already sitting in IndexedDB, carry no such list.
+    others_marks: z.array(OtherForemanMarkSchema).optional(),
     work_logs: z.array(ServerWorkLogSchema),
 });
 
@@ -592,6 +606,27 @@ export const foremanApi = {
 
     complain: (shiftId: string | number, text: string) =>
         api.post<{ status: string }>(`/api/v1/foreman/shift/${shiftId}/complain`, { text }),
+
+    /**
+     * «Повідомити про розбіжність» («Р-23»): tells the other foremen of the
+     * date, now, that this draft says something else than what they handed
+     * in. Answers the sentence the row shows in place of the button; a second
+     * press inside ten minutes is a 429 that says how long ago the first went.
+     */
+    sendConflictNotice: (
+        shiftId: number,
+        mark: {
+            worker_id: number;
+            is_present: boolean;
+            hours: number;
+            minutes: number;
+            absence_reason: string | null;
+        },
+    ) =>
+        api.post<{ status: string; message: string }>(
+            `/api/v1/foreman/shift/${String(shiftId)}/conflict-notice`,
+            mark,
+        ),
 
     // --- Trial periods that have ended ------------------------------------
 

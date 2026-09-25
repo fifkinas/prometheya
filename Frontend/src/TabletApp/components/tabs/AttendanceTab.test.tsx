@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { authApi } from '@/api/authService';
 import { foremanKeys } from '@/api/queryKeys';
-import type { WorkerInfo } from '@/types';
+import type { OtherForemanMark, WorkerInfo } from '@/types';
 import AttendanceTab, { type AttendanceRecord } from './AttendanceTab';
 import { LINGER_MS, useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
 import { useForemanStore } from '@/store/useForemanStore';
@@ -161,6 +161,10 @@ function renderTab(overrides: {
     clearAttendance?: (workerId: number) => void;
     /** «Скинути явку» («Р-6»); absent means the button is not drawn. */
     markEverybodyPresent?: () => void;
+    /** What the other foremen of the date handed in («Р-23»). */
+    othersMarks?: OtherForemanMark[];
+    /** «Повідомити про розбіжність» («Р-23»). */
+    notifyConflict?: (workerId: number) => Promise<string>;
 }) {
     // WorkerInfoModal inside the tab pulls useConfirm, the two presence
     // switches pull a query and a toast, so all three providers wrap it.
@@ -181,6 +185,8 @@ function renderTab(overrides: {
                         availableSpecs={['solderer']}
                         managementSpecs={new Set<string>()}
                         othersComments={overrides.othersComments ?? []}
+                        othersMarks={overrides.othersMarks}
+                        notifyConflict={overrides.notifyConflict}
                         toggleAttendance={vi.fn()}
                         clearAttendance={overrides.clearAttendance}
                         markEverybodyPresent={overrides.markEverybodyPresent}
@@ -1091,5 +1097,91 @@ describe('AttendanceTab offers the whole roster in one tap', () => {
         renderTab({});
 
         expect(screen.queryByRole('button', { name: 'Скинути явку' })).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «{бригадир} відмітив(ла) інакше» («Р-23», 25.09.2026). The second foreman of
+ * a date sees on the row what the first one handed in, only while the row's
+ * own draft says something else, and can tell them now instead of at 17:00.
+ */
+describe('AttendanceTab says when another foreman handed in something else', () => {
+    const handedIn: OtherForemanMark = {
+        worker_id: 5,
+        foreman_name: 'Бригадир Здав',
+        shift_status: 'closed',
+        is_present: false,
+        hours: 0,
+        minutes: 0,
+        absence_reason: 'sick',
+    };
+
+    it('draws the line on a difference and says whose mark it is', () => {
+        renderTab({ attendance: { 5: markedRecord }, othersMarks: [handedIn] });
+
+        expect(screen.getByText(/інакше: відсутній, лікарняний/)).toBeInTheDocument();
+        expect(screen.getByText('Бригадир Здав')).toBeInTheDocument();
+    });
+
+    it('draws nothing while the draft agrees', () => {
+        renderTab({
+            attendance: { 5: markedRecord },
+            othersMarks: [
+                { ...handedIn, is_present: true, hours: 9, minutes: 0, absence_reason: null },
+            ],
+        });
+
+        expect(screen.queryByText(/інакше:/)).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: /Повідомити про розбіжність/ }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('compares nothing on a row nobody has marked yet', () => {
+        renderTab({ attendance: {}, othersMarks: [handedIn] });
+
+        expect(screen.queryByText(/інакше:/)).not.toBeInTheDocument();
+    });
+
+    it('reads hours as the server does: an absence carries none', () => {
+        renderTab({
+            attendance: {
+                5: { ...markedRecord, isPresent: false, hours: 0, absence_reason: 'sick' },
+            },
+            othersMarks: [{ ...handedIn, hours: 9 }],
+        });
+
+        expect(screen.queryByText(/інакше:/)).not.toBeInTheDocument();
+    });
+
+    it('tells the other foreman and shows the answer where the button was', async () => {
+        const notifyConflict = vi.fn().mockResolvedValue('Повідомлено: Бригадир Здав.');
+        renderTab({ attendance: { 5: markedRecord }, othersMarks: [handedIn], notifyConflict });
+
+        await userEvent.click(
+            screen.getByRole('button', {
+                name: 'Повідомити про розбіжність щодо Іван Коментований',
+            }),
+        );
+
+        expect(notifyConflict).toHaveBeenCalledWith(5);
+        expect(await screen.findByRole('status')).toHaveTextContent('Повідомлено: Бригадир Здав.');
+        expect(
+            screen.queryByRole('button', { name: /Повідомити про розбіжність/ }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('says the refusal in place and keeps the button', async () => {
+        const notifyConflict = vi
+            .fn()
+            .mockRejectedValue(new Error('Про цю розбіжність уже повідомлено 3 хв тому'));
+        renderTab({ attendance: { 5: markedRecord }, othersMarks: [handedIn], notifyConflict });
+
+        await userEvent.click(screen.getByRole('button', { name: /Повідомити про розбіжність/ }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Про цю розбіжність уже повідомлено 3 хв тому',
+        );
+        expect(screen.getByRole('button', { name: /Повідомити про розбіжність/ })).toBeEnabled();
     });
 });

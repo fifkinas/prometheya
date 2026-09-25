@@ -52,6 +52,7 @@ from database.models import (
 )
 from services import (
     auth_service,
+    conflict_watch,
     defect_service,
     foreman_service,
     trainee_promotions,
@@ -714,6 +715,40 @@ async def submit_complaint(
         shift_id, payroll_number(current_user), payload.text, db, background_tasks
     )
     return {"status": "success"}
+
+
+class ConflictNoticeRequest(BaseModel):
+    """The sender's own unsaved mark for one person («Р-23»)."""
+
+    worker_id: int
+    is_present: bool
+    hours: int = Field(default=0, ge=0, le=24)
+    minutes: int = Field(default=0, ge=0, le=59)
+    absence_reason: Literal["sick", "vacation", "personal", "truancy"] | None = None
+
+
+@router.post("/shift/{shift_id}/conflict-notice")
+async def send_conflict_notice(
+    shift_id: int,
+    payload: ConflictNoticeRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
+):
+    """«Повідомити про розбіжність»: tell the other foremen now («Р-23»).
+
+    Own shift only; one notice per person per shift in ten minutes (429 with
+    how long ago); the journal keeps both versions.
+    """
+    message = await conflict_watch.send_conflict_notice(
+        db,
+        shift_id,
+        payload.worker_id,
+        payload.model_dump(exclude={"worker_id"}),
+        current_user,
+        background_tasks,
+    )
+    return {"status": "success", "message": message}
 
 
 @router.post("/sync-shift")

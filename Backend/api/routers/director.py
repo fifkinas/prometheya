@@ -18,7 +18,7 @@ from core.ratelimit import RateLimit
 from core.security import Permission, RequirePermission
 from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
-from database.models import Shift, Worker
+from database.models import AdminActionLog, Shift, Worker
 from services import (
     admin_service,
     battery_import,
@@ -886,7 +886,30 @@ async def run_daily_export_now(
     # force_upload: this button is somebody naming a date and asking for it on
     # Drive. The weekday schedule and «пропустити сьогодні» exist to stop the
     # automatic runs, not to argue with the person pressing this.
-    await export_job.execute_export_for_date(payload.target_date, force_upload=True)
+    exported = await export_job.execute_export_for_date(
+        payload.target_date, force_upload=True, triggered_by=current_user.full_name
+    )
+    if not exported:
+        # Claimed by the 17:40 job or another press between the count above and
+        # the claim: the day went out, just not from this press.
+        raise HTTPException(
+            status_code=409,
+            detail="Цю дату щойно звів хтось інший або розклад — оновіть сторінку",
+        )
+    # «Р-23»: the press is a decision about the day's payroll document, and
+    # the unlock beside it is already journaled the same way.
+    kind_line = f" (корекція №{revision})" if revision > 1 else ""
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Табель",
+            description=(
+                f"Сформував фінальне зведення за "
+                f"{payload.target_date.strftime('%d.%m.%Y')}{kind_line}"
+            ),
+        )
+    )
+    await db.commit()
     await manager.notify_dashboard("daily_export")
 
     if revision > 1:

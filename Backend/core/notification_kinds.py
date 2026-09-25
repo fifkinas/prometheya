@@ -196,8 +196,11 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         importance=IMPORTANT,
         offered_to=Permission.SUBMIT_REPORTS,
         mutable=True,
-        sent_by="conflict_watch._warn_involved_foremen",
-        audience_note="only the foremen who disagree about a person's day",
+        sent_by="conflict_watch._warn_involved_foremen,conflict_watch.send_conflict_notice",
+        audience_note=(
+            "only the foremen who disagree about a person's day -- from the 17:00 "
+            "job, or at once when one of them presses «Повідомити про розбіжність»"
+        ),
     ),
     NotificationKind(
         code="complaint",

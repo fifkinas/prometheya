@@ -257,3 +257,46 @@ async def test_the_hourly_catch_up_leaves_a_reopened_day_alone(
 
     assert plain_date in claimed, "an ordinary missed day must still be caught up"
     assert reopened_date not in claimed
+
+
+async def test_a_press_names_its_author_on_the_row_and_in_telegram(
+    db, make_worker, make_shift, drive
+):
+    """«Р-23»: who ran the merge, kept where the panel and the chat read it."""
+    foreman = await make_worker(role="sub_admin")
+    target = today_kyiv() - timedelta(days=3)
+    await make_shift(foreman, status="closed", date=target)
+
+    exported = await export_job.execute_export_for_date(
+        target, force_upload=True, triggered_by="Зводимий Директор"
+    )
+
+    assert exported is True
+    row = (await db.execute(select(DayExport).where(DayExport.work_date == target))).scalar_one()
+    assert row.triggered_by_name == "Зводимий Директор"
+    assert "Запустив(ла): Зводимий Директор" in drive["messages"][-1]
+
+
+async def test_the_scheduler_is_named_as_such(db, make_worker, make_shift, drive):
+    """NULL on the row is the 17:40 job or the hourly catch-up."""
+    foreman = await make_worker(role="sub_admin")
+    target = today_kyiv() - timedelta(days=3)
+    await make_shift(foreman, status="closed", date=target)
+
+    await export_job.execute_export_for_date(target)
+
+    row = (await db.execute(select(DayExport).where(DayExport.work_date == target))).scalar_one()
+    assert row.triggered_by_name is None
+    assert "Запущено автоматично." in drive["messages"][-1]
+    assert "Запустив(ла)" not in drive["messages"][-1]
+
+
+async def test_a_day_already_claimed_answers_false(db, make_worker, make_shift, drive):
+    """The route turns this into its 409: nothing was exported by this call."""
+    foreman = await make_worker(role="sub_admin")
+    target = today_kyiv() - timedelta(days=3)
+    await make_shift(foreman, status="closed", date=target)
+
+    assert await export_job.execute_export_for_date(target) is True
+    assert await export_job.execute_export_for_date(target, triggered_by="Другий") is False
+    assert await _revisions(db, target) == [1]

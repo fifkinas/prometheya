@@ -587,6 +587,9 @@ export const DayExportRevisionSchema = z.object({
     // Absent on rows the migration backfilled for days exported before this
     // history existed — those know their number and nothing else.
     created_at: z.string().nullable(),
+    // «Р-23»: who pressed «Фінальне зведення дня». null is the scheduler — the
+    // 17:40 job or the hourly catch-up — and every export older than the column.
+    triggered_by_name: z.string().nullable(),
 });
 export type DayExportRevision = z.infer<typeof DayExportRevisionSchema>;
 

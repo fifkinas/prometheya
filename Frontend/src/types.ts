@@ -179,6 +179,22 @@ export interface OtherForemanComment {
 }
 
 /**
+ * What another foreman handed in about a person on the same date («Р-23»).
+ *
+ * Closed and exported shifts only — a draft is not a claim yet. The tablet
+ * compares it with its own unsaved draft and says so on the row.
+ */
+export interface OtherForemanMark {
+    worker_id: number;
+    foreman_name: string;
+    shift_status: 'closed' | 'exported';
+    is_present: boolean;
+    hours: number;
+    minutes: number;
+    absence_reason: string | null;
+}
+
+/**
  * The response of GET /foreman/shift/current.
  *
  * There are two different status fields here and they must not be confused:
@@ -195,6 +211,8 @@ export interface CurrentShift {
     attendances?: ServerAttendance[];
     /** Notes other foremen left on the same date — «Усі, хто відмічає» see them. */
     others_comments?: OtherForemanComment[];
+    /** What the other foremen of the date handed in («Р-23»). */
+    others_marks?: OtherForemanMark[];
     work_logs?: WorkLogItem[];
 }
 

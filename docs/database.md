@@ -1791,6 +1791,18 @@ hours rule typed as a Ukrainian word and an order of three that names
 column types, the four refusals the CHECKs owe and the one reordering they must
 let through. `verify_merge_settings_downgrade` runs first in the final block.
 
+**«Р-23», amended in place on 25.09.2026 (unshipped — the К-N15b precedent): who
+ran the day's merge.** The same file adds **`day_exports.triggered_by_name`**
+(`VARCHAR(120)` NULL): the person who pressed «Фінальне зведення дня», copied at
+the press; NULL is the scheduler, and every row older than the column, which
+cannot be told apart and is counted out loud («Вивантажень дня без імені того,
+хто їх запустив …: N»). Adoption-shaped: a column somebody made by hand as TEXT is
+brought to `VARCHAR(120)` keeping the first 120 characters, and says so. The
+rehearsal plants exactly that — a TEXT column on one export whose name is 130
+characters long — and reads the type, the kept length and both log lines; the
+downgrade drops the column after printing how many named rows it loses, and the
+final block checks it is gone.
+
 **The downgrade is honest.** It drops the table; one release back the rule is code
 again — the lowest figure, and the most recent reason. A rule the director had
 changed is printed before the drop.

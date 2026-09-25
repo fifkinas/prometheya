@@ -27,6 +27,15 @@ hand-made `merge_settings` is brought to the canon -- a second row removed, an
 hours rule nobody has heard of reset to `lowest`, an order that is not the four
 codes once each reset to the owner's -- each printed, and only then the CHECKs.
 
+**«Р-23», amended in place on 25.09.2026, before this file reached the plant:
+who ran the day's merge.** `day_exports` knew which revision a file was and when
+it was made, and not who made it -- the 17:40 job and the hourly catch-up run by
+themselves, and «Фінальне зведення дня» is a person pressing a button, and the
+panel could not tell the two apart. `day_exports.triggered_by_name` is that
+person's name, copied at the moment of the press; NULL is the scheduler. Rows
+written before this file cannot be told apart and stay NULL, counted out loud.
+The downgrade drops the column after printing how many named rows it loses.
+
 **The downgrade is honest.** It drops the table; one release back the rule is
 code again, and that code is `lowest` with the most recent reason. A rule the
 director had changed is printed before the drop, so a morning that goes
@@ -49,6 +58,9 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 TABLE = "merge_settings"
+# «Р-23»: who ran the day's merge.
+EXPORTS = "day_exports"
+ACTOR_COLUMN = "triggered_by_name"
 SINGLETON = "ck_merge_settings_singleton"
 CK_HOURS = "ck_merge_settings_hours_rule"
 CK_ORDER = "ck_merge_settings_absence_order"
@@ -134,10 +146,46 @@ def upgrade() -> None:
             "[МІГРАЦІЯ] Правила злиття явки перенесено в базу: години — "
             f"{HOURS_WORDS[SEED_HOURS]}, порядок відсутностей — {_order_words(SEED_ORDER)}"
         )
-        return
+    else:
+        print(f"[МІГРАЦІЯ] Таблиця {TABLE} уже є — приводимо її до канону")
+        _adopt(conn)
 
-    print(f"[МІГРАЦІЯ] Таблиця {TABLE} уже є — приводимо її до канону")
-    _adopt(conn)
+    _export_actor(conn)
+
+
+def _export_actor(conn) -> None:
+    """`day_exports.triggered_by_name`: the person who pressed the button.
+
+    Adoption-shaped like the rest of the house: a column somebody made by hand
+    as wider text, or as something that is not text at all, is brought to
+    VARCHAR(120) -- the width of every other copied name -- keeping what fits.
+    """
+    conn.exec_driver_sql(
+        f"ALTER TABLE {EXPORTS} ADD COLUMN IF NOT EXISTS {ACTOR_COLUMN} VARCHAR(120)"
+    )
+    shape = conn.execute(
+        sa.text(
+            "SELECT data_type, character_maximum_length FROM information_schema.columns "
+            "WHERE table_name = :t AND column_name = :c"
+        ),
+        {"t": EXPORTS, "c": ACTOR_COLUMN},
+    ).one()
+    if tuple(shape) != ("character varying", 120):
+        print(
+            f"[МІГРАЦІЯ] Колонку {EXPORTS}.{ACTOR_COLUMN} було створено як "
+            f"{shape[0]} — приводимо до VARCHAR(120)"
+        )
+        conn.exec_driver_sql(
+            f"ALTER TABLE {EXPORTS} ALTER COLUMN {ACTOR_COLUMN} TYPE VARCHAR(120) "
+            f"USING left({ACTOR_COLUMN}::text, 120)"
+        )
+    unknown = conn.exec_driver_sql(
+        f"SELECT count(*) FROM {EXPORTS} WHERE {ACTOR_COLUMN} IS NULL"
+    ).scalar_one()
+    print(
+        "[МІГРАЦІЯ] Вивантажень дня без імені того, хто їх запустив "
+        f"(автоматичні або давніші за цей файл): {unknown}"
+    )
 
 
 def _adopt(conn) -> None:
@@ -237,3 +285,17 @@ def downgrade() -> None:
     # One release back the rule is code again: the lowest figure, and the most
     # recent reason.
     op.drop_table(TABLE)
+
+    has_actor = conn.execute(
+        sa.text(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_name = :t AND column_name = :c"
+        ),
+        {"t": EXPORTS, "c": ACTOR_COLUMN},
+    ).scalar_one()
+    if has_actor:
+        named = conn.exec_driver_sql(
+            f"SELECT count(*) FROM {EXPORTS} WHERE {ACTOR_COLUMN} IS NOT NULL"
+        ).scalar_one()
+        print(f"[МІГРАЦІЯ] Імен тих, хто запускав зведення дня, буде втрачено: {named}")
+    op.execute(f"ALTER TABLE {EXPORTS} DROP COLUMN IF EXISTS {ACTOR_COLUMN}")

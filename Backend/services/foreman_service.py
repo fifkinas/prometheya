@@ -801,6 +801,44 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
         if wid is not None
     ]
 
+    # «Р-23»: what the other foremen of the date have already handed in about
+    # the same people. Closed and exported shifts only -- a draft is not a
+    # claim yet -- and never a foreman's automatic row about himself. The
+    # tablet compares these with its own unsaved draft, which the server cannot
+    # see; that is why this is a list and not a conflict flag.
+    res_marks = await db.execute(
+        select(
+            Attendance.worker_id,
+            Attendance.is_present,
+            Attendance.hours,
+            Attendance.minutes,
+            Attendance.absence_reason,
+            Shift.status,
+            foreman_worker.full_name,
+        )
+        .join(Shift, Attendance.shift_id == Shift.id)
+        .outerjoin(foreman_worker, Shift.foreman_id == foreman_worker.id)
+        .where(
+            Shift.date == shift.date,
+            Attendance.shift_id != shift.id,
+            Shift.status.in_(("closed", "exported")),
+            Attendance.is_auto_self.is_(False),
+        )
+    )
+    others_marks = [
+        {
+            "worker_id": wid,
+            "foreman_name": name or "Невідомо",
+            "shift_status": status,
+            "is_present": is_present,
+            "hours": hours,
+            "minutes": minutes,
+            "absence_reason": reason,
+        }
+        for wid, is_present, hours, minutes, reason, status, name in res_marks.all()
+        if wid is not None
+    ]
+
     return {
         "status": "success",
         "shift_id": shift.id,
@@ -810,6 +848,7 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
         # whether the day had gone in at all.
         "submitted_at": shift.submitted_at.isoformat() if shift.submitted_at else None,
         "others_comments": others_comments,
+        "others_marks": others_marks,
         "attendances": [
             {
                 "id": a.id,

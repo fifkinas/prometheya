@@ -190,3 +190,69 @@ async def test_a_single_closed_shift_never_alerts(
     await conflict_watch.check_and_spam_conflicts()
 
     assert captured == [], "one foreman cannot disagree with themselves"
+
+
+async def test_the_same_set_is_sent_when_first_seen_and_once_more_from_1730(
+    db, make_worker, make_shift, captured, monkeypatch
+):
+    """«Р-23», the owner's answer of 25.09.2026: twice at most.
+
+    The job ticks every ten minutes of the hour and used to send the same set
+    every time. The reminder goes from 17:30 because the export claims every
+    closed shift at 17:40, after which there is nothing left to warn about.
+    """
+    await _two_shifts_about_one_worker(
+        db,
+        make_worker,
+        make_shift,
+        second_mark={"is_present": False, "hours": 0, "minutes": 0, "absence_reason": "sick"},
+    )
+
+    for minute, expected in ((5, 1), (15, 1), (25, 1), (35, 2), (45, 2), (55, 2)):
+        _freeze_at(monkeypatch, hour=17, minute=minute)
+        await conflict_watch.check_and_spam_conflicts()
+        assert len(captured) == expected, f"17:{minute:02d} sent {len(captured)}, not {expected}"
+
+
+async def test_a_set_first_seen_after_1730_is_sent_once(
+    db, make_worker, make_shift, captured, monkeypatch
+):
+    await _two_shifts_about_one_worker(
+        db,
+        make_worker,
+        make_shift,
+        second_mark={"is_present": False, "hours": 0, "minutes": 0, "absence_reason": "vacation"},
+    )
+
+    for minute in (35, 45, 55):
+        _freeze_at(monkeypatch, hour=17, minute=minute)
+        await conflict_watch.check_and_spam_conflicts()
+
+    assert len(captured) == 1, "first seen at the reminder's hour: that send is also the last"
+
+
+async def test_a_changed_set_is_a_new_warning(db, make_worker, make_shift, captured, monkeypatch):
+    """A third foreman with a third version is news the first two have not read."""
+    worker = await _two_shifts_about_one_worker(
+        db,
+        make_worker,
+        make_shift,
+        second_mark={"is_present": False, "hours": 0, "minutes": 0, "absence_reason": "sick"},
+    )
+    _freeze_at(monkeypatch, hour=17, minute=5)
+    await conflict_watch.check_and_spam_conflicts()
+    assert len(captured) == 1
+
+    third = await make_worker(role="sub_admin", full_name="Бригадир Третій", tg_chat_id="333")
+    shift_c = await make_shift(third, status="closed")
+    db.add(
+        Attendance(shift_id=shift_c.id, worker_id=worker.id, is_present=True, hours=6, minutes=0)
+    )
+    await db.flush()
+
+    _freeze_at(monkeypatch, hour=17, minute=15)
+    await conflict_watch.check_and_spam_conflicts()
+
+    assert len(captured) == 2
+    assert captured[1][0] == {"111", "222", "333"}
+    assert "Присутній (6г 0хв)" in captured[1][1]

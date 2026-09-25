@@ -2187,13 +2187,23 @@ INSERT INTO catalog_media (battery_id, cell_id, material_id, kind, content, cont
 # hours rule typed as a Ukrainian word, and an order of three that says
 # «Лікарняний» twice. The second row holds a valid rule on purpose: the row
 # that survives is id 1, whatever the other one says.
+#
+# «Р-23» (amended in place 25.09.2026): the merge's author, started by hand as
+# TEXT on one export whose name is longer than the canon's 120 -- the adoption
+# keeps the first 120 characters and says it changed the type.
 # --------------------------------------------------------------------------
 MERGE_SETTINGS_BY_HAND = """
 CREATE TABLE merge_settings (id INTEGER PRIMARY KEY, hours_rule TEXT, absence_order TEXT[]);
 INSERT INTO merge_settings (id, hours_rule, absence_order) VALUES
     (1, 'найменше', ARRAY['sick', 'sick', 'truancy']),
     (2, 'highest', ARRAY['sick', 'vacation', 'personal', 'truancy']);
+ALTER TABLE day_exports ADD COLUMN triggered_by_name TEXT;
+INSERT INTO day_exports (work_date, revision, file_name, triggered_by_name)
+VALUES (DATE '2001-01-01', 1, 'Глобальний_Звіт_2001-01-01.xlsx', repeat('Я', 130));
 """
+
+# The day the fixture above exported: read back after the adoption and below.
+MERGE_AUTHOR_DAY = "DATE '2001-01-01'"
 
 
 def main() -> int:
@@ -5931,6 +5941,16 @@ def verify_merge_settings_seed(conn: psycopg.Connection) -> None:
         "a fresh chain gets one row: the lowest figure paid, and «Лікарняний, Відпустка, "
         "Відгул, Прогул» -- the rule the plant ran on the morning of the deploy",
     )
+    check(
+        one(
+            "SELECT data_type || ':' || character_maximum_length || ':' || is_nullable "
+            "FROM information_schema.columns "
+            "WHERE table_name = 'day_exports' AND column_name = 'triggered_by_name'"
+        )
+        == "character varying:120:YES",
+        "and every export gains a nullable VARCHAR(120) for whoever pressed the button "
+        "(«Р-23»): NULL is the scheduler",
+    )
 
 
 def verify_merge_settings(conn: psycopg.Connection, log: str) -> None:
@@ -5948,6 +5968,24 @@ def verify_merge_settings(conn: psycopg.Connection, log: str) -> None:
         "«Лікарняний, Відпустка, Відгул, Прогул»: 1" in log,
         "the second row goes, the hours rule typed in words becomes «lowest» and the order "
         "that named one reason twice becomes the owner's -- each said in the log",
+    )
+    check(
+        one(
+            "SELECT data_type || ':' || character_maximum_length FROM information_schema.columns "
+            "WHERE table_name = 'day_exports' AND column_name = 'triggered_by_name'"
+        )
+        == "character varying:120"
+        and one(
+            f"SELECT char_length(triggered_by_name) FROM day_exports "
+            f"WHERE work_date = {MERGE_AUTHOR_DAY}"
+        )
+        == 120
+        and "Колонку day_exports.triggered_by_name було створено як text — приводимо до "
+        "VARCHAR(120)" in log
+        and "Вивантажень дня без імені того, хто їх запустив "
+        "(автоматичні або давніші за цей файл): " in log,
+        "the merge's author started by hand as TEXT becomes VARCHAR(120), keeping the first "
+        "120 characters, and the nameless exports are counted out loud («Р-23»)",
     )
     check(
         one(
@@ -5996,12 +6034,24 @@ def verify_merge_settings_downgrade(conn: psycopg.Connection, log: str | None = 
         one("SELECT to_regclass('public.merge_settings') IS NULL"),
         "the merge table is gone below d9a4c7e2f318: one release back the rule is code again",
     )
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_name = 'day_exports' AND column_name = 'triggered_by_name'"
+        )
+        == 0,
+        "and the merge's author leaves day_exports with it («Р-23»)",
+    )
     if log is None:
         return
     check(
         "Правила злиття явки, які буде втрачено: години — більше, порядок відсутностей — "
         "Прогул, Відгул, Відпустка, Лікарняний" in log,
         "and the rule the director had changed is printed before the table goes",
+    )
+    check(
+        "Імен тих, хто запускав зведення дня, буде втрачено: 1" in log,
+        "and the one named export is counted before its name goes",
     )
 
 

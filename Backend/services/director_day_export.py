@@ -63,6 +63,8 @@ async def get_day_export_state(db: AsyncSession, work_date: date) -> dict:
                 "worklog_file_name": row.worklog_file_name,
                 "worklog_link": row.worklog_link,
                 "created_at": to_kyiv(row.created_at),
+                # «Р-23»: None is the scheduler, or a row older than the column.
+                "triggered_by_name": row.triggered_by_name,
             }
             for row in exports
         ],

@@ -65,6 +65,7 @@ const FROZEN: DayExportState = {
             worklog_file_name: null,
             worklog_link: null,
             created_at: '2026-08-17T17:40:00+03:00',
+            triggered_by_name: null,
         },
     ],
 };
@@ -283,6 +284,58 @@ describe('ExportPanel closing block', () => {
         await waitFor(() => {
             expect(directorApi.reopenExportedDay).toHaveBeenCalledWith(iso, 'помилка в годинах');
         });
+    });
+
+    it('says on the fold whether, when and by whom the day was merged («Р-23»)', async () => {
+        const user = userEvent.setup();
+        const { unmount } = renderPanel();
+        expect(await screen.findByText('Не зведено')).toBeInTheDocument();
+        unmount();
+
+        vi.mocked(directorApi.getDayExportState).mockResolvedValue(FROZEN);
+        const second = renderPanel();
+        expect(await screen.findByText('Зведено 17.08 о 17:40, автоматично')).toBeInTheDocument();
+        second.unmount();
+
+        vi.mocked(directorApi.getDayExportState).mockResolvedValue({
+            ...FROZEN,
+            last_revision: 2,
+            next_revision: 3,
+            exports: [
+                {
+                    revision: 2,
+                    file_name: 'Глобальний_Звіт_2026-08-17_Корекція_2.xlsx',
+                    drive_link: 'https://drive.example/correction',
+                    worklog_file_name: null,
+                    worklog_link: null,
+                    created_at: '2026-08-18T09:05:00+03:00',
+                    triggered_by_name: 'Шпак Жанна Іванівна',
+                },
+                ...FROZEN.exports,
+            ],
+        });
+        renderPanel();
+        expect(
+            await screen.findByText('Зведено 18.08 о 09:05, Шпак Ж. І., корекція №2'),
+        ).toBeInTheDocument();
+
+        // And each file under the fold carries its own author.
+        await openClosing(user);
+        expect(screen.getByText('Шпак Жанна Іванівна')).toBeInTheDocument();
+        expect(screen.getByText('автоматично')).toBeInTheDocument();
+    });
+
+    it('says in the unlock what comes after it («Р-23»)', async () => {
+        vi.mocked(directorApi.getDayExportState).mockResolvedValue(FROZEN);
+        const user = userEvent.setup();
+        renderPanel();
+        await openClosing(user);
+
+        await user.click(screen.getByRole('button', { name: /Розблокувати табель/ }));
+
+        expect(
+            screen.getByText(/Потім сформуйте корекцію №2 — інакше автоекспорт цю дату/),
+        ).toBeInTheDocument();
     });
 
     it('offers a numbered correction once the day is waiting for one', async () => {

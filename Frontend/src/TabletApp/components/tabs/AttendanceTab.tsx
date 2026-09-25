@@ -1,6 +1,6 @@
-import { useState, useMemo } from 'react';
+import { Fragment, useState, useMemo } from 'react';
 import { Lock, MessageSquare, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
-import type { OtherForemanComment, WorkerInfo } from '@/types';
+import type { OtherForemanComment, OtherForemanMark, WorkerInfo } from '@/types';
 import { getWorkerSpec, tradeGroupOf } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
 import { Avatar, Badge, Button, EmptyState, Input, Modal, Select, Switch } from '@/components/ui';
@@ -8,6 +8,8 @@ import { workerPhotoUrl } from '@/api/workerPhotos.api';
 
 import AdvancedFiltersModal from '@/TabletApp/components/modals/AdvancedFiltersModal';
 import MyAttendanceBlock from '@/TabletApp/components/tabs/MyAttendanceBlock';
+import OtherMarkLine from '@/TabletApp/components/tabs/OtherMarkLine';
+import { differingMarks } from '@/TabletApp/components/tabs/otherMarks';
 import WorkerInfoModal from '@/TabletApp/components/modals/WorkerInfoModal';
 import { useAttendanceVisibility } from '@/TabletApp/components/tabs/useAttendanceVisibility';
 import {
@@ -89,6 +91,13 @@ interface AttendanceTabProps {
     managementSpecs: Set<string>;
     /** Notes other foremen left today — read-only in the comment modal. */
     othersComments: OtherForemanComment[];
+    /**
+     * What the other foremen of the date handed in («Р-23»). Optional so the
+     * read-only views and the older tests keep rendering; absent draws no line.
+     */
+    othersMarks?: OtherForemanMark[] | undefined;
+    /** «Повідомити про розбіжність»; absent means the line has no button. */
+    notifyConflict?: ((workerId: number) => Promise<string>) | undefined;
     toggleAttendance: (workerId: number) => void;
     /**
      * «Зняти відмітку» — back to «Не відмічено», not to «Відсутній» («Р-5»).
@@ -118,6 +127,8 @@ export default function AttendanceTab({
     availableSpecs,
     managementSpecs,
     othersComments,
+    othersMarks,
+    notifyConflict,
     toggleAttendance,
     clearAttendance,
     markEverybodyPresent,
@@ -154,6 +165,14 @@ export default function AttendanceTab({
         });
         return map;
     }, [othersComments]);
+
+    const marksByWorker = useMemo(() => {
+        const map: Record<number, OtherForemanMark[]> = {};
+        (othersMarks ?? []).forEach((m) => {
+            (map[m.worker_id] ??= []).push(m);
+        });
+        return map;
+    }, [othersMarks]);
 
     const openCommentModal = (worker: WorkerInfo) => {
         setCommentDraft(attendance[worker.id]?.comment ?? '');
@@ -613,10 +632,15 @@ export default function AttendanceTab({
                         const reason = ABSENCE_CHIPS.find(
                             (f) => f.id === (att.absence_reason || 'truancy'),
                         );
+                        // «Р-23»: another foreman handed in something else
+                        // about this person. Only on a marked row the
+                        // director has not settled — an unmarked row has no
+                        // draft to compare, a locked one nothing to argue.
+                        const otherMarks =
+                            record && !isLocked ? differingMarks(record, marksByWorker[w.id]) : [];
 
-                        return (
+                        const row = (
                             <div
-                                key={w.id}
                                 // A row still waiting for somebody's decision is
                                 // highlighted so it cannot be scrolled past.
                                 // Management is not one of those — see
@@ -839,6 +863,20 @@ export default function AttendanceTab({
                                         }}
                                     />
                                 </div>
+                            </div>
+                        );
+
+                        if (otherMarks.length === 0) return <Fragment key={w.id}>{row}</Fragment>;
+                        return (
+                            <div key={w.id} className="flex flex-col gap-1">
+                                {row}
+                                <OtherMarkLine
+                                    personName={w.full_name}
+                                    marks={otherMarks}
+                                    onNotify={
+                                        notifyConflict ? () => notifyConflict(w.id) : undefined
+                                    }
+                                />
                             </div>
                         );
                     })}

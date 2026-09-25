@@ -135,3 +135,31 @@ describe('getAuthStatus', () => {
         expect(body).toBeUndefined();
     });
 });
+
+describe('sendConflictNotice («Р-23»)', () => {
+    it('sends the row draft to its own shift and hands back the sentence', async () => {
+        vi.mocked(api.post).mockResolvedValue({
+            status: 'success',
+            message: 'Повідомлено: Бригадир Здав.',
+        });
+
+        const res = await foremanApi.sendConflictNotice(42, {
+            worker_id: 5,
+            is_present: false,
+            hours: 0,
+            minutes: 0,
+            absence_reason: 'sick',
+        });
+
+        const [url, payload] = vi.mocked(api.post).mock.calls[0]!;
+        expect(url).toBe('/api/v1/foreman/shift/42/conflict-notice');
+        expect(payload).toEqual({
+            worker_id: 5,
+            is_present: false,
+            hours: 0,
+            minutes: 0,
+            absence_reason: 'sick',
+        });
+        expect(res.message).toBe('Повідомлено: Бригадир Здав.');
+    });
+});

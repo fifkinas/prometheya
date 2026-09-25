@@ -1291,7 +1291,7 @@ the resolve test is there so the column cannot rot again.
 | `shift_closed_for_you` | Вашу зміну здали за вас | important | — | **no** | `foreman_service.close_shift_and_notify` |
 | `shift_reopened` | Звіт відкликано після вивантаження | important | `OVERRIDE_ATTENDANCE` | yes | `foreman_service.reopen_shift` |
 | `draft_reminder` | Нагадування здати звіт | routine | `SUBMIT_REPORTS` | yes | `export_job.draft_reminder_to_foremen` |
-| `conflict_warning` | Розбіжності у звітах за день | important | `SUBMIT_REPORTS` | yes | `conflict_watch._warn_involved_foremen` |
+| `conflict_warning` | Розбіжності у звітах за день | important | `SUBMIT_REPORTS` | yes | `conflict_watch._warn_involved_foremen`, `conflict_watch.send_conflict_notice` («Повідомити про розбіжність», «Р-23») |
 | `complaint` | Скарга на ваш звіт | important | `SUBMIT_REPORTS` | yes | `foreman_service.process_complaint` |
 | `trainee_prompt` | Закінчилось стажування | routine | `SUBMIT_REPORTS`, narrowed at the emitter to «Груп лідер» and «Керівник зміни» («Р-17») | yes | `trainee_promotions._tell_the_foremen` |
 | `broadcast` | Повідомлення від керівництва | important | `SUBMIT_REPORTS` | **бригадир і вище** | `broadcast_service.send_telegram_broadcast` |

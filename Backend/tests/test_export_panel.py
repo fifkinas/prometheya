@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import select
 
 from core.timeutils import today_kyiv
-from database.models import Attendance, Shift, WorkLog
+from database.models import AdminActionLog, Attendance, Shift, WorkLog
 from services import export_job
 from services.admin_service import get_attendance_rows, get_output_rows
 
@@ -153,8 +153,9 @@ async def test_run_daily_invokes_the_export_once(
     director = await make_worker("super_admin")
     calls = []
 
-    async def fake_export(target_date, is_catchup=False, force_upload=False):
-        calls.append((target_date, force_upload))
+    async def fake_export(target_date, is_catchup=False, force_upload=False, triggered_by=None):
+        calls.append((target_date, force_upload, triggered_by))
+        return True
 
     monkeypatch.setattr(export_job, "execute_export_for_date", fake_export)
 
@@ -165,9 +166,10 @@ async def test_run_daily_invokes_the_export_once(
     )
 
     assert response.status_code == 200, response.text
-    assert calls == [(today_kyiv(), True)], (
-        "the export must run exactly once, for the chosen date — and with force_upload, "
-        "because a person naming a date has overruled the weekday schedule (batch «Д9»)"
+    assert calls == [(today_kyiv(), True, director.full_name)], (
+        "the export must run exactly once, for the chosen date — with force_upload, "
+        "because a person naming a date has overruled the weekday schedule (batch «Д9»), "
+        "and with the name of that person («Р-23»)"
     )
     assert "Google Drive" in response.json()["message"]
 
@@ -179,8 +181,8 @@ async def test_run_daily_leaves_draft_shifts_alone(
     _closed_shift, draft_shift = mixed_day
     director = await make_worker("super_admin")
 
-    async def fake_export(target_date, is_catchup=False, force_upload=False):
-        return None
+    async def fake_export(target_date, is_catchup=False, force_upload=False, triggered_by=None):
+        return True
 
     monkeypatch.setattr(export_job, "execute_export_for_date", fake_export)
     response = await client.post(
@@ -192,3 +194,70 @@ async def test_run_daily_leaves_draft_shifts_alone(
 
     res = await db.execute(select(Shift.status).where(Shift.id == draft_shift.id))
     assert res.scalar_one() == "draft"
+
+
+async def test_run_daily_is_journaled_under_its_author(
+    db, client, make_worker, auth_cookie, mixed_day, monkeypatch
+):
+    """«Р-23»: the press is a decision about the day's payroll document.
+
+    The unlock beside it was already a «Табель» row; the merge that follows it
+    was nothing, and «хто зводив» was a question for the chat.
+    """
+    director = await make_worker("super_admin", full_name="Зводимий Директор")
+
+    async def fake_export(target_date, is_catchup=False, force_upload=False, triggered_by=None):
+        return True
+
+    monkeypatch.setattr(export_job, "execute_export_for_date", fake_export)
+    response = await client.post(
+        "/api/v1/director/export/run-daily",
+        headers=auth_cookie(director),
+        json={"target_date": today_kyiv().isoformat()},
+    )
+    assert response.status_code == 200, response.text
+
+    rows = (
+        (
+            await db.execute(
+                select(AdminActionLog).where(AdminActionLog.admin_name == "Зводимий Директор")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [r.action_type for r in rows] == ["Табель"]
+    assert rows[0].description == (
+        f"Сформував фінальне зведення за {today_kyiv().strftime('%d.%m.%Y')}"
+    )
+
+
+async def test_run_daily_says_so_when_somebody_else_got_there_first(
+    db, client, make_worker, auth_cookie, mixed_day, monkeypatch
+):
+    """The count said «closed», the claim found nothing: the 17:40 job or a
+    second press took the day in between. A 200 would tell this person their
+    press made the file, and the journal would name the wrong author."""
+    director = await make_worker("super_admin", full_name="Запізнілий Директор")
+
+    async def fake_export(target_date, is_catchup=False, force_upload=False, triggered_by=None):
+        return False
+
+    monkeypatch.setattr(export_job, "execute_export_for_date", fake_export)
+    response = await client.post(
+        "/api/v1/director/export/run-daily",
+        headers=auth_cookie(director),
+        json={"target_date": today_kyiv().isoformat()},
+    )
+    assert response.status_code == 409, response.text
+    assert "щойно звів хтось інший" in response.json()["detail"]
+    rows = (
+        (
+            await db.execute(
+                select(AdminActionLog).where(AdminActionLog.admin_name == "Запізнілий Директор")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert rows == [], "a press that exported nothing must not be journaled as the merge"

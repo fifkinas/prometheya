@@ -335,6 +335,8 @@ export default function ForemanDashboard({
                                 availableSpecs={computed.availableSpecs}
                                 managementSpecs={computed.managementSpecs}
                                 othersComments={computed.othersComments}
+                                othersMarks={computed.othersMarks}
+                                notifyConflict={actions.notifyConflict}
                                 toggleAttendance={actions.toggleAttendance}
                                 clearAttendance={actions.clearAttendance}
                                 markEverybodyPresent={actions.markEverybodyPresent}

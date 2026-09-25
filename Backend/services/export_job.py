@@ -34,7 +34,7 @@ from services.gdrive_service import NO_UPLOAD, mark_file_superseded, upload_exce
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.spec_order import spec_priority_map
-from services.telegram_service import notify_chats
+from services.telegram_service import escape_html, notify_chats
 
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
 GDRIVE_WORKLOG_FOLDER_ID = os.getenv("GDRIVE_WORKLOG_FOLDER_ID")
@@ -457,6 +457,7 @@ async def _notify_export_result(
     revision=1,
     superseded=False,
     skipped_reason=None,
+    triggered_by=None,
 ):
     """Tell management how the export went; attach the file if Drive failed.
 
@@ -484,6 +485,13 @@ async def _notify_export_result(
             f"✏️ <b>КОРЕКЦІЯ №{revision}:</b> Табель за {target_date} було виправлено "
             "та вивантажено заново.\n\n"
         )
+    # «Р-23»: who ran it. A correction pressed at 17:22 and the evening job at
+    # 17:40 used to read the same, and «хто зводив» was a question for the chat.
+    actor_line = (
+        f"\nЗапустив(ла): {escape_html(triggered_by)}"
+        if triggered_by
+        else "\nЗапущено автоматично."
+    )
     supersede_note = (
         "\n\n📁 Попередній файл у теці перейменовано на «(застаріло)» — актуальний саме цей."
         if is_correction and superseded
@@ -505,7 +513,7 @@ async def _notify_export_result(
         if worklog_drive_link:
             msg += f"\n⚙️ <a href='{worklog_drive_link}'>Звіт Виробництва (Строгий)</a>"
 
-        await notify_chats(chat_ids, msg + supersede_note)
+        await notify_chats(chat_ids, msg + supersede_note + "\n" + actor_line)
     elif skipped_reason:
         # Not a failure, and it must not read like one. Before batch «Д9» any
         # missing link fell into the branch below, so a folder the plant asked
@@ -518,7 +526,7 @@ async def _notify_export_result(
             alarm_chat_ids,
             f"{catchup_warn}📁 <b>ЗЛИТТЯ УСПІШНЕ, БЕЗ ВИВАНТАЖЕННЯ</b>\n\n"
             f"Звіт за {target_date} сформовано. Вивантаження на Google Диск пропущено: "
-            f"{skipped_reason}. Файл ⬇️{conflict_warn}",
+            f"{skipped_reason}. Файл ⬇️{conflict_warn}\n{actor_line}",
             document=(
                 file_name,
                 output_buffer.getvalue(),
@@ -529,7 +537,7 @@ async def _notify_export_result(
         output_buffer.seek(0)
         await notify_chats(
             alarm_chat_ids,
-            f"{catchup_warn}⚠️ <b>Помилка Google Drive!</b>\n\nЗвіт за {target_date} сформовано, але не вдалося завантажити на диск. Тримай файл ⬇️{conflict_warn}",
+            f"{catchup_warn}⚠️ <b>Помилка Google Drive!</b>\n\nЗвіт за {target_date} сформовано, але не вдалося завантажити на диск. Тримай файл ⬇️{conflict_warn}\n{actor_line}",
             document=(
                 file_name,
                 output_buffer.getvalue(),
@@ -569,8 +577,11 @@ async def _next_revision(db, target_date):
 
 
 async def execute_export_for_date(
-    target_date: date, is_catchup: bool = False, force_upload: bool = False
-):
+    target_date: date,
+    is_catchup: bool = False,
+    force_upload: bool = False,
+    triggered_by: str | None = None,
+) -> bool:
     """Merge the day, write the workbooks, and — unless the plant said not to —
     put them on Google Drive.
 
@@ -578,6 +589,10 @@ async def execute_export_for_date(
     (the 17:40 job, the hourly catch-up) leaves it False and obeys the schedule
     in `export_settings`; a person pressing a button for one named date has
     already said what they want.
+
+    `triggered_by` is that person's name («Р-23»), stored on the revision and
+    said in the notice; None is the scheduler. Returns whether this call
+    exported anything — False when another runner had already claimed the day.
     """
     async with AsyncSessionLocal() as db:
         try:
@@ -600,7 +615,7 @@ async def execute_export_for_date(
                 .returning(Shift.id)
             )
             if not claimed.all():
-                return
+                return False
 
             # Every shift the day holds, not only the ones this run claimed. A
             # correction re-exports a day whose remaining shifts are already
@@ -665,6 +680,7 @@ async def execute_export_for_date(
                     worklog_file_name=worklog_file_name if worklog_upload.file_id else None,
                     worklog_link=worklog_upload.link,
                     worklog_file_id=worklog_upload.file_id,
+                    triggered_by_name=triggered_by,
                 )
             )
 
@@ -691,7 +707,9 @@ async def execute_export_for_date(
                 revision,
                 superseded,
                 skipped_reason,
+                triggered_by,
             )
+            return True
 
         except Exception as e:
             # Re-raise: job_guard sits above and reports the failure to Telegram.

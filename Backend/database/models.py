@@ -2383,6 +2383,11 @@ class DayExport(Base):
     worklog_link: Mapped[str | None] = mapped_column(String, nullable=True)
     worklog_file_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
+    # «Р-23»: the person who pressed «Фінальне зведення дня», copied at the
+    # press. NULL is the scheduler -- the 17:40 job and the hourly catch-up --
+    # and every row written before 25.09.2026, which nobody can tell apart.
+    triggered_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

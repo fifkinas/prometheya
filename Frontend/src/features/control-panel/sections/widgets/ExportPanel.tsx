@@ -21,7 +21,7 @@ import {
     useToast,
 } from '@/components/ui';
 import { directorApi } from '@/api/director.api';
-import type { ShiftLiveStatus } from '@/api/director.api';
+import type { DayExportState, ShiftLiveStatus } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import DriveUploadSchedule from '@/features/control-panel/sections/widgets/DriveUploadSchedule';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
@@ -39,6 +39,28 @@ const EXPORT_KINDS: readonly { id: ExportKind; label: string }[] = [
     { id: 'attendance', label: 'Явка' },
     { id: 'output', label: 'Виробіток' },
 ];
+
+/** «25.09 о 17:22» from the Kyiv ISO stamp the server ships. */
+function mergeStamp(iso: string | null): string | null {
+    if (!iso || iso.length < 16) return null;
+    return `${iso.slice(8, 10)}.${iso.slice(5, 7)} о ${iso.slice(11, 16)}`;
+}
+
+/**
+ * The fold's state line («Р-23»): whether this date has been merged, when, by
+ * whom and which correction it is — read without opening anything. The list
+ * arrives newest revision first.
+ */
+function mergeStateLine(state: DayExportState | undefined): string | null {
+    if (!state) return null;
+    const last = state.exports[0];
+    if (!last) return 'Не зведено';
+    const stamp = mergeStamp(last.created_at);
+    const parts = [stamp ? `Зведено ${stamp}` : 'Зведено'];
+    parts.push(last.triggered_by_name ? shortenName(last.triggered_by_name) : 'автоматично');
+    if (last.revision > 1) parts.push(`корекція №${String(last.revision)}`);
+    return parts.join(', ');
+}
 
 /**
  * «Зведення та вивантаження»: on-demand day merges.
@@ -95,6 +117,7 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
     const awaitingCorrection = exportState?.is_reopened ?? false;
     const nextRevision = exportState?.next_revision ?? 1;
     const isCorrection = nextRevision > 1;
+    const stateLine = mergeStateLine(exportState);
 
     const downloadMutation = useMutation({
         mutationFn: ({ kind: which, mode }: { kind: ExportKind; mode: 'final' | 'preview' }) =>
@@ -315,8 +338,15 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
                                     aria-hidden="true"
                                     className="shrink-0 text-ink-muted"
                                 />
-                                <span className="truncate text-base font-semibold tracking-tight text-ink">
-                                    Закриття дня
+                                <span className="flex min-w-0 flex-col">
+                                    <span className="truncate text-base font-semibold tracking-tight text-ink">
+                                        Закриття дня
+                                    </span>
+                                    {stateLine && (
+                                        <span className="truncate text-xs text-ink-muted">
+                                            {stateLine}
+                                        </span>
+                                    )}
                                 </span>
                             </span>
                             {closingOpen ? (
@@ -384,6 +414,9 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
                                                                 .replace('T', ' ')}
                                                         </span>
                                                     )}
+                                                    <span className="text-xs text-ink-muted">
+                                                        {item.triggered_by_name ?? 'автоматично'}
+                                                    </span>
                                                 </li>
                                             ))}
                                         </ul>
@@ -513,6 +546,13 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
                 }
             >
                 <div className="flex flex-col gap-4">
+                    {/* «Р-23» (b): what happens after the press, said where it is
+                        pressed — the unlock alone changes no figure. */}
+                    <p className="text-sm text-ink-muted">
+                        Після розблокування бригадир може повернути свою зміну в чернетку й здати
+                        заново, або ви перепишете явку з картки людини. Потім сформуйте корекцію №
+                        {nextRevision} — інакше автоекспорт цю дату більше не чіпає.
+                    </p>
                     <Input
                         label="Причина розблокування"
                         placeholder="Наприклад: помилка в годинах у двох працівників"

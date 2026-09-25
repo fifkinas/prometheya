@@ -61,6 +61,17 @@ class ConflictError(DomainError):
     status_code = 409
 
 
+class TooSoonError(DomainError):
+    """The same act was done moments ago, and repeating it would only repeat
+    a message somebody has already read.
+
+    429 rather than 409: nothing collides, the caller is early. The sentence
+    says how long ago the first one went («Р-23»'s conflict notice).
+    """
+
+    status_code = 429
+
+
 class InsufficientStockError(ConflictError):
     """The warehouse cannot cover the requested amount."""
 

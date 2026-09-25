@@ -5,6 +5,7 @@ import { foremanKeys } from '@/api/queryKeys';
 import { get, set as setIDB } from 'idb-keyval';
 import { todayLocalISO } from '@/lib/date';
 import { ApiError } from '@/api/client';
+import { foremanApi } from '@/api/foreman.api';
 import { useWorkersQuery, useCurrentShiftQuery } from '@/features/foreman/api/foremanQueries';
 import {
     useClearAttendanceMutation,
@@ -142,6 +143,9 @@ export function useForemanDashboard({
 
     // Notes other foremen left today, straight from the same cache read.
     const othersComments = useMemo(() => shiftData?.others_comments ?? [], [shiftData]);
+    // What they handed in about the same people («Р-23»), for the row's
+    // «відмітив(ла) інакше» line.
+    const othersMarks = useMemo(() => shiftData?.others_marks ?? [], [shiftData]);
 
     useEffect(() => {
         if (statusMsg.text && statusMsg.type === 'success') {
@@ -841,6 +845,29 @@ export function useForemanDashboard({
     // roster this size.
     const justMarked = useMemo(() => Object.keys(lingering).map(Number), [lingering]);
 
+    /**
+     * «Повідомити про розбіжність» («Р-23»): the row's draft, sent as it stands.
+     *
+     * Answers the server's sentence; a refusal is thrown with the server's own
+     * words, which the row shows in place.
+     */
+    const notifyConflict = useCallback(
+        async (workerId: number): Promise<string> => {
+            const draft = attendance[workerId];
+            if (!currentShiftId || !draft) throw new Error('Спершу відмітьте людину');
+            const hours = typeof draft.hours === 'number' ? draft.hours : 0;
+            const res = await foremanApi.sendConflictNotice(currentShiftId, {
+                worker_id: workerId,
+                is_present: draft.isPresent,
+                hours: draft.isPresent ? hours : 0,
+                minutes: draft.isPresent ? draft.minutes : 0,
+                absence_reason: draft.isPresent ? null : draft.absence_reason,
+            });
+            return res.message;
+        },
+        [attendance, currentShiftId],
+    );
+
     return {
         state: { shiftStatus, submittedAt, statusMsg: visibleStatus, attendance, currentShiftId },
         actions: {
@@ -855,6 +882,7 @@ export function useForemanDashboard({
             setAbsenceReasonLocally,
             deleteWorker,
             saveComment,
+            notifyConflict,
         },
         computed: {
             me,
@@ -863,6 +891,7 @@ export function useForemanDashboard({
             availableSpecs,
             managementSpecs,
             othersComments,
+            othersMarks,
             tabCounts,
             justMarked,
         },

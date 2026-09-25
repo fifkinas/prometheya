@@ -108,7 +108,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/battery_import.py` — reading a catalogue spreadsheet and planning what it would change
 - `Backend/services/broadcast_service.py` — playing audio on the speakers and broadcasting over Telegram — `audio_selfcheck`
 - `Backend/services/catalog_media_service.py` — validating, stamping and storing a card's photo or model — `prepare_model`, `store`, `versions_for`
-- `Backend/services/conflict_watch.py` — warning about attendance conflicts, and the Friday defect report — `check_and_spam_conflicts`, `weekly_defect_report`
+- `Backend/services/conflict_watch.py` — warning about attendance conflicts (twice an evening at most), the tablet's «Повідомити про розбіжність», and the Friday defect report — `check_and_spam_conflicts`, `send_conflict_notice`, `weekly_defect_report`
 - `Backend/services/defect_service.py` — the defect-reason dictionary and the quality figures built on it — `get_defect_reasons`, `create_defect_reason`
 - `Backend/services/director_analytics.py` — today's output, by stage and by person — `get_phases_analytics`, `get_worker_output`
 - `Backend/services/director_attendance.py` — the director's overrides and resets of a recorded day — `reset_worker_attendance`, `reset_day_attendance`
