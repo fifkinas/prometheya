@@ -661,6 +661,14 @@ Four of the twelve are already in this page and are listed here so the table is 
 menu (section 1), sleep and suspend masked (section 7), `Restart=always` in the unit, and the VT
 lock (section 7). The rest are below.
 
+**A station installed before these rows existed** gets rows 1, 2, 6–7, 8–9 and 11 in one run:
+copy `scripts/station-kiosk/robustness.sh` to it and run `sudo bash robustness.sh` at a keyboard or
+over SSH, typing the admin password yourself. It writes each file whole, so a second run changes
+nothing, and it restarts logind and the kiosk at the end — between shifts. station-1 had none of
+the six on 26.09.2026 (`GRUB_TIMEOUT=5`, no logind drop-in, no `wait-for-server`): at its boot that
+evening Chromium opened before the cable came up, exited, and `Restart=always` brought it back five
+seconds later.
+
 | # | Somebody… | Expected | Where the fix is |
 |---|---|---|---|
 | 1 | powers the PC on | Debian boots with no menu; **Shift** held through one invisible second still opens it | section 1, `GRUB_TIMEOUT_STYLE=hidden` + `GRUB_TIMEOUT=1` |
