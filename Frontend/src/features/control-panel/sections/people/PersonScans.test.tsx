@@ -89,6 +89,64 @@ describe('PersonScans', () => {
         expect(screen.queryByText(/грн/)).not.toBeInTheDocument();
     });
 
+    it('times each pack and gives a break a row of its own', async () => {
+        vi.mocked(productionApi.getWorkerScans).mockResolvedValue({
+            worker: { id: 7, full_name: 'Коваль Марія' },
+            // Newest first, as the server sends: an hour away, then three
+            // two-minute packs.
+            events: [
+                scanEvent({
+                    id: 4,
+                    scanned_at: '2026-09-11T06:40:00Z',
+                    interval_seconds: 3600,
+                    is_break: true,
+                }),
+                scanEvent({
+                    id: 3,
+                    scanned_at: '2026-09-11T05:40:00Z',
+                    interval_seconds: 120,
+                    is_break: false,
+                }),
+                scanEvent({
+                    id: 2,
+                    scanned_at: '2026-09-11T05:38:00Z',
+                    interval_seconds: 120,
+                    is_break: false,
+                }),
+                scanEvent({ id: 1, scanned_at: '2026-09-11T05:36:00Z', interval_seconds: null }),
+            ],
+            counts: { assembled: 0, welded: 4, soldered: 0, tested_ok: 0, tested_defect: 0 },
+            tempo: {
+                stage: 'welded',
+                n: 3,
+                median_seconds: 120,
+                threshold_seconds: 600,
+                active_seconds: 240,
+                break_seconds: 3600,
+                breaks: 1,
+            },
+        });
+        vi.mocked(productionApi.getNorms).mockResolvedValue({
+            date: DAY,
+            worker_id: 7,
+            source: 'scans',
+            tasks: [],
+            bonus_enabled: false,
+            threshold: 100,
+        });
+        renderScans();
+
+        expect(await screen.findByText('перерва 1 год')).toBeInTheDocument();
+        expect(screen.getAllByText('+2 хв')).toHaveLength(2);
+        expect(
+            screen.getByText('Темп (зварювання): 2,0 хв/шт, медіана з 3 · перерв: 1, разом 1 год'),
+        ).toBeInTheDocument();
+        // The break row sits under the scan that ended it: the gap is below it.
+        const rows = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
+        const after = rows.findIndex((text) => text.startsWith('09:40'));
+        expect(rows[after + 1]).toBe('перерва 1 год');
+    });
+
     it('says the day had no scans instead of drawing five zeros', async () => {
         vi.mocked(productionApi.getWorkerScans).mockResolvedValue({
             worker: { id: 7, full_name: 'Коваль Марія' },

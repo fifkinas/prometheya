@@ -90,6 +90,40 @@ describe('PeopleBoard', () => {
         expect(cell(rows[1]!, 'Брак')).toHaveTextContent('—');
     });
 
+    it('reads each person’s tempo, and says why a row has none', () => {
+        render(
+            <PeopleBoard
+                people={[
+                    person({
+                        worker_id: 1,
+                        tempo: {
+                            stage: 'welded',
+                            n: 14,
+                            median_seconds: 252,
+                            threshold_seconds: 756,
+                            active_seconds: 3528,
+                            break_seconds: 1920,
+                            breaks: 1,
+                        },
+                    }),
+                    person({ worker_id: 2, full_name: 'Шевченко Іван', tempo: null }),
+                ]}
+                unattributed={0}
+            />,
+        );
+
+        const heads = screen.getAllByRole('columnheader').map((th) => th.textContent);
+        const column = heads.indexOf('Темп');
+        const rows = screen.getAllByRole('row').slice(1);
+        const first = within(rows[0]!).getAllByRole('cell')[column - 1]!;
+        const second = within(rows[1]!).getAllByRole('cell')[column - 1]!;
+
+        expect(first).toHaveTextContent('4,2 хв/шт');
+        expect(first).toHaveAttribute('title', 'Зварювання: медіана з 14 проміжків між сканами');
+        expect(second).toHaveTextContent('—');
+        expect(second).toHaveAttribute('title', 'Замало сканів поспіль, щоб порахувати темп');
+    });
+
     it('says how many defects name nobody, and nothing when none do', () => {
         const { rerender } = render(
             <PeopleBoard people={[person()]} unattributed={0} defectsUnattributed={2} />,

@@ -729,8 +729,8 @@ The production screens (batch З) use named topics on the same socket. `{"action
 
 The floor as the scans describe it («З-8») lives in `src/features/control-panel/sections/production/`. `ProductionPanel.tsx` is mounted by `MainTab.tsx` («Огляд») under the phase chart, and only for `view_production` holders: a reader with `view_all_logs` alone (HR) sees the chart and not the panel. It has four tabs:
 
-- «Потік»: `StageWipCard`, `ReadyTodayCard`, `DefectShelfCard`.
-- «Люди»: `PeopleBoard`. Its «Перевірено» is a tester's two verdicts together, and «Брак» is `defects_made` — the defects found in the person's own work («П-5»); `defects_unattributed` is the line under it. The cabinet's `MyProductionBlock` reads the same rule from `own_production.defects_made` and lists them.
+- «Потік»: `FindUnitCard`, `StageWipCard`, `TempoByArticleCard` («П-6»), `ReadyTodayCard`, `DefectShelfCard`.
+- «Люди»: `PeopleBoard`. Its «Перевірено» is a tester's two verdicts together, and «Брак» is `defects_made` — the defects found in the person's own work («П-5»); `defects_unattributed` is the line under it. The cabinet's `MyProductionBlock` reads the same rule from `own_production.defects_made` and lists them. «Темп» is `people[i].tempo` («П-6»); every screen reads a tempo through `features/production/tempo.ts` (`perPack`, `tempoText`, `spanText`), so the board, `PersonScans` and the cabinet say one figure one way.
 - «Звірка»: `ReconciliationView` and its `ReconciliationDrilldown`.
 - «Столи»: `CurrentBatteryCard` (the assembly station's default article), `WorkplacesCard` (add a table, rename it, change its stage, switch it off, open the QR sheet) and `PrintedLabelsCard`. The tab exists only for `manage_production` holders; the same `canManage` prop also gates the defect shelf's exits.
 

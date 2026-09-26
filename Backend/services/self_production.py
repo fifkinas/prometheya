@@ -111,4 +111,6 @@ async def own_production(db: AsyncSession, worker: Worker, day: date) -> dict[st
         "defects_made": await production_reads.defects_made_by(
             db, worker.id, *norms_service.day_bounds(day)
         ),
+        # «П-6»: the median between their own scans, or None under two intervals.
+        "tempo": day_view["tempo"],
     }

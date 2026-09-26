@@ -39,6 +39,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from statistics import median
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -46,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
+from core import tempo
 from core.defects import producer_stage
 from core.printer_registry import UNIT_QR_KIND
 from core.schemas import post_label
@@ -329,6 +331,8 @@ async def dashboard(db: AsyncSession, day: date) -> dict[str, Any]:
         else:
             made_counts[int(defect["made_by_id"])] += 1
 
+    tempo_of, tempo_by_article = await _tempo(db, start, end)
+
     # How long the oldest pack has stood on each rack («П-2»). A fact about
     # NOW, like the counts beside it, whatever day the board is opened on.
     ages = await rack_ages(db)
@@ -344,9 +348,10 @@ async def dashboard(db: AsyncSession, day: date) -> dict[str, Any]:
         "wip": sorted(wip.values(), key=lambda r: (r["battery_name"], r["battery_id"])),
         "ready_today": ready_today,
         "defect_shelf": await _defect_shelf(db),
-        "people": await _people(db, day, start, end, is_today, made_counts),
+        "people": await _people(db, day, start, end, is_today, made_counts, tempo_of),
         "unattributed": unattributed,
         "defects_unattributed": defects_unattributed,
+        "tempo_by_article": tempo_by_article,
     }
 
 
@@ -437,8 +442,10 @@ async def _people(
     end: datetime,
     is_today: bool,
     made_counts: dict[int, int] | None = None,
+    tempo_of: dict[int, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     defects_of = made_counts or {}
+    tempos = tempo_of or {}
     counts: dict[int, dict[str, int]] = defaultdict(_event_counts)
     last_scan: dict[int, datetime] = {}
     for worker_id, stage, count, latest in (
@@ -512,6 +519,7 @@ async def _people(
                 "workplace_code": tables.get(worker.id),
                 "counts": counts.get(worker.id, _event_counts()),
                 "defects_made": defects_of.get(worker.id, 0),
+                "tempo": tempos.get(worker.id),
                 "last_scan_at": _iso(last_scan.get(worker.id)),
                 "norm": {"percent": percent, "without_norm": without_norm},
             }
@@ -724,6 +732,7 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
 
     start, end = day_bounds(day)
     events = []
+    timed: list[tempo.TempoEvent] = []
     counts = _event_counts()
     for row in (
         await db.execute(
@@ -756,6 +765,15 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
         # serial typed in at a table is counted like the scan it stands for.
         if row.stage in counts and (row.source != "manual" or row.workplace_id is not None):
             counts[row.stage] += 1
+        timed.append(
+            tempo.TempoEvent(
+                key=row.id,
+                stage=row.stage,
+                workplace_id=row.workplace_id,
+                scanned_at=row.scanned_at,
+                source=row.source,
+            )
+        )
         events.append(
             {
                 "id": row.id,
@@ -772,15 +790,108 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
                 "defect_stage": row.defect_stage,
             }
         )
+    # «П-6»: each row says how long its pack took after the previous scan of
+    # the same run, and whether that gap was a break by the person's median.
+    marks = tempo.marked_intervals(timed)
+    for event in events:
+        seconds, is_break = marks.get(event["id"], (None, False))
+        event["interval_seconds"] = seconds
+        event["is_break"] = is_break
     by_battery = await _printed_by_battery(db, worker_id, start, end)
     counts["printed"] = sum(row["count"] for row in by_battery)
     return {
         "worker": {"id": worker.id, "full_name": worker.full_name},
         "events": events,
         "counts": counts,
+        "tempo": tempo.person_tempo(timed),
         "printed_by_battery": by_battery,
         "labels": await _label_slices(db, worker_id, start, end, counts["printed"]),
     }
+
+
+async def _tempo(
+    db: AsyncSession, start: datetime, end: datetime
+) -> tuple[dict[int, dict[str, Any]], list[dict[str, Any]]]:
+    """The day's tempo per person and per article × stage family («П-6»).
+
+    Per person: `core.tempo.person_tempo` over their own events, or no key at
+    all under two intervals. Per article: the median of everybody's intervals
+    on packs of that article — the time a pack took is charged to the pack
+    that closed the interval — with each person's own breaks left out first,
+    because an article timed on two packs and a lunch would read the lunch.
+    A row needs two intervals, like a person's figure.
+    """
+    per_worker: dict[int, list[tempo.TempoEvent]] = defaultdict(list)
+    names: dict[int, str] = {}
+    for row in (
+        await db.execute(
+            select(
+                StageEvent.id,
+                StageEvent.worker_id,
+                StageEvent.stage,
+                StageEvent.workplace_id,
+                StageEvent.scanned_at,
+                StageEvent.source,
+                BatteryUnit.battery_id,
+                BatteryConfig.name,
+            )
+            .join(BatteryUnit, BatteryUnit.id == StageEvent.unit_id)
+            .join(BatteryConfig, BatteryConfig.id == BatteryUnit.battery_id)
+            .where(
+                StageEvent.stage.in_(WORK_STAGES),
+                StageEvent.scanned_at >= start,
+                StageEvent.scanned_at < end,
+                StageEvent.worker_id.isnot(None),
+            )
+        )
+    ).all():
+        names[row.battery_id] = row.name
+        per_worker[row.worker_id].append(
+            tempo.TempoEvent(
+                key=row.id,
+                stage=row.stage,
+                workplace_id=row.workplace_id,
+                scanned_at=row.scanned_at,
+                source=row.source,
+                battery_id=row.battery_id,
+            )
+        )
+
+    people: dict[int, dict[str, Any]] = {}
+    article_seconds: dict[tuple[int, str], list[float]] = defaultdict(list)
+    article_people: dict[tuple[int, str], set[int]] = defaultdict(set)
+    for worker_id, events in per_worker.items():
+        figure = tempo.person_tempo(events)
+        if figure is not None:
+            people[worker_id] = figure
+        for family, family_intervals in tempo.by_family(events).items():
+            summary = tempo.summarise([i.seconds for i in family_intervals])
+            for interval in family_intervals:
+                if summary is not None and interval.seconds > summary["threshold_seconds"]:
+                    continue
+                battery_id = interval.event.battery_id
+                assert battery_id is not None  # noqa: S101 — every event above carries one
+                article_seconds[(battery_id, family)].append(interval.seconds)
+                article_people[(battery_id, family)].add(worker_id)
+
+    by_article: list[dict[str, Any]] = []
+    for (battery_id, family), seconds in article_seconds.items():
+        if len(seconds) < tempo.MIN_INTERVALS:
+            continue
+        by_article.append(
+            {
+                "battery_id": battery_id,
+                "battery_name": names[battery_id],
+                "stage": family,
+                "median_seconds": float(median(seconds)),
+                "n": len(seconds),
+                "people": len(article_people[(battery_id, family)]),
+            }
+        )
+    by_article.sort(
+        key=lambda r: (r["battery_name"], r["battery_id"], tempo.FAMILY_ORDER.index(r["stage"]))
+    )
+    return people, by_article
 
 
 async def worker_exists(db: AsyncSession, worker_id: int) -> bool:

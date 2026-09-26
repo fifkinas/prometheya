@@ -162,6 +162,27 @@ export const UnitViewSchema = z.object({
 });
 export type UnitView = z.infer<typeof UnitViewSchema>;
 
+/** The four families a tempo is read in; both testing verdicts are one («П-6»). */
+export const TempoFamilySchema = z.enum(['assembled', 'welded', 'soldered', 'testing']);
+
+/**
+ * One person's day at one stage family, read from the median («П-6»).
+ *
+ * `median_seconds` is the tempo; a gap longer than `threshold_seconds`
+ * (three medians, never under ten minutes) was a break. The server sends
+ * null, never zeros, under two intervals.
+ */
+export const TempoSchema = z.object({
+    stage: TempoFamilySchema,
+    n: z.number().int(),
+    median_seconds: z.number(),
+    threshold_seconds: z.number(),
+    active_seconds: z.number(),
+    break_seconds: z.number(),
+    breaks: z.number().int(),
+});
+export type Tempo = z.infer<typeof TempoSchema>;
+
 export const ScanEventSchema = z.object({
     id: z.number().int(),
     serial: z.string(),
@@ -175,6 +196,10 @@ export const ScanEventSchema = z.object({
     source: ScanSourceSchema,
     defect_reason: z.string().nullable(),
     defect_stage: z.string().nullable(),
+    /** A person's day only («П-6»): the seconds since the previous scan of the same run. */
+    interval_seconds: z.number().nullable().optional(),
+    /** …and whether that gap was a break by the person's own median. */
+    is_break: z.boolean().optional(),
 });
 export type ScanEvent = z.infer<typeof ScanEventSchema>;
 
@@ -504,6 +529,8 @@ export const DashboardPersonSchema = z.object({
     idle_minutes: z.number().int().nullable().optional(),
     /** Defects found on the day in work this person did («П-5») — not ones they found. */
     defects_made: z.number().int().optional(),
+    /** The family they scanned most, at their median («П-6»); null under two intervals. */
+    tempo: TempoSchema.nullable().optional(),
 });
 export type DashboardPerson = z.infer<typeof DashboardPersonSchema>;
 
@@ -628,6 +655,19 @@ export const ProductionDashboardSchema = z.object({
     unattributed: z.number().int(),
     /** Defects found on the day that name nobody: «ВТК», or work nobody was bound for. */
     defects_unattributed: z.number().int().optional(),
+    /** Article × family: the median of everybody's intervals without their breaks («П-6»). */
+    tempo_by_article: z
+        .array(
+            z.object({
+                battery_id: z.number().int(),
+                battery_name: z.string(),
+                stage: TempoFamilySchema,
+                median_seconds: z.number(),
+                n: z.number().int(),
+                people: z.number().int(),
+            }),
+        )
+        .optional(),
     /** Today's idle tile («Р-18»); null on a past day, where idleness means nothing. */
     idle: z
         .object({
@@ -676,6 +716,7 @@ export const WorkerScansSchema = z.object({
     }),
     events: z.array(ScanEventSchema),
     counts: EventCountsSchema,
+    tempo: TempoSchema.nullable().optional(),
 });
 export type WorkerScans = z.infer<typeof WorkerScansSchema>;
 

@@ -10,6 +10,8 @@ import {
     eventStageLabel,
     STATION_KIND_LABELS,
 } from '@/features/production/stageLabels';
+import { stepText } from '@/features/control-panel/sections/production/rackAge';
+import { perPack, spanText, TEMPO_FAMILY_LABELS } from '@/features/production/tempo';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatFullDate } from '@/lib/date';
 
@@ -56,7 +58,7 @@ export default function PersonScans({ workerId, attDate }: PersonScansProps) {
         );
     }
 
-    const { events, counts } = scans.data;
+    const { events, counts, tempo } = scans.data;
     const tasks = norms.data?.tasks ?? [];
 
     return (
@@ -76,6 +78,19 @@ export default function PersonScans({ workerId, attDate }: PersonScansProps) {
                         />
                     ))}
                 </div>
+            )}
+
+            {/* «П-6»: the day's tempo in one line, the breaks it cut beside it. */}
+            {tempo && (
+                <p className="text-sm text-ink">
+                    {[
+                        `Темп (${TEMPO_FAMILY_LABELS[tempo.stage].toLowerCase()}): ${perPack(tempo.median_seconds)}, медіана з ${tempo.n}`,
+                        tempo.breaks > 0 &&
+                            `перерв: ${tempo.breaks}, разом ${spanText(tempo.break_seconds)}`,
+                    ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                </p>
             )}
 
             {norms.isError ? (
@@ -124,13 +139,20 @@ export default function PersonScans({ workerId, attDate }: PersonScansProps) {
 
             {events.length > 0 && (
                 <ol className="max-h-[420px] overflow-y-auto rounded-md border border-line">
-                    {events.map((event) => (
+                    {events.map((event) => [
                         <li
                             key={event.id}
                             className="flex items-baseline gap-3 border-t border-line px-3 py-2 text-sm first:border-t-0"
                         >
                             <span className="tnum w-12 shrink-0 text-ink-muted">
                                 {kyivClock(event.scanned_at)}
+                            </span>
+                            {/* The time this pack took after the previous scan of
+                                the run; a break gets its own row below instead. */}
+                            <span className="tnum w-16 shrink-0 text-xs text-ink-subtle">
+                                {event.interval_seconds != null && !event.is_break
+                                    ? stepText(Math.round(event.interval_seconds))
+                                    : ''}
                             </span>
                             <span className="min-w-0 flex-1">
                                 <span className="font-semibold text-ink">
@@ -155,8 +177,18 @@ export default function PersonScans({ workerId, attDate }: PersonScansProps) {
                             <span className="shrink-0 font-mono text-xs text-ink-muted">
                                 {event.serial}
                             </span>
-                        </li>
-                    ))}
+                        </li>,
+                        // Newest first: the gap lies between this scan and the
+                        // older one under it, so the break row sits below.
+                        event.is_break && event.interval_seconds != null && (
+                            <li
+                                key={`${event.id}-break`}
+                                className="border-t border-line bg-surface-hover px-3 py-1.5 text-xs text-ink-muted"
+                            >
+                                {`перерва ${spanText(event.interval_seconds)}`}
+                            </li>
+                        ),
+                    ])}
                 </ol>
             )}
         </div>

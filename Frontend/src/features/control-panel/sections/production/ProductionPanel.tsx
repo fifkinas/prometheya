@@ -26,6 +26,7 @@ import PrintedLabelsCard from './PrintedLabelsCard';
 import ReadyTodayCard from './ReadyTodayCard';
 import ReconciliationView from './ReconciliationView';
 import StageWipCard from './StageWipCard';
+import TempoByArticleCard from './TempoByArticleCard';
 import WorkplacesCard from './WorkplacesCard';
 
 interface ProductionPanelProps {
@@ -172,6 +173,7 @@ export default function ProductionPanel({ attDate, canManage, canErase }: Produc
                 {dashboardBody((d) => (
                     <div className="flex flex-col gap-6">
                         <StageWipCard rows={d.wip} />
+                        <TempoByArticleCard rows={d.tempo_by_article ?? []} />
                         <div className="grid gap-6 lg:grid-cols-2">
                             <ReadyTodayCard rows={d.ready_today} />
                             <DefectShelfCard units={d.defect_shelf} canManage={canManage} />

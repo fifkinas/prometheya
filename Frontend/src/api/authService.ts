@@ -15,6 +15,7 @@ import {
     LabelSweepResultSchema,
     StationKindSchema,
     TablePrinterSchema,
+    TempoSchema,
     WorkplaceRefSchema,
     WorkplaceSchema,
     type BindResult,
@@ -367,6 +368,8 @@ export const MyProductionSchema = z.object({
             }),
         )
         .optional(),
+    /** The median between their own scans («П-6»); null under two intervals. */
+    tempo: TempoSchema.nullable().optional(),
     norm: z.object({
         percent: z.number().nullable(),
         without_norm: z.number().int(),

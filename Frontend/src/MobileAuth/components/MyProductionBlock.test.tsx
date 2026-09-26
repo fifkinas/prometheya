@@ -180,6 +180,36 @@ describe('MyProductionBlock', () => {
         expect(within(stat('Зварено')).getByText('5')).toHaveClass('text-ink');
     });
 
+    it('says the median between the person’s own scans in one line', async () => {
+        read.mockResolvedValue(
+            dayOf(
+                { welded: 15 },
+                {
+                    tempo: {
+                        stage: 'welded',
+                        n: 14,
+                        median_seconds: 252,
+                        threshold_seconds: 756,
+                        active_seconds: 3528,
+                        break_seconds: 0,
+                        breaks: 0,
+                    },
+                },
+            ),
+        );
+        renderBlock();
+
+        expect(await screen.findByText('Між сканами: 4,2 хв (медіана з 14)')).toBeInTheDocument();
+    });
+
+    it('draws no tempo line under two intervals', async () => {
+        read.mockResolvedValue(dayOf({ welded: 2 }, { tempo: null }));
+        renderBlock();
+
+        await screen.findByText('Зварено');
+        expect(screen.queryByText(/Між сканами/)).toBeNull();
+    });
+
     it('lists the defects found in the person’s own work, with who found them', async () => {
         read.mockResolvedValue(dayOf({}, { defects_made: [madeDefect()] }));
         renderBlock();

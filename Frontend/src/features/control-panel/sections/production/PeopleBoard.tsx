@@ -1,6 +1,7 @@
 import type { DashboardPerson, ProductionDashboard } from '@/api/production.api';
 import { Badge } from '@/components/ui';
 import { EVENT_STAGE_LABELS } from '@/features/production/stageLabels';
+import { perPack, TEMPO_FAMILY_LABELS } from '@/features/production/tempo';
 import { plural } from '@/lib/plural';
 import { idleText } from './idle';
 import NormBar from './NormBar';
@@ -108,6 +109,9 @@ export default function PeopleBoard({
                                         {COLUMN_LABELS[stage]}
                                     </th>
                                 ))}
+                                <th scope="col" className="px-3 py-2 text-right font-semibold">
+                                    Темп
+                                </th>
                                 <th scope="col" className="px-3 py-2 font-semibold">
                                     Норма
                                 </th>
@@ -161,6 +165,28 @@ export default function PeopleBoard({
                                             </td>
                                         );
                                     })}
+                                    {/* «П-6»: the median, never a mean — a lunch
+                                        moves it by nothing. Under two intervals the
+                                        server sends null and the cell says why. */}
+                                    <td
+                                        className="tnum px-3 py-2 text-right text-ink"
+                                        title={
+                                            person.tempo
+                                                ? `${TEMPO_FAMILY_LABELS[person.tempo.stage]}: медіана з ${person.tempo.n} ${plural(
+                                                      person.tempo.n,
+                                                      'проміжку',
+                                                      'проміжків',
+                                                      'проміжків',
+                                                  )} між сканами`
+                                                : 'Замало сканів поспіль, щоб порахувати темп'
+                                        }
+                                    >
+                                        {person.tempo ? (
+                                            perPack(person.tempo.median_seconds)
+                                        ) : (
+                                            <span className="text-ink-subtle">—</span>
+                                        )}
+                                    </td>
                                     <td className="px-3 py-2">
                                         <NormBar
                                             percent={person.norm.percent}

@@ -145,7 +145,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/print_agent_service.py` — the server half of a station's print agent: enrol, dispatch, poll, ack — `dispatch`, `wait_for_jobs`, `probe_agent_printer`
 - `Backend/services/printer_admin_service.py` — the printer cards, the rolls, and which label goes to which machine — `create_printer`, `update_printer`, `assign_label_kind`
 - `Backend/services/printer_service.py` — the print queue, the drain task per printer, and the write to the device — `submit_mobile_print_job`, `send_to_hardware`, `queue_test_print`
-- `Backend/services/production_reads.py` — the floor read-only: the board, the reconciliation, one person's day, the racks by age, one pack's history, whose defect it is — `dashboard`, `rack_ages`, `rack_units`, `unit_timeline`, `defects_made`, `defects_made_by`
+- `Backend/services/production_reads.py` — the floor read-only: the board, the reconciliation, one person's day, the racks by age, one pack's history, whose defect it is, the tempo — `dashboard`, `rack_ages`, `rack_units`, `unit_timeline`, `defects_made`, `defects_made_by`
 - `Backend/services/production_service.py` — the floor's writes: units, scans, bindings, defects, tables — `create_units`, `record_scan`, `bind_worker`, `tables_for`
 - `Backend/services/radio_service.py` — talking to the music daemon about the station and the volume
 - `Backend/services/retention_settings.py` — how long each kind of row is kept, as a row a director may edit
@@ -193,6 +193,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/logger.py` — the shared rotating-file and console logger
 - `Backend/core/material_looks.py` — pure: repairing the materials a CAD exporter renders wrong — `apply_looks`, `split_by_layer`
 - `Backend/core/netpolicy.py` — pure: whether a request came from the factory network — `require_factory_lan`
+- `Backend/core/tempo.py` — pure: a day's scans cut into runs, the median between them and the breaks it cuts out — `person_tempo`, `marked_intervals`, `summarise`
 - `Backend/core/norms.py` — pure: percent of norm, over-norm units, the bonus — `percent_of_norm`, `over_norm_units`
 - `Backend/core/notification_kinds.py` — pure: every notification kind, and which may be muted
 - `Backend/core/observability.py` — wiring error reporting for the backend

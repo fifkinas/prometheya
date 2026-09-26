@@ -4,6 +4,7 @@ import { authApi, type MyProduction } from '@/api/authService';
 import { authKeys } from '@/api/queryKeys';
 import { Card, Collapsible, StatCard } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
+import { tempoText } from '@/features/production/tempo';
 import { formatKyivMoment } from '@/features/workplace/kyivTime';
 
 /**
@@ -125,6 +126,13 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
                             />
                         ))}
                     </div>
+
+                    {/* «П-6»: one line, never a figure under two intervals. */}
+                    {data.tempo && (
+                        <p className="text-sm text-ink-muted">
+                            {`Між сканами: ${tempoText(data.tempo.median_seconds)} (медіана з ${data.tempo.n})`}
+                        </p>
+                    )}
 
                     {defects.length > 0 && (
                         <Card padding="md" className="flex flex-col gap-2">
