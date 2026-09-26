@@ -1,8 +1,13 @@
+import { useState } from 'react';
 import { Layers } from 'lucide-react';
 
-import type { ProductionDashboard } from '@/api/production.api';
+import { RACK_STAGES, type ProductionDashboard, type RackStage } from '@/api/production.api';
 import { Badge, Card, CardHeader } from '@/components/ui';
 import { UNIT_STAGE_LABELS } from '@/features/production/stageLabels';
+
+import { ageText } from './rackAge';
+import RackSheet, { type RackChoice } from './RackSheet';
+import { RACK_WAITS_FOR } from './rackWords';
 
 type WipRow = ProductionDashboard['wip'][number];
 
@@ -27,8 +32,21 @@ interface StageWipCardProps {
     rows: WipRow[];
 }
 
+function isRack(stage: WipStage): stage is RackStage {
+    return (RACK_STAGES as readonly string[]).includes(stage);
+}
+
 /** «—» for nothing, so the few cells that do hold packs are the ones the eye finds. */
-function Cell({ value, stage }: { value: number; stage: WipStage }) {
+function Cell({
+    row,
+    stage,
+    onOpen,
+}: {
+    row: WipRow;
+    stage: WipStage;
+    onOpen: (rack: RackChoice) => void;
+}) {
+    const value = row[stage];
     if (value === 0) return <span className="text-ink-subtle">—</span>;
     if (stage === 'defect') {
         return (
@@ -37,7 +55,30 @@ function Cell({ value, stage }: { value: number; stage: WipStage }) {
             </Badge>
         );
     }
-    return <>{value}</>;
+    if (!isRack(stage)) return <>{value}</>;
+
+    // A rack cell is a door to its packs («П-2»): the count, how long the
+    // oldest has stood, and — past the owner's week — how many.
+    const age = row.ages?.[stage];
+    const oldest = ageText(age?.oldest_at);
+    return (
+        <button
+            type="button"
+            onClick={() =>
+                onOpen({ stage, batteryId: row.battery_id, batteryName: row.battery_name })
+            }
+            aria-label={`Показати вироби: ${row.battery_name}, ${RACK_WAITS_FOR[stage]}`}
+            className="inline-flex flex-col items-end rounded px-1 text-right hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+        >
+            <span className="font-semibold text-accent">{value}</span>
+            {oldest && <span className="text-xs text-ink-muted">найстаріший: {oldest}</span>}
+            {age && age.over_week > 0 && (
+                <span className="text-xs font-semibold text-danger">
+                    понад тиждень: {age.over_week}
+                </span>
+            )}
+        </button>
+    );
 }
 
 /**
@@ -49,6 +90,7 @@ function Cell({ value, stage }: { value: number; stage: WipStage }) {
  * Tuesday would take this for Tuesday's figures.
  */
 export default function StageWipCard({ rows }: StageWipCardProps) {
+    const [rack, setRack] = useState<RackChoice | null>(null);
     const totals = STAGES.reduce(
         (acc, stage) => ({ ...acc, [stage]: rows.reduce((sum, row) => sum + row[stage], 0) }),
         {} as Record<WipStage, number>,
@@ -63,7 +105,7 @@ export default function StageWipCard({ rows }: StageWipCardProps) {
                         Зараз на ділянках
                     </span>
                 }
-                subtitle="Де вироби стоять зараз, незалежно від обраного дня."
+                subtitle="Де вироби стоять зараз, незалежно від обраного дня. Число на стелажі відкриває список виробів, найстаріші — зверху."
             />
 
             {rows.length === 0 ? (
@@ -85,6 +127,11 @@ export default function StageWipCard({ rows }: StageWipCardProps) {
                                         className="px-3 py-2 text-right font-semibold"
                                     >
                                         {UNIT_STAGE_LABELS[stage]}
+                                        {isRack(stage) && (
+                                            <span className="block text-[11px] font-normal normal-case tracking-normal">
+                                                {RACK_WAITS_FOR[stage]}
+                                            </span>
+                                        )}
                                     </th>
                                 ))}
                             </tr>
@@ -105,7 +152,7 @@ export default function StageWipCard({ rows }: StageWipCardProps) {
                                     </th>
                                     {STAGES.map((stage) => (
                                         <td key={stage} className="tnum px-3 py-2 text-right">
-                                            <Cell value={row[stage]} stage={stage} />
+                                            <Cell row={row} stage={stage} onOpen={setRack} />
                                         </td>
                                     ))}
                                 </tr>
@@ -132,6 +179,7 @@ export default function StageWipCard({ rows }: StageWipCardProps) {
                     </table>
                 </div>
             )}
+            <RackSheet rack={rack} onClose={() => setRack(null)} />
         </Card>
     );
 }

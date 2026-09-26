@@ -4,7 +4,10 @@ import {
     CODE_RULE,
     SCANNED_A_LOGIN,
     SCANNED_A_UNIT,
+    SCANNED_A_TABLE,
     SCANNED_NOTHING,
+    SERIAL_RULE,
+    readSerial,
     readTableCode,
 } from './scannedCode';
 
@@ -46,5 +49,25 @@ describe('readTableCode', () => {
 
     it('takes a pasted sticker link in the code field', () => {
         expect(readTableCode('https://svarog.net.ua/w/p1_1', true)).toEqual({ code: 'p1_1' });
+    });
+});
+
+describe('readSerial', () => {
+    it('takes ten digits, typed with spaces or scanned bare', () => {
+        expect(readSerial('0000012345')).toEqual({ serial: '0000012345' });
+        expect(readSerial(' 00000 12345 ')).toEqual({ serial: '0000012345' });
+    });
+
+    it('names a table sticker and the login QR for what they are', () => {
+        expect(readSerial('https://svarog.net.ua/w/s4_8')).toEqual({ refusal: SCANNED_A_TABLE });
+        expect(readSerial('https://svarog.net.ua/cabinet?session=abc')).toEqual({
+            refusal: SCANNED_A_LOGIN,
+        });
+    });
+
+    it('refuses anything else with the serial rule', () => {
+        expect(readSerial('')).toEqual({ refusal: SERIAL_RULE });
+        expect(readSerial('12345')).toEqual({ refusal: SERIAL_RULE });
+        expect(readSerial('https://evil.example/0000012345')).toEqual({ refusal: SERIAL_RULE });
     });
 });

@@ -1,7 +1,10 @@
+import type { ReactElement } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 
-import type { ProductionDashboard } from '@/api/production.api';
+import { productionApi, type ProductionDashboard } from '@/api/production.api';
 
 import StageWipCard from './StageWipCard';
 
@@ -18,6 +21,16 @@ const row = (over: Partial<WipRow> = {}): WipRow => ({
     ...over,
 });
 
+vi.mock('@/api/production.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/production.api')>();
+    return { ...actual, productionApi: { ...actual.productionApi, getRack: vi.fn() } };
+});
+
+function renderWithClient(ui: ReactElement) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
 /** One article’s figures, in the order the head names them. */
 function figures(article: string): string[] {
     const line = screen.getByRole('rowheader', { name: article }).closest('tr')!;
@@ -33,14 +46,69 @@ describe('StageWipCard', () => {
         // neither «Надруковано» nor «Викинуто» belongs on a board of racks.
         render(<StageWipCard rows={[row({ assembled: 1 })]} />);
 
-        expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).toEqual([
-            'Виріб',
-            'Зібрано',
-            'Зварено',
-            'Спаяно',
-            'Готово',
-            'Брак',
-        ]);
+        expect(
+            screen.getAllByRole('columnheader').map((head) => head.firstChild?.textContent),
+        ).toEqual(['Виріб', 'Зібрано', 'Зварено', 'Спаяно', 'Готово', 'Брак']);
+    });
+
+    it('names each rack by what its packs wait for («П-2»)', () => {
+        render(<StageWipCard rows={[row({ assembled: 1 })]} />);
+
+        for (const words of ['чекає на зварювання', 'чекає на паяння', 'чекає на ВТК']) {
+            expect(screen.getByText(words)).toBeInTheDocument();
+        }
+    });
+
+    it('says how long the oldest pack has stood, and how many stood past a week', () => {
+        const eightDaysAgo = new Date(Date.now() - 8 * 24 * 3600 * 1000).toISOString();
+        render(
+            <StageWipCard
+                rows={[
+                    row({
+                        welded: 3,
+                        ages: {
+                            assembled: { oldest_at: null, over_week: 0 },
+                            welded: { oldest_at: eightDaysAgo, over_week: 2 },
+                            soldered: { oldest_at: null, over_week: 0 },
+                        },
+                    }),
+                ]}
+            />,
+        );
+
+        const cell = screen.getByRole('button', {
+            name: 'Показати вироби: ПА-48, чекає на паяння',
+        });
+        expect(cell).toHaveTextContent('3');
+        expect(cell).toHaveTextContent('найстаріший: 8 дн');
+        expect(cell).toHaveTextContent('понад тиждень: 2');
+    });
+
+    it('opens the rack’s packs from its count', async () => {
+        vi.mocked(productionApi.getRack).mockResolvedValue({
+            stage: 'welded',
+            battery_id: 3,
+            battery_name: 'ПА-48',
+            total: 1,
+            units: [
+                {
+                    serial: '0000000018',
+                    since: new Date().toISOString(),
+                    rework_pass: 1,
+                    last_by_name: 'Шевчук Андрій',
+                    last_workplace_code: 'w1_4',
+                },
+            ],
+        });
+        renderWithClient(<StageWipCard rows={[row({ welded: 1 })]} />);
+
+        await userEvent.click(
+            screen.getByRole('button', { name: 'Показати вироби: ПА-48, чекає на паяння' }),
+        );
+
+        expect(await screen.findByText('0000000018')).toBeInTheDocument();
+        expect(screen.getByText('Шевчук Андрій · w1_4')).toBeInTheDocument();
+        expect(productionApi.getRack).toHaveBeenCalledWith('welded', 3);
     });
 
     it('reads one article’s figures in the order of the line', () => {
@@ -90,7 +158,7 @@ describe('StageWipCard', () => {
         render(<StageWipCard rows={[row({ welded: 1 })]} />);
 
         expect(
-            screen.getByText('Де вироби стоять зараз, незалежно від обраного дня.'),
+            screen.getByText(/Де вироби стоять зараз, незалежно від обраного дня\./),
         ).toBeInTheDocument();
     });
 });

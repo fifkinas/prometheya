@@ -82,7 +82,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/api/routers/print.py` — creating a label job and previewing one — `create_mobile_print_job`, `create_battery_print_job`, `preview_label`
 - `Backend/api/routers/print_agent.py` — the three routes a station's print agent speaks, and nothing else — `enroll`, `poll`, `ack_job`
 - `Backend/api/routers/production.py` — the floor's writes: minting units, scanning, taking a table — `create_units`, `scan`, `bind`
-- `Backend/api/routers/production_reads.py` — the floor's reads: the board, the reconciliation, one person's day — `get_dashboard`, `get_reconcile`, `get_worker_day`
+- `Backend/api/routers/production_reads.py` — the floor's reads: the board, the reconciliation, one person's day, a rack, one pack — `get_dashboard`, `get_reconcile`, `get_worker_day`, `get_rack`, `get_unit_timeline`
 - `Backend/api/routers/public.py` — the shop-floor TV, the only routes with no cookie — `public_leaderboard`, `public_shifts_live`, `public_production_today`
 - `Backend/api/routers/stats.py` — one worker's own counters — `get_worker_stats`
 - `Backend/api/routers/view_as.py` — entering and leaving the read-only «очима іншого» mode — `enter_view_as`, `leave_view_as`
@@ -145,7 +145,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/print_agent_service.py` — the server half of a station's print agent: enrol, dispatch, poll, ack — `dispatch`, `wait_for_jobs`, `probe_agent_printer`
 - `Backend/services/printer_admin_service.py` — the printer cards, the rolls, and which label goes to which machine — `create_printer`, `update_printer`, `assign_label_kind`
 - `Backend/services/printer_service.py` — the print queue, the drain task per printer, and the write to the device — `submit_mobile_print_job`, `send_to_hardware`, `queue_test_print`
-- `Backend/services/production_reads.py` — the floor read-only: the board, the reconciliation, one person's day
+- `Backend/services/production_reads.py` — the floor read-only: the board, the reconciliation, one person's day, the racks by age, one pack's history — `dashboard`, `rack_ages`, `rack_units`, `unit_timeline`
 - `Backend/services/production_service.py` — the floor's writes: units, scans, bindings, defects, tables — `create_units`, `record_scan`, `bind_worker`, `tables_for`
 - `Backend/services/radio_service.py` — talking to the music daemon about the station and the volume
 - `Backend/services/retention_settings.py` — how long each kind of row is kept, as a row a director may edit

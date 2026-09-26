@@ -502,6 +502,86 @@ export const DashboardPersonSchema = z.object({
 });
 export type DashboardPerson = z.infer<typeof DashboardPersonSchema>;
 
+/** One rack of one article: its oldest pack's move onto it, and how many stood a week. */
+export const RackAgeSchema = z.object({
+    oldest_at: z.string().nullable(),
+    over_week: z.number().int(),
+});
+export type RackAge = z.infer<typeof RackAgeSchema>;
+
+/** The three racks between zones; a pack's rack is its stage («П-2», «О-3»). */
+export const RACK_STAGES = ['assembled', 'welded', 'soldered'] as const;
+export type RackStage = (typeof RACK_STAGES)[number];
+
+/** The packs on one rack of one article, oldest first (GET /production/rack). */
+export const RackSchema = z.object({
+    stage: z.enum(RACK_STAGES),
+    battery_id: z.number().int(),
+    battery_name: z.string().nullable(),
+    total: z.number().int(),
+    units: z.array(
+        z.object({
+            serial: z.string(),
+            since: z.string().nullable(),
+            rework_pass: z.number().int(),
+            last_by_name: z.string().nullable(),
+            last_workplace_code: z.string().nullable(),
+        }),
+    ),
+});
+export type Rack = z.infer<typeof RackSchema>;
+
+/**
+ * One pack's whole history («Знайти виріб», GET /production/units/{serial}/timeline).
+ *
+ * `unit` is null and `erased` carries the tombstone when the label was erased
+ * for good («П-8»); `delta_seconds` is the time since the previous step, the
+ * first one counted from the print.
+ */
+export const UnitTimelineSchema = z.object({
+    unit: z
+        .object({
+            serial: z.string(),
+            battery_id: z.number().int(),
+            battery_name: z.string(),
+            current_stage: z.string(),
+            rework_pass: z.number().int(),
+            defect_reason: z.string().nullable(),
+            defect_stage: z.string().nullable(),
+            printed_at: z.string().nullable(),
+            printed_by_name: z.string().nullable(),
+            discarded_at: z.string().nullable(),
+            discarded_by_name: z.string().nullable(),
+        })
+        .nullable(),
+    erased: z
+        .object({
+            serial: z.string(),
+            battery_name: z.string(),
+            printed_at: z.string().nullable(),
+            printed_by_name: z.string().nullable(),
+            discarded_at: z.string().nullable(),
+            discarded_by_name: z.string().nullable(),
+            erased_at: z.string().nullable(),
+            erased_by_name: z.string().nullable(),
+        })
+        .nullable(),
+    events: z.array(
+        z.object({
+            stage: z.string(),
+            pass_no: z.number().int(),
+            worker_name: z.string().nullable(),
+            workplace_code: z.string().nullable(),
+            scanned_at: z.string().nullable(),
+            source: z.string(),
+            defect_reason: z.string().nullable(),
+            defect_stage: z.string().nullable(),
+            delta_seconds: z.number().int(),
+        }),
+    ),
+});
+export type UnitTimeline = z.infer<typeof UnitTimelineSchema>;
+
 /**
  * The foreman's floor.
  *
@@ -521,6 +601,14 @@ export const ProductionDashboardSchema = z.object({
             soldered: z.number().int(),
             ready: z.number().int(),
             defect: z.number().int(),
+            /** How long the oldest pack has stood on each rack («П-2»). */
+            ages: z
+                .object({
+                    assembled: RackAgeSchema,
+                    welded: RackAgeSchema,
+                    soldered: RackAgeSchema,
+                })
+                .optional(),
         }),
     ),
     ready_today: z.array(
@@ -1221,6 +1309,20 @@ export const productionApi = {
     getDashboard: async (date?: string): Promise<ProductionDashboard> => {
         const res = await api.get<Envelope>(`${BASE}/dashboard${dayQuery(date)}`);
         return validate(ProductionDashboardSchema, res.data, 'production/dashboard');
+    },
+
+    /** The packs on one rack of one article, oldest first («П-2»). */
+    getRack: async (stage: RackStage, batteryId: number): Promise<Rack> => {
+        const res = await api.get<Envelope>(`${BASE}/rack`, {
+            params: { stage, battery_id: batteryId },
+        });
+        return validate(RackSchema, res.data, 'production/rack');
+    },
+
+    /** «Знайти виріб»: a 404 or 422 carries the server's own sentence. */
+    getUnitTimeline: async (serial: string): Promise<UnitTimeline> => {
+        const res = await api.get<Envelope>(`${BASE}/units/${encodeURIComponent(serial)}/timeline`);
+        return validate(UnitTimelineSchema, res.data, 'production/unit-timeline');
     },
 
     /**

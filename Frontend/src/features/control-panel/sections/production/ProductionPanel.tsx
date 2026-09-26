@@ -19,6 +19,7 @@ import { stationErrorText } from '@/features/stations/stationErrors';
 import { useStationChannel } from '@/hooks/useStationChannel';
 import CurrentBatteryCard from './CurrentBatteryCard';
 import DefectShelfCard from './DefectShelfCard';
+import FindUnitCard from './FindUnitCard';
 import LabelBinCard from './LabelBinCard';
 import PeopleBoard from './PeopleBoard';
 import PrintedLabelsCard from './PrintedLabelsCard';
@@ -163,6 +164,11 @@ export default function ProductionPanel({ attDate, canManage, canErase }: Produc
             <Tabs label="Розділи виробництва" tabs={tabs} active={tab} onChange={setTab} />
 
             <TabPanel id="flow" active={tab}>
+                {/* Outside the board's own states: a pack can be looked up while
+                    the board is still loading or has failed («О-8», «П-2»). */}
+                <div className="mb-6">
+                    <FindUnitCard />
+                </div>
                 {dashboardBody((d) => (
                     <div className="flex flex-col gap-6">
                         <StageWipCard rows={d.wip} />

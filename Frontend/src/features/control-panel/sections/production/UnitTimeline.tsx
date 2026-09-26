@@ -1,0 +1,137 @@
+import { useQuery } from '@tanstack/react-query';
+
+import { productionApi, type UnitTimeline as Timeline } from '@/api/production.api';
+import { productionKeys } from '@/api/queryKeys';
+import { Badge, Button, Skeleton } from '@/components/ui';
+import { eventStageLabel, unitStageLabel } from '@/features/production/stageLabels';
+import { stationErrorText } from '@/features/stations/stationErrors';
+
+import { kyivDayClock } from './kyivClock';
+import { stepText } from './rackAge';
+
+interface UnitTimelineProps {
+    serial: string;
+}
+
+/**
+ * One pack's whole history, oldest first («Знайти виріб», «О-8», built with «П-2»).
+ *
+ * Every step says who, where, when, and how long it took since the one
+ * before — the first counted from the print. The same component answers the
+ * search card and a serial tapped in a rack list, so the two can never
+ * disagree about a pack.
+ */
+export default function UnitTimeline({ serial }: UnitTimelineProps) {
+    const timeline = useQuery({
+        queryKey: productionKeys.unitTimeline(serial),
+        queryFn: () => productionApi.getUnitTimeline(serial),
+        retry: false,
+    });
+
+    if (timeline.isPending) return <Skeleton lines={4} />;
+    if (timeline.isError) {
+        return (
+            <div role="alert" className="flex flex-col items-start gap-3 text-sm text-danger">
+                {stationErrorText(timeline.error)}
+                <Button size="sm" variant="secondary" onClick={() => void timeline.refetch()}>
+                    Завантажити ще раз
+                </Button>
+            </div>
+        );
+    }
+    return <TimelineBody data={timeline.data} />;
+}
+
+function TimelineBody({ data }: { data: Timeline }) {
+    if (data.erased) {
+        const e = data.erased;
+        return (
+            <p className="text-sm text-ink">
+                Етикетку <span className="tnum font-mono">{e.serial}</span> («{e.battery_name}»)
+                стерто назавжди {kyivDayClock(e.erased_at)} ({e.erased_by_name ?? 'невідомо'}).
+                Надрукував {e.printed_by_name ?? 'невідомо'} {kyivDayClock(e.printed_at)}, викинув{' '}
+                {e.discarded_by_name ?? 'невідомо'} {kyivDayClock(e.discarded_at)}.
+            </p>
+        );
+    }
+    const unit = data.unit;
+    if (!unit) return null;
+
+    return (
+        <div className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span className="tnum font-mono text-lg font-semibold text-ink">{unit.serial}</span>
+                <span className="text-sm text-ink">{unit.battery_name}</span>
+                <Badge tone={unit.current_stage === 'defect' ? 'danger' : 'neutral'} size="sm">
+                    {unitStageLabel(unit.current_stage)}
+                </Badge>
+                {unit.rework_pass > 1 && (
+                    <span className="text-sm text-ink-muted">прохід {unit.rework_pass}</span>
+                )}
+            </div>
+            {unit.defect_reason || unit.defect_stage ? (
+                <p className="text-sm text-danger">
+                    Брак: {unit.defect_reason ?? 'причину не вказано'}
+                    {unit.defect_stage ? `, етап: ${unit.defect_stage}` : ''}
+                </p>
+            ) : null}
+
+            <ol className="flex flex-col divide-y divide-line rounded-md border border-line">
+                <li className="flex flex-wrap items-baseline gap-x-3 px-3 py-2 text-sm">
+                    <span className="tnum text-ink-muted">{kyivDayClock(unit.printed_at)}</span>
+                    <span className="font-semibold text-ink">Надруковано</span>
+                    <span className="text-ink-muted">{unit.printed_by_name ?? ''}</span>
+                </li>
+                {data.events.map((event, i) => (
+                    <li
+                        key={`${event.scanned_at ?? ''}:${i}`}
+                        className="flex flex-wrap items-baseline gap-x-3 px-3 py-2 text-sm"
+                    >
+                        <span className="tnum text-ink-muted">
+                            {kyivDayClock(event.scanned_at)}
+                        </span>
+                        <span
+                            className={
+                                event.stage === 'tested_defect'
+                                    ? 'font-semibold text-danger'
+                                    : 'font-semibold text-ink'
+                            }
+                        >
+                            {eventStageLabel(event.stage)}
+                            {event.pass_no > 1 ? ` · прохід ${event.pass_no}` : ''}
+                        </span>
+                        <span className="text-ink">
+                            {event.worker_name ?? 'стіл не закріплений'}
+                        </span>
+                        {event.workplace_code && (
+                            <span className="font-mono text-ink-muted">{event.workplace_code}</span>
+                        )}
+                        {event.source === 'manual' && !event.workplace_code && (
+                            <span className="text-ink-muted">з панелі</span>
+                        )}
+                        <span className="tnum ml-auto text-ink-muted">
+                            {stepText(event.delta_seconds)}
+                        </span>
+                        {event.defect_reason && (
+                            <span className="w-full text-danger">{event.defect_reason}</span>
+                        )}
+                    </li>
+                ))}
+                {unit.discarded_at && (
+                    <li className="flex flex-wrap items-baseline gap-x-3 px-3 py-2 text-sm">
+                        <span className="tnum text-ink-muted">
+                            {kyivDayClock(unit.discarded_at)}
+                        </span>
+                        <span className="font-semibold text-ink">Викинуто</span>
+                        <span className="text-ink-muted">{unit.discarded_by_name ?? ''}</span>
+                    </li>
+                )}
+            </ol>
+            {data.events.length === 0 && !unit.discarded_at && (
+                <p className="text-sm text-ink-muted">
+                    Етикетку надруковано, але її ще ніде не сканували.
+                </p>
+            )}
+        </div>
+    );
+}

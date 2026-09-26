@@ -38,16 +38,18 @@ and the reconciliation's `bind_rate`, so the three agree.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from sqlalchemy.sql.elements import ColumnElement
 
 from core.printer_registry import UNIT_QR_KIND
 from core.schemas import post_label
-from core.timeutils import today_kyiv
+from core.serials import SERIAL_RE
+from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
     BatteryConfig,
     BatteryUnit,
@@ -315,6 +317,15 @@ async def dashboard(db: AsyncSession, day: date) -> dict[str, Any]:
     ready_today.sort(key=lambda r: (r["battery_name"], r["battery_id"]))
 
     _, unattributed = await _binding_totals(db, start, end)
+
+    # How long the oldest pack has stood on each rack («П-2»). A fact about
+    # NOW, like the counts beside it, whatever day the board is opened on.
+    ages = await rack_ages(db)
+    for row in wip.values():
+        row["ages"] = {
+            stage: ages.get((row["battery_id"], stage), {"oldest_at": None, "over_week": 0})
+            for stage in RACK_STAGES
+        }
 
     return {
         "date": day.isoformat(),
@@ -1274,3 +1285,215 @@ async def unit_states(db: AsyncSession, serials: list[str]) -> list[dict[str, An
     # In the order the caller asked, which is the order the labels came off the
     # printer: the person reads down the list and down the stack at once.
     return [by_serial[serial] for serial in wanted if serial in by_serial]
+
+
+# =============================================================================
+# The racks by age, and one pack's history («П-2» with «О-8», 26.09.2026)
+# =============================================================================
+
+# The three buffers between zones. Racks carry no code («О-3»), and the pack
+# moves one way — holders → welding → soldering → «ВТК» — so the rack a pack
+# stands on IS its stage: `assembled` waits for the welder, `welded` for the
+# solderer, `soldered` for the tester. `ready` and `defect` keep their own
+# cards and are not racks in this sense.
+RACK_STAGES: tuple[str, ...] = ("assembled", "welded", "soldered")
+
+# The owner's own measure of too long on a rack, a week (19.09.2026):
+# «может стоять на стеллаже неделю». A constant and not a setting — one
+# number said once does not earn a migration; it moves the day somebody asks.
+RACK_AGE_WARN_DAYS = 7
+
+# A rack list longer than this is cut, and the answer says how many it held.
+RACK_LIST_LIMIT = 500
+
+UNIT_NOT_FOUND = "Виріб {serial} не знайдено — перевірте цифри на етикетці."
+NOT_A_SERIAL = "Серійний номер — це десять цифр з етикетки виробу."
+
+
+def _since() -> ColumnElement[datetime]:
+    """When a unit got where it stands: its latest event, else the print moment.
+
+    Every accepted scan writes an event, so the latest one is the move onto the
+    current stage. A rework puts a pack back to `assembled` without an event of
+    its own — the pack is not re-assembled — so its age then runs from the
+    defect verdict that sent it back, which is when it came off the line.
+    """
+    latest = (
+        select(func.max(StageEvent.scanned_at))
+        .where(StageEvent.unit_id == BatteryUnit.id, StageEvent.stage != "reprint")
+        .correlate(BatteryUnit)
+        .scalar_subquery()
+    )
+    return func.coalesce(latest, BatteryUnit.created_at)
+
+
+async def rack_ages(
+    db: AsyncSession, now: datetime | None = None
+) -> dict[tuple[int, str], dict[str, Any]]:
+    """The oldest pack on each rack, per article, and how many stood past a week."""
+    moment = now or now_kyiv()
+    warn_before = moment - timedelta(days=RACK_AGE_WARN_DAYS)
+    since = _since().label("since")
+    per_unit = (
+        select(BatteryUnit.battery_id, BatteryUnit.current_stage, since)
+        .where(BatteryUnit.current_stage.in_(RACK_STAGES))
+        .subquery()
+    )
+    ages: dict[tuple[int, str], dict[str, Any]] = {}
+    for battery_id, stage, oldest, over_week in (
+        await db.execute(
+            select(
+                per_unit.c.battery_id,
+                per_unit.c.current_stage,
+                func.min(per_unit.c.since),
+                func.count().filter(per_unit.c.since <= warn_before),
+            ).group_by(per_unit.c.battery_id, per_unit.c.current_stage)
+        )
+    ).all():
+        ages[(int(battery_id), stage)] = {"oldest_at": _iso(oldest), "over_week": int(over_week)}
+    return ages
+
+
+async def rack_units(db: AsyncSession, stage: str, battery_id: int) -> dict[str, Any]:
+    """The packs on one rack of one article, oldest first, each with who moved it there."""
+    since = _since().label("since")
+    where = (BatteryUnit.current_stage == stage, BatteryUnit.battery_id == battery_id)
+    total = int(
+        (await db.execute(select(func.count()).select_from(BatteryUnit).where(*where))).scalar_one()
+    )
+    units = (
+        await db.execute(
+            select(BatteryUnit.id, BatteryUnit.serial, BatteryUnit.rework_pass, since)
+            .where(*where)
+            .order_by(since, BatteryUnit.id)
+            .limit(RACK_LIST_LIMIT)
+        )
+    ).all()
+    name = (
+        await db.execute(select(BatteryConfig.name).where(BatteryConfig.id == battery_id))
+    ).scalar_one_or_none()
+
+    last: dict[int, tuple[str | None, str | None]] = {}
+    if units:
+        for unit_id, full_name, code in (
+            await db.execute(
+                select(StageEvent.unit_id, Worker.full_name, Workplace.code)
+                .outerjoin(Worker, Worker.id == StageEvent.worker_id)
+                .outerjoin(Workplace, Workplace.id == StageEvent.workplace_id)
+                .where(
+                    StageEvent.unit_id.in_([u.id for u in units]),
+                    StageEvent.stage != "reprint",
+                )
+                .order_by(StageEvent.unit_id, StageEvent.scanned_at.desc(), StageEvent.id.desc())
+                .distinct(StageEvent.unit_id)
+            )
+        ).all():
+            last[int(unit_id)] = (full_name, code)
+
+    return {
+        "stage": stage,
+        "battery_id": battery_id,
+        "battery_name": name,
+        "total": total,
+        "units": [
+            {
+                "serial": u.serial,
+                "since": _iso(u.since),
+                "rework_pass": u.rework_pass,
+                "last_by_name": last.get(u.id, (None, None))[0],
+                "last_workplace_code": last.get(u.id, (None, None))[1],
+            }
+            for u in units
+        ],
+    }
+
+
+async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
+    """Everything the scan log knows about one pack, oldest first («Знайти виріб», «О-8»).
+
+    Raises ValueError with the sentence for a serial that is not ten digits or
+    that nobody ever printed. An erased label answers with its tombstone: the
+    row is gone, the fact that it existed is not («П-8»).
+    """
+    serial = serial.strip()
+    if not SERIAL_RE.fullmatch(serial):
+        raise ValueError(NOT_A_SERIAL)
+
+    unit = (
+        await db.execute(
+            select(BatteryUnit, BatteryConfig.name, BatteryConfig.display_name)
+            .join(BatteryConfig, BatteryConfig.id == BatteryUnit.battery_id)
+            .where(BatteryUnit.serial == serial)
+        )
+    ).first()
+    if unit is None:
+        erased = (
+            await db.execute(select(ErasedLabel).where(ErasedLabel.serial == serial))
+        ).scalar_one_or_none()
+        if erased is None:
+            raise ValueError(UNIT_NOT_FOUND.format(serial=serial))
+        return {
+            "unit": None,
+            "erased": {
+                "serial": erased.serial,
+                "battery_name": erased.battery_name,
+                "printed_at": _iso(erased.printed_at),
+                "printed_by_name": erased.printed_by_name,
+                "discarded_at": _iso(erased.discarded_at),
+                "discarded_by_name": erased.discarded_by_name,
+                "erased_at": _iso(erased.erased_at),
+                "erased_by_name": erased.erased_by_name,
+            },
+            "events": [],
+        }
+
+    row, name, display_name = unit
+    printed_by = None
+    if row.created_by_id is not None:
+        printed_by = (
+            await db.execute(select(Worker.full_name).where(Worker.id == row.created_by_id))
+        ).scalar_one_or_none()
+
+    events: list[dict[str, Any]] = []
+    previous: datetime = row.created_at
+    for event, full_name, code in (
+        await db.execute(
+            select(StageEvent, Worker.full_name, Workplace.code)
+            .outerjoin(Worker, Worker.id == StageEvent.worker_id)
+            .outerjoin(Workplace, Workplace.id == StageEvent.workplace_id)
+            .where(StageEvent.unit_id == row.id)
+            .order_by(StageEvent.scanned_at, StageEvent.id)
+        )
+    ).all():
+        events.append(
+            {
+                "stage": event.stage,
+                "pass_no": event.pass_no,
+                "worker_name": full_name,
+                "workplace_code": code,
+                "scanned_at": _iso(event.scanned_at),
+                "source": event.source,
+                "defect_reason": event.defect_reason,
+                "defect_stage": event.defect_stage,
+                "delta_seconds": max(0, int((event.scanned_at - previous).total_seconds())),
+            }
+        )
+        previous = event.scanned_at
+
+    return {
+        "unit": {
+            "serial": row.serial,
+            "battery_id": row.battery_id,
+            "battery_name": display_name or name,
+            "current_stage": row.current_stage,
+            "rework_pass": row.rework_pass,
+            "defect_reason": row.defect_reason,
+            "defect_stage": row.defect_stage,
+            "printed_at": _iso(row.created_at),
+            "printed_by_name": printed_by,
+            "discarded_at": _iso(row.discarded_at),
+            "discarded_by_name": row.discarded_by_name,
+        },
+        "erased": None,
+        "events": events,
+    }

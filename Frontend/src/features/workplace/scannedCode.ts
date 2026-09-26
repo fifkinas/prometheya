@@ -75,3 +75,30 @@ export function readTableCode(raw: string, typed = false): ScannedTable {
     if (TABLE_CODE_RE.test(code)) return { code };
     return { refusal: typed ? CODE_RULE : SCANNED_NOTHING };
 }
+
+export const SCANNED_A_TABLE = 'Це наклейка стола, а не етикетка виробу.';
+export const SERIAL_RULE = 'Серійний номер — це десять цифр з етикетки виробу.';
+
+export type ScannedSerial = { serial: string } | { refusal: string };
+
+/**
+ * A pack's serial, or the sentence that says why this is not one
+ * («Знайти виріб», «П-2»).
+ *
+ * The twin of `readTableCode` for the other label: a unit QR carries the bare
+ * ten digits, and a person looking for a pack may just as well point the
+ * camera at the table sticker beside it — that is named, not called garbage.
+ * Spaces a person types between digit groups are dropped.
+ */
+export function readSerial(raw: string): ScannedSerial {
+    const text = raw.trim();
+    const url = asUrl(text);
+    if (url) {
+        if (codeFromUrl(url)) return { refusal: SCANNED_A_TABLE };
+        if (url.searchParams.has('session')) return { refusal: SCANNED_A_LOGIN };
+        return { refusal: SERIAL_RULE };
+    }
+    const digits = text.replace(/\s+/g, '');
+    if (SERIAL_RE.test(digits)) return { serial: digits };
+    return { refusal: SERIAL_RULE };
+}

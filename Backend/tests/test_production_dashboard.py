@@ -123,6 +123,8 @@ async def test_wip_counts_units_where_they_stand_and_leaves_scrapped_out(
     resp = await read(client, auth_cookie(await make_worker(role="sub_admin")), "/dashboard")
 
     [row] = [r for r in resp.json()["data"]["wip"] if r["battery_id"] == card.id]
+    # The racks' ages ride beside the counts since «П-2»; `test_rack_ages.py` reads them.
+    assert set(row.pop("ages")) == {"assembled", "welded", "soldered"}
     assert row == {
         "battery_id": card.id,
         "battery_name": card.name,

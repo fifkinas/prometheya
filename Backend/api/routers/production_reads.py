@@ -34,6 +34,7 @@ _logs = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 _day = Query(None, alias="date")
 
 WORKER_NOT_FOUND = "Картку працівника не знайдено — її могли видалити. Оновіть список людей."
+RACK_UNKNOWN = "Стелаж — це «чекає на зварювання», «чекає на паяння» або «чекає на ВТК»."
 
 _start = Query(None, alias="start")
 _end = Query(None, alias="end")
@@ -150,4 +151,28 @@ async def get_erased_labels(
         data = await production_reads.erased_labels(db, start or today, end or today)
     except ValueError as too_long:
         raise HTTPException(status_code=422, detail=str(too_long)) from too_long
+    return {"status": "success", "data": data}
+
+
+@router.get("/rack", dependencies=[_view])
+async def get_rack(
+    stage: str = Query(...),
+    battery_id: int = Query(...),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """The packs on one rack of one article, oldest first («П-2», 26.09.2026)."""
+    if stage not in production_reads.RACK_STAGES:
+        raise HTTPException(status_code=422, detail=RACK_UNKNOWN)
+    data = await production_reads.rack_units(db, stage, battery_id)
+    return {"status": "success", "data": data}
+
+
+@router.get("/units/{serial}/timeline", dependencies=[_view])
+async def get_unit_timeline(serial: str, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """«Знайти виріб»: one pack's whole history by its serial («О-8», built with «П-2»)."""
+    try:
+        data = await production_reads.unit_timeline(db, serial)
+    except ValueError as refusal:
+        status = 422 if str(refusal) == production_reads.NOT_A_SERIAL else 404
+        raise HTTPException(status_code=status, detail=str(refusal)) from refusal
     return {"status": "success", "data": data}

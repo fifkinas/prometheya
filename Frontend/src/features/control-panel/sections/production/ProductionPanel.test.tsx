@@ -64,7 +64,9 @@ describe('ProductionPanel', () => {
         expect(await screen.findByText('ПА-48')).toBeInTheDocument();
         for (const stage of ['welded', 'soldered', 'ready', 'defect'] as const) {
             expect(
-                screen.getByRole('columnheader', { name: UNIT_STAGE_LABELS[stage] }),
+                screen.getByRole('columnheader', {
+                    name: new RegExp(`^${UNIT_STAGE_LABELS[stage]}`),
+                }),
             ).toBeInTheDocument();
         }
         expect(productionApi.getDashboard).toHaveBeenCalledWith(DAY);
