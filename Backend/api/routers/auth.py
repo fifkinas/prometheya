@@ -888,9 +888,18 @@ def cookie_worker_subject(request: Request) -> str:
 # came to, the way «Оплата» has been readable off the plant since 03.09.2026.
 # The writes are the other half, behind the LAN gate in the production router,
 # and it is the «Друкувати» button that refuses off the factory network.
+#
+# `/profile/table` is counted per person since 26.09.2026 (owner): every open
+# cabinet polls it every 30 s, and behind the hairpin a per-address bucket is
+# the whole plant's — twelve cabinets would fill it.
 
 
-@router.get("/profile/table", dependencies=[Depends(RateLimit("my_table", limit=240, window=600))])
+@router.get(
+    "/profile/table",
+    dependencies=[
+        Depends(RateLimit("my_table", limit=240, window=600, key_by=cookie_worker_subject))
+    ],
+)
 async def my_table(
     current_user: Worker = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),

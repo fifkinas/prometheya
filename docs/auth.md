@@ -221,6 +221,8 @@ The whole path, end to end: assign the role → the person opens the site and ty
 
 **`/auth/profile/tables` («П-10», 26.09.2026) counts per person from the start** (`key_by=cookie_worker_subject`, 240 per ten minutes). The cabinet's unbound «Стіл» tab polls it every 30 s, and under the hairpin a per-address bucket would be the whole plant's. It sits behind the BIND gate rather than `get_current_user` alone: the list is useful only where the bind is allowed, and who sits at which bench does not leave the plant. Its rows name an occupant by name and time only — no payroll number of somebody else's.
 
+**`/auth/profile/table` followed it the same day (owner, 26.09.2026).** It had been on a plain per-address bucket since «М-5» (240 per ten minutes), and every open cabinet polls it every 30 s — twenty requests a person per ten minutes, so twelve cabinets behind the hairpin filled the plant's one bucket and the thirteenth person read a 429 on «Стіл». Same numbers, `key_by=cookie_worker_subject`. The other `/profile/*` reads stay per address: they are read when a tab opens or the page comes back into view, not on a timer.
+
 ### The socket has its own ceilings, and they are not Redis-backed
 
 `RateLimit` guards HTTP routes. `/ws` had nothing: it accepted an unbounded number of connections, an unbounded number of frames on each, and — on uvicorn's default `--ws-max-size` — 16 MB per frame, all of it before a single cookie was read. Four numbers in `services/ws_manager.py` close that (M2-19-4, 04.09.2026), each overridable by an env var of the same name:

@@ -335,3 +335,23 @@ def test_the_list_is_counted_per_person():
     assert [(limit.bucket, limit.key_by) for limit in limits] == [
         ("my_tables", cookie_worker_subject)
     ]
+
+
+def test_the_held_table_is_counted_per_person_too():
+    """Every open cabinet polls «Стіл» every 30 s; twelve of them would fill one address."""
+    from fastapi.routing import APIRoute
+
+    from api.routers.auth import cookie_worker_subject
+    from api.routers.auth import router as auth_router
+    from core.ratelimit import RateLimit
+
+    route = next(
+        r
+        for r in auth_router.routes
+        if isinstance(r, APIRoute) and r.path == "/api/v1/auth/profile/table"
+    )
+    limits = [dep.call for dep in route.dependant.dependencies if isinstance(dep.call, RateLimit)]
+
+    assert [(limit.bucket, limit.key_by) for limit in limits] == [
+        ("my_table", cookie_worker_subject)
+    ]
