@@ -7,14 +7,27 @@ import NormBar from './NormBar';
 import { kyivClock } from './kyivClock';
 
 /** A person's day, in the order a pack meets it. */
-const COUNTED = [
-    'printed',
-    'assembled',
-    'welded',
-    'soldered',
-    'tested_ok',
-    'tested_defect',
-] as const;
+const COUNTED = ['printed', 'assembled', 'welded', 'soldered', 'checked', 'defects'] as const;
+type Column = (typeof COUNTED)[number];
+
+/**
+ * A column's figure for one person.
+ *
+ * «Перевірено» is what a tester's hands did — both verdicts, ok and defect
+ * alike. «Брак» is the defects found in this person's OWN work («П-5», owner
+ * 26.09.2026): until then the column counted the tester's defect verdicts, so
+ * a welder's row read «—» however many of his packs failed.
+ */
+function figure(person: DashboardPerson, column: Column): number {
+    switch (column) {
+        case 'checked':
+            return person.counts.tested_ok + person.counts.tested_defect;
+        case 'defects':
+            return person.defects_made ?? 0;
+        default:
+            return person.counts[column];
+    }
+}
 
 /**
  * The column headings.
@@ -27,13 +40,13 @@ const COUNTED = [
  * word is back where it belongs, on the assembly scan beside it, and the two
  * columns stand next to each other on purpose — paper printed, packs built.
  */
-const COLUMN_LABELS: Record<(typeof COUNTED)[number], string> = {
+const COLUMN_LABELS: Record<Column, string> = {
     printed: 'Надруковано',
     assembled: EVENT_STAGE_LABELS.assembled,
     welded: EVENT_STAGE_LABELS.welded,
     soldered: EVENT_STAGE_LABELS.soldered,
-    tested_ok: EVENT_STAGE_LABELS.tested_ok,
-    tested_defect: EVENT_STAGE_LABELS.tested_defect,
+    checked: 'Перевірено',
+    defects: 'Брак',
 };
 
 interface PeopleBoardProps {
@@ -46,6 +59,8 @@ interface PeopleBoardProps {
      * something a foreman can walk over and ask about.
      */
     idle?: ProductionDashboard['idle'];
+    /** Defects found on the day that name nobody («П-5»). */
+    defectsUnattributed?: number;
 }
 
 /**
@@ -64,7 +79,12 @@ interface PeopleBoardProps {
  * printing, and a figure under a bar that cannot move would read as a target
  * missed. Nor is it work — it is how many labels this person minted.
  */
-export default function PeopleBoard({ people, unattributed, idle }: PeopleBoardProps) {
+export default function PeopleBoard({
+    people,
+    unattributed,
+    idle,
+    defectsUnattributed = 0,
+}: PeopleBoardProps) {
     return (
         <div className="flex flex-col gap-3">
             {people.length === 0 ? (
@@ -122,23 +142,25 @@ export default function PeopleBoard({ people, unattributed, idle }: PeopleBoardP
                                             )}
                                         </span>
                                     </th>
-                                    {COUNTED.map((stage) => (
-                                        <td
-                                            key={stage}
-                                            className={`tnum px-3 py-2 text-right ${
-                                                stage === 'tested_defect' &&
-                                                person.counts[stage] > 0
-                                                    ? 'font-semibold text-danger'
-                                                    : 'text-ink'
-                                            }`}
-                                        >
-                                            {person.counts[stage] > 0 ? (
-                                                person.counts[stage]
-                                            ) : (
-                                                <span className="text-ink-subtle">—</span>
-                                            )}
-                                        </td>
-                                    ))}
+                                    {COUNTED.map((column) => {
+                                        const value = figure(person, column);
+                                        return (
+                                            <td
+                                                key={column}
+                                                className={`tnum px-3 py-2 text-right ${
+                                                    column === 'defects' && value > 0
+                                                        ? 'font-semibold text-danger'
+                                                        : 'text-ink'
+                                                }`}
+                                            >
+                                                {value > 0 ? (
+                                                    value
+                                                ) : (
+                                                    <span className="text-ink-subtle">—</span>
+                                                )}
+                                            </td>
+                                        );
+                                    })}
                                     <td className="px-3 py-2">
                                         <NormBar
                                             percent={person.norm.percent}
@@ -161,6 +183,15 @@ export default function PeopleBoard({ people, unattributed, idle }: PeopleBoardP
             {unattributed > 0 && (
                 <p className="text-sm text-warning">
                     Не зараховано нікому: {unattributed} — на столі ніхто не був закріплений.
+                </p>
+            )}
+
+            {/* A defect the tester could not trace to a stage, or traced to
+                work nobody was bound for. Said, not hidden: it is a defect
+                with no name on it, and the column above cannot hold it. */}
+            {defectsUnattributed > 0 && (
+                <p className="text-sm text-warning">
+                    {`Брак без винуватця: ${defectsUnattributed} — етап не вказано або стіл не був закріплений.`}
                 </p>
             )}
 

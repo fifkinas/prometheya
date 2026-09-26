@@ -46,6 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
+from core.defects import producer_stage
 from core.printer_registry import UNIT_QR_KIND
 from core.schemas import post_label
 from core.serials import SERIAL_RE
@@ -318,6 +319,16 @@ async def dashboard(db: AsyncSession, day: date) -> dict[str, Any]:
 
     _, unattributed = await _binding_totals(db, start, end)
 
+    # Whose defects were found on the day («П-5»): the producer's, not the
+    # tester's — the tester's hands are «Перевірено» on the same row.
+    made_counts: dict[int, int] = defaultdict(int)
+    defects_unattributed = 0
+    for defect in await defects_made(db, start, end):
+        if defect["made_by_id"] is None:
+            defects_unattributed += 1
+        else:
+            made_counts[int(defect["made_by_id"])] += 1
+
     # How long the oldest pack has stood on each rack («П-2»). A fact about
     # NOW, like the counts beside it, whatever day the board is opened on.
     ages = await rack_ages(db)
@@ -333,8 +344,9 @@ async def dashboard(db: AsyncSession, day: date) -> dict[str, Any]:
         "wip": sorted(wip.values(), key=lambda r: (r["battery_name"], r["battery_id"])),
         "ready_today": ready_today,
         "defect_shelf": await _defect_shelf(db),
-        "people": await _people(db, day, start, end, is_today),
+        "people": await _people(db, day, start, end, is_today, made_counts),
         "unattributed": unattributed,
+        "defects_unattributed": defects_unattributed,
     }
 
 
@@ -381,9 +393,20 @@ async def _defect_shelf(db: AsyncSession) -> list[dict[str, Any]]:
     ).all():
         found[unit_id] = (scanned_at, full_name)
 
+    made = await _producers(
+        db,
+        [
+            (u.id, u.rework_pass, stage)
+            for u in units
+            if (stage := producer_stage(u.defect_stage)) is not None
+        ],
+    )
+
     shelf: list[dict[str, Any]] = []
     for u in units:
         defect_at, found_by = found.get(u.id, (u.created_at, None))
+        made_stage = producer_stage(u.defect_stage)
+        made_by = made.get((u.id, u.rework_pass, made_stage), (None, None)) if made_stage else None
         shelf.append(
             {
                 "id": u.id,
@@ -397,6 +420,8 @@ async def _defect_shelf(db: AsyncSession) -> list[dict[str, Any]]:
                 "created_at": _iso(u.created_at),
                 "defect_at": defect_at,
                 "found_by_name": found_by,
+                "made_stage": made_stage,
+                "made_by_name": made_by[1] if made_by else None,
             }
         )
     shelf.sort(key=lambda r: (r["defect_at"], r["id"]), reverse=True)
@@ -406,8 +431,14 @@ async def _defect_shelf(db: AsyncSession) -> list[dict[str, Any]]:
 
 
 async def _people(
-    db: AsyncSession, day: date, start: datetime, end: datetime, is_today: bool
+    db: AsyncSession,
+    day: date,
+    start: datetime,
+    end: datetime,
+    is_today: bool,
+    made_counts: dict[int, int] | None = None,
 ) -> list[dict[str, Any]]:
+    defects_of = made_counts or {}
     counts: dict[int, dict[str, int]] = defaultdict(_event_counts)
     last_scan: dict[int, datetime] = {}
     for worker_id, stage, count, latest in (
@@ -448,7 +479,9 @@ async def _people(
         ).all():
             tables[worker_id] = code
 
-    ids = sorted(set(counts) | set(tables))
+    # A person whose defect was found today is on today's board even with no
+    # scan of their own on it: that defect is theirs to see.
+    ids = sorted(set(counts) | set(tables) | set(defects_of))
     if not ids:
         return []
 
@@ -478,6 +511,7 @@ async def _people(
                 "photo_version": photos.get(worker.id),
                 "workplace_code": tables.get(worker.id),
                 "counts": counts.get(worker.id, _event_counts()),
+                "defects_made": defects_of.get(worker.id, 0),
                 "last_scan_at": _iso(last_scan.get(worker.id)),
                 "norm": {"percent": percent, "without_norm": without_norm},
             }
@@ -1497,3 +1531,145 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
         "erased": None,
         "events": events,
     }
+
+
+# =============================================================================
+# Whose defect it is («П-5», 26.09.2026)
+# =============================================================================
+
+ProducerKey = tuple[int, int, str]
+
+
+async def _producers(
+    db: AsyncSession, wanted: list[ProducerKey]
+) -> dict[ProducerKey, tuple[int | None, str | None]]:
+    """Who did the work a defect names: (unit, the defect's pass, producer stage) → person.
+
+    Welding and soldering match the SAME pass — a reworked pack is welded
+    again, by whoever welded it the second time, and that person answers for
+    a defect found after it. Assembly matches the latest assembly at or
+    before the defect's pass: a rework never re-assembles a pack, so the
+    first assembler still stands behind it. A work scan nobody was bound for
+    names nobody, and so does a pack with no such scan.
+    """
+    keys = list(dict.fromkeys(wanted))
+    if not keys:
+        return {}
+    events: dict[int, list[tuple[str, int, int | None, str | None]]] = defaultdict(list)
+    for unit_id, stage, pass_no, worker_id, full_name in (
+        await db.execute(
+            select(
+                StageEvent.unit_id,
+                StageEvent.stage,
+                StageEvent.pass_no,
+                StageEvent.worker_id,
+                Worker.full_name,
+            )
+            .outerjoin(Worker, Worker.id == StageEvent.worker_id)
+            .where(
+                StageEvent.unit_id.in_({key[0] for key in keys}),
+                StageEvent.stage.in_(("assembled", "welded", "soldered")),
+            )
+            .order_by(StageEvent.unit_id, StageEvent.scanned_at, StageEvent.id)
+        )
+    ).all():
+        events[int(unit_id)].append((stage, int(pass_no), worker_id, full_name))
+
+    found: dict[ProducerKey, tuple[int | None, str | None]] = {}
+    for unit_id, pass_no, stage in keys:
+        person: tuple[int | None, str | None] = (None, None)
+        for event_stage, event_pass, worker_id, full_name in events.get(unit_id, []):
+            if event_stage != stage:
+                continue
+            if stage == "assembled":
+                if event_pass <= pass_no:
+                    person = (worker_id, full_name)
+            elif event_pass == pass_no:
+                person = (worker_id, full_name)
+        found[(unit_id, pass_no, stage)] = person
+    return found
+
+
+async def defects_made(db: AsyncSession, start: datetime, end: datetime) -> list[dict[str, Any]]:
+    """Every defect found in the window, each with who found it and who made it.
+
+    A desk decision counts here, unlike on the scan counts: a foreman marking
+    a pack defective at the panel still names a pack whose welder or solderer
+    is on record. `made_by_id` is None when the tester named no production
+    stage («ВТК») or when the work scan was credited to nobody.
+    """
+    finder = aliased(Worker)
+    rows = (
+        await db.execute(
+            select(
+                StageEvent.id,
+                StageEvent.unit_id,
+                StageEvent.pass_no,
+                StageEvent.scanned_at,
+                StageEvent.defect_reason,
+                StageEvent.defect_stage,
+                BatteryUnit.serial,
+                BatteryConfig.name,
+                finder.full_name,
+            )
+            .join(BatteryUnit, BatteryUnit.id == StageEvent.unit_id)
+            .join(BatteryConfig, BatteryConfig.id == BatteryUnit.battery_id)
+            .outerjoin(finder, finder.id == StageEvent.worker_id)
+            .where(
+                StageEvent.stage == "tested_defect",
+                StageEvent.scanned_at >= start,
+                StageEvent.scanned_at < end,
+            )
+            .order_by(StageEvent.scanned_at, StageEvent.id)
+        )
+    ).all()
+    wanted: list[ProducerKey] = []
+    for row in rows:
+        stage = producer_stage(row.defect_stage)
+        if stage is not None:
+            wanted.append((int(row.unit_id), int(row.pass_no), stage))
+    people = await _producers(db, wanted)
+
+    made: list[dict[str, Any]] = []
+    for row in rows:
+        stage = producer_stage(row.defect_stage)
+        made_by_id, made_by_name = (
+            people.get((int(row.unit_id), int(row.pass_no), stage), (None, None))
+            if stage is not None
+            else (None, None)
+        )
+        made.append(
+            {
+                "serial": row.serial,
+                "battery_name": row.name,
+                "defect_reason": row.defect_reason,
+                "defect_stage": row.defect_stage,
+                "pass_no": row.pass_no,
+                "found_at": _iso(row.scanned_at),
+                "found_by_name": row.full_name,
+                "made_stage": stage,
+                "made_by_id": made_by_id,
+                "made_by_name": made_by_name,
+            }
+        )
+    return made
+
+
+async def defects_made_by(
+    db: AsyncSession, worker_id: int, start: datetime, end: datetime
+) -> list[dict[str, Any]]:
+    """One person's own defects found in the window — the cabinet's «Брак»."""
+    fields = (
+        "serial",
+        "battery_name",
+        "defect_reason",
+        "defect_stage",
+        "pass_no",
+        "found_at",
+        "found_by_name",
+    )
+    return [
+        {field: row[field] for field in fields}
+        for row in await defects_made(db, start, end)
+        if row["made_by_id"] == worker_id
+    ]

@@ -145,7 +145,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/print_agent_service.py` — the server half of a station's print agent: enrol, dispatch, poll, ack — `dispatch`, `wait_for_jobs`, `probe_agent_printer`
 - `Backend/services/printer_admin_service.py` — the printer cards, the rolls, and which label goes to which machine — `create_printer`, `update_printer`, `assign_label_kind`
 - `Backend/services/printer_service.py` — the print queue, the drain task per printer, and the write to the device — `submit_mobile_print_job`, `send_to_hardware`, `queue_test_print`
-- `Backend/services/production_reads.py` — the floor read-only: the board, the reconciliation, one person's day, the racks by age, one pack's history — `dashboard`, `rack_ages`, `rack_units`, `unit_timeline`
+- `Backend/services/production_reads.py` — the floor read-only: the board, the reconciliation, one person's day, the racks by age, one pack's history, whose defect it is — `dashboard`, `rack_ages`, `rack_units`, `unit_timeline`, `defects_made`, `defects_made_by`
 - `Backend/services/production_service.py` — the floor's writes: units, scans, bindings, defects, tables — `create_units`, `record_scan`, `bind_worker`, `tables_for`
 - `Backend/services/radio_service.py` — talking to the music daemon about the station and the volume
 - `Backend/services/retention_settings.py` — how long each kind of row is kept, as a row a director may edit
@@ -184,7 +184,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/battery_layers.py` — pure: which of the seven layers each mesh node belongs to — `classify`
 - `Backend/core/boxes.py` — pure: splitting an order into box-label runs
 - `Backend/core/crud.py` — the shared print-log writes and worker lookups — `create_print_log`
-- `Backend/core/defects.py` — pure: the defect stages, and validating what a station sends
+- `Backend/core/defects.py` — pure: the defect stages, validating what a station sends, and which scan made a defect — `producer_stage`
 - `Backend/core/errors.py` — pure: the domain exceptions, translated to HTTP in one place — `NotFoundError`, `ConflictError`, `ForbiddenError`
 - `Backend/core/glb.py` — pure: reading and writing binary glTF with the standard library
 - `Backend/core/http.py` — the one outbound HTTP client the whole backend shares

@@ -476,6 +476,9 @@ export type ProductionSettings = z.infer<typeof ProductionSettingsSchema>;
 export const DefectShelfUnitSchema = UnitViewSchema.extend({
     defect_at: z.string(),
     found_by_name: z.string().nullable(),
+    /** Who did the work the defect names («П-5»); null for «ВТК» or an unbound scan. */
+    made_by_name: z.string().nullable().optional(),
+    made_stage: z.string().nullable().optional(),
 });
 export type DefectShelfUnit = z.infer<typeof DefectShelfUnitSchema>;
 
@@ -499,6 +502,8 @@ export const DashboardPersonSchema = z.object({
     /** Minutes at a table without a scan, past the threshold — today only
         («Р-18»). Null for everybody else and for every row of a past day. */
     idle_minutes: z.number().int().nullable().optional(),
+    /** Defects found on the day in work this person did («П-5») — not ones they found. */
+    defects_made: z.number().int().optional(),
 });
 export type DashboardPerson = z.infer<typeof DashboardPersonSchema>;
 
@@ -621,6 +626,8 @@ export const ProductionDashboardSchema = z.object({
     defect_shelf: z.array(DefectShelfUnitSchema),
     people: z.array(DashboardPersonSchema),
     unattributed: z.number().int(),
+    /** Defects found on the day that name nobody: «ВТК», or work nobody was bound for. */
+    defects_unattributed: z.number().int().optional(),
     /** Today's idle tile («Р-18»); null on a past day, where idleness means nothing. */
     idle: z
         .object({

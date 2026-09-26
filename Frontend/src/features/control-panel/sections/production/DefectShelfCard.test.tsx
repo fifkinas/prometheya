@@ -76,6 +76,23 @@ describe('DefectShelfCard', () => {
         expect(screen.getByText(/, 08\.09 о 11:30$/)).toBeInTheDocument();
     });
 
+    it('names who made the defect beside who found it', () => {
+        renderShelf(true, [
+            shelfUnit({ made_by_name: 'Шевченко Іван', made_stage: 'soldered' }),
+            shelfUnit({ id: 18, serial: '0000000126', defect_stage: 'ВТК', made_by_name: null }),
+        ]);
+
+        expect(
+            screen.getByText(
+                /^Непропай, етап: Паяння, зробив: Шевченко Іван, виявив: Петренко Петро/,
+            ),
+        ).toBeInTheDocument();
+        // «ВТК» names no stage, so nobody is charged by a guess.
+        expect(
+            screen.getByText(/^Непропай, етап: ВТК, виявив: Петренко Петро/),
+        ).toBeInTheDocument();
+    });
+
     it('draws no exits for a viewer without manage_production', () => {
         renderShelf(false);
 

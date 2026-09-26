@@ -70,3 +70,22 @@ def summarise_reasons(entries: list[dict]) -> str:
 
 def summarise_stages(entries: list[dict]) -> str:
     return _summarise(entries, "stage")
+
+
+# Whose defect it is («П-5», owner 26.09.2026): the stage a defect was caused
+# at, as the scan event of the person who did that work. The tester names the
+# stage; the pack's own event of that stage names the person. «ВТК» and no
+# stage at all name nobody — the tester found it and could not say where it
+# came from, and a guess would charge somebody for it.
+PRODUCER_EVENT: dict[str, str] = {
+    TaskType.ASSEMBLY.value: "assembled",
+    TaskType.WELDING.value: "welded",
+    TaskType.SOLDERING.value: "soldered",
+}
+
+
+def producer_stage(defect_stage: str | None) -> str | None:
+    """The scan stage whose person made the defect, or None when nobody is named."""
+    if defect_stage is None:
+        return None
+    return PRODUCER_EVENT.get(defect_stage)

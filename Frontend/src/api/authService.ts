@@ -349,6 +349,24 @@ export const MyProductionSchema = z.object({
             defect_stage: z.string().nullable(),
         }),
     ),
+    /**
+     * The defects this person MADE that were found on the day («П-5»): the
+     * tester named the stage, and the pack's own scan of that stage is theirs.
+     * The ones they found themselves are `counts.tested_defect`.
+     */
+    defects_made: z
+        .array(
+            z.object({
+                serial: z.string(),
+                battery_name: z.string(),
+                defect_reason: z.string().nullable(),
+                defect_stage: z.string().nullable(),
+                pass_no: z.number().int(),
+                found_at: z.string().nullable(),
+                found_by_name: z.string().nullable(),
+            }),
+        )
+        .optional(),
     norm: z.object({
         percent: z.number().nullable(),
         without_norm: z.number().int(),

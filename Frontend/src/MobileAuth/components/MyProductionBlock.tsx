@@ -1,28 +1,40 @@
 import { useQuery } from '@tanstack/react-query';
 
-import { authApi } from '@/api/authService';
+import { authApi, type MyProduction } from '@/api/authService';
 import { authKeys } from '@/api/queryKeys';
 import { Card, Collapsible, StatCard } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatKyivMoment } from '@/features/workplace/kyivTime';
 
 /**
- * The five counts, in the order a pack passes through the shop.
+ * The five tiles, in the order a pack passes through the shop.
  *
- * All five are scans of work done. «Зібрано» is the assembly bench reading a
+ * Four are scans of work done. «Зібрано» is the assembly bench reading a
  * filled holder («П-1», 20.09.2026), and it is credited to whoever is bound to
  * that table — who need not be the person who printed the label. The labels
- * themselves are counted in «Етикетки виробів» above.
+ * themselves are counted in «Етикетки виробів» above. «Перевірено» is a
+ * tester's hands: both verdicts.
+ *
+ * The fifth, «Брак», is the defects found in this person's OWN work («П-5»,
+ * owner 26.09.2026), listed under the tiles with who found each. Until then
+ * the tile counted the tester's defect verdicts, so a welder's phone never
+ * showed a failed weld of his.
  */
-const COUNTS: {
-    key: 'assembled' | 'welded' | 'soldered' | 'tested_ok' | 'tested_defect';
+const TILES: {
+    key: string;
     label: string;
+    value: (data: MyProduction) => number;
+    danger?: boolean;
 }[] = [
-    { key: 'assembled', label: 'Зібрано' },
-    { key: 'welded', label: 'Зварено' },
-    { key: 'soldered', label: 'Спаяно' },
-    { key: 'tested_ok', label: 'Перевірено' },
-    { key: 'tested_defect', label: 'Брак' },
+    { key: 'assembled', label: 'Зібрано', value: (d) => d.counts.assembled },
+    { key: 'welded', label: 'Зварено', value: (d) => d.counts.welded },
+    { key: 'soldered', label: 'Спаяно', value: (d) => d.counts.soldered },
+    {
+        key: 'checked',
+        label: 'Перевірено',
+        value: (d) => d.counts.tested_ok + d.counts.tested_defect,
+    },
+    { key: 'defects', label: 'Брак', value: (d) => d.defects_made?.length ?? 0, danger: true },
 ];
 
 const STAGE_LABELS: Record<string, string> = {
@@ -77,7 +89,8 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
     }
 
     const data = production.data;
-    const shown = COUNTS.filter(({ key }) => data.counts[key] > 0);
+    const shown = TILES.filter((tile) => tile.value(data) > 0);
+    const defects = data.defects_made ?? [];
     const { norm } = data;
 
     return (
@@ -103,15 +116,56 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
                         «Зібрано 0 · Брак 0» reads four zeros about work that
                         is not his. */}
                     <div className="grid grid-cols-2 gap-4">
-                        {shown.map(({ key, label }) => (
+                        {shown.map((tile) => (
                             <StatCard
-                                key={key}
-                                label={label}
-                                value={data.counts[key]}
-                                tone={key === 'tested_defect' ? 'danger' : 'default'}
+                                key={tile.key}
+                                label={tile.label}
+                                value={tile.value(data)}
+                                tone={tile.danger ? 'danger' : 'default'}
                             />
                         ))}
                     </div>
+
+                    {defects.length > 0 && (
+                        <Card padding="md" className="flex flex-col gap-2">
+                            <span className="overline">Ваш брак за день</span>
+                            <ul className="flex flex-col divide-y divide-line">
+                                {defects.map((defect) => (
+                                    <li
+                                        key={`${defect.serial}-${defect.found_at ?? ''}`}
+                                        className="flex flex-col gap-0.5 py-2"
+                                    >
+                                        <span className="flex flex-wrap items-baseline gap-x-3">
+                                            <span className="text-base font-semibold tnum text-ink">
+                                                {defect.serial}
+                                            </span>
+                                            <span className="text-sm text-ink">
+                                                {defect.battery_name}
+                                            </span>
+                                        </span>
+                                        <span className="text-sm text-danger">
+                                            {[
+                                                defect.defect_reason ?? 'причину не вказано',
+                                                defect.defect_stage &&
+                                                    `етап: ${defect.defect_stage}`,
+                                            ]
+                                                .filter(Boolean)
+                                                .join(', ')}
+                                        </span>
+                                        <span className="text-sm text-ink-muted">
+                                            {[
+                                                `виявив ${defect.found_by_name ?? 'невідомо'}`,
+                                                defect.found_at &&
+                                                    formatKyivMoment(defect.found_at),
+                                            ]
+                                                .filter(Boolean)
+                                                .join(' · ')}
+                                        </span>
+                                    </li>
+                                ))}
+                            </ul>
+                        </Card>
+                    )}
 
                     <Card padding="md" className="flex flex-col gap-2">
                         <span className="overline">Норма</span>

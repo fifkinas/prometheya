@@ -48,6 +48,62 @@ describe('PeopleBoard', () => {
         expect(ivan.queryByRole('meter')).not.toBeInTheDocument();
     });
 
+    it('charges «Брак» to whoever made it and calls the tester’s work «Перевірено»', () => {
+        render(
+            <PeopleBoard
+                people={[
+                    person({ worker_id: 1, defects_made: 3 }),
+                    person({
+                        worker_id: 2,
+                        full_name: 'Петренко Петро',
+                        post_label: 'Контролер',
+                        workplace_code: 'test_1',
+                        counts: {
+                            printed: 0,
+                            assembled: 0,
+                            welded: 0,
+                            soldered: 0,
+                            tested_ok: 7,
+                            tested_defect: 3,
+                        },
+                        defects_made: 0,
+                    }),
+                ]}
+                unattributed={0}
+            />,
+        );
+
+        const heads = screen.getAllByRole('columnheader').map((th) => th.textContent);
+        expect(heads).toContain('Перевірено');
+        expect(heads).toContain('Брак');
+        expect(heads).not.toContain('Готово');
+
+        const rows = screen.getAllByRole('row').slice(1);
+        const column = (label: string) => heads.indexOf(label);
+        const cell = (row: HTMLElement, label: string) =>
+            within(row).getAllByRole('cell')[column(label) - 1]!;
+        // The welder's three failed packs are on the welder's row, in red.
+        expect(cell(rows[0]!, 'Брак')).toHaveTextContent('3');
+        expect(cell(rows[0]!, 'Брак')).toHaveClass('text-danger');
+        // The tester found them: ten verdicts in all, and no defect of their own.
+        expect(cell(rows[1]!, 'Перевірено')).toHaveTextContent('10');
+        expect(cell(rows[1]!, 'Брак')).toHaveTextContent('—');
+    });
+
+    it('says how many defects name nobody, and nothing when none do', () => {
+        const { rerender } = render(
+            <PeopleBoard people={[person()]} unattributed={0} defectsUnattributed={2} />,
+        );
+        expect(
+            screen.getByText(
+                'Брак без винуватця: 2 — етап не вказано або стіл не був закріплений.',
+            ),
+        ).toBeInTheDocument();
+
+        rerender(<PeopleBoard people={[person()]} unattributed={0} defectsUnattributed={0} />);
+        expect(screen.queryByText(/Брак без винуватця/)).not.toBeInTheDocument();
+    });
+
     it('says how many scans went to nobody', () => {
         render(<PeopleBoard people={[person()]} unattributed={3} />);
 

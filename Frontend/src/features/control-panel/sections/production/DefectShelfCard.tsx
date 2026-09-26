@@ -110,6 +110,7 @@ export default function DefectShelfCard({ units, canManage }: DefectShelfCardPro
                                     {[
                                         unit.defect_reason,
                                         unit.defect_stage && `етап: ${unit.defect_stage}`,
+                                        unit.made_by_name && `зробив: ${unit.made_by_name}`,
                                         unit.found_by_name && `виявив: ${unit.found_by_name}`,
                                         kyivDayClock(unit.defect_at),
                                     ]

@@ -187,6 +187,7 @@ export default function ProductionPanel({ attDate, canManage, canErase }: Produc
                             people={d.people}
                             unattributed={d.unattributed}
                             idle={d.idle}
+                            defectsUnattributed={d.defects_unattributed ?? 0}
                         />
                     </Card>
                 ))}

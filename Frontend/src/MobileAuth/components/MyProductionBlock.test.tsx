@@ -46,6 +46,20 @@ const dayOf = (
     ...over,
 });
 
+/** A defect of the person's own weld, found by the tester at 10:40 Kyiv. */
+const madeDefect = (
+    over: Partial<NonNullable<MyProduction['defects_made']>[number]> = {},
+): NonNullable<MyProduction['defects_made']>[number] => ({
+    serial: '0000000017',
+    battery_name: 'ПА-48',
+    defect_reason: 'Непровар',
+    defect_stage: 'Зварювання',
+    pass_no: 1,
+    found_at: '2026-09-18T07:40:00+00:00',
+    found_by_name: 'Коваль Олена',
+    ...over,
+});
+
 /** One scan of the pinned day, at 08:12 by the plant's own clock. */
 const scan = (over: Partial<Scan> = {}): Scan => ({
     serial: '0000000017',
@@ -125,7 +139,9 @@ describe('MyProductionBlock', () => {
     });
 
     it('draws only the stages the person worked, in the order of the line', async () => {
-        read.mockResolvedValue(dayOf({ assembled: 5, soldered: 3, tested_defect: 2 }));
+        read.mockResolvedValue(
+            dayOf({ assembled: 5, soldered: 3, tested_ok: 4, tested_defect: 2 }),
+        );
         renderBlock();
 
         await screen.findByText('Зібрано');
@@ -134,26 +150,47 @@ describe('MyProductionBlock', () => {
         expect([...grid.children].map((card) => card.querySelector('span')?.textContent)).toEqual([
             'Зібрано',
             'Спаяно',
-            'Брак',
+            'Перевірено',
         ]);
         expect(within(stat('Спаяно')).getByText('3')).toBeInTheDocument();
+        // A tester's hands: both verdicts are one figure («П-5»).
+        expect(within(stat('Перевірено')).getByText('6')).toBeInTheDocument();
         // A welder shown «Зварено 0» reads a nought about work that is not his.
         expect(screen.queryByText('Зварено')).toBeNull();
-        expect(screen.queryByText('Перевірено')).toBeNull();
+        // The two defects this tester FOUND are not theirs to answer for.
+        expect(screen.queryByText('Брак')).toBeNull();
         // Nothing was scanned into the list, so the fold is not offered either.
         expect(screen.queryByRole('button', { name: /Сканування за день/ })).toBeNull();
     });
 
     it('colours the figure for «Брак» and no other', async () => {
-        read.mockResolvedValue(dayOf({ assembled: 5, tested_defect: 2 }));
+        read.mockResolvedValue(
+            dayOf(
+                { welded: 5 },
+                { defects_made: [madeDefect(), madeDefect({ serial: '0000000018' })] },
+            ),
+        );
         renderBlock();
 
-        await screen.findByText('Зібрано');
+        await screen.findByText('Зварено');
 
         // The colour is on the figure, not a filled red tile beside four white
         // ones — a defect is a number, not an alarm.
         expect(within(stat('Брак')).getByText('2')).toHaveClass('text-danger');
-        expect(within(stat('Зібрано')).getByText('5')).toHaveClass('text-ink');
+        expect(within(stat('Зварено')).getByText('5')).toHaveClass('text-ink');
+    });
+
+    it('lists the defects found in the person’s own work, with who found them', async () => {
+        read.mockResolvedValue(dayOf({}, { defects_made: [madeDefect()] }));
+        renderBlock();
+
+        // A welder with no scan today still sees yesterday's weld that failed.
+        expect(await screen.findByText('Ваш брак за день')).toBeInTheDocument();
+        expect(screen.queryByText('Сканувань за цей день ще немає.')).toBeNull();
+        expect(within(stat('Брак')).getByText('1')).toBeInTheDocument();
+        expect(screen.getByText('0000000017')).toBeInTheDocument();
+        expect(screen.getByText('Непровар, етап: Зварювання')).toBeInTheDocument();
+        expect(screen.getByText('виявив Коваль Олена · 10:40')).toBeInTheDocument();
     });
 
     it('says the norm is unset instead of reading 0 %', async () => {

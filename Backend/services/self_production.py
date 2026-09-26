@@ -106,4 +106,9 @@ async def own_production(db: AsyncSession, worker: Worker, day: date) -> dict[st
         "labels": day_view["labels"],
         "events": [{field: event[field] for field in EVENT_FIELDS} for event in day_view["events"]],
         "norm": _norm_view(await norms_service.worker_norms(db, worker.id, day)),
+        # «П-5»: the defects this person MADE that were found on the day — not
+        # the ones they found, which `counts.tested_defect` already carries.
+        "defects_made": await production_reads.defects_made_by(
+            db, worker.id, *norms_service.day_bounds(day)
+        ),
     }
