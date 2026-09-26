@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { foremanApi } from '@/api/foreman.api';
@@ -56,11 +57,13 @@ function renderPanel(canManage: boolean, canErase = false) {
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
     const wrapper = ({ children }: { children: ReactNode }) => (
-        <QueryClientProvider client={client}>
-            <ToastProvider>
-                <ConfirmProvider>{children}</ConfirmProvider>
-            </ToastProvider>
-        </QueryClientProvider>
+        <MemoryRouter>
+            <QueryClientProvider client={client}>
+                <ToastProvider>
+                    <ConfirmProvider>{children}</ConfirmProvider>
+                </ToastProvider>
+            </QueryClientProvider>
+        </MemoryRouter>
     );
     return render(<ProductionPanel attDate={DAY} canManage={canManage} canErase={canErase} />, {
         wrapper,

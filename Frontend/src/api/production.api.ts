@@ -366,6 +366,68 @@ export const WorkplaceWithBindingSchema = WorkplaceSchema.extend({
 export type WorkplaceWithBinding = z.infer<typeof WorkplaceWithBindingSchema>;
 
 /**
+ * The hall plan's item kinds («О-5»). A `workplace` names its table row by id,
+ * or is a table still on paper with a `planned_code`; `wall` and `door` are
+ * lines from (x, y) to (x + w, y + h); everything else is a box.
+ */
+export const HallItemKindSchema = z.enum([
+    'zone',
+    'workplace',
+    'feeder',
+    'rack',
+    'wall',
+    'door',
+    'text',
+]);
+export type HallItemKind = z.infer<typeof HallItemKindSchema>;
+
+/**
+ * One payload shape for every kind, each key optional: the server keeps the
+ * keys a kind carries and drops the rest, so the client never has to.
+ */
+export const HallPayloadSchema = z.object({
+    label: z.string().nullish(),
+    letter: z.string().nullish(),
+    workplace_id: z.number().int().nullish(),
+    planned_code: z.string().nullish(),
+    label_uk: z.string().nullish(),
+    station_kind: StationKindSchema.nullish(),
+    text: z.string().nullish(),
+});
+export type HallPayload = z.infer<typeof HallPayloadSchema>;
+
+export const HallItemSchema = z.object({
+    id: z.string(),
+    kind: HallItemKindSchema,
+    x: z.number().int(),
+    y: z.number().int(),
+    w: z.number().int(),
+    h: z.number().int(),
+    z: z.number().int(),
+    payload: HallPayloadSchema,
+});
+export type HallItem = z.infer<typeof HallItemSchema>;
+
+/** What «Заповнити з книги залу» did, beside the drawing it produced. */
+export const HallSeedSchema = z.object({
+    created: z.number().int(),
+    linked: z.number().int(),
+    tables: z.number().int(),
+    planned: z.number().int(),
+});
+export type HallSeed = z.infer<typeof HallSeedSchema>;
+
+export const HallDocumentSchema = z.object({
+    key: z.string(),
+    version: z.number().int(),
+    items: z.array(HallItemSchema),
+    updated_by_name: z.string().nullable(),
+    updated_at: z.string().nullable(),
+    seeded: HallSeedSchema.optional(),
+});
+export type HallDocument = z.infer<typeof HallDocumentSchema>;
+
+/**
  * The machines a table may be pointed at, and the one that prints without a pointer.
  *
  * Deliberately thinner than the printers tab's own row: no key, no hostname,
@@ -1122,6 +1184,28 @@ export const productionApi = {
 
     qrSheetUrl,
     workplaceQrUrl,
+
+    /** The hall plan («О-5»): read by whoever may read the floor. */
+    getHall: async (): Promise<HallDocument> => {
+        const res = await api.get<Envelope>(`${BASE}/hall`);
+        return validate(HallDocumentSchema, res.data, 'production/hall');
+    },
+
+    /**
+     * The whole drawing, and the version it was drawn over. A save over an
+     * older version comes back as a 409 whose `code` is `stale_version` and
+     * whose sentence names who saved last.
+     */
+    saveHall: async (version: number, items: HallItem[]): Promise<HallDocument> => {
+        const res = await api.put<Envelope>(`${BASE}/hall`, { version, items });
+        return validate(HallDocumentSchema, res.data, 'production/hall/save');
+    },
+
+    /** Fill an empty plan from the hall workbook; its benches become rows, switched off. */
+    seedHall: async (): Promise<HallDocument> => {
+        const res = await api.post<Envelope>(`${BASE}/hall/seed`);
+        return validate(HallDocumentSchema, res.data, 'production/hall/seed');
+    },
 
     getSettings: async (): Promise<ProductionSettings> => {
         const res = await api.get<Envelope>(`${BASE}/settings`);

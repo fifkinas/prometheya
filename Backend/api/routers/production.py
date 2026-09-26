@@ -22,7 +22,7 @@ is a PNG.
 """
 
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
@@ -40,7 +40,7 @@ from core.ratelimit import RateLimit, client_ip
 from core.security import RequirePermission, get_current_user, kiosk_token_is_valid
 from database.config import get_db
 from database.models import Worker
-from services import production_reads
+from services import canvas_service, production_reads
 from services import production_service as production
 
 router = APIRouter(prefix="/api/v1/production", tags=["production"])
@@ -120,6 +120,10 @@ _labels_panel_rate = Depends(RateLimit("labels_panel", limit=60, window=600))
 # a reason to empty six bins in an hour — a sixth attempt is a mistake or a
 # script, and either is better stopped than served.
 _labels_erase_rate = Depends(RateLimit("labels_erase", limit=5, window=3600))
+# The hall plan is saved by a person pressing «Зберегти схему», not by a timer:
+# sixty saves in ten minutes is somebody arranging the whole hall, and more is
+# a loop.
+_hall_save_rate = Depends(RateLimit("hall_save", limit=60, window=600))
 _view = RequirePermission(Permission.VIEW_PRODUCTION)
 _manage = RequirePermission(Permission.MANAGE_PRODUCTION)
 _erase = RequirePermission(Permission.ERASE_LABELS)
@@ -208,6 +212,17 @@ class WorkplaceUpdateBody(BaseModel):
     # Null and [] both open the table to anyone again -- the same key's presence
     # rule as `printer_id`, and the one way to undo a restriction.
     allowed_posts: list[str] | None = None
+
+
+class HallBody(BaseModel):
+    """The whole drawing and the version it was drawn over («О-5»).
+
+    `items` is loose on purpose: the service checks every item and refuses in
+    Ukrainian, naming the item, where pydantic would answer in English.
+    """
+
+    version: int
+    items: Any
 
 
 class LabelDiscardBody(BaseModel):
@@ -493,6 +508,28 @@ async def update_workplace(
     # Only the keys the client sent: an absent key is «не чіпати».
     changes = body.model_dump(include=body.model_fields_set)
     return _ok(await production.update_workplace(db, user, workplace_id, changes))
+
+
+@router.get("/hall", dependencies=[Depends(_view)])
+async def get_hall(db: AsyncSession = Depends(get_db)) -> dict:
+    """The hall plan («О-5»): whoever may read the floor may read where the tables stand."""
+    return _ok(await canvas_service.load_document(db, canvas_service.HALL))
+
+
+@router.put("/hall", dependencies=[_hall_save_rate])
+async def save_hall(
+    body: HallBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> dict:
+    """Replace the drawing. A save over an older version is a 409 that names who saved last."""
+    return _ok(
+        await canvas_service.save_document(db, user, canvas_service.HALL, body.version, body.items)
+    )
+
+
+@router.post("/hall/seed")
+async def seed_hall(db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)) -> dict:
+    """Fill an empty plan from the workbook; the benches it numbers become rows, switched off."""
+    return _ok(await canvas_service.seed_hall(db, user))
 
 
 @router.get("/seatable", dependencies=[Depends(_manage)])

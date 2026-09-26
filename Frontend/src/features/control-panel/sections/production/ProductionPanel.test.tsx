@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionApi } from '@/api/production.api';
@@ -24,11 +25,13 @@ vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: vi.fn(() => fal
 function renderPanel() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) => (
-        <QueryClientProvider client={client}>
-            <ToastProvider>
-                <ConfirmProvider>{children}</ConfirmProvider>
-            </ToastProvider>
-        </QueryClientProvider>
+        <MemoryRouter>
+            <QueryClientProvider client={client}>
+                <ToastProvider>
+                    <ConfirmProvider>{children}</ConfirmProvider>
+                </ToastProvider>
+            </QueryClientProvider>
+        </MemoryRouter>
     );
     return render(<ProductionPanel attDate={DAY} canManage={false} canErase={false} />, {
         wrapper,

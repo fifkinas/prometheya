@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ScanLine } from 'lucide-react';
+import { Map as MapIcon, ScanLine } from 'lucide-react';
 
 import { productionApi, type ProductionDashboard } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
@@ -142,8 +143,19 @@ export default function ProductionPanel({ attDate, canManage, canErase }: Produc
                         : undefined
                 }
                 action={
-                    <span className="text-xs text-ink-muted">
-                        {live ? 'Оновлюється з кожним скануванням' : 'Оновлюється раз на 2 хв'}
+                    <span className="flex flex-wrap items-center justify-end gap-3">
+                        <span className="text-xs text-ink-muted">
+                            {live ? 'Оновлюється з кожним скануванням' : 'Оновлюється раз на 2 хв'}
+                        </span>
+                        {/* The hall plan («О-5») is its own page: it wants the whole
+                            screen, and a manager arranging it leaves the panel. */}
+                        <Link
+                            to="/hall"
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-line px-3 text-sm text-ink hover:bg-surface-hover md:min-h-9"
+                        >
+                            <MapIcon size={16} aria-hidden="true" />
+                            Схема залу
+                        </Link>
                     </span>
                 }
             />

@@ -410,6 +410,9 @@ export const productionKeys = {
     /** One table's screen, per workplace code — a `station:<code>` topic moves only it. */
     station: (code: string) => ['production', 'station', code] as const,
     workplaces: () => ['production', 'workplaces'] as const,
+    /** The hall plan («О-5», GET /production/hall). Under `production`, so the
+        topic that moves the tables moves the plan too. */
+    hall: () => ['production', 'hall'] as const,
     /** The printers a table may be pointed at («М-6»). Not `staffKeys.printers` —
         that one is the system tab's list and asks for a different right. */
     tablePrinters: () => ['production', 'printers'] as const,

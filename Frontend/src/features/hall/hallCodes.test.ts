@@ -1,0 +1,188 @@
+import { describe, expect, it } from 'vitest';
+
+import type { HallItem, WorkplaceWithBinding } from '@/api/production.api';
+import {
+    bounds,
+    drawingOrder,
+    fitView,
+    makeItem,
+    moveItem,
+    placeTable,
+    resizeItem,
+    restack,
+    suggestCode,
+    TABLE_NEEDS_A_ZONE,
+    tablesOffPlan,
+    takenCodes,
+    zoneAt,
+    zoomAbout,
+} from './hallCodes';
+
+const zone = (id: string, letter: string | null, x: number, y: number, z = 0): HallItem => ({
+    id,
+    kind: 'zone',
+    x,
+    y,
+    w: 400,
+    h: 200,
+    z,
+    payload: { label: `Ділянка ${id}`, letter },
+});
+
+const table = (id: number, code: string, active = true): WorkplaceWithBinding => ({
+    id,
+    code,
+    station_kind: 'soldering',
+    label_uk: `Стіл ${code}`,
+    is_active: active,
+    display_order: 9999,
+    allowed_posts: null,
+    binding: null,
+    printer_id: null,
+    printer_label: null,
+});
+
+describe('suggestCode', () => {
+    it('starts an empty zone at row 1, place 1', () => {
+        expect(suggestCode('s', [])).toBe('s1_1');
+        expect(suggestCode('s', ['w1_1', 'w1_2'])).toBe('s1_1');
+    });
+
+    it('continues the highest row after its last place', () => {
+        expect(suggestCode('s', ['s1_1', 's1_2', 's4_7', 's4_8', 's2_9'])).toBe('s4_9');
+    });
+
+    it('never offers a code that is already taken', () => {
+        expect(suggestCode('p', ['p1_1', 'p1_2', 'p1_3'])).toBe('p1_4');
+        expect(suggestCode('p', ['p3_1', 'p3_2', 'p3_3', 'p3_4'])).toBe('p3_5');
+    });
+});
+
+describe('zoneAt and makeItem', () => {
+    const items = [zone('a', 's', 0, 0), zone('b', 'w', 0, 400), zone('c', null, 800, 0)];
+
+    it('finds the zone under a point, the topmost when zones overlap', () => {
+        expect(zoneAt(items, 10, 10)?.id).toBe('a');
+        expect(zoneAt(items, 10, 450)?.id).toBe('b');
+        expect(zoneAt(items, 600, 600)).toBeNull();
+        const overlap = [...items, zone('top', 'p', 0, 0, 5)];
+        expect(zoneAt(overlap, 10, 10)?.id).toBe('top');
+    });
+
+    it('codes a new table by the zone it lands in and names it by the letter', () => {
+        const made = makeItem('workplace', 30, 30, items, new Set(['s1_1', 's1_2']));
+
+        expect(typeof made).not.toBe('string');
+        const item = made as HallItem;
+        expect(item.payload).toEqual({
+            planned_code: 's1_3',
+            label_uk: 'Пайка 1_3',
+            station_kind: 'soldering',
+        });
+        expect([item.x, item.y, item.w, item.h]).toEqual([40, 40, 40, 40]);
+    });
+
+    it('gives a packing table no stage: it scans nothing until somebody says so', () => {
+        const packing = [zone('p', 'p', 0, 0)];
+        const item = makeItem('workplace', 10, 10, packing, new Set()) as HallItem;
+        expect(item.payload.station_kind).toBeNull();
+        expect(item.payload.label_uk).toBe('Упаковка 1_1');
+    });
+
+    it('refuses a table outside every zone, or in a zone with no letter, with the sentence', () => {
+        expect(makeItem('workplace', 600, 600, items, new Set())).toBe(TABLE_NEEDS_A_ZONE);
+        expect(makeItem('workplace', 810, 10, items, new Set())).toBe(TABLE_NEEDS_A_ZONE);
+    });
+
+    it('puts a new zone under everything and anything else on top', () => {
+        const newZone = makeItem('zone', 0, 0, items, new Set()) as HallItem;
+        const rack = makeItem('rack', 0, 0, items, new Set()) as HallItem;
+        expect(newZone.z).toBe(0);
+        expect(rack.z).toBe(1);
+        expect(rack.id).toBe('rack-1');
+    });
+});
+
+describe('geometry', () => {
+    const box = zone('a', 's', 0, 0);
+    const wall: HallItem = { id: 'w', kind: 'wall', x: 0, y: 0, w: 200, h: 0, z: 1, payload: {} };
+
+    it('lands a drag on the 20 px snap', () => {
+        expect(moveItem(box, 27, -13)).toMatchObject({ x: 20, y: -20 });
+    });
+
+    it('keeps a box at least one snap step each way', () => {
+        expect(resizeItem(box, -1000, -1000)).toMatchObject({ w: 20, h: 20 });
+    });
+
+    it('lets a line point anywhere except back onto its start', () => {
+        expect(resizeItem(wall, -600, 100)).toMatchObject({ w: -400, h: 100 });
+        expect(resizeItem(wall, -200, 0)).toBe(wall);
+    });
+
+    it('draws by z, then by list order', () => {
+        const a = { ...box, id: 'a', z: 2 };
+        const b = { ...box, id: 'b', z: 0 };
+        const c = { ...box, id: 'c', z: 2 };
+        expect(drawingOrder([a, b, c]).map((i) => i.id)).toEqual(['b', 'a', 'c']);
+    });
+
+    it('brings to the front and sends to the back of everything else', () => {
+        const list = [
+            { ...box, id: 'a', z: 0 },
+            { ...box, id: 'b', z: 3 },
+        ];
+        expect(restack(list, 'a', 'front').find((i) => i.id === 'a')?.z).toBe(4);
+        expect(restack(list, 'b', 'back').find((i) => i.id === 'b')?.z).toBe(-1);
+    });
+
+    it('bounds a line drawn backwards as well as a box', () => {
+        const back: HallItem = { ...wall, x: 400, w: -500 };
+        expect(bounds([box, back])).toEqual({ x: -100, y: 0, w: 500, h: 200 });
+        expect(bounds([])).toBeNull();
+    });
+
+    it('fits the whole plan in the canvas, centred, and zooms about the centre', () => {
+        const view = fitView({ x: 0, y: 0, w: 1000, h: 500 }, 1080, 1080);
+        expect(view.scale).toBeCloseTo(1);
+        // Room to spare vertically is split above and below.
+        expect(view.y).toBeCloseTo(-40 - (1080 - 580) / 2);
+
+        const zoomed = zoomAbout({ x: 0, y: 0, scale: 1 }, 2, 800, 600);
+        expect(zoomed).toEqual({ scale: 2, x: 200, y: 150 });
+    });
+});
+
+describe('the tables and the plan', () => {
+    const rows = [table(1, 's1_1'), table(2, 's1_2'), table(3, 'p1_1', false)];
+    const placed: HallItem = {
+        id: 'wp-1',
+        kind: 'workplace',
+        x: 0,
+        y: 0,
+        w: 40,
+        h: 40,
+        z: 2,
+        payload: { workplace_id: 1 },
+    };
+    const planned: HallItem = { ...placed, id: 'wp-2', payload: { planned_code: 'u1' } };
+
+    it('lists the tables that stand nowhere on the plan', () => {
+        expect(tablesOffPlan([placed, planned], rows).map((t) => t.code)).toEqual(['s1_2', 'p1_1']);
+    });
+
+    it('counts the codes on paper as taken beside the rows', () => {
+        expect([...takenCodes([planned], rows)].sort()).toEqual(['p1_1', 's1_1', 's1_2', 'u1']);
+    });
+
+    it('puts a table from the list on the plan pointing at its row', () => {
+        const item = placeTable(rows[1]!, 33, 47, [placed]);
+        expect(item).toMatchObject({
+            kind: 'workplace',
+            x: 40,
+            y: 40,
+            payload: { workplace_id: 2 },
+        });
+        expect(item.id).toBe('workplace-1');
+    });
+});

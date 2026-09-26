@@ -24,6 +24,7 @@ useful fact about it, so it comes first in the clause.
 - `Frontend/src/features/catalog-media` — catalogue photos and the 3D viewer, opened from the control panel — `MediaPanel`, `ModelViewer`, `useModelScene`
 - `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Принтери» hangs off here — `ControlPanel`, `GlobalSearch`, `nav`
 - `Frontend/src/features/foreman` — the foreman's shift, roster and battery queries and mutations, no screens of its own — `foremanQueries`, `foremanMutations`
+- `Frontend/src/features/hall` — «Схема залу», the hall plan: tables where they stand and who sits at them, arranged by whoever manages the floor — `HallPlan`, `HallCanvas`, `hallCodes`
 - `Frontend/src/features/instructions` — the instruction knowledge base as a worker and a station read it — `InstructionsViewer`, `InstructionBody`, `EmbeddedInstructions`
 - `Frontend/src/features/production` — pure labels and row state shared by every production screen — `stageLabels`, `unitRowState`, `printerLine`
 - `Frontend/src/features/profile` — «Мій профіль», which any signed-in person opens about themselves — `MyProfileModal`, `DevicesPanel`, `NotificationsPanel`
@@ -107,6 +108,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/backup_job.py` — the nightly encrypted dump and the restore that verifies it — `auto_backup_database`
 - `Backend/services/battery_import.py` — reading a catalogue spreadsheet and planning what it would change
 - `Backend/services/broadcast_service.py` — playing audio on the speakers and broadcasting over Telegram — `audio_selfcheck`
+- `Backend/services/canvas_service.py` — the hall plan: one drawing saved whole, its item rules, the version lock and the workbook seed — `load_document`, `save_document`, `seed_hall`
 - `Backend/services/catalog_media_service.py` — validating, stamping and storing a card's photo or model — `prepare_model`, `store`, `versions_for`
 - `Backend/services/conflict_watch.py` — warning about attendance conflicts (twice an evening at most), the tablet's «Повідомити про розбіжність», and the Friday defect report — `check_and_spam_conflicts`, `send_conflict_notice`, `weekly_defect_report`
 - `Backend/services/defect_service.py` — the defect-reason dictionary and the quality figures built on it — `get_defect_reasons`, `create_defect_reason`

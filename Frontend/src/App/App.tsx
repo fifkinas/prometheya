@@ -37,6 +37,7 @@ const ShopDashboard = lazy(() => import('@/TabletApp/components/ShopDashboard'))
 const HRDashboardDirect = lazy(() => import('@/TabletApp/components/HRDashboardDirect'));
 const WorkplaceBindScreen = lazy(() => import('@/features/workplace/WorkplaceBindScreen.tsx'));
 const StationApp = lazy(() => import('@/features/stations/StationApp.tsx'));
+const HallPlan = lazy(() => import('@/features/hall/HallPlan.tsx'));
 // The one route whose chunk the service worker does NOT precache
 // (vite.config.ts, «З-11»): the wall tablet and the TV install the precache
 // and never open an instruction. So it is also the one route whose import can
@@ -127,6 +128,9 @@ export default function App() {
                             table it remembers, or asks for its sticker. */}
                         <Route path="/station" element={<StationApp />} />
                         <Route path="/station/:code" element={<StationApp />} />
+                        {/* The hall plan («О-5»): whoever may read the floor
+                            sees it, whoever manages the floor arranges it. */}
+                        <Route path="/hall" element={<HallPlan />} />
                         {/* The instructions knowledge base (batch «З», «З-11»):
                             any signed-in reader, the lists and one instruction. */}
                         <Route path="/instructions" element={<InstructionsViewer />} />

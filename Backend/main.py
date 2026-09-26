@@ -391,6 +391,12 @@ CONSTRAINT_MESSAGES = {
     "uq_workplaces_code": "Стіл із таким кодом уже існує",
     "ck_workplaces_code": "Код столу — латиниця, цифри й підкреслення, до 16 символів",
     "ck_workplaces_station_kind": "Невідомий тип робочого місця",
+    # «О-5»: the hall plan. The service validates every item before the row is
+    # written, so these are the backstop for a write that went round it.
+    "uq_canvas_documents_key": "Така схема вже існує",
+    "ck_canvas_documents_key": "Ключ схеми — латиниця, цифри й підкреслення, до 32 символів",
+    "ck_canvas_documents_items": "Схема має бути списком елементів",
+    "ck_canvas_documents_version": "Версія схеми починається з 1",
     "uq_workplace_bindings_open_wp": (
         "За цим столом уже хтось закріплений — спершу звільніть місце"
     ),

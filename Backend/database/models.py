@@ -2881,6 +2881,46 @@ class WorkplaceBinding(Base):
     )
 
 
+class CanvasDocument(Base):
+    """A drawing: the whole of it as one JSONB list of items («О-5», 26.09.2026).
+
+    `hall` is the plan of the shop floor. An item is `{id, kind, x, y, w, h, z,
+    payload}`, and a table on the plan names its `workplaces` row inside
+    `payload` -- the row stays the one truth about the table, the drawing only
+    says where it stands. One document rather than a row per item because the
+    constructor saves the drawing as a whole: `version` is the optimistic lock,
+    and a save drawn over an older version is refused instead of merged.
+    `services/canvas_service.py` is the only writer and validates every item.
+    """
+
+    __tablename__ = "canvas_documents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    doc_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    items: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=sa_text("'[]'::jsonb")
+    )
+    version: Mapped[int] = mapped_column(
+        Integer, default=1, server_default=sa_text("1"), nullable=False
+    )
+    # A copied name, like every actor column: the drawing keeps saying who
+    # saved it after the account is gone.
+    updated_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("doc_key", name="uq_canvas_documents_key"),
+        CheckConstraint("doc_key ~ '^[a-z][a-z0-9_]{0,31}$'", name="ck_canvas_documents_key"),
+        CheckConstraint("jsonb_typeof(items) = 'array'", name="ck_canvas_documents_items"),
+        CheckConstraint("version >= 1", name="ck_canvas_documents_version"),
+    )
+
+
 class BatteryUnit(Base):
     """One physical battery, from the moment its label is printed.
 

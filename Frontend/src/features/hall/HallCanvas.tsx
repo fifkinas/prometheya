@@ -1,0 +1,471 @@
+import { useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEvent } from 'react';
+
+import type { HallItem, WorkplaceWithBinding } from '@/api/production.api';
+import { stationKindLabel } from '@/features/production/stageLabels';
+import {
+    clampScale,
+    drawingOrder,
+    GRID,
+    isLine,
+    moveItem,
+    resizeItem,
+    snap,
+    SNAP,
+    surnameOf,
+    type HallView,
+} from './hallCodes';
+
+interface HallCanvasProps {
+    items: HallItem[];
+    tables: ReadonlyMap<number, WorkplaceWithBinding>;
+    selectedId: string | null;
+    editable: boolean;
+    view: HallView;
+    onView: (view: HallView) => void;
+    onSelect: (id: string | null) => void;
+    /** A drag ended: the item where it now stands. */
+    onChange: (item: HallItem) => void;
+    /** A click on empty floor, in plan coordinates — where «Додати» puts the next thing. */
+    onPoint?: (x: number, y: number) => void;
+}
+
+/** Screen pixels the background grid covers: wider than any monitor on the plant. */
+const GRID_REACH = 4000;
+
+type Drag =
+    | { mode: 'pan'; startX: number; startY: number; origin: HallView }
+    | { mode: 'move' | 'resize'; startX: number; startY: number; item: HallItem; moved: boolean };
+
+/**
+ * The hall drawn in plan pixels (40 to a workbook cell), panned and zoomed.
+ *
+ * SVG and pointer events rather than a drag-and-drop kit: the plan is a camera
+ * over coordinates, and a kit that moves DOM boxes has to be told the zoom at
+ * every step. Here a drag is the pointer's travel divided by the scale, landing
+ * on the 20 px snap — nothing more.
+ *
+ * The item being dragged is drawn from local state and reported once, on
+ * release, so a drag across the hall is one change to the draft, not sixty.
+ */
+export default function HallCanvas({
+    items,
+    tables,
+    selectedId,
+    editable,
+    view,
+    onView,
+    onSelect,
+    onChange,
+    onPoint,
+}: HallCanvasProps) {
+    const svgRef = useRef<SVGSVGElement>(null);
+    const [drag, setDrag] = useState<Drag | null>(null);
+    const [ghost, setGhost] = useState<HallItem | null>(null);
+
+    const toPlan = (clientX: number, clientY: number) => {
+        const rect = svgRef.current?.getBoundingClientRect();
+        const left = rect?.left ?? 0;
+        const top = rect?.top ?? 0;
+        return {
+            x: view.x + (clientX - left) / view.scale,
+            y: view.y + (clientY - top) / view.scale,
+        };
+    };
+
+    const startPan = (event: PointerEvent<SVGSVGElement>) => {
+        if (event.button !== 0) return;
+        // Optional-called: a test DOM has no pointer capture, every browser does.
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        setDrag({ mode: 'pan', startX: event.clientX, startY: event.clientY, origin: view });
+    };
+
+    const startItem = (event: PointerEvent, item: HallItem, mode: 'move' | 'resize') => {
+        if (event.button !== 0) return;
+        event.stopPropagation();
+        onSelect(item.id);
+        if (!editable) return;
+        svgRef.current?.setPointerCapture?.(event.pointerId);
+        setDrag({ mode, startX: event.clientX, startY: event.clientY, item, moved: false });
+    };
+
+    const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
+        if (!drag) return;
+        const dx = (event.clientX - drag.startX) / view.scale;
+        const dy = (event.clientY - drag.startY) / view.scale;
+        if (drag.mode === 'pan') {
+            onView({ ...drag.origin, x: drag.origin.x - dx, y: drag.origin.y - dy });
+            return;
+        }
+        // A tremor under half a snap step is a click, not a drag.
+        if (!drag.moved && Math.abs(dx) < SNAP / 2 && Math.abs(dy) < SNAP / 2) return;
+        if (!drag.moved) setDrag({ ...drag, moved: true });
+        setGhost(
+            drag.mode === 'move' ? moveItem(drag.item, dx, dy) : resizeItem(drag.item, dx, dy),
+        );
+    };
+
+    const onPointerUp = (event: PointerEvent<SVGSVGElement>) => {
+        if (drag?.mode === 'pan') {
+            const travelled =
+                Math.abs(event.clientX - drag.startX) + Math.abs(event.clientY - drag.startY);
+            // A click on empty floor, not a pan: it clears the selection and
+            // tells the page where the next added thing should go.
+            if (travelled < 4) {
+                onSelect(null);
+                const point = toPlan(event.clientX, event.clientY);
+                onPoint?.(snap(point.x), snap(point.y));
+            }
+        } else if (drag && ghost && drag.moved) {
+            onChange(ghost);
+        }
+        setDrag(null);
+        setGhost(null);
+    };
+
+    const onWheel = (event: WheelEvent<SVGSVGElement>) => {
+        const scale = clampScale(view.scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15));
+        const anchor = toPlan(event.clientX, event.clientY);
+        const rect = svgRef.current?.getBoundingClientRect();
+        const offsetX = event.clientX - (rect?.left ?? 0);
+        const offsetY = event.clientY - (rect?.top ?? 0);
+        // The point under the cursor stays under the cursor.
+        onView({ scale, x: anchor.x - offsetX / scale, y: anchor.y - offsetY / scale });
+    };
+
+    const onKeyDown = (event: KeyboardEvent<SVGSVGElement>) => {
+        const selected = items.find((item) => item.id === selectedId);
+        if (event.key === 'Escape') {
+            onSelect(null);
+            return;
+        }
+        if (!selected || !editable) return;
+        const step = event.shiftKey ? GRID : SNAP;
+        const arrows: Record<string, [number, number]> = {
+            ArrowLeft: [-step, 0],
+            ArrowRight: [step, 0],
+            ArrowUp: [0, -step],
+            ArrowDown: [0, step],
+        };
+        const delta = arrows[event.key];
+        if (!delta) return;
+        event.preventDefault();
+        onChange(moveItem(selected, delta[0], delta[1]));
+    };
+
+    const drawn = drawingOrder(items).map((item) => (ghost?.id === item.id ? ghost : item));
+
+    return (
+        <svg
+            ref={svgRef}
+            role="application"
+            aria-label="Схема залу. Стрілки пересувають вибране, Escape знімає вибір."
+            tabIndex={0}
+            className="h-full w-full touch-none select-none bg-canvas focus-visible:outline-2 focus-visible:outline-accent"
+            onPointerDown={startPan}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={() => {
+                setDrag(null);
+                setGhost(null);
+            }}
+            onWheel={onWheel}
+            onKeyDown={onKeyDown}
+        >
+            <defs>
+                {/* Racks are storage, not benches: a hatch tells them apart from a table at a glance. */}
+                <pattern
+                    id="hall-rack"
+                    width="8"
+                    height="8"
+                    patternUnits="userSpaceOnUse"
+                    patternTransform="rotate(45)"
+                >
+                    <line
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="8"
+                        className="stroke-line-strong"
+                        strokeWidth="2"
+                    />
+                </pattern>
+                <pattern id="hall-grid" width={GRID} height={GRID} patternUnits="userSpaceOnUse">
+                    <path
+                        d={`M ${GRID} 0 L 0 0 0 ${GRID}`}
+                        fill="none"
+                        className="stroke-line"
+                        strokeWidth="0.5"
+                    />
+                </pattern>
+            </defs>
+            <g transform={`scale(${view.scale}) translate(${-view.x} ${-view.y})`}>
+                {/* The workbook's cells under everything, wide enough for any screen at this zoom. */}
+                <rect
+                    x={Math.floor(view.x / GRID) * GRID - GRID}
+                    y={Math.floor(view.y / GRID) * GRID - GRID}
+                    width={GRID_REACH / view.scale + 2 * GRID}
+                    height={GRID_REACH / view.scale + 2 * GRID}
+                    fill="url(#hall-grid)"
+                    pointerEvents="none"
+                />
+                {drawn.map((item) => (
+                    <HallShape
+                        key={item.id}
+                        item={item}
+                        table={
+                            typeof item.payload.workplace_id === 'number'
+                                ? tables.get(item.payload.workplace_id)
+                                : undefined
+                        }
+                        selected={item.id === selectedId}
+                        editable={editable}
+                        onGrab={(event, mode) => startItem(event, item, mode)}
+                    />
+                ))}
+            </g>
+        </svg>
+    );
+}
+
+interface HallShapeProps {
+    item: HallItem;
+    table: WorkplaceWithBinding | undefined;
+    selected: boolean;
+    editable: boolean;
+    onGrab: (event: PointerEvent, mode: 'move' | 'resize') => void;
+}
+
+function HallShape({ item, table, selected, editable, onGrab }: HallShapeProps) {
+    const outline = selected ? 'stroke-accent' : '';
+    const grab = (event: PointerEvent) => onGrab(event, 'move');
+    const cursor = editable ? 'cursor-move' : 'cursor-pointer';
+
+    if (isLine(item)) {
+        const door = item.kind === 'door';
+        return (
+            <g>
+                <title>{item.payload.label ?? (door ? 'Двері' : 'Стіна')}</title>
+                {/* A wide transparent stroke under the line: a 6 px wall is too thin to grab. */}
+                <line
+                    x1={item.x}
+                    y1={item.y}
+                    x2={item.x + item.w}
+                    y2={item.y + item.h}
+                    stroke="transparent"
+                    strokeWidth={20}
+                    className={cursor}
+                    data-hall-item={item.id}
+                    onPointerDown={grab}
+                />
+                <line
+                    x1={item.x}
+                    y1={item.y}
+                    x2={item.x + item.w}
+                    y2={item.y + item.h}
+                    className={selected ? 'stroke-accent' : door ? 'stroke-warning' : 'stroke-ink'}
+                    strokeWidth={door ? 4 : 6}
+                    strokeDasharray={door ? '10 6' : undefined}
+                    pointerEvents="none"
+                />
+                {selected && editable && (
+                    <Handle
+                        x={item.x + item.w}
+                        y={item.y + item.h}
+                        onGrab={(e) => onGrab(e, 'resize')}
+                    />
+                )}
+            </g>
+        );
+    }
+
+    if (item.kind === 'text') {
+        return (
+            <g>
+                <rect
+                    x={item.x}
+                    y={item.y}
+                    width={item.w}
+                    height={item.h}
+                    fill="transparent"
+                    className={`${cursor} ${outline}`}
+                    strokeWidth={selected ? 2 : 0}
+                    data-hall-item={item.id}
+                    onPointerDown={grab}
+                />
+                <text
+                    x={item.x + 4}
+                    y={item.y + 16}
+                    className="fill-ink"
+                    fontSize={13}
+                    pointerEvents="none"
+                >
+                    {item.payload.text}
+                </text>
+                {selected && editable && (
+                    <Handle
+                        x={item.x + item.w}
+                        y={item.y + item.h}
+                        onGrab={(e) => onGrab(e, 'resize')}
+                    />
+                )}
+            </g>
+        );
+    }
+
+    const look = shapeLook(item, table);
+    return (
+        <g>
+            <title>{look.title}</title>
+            <rect
+                x={item.x}
+                y={item.y}
+                width={item.w}
+                height={item.h}
+                rx={item.kind === 'zone' ? 0 : 3}
+                fill={item.kind === 'rack' ? 'url(#hall-rack)' : undefined}
+                className={`${look.box} ${outline} ${cursor}`}
+                strokeWidth={selected ? 3 : look.stroke}
+                strokeDasharray={look.dashed ? '6 4' : undefined}
+                data-hall-item={item.id}
+                onPointerDown={grab}
+            />
+            {look.lines.map((line, index) => (
+                <text
+                    key={index}
+                    x={item.kind === 'zone' ? item.x + 8 : item.x + item.w / 2}
+                    y={
+                        item.kind === 'zone'
+                            ? item.y + 18 + index * 14
+                            : item.y + item.h / 2 + 4 + (index - (look.lines.length - 1) / 2) * 11
+                    }
+                    textAnchor={item.kind === 'zone' ? 'start' : 'middle'}
+                    fontSize={item.kind === 'zone' ? 14 : index === 0 ? 10 : 8}
+                    fontWeight={index === 0 ? 600 : 400}
+                    className={look.ink}
+                    pointerEvents="none"
+                >
+                    {line}
+                </text>
+            ))}
+            {selected && editable && (
+                <Handle
+                    x={item.x + item.w}
+                    y={item.y + item.h}
+                    onGrab={(e) => onGrab(e, 'resize')}
+                />
+            )}
+        </g>
+    );
+}
+
+interface Look {
+    box: string;
+    ink: string;
+    stroke: number;
+    dashed: boolean;
+    lines: string[];
+    title: string;
+}
+
+/**
+ * How an item reads at arm's length: a zone is a dashed frame with its name; a
+ * table standing in the hall is a solid box, filled with the accent while
+ * somebody sits at it and greyed while it is switched off; a table still on
+ * paper is dashed and muted; feeders are tinted, racks hatched.
+ */
+function shapeLook(item: HallItem, table: WorkplaceWithBinding | undefined): Look {
+    const p = item.payload;
+    switch (item.kind) {
+        case 'zone': {
+            const label = p.label ?? 'Ділянка';
+            return {
+                box: 'fill-surface-raised/40 stroke-line-strong',
+                ink: 'fill-ink-muted',
+                stroke: 1.5,
+                dashed: true,
+                lines: [p.letter ? `${label} · ${p.letter}` : label],
+                title: label,
+            };
+        }
+        case 'feeder':
+            return {
+                box: 'fill-warning/15 stroke-warning',
+                ink: 'fill-ink',
+                stroke: 1,
+                dashed: false,
+                lines: [p.label ?? 'Фідер'],
+                title: p.label ?? 'Фідер',
+            };
+        case 'rack':
+            return {
+                box: 'stroke-line-strong',
+                ink: 'fill-ink',
+                stroke: 1,
+                dashed: false,
+                lines: [p.label ?? 'Стелаж'],
+                title: p.label ?? 'Стелаж',
+            };
+        default:
+            break;
+    }
+
+    // A table.
+    if (!table) {
+        const code = p.planned_code ?? '?';
+        const ghostRow = typeof p.workplace_id === 'number';
+        return {
+            box: 'fill-canvas stroke-ink-subtle',
+            ink: 'fill-ink-subtle',
+            stroke: 1,
+            dashed: true,
+            lines: [ghostRow ? `№${p.workplace_id}` : code],
+            title: ghostRow
+                ? `Стола №${p.workplace_id} немає в списку столів`
+                : `${p.label_uk ?? code} — ще не створено`,
+        };
+    }
+    const person = table.binding;
+    const kind = table.station_kind ? stationKindLabel(table.station_kind) : 'без етапу';
+    if (!table.is_active) {
+        return {
+            box: 'fill-surface-hover stroke-line-strong',
+            ink: 'fill-ink-subtle',
+            stroke: 1,
+            dashed: false,
+            lines: [table.code],
+            title: `${table.label_uk} (${table.code}) — вимкнений`,
+        };
+    }
+    if (person) {
+        return {
+            box: 'fill-accent stroke-accent',
+            ink: 'fill-on-accent',
+            stroke: 1,
+            dashed: false,
+            lines: [table.code, surnameOf(person.full_name)],
+            title: `${table.label_uk} (${table.code}), ${kind} — ${person.full_name}`,
+        };
+    }
+    return {
+        box: 'fill-surface stroke-ink-muted',
+        ink: 'fill-ink',
+        stroke: 1.5,
+        dashed: false,
+        lines: [table.code],
+        title: `${table.label_uk} (${table.code}), ${kind} — вільний`,
+    };
+}
+
+function Handle({ x, y, onGrab }: { x: number; y: number; onGrab: (event: PointerEvent) => void }) {
+    return (
+        <rect
+            x={x - 6}
+            y={y - 6}
+            width={12}
+            height={12}
+            className="cursor-nwse-resize fill-accent stroke-on-accent"
+            strokeWidth={1}
+            onPointerDown={onGrab}
+        />
+    );
+}
