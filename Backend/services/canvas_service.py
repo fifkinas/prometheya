@@ -124,6 +124,22 @@ async def load_document(db: AsyncSession, key: str) -> dict[str, Any]:
     return document_dict(await _document(db, key))
 
 
+async def hall_for_phone(db: AsyncSession) -> dict[str, Any] | None:
+    """The hall drawing the cabinet's «Стіл» tab opens («П-10»), or None.
+
+    None when there is nothing to draw -- the row missing or the plan still
+    empty -- so the phone leaves the plan door out instead of showing an empty
+    grid. Only the version and the items: who saved it last is the panel's
+    business, not a worker's.
+    """
+    document = (
+        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == HALL))
+    ).scalar_one_or_none()
+    if document is None or not document.items:
+        return None
+    return {"version": document.version, "items": document.items}
+
+
 # =============================================================================
 # The item rules
 # =============================================================================

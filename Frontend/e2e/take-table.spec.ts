@@ -1,0 +1,88 @@
+import { expect, test } from '@playwright/test';
+
+import { desk, phone, readSeed } from './fixtures.ts';
+
+/**
+ * «П-10»: a table taken from the cabinet, with no sticker scanned.
+ *
+ * The camera door is a unit test (`QrScanner.test.tsx`): a browser test would
+ * need Chromium's fake camera fed a video of the sticker. The code door and
+ * the hall plan are here, on the phone's own viewport.
+ *
+ * Runs after `hall-plan.spec.ts` (files run in name order, one worker), whose
+ * first step needs an empty hall; this spec replaces the drawing with a small
+ * one of its own.
+ */
+test('a table is taken from the cabinet by its code, and again on the hall plan', async ({
+    browser,
+}) => {
+    const seed = readSeed();
+    const table = seed.workplaces.take;
+    const seeker = await phone(browser, seed.people.seeker.cookie);
+
+    // At no table: «Стіл» is in the strip anyway, and it offers the doors.
+    await seeker.goto('/cabinet');
+    await seeker.getByRole('tab', { name: 'Стіл' }).click();
+    await expect(seeker.getByRole('heading', { name: 'Ви зараз не за столом' })).toBeVisible();
+
+    // The code door.
+    await seeker.getByLabel('Код стола').fill(table.code.toUpperCase());
+    await seeker.getByRole('button', { name: 'Зайняти стіл' }).click();
+    const release = seeker.getByRole('button', { name: 'Звільнити стіл' });
+    await expect(release).toBeVisible();
+    await expect(seeker.getByRole('heading', { name: table.label })).toBeVisible();
+
+    // Let go: back to the shift, «Стіл» still in the strip.
+    await release.click();
+    await expect(seeker.getByRole('tab', { name: 'Огляд' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+    );
+
+    // The plan door: the director draws the table into the welding zone.
+    const admin = await desk(browser, seed.people.admin.cookie);
+    const hall = await admin.request.get('/api/v1/production/hall');
+    expect(hall.ok()).toBe(true);
+    const { data } = (await hall.json()) as { data: { version: number } };
+    const saved = await admin.request.put('/api/v1/production/hall', {
+        data: {
+            version: data.version,
+            items: [
+                {
+                    id: 'zone-w',
+                    kind: 'zone',
+                    x: 0,
+                    y: 0,
+                    w: 400,
+                    h: 240,
+                    z: 0,
+                    payload: { label: 'Зварка', letter: 'w' },
+                },
+                {
+                    id: `wp-${table.code}`,
+                    kind: 'workplace',
+                    x: 160,
+                    y: 80,
+                    w: 80,
+                    h: 80,
+                    z: 2,
+                    payload: { workplace_id: table.id },
+                },
+            ],
+        },
+    });
+    expect(saved.ok()).toBe(true);
+    await admin.context().close();
+
+    await seeker.reload();
+    await seeker.getByRole('tab', { name: 'Стіл' }).click();
+    await expect(seeker.getByRole('heading', { name: 'Схема залу' })).toBeVisible();
+    await seeker.locator(`[data-hall-item="wp-${table.code}"]`).click();
+    const sheet = seeker.getByRole('dialog', { name: table.label });
+    await expect(sheet.getByText('Вільний', { exact: true })).toBeVisible();
+    await seeker.screenshot({ path: 'e2e/.output/take-table-plan.png' });
+    await sheet.getByRole('button', { name: 'Зайняти стіл' }).click();
+    await expect(seeker.getByRole('button', { name: 'Звільнити стіл' })).toBeVisible();
+
+    await seeker.context().close();
+});

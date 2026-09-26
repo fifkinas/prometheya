@@ -663,15 +663,32 @@ async def _assert_may_take(db: AsyncSession, worker: Worker, workplace: Workplac
         return
 
     is_trainee, next_posts = await _post_facts(db, code)
-    if is_trainee and (not next_posts or any(post in allowed for post in next_posts)):
-        return
+    refusal = table_refusal(workplace, code, is_trainee, next_posts)
+    if refusal is not None:
+        raise ConflictError(refusal)
 
-    raise ConflictError(
-        TABLE_RESTRICTED.format(
-            label=workplace.label_uk,
-            allowed=", ".join(post_label(post) for post in allowed),
-            post=post_label(code) or NO_POST,
-        )
+
+def table_refusal(
+    workplace: Workplace, post: str | None, is_trainee: bool, next_posts: list[str]
+) -> str | None:
+    """The «О-4» rule without a query: why this post may not take this table, or None.
+
+    `_assert_may_take` asks it for the one table a person is binding to, and
+    the cabinet's table list («П-10») for every table at once with the post
+    facts read a single time -- so the list can never admit a table the bind
+    then refuses, or grey out one it would accept.
+    """
+    allowed = workplace.allowed_posts
+    if not allowed:
+        return None
+    if post and post in allowed:
+        return None
+    if is_trainee and (not next_posts or any(code in allowed for code in next_posts)):
+        return None
+    return TABLE_RESTRICTED.format(
+        label=workplace.label_uk,
+        allowed=", ".join(post_label(code) for code in allowed),
+        post=post_label(post) or NO_POST,
     )
 
 
@@ -3057,6 +3074,113 @@ async def my_table(db: AsyncSession, worker: Worker) -> dict[str, Any]:
         },
         "printer": await printer_state(db, workplace),
         "current_battery": battery_dict(battery) if battery is not None else None,
+    }
+
+
+# The zone a post's group works in on the hall plan, by the letter «О-3» codes
+# its tables with. Only the two trades have a zone of their own; anybody else
+# is shown the plan in its own order.
+HOME_ZONE_LETTER = {"solderer": "s", "welder": "w"}
+
+
+async def _home_letter(
+    db: AsyncSession, post: str | None, is_trainee: bool, next_posts: list[str]
+) -> str | None:
+    """The zone the cabinet opens first: the post's group, or a trainee's future one.
+
+    A trainee is read through the posts he is heading for, and only when they
+    agree on one zone -- a trainee who may still become a welder or a solderer
+    belongs to neither zone yet, and opening one would be a guess.
+    """
+    codes = next_posts if is_trainee else ([post] if post else [])
+    if not codes:
+        return None
+    groups = (
+        (await db.execute(select(Specialization.group_code).where(Specialization.code.in_(codes))))
+        .scalars()
+        .all()
+    )
+    letters = {HOME_ZONE_LETTER.get(group) if group else None for group in groups}
+    return letters.pop() if len(letters) == 1 else None
+
+
+async def tables_for(
+    db: AsyncSession, worker: Worker, plan: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Every table as this person's phone should offer it («П-10», 26.09.2026).
+
+    The cabinet's «Стіл» tab, while nobody holds a table for this person, draws
+    three doors onto one bind -- the camera, the code field and the hall plan --
+    and this is the list under them: who sits where, and whether the «О-4» gate
+    would let this person in, with the gate's own sentence when it would not.
+    The post facts are read once for the whole list; `table_refusal` is the
+    same rule the bind applies, so the two cannot disagree.
+
+    A switched-off table is sent too, refused with its own sentence: the list
+    leaves it out and the plan draws it grey, because it stands in the hall
+    whether or not it takes scans. `plan` is the hall drawing when it has
+    items (the route reads it -- `canvas_service` imports this module), and
+    `on_plan` says which tables it places, so the phone can put the rest under
+    «Поза схемою».
+    """
+    workplaces = (
+        (await db.execute(select(Workplace).order_by(Workplace.display_order, Workplace.id)))
+        .scalars()
+        .all()
+    )
+    rows = (
+        await db.execute(
+            select(WorkplaceBinding, Worker)
+            .join(Worker, Worker.id == WorkplaceBinding.worker_id)
+            .where(WorkplaceBinding.released_at.is_(None))
+        )
+    ).all()
+    # Only what the row draws: the name and since when. The dialog that names
+    # the occupant before anybody is displaced re-reads the one table first.
+    held = {
+        binding.workplace_id: {
+            "worker_id": holder.id,
+            "full_name": holder.full_name,
+            "bound_at": _iso(binding.bound_at),
+        }
+        for binding, holder in rows
+    }
+
+    post = worker.specialization
+    is_trainee, next_posts = await _post_facts(db, post)
+    placed = {
+        item.get("payload", {}).get("workplace_id")
+        for item in (plan["items"] if plan else [])
+        if item.get("kind") == "workplace"
+    }
+
+    tables = []
+    for workplace in workplaces:
+        refusal = (
+            table_refusal(workplace, post, is_trainee, next_posts)
+            if workplace.is_active
+            else INACTIVE_WORKPLACE.format(label=workplace.label_uk)
+        )
+        tables.append(
+            {
+                "id": workplace.id,
+                "code": workplace.code,
+                "label_uk": workplace.label_uk,
+                "station_kind": workplace.station_kind,
+                "is_active": workplace.is_active,
+                "occupant": held.get(workplace.id),
+                "may_take": refusal is None,
+                "refusal": refusal,
+                "allowed_posts_labels": [
+                    post_label(code) for code in (workplace.allowed_posts or [])
+                ],
+                "on_plan": workplace.id in placed,
+            }
+        )
+    return {
+        "tables": tables,
+        "plan": plan,
+        "home_letter": await _home_letter(db, post, is_trainee, next_posts),
     }
 
 

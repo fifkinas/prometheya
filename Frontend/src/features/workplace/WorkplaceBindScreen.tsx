@@ -3,7 +3,6 @@ import type { ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { ApiError } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
 import { productionApi } from '@/api/production.api';
 import type { BoundWorker, PhoneWorkplace, WorkplaceRef } from '@/api/production.api';
@@ -18,6 +17,13 @@ import { Avatar, Button, Card, EmptyState, FullScreenLoader, useToast } from '@/
 import { BoundCard } from './BoundCard';
 import { OccupiedDialog } from './OccupiedDialog';
 import { formatKyivMoment } from './kyivTime';
+import {
+    REFRESH_MS,
+    phoneWorkplaceQuery,
+    refusalText,
+    statusOf,
+    useTakeTable,
+} from './useTakeTable';
 
 /**
  * `/w/:code` — what a worker's phone opens by scanning the QR on a table
@@ -33,11 +39,9 @@ import { formatKyivMoment } from './kyivTime';
  * working there. Whoever holds the table is named on the card and again in the
  * dialog, before «Пересісти сюди» exists anywhere on screen.
  *
- * The name in the dialog is never older than the tap. `displace` releases
- * whoever holds the table when it arrives, not whoever the phone showed, so
- * the table is read again before the dialog opens and again before the
- * displacing `/bind` goes out; if the person changed in between, nothing is
- * sent and the dialog shows the new name (review of «З-5», 11.09.2026).
+ * The name in the dialog is never older than the tap (review of «З-5»,
+ * 11.09.2026). That rule lives in `useTakeTable` since «П-10» (26.09.2026),
+ * because the cabinet's «Стіл» tab takes tables through it too.
  *
  * The table is read only once `/auth/check` says the phone is signed in. A 401
  * from `/production/workplace` is not an ordinary answer to the api client —
@@ -48,9 +52,6 @@ import { formatKyivMoment } from './kyivTime';
 const BIND_OFF_LAN =
     'Заводська мережа не бачить цей телефон. Підключіться до заводського Wi-Fi і відскануйте код ще раз.';
 
-/** The poll that stands in for the socket on a phone — see the channel below. */
-const REFRESH_MS = 30_000;
-
 /**
  * How long the card stays before the cabinet opens by itself («М-5»).
  *
@@ -58,30 +59,6 @@ const REFRESH_MS = 30_000;
  * enough that nobody standing at a bench thinks the phone has stopped.
  */
 const HANDOVER_MS = 1200;
-
-/**
- * The server's own sentence when it sent one, else the contract's sentence for
- * the same refusal. `ApiError` falls back to «API Error: 404» when a proxy
- * answered instead of the backend, and that is not something to show a worker.
- */
-function refusalText(error: unknown, fallback: string): string {
-    if (error instanceof ApiError) {
-        const detail = (error.data as { detail?: unknown } | null)?.detail;
-        return typeof detail === 'string' && detail ? detail : fallback;
-    }
-    return error instanceof Error && error.message ? error.message : fallback;
-}
-
-function statusOf(error: unknown): number | null {
-    return error instanceof ApiError ? error.status : null;
-}
-
-/** A 4xx is the server's answer and asking again changes nothing; the network is worth two more tries. */
-function retryTransient(failures: number, error: unknown): boolean {
-    const status = statusOf(error);
-    if (status !== null && status < 500) return false;
-    return failures < 2;
-}
 
 export default function WorkplaceBindScreen() {
     const { code = '' } = useParams<{ code: string }>();
@@ -97,10 +74,8 @@ export default function WorkplaceBindScreen() {
 
     const queryKey = productionKeys.phoneWorkplace(code);
     const workplaceQuery = useQuery({
-        queryKey,
-        queryFn: () => productionApi.getWorkplaceForPhone(code),
+        ...phoneWorkplaceQuery(code),
         enabled: signedIn && code !== '',
-        retry: retryTransient,
         refetchInterval: REFRESH_MS,
         refetchOnWindowFocus: true,
     });
@@ -124,15 +99,6 @@ export default function WorkplaceBindScreen() {
         statusOf(workplaceQuery.error) !== 403;
     useStationChannel(`station:${code}`, [queryKey], channelOn);
 
-    /**
-     * The worker id the dialog was opened for. Set = the dialog is wanted; the
-     * person it shows is always the current read, so a poll that brings back
-     * somebody else changes the name in front of the reader, and the dialog
-     * then says that the person changed.
-     */
-    const [dialogSeenId, setDialogSeenId] = useState<number | null>(null);
-    /** A re-read of the table before the dialog opens or before `displace` goes out. */
-    const [checking, setChecking] = useState(false);
     /** The table the last `/bind` took this person from. Stays until they leave. */
     const [movedFrom, setMovedFrom] = useState<WorkplaceRef | null>(null);
     /**
@@ -161,36 +127,20 @@ export default function WorkplaceBindScreen() {
         return () => clearTimeout(timer);
     }, [handingOver, navigate]);
 
-    const bindMutation = useMutation({
-        /** `false`: take a free table. A number: displace that person, and only them. */
-        mutationFn: (displace: false | number) =>
-            displace === false
-                ? productionApi.bind(code, undefined)
-                : productionApi.bind(code, true, displace),
-        onSuccess: (result) => {
-            if (result.result === 'occupied') {
-                // Somebody sat down between the read and the tap. That is an
-                // answer, not a refusal: show who, and let the person choose.
-                queryClient.setQueryData<PhoneWorkplace>(queryKey, (prev) =>
-                    prev
-                        ? { ...prev, workplace: result.workplace, occupant: result.occupant }
-                        : prev,
-                );
-                setDialogSeenId(result.occupant?.worker_id ?? null);
-                return;
-            }
-            setDialogSeenId(null);
+    // A plain boolean and not a type guard: a guard's false branch would narrow
+    // «somebody else holds it» down to «nobody holds it».
+    const isMine = (person: BoundWorker): boolean =>
+        (auth.workerNumber !== '' && person.unique_code === auth.workerNumber) ||
+        person.worker_id === selfId;
+
+    const taking = useTakeTable({
+        isMine,
+        onBound: (result) => {
             setMovedFrom(result.moved_from);
             if (result.binding) {
                 setHandingOver(true);
                 setSelfId(result.binding.worker_id);
-                queryClient.setQueryData<PhoneWorkplace>(queryKey, {
-                    workplace: result.workplace,
-                    occupant: result.binding,
-                    own_binding: null,
-                });
             }
-            void queryClient.invalidateQueries({ queryKey });
         },
     });
 
@@ -210,23 +160,6 @@ export default function WorkplaceBindScreen() {
             void queryClient.invalidateQueries({ queryKey });
         },
     });
-
-    /**
-     * Who holds the table right now, straight from the server. `null` when the
-     * read failed: the reason is then the query's error, which the card and
-     * the dialog already show, and nothing is decided on a stale answer.
-     * GET /workplace has no rate bucket, so this costs nothing from `/bind`'s.
-     */
-    const readOccupantNow = async (): Promise<{ occupant: BoundWorker | null } | null> => {
-        setChecking(true);
-        try {
-            const result = await workplaceQuery.refetch();
-            if (result.isError || !result.data) return null;
-            return { occupant: result.data.occupant };
-        } finally {
-            setChecking(false);
-        }
-    };
 
     const finishManagementLogin = async () => {
         // The same hand-off as MobileAuth: the cookie has just been set, so ask
@@ -249,12 +182,6 @@ export default function WorkplaceBindScreen() {
             toast.error("Помилка зв'язку з сервером");
         }
     };
-
-    // A plain boolean and not a type guard: a guard's false branch would narrow
-    // «somebody else holds it» down to «nobody holds it».
-    const isMine = (person: BoundWorker): boolean =>
-        (auth.workerNumber !== '' && person.unique_code === auth.workerNumber) ||
-        person.worker_id === selfId;
 
     const loginGate = (label: string) => (
         <div className="bg-canvas">
@@ -376,11 +303,9 @@ export default function WorkplaceBindScreen() {
     // the card stays, and the reason it may be stale is said under it.
     const staleReason = error ? refusalText(error, "Немає зв'язку із сервером.") : null;
 
-    // The dialog shows the current occupant, never a copy taken when it opened.
-    // Once the table is free or turns out to be one's own, the wish to see the
-    // dialog is dropped too, so a later poll cannot pop it open by itself.
-    const dialogPerson = dialogSeenId !== null && occupant && !isMine(occupant) ? occupant : null;
-    if (dialogSeenId !== null && dialogPerson === null) setDialogSeenId(null);
+    // The dialog shows the current occupant, never a copy taken when it opened
+    // (`useTakeTable`, the same cache entry as the card above).
+    const dialogPerson = taking.dialogPerson;
 
     // One's own binding comes first, even at a table switched off since:
     // leaving must stay possible whatever happened to the table.
@@ -406,45 +331,9 @@ export default function WorkplaceBindScreen() {
         );
     }
 
-    const takeTable = async () => {
-        bindMutation.reset();
-        setDialogSeenId(null);
-        // Free as last read: `/bind` without `displace` cannot push anyone off,
-        // and a table taken meanwhile comes back as `occupied`.
-        if (!occupant) {
-            bindMutation.mutate(false);
-            return;
-        }
-        // Occupied as last read, and that read may be half a minute old or
-        // older after the tab slept: read again and name whoever sits there now.
-        const now = await readOccupantNow();
-        if (!now) return;
-        if (now.occupant === null) bindMutation.mutate(false);
-        else if (!isMine(now.occupant)) setDialogSeenId(now.occupant.worker_id);
-    };
-
-    const displaceShown = async (shown: BoundWorker) => {
-        bindMutation.reset();
-        // The last look before somebody loses the table. The server releases
-        // whoever holds it when `displace` arrives, so the phone checks that
-        // this is still the person on screen; if not, it sends nothing and the
-        // dialog re-renders with the new name and says so.
-        const now = await readOccupantNow();
-        if (!now) return;
-        if (now.occupant === null) {
-            setDialogSeenId(null);
-            bindMutation.mutate(false);
-            return;
-        }
-        if (isMine(now.occupant) || now.occupant.worker_id !== shown.worker_id) return;
-        // The id goes with the request: the server refuses to release anyone
-        // else, which closes the gap between this read and the write.
-        bindMutation.mutate(shown.worker_id);
-    };
-
     const bindError =
-        bindMutation.error && dialogPerson === null
-            ? refusalText(bindMutation.error, "Немає зв'язку із сервером.")
+        taking.bindError && dialogPerson === null
+            ? refusalText(taking.bindError, "Немає зв'язку із сервером.")
             : null;
 
     return (
@@ -512,10 +401,8 @@ export default function WorkplaceBindScreen() {
                         <Button
                             size="xl"
                             className="mt-6"
-                            onClick={() => void takeTable()}
-                            isLoading={
-                                (bindMutation.isPending || checking) && dialogPerson === null
-                            }
+                            onClick={() => void taking.take(code, data)}
+                            isLoading={taking.pending && dialogPerson === null}
                         >
                             Зайняти стіл
                         </Button>
@@ -525,21 +412,16 @@ export default function WorkplaceBindScreen() {
 
             <OccupiedDialog
                 occupant={dialogPerson}
-                occupantChanged={dialogPerson !== null && dialogPerson.worker_id !== dialogSeenId}
+                occupantChanged={taking.occupantChanged}
                 tableLabel={workplace.label_uk}
-                isPending={bindMutation.isPending || checking}
+                isPending={taking.pending}
                 error={
-                    bindMutation.error && dialogPerson !== null
-                        ? refusalText(bindMutation.error, "Немає зв'язку із сервером.")
+                    taking.bindError && dialogPerson !== null
+                        ? refusalText(taking.bindError, "Немає зв'язку із сервером.")
                         : staleReason
                 }
-                onDisplace={() => {
-                    if (dialogPerson) void displaceShown(dialogPerson);
-                }}
-                onCancel={() => {
-                    bindMutation.reset();
-                    setDialogSeenId(null);
-                }}
+                onDisplace={() => void taking.displaceShown()}
+                onCancel={taking.cancel}
             />
         </Screen>
     );

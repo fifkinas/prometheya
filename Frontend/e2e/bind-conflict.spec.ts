@@ -67,10 +67,12 @@ test('the phone names the person at the table before it offers to displace them'
     await expect(takerPhone.getByRole('tab', { name: 'Стіл' })).toBeVisible();
     await expect(takerPhone.getByRole('heading', { name: table.label })).toBeVisible();
 
-    // A's phone has been in the cabinet since its own bind, and no channel
-    // pushes to it: the tab goes when the cabinet's poll brings the news.
+    // A's phone has been on «Стіл» since its own bind, and no channel pushes
+    // to it: the cabinet's poll brings the news, and the tab — in the strip
+    // for everybody since «П-10» — then says A is at no table and offers the
+    // way to another.
     await holderPhone.bringToFront();
-    await expect(holderPhone.getByRole('tab', { name: 'Стіл' })).toHaveCount(0, {
+    await expect(holderPhone.getByRole('heading', { name: 'Ви зараз не за столом' })).toBeVisible({
         timeout: DISPLACED_TIMEOUT_MS,
     });
 

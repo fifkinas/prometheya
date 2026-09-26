@@ -8,6 +8,7 @@ import {
     GRID,
     isLine,
     moveItem,
+    pinchView,
     resizeItem,
     snap,
     SNAP,
@@ -34,7 +35,15 @@ const GRID_REACH = 4000;
 
 type Drag =
     | { mode: 'pan'; startX: number; startY: number; origin: HallView }
-    | { mode: 'move' | 'resize'; startX: number; startY: number; item: HallItem; moved: boolean };
+    | { mode: 'move' | 'resize'; startX: number; startY: number; item: HallItem; moved: boolean }
+    | { mode: 'pinch'; startDistance: number; origin: HallView; anchor: { x: number; y: number } };
+
+interface Point {
+    x: number;
+    y: number;
+}
+
+const distanceOf = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /**
  * The hall drawn in plan pixels (40 to a workbook cell), panned and zoomed.
@@ -59,6 +68,8 @@ export default function HallCanvas({
     onPoint,
 }: HallCanvasProps) {
     const svgRef = useRef<SVGSVGElement>(null);
+    /** Every finger or pen on the plan now, by pointer id: two of them are a pinch. */
+    const pointers = useRef(new Map<number, Point>());
     const [drag, setDrag] = useState<Drag | null>(null);
     const [ghost, setGhost] = useState<HallItem | null>(null);
 
@@ -70,6 +81,45 @@ export default function HallCanvas({
             x: view.x + (clientX - left) / view.scale,
             y: view.y + (clientY - top) / view.scale,
         };
+    };
+
+    /** Where two fingers are, as the midpoint in canvas pixels and the gap between them. */
+    const fingers = (): { mid: Point; distance: number } | null => {
+        const [a, b] = [...pointers.current.values()];
+        if (!a || !b) return null;
+        const rect = svgRef.current?.getBoundingClientRect();
+        return {
+            mid: {
+                x: (a.x + b.x) / 2 - (rect?.left ?? 0),
+                y: (a.y + b.y) / 2 - (rect?.top ?? 0),
+            },
+            distance: distanceOf(a, b),
+        };
+    };
+
+    // In the capture phase, before any item sees it: a second finger landing
+    // on a table must zoom the plan, never grab the table.
+    const onPointerDownCapture = (event: PointerEvent<SVGSVGElement>) => {
+        // A mouse has one pointer and the wheel; tracking it would leave a
+        // stale entry whenever the button is let go outside the plan.
+        if (event.pointerType === 'mouse') return;
+        pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        if (pointers.current.size !== 2) return;
+        const pair = fingers();
+        if (!pair) return;
+        event.stopPropagation();
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        setGhost(null);
+        setDrag({
+            mode: 'pinch',
+            startDistance: pair.distance,
+            origin: view,
+            anchor: { x: view.x + pair.mid.x / view.scale, y: view.y + pair.mid.y / view.scale },
+        });
+    };
+
+    const forget = (pointerId: number) => {
+        pointers.current.delete(pointerId);
     };
 
     const startPan = (event: PointerEvent<SVGSVGElement>) => {
@@ -89,7 +139,25 @@ export default function HallCanvas({
     };
 
     const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
+        if (pointers.current.has(event.pointerId)) {
+            pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        }
         if (!drag) return;
+        if (drag.mode === 'pinch') {
+            const pair = fingers();
+            if (pair) {
+                onView(
+                    pinchView(
+                        drag.origin,
+                        drag.anchor,
+                        drag.startDistance,
+                        pair.distance,
+                        pair.mid,
+                    ),
+                );
+            }
+            return;
+        }
         const dx = (event.clientX - drag.startX) / view.scale;
         const dy = (event.clientY - drag.startY) / view.scale;
         if (drag.mode === 'pan') {
@@ -105,6 +173,12 @@ export default function HallCanvas({
     };
 
     const onPointerUp = (event: PointerEvent<SVGSVGElement>) => {
+        forget(event.pointerId);
+        if (drag?.mode === 'pinch') {
+            // One finger lifted ends the pinch; nothing of it is a click.
+            setDrag(null);
+            return;
+        }
         if (drag?.mode === 'pan') {
             const travelled =
                 Math.abs(event.clientX - drag.startX) + Math.abs(event.clientY - drag.startY);
@@ -161,10 +235,12 @@ export default function HallCanvas({
             aria-label="Схема залу. Стрілки пересувають вибране, Escape знімає вибір."
             tabIndex={0}
             className="h-full w-full touch-none select-none bg-canvas focus-visible:outline-2 focus-visible:outline-accent"
+            onPointerDownCapture={onPointerDownCapture}
             onPointerDown={startPan}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
-            onPointerCancel={() => {
+            onPointerCancel={(event) => {
+                forget(event.pointerId);
                 setDrag(null);
                 setGhost(null);
             }}

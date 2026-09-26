@@ -7,6 +7,7 @@ import {
     fitView,
     makeItem,
     moveItem,
+    pinchView,
     placeTable,
     resizeItem,
     restack,
@@ -184,5 +185,33 @@ describe('the tables and the plan', () => {
             payload: { workplace_id: 2 },
         });
         expect(item.id).toBe('workplace-1');
+    });
+});
+
+describe('pinchView', () => {
+    const origin = { x: 100, y: 50, scale: 1 };
+    // The plan point under the fingers when they landed, 200 px in and 100 down.
+    const anchor = { x: 300, y: 150 };
+
+    it('zooms with the gap between the fingers and keeps the point under them', () => {
+        const view = pinchView(origin, anchor, 100, 200, { x: 200, y: 100 });
+
+        expect(view.scale).toBe(2);
+        // The anchor is still under the midpoint: x + mid / scale.
+        expect(view.x + 200 / view.scale).toBe(anchor.x);
+        expect(view.y + 100 / view.scale).toBe(anchor.y);
+    });
+
+    it('follows the fingers as they move together', () => {
+        const view = pinchView(origin, anchor, 100, 100, { x: 260, y: 100 });
+
+        expect(view.scale).toBe(1);
+        expect(view.x).toBe(anchor.x - 260);
+    });
+
+    it('stays inside the zoom limits', () => {
+        expect(pinchView(origin, anchor, 100, 10_000, { x: 0, y: 0 }).scale).toBe(4);
+        expect(pinchView(origin, anchor, 100, 1, { x: 0, y: 0 }).scale).toBe(0.2);
+        expect(pinchView(origin, anchor, 0, 50, { x: 0, y: 0 }).scale).toBe(1);
     });
 });

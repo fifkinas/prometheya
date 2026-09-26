@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+    CODE_RULE,
+    SCANNED_A_LOGIN,
+    SCANNED_A_UNIT,
+    SCANNED_NOTHING,
+    readTableCode,
+} from './scannedCode';
+
+describe('readTableCode', () => {
+    it('takes the code out of a sticker link on any host', () => {
+        expect(readTableCode('https://svarog.net.ua/w/s4_8')).toEqual({ code: 's4_8' });
+        expect(readTableCode('http://192.168.0.109/w/w1_3/')).toEqual({ code: 'w1_3' });
+        expect(readTableCode('https://example.org/w/A1_1')).toEqual({ code: 'a1_1' });
+    });
+
+    it('takes a bare code, lower-cased', () => {
+        expect(readTableCode('s4_8')).toEqual({ code: 's4_8' });
+        expect(readTableCode('  S4_8 ')).toEqual({ code: 's4_8' });
+    });
+
+    it('names a unit label as a unit label', () => {
+        expect(readTableCode('0000012345')).toEqual({ refusal: SCANNED_A_UNIT });
+    });
+
+    it('names the tablet login QR as a login', () => {
+        expect(readTableCode('https://svarog.net.ua/cabinet?session=abc')).toEqual({
+            refusal: SCANNED_A_LOGIN,
+        });
+    });
+
+    it('refuses anything else without opening it', () => {
+        expect(readTableCode('https://evil.example/login')).toEqual({ refusal: SCANNED_NOTHING });
+        expect(readTableCode('https://svarog.net.ua/w/s4-8')).toEqual({ refusal: SCANNED_NOTHING });
+        expect(readTableCode('javascript:alert(1)')).toEqual({ refusal: SCANNED_NOTHING });
+        expect(readTableCode('WIFI:S:plant;T:WPA;P:x;;')).toEqual({ refusal: SCANNED_NOTHING });
+        expect(readTableCode('')).toEqual({ refusal: SCANNED_NOTHING });
+    });
+
+    it('answers a typed mistake with the code rule', () => {
+        expect(readTableCode('s4-8', true)).toEqual({ refusal: CODE_RULE });
+        expect(readTableCode('', true)).toEqual({ refusal: CODE_RULE });
+        expect(readTableCode('a_very_long_code_indeed', true)).toEqual({ refusal: CODE_RULE });
+    });
+
+    it('takes a pasted sticker link in the code field', () => {
+        expect(readTableCode('https://svarog.net.ua/w/p1_1', true)).toEqual({ code: 'p1_1' });
+    });
+});

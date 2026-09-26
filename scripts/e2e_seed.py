@@ -47,6 +47,9 @@ PEOPLE = {
     # one table at a time -- an assembler bound here would take the welders off
     # whichever table the flow before it left them on.
     "assembler": ("e2e_915", "e2e_Складальник Перший", "worker", "assembler", None),
+    # «П-10»: takes a table from the cabinet. A person and a table of their
+    # own, for the same reason as the assembler's.
+    "seeker": ("e2e_916", "e2e_Зварник Шукач", "worker", "welder", None),
 }
 
 # key -> (code, station_kind, label_uk). `bind` is a table of its own so the
@@ -60,6 +63,7 @@ WORKPLACES = {
     "assembly": ("e2e_asm", "assembly", "e2e_Складання"),
     "bind": ("e2e_bind", "welding", "e2e_Зварка 2"),
     "print": ("e2e_asm2", "assembly", "e2e_Складання 2"),
+    "take": ("e2e_take", "welding", "e2e_Зварка 3"),
 }
 
 BATTERY_NAME = "e2e_battery"

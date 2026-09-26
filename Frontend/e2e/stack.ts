@@ -49,8 +49,11 @@ export interface Place {
 export interface SeedState {
     kiosk_password: string;
     battery: { id: number; name: string };
-    workplaces: Record<'weld' | 'solder' | 'assembly' | 'bind' | 'print', Place>;
-    people: Record<'admin' | 'welder' | 'holder' | 'taker' | 'reader' | 'assembler', Person>;
+    workplaces: Record<'weld' | 'solder' | 'assembly' | 'bind' | 'print' | 'take', Place>;
+    people: Record<
+        'admin' | 'welder' | 'holder' | 'taker' | 'reader' | 'assembler' | 'seeker',
+        Person
+    >;
 }
 
 /**

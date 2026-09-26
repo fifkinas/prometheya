@@ -27,6 +27,7 @@ import { WorkerPayTab } from './WorkerPayTab';
 import { MyLabelsBlock } from './MyLabelsBlock';
 import { MyProductionBlock } from './MyProductionBlock';
 import { TableTab } from './TableTab';
+import { TakeTableTab } from './TakeTableTab';
 import { CabinetPrintTargets, type PrintForOthers } from './CabinetPrintTargets';
 
 interface DashboardProps {
@@ -128,26 +129,24 @@ const EmbeddedInstructions = lazy(() =>
         .catch(() => ({ default: ChunkUnavailable })),
 );
 
+/**
+ * The strip. «Стіл» is second, right after «Огляд»: whoever holds a table came
+ * to the phone for it, and «Оплата» is not what they are holding it for.
+ *
+ * Always there since «П-10» (owner, 19.09.2026; built 26.09.2026). Under «М-5»
+ * it appeared only while the person held a table, because the sticker they
+ * scanned was the only way to one; now the tab is also where a table is taken
+ * — by the camera inside this page, by its code, or on the hall plan — so a
+ * person standing nowhere reads «Ви зараз не за столом» and three doors.
+ */
 const TABS: TabItem[] = [
     { id: 'overview', label: 'Огляд' },
+    { id: 'table', label: 'Стіл' },
     { id: 'pay', label: 'Оплата' },
     { id: 'print', label: 'Друк' },
     // «З-11»: the knowledge base, opened on the worker's own post.
     { id: 'instructions', label: 'Інструкції' },
 ];
-
-/**
- * The strip, with «Стіл» in it while the person is standing at a table («М-5»).
- *
- * The first tab in this cabinet that is not always there, and it is the
- * server's answer that decides — a binding, not a post code. Second, right
- * after «Огляд»: for whoever is bound, the table is the screen they came to
- * the phone for, and «Оплата» is not.
- */
-function tabsFor(bound: boolean): TabItem[] {
-    if (!bound) return TABS;
-    return [...TABS.slice(0, 1), { id: 'table', label: 'Стіл' }, ...TABS.slice(1)];
-}
 
 export function Dashboard({
     workerName,
@@ -188,7 +187,6 @@ export function Dashboard({
         refetchInterval: 30_000,
         refetchOnWindowFocus: true,
     });
-    const bound = table.data?.binding != null;
     /**
      * The month «Оплата» is drawing, held here rather than inside the tab.
      *
@@ -237,14 +235,15 @@ export function Dashboard({
     }, [params, setParams]);
 
     /*
-     * Where the strip actually is. The hand-off opens «Стіл» as soon as the
-     * server confirms a table — never before, because a tab that is not in the
-     * strip yet has no panel to draw. A table let go, at this tab's own button
-     * or by somebody taking the bench at the wall, falls back to «Огляд»,
-     * which every cabinet has.
+     * Where the strip actually is. The hand-off opens «Стіл» at once: until the
+     * server answers, the tab says it is checking, never the doors, and then
+     * it draws the table the person took. A table let go at this tab's own
+     * button falls back to «Огляд»; one taken by somebody else at the wall
+     * leaves the person on «Стіл», which then says they are at no table and
+     * offers the way to another. Following the binding instead would drop the
+     * displaced person on «Огляд» with nothing said.
      */
-    const chosen = tab ?? (handedOver && bound ? 'table' : 'overview');
-    const active = chosen === 'table' && !bound ? 'overview' : chosen;
+    const active = tab ?? (handedOver ? 'table' : 'overview');
 
     return (
         // Phone first, and the desktop gets the same screen rather than a
@@ -289,7 +288,7 @@ export function Dashboard({
             </Card>
 
             <Tabs
-                tabs={tabsFor(bound)}
+                tabs={TABS}
                 active={active}
                 onChange={setTab}
                 size="lg"
@@ -360,11 +359,15 @@ export function Dashboard({
                 </div>
             </TabPanel>
 
-            {table.data?.binding && (
-                <TabPanel id="table" active={active}>
+            <TabPanel id="table" active={active}>
+                {table.data?.binding ? (
                     <TableTab table={table.data} onReleased={() => setTab('overview')} />
-                </TabPanel>
-            )}
+                ) : table.data ? (
+                    <TakeTableTab workerNumber={workerNumber} />
+                ) : (
+                    <p className="text-sm text-ink-muted">Перевіряємо, чи ви за столом…</p>
+                )}
+            </TabPanel>
 
             <TabPanel id="pay" active={active}>
                 <WorkerPayTab month={payMonth} onMonthChange={setPayMonth} />

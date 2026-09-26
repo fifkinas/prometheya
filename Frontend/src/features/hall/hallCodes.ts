@@ -219,6 +219,25 @@ export function fitView(box: Box | null, width: number, height: number): HallVie
     return { x, y, scale };
 }
 
+/**
+ * Two fingers on a phone («П-10»): the plan point that was under the fingers'
+ * midpoint when they landed stays under the midpoint as they move, and the
+ * zoom follows the distance between them.
+ *
+ * `anchor` is that plan point; `mid` is the midpoint now, in canvas pixels.
+ */
+export function pinchView(
+    origin: HallView,
+    anchor: { x: number; y: number },
+    startDistance: number,
+    distance: number,
+    mid: { x: number; y: number },
+): HallView {
+    const ratio = startDistance > 0 ? distance / startDistance : 1;
+    const scale = clampScale(origin.scale * ratio);
+    return { scale, x: anchor.x - mid.x / scale, y: anchor.y - mid.y / scale };
+}
+
 /** Zoom by a factor about the canvas centre, the way the «+» and «−» buttons do. */
 export function zoomAbout(view: HallView, factor: number, width: number, height: number): HallView {
     const scale = clampScale(view.scale * factor);

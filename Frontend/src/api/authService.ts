@@ -11,7 +11,9 @@ import {
 import {
     BindResultSchema,
     CurrentBatterySchema,
+    HallItemSchema,
     LabelSweepResultSchema,
+    StationKindSchema,
     TablePrinterSchema,
     WorkplaceRefSchema,
     WorkplaceSchema,
@@ -247,6 +249,43 @@ export const MyTableSchema = z.object({
 export type MyTable = z.infer<typeof MyTableSchema>;
 
 /**
+ * One table as the cabinet offers it while nobody holds one for this person
+ * (GET /auth/profile/tables, «П-10»). `refusal` is the «О-4» gate's own
+ * sentence — the one `/production/bind` would answer — so the list never
+ * offers a table the bind refuses. An occupied table is not refused: the bind
+ * names the occupant and asks. A switched-off table arrives refused with its
+ * own sentence; the list leaves it out and the plan draws it grey.
+ */
+export const TakeableTableSchema = z.object({
+    id: z.number().int(),
+    code: z.string(),
+    label_uk: z.string(),
+    station_kind: StationKindSchema.nullable(),
+    is_active: z.boolean(),
+    occupant: z
+        .object({
+            worker_id: z.number().int(),
+            full_name: z.string(),
+            bound_at: z.string().nullable(),
+        })
+        .nullable(),
+    may_take: z.boolean(),
+    refusal: z.string().nullable(),
+    allowed_posts_labels: z.array(z.string()).default([]),
+    on_plan: z.boolean(),
+});
+export type TakeableTable = z.infer<typeof TakeableTableSchema>;
+
+export const MyTablesSchema = z.object({
+    tables: z.array(TakeableTableSchema),
+    /** The hall drawing, or null while the plan is empty — then the plan door is left out. */
+    plan: z.object({ version: z.number().int(), items: z.array(HallItemSchema) }).nullable(),
+    /** The zone letter the post's group works in («s», «w»), opened first; null for everybody else. */
+    home_letter: z.string().nullable(),
+});
+export type MyTables = z.infer<typeof MyTablesSchema>;
+
+/**
  * One person's own day: what they scanned, and what their labels became.
  *
  * `counts` are scans, and `assembled` is one of them since «П-1»
@@ -337,6 +376,7 @@ export type MyProduction = z.infer<typeof MyProductionSchema>;
 const ProfileEnvelope = z.object({ status: z.string(), profile: ProfileSchema });
 const MyPayEnvelope = z.object({ status: z.string(), data: MyPaySchema });
 const MyTableEnvelope = z.object({ status: z.string(), data: MyTableSchema });
+const MyTablesEnvelope = z.object({ status: z.string(), data: MyTablesSchema });
 const MyProductionEnvelope = z.object({ status: z.string(), data: MyProductionSchema });
 const MyLabelDiscardEnvelope = z.object({ status: z.string(), data: LabelSweepResultSchema });
 const MyRequestsEnvelope = z.object({
@@ -516,6 +556,16 @@ export const authApi = {
     getMyTable: async (): Promise<MyTable> => {
         const data = await api.get<unknown>('/api/v1/auth/profile/table');
         return validate(MyTableEnvelope, data, 'auth/profile/table').data;
+    },
+
+    /**
+     * Every table and the hall plan, for the three doors of the unbound «Стіл»
+     * tab («П-10»). Behind the BIND gate: off the plant network it answers
+     * 403 with the same sentence the bind does.
+     */
+    getMyTables: async (): Promise<MyTables> => {
+        const data = await api.get<unknown>('/api/v1/auth/profile/tables');
+        return validate(MyTablesEnvelope, data, 'auth/profile/tables').data;
     },
 
     /**

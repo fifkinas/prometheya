@@ -30,12 +30,12 @@ useful fact about it, so it comes first in the clause.
 - `Frontend/src/features/profile` — «Мій профіль», which any signed-in person opens about themselves — `MyProfileModal`, `DevicesPanel`, `NotificationsPanel`
 - `Frontend/src/features/staff` — the HR panels inside the control panel: register, archive, print for somebody — `RegisterWorkerPanel`, `ArchivedWorkersPanel`, `PrintPanel`
 - `Frontend/src/features/stations` — the wall PC at one bench: assembly, weld or solder, testing — `StationApp`, `AssemblyStation`, `TestingStation`
-- `Frontend/src/features/workplace` — the worker's phone screen that binds them to a table and lets them leave it — `WorkplaceBindScreen`, `BoundCard`, `OccupiedDialog`
+- `Frontend/src/features/workplace` — the worker's phone screen that binds them to a table and lets them leave it, and what every door to a table shares: the take, the camera, reading a scanned code — `WorkplaceBindScreen`, `useTakeTable`, `QrScanner`, `readTableCode`, `OccupiedDialog`
 
 ## Frontend — everything else under `src/`
 
 - `Frontend/src/App` — the router, the lazy screens and the gates that run before any of them — `App`, `PasswordChangeGate`, `ViewAsBanner`
-- `Frontend/src/MobileAuth` — the worker's phone cabinet: overview, pay, print, instructions, table — `MobileAuth`, `Dashboard`, `AdminDashboard`
+- `Frontend/src/MobileAuth` — the worker's phone cabinet: overview, pay, print, instructions, and the table — the one held, or three doors to one — `MobileAuth`, `Dashboard`, `TakeTableTab`, `AdminDashboard`
 - `Frontend/src/TabletApp` — the wall kiosk a badge unlocks, and the foreman dashboard it also carries — `TabletApp`, `useTabletCore`, `ForemanDashboard`
 - `Frontend/src/api` — the typed server contract: fetchers, zod schemas, cache keys (listed below)
 - `Frontend/src/data` — typed content the bundle ships, checked by the compiler rather than parsed at run time — `CHANGES`, `unseenChanges`
@@ -74,7 +74,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 
 - `Backend/api/routers/admin.py` — the admin panel's writes: people, posts, roles, printers, photos — `create_worker`, `list_printers`, `get_worker_journal`
 - `Backend/api/routers/audio.py` — the radio, the announcement slots and the plant-wide audio settings — `radio_status`, `add_slot`, `get_settings`
-- `Backend/api/routers/auth.py` — signing in, the session, and everything a person may do about themselves — `login_worker`, `station_login`, `my_profile`
+- `Backend/api/routers/auth.py` — signing in, the session, and everything a person may do about themselves — `login_worker`, `station_login`, `my_profile`, `my_tables`
 - `Backend/api/routers/catalog_media.py` — the photo or 3D model on a catalogue card — `get_catalog_media`, `upload_catalog_media`, `delete_catalog_media`
 - `Backend/api/routers/director.py` — the director's panel: analytics, quality, payroll, the battery catalogue, worker requests — `get_live_shifts_status`, `export_salary_report`, `list_batteries`
 - `Backend/api/routers/foreman.py` — the foreman's own door: the session, the crew, the shift — `request_foreman_auth`, `get_foreman_workers`, `close_shift`
@@ -146,7 +146,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/printer_admin_service.py` — the printer cards, the rolls, and which label goes to which machine — `create_printer`, `update_printer`, `assign_label_kind`
 - `Backend/services/printer_service.py` — the print queue, the drain task per printer, and the write to the device — `submit_mobile_print_job`, `send_to_hardware`, `queue_test_print`
 - `Backend/services/production_reads.py` — the floor read-only: the board, the reconciliation, one person's day
-- `Backend/services/production_service.py` — the floor's writes: units, scans, bindings, defects, tables — `create_units`, `record_scan`, `bind_worker`
+- `Backend/services/production_service.py` — the floor's writes: units, scans, bindings, defects, tables — `create_units`, `record_scan`, `bind_worker`, `tables_for`
 - `Backend/services/radio_service.py` — talking to the music daemon about the station and the volume
 - `Backend/services/retention_settings.py` — how long each kind of row is kept, as a row a director may edit
 - `Backend/services/role_service.py` — the permission bundles themselves, and who may edit one — `create_role`, `update_role`, `list_roles`

@@ -219,6 +219,8 @@ The whole path, end to end: assign the role → the person opens the site and ty
 
 `RateLimit.key_by` may now be `async def`; `__call__` awaits it if what it returns is awaitable. Use this pattern for any future route the whole shop floor hits; do not simply raise the address limit.
 
+**`/auth/profile/tables` («П-10», 26.09.2026) counts per person from the start** (`key_by=cookie_worker_subject`, 240 per ten minutes). The cabinet's unbound «Стіл» tab polls it every 30 s, and under the hairpin a per-address bucket would be the whole plant's. It sits behind the BIND gate rather than `get_current_user` alone: the list is useful only where the bind is allowed, and who sits at which bench does not leave the plant. Its rows name an occupant by name and time only — no payroll number of somebody else's.
+
 ### The socket has its own ceilings, and they are not Redis-backed
 
 `RateLimit` guards HTTP routes. `/ws` had nothing: it accepted an unbounded number of connections, an unbounded number of frames on each, and — on uvicorn's default `--ws-max-size` — 16 MB per frame, all of it before a single cookie was read. Four numbers in `services/ws_manager.py` close that (M2-19-4, 04.09.2026), each overridable by an env var of the same name:

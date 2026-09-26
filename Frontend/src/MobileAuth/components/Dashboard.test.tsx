@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useSearchParams } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Dashboard } from './Dashboard';
 import { authApi, type MyProduction, type MyTable } from '@/api/authService';
 import { productionApi } from '@/api/production.api';
+import { authKeys } from '@/api/queryKeys';
 import type { WorkerStats } from '@/api/stats.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
@@ -27,7 +28,12 @@ vi.mock('@/api/authService', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/authService')>();
     return {
         ...actual,
-        authApi: { ...actual.authApi, getMyTable: vi.fn(), getMyProduction: vi.fn() },
+        authApi: {
+            ...actual.authApi,
+            getMyTable: vi.fn(),
+            getMyTables: vi.fn(),
+            getMyProduction: vi.fn(),
+        },
     };
 });
 
@@ -128,7 +134,7 @@ function renderCabinet(
             </ToastProvider>
         </QueryClientProvider>,
     );
-    return { ...view, onDayChange };
+    return { ...view, onDayChange, queryClient };
 }
 
 describe('Dashboard tabs', () => {
@@ -462,11 +468,12 @@ describe('Dashboard while a table is held', () => {
         );
     });
 
-    it('draws four tabs for a person at no table and five for a person at one', async () => {
+    it('draws «Стіл» second for everybody, at a table or at none («П-10»)', async () => {
+        const strip = ['Огляд', 'Стіл', 'Оплата', 'Друк', 'Інструкції'];
         const { unmount } = renderCabinet();
         await waitFor(() => expect(authApi.getMyTable).toHaveBeenCalled());
-        expect(screen.queryByRole('tab', { name: 'Стіл' })).toBeNull();
-        expect(screen.getAllByRole('tab')).toHaveLength(4);
+        // At no table: the tab is where a table is taken now (owner, 19.09.2026).
+        expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(strip);
         unmount();
 
         vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
@@ -475,13 +482,7 @@ describe('Dashboard while a table is held', () => {
         expect(await screen.findByRole('tab', { name: 'Стіл' })).toBeInTheDocument();
         // Second, not last: whoever came here from the bench came for the
         // table, and «Оплата» is not what they are holding the phone for.
-        expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-            'Огляд',
-            'Стіл',
-            'Оплата',
-            'Друк',
-            'Інструкції',
-        ]);
+        expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(strip);
     });
 
     it('opens on the table when the bind screen hands the person over, and lets the address go', async () => {
@@ -516,10 +517,34 @@ describe('Dashboard while a table is held', () => {
         vi.mocked(authApi.getMyTable).mockResolvedValue(FREE);
         await user.click(await screen.findByRole('button', { name: 'Звільнити стіл' }));
 
-        // Not merely «the tab went»: the strip would otherwise be left with a
-        // selected id that has no panel behind it any more.
-        await waitFor(() => expect(screen.queryByRole('tab', { name: 'Стіл' })).toBeNull());
-        expect(screen.getByRole('tab', { name: 'Огляд' })).toHaveAttribute('aria-selected', 'true');
+        // Back to the shift; «Стіл» stays in the strip for the next table.
+        await waitFor(() =>
+            expect(screen.getByRole('tab', { name: 'Огляд' })).toHaveAttribute(
+                'aria-selected',
+                'true',
+            ),
+        );
+        expect(screen.getByRole('tab', { name: 'Стіл' })).toHaveAttribute('aria-selected', 'false');
+    });
+
+    it('keeps a person displaced at the wall on «Стіл», now showing the doors', async () => {
+        vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
+        vi.mocked(authApi.getMyTables).mockResolvedValue({
+            tables: [],
+            plan: null,
+            home_letter: null,
+        });
+        const { queryClient } = renderCabinet({}, '/cabinet?from=table');
+
+        await screen.findByRole('button', { name: 'Звільнити стіл' });
+        // Somebody else took the table at its sticker; the poll brings it.
+        vi.mocked(authApi.getMyTable).mockResolvedValue(FREE);
+        await act(() => queryClient.invalidateQueries({ queryKey: authKeys.myTable() }));
+
+        expect(
+            await screen.findByRole('heading', { name: 'Ви зараз не за столом' }),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('tab', { name: 'Стіл' })).toHaveAttribute('aria-selected', 'true');
     });
 
     it('never opens a websocket, at any tab', async () => {

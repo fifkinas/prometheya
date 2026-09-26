@@ -72,6 +72,8 @@ export const authKeys = {
      * table from the wall drops the tab within half a minute.
      */
     myTable: () => ['auth', 'my-table'] as const,
+    /** Every table as this person may take it, and the hall plan (GET /auth/profile/tables, «П-10»). */
+    myTables: () => ['auth', 'my-tables'] as const,
     /**
      * The caller's own scanned day (GET /auth/profile/production, «М-5»).
      *

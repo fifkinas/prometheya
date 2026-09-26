@@ -15,7 +15,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from api.routers.production import station_gate
+from api.routers.production import bind_gate, station_gate
 from core.netpolicy import (
     WORKERS_LAN_ONLY_DETAIL,
     connection_on_factory_lan,
@@ -57,6 +57,7 @@ from core.timeutils import today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Worker
 from services import (
+    canvas_service,
     notification_prefs,
     payments,
     production_service,
@@ -900,6 +901,33 @@ async def my_table(
     every load and simply leaves the «Стіл» tab out when nobody holds a table.
     """
     return {"status": "success", "data": await production_service.my_table(db, current_user)}
+
+
+@router.get(
+    "/profile/tables",
+    dependencies=[
+        Depends(RateLimit("my_tables", limit=240, window=600, key_by=cookie_worker_subject))
+    ],
+)
+async def my_tables(
+    current_user: Worker = Depends(bind_gate),
+    db: AsyncSession = Depends(get_db),
+):
+    """Every table as this person may take it, and the hall plan they stand on («П-10»).
+
+    The list under the cabinet's three doors -- the camera, the code field, the
+    plan -- while nobody holds a table for this person. Behind the BIND gate,
+    not `get_current_user` alone: the list is useful only where the bind is
+    allowed, and who sits at which bench does not leave the plant for nothing.
+    Counted per person, because behind the router's hairpin every phone in the
+    plant is one address and a thirty-second poll from each would drain a
+    per-address bucket by mid-morning.
+    """
+    plan = await canvas_service.hall_for_phone(db)
+    return {
+        "status": "success",
+        "data": await production_service.tables_for(db, current_user, plan),
+    }
 
 
 @router.get(

@@ -1,0 +1,77 @@
+/**
+ * What a QR read by the cabinet's camera, or typed into its code field, says
+ * about a table («П-10», 26.09.2026).
+ *
+ * The page never follows a scanned link. A QR in the wild may carry anything,
+ * and the one thing this screen wants from a sticker is its code, so the text
+ * is read and never opened: `/w/<code>` on any host (the sticker's host is
+ * `PUBLIC_BASE_URL` and may change), or a bare code. Everything else is refused
+ * with the sentence that names what was actually scanned, because the two
+ * other QR codes a worker meets every day are right next to the table.
+ */
+
+/** The server's rule for a table code (`_WORKPLACE_CODE_RE`, `production_service.py`). */
+export const TABLE_CODE_RE = /^[0-9a-z_]{1,16}$/;
+
+/** A unit label carries its bare ten-digit serial (`SERIAL_RE`, `core/serials.py`). */
+const SERIAL_RE = /^[0-9]{10}$/;
+
+export const SCANNED_A_UNIT = 'Це етикетка виробу, а не стола. Наведіть камеру на наклейку стола.';
+export const SCANNED_A_LOGIN = 'Це код входу з планшета, а не стіл.';
+export const SCANNED_NOTHING = 'Це не наклейка стола.';
+/** The server's own sentence for a malformed code (`WORKPLACE_CODE_RULE`). */
+export const CODE_RULE = 'Код столу — латиниця, цифри й підкреслення, до 16 символів';
+
+export type ScannedTable = { code: string } | { refusal: string };
+
+/** The code out of a sticker link, or null when the path is not a table's. */
+function codeFromUrl(url: URL): string | null {
+    const match = /^\/w\/([^/]+)\/?$/.exec(url.pathname);
+    if (!match?.[1]) return null;
+    let code: string;
+    try {
+        code = decodeURIComponent(match[1]);
+    } catch {
+        return null;
+    }
+    code = code.trim().toLowerCase();
+    return TABLE_CODE_RE.test(code) ? code : null;
+}
+
+function asUrl(text: string): URL | null {
+    if (!/^https?:\/\//i.test(text)) return null;
+    try {
+        return new URL(text);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * A table code, or the sentence that says why this is not one.
+ *
+ * `typed` is the code field's case: a person typing «S4_8» means `s4_8`, and a
+ * pasted sticker link is as good as a scanned one. What differs is the answer
+ * to garbage — a typed «abc-1» is a code with a wrong character, not «this is
+ * not a sticker».
+ */
+export function readTableCode(raw: string, typed = false): ScannedTable {
+    const text = raw.trim();
+    if (!text) return { refusal: typed ? CODE_RULE : SCANNED_NOTHING };
+
+    const url = asUrl(text);
+    if (url) {
+        const code = codeFromUrl(url);
+        if (code) return { code };
+        if (url.searchParams.has('session')) return { refusal: SCANNED_A_LOGIN };
+        return { refusal: SCANNED_NOTHING };
+    }
+
+    // Before the code rule: ten digits are a legal table code by the letter of
+    // it, and a person pointing the camera at a pack means the pack.
+    if (SERIAL_RE.test(text)) return { refusal: SCANNED_A_UNIT };
+
+    const code = text.toLowerCase();
+    if (TABLE_CODE_RE.test(code)) return { code };
+    return { refusal: typed ? CODE_RULE : SCANNED_NOTHING };
+}
