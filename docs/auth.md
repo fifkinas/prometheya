@@ -726,7 +726,10 @@ is tested against. Opens `GET /admin/devices`, `PUT /admin/devices/agents/{id}`
 correction of the kernel's kind a person may make), and the two «Забути»
 (`DELETE /admin/devices/{id}`: an absent row no card depends on;
 `DELETE /admin/devices/agents/{id}`: revoked or never enrolled, and carrying no
-printer card). The two printer acts stay on `MANAGE_PRINTERS`, so a person who
+printer card). And the two acts of «С-4», `POST /admin/devices/agents/{id}/command
+{kind: restart_kiosk | reboot}` — three a minute per PC, refused while the PC
+prints, is silent or runs an agent below 1.1 (`services/station_commands.py`,
+`docs/stations.md` «The two acts»). The two printer acts stay on `MANAGE_PRINTERS`, so a person who
 could add a station printer before «С» keeps it without the page:
 `POST /admin/devices/agents` («Додати ПК» — the row and a code, no printer) and
 `POST /admin/devices/{id}/attach` («Прикріпити» — a reported Godex becomes a

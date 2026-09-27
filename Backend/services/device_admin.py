@@ -37,6 +37,7 @@ from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.printer_registry import refresh_printers
 from database.models import AdminActionLog, PrintAgent, Printer, StationDevice, Worker, Workplace
+from services import station_commands
 from services.device_inventory import device_label
 from services.print_agent_service import (
     ENROLL_TTL_SECONDS,
@@ -317,6 +318,7 @@ async def _station_pcs(db: AsyncSession, printers: list[Printer]) -> tuple[list[
                     for unit in units
                 ],
                 "screens_open": _screens_open(units),
+                "command": station_commands.status_of(agent.id, now),
                 "printers": [
                     _card_dict(agent, card, device_of_card.get(card.id), tables_by_printer)
                     for card in own_cards

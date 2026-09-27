@@ -92,8 +92,29 @@ const StationPcBaseSchema = z.object({
     printers: z.array(StationCardSchema),
 });
 
+/** The two acts the site may ask of a PC («С-4») — the only two the PC allows. */
+export const PcCommandKindSchema = z.enum(['restart_kiosk', 'reboot']);
+export type PcCommandKind = z.infer<typeof PcCommandKindSchema>;
+
+/**
+ * The PC's latest command, as the server's memory holds it: `sent` until the
+ * PC's next poll takes it, `fetched` until it answers, then `done` or `failed`;
+ * `expired` when no poll took it, `lost` when the answer never came. Gone after
+ * a server restart, like the print queue beside it.
+ */
+export const PcCommandSchema = z.object({
+    kind: PcCommandKindSchema,
+    status: z.enum(['sent', 'fetched', 'done', 'failed', 'expired', 'lost']),
+    sent_at: z.string(),
+    sent_by: z.string(),
+    answered_at: z.string().nullable(),
+    error: z.string(),
+});
+export type PcCommand = z.infer<typeof PcCommandSchema>;
+
 export const StationPcSchema = StationPcBaseSchema.extend({
     devices: z.array(StationDeviceSchema),
+    command: PcCommandSchema.nullable(),
 });
 export type StationPc = z.infer<typeof StationPcSchema>;
 
@@ -181,6 +202,10 @@ export const devicesApi = {
     /** The PC's name on the site. The hostname stays what the PC calls itself. */
     renamePc: (agentId: number, label: string) =>
         api.put<Envelope>(`/api/v1/admin/devices/agents/${agentId}`, { label_uk: label }),
+
+    /** «Перезапустити екран» / «Перезавантажити ПК»: taken by the PC on its next poll. */
+    sendCommand: (agentId: number, kind: PcCommandKind) =>
+        api.post<Envelope>(`/api/v1/admin/devices/agents/${agentId}/command`, { kind }),
 
     /** «Забути ПК»: revoked or never enrolled, and carrying no printer card. */
     forgetPc: (agentId: number) => api.delete<Envelope>(`/api/v1/admin/devices/agents/${agentId}`),

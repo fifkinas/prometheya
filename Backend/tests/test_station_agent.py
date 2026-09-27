@@ -16,6 +16,7 @@ one place the agent starts a program (`Station._run`) is a seam too, so no test
 reads the container's own USB or calls a real `systemctl`.
 """
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -758,3 +759,32 @@ def test_the_seam_answers_127_when_the_program_is_missing(tmp_path, monkeypatch)
 
     assert (code, out) == (127, "")
     assert err
+
+
+POLKIT_RULE = (
+    Path(__file__).resolve().parents[2] / "scripts" / "station-agent" / "50-prometheya-agent.rules"
+)
+
+
+@pytest.mark.skipif(not POLKIT_RULE.exists(), reason="the checkout carries no scripts here")
+def test_the_polkit_rule_admits_exactly_the_units_the_agent_restarts():
+    # «С-4»: the agent names the unit, polkit decides. The two must agree, or
+    # «Перезапустити екран» is refused on the PC with nothing wrong in either
+    # file read alone. The rule's regex is plain enough to be Python's too.
+    text = POLKIT_RULE.read_text(encoding="utf-8")
+    [pattern] = re.findall(r"/(\^station-kiosk[^/]*\$)/", text)
+    admits = re.compile(pattern)
+
+    for unit in ("", "1_2", "a", "0123456789abcdef"):
+        assert admits.fullmatch(agent.kiosk_unit_name(unit)), unit
+    for other in (
+        "station-kiosk@1_2.service;reboot",
+        "station-kiosk@../x.service",
+        "station-kiosk@0123456789abcdefg.service",
+        "prometheya-print-agent.service",
+        "ssh.service",
+    ):
+        assert not admits.fullmatch(other), other
+    assert '"printagent"' in text
+    assert 'verb === "restart"' in text
+    assert "reboot-ignore-inhibit" not in text

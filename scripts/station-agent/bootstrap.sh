@@ -21,9 +21,13 @@
 # without a code to install and configure only; enrol later with
 # `sudo -u printagent prometheya-agent enroll <code>`.
 #
+# Since «С-4» it also installs the polkit rule that lets the agent restart the
+# table's screen and reboot the PC when the site asks -- those two, nothing
+# else (50-prometheya-agent.rules says why).
+#
 # What must be beside this file: agent.py (from Backend/station_agent/),
 # prometheya-agent, prometheya-print-agent.service, agent.toml.example,
-# 99-godex.rules.
+# 99-godex.rules, 50-prometheya-agent.rules.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -33,7 +37,7 @@ CODE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --hostname) HOSTNAME_NEW="${2:-}"; shift 2 ;;
-        -h|--help)  sed -n '2,26p' "$0"; exit 0 ;;
+        -h|--help)  sed -n '2,30p' "$0"; exit 0 ;;
         *)          CODE="$1"; shift ;;
     esac
 done
@@ -42,7 +46,7 @@ say() { printf '\n== %s\n' "$*"; }
 die() { printf '\nFAILED: %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" = "0" ] || die "run as root: sudo bash $0 ..."
-for f in agent.py prometheya-agent prometheya-print-agent.service 99-godex.rules; do
+for f in agent.py prometheya-agent prometheya-print-agent.service 99-godex.rules 50-prometheya-agent.rules; do
     [ -f "$HERE/$f" ] || die "$f is missing from $HERE -- copy the whole folder over, agent.py included"
 done
 
@@ -151,6 +155,15 @@ install -m 0644 "$HERE/agent.py" /usr/local/lib/prometheya-agent/agent.py
 install -m 0755 "$HERE/prometheya-agent" /usr/local/bin/prometheya-agent
 install -m 0644 "$HERE/prometheya-print-agent.service" /etc/systemd/system/prometheya-print-agent.service
 systemctl daemon-reload
+
+# The two acts from the site («С-4»). `polkitd` is Debian 12's package for the
+# daemon that reads the rule; it picks a new file up by itself, no restart. The
+# directory is the package's own (mode 0700, owner polkitd) and is left as it is.
+if ! dpkg -s polkitd >/dev/null 2>&1; then
+    say "Installing polkitd"
+    apt-get install -y --no-install-recommends polkitd
+fi
+install -m 0644 "$HERE/50-prometheya-agent.rules" /etc/polkit-1/rules.d/50-prometheya-agent.rules
 
 # The config is written, not copied: the serial the rule was keyed on is also
 # the agent's fallback for a job that names no printer. Without a Godex it is

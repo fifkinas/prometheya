@@ -1,4 +1,12 @@
-import type { DeviceKind, PcState, StationCard, StationDevice, StationPc } from '@/api/devices.api';
+import type {
+    DeviceKind,
+    PcCommand,
+    PcCommandKind,
+    PcState,
+    StationCard,
+    StationDevice,
+    StationPc,
+} from '@/api/devices.api';
 import type { BadgeTone } from '@/components/ui';
 
 import { kyivDayClock } from '../production/kyivClock';
@@ -90,6 +98,57 @@ export function kioskLine(pc: Pick<StationPc, 'kiosk_units' | 'screens_open'>): 
     const names = pc.kiosk_units.map((unit) => `«${unit.label_uk ?? unit.code}»`).join(', ');
     const tail = pc.screens_open > 0 ? ' · екран відкритий' : '';
     return `${pc.kiosk_units.length === 1 ? 'стіл' : 'столи'} ${names}${tail}`;
+}
+
+/** The buttons' own words, so the status line names the act the person pressed. */
+export const COMMAND_WORD: Record<PcCommandKind, string> = {
+    restart_kiosk: 'Перезапустити екран',
+    reboot: 'Перезавантажити ПК',
+};
+
+/**
+ * The latest command's line under the PC («С-4»). Every state says what
+ * happened and, where something is owed, what to look at — a reboot's «done»
+ * only means the PC accepted it, and the uptime starting again is the proof.
+ */
+export function commandLine(command: PcCommand): { text: string; tone: 'muted' | 'good' | 'bad' } {
+    const what = `«${COMMAND_WORD[command.kind]}»`;
+    const who = `${command.sent_by}, ${kyivDayClock(command.sent_at)}`;
+    switch (command.status) {
+        case 'sent':
+            return {
+                text: `${what} (${who}): надіслано, чекаємо, поки ПК забере команду`,
+                tone: 'muted',
+            };
+        case 'fetched':
+            return {
+                text: `${what} (${who}): ПК забрав команду, чекаємо відповіді`,
+                tone: 'muted',
+            };
+        case 'done':
+            return {
+                text:
+                    command.kind === 'reboot'
+                        ? `${what} (${who}): ПК прийняв команду ${kyivDayClock(command.answered_at)} — після перезавантаження лічильник «Увімкнений» почнеться з нуля`
+                        : `${what} (${who}): виконано ${kyivDayClock(command.answered_at)}`,
+                tone: 'good',
+            };
+        case 'failed':
+            return {
+                text: `${what} (${who}): ПК відмовив — ${command.error || 'без пояснення'}`,
+                tone: 'bad',
+            };
+        case 'expired':
+            return {
+                text: `${what} (${who}): ПК не забрав команду — перевірте, чи він на зв'язку, і надішліть знову`,
+                tone: 'bad',
+            };
+        case 'lost':
+            return {
+                text: `${what} (${who}): ПК забрав команду і не відповів — подивіться на екран столу`,
+                tone: 'bad',
+            };
+    }
 }
 
 /**

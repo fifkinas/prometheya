@@ -36,7 +36,7 @@ from core.netpolicy import connection_on_factory_lan
 from core.ratelimit import RateLimit, client_ip
 from database.config import get_db
 from database.models import PrintAgent
-from services import device_inventory
+from services import device_inventory, station_commands
 from services import print_agent_service as agents
 
 logger = logging.getLogger(__name__)
@@ -144,6 +144,11 @@ class AckIn(BaseModel):
     error: str = Field(default="", max_length=300)
 
 
+class CommandAckIn(BaseModel):
+    status: str = Field(pattern="^(done|failed)$")
+    error: str = Field(default="", max_length=300)
+
+
 # ==========================================
 # THE ROUTES
 # ==========================================
@@ -225,8 +230,13 @@ async def poll(
         address=client_ip(request),
     )
     await device_inventory.deliver(db, notices)
-    jobs = await agents.wait_for_jobs(agent.id)
-    return {"status": "success", "data": {"jobs": jobs}}
+    # A command waiting for this PC («С-4») goes out now rather than after the
+    # hold; one sent during the hold wakes it, and is taken on the way out.
+    commands = station_commands.take(agent.id)
+    jobs = [] if commands else await agents.wait_for_jobs(agent.id)
+    if not commands:
+        commands = station_commands.take(agent.id)
+    return {"status": "success", "data": {"jobs": jobs, "commands": commands}}
 
 
 @router.post(
@@ -251,3 +261,27 @@ async def ack_job(
     if not agents.ack(agent.id, job_id, payload.status, payload.error or None):
         raise HTTPException(status_code=404, detail="Такого завдання для цього принтера немає.")
     return {"status": "success", "data": {"job_id": job_id}}
+
+
+@router.post(
+    "/commands/{command_id}/ack",
+    dependencies=[
+        Depends(RateLimit("agent_ack", limit=1200, window=600, key_by=agent_bucket_subject)),
+        Depends(RateLimit("agent_ack_addr", limit=4000, window=600)),
+    ],
+)
+async def ack_command(
+    command_id: str,
+    payload: CommandAckIn,
+    _gate: None = Depends(agent_transport_gate),
+    agent: PrintAgent = Depends(authenticated_agent),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """The PC says what came of a restart or a reboot («С-4»). Same 404 as a job's.
+
+    A reboot is acked before the PC acts on it, so «done» there means «accepted»;
+    the panel then sees the PC go quiet and come back.
+    """
+    if not await station_commands.answer(db, agent, command_id, payload.status, payload.error):
+        raise HTTPException(status_code=404, detail="Такої команди для цього ПК немає.")
+    return {"status": "success", "data": {"command_id": command_id}}

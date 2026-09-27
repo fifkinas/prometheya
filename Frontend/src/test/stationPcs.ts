@@ -63,7 +63,7 @@ const PC_BASE = {
 };
 
 export function stationPc(over: Partial<StationPc> = {}): StationPc {
-    return { ...PC_BASE, devices: [], ...over };
+    return { ...PC_BASE, devices: [], command: null, ...over };
 }
 
 export function stationPcPrinters(over: Partial<StationPcPrinters> = {}): StationPcPrinters {

@@ -162,6 +162,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/shift_cleanup.py` — the nightly retention pass over exported shifts
 - `Backend/services/spec_order.py` — the canonical order of people: post, then surname, then id
 - `Backend/services/station_pin.py` — the table password: setting it, and signing in with it
+- `Backend/services/station_commands.py` — «Перезапустити екран» and «Перезавантажити ПК»: the in-memory box beside the print queue, the refusals, the journal on the press and the answer — `send`, `take`, `answer`, `status_of`
 - `Backend/services/station_watch.py` — the minute pulse's check for a station PC silent in shift hours, told once per silence — `watch_stations`, `in_watch_hours`
 - `Backend/services/stats_service.py` — a worker's own summary for a day
 - `Backend/services/stealth_expiry.py` — the nightly pass that expires a hide-until date

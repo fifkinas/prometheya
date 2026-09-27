@@ -44,6 +44,7 @@ vi.mock('@/api/devices.api', async (importOriginal) => {
             setDeviceKind: vi.fn(),
             forgetDevice: vi.fn(),
             attach: vi.fn(),
+            sendCommand: vi.fn(),
         },
     };
 });
@@ -121,6 +122,7 @@ beforeEach(() => {
     vi.mocked(devicesApi.setDeviceKind).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.forgetDevice).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.forgetPc).mockResolvedValue({ status: 'success' });
+    vi.mocked(devicesApi.sendCommand).mockResolvedValue({ status: 'success' });
 });
 
 describe('DevicesTab', () => {
@@ -412,5 +414,142 @@ describe('DevicesTab', () => {
         renderTab();
 
         expect(await screen.findByRole('alert')).toHaveTextContent("Немає зв'язку із сервером.");
+    });
+});
+
+/**
+ * «Перезапустити екран» and «Перезавантажити ПК» («С-4»): offered only where the
+ * PC can take them, asked about with the table named, and answered on the PC's
+ * own line — never by a toast that fades and leaves nothing behind.
+ */
+describe('DevicesTab — the two acts from the site', () => {
+    it('restarts the screen only after a confirm that names the table and what keeps working', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Перезапустити екран' }));
+        const dialog = await screen.findByRole('dialog', {
+            name: 'Перезапустити екран ПК «Збирання 1»?',
+        });
+        expect(dialog).toHaveTextContent(
+            'Стіл «Складання 1» не скануватиме близько хвилини: браузер столу закриється і відкриється знову. Друк етикеток триває.',
+        );
+        expect(devicesApi.sendCommand).not.toHaveBeenCalled();
+
+        await user.click(within(dialog).getByRole('button', { name: 'Перезапустити екран' }));
+        await waitFor(() =>
+            expect(devicesApi.sendCommand).toHaveBeenCalledWith(1, 'restart_kiosk'),
+        );
+    });
+
+    it('a reboot says the table stops scanning and printing', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Перезавантажити ПК' }));
+        const dialog = await screen.findByRole('dialog', {
+            name: 'Перезавантажити ПК «Збирання 1»?',
+        });
+        expect(dialog).toHaveTextContent(
+            'Поки він завантажується, стіл «Складання 1» не працює — ні сканування, ні етикеток.',
+        );
+
+        await user.click(within(dialog).getByRole('button', { name: 'Перезавантажити ПК' }));
+        await waitFor(() => expect(devicesApi.sendCommand).toHaveBeenCalledWith(1, 'reboot'));
+    });
+
+    it('offers neither to a PC that is silent or runs agent 1.0, and no restart without a screen', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({
+                pcs: [
+                    stationPc({ agent_id: 1, name: 'Мовчить', state: 'offline' }),
+                    stationPc({
+                        agent_id: 2,
+                        name: 'Старий',
+                        agent_version: '1.0',
+                        reports_devices: false,
+                    }),
+                    stationPc({ agent_id: 3, name: 'Без екрана', kiosk_units: [] }),
+                ],
+            }),
+        );
+        renderTab();
+
+        const blind = await screen.findByRole('region', { name: 'Пристрої ПК Без екрана' });
+        expect(blind).toBeInTheDocument();
+        expect(screen.getAllByRole('button', { name: 'Перезавантажити ПК' })).toHaveLength(1);
+        expect(
+            screen.queryByRole('button', { name: 'Перезапустити екран' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('a command on its way disables both and says so under the PC', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({
+                pcs: [
+                    stationPc({
+                        command: {
+                            kind: 'reboot',
+                            status: 'sent',
+                            sent_at: '2026-09-27T10:05:00+03:00',
+                            sent_by: 'Тест Директор',
+                            answered_at: null,
+                            error: '',
+                        },
+                    }),
+                ],
+            }),
+        );
+        renderTab();
+
+        expect(await screen.findByRole('status')).toHaveTextContent(
+            '«Перезавантажити ПК» (Тест Директор, 27.09 о 10:05): надіслано, чекаємо, поки ПК забере команду',
+        );
+        expect(screen.getByRole('button', { name: 'Перезапустити екран' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Перезавантажити ПК' })).toBeDisabled();
+    });
+
+    it('the PC’s refusal is read in its own words', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({
+                pcs: [
+                    stationPc({
+                        command: {
+                            kind: 'restart_kiosk',
+                            status: 'failed',
+                            sent_at: '2026-09-27T10:05:00+03:00',
+                            sent_by: 'Тест Директор',
+                            answered_at: '2026-09-27T10:05:03+03:00',
+                            error: 'Interactive authentication required.',
+                        },
+                    }),
+                ],
+            }),
+        );
+        renderTab();
+
+        const line = await screen.findByRole('status');
+        expect(line).toHaveTextContent('ПК відмовив — Interactive authentication required.');
+        expect(screen.getByRole('button', { name: 'Перезапустити екран' })).toBeEnabled();
+    });
+
+    it('a refusal from the server — a print in flight — is its sentence', async () => {
+        vi.mocked(devicesApi.sendCommand).mockRejectedValue(
+            new Error(
+                'На ПК «Збирання 1» триває друк: 2 етикетки у черзі. Спробуйте, коли друк закінчиться.',
+            ),
+        );
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Перезавантажити ПК' }));
+        const dialog = await screen.findByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'Перезавантажити ПК' }));
+
+        expect(
+            await screen.findByText(
+                'На ПК «Збирання 1» триває друк: 2 етикетки у черзі. Спробуйте, коли друк закінчиться.',
+            ),
+        ).toBeInTheDocument();
     });
 });

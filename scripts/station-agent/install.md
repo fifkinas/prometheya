@@ -75,6 +75,8 @@ install -m 0644 agent.py /usr/local/lib/prometheya-agent/agent.py
 install -m 0755 prometheya-agent /usr/local/bin/prometheya-agent
 install -m 0644 prometheya-print-agent.service /etc/systemd/system/prometheya-print-agent.service
 systemctl daemon-reload
+apt-get install -y --no-install-recommends polkitd
+install -m 0644 50-prometheya-agent.rules /etc/polkit-1/rules.d/50-prometheya-agent.rules
 ```
 
 `agent.py` is `Backend/station_agent/agent.py` in this repository; copy it over with `scp` from the machine that holds the checkout. Then edit `/etc/prometheya-agent/agent.toml` — the `server` line stays as it is; `device` and `serial` are only for a card made before «С» (step 3) and are deleted on a new PC.
@@ -131,3 +133,21 @@ The same row in the panel is re-used: the PC's row keeps who registered it and w
 ## Updating the agent
 
 Copy the new `agent.py` over the old one and `systemctl restart prometheya-print-agent` — or re-run `bootstrap.sh` without a code, which does the same and changes nothing else. The key and the config are untouched by an update, and the version the station reports appears on the PC's row, so it is visible from the office which PC is behind. A 1.0 agent keeps printing against a «С» server; the panel lists its devices only from 1.1 and says so on the row.
+
+## Restart and reboot from the site
+
+«Пристрої» can restart a PC's kiosk screen and reboot the PC («С-4»). The agent asks systemd for it as `printagent`, and the only thing that allows it is `/etc/polkit-1/rules.d/50-prometheya-agent.rules`, which `bootstrap.sh` installs with `polkitd`. polkit picks a new rule file up by itself. Read it back once per PC, before anybody presses the buttons — each line prints what it should without doing anything:
+
+```bash
+# the rule is there and polkit loaded it
+ls -l /etc/polkit-1/rules.d/50-prometheya-agent.rules
+journalctl -u polkit -n 5 --no-pager
+# allowed: restart the kiosk, reboot
+sudo -u printagent sh -c 'pkcheck --action-id org.freedesktop.systemd1.manage-units --detail unit station-kiosk@1_2.service --detail verb restart --process $$ && echo allowed'
+sudo -u printagent sh -c 'pkcheck --action-id org.freedesktop.login1.reboot --process $$ && echo allowed'
+# refused: any other unit, any other verb
+sudo -u printagent sh -c 'pkcheck --action-id org.freedesktop.systemd1.manage-units --detail unit ssh.service --detail verb restart --process $$ || echo refused'
+sudo -u printagent sh -c 'pkcheck --action-id org.freedesktop.systemd1.manage-units --detail unit station-kiosk@1_2.service --detail verb stop --process $$ || echo refused'
+```
+
+Put the PC's own kiosk code in place of `1_2` (`systemctl list-units 'station-kiosk*'`). Then from the panel: «Перезапустити екран» with somebody watching the monitor, and «Перезавантажити ПК» last — «Увімкнений» on the PC's row starts again from zero when it is back. A restart the PC refuses comes back on the row in systemd's own words; `Interactive authentication required` means the rule is not loaded.

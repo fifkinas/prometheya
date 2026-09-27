@@ -838,6 +838,12 @@ scanner), and the one action its kind has: «Прикріпити», «Це ск
 «Це не сканер», or «Забути» for an absent row no card holds. «Забути» asks first
 only when a given name would be lost. An agent 1.0 draws a warning in place of
 the device list, because an empty list would read as «nothing is plugged in».
+A PC that is polling and runs agent 1.1 also carries «Перезапустити екран» (only
+with a kiosk unit) and «Перезавантажити ПК» («С-4»): each behind a danger
+confirm that names the table and what stops, both disabled while a command is on
+its way, and no toast on success — the line under the PC (`role="status"`,
+`commandLine` in `devices/words.ts`) turns to «надіслано», then to the PC's own
+answer, which stays until the next command.
 
 «Принтери → Принтери столів» (`printers/StationPrintersCard.tsx`) is the same
 PCs cut to their printers, from `GET /admin/printers/agents`, for a

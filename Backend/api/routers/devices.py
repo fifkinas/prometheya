@@ -14,7 +14,7 @@ scanners into a 429 on the screen meant to watch it.
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,7 +23,7 @@ from core.ratelimit import RateLimit
 from core.security import RequirePermission
 from database.config import get_db
 from database.models import Worker
-from services import device_admin
+from services import device_admin, station_commands
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -46,6 +46,17 @@ class DevicePatch(BaseModel):
 
     label_uk: str | None = Field(default=None, max_length=80)
     kind: Literal["scanner", "hid", "other"] | None = None
+
+
+class CommandDraft(BaseModel):
+    """«Перезапустити екран» or «Перезавантажити ПК» («С-4») -- and no third."""
+
+    kind: Literal["restart_kiosk", "reboot"]
+
+
+def _command_subject(request: Request) -> str:
+    """Per PC, not per person: two people pressing at one machine share its three."""
+    return "pc:" + str(request.path_params.get("agent_id", ""))
 
 
 class AttachDraft(BaseModel):
@@ -88,6 +99,26 @@ async def rename_pc(
     return {
         "status": "success",
         "data": await device_admin.rename_agent(db, agent_id, data.label_uk, current_user),
+    }
+
+
+@router.post(
+    "/devices/agents/{agent_id}/command",
+    dependencies=[
+        _devices_write,
+        Depends(RateLimit("station_command", limit=3, window=60, key_by=_command_subject)),
+    ],
+)
+async def command_pc(
+    agent_id: int,
+    data: CommandDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """Restart the table's screen or reboot the PC; the PC takes it on its next poll."""
+    return {
+        "status": "success",
+        "data": await station_commands.send(db, agent_id, data.kind, current_user),
     }
 
 

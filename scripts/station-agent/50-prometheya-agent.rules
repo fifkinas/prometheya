@@ -1,0 +1,38 @@
+// 50-prometheya-agent.rules -- the two acts the site may ask of a table's PC
+// (batch «С», item «С-4», 27.09.2026).
+//
+// Installed by bootstrap.sh into /etc/polkit-1/rules.d/. The print agent runs as
+// `printagent`: a system user with no shell, no sudo, NoNewPrivileges. This file
+// is the whole of what that user may ask systemd and logind for:
+//
+//   1. restart a station-kiosk unit -- the table's screen, «Перезапустити екран»;
+//   2. reboot the PC, «Перезавантажити ПК» -- also while the kiosk's autologin
+//      session is open, which logind checks under the second action id.
+//
+// Nothing else: no other unit, no stop or start, no hostname, no package, and no
+// override of a blocking inhibitor (an upgrade in progress refuses the reboot,
+// and the agent logs systemd's words). A server that sends a command can blank a
+// screen for half a minute or reboot a PC -- the outage a pulled plug already is
+// -- and cannot run a line of code here. How to read it back on the PC:
+// scripts/station-agent/install.md, "Restart and reboot from the site".
+
+polkit.addRule(function (action, subject) {
+    if (subject.user !== "printagent") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    if (action.id === "org.freedesktop.systemd1.manage-units") {
+        var unit = action.lookup("unit") || "";
+        var verb = action.lookup("verb") || "";
+        if (verb === "restart" && /^station-kiosk(@[0-9a-z_]{1,16})?\.service$/.test(unit)) {
+            return polkit.Result.YES;
+        }
+        return polkit.Result.NOT_HANDLED;
+    }
+    if (
+        action.id === "org.freedesktop.login1.reboot" ||
+        action.id === "org.freedesktop.login1.reboot-multiple-sessions"
+    ) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

@@ -569,3 +569,14 @@ async def dispatch(
 def outbox_depth(agent_id: int) -> int:
     """For the tests and the panel: how many labels are waiting for one PC."""
     return len(_outbox.get(agent_id, ()))
+
+
+def jobs_in_flight(agent_id: int) -> int:
+    """Labels this PC has queued or in hand -- what a reboot now would lose («С-4»)."""
+    handed = sum(1 for owner in _issued.values() if owner == agent_id)
+    return outbox_depth(agent_id) + handed
+
+
+def wake(agent_id: int) -> None:
+    """Release the poll this PC is holding open, so it takes what was just queued."""
+    _wakeup(agent_id).set()

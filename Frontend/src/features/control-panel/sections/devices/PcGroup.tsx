@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
     devicesApi,
     type DeviceKindChange,
+    type PcCommandKind,
     type StationDevice,
     type StationPc,
 } from '@/api/devices.api';
@@ -16,9 +17,11 @@ import PcFacts from './PcFacts';
 import PrinterCardRow from './PrinterCardRow';
 import type { usePcActions } from './usePcActions';
 import {
+    COMMAND_WORD,
     KIND_WORD,
     PC_TONE,
     absenceLine,
+    commandLine,
     absenceMatters,
     deviceTech,
     pcRepair,
@@ -26,6 +29,53 @@ import {
 } from './words';
 
 type PcActions = ReturnType<typeof usePcActions>;
+
+const COMMAND_TONE = {
+    muted: 'text-sm text-ink-muted',
+    good: 'text-sm text-success',
+    bad: 'text-sm font-semibold text-danger',
+} as const;
+
+/** «стіл «Збирання 1»» / «столи «…», «…»» — the subject of a confirm's sentence. */
+function tablesSubject(tables: readonly string[]): string | null {
+    if (tables.length === 0) return null;
+    return tables.length === 1 ? `стіл ${tables[0]}` : `столи ${tables.join(', ')}`;
+}
+
+/**
+ * The confirm of «С-4»'s two acts, naming what stops. A restart blanks the
+ * table's screen, and the scanner types into that screen; the printer is the
+ * agent's and keeps printing. A reboot stops both.
+ */
+function commandConfirm(pc: StationPc, kind: PcCommandKind): { title: string; message: string } {
+    const screens = pc.kiosk_units
+        .map((unit) => unit.label_uk ?? unit.code)
+        .filter(Boolean)
+        .map((label) => `«${label}»`);
+    if (kind === 'restart_kiosk') {
+        const who = tablesSubject(screens);
+        return {
+            title: `Перезапустити екран ПК «${pc.name}»?`,
+            message:
+                (who
+                    ? `${who.charAt(0).toUpperCase()}${who.slice(1)} ${screens.length === 1 ? 'не скануватиме' : 'не скануватимуть'} близько хвилини: `
+                    : 'Екран цього ПК згасне приблизно на хвилину: ') +
+                'браузер столу закриється і відкриється знову. Друк етикеток триває.',
+        };
+    }
+    const printing = pc.printers.flatMap((card) => card.workplaces.map((w) => `«${w.label_uk}»`));
+    const all = [...new Set([...screens, ...printing])];
+    const who = tablesSubject(all);
+    return {
+        title: `Перезавантажити ПК «${pc.name}»?`,
+        message:
+            'ПК вимкнеться і ввімкнеться знову. ' +
+            (who
+                ? `Поки він завантажується, ${who} ${all.length === 1 ? 'не працює' : 'не працюють'} — ні сканування, ні етикеток. `
+                : 'Поки він завантажується, з нього нічого не працює. ') +
+            'Якщо на ПК саме друкуються етикетки, сервер команду не надішле і скаже чому.',
+    };
+}
 
 /** «Це сканер» and back — the correction the kernel cannot make itself. */
 function kindChange(device: StationDevice): { to: DeviceKindChange; label: string } | null {
@@ -157,6 +207,23 @@ export default function PcGroup({
         onError: (error) => toast.error(stationErrorText(error), 8000),
     });
 
+    // No toast on success: the line under the PC turns to «надіслано» and then
+    // to the PC's own answer, which is the durable proof a toast is not.
+    const sendCommand = useMutation({
+        mutationFn: (kind: PcCommandKind) => devicesApi.sendCommand(pc.agent_id, kind),
+        onSuccess: refresh,
+        onError: (error) => toast.error(stationErrorText(error), 8000),
+    });
+
+    const askCommand = async (kind: PcCommandKind) => {
+        const yes = await confirm({
+            ...commandConfirm(pc, kind),
+            confirmLabel: COMMAND_WORD[kind],
+            danger: true,
+        });
+        if (yes) sendCommand.mutate(kind);
+    };
+
     // Forgetting an unnamed device loses nothing: plugged back in, it returns
     // as it was. A name somebody gave it is the one thing that does not come
     // back, so only then is the press asked about.
@@ -177,6 +244,11 @@ export default function PcGroup({
     const repair = pcRepair(pc);
     const revoked = pc.state === 'revoked';
     const forgettable = (revoked || pc.state === 'pending') && pc.printers.length === 0;
+    // The two acts need a PC that is polling now and an agent that knows them;
+    // otherwise the state line and its repair above already say why not.
+    const commandable = pc.state === 'online' && pc.reports_devices;
+    const commandWaiting = pc.command?.status === 'sent' || pc.command?.status === 'fetched';
+    const command = pc.command ? commandLine(pc.command) : null;
 
     return (
         <Card padding="md" className="min-w-0">
@@ -200,8 +272,37 @@ export default function PcGroup({
                     </span>
                     <PcFacts pc={pc} />
                     {repair && <span className="text-sm text-ink-muted">{repair}</span>}
+                    {command && (
+                        <span role="status" className={COMMAND_TONE[command.tone]}>
+                            {command.text}
+                        </span>
+                    )}
                 </div>
                 <div className="flex flex-wrap gap-2">
+                    {commandable && pc.kiosk_units.length > 0 && (
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={commandWaiting}
+                            isLoading={
+                                sendCommand.isPending && sendCommand.variables === 'restart_kiosk'
+                            }
+                            onClick={() => void askCommand('restart_kiosk')}
+                        >
+                            {COMMAND_WORD.restart_kiosk}
+                        </Button>
+                    )}
+                    {commandable && (
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={commandWaiting}
+                            isLoading={sendCommand.isPending && sendCommand.variables === 'reboot'}
+                            onClick={() => void askCommand('reboot')}
+                        >
+                            {COMMAND_WORD.reboot}
+                        </Button>
+                    )}
                     <Button
                         variant="outline"
                         size="sm"

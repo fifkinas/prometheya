@@ -99,6 +99,7 @@ const DEVICE_PAGE: DevicesPage = {
             kiosk_units: [],
             screens_open: 0,
             printers: [],
+            command: null,
             devices: [
                 {
                     id: 5,
