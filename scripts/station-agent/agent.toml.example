@@ -3,7 +3,10 @@
 # Install as: install -m 0640 -o printagent -g printagent agent.toml \
 #     /etc/prometheya-agent/agent.toml
 #
-# Three lines, and only the first one is ever wrong in an interesting way.
+# One line is required -- `server`. The other two serve a printer card made
+# before agent 1.1 («С-1»): since then a job names its printer by serial and
+# the agent finds the node itself, so a PC installed without a Godex has only
+# the first line.
 
 # The public name, over https, always. The agent refuses to start on http://
 # and the server refuses a request that did not arrive over TLS -- the port-80
@@ -12,12 +15,12 @@
 # the router's split DNS; the certificate is the plant's real one.
 server = "https://svarog.net.ua"
 
-# The udev symlink from 99-godex.rules. /dev/usb/lp0 also works, but it moves
-# when a second printer is plugged in or the PC is rebooted with the cable in
-# another port.
+# Optional. The udev symlink from 99-godex.rules, used for a job that names no
+# printer. /dev/usb/lp0 also works, but it moves when a second printer is
+# plugged in or the PC is rebooted with the cable in another port.
 device = "/dev/godex_assembly"
 
-# Optional, and the reason a station prints even when the udev rule was never
-# installed: the printer's USB serial, which the agent scans for under
-# /sys/class/usbmisc/lp*/device/../serial when `device` is not there.
+# Optional, and the fallback for `device`: the printer's USB serial, which the
+# agent scans for under /sys/class/usbmisc/lp*/device/../serial when `device`
+# is not there.
 serial = ""

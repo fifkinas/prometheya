@@ -9,6 +9,11 @@ a revoked key, re-enrol itself, or log the key).
 
 Every test is pure: the transport and the four device syscalls are seams, so
 nothing here opens a socket or a device node.
+
+Since agent 1.1 («С-1», 27.09.2026) the PC reports itself and everything
+plugged into it: the sysfs walk runs over a tree built in `tmp_path`, and the
+one place the agent starts a program (`Station._run`) is a seam too, so no test
+reads the container's own USB or calls a real `systemctl`.
 """
 
 from pathlib import Path
@@ -16,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from core.devices import classify, clean_devices, clean_station, reports_devices
 from core.printer_registry import PrinterRecord
 from services import printer_service as ps
 from station_agent import agent
@@ -82,12 +88,35 @@ class RecordingDevice(agent.Device):
         self.pauses += 1
 
 
-class CountingStation(agent.Station):
-    """The loop with its clock replaced: every sleep is a number in a list."""
+NOWHERE = Path("/nonexistent/prometheya-test")
 
-    def __init__(self, transport: Any, device: agent.Device, key: str = "k") -> None:
-        super().__init__(transport, device, key)
+
+class CountingStation(agent.Station):
+    """The loop with its clock replaced: every sleep is a number in a list.
+
+    And its programs: `_run` answers from `runs` (argv prefix -> (rc, out,
+    err)) and records every argv, so `systemctl` is never started. The
+    inventory points nowhere unless a test hands it a tree.
+    """
+
+    def __init__(
+        self,
+        transport: Any,
+        device: agent.Device,
+        key: str = "k",
+        inventory: agent.Inventory | None = None,
+        runs: dict[str, tuple[int, str, str]] | None = None,
+    ) -> None:
+        super().__init__(
+            transport, device, key, inventory or agent.Inventory(NOWHERE, NOWHERE, NOWHERE)
+        )
         self.sleeps: list[float] = []
+        self.runs = runs or {}
+        self.argvs: list[list[str]] = []
+
+    def _run(self, argv: list[str]) -> tuple[int, str, str]:
+        self.argvs.append(argv)
+        return self.runs.get(argv[1], (0, "", ""))
 
     def _sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
@@ -328,3 +357,404 @@ def test_a_label_for_a_mock_device_is_swallowed_rather_than_written():
     station.handle(_job(b"anything"))
 
     assert station.transport.acks() == [{"status": "printed", "error": ""}]
+
+
+# --------------------------------------------------------------------------
+# Agent 1.1: the PC reports itself («С-1», 27.09.2026)
+# --------------------------------------------------------------------------
+
+
+def _usb(root: Path, name: str, **attrs: str) -> None:
+    node = root / name
+    node.mkdir()
+    for attr, value in attrs.items():
+        (node / attr).write_text(value + "\n")
+
+
+def a_station_pc(tmp_path: Path) -> agent.Inventory:
+    """The assembly PC as sysfs shows it: a Godex, a keyboard, a mouse, a hub,
+    the root hub, one monitor plugged in and one port empty."""
+    usb = tmp_path / "usb"
+    usb.mkdir()
+    _usb(usb, "usb1", idVendor="1d6b", idProduct="0002", bDeviceClass="09")
+    _usb(usb, "1-1", idVendor="05e3", idProduct="0608", bDeviceClass="09", product="USB2.0 Hub")
+    _usb(
+        usb,
+        "1-1.3",
+        idVendor="195F",
+        idProduct="0001",
+        bDeviceClass="00",
+        manufacturer="GODEX",
+        product="G500",
+        serial="254607F6",
+    )
+    _usb(usb, "1-1.3:1.0", bInterfaceClass="07", bInterfaceProtocol="02")
+    _usb(usb, "1-1.4", idVendor="0c2e", idProduct="0b61", bDeviceClass="00", product="Scanner")
+    _usb(usb, "1-1.4:1.0", bInterfaceClass="03", bInterfaceProtocol="01")
+    _usb(usb, "1-1.5", idVendor="046d", idProduct="c077", bDeviceClass="00", product="Mouse")
+    _usb(usb, "1-1.5:1.0", bInterfaceClass="03", bInterfaceProtocol="02")
+    # A root-hub interface: a colon in the name, never a device.
+    _usb(usb, "1-0:1.0", bInterfaceClass="09", bInterfaceProtocol="00")
+
+    drm = tmp_path / "drm"
+    drm.mkdir()
+    _usb(drm, "card0-HDMI-A-1", status="connected", enabled="enabled", modes="1920x1080")
+    _usb(drm, "card0-DP-1", status="disconnected", enabled="disabled")
+    # The card itself carries no connector.
+    (drm / "card0").mkdir()
+
+    uptime = tmp_path / "uptime"
+    uptime.write_text("273600.52 1094000.11\n")
+    return agent.Inventory(usb, drm, uptime)
+
+
+def test_the_walk_reports_every_device_but_hubs_interfaces_and_empty_ports(tmp_path):
+    devices = a_station_pc(tmp_path).devices()
+
+    assert [d.get("bus_path") or d.get("connector") for d in devices] == [
+        "1-1.3",
+        "1-1.4",
+        "1-1.5",
+        "HDMI-A-1",
+    ]
+    godex = devices[0]
+    assert godex == {
+        "bus_path": "1-1.3",
+        "vendor_id": "195f",
+        "product_id": "0001",
+        "manufacturer": "GODEX",
+        "product": "G500",
+        "serial": "254607F6",
+        "interfaces": [{"class": "07", "protocol": "02"}],
+    }
+    assert devices[3] == {"connector": "HDMI-A-1", "enabled": True, "mode": "1920x1080"}
+
+
+def test_what_the_agent_sends_is_what_the_server_keeps_and_classifies(tmp_path):
+    """The two halves of one contract, held together: nothing the walk sends is
+    dropped by `clean_devices`, and each kind comes out as the kernel allows."""
+    sent = a_station_pc(tmp_path).devices()
+
+    kept = clean_devices(sent)
+
+    assert kept == sent
+    assert [classify(d) for d in kept] == ["printer", "hid", "other", "display"]
+
+
+def test_the_walk_caps_the_list_and_cuts_every_string(tmp_path):
+    usb = tmp_path / "usb"
+    usb.mkdir()
+    for n in range(40):
+        _usb(usb, f"1-{n + 1}", idVendor="0c2e", idProduct="0b61", product="P" * 200)
+    inventory = agent.Inventory(usb, NOWHERE, NOWHERE)
+
+    devices = inventory.devices()
+
+    assert len(devices) == agent.MAX_DEVICES
+    assert {len(d["product"]) for d in devices} == {agent.MAX_TEXT}
+
+
+def test_a_pc_without_sysfs_reports_nothing_rather_than_failing():
+    inventory = agent.Inventory(NOWHERE, NOWHERE, NOWHERE)
+
+    assert inventory.devices() == []
+    assert inventory.uptime_seconds() is None
+
+
+def test_the_uptime_is_whole_seconds(tmp_path):
+    assert a_station_pc(tmp_path).uptime_seconds() == 273600
+
+
+def test_kiosk_units_are_read_off_a_systemctl_listing():
+    listing = (
+        "station-kiosk@1_1.service loaded active running Station kiosk 1_1\n"
+        "station-kiosk@wt_2.service loaded active running Station kiosk wt_2\n"
+        "station-kiosk.service loaded active running Station kiosk\n"
+        "station-kiosk@1_1.service loaded active running duplicate line\n"
+        "station-kiosk@BAD CODE.service loaded active running\n"
+        "prometheya-print-agent.service loaded active running\n"
+        "\n"
+    )
+
+    assert agent.parse_kiosk_units(listing) == ["1_1", "wt_2", ""]
+    assert agent.kiosk_unit_name("1_1") == "station-kiosk@1_1.service"
+    assert agent.kiosk_unit_name("") == "station-kiosk.service"
+
+
+def test_a_poll_carries_the_pc_and_its_devices_and_the_server_accepts_them(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent.socket, "gethostname", lambda: "station-1")
+    transport = FakeTransport([_jobs()])
+    station = CountingStation(
+        transport,
+        RecordingDevice(),
+        inventory=a_station_pc(tmp_path),
+        runs={"list-units": (0, "station-kiosk@1_1.service loaded active running x\n", "")},
+    )
+
+    station.run(rounds=1)
+
+    [(_, payload, _)] = transport.calls
+    assert payload["agent_version"] == "1.1"
+    assert payload["station"] == {
+        "hostname": "station-1",
+        "uptime_seconds": 273600,
+        "kiosk_units": ["1_1"],
+    }
+    assert clean_station(payload["station"]) == payload["station"]
+    assert len(payload["devices"]) == 4
+    # The 1.0 block stays for a server that has not been updated.
+    assert payload["printer"]["present"] is True
+    assert station.argvs == [
+        [
+            agent.SYSTEMCTL,
+            "list-units",
+            "--plain",
+            "--no-legend",
+            "--state=active",
+            "station-kiosk*",
+        ]
+    ]
+
+
+def test_a_pc_whose_systemctl_refuses_reports_no_kiosk_rather_than_failing():
+    station = CountingStation(
+        FakeTransport([_jobs()]), RecordingDevice(), runs={"list-units": (1, "", "no bus")}
+    )
+
+    assert station.station_facts()["kiosk_units"] == []
+
+
+def test_this_release_is_the_one_the_server_reads_devices_from():
+    assert reports_devices(agent.AGENT_VERSION)
+    assert not reports_devices("1.0")
+
+
+# ---- A job names its printer by serial
+
+
+def _lp(tmp_path: Path, monkeypatch, serials: dict[int, str]) -> Path:
+    """`/sys/class/usbmisc/lp<n>/device/../serial` and `/dev/usb/lp<n>`, in tmp."""
+    sys_root = tmp_path / "usbmisc"
+    dev_root = tmp_path / "dev"
+    dev_root.mkdir()
+    for n, serial in serials.items():
+        usb_device = tmp_path / f"usbdev{n}"
+        (usb_device / "iface").mkdir(parents=True)
+        (usb_device / "serial").write_text(serial + "\n")
+        (sys_root / f"lp{n}").mkdir(parents=True)
+        (sys_root / f"lp{n}" / "device").symlink_to(usb_device / "iface")
+        (dev_root / f"lp{n}").write_text("")
+    monkeypatch.setattr(agent, "USB_SYS_ROOT", sys_root)
+    monkeypatch.setattr(agent, "USB_DEV_ROOT", dev_root)
+    return dev_root
+
+
+class OpenRecorder(RecordingDevice):
+    """Keeps the path the write opened, so the test sees which node was chosen."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__()
+        self.path = path
+        self.opened: list[str] = []
+
+    def _open(self, path: str) -> int:
+        self.opened.append(path)
+        return super()._open(path)
+
+
+def _serial_job(serial: str) -> dict:
+    job = _job(b"^L\r\nE\r\n")
+    job["serial"] = serial
+    return job
+
+
+def test_a_job_with_a_serial_goes_to_the_node_that_carries_it(tmp_path, monkeypatch):
+    """Two Godex on one PC: the job names which one, and the config is not asked."""
+    dev = _lp(tmp_path, monkeypatch, {0: "AAA111", 1: "254607F6"})
+    device = OpenRecorder("/dev/godex_assembly")
+    station = CountingStation(FakeTransport([OK_ACK]), device)
+
+    station.handle(_serial_job("254607F6"))
+
+    assert device.opened == [str(dev / "lp1")]
+    assert station.transport.acks() == [{"status": "printed", "error": ""}]
+
+
+def test_a_serial_this_pc_does_not_see_acks_not_attached_and_opens_nothing(tmp_path, monkeypatch):
+    _lp(tmp_path, monkeypatch, {0: "AAA111"})
+    device = OpenRecorder("/dev/godex_assembly")
+    station = CountingStation(FakeTransport([OK_ACK]), device)
+
+    station.handle(_serial_job("254607F6"))
+
+    assert device.opened == []
+    assert station.transport.acks() == [{"status": "failed", "error": agent.NOT_ATTACHED_ERROR}]
+
+
+def test_a_serial_overrides_a_pc_configured_for_mock(tmp_path, monkeypatch):
+    """The 26.09 table: the config says MOCK, the server chose a real Godex."""
+    dev = _lp(tmp_path, monkeypatch, {0: "254607F6"})
+    device = OpenRecorder(agent.MOCK_DEVICE)
+    station = CountingStation(FakeTransport([OK_ACK]), device)
+
+    station.handle(_serial_job("254607F6"))
+
+    assert device.opened == [str(dev / "lp0")]
+
+
+def test_a_job_without_a_serial_still_goes_to_the_configured_device(tmp_path, monkeypatch):
+    """A card made before «С»: the plant's one enrolled PC keeps printing."""
+    _lp(tmp_path, monkeypatch, {0: "254607F6"})
+    device = OpenRecorder("/dev/godex_assembly")
+    station = CountingStation(FakeTransport([OK_ACK]), device)
+
+    station.handle(_job(b"data"))
+
+    assert device.opened == ["/dev/godex_assembly"]
+
+
+# ---- The two acts
+
+
+def _commands(*commands: dict) -> tuple[int, dict]:
+    return (200, {"status": "success", "data": {"jobs": [], "commands": list(commands)}})
+
+
+def _command_acks(transport: FakeTransport) -> list[tuple[str, dict]]:
+    return [(path, payload) for path, payload, _ in transport.calls if "/commands/" in path]
+
+
+def test_restart_kiosk_restarts_exactly_the_active_kiosk_units_and_acks_done():
+    transport = FakeTransport([_commands({"id": "c1", "kind": "restart_kiosk"}), OK_ACK])
+    station = CountingStation(
+        transport,
+        RecordingDevice(),
+        runs={
+            "list-units": (
+                0,
+                "station-kiosk@1_1.service loaded active running x\n"
+                "station-kiosk@1_2.service loaded active running x\n",
+                "",
+            )
+        },
+    )
+
+    station.poll_once()
+
+    assert [
+        agent.SYSTEMCTL,
+        "restart",
+        "station-kiosk@1_1.service",
+        "station-kiosk@1_2.service",
+    ] in station.argvs
+    assert _command_acks(transport) == [
+        ("/api/v1/agent/commands/c1/ack", {"status": "done", "error": ""})
+    ]
+
+
+def test_restart_kiosk_on_a_pc_without_one_says_so_and_runs_nothing():
+    transport = FakeTransport([_commands({"id": "c2", "kind": "restart_kiosk"}), OK_ACK])
+    station = CountingStation(transport, RecordingDevice())
+
+    station.poll_once()
+
+    assert not any(argv[1] == "restart" for argv in station.argvs)
+    assert _command_acks(transport) == [
+        ("/api/v1/agent/commands/c2/ack", {"status": "failed", "error": agent.NO_KIOSK_ERROR})
+    ]
+
+
+def test_a_refused_restart_is_acked_in_systemds_own_words():
+    transport = FakeTransport([_commands({"id": "c3", "kind": "restart_kiosk"}), OK_ACK])
+    station = CountingStation(
+        transport,
+        RecordingDevice(),
+        runs={
+            "list-units": (0, "station-kiosk.service loaded active running x\n", ""),
+            "restart": (4, "", "Access denied\n"),
+        },
+    )
+
+    station.poll_once()
+
+    assert _command_acks(transport) == [
+        ("/api/v1/agent/commands/c3/ack", {"status": "failed", "error": "Access denied"})
+    ]
+
+
+def test_reboot_is_acked_before_the_pc_goes_down():
+    """Once the call succeeds nobody is left to say so."""
+    order: list[str] = []
+    transport = FakeTransport([_commands({"id": "c4", "kind": "reboot"}), OK_ACK])
+
+    class OrderedStation(CountingStation):
+        def ack_command(self, command_id: str, status: str, error: str = "") -> None:
+            order.append(f"ack {status}")
+            super().ack_command(command_id, status, error)
+
+        def _run(self, argv: list[str]) -> tuple[int, str, str]:
+            if argv[1] == "reboot":
+                order.append("reboot")
+            return super()._run(argv)
+
+    station = OrderedStation(transport, RecordingDevice())
+
+    station.poll_once()
+
+    assert order == ["ack done", "reboot"]
+    assert [agent.SYSTEMCTL, "reboot"] in station.argvs
+
+
+def test_labels_in_the_same_answer_print_before_any_command():
+    order: list[str] = []
+    answer = (
+        200,
+        {
+            "status": "success",
+            "data": {"jobs": [_job(b"data")], "commands": [{"id": "c5", "kind": "reboot"}]},
+        },
+    )
+
+    class OrderedStation(CountingStation):
+        def ack(self, job_id: str, status: str, error: str = "") -> None:
+            order.append("label")
+            super().ack(job_id, status, error)
+
+        def _run(self, argv: list[str]) -> tuple[int, str, str]:
+            order.append(argv[1])
+            return super()._run(argv)
+
+    station = OrderedStation(FakeTransport([answer, OK_ACK]), RecordingDevice())
+
+    station.poll_once()
+
+    assert order.index("label") < order.index("reboot")
+
+
+def test_an_unknown_command_is_refused_and_runs_nothing():
+    transport = FakeTransport([_commands({"id": "c6", "kind": "rm -rf /"}), OK_ACK])
+    station = CountingStation(transport, RecordingDevice())
+
+    station.poll_once()
+
+    assert not any(argv[1] in ("restart", "reboot") for argv in station.argvs)
+    assert _command_acks(transport) == [
+        (
+            "/api/v1/agent/commands/c6/ack",
+            {"status": "failed", "error": agent.UNKNOWN_COMMAND_ERROR},
+        )
+    ]
+
+
+def test_the_seam_answers_127_when_the_program_is_missing(tmp_path, monkeypatch):
+    station = agent.Station(
+        FakeTransport([OK_ACK]),  # type: ignore[arg-type]
+        RecordingDevice(),
+        "k",
+        agent.Inventory(NOWHERE, NOWHERE, NOWHERE),
+    )
+
+    code, out, err = station._run([str(tmp_path / "no-such-systemctl"), "reboot"])
+
+    assert (code, out) == (127, "")
+    assert err

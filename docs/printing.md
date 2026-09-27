@@ -615,7 +615,13 @@ cards and a PC is enrolled before a printer is ever plugged into it. The outbox,
 the issued ids are keyed by the PC, and **a job carries `serial`** — the card's `usb_serial` —
 so an agent 1.1 finds the node by the printer's own serial, and two Godex on one PC are two cards
 and one poll. An empty serial is a card made before «С», and the agent then writes to its
-configured device as 1.0 did.
+configured device as 1.0 did. A serial no node on the PC carries is not guessed at: the agent
+opens nothing and acks `printer not attached` (`NOT_ATTACHED_ERROR`, «С-1»), and `dispatch` turns
+it into the second sentence this server owns beside the stall — «Принтер столу «…» не підключено
+до ПК — перевірте кабель USB і живлення принтера.» The serial also outranks a configured `MOCK`,
+so the 26.09 table prints on paper the moment its Godex is attached. `bootstrap.sh` no longer
+dies without a Godex: it installs, enrols and reports, and the udev rule is written only when a
+printer is already plugged in (`scripts/station-agent/install.md`).
 
 **The printer that finds itself (П-11).** Agent 1.1 reports every USB device and display on its
 PC with each poll (`services/device_inventory.py`, table `station_devices`). A Godex attached to

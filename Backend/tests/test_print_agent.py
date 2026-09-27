@@ -627,6 +627,20 @@ async def test_a_head_that_stopped_taking_bytes_names_paper_and_not_the_cable(mo
     await told
 
 
+async def test_a_printer_the_pc_does_not_see_names_the_cable(monkeypatch):
+    """Agent 1.1 («С-1»): the job's serial is on no node of the PC."""
+    monkeypatch.setattr(agents, "ACK_TIMEOUT_SECONDS", 1.0)
+    told = asyncio.create_task(station(PC, [("failed", "printer not attached")]))
+
+    with pytest.raises(agents.AgentPrintError) as raised:
+        await agents.dispatch(PC, "st_x", LABEL, b"^L\r\nE\r\n", "0000000001", serial="254607F6")
+
+    assert str(raised.value) == (
+        f"Принтер столу «{LABEL}» не підключено до ПК — перевірте кабель USB і живлення принтера."
+    )
+    await told
+
+
 async def test_a_station_that_says_nothing_is_named_in_the_refusal(monkeypatch):
     monkeypatch.setattr(agents, "ACK_TIMEOUT_SECONDS", 0.1)
 

@@ -222,3 +222,9 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/timeutils.py` — pure: Kyiv-aware time, and nothing naive — `now_kyiv`, `today_kyiv`
 - `Backend/core/trainee_policy.py` — pure: when a trial is over, and which post it may end on — `promotion_refusal`
 - `Backend/core/worker_status.py` — pure: the one status a card shows, derived from the archive fields
+
+## Backend — the station agent (`Backend/station_agent/`)
+
+Copied to a table's PC alone; standard library only; never imported by the server.
+
+- `Backend/station_agent/agent.py` — the table PC's side: reports the PC and every USB device and display on it, prints the jobs by serial, runs the two acts the site may ask — `Inventory`, `Station.poll_once`, `Station.command`, `Device.write`

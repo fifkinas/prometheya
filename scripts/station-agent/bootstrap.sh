@@ -1,16 +1,21 @@
 #!/bin/bash
-# bootstrap.sh -- the whole print-agent install on a station PC, in one command.
+# bootstrap.sh -- the whole station-agent install on a table's PC, in one command.
 #
 #     sudo bash bootstrap.sh --hostname station-1 AB3K-7XQ2
 #
 # Everything install.md spells out step by step, done in order and checked:
 # python, the service user, the udev rule keyed on the printer's own serial
-# (read off the printer, not typed), the files, the config, the enrolment and
-# the unit. It exists because plugging a printer into a table's PC should not
-# be an eight-command procedure typed by whoever happens to be standing there
-# (owner, 19.09.2026). The server still cannot install anything by itself --
-# nothing on the plant connects TO a station -- so this is the shortest honest
-# form: one line, one password, on a PC that already exists.
+# (read off the printer, not typed) when a Godex is plugged in, the files, the
+# config, the enrolment and the unit. It exists because plugging a printer into
+# a table's PC should not be an eight-command procedure typed by whoever happens
+# to be standing there (owner, 19.09.2026). The server still cannot install
+# anything by itself -- nothing on the plant connects TO a station -- so this is
+# the shortest honest form: one line, one password, on a PC that already exists.
+#
+# Since agent 1.1 («С-1», 27.09.2026) no printer is needed at install: the
+# agent reports every USB device on the PC, a Godex plugged in later appears in
+# the panel with «Прикріпити», and a job names its printer by serial. The code
+# comes from «Додати ПК» (Принтери → Принтери столів), not from a printer card.
 #
 # Safe to run again: every step is a no-op when it is already done. Run it
 # without a code to install and configure only; enrol later with
@@ -28,7 +33,7 @@ CODE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --hostname) HOSTNAME_NEW="${2:-}"; shift 2 ;;
-        -h|--help)  sed -n '2,21p' "$0"; exit 0 ;;
+        -h|--help)  sed -n '2,26p' "$0"; exit 0 ;;
         *)          CODE="$1"; shift ;;
     esac
 done
@@ -42,9 +47,9 @@ for f in agent.py prometheya-agent prometheya-print-agent.service 99-godex.rules
 done
 
 # ---------------------------------------------------------------- 0. hostname
-# Before the agent ever enrols: the hostname is sent once, at enrolment, and
-# becomes the agent's name on the printer card. Renaming afterwards leaves the
-# card naming a PC that no longer exists.
+# Before the agent starts. Agent 1.1 sends the hostname on every poll, so the
+# panel follows a later rename by itself; what does not follow is the kiosk and
+# the X session below, which is why the rename is done here and not by hand.
 if [ -n "$HOSTNAME_NEW" ] && [ "$(hostnamectl --static)" != "$HOSTNAME_NEW" ]; then
     OLD="$(hostnamectl --static)"
     say "Renaming $OLD -> $HOSTNAME_NEW"
@@ -104,10 +109,13 @@ fi
 # this user's permission on the PC.
 usermod -aG lp printagent
 
-# ---------------------------------------------------------- 3. the udev rule
-# The serial is read off the printer, never typed: a wrong character here is a
-# rule that matches nothing, and the symptom is a station that cannot see a
-# printer that is plugged in and lit.
+# ------------------------------------------------ 3. the udev rule, if a Godex
+# Optional since agent 1.1: a job names its printer by serial and the agent
+# finds the node itself, so the symlink only serves a printer card made before
+# «С». Written when a Godex is plugged in now, skipped when none is -- the PC
+# still installs, enrols and reports, and the printer is attached from the
+# panel the moment it is plugged in. The serial is read off the printer, never
+# typed: a wrong character here is a rule that matches nothing.
 SERIAL=""
 for dev in /sys/class/usbmisc/lp*; do
     [ -e "$dev" ] || continue
@@ -117,17 +125,23 @@ for dev in /sys/class/usbmisc/lp*; do
     [ -n "$SERIAL" ] && break
 done
 if [ -z "$SERIAL" ]; then
-    printf '\nNo Godex found on USB. Plug the printer in, switch it on, and run this again.\n'
-    printf 'What the kernel sees now:\n'; lsusb || true
-    die "no printer"
+    say "No Godex on USB now -- installing without one"
+    printf 'Plug the printer in whenever it arrives: the panel shows it on this PC\n'
+    printf 'with «Прикріпити» within half a minute.\n'
+else
+    say "Godex serial $SERIAL"
+    sed "s/<SERIAL>/$SERIAL/" "$HERE/99-godex.rules" > /etc/udev/rules.d/99-godex.rules
+    udevadm control --reload
+    udevadm trigger
+    for _ in 1 2 3 4 5; do [ -e /dev/godex_assembly ] && break; sleep 1; done
+    if [ -e /dev/godex_assembly ]; then
+        ls -l /dev/godex_assembly
+    else
+        # Not fatal any more: the agent prints by serial without the symlink.
+        printf '\n/dev/godex_assembly did not appear -- the agent prints by serial anyway.\n'
+        printf "To see why: udevadm info -a -n /dev/usb/lp0\n"
+    fi
 fi
-say "Godex serial $SERIAL"
-sed "s/<SERIAL>/$SERIAL/" "$HERE/99-godex.rules" > /etc/udev/rules.d/99-godex.rules
-udevadm control --reload
-udevadm trigger
-for _ in 1 2 3 4 5; do [ -e /dev/godex_assembly ] && break; sleep 1; done
-[ -e /dev/godex_assembly ] || die "/dev/godex_assembly did not appear -- check 'udevadm info -a -n /dev/usb/lp0'"
-ls -l /dev/godex_assembly
 
 # ------------------------------------------------------------- 4. the files
 say "Installing the agent"
@@ -139,15 +153,18 @@ install -m 0644 "$HERE/prometheya-print-agent.service" /etc/systemd/system/prome
 systemctl daemon-reload
 
 # The config is written, not copied: the serial the rule was keyed on is also
-# the agent's fallback when the symlink is missing. An existing file is left
-# alone -- somebody may have pointed it at a second printer by hand.
+# the agent's fallback for a job that names no printer. Without a Godex it is
+# the server line alone. An existing file is left alone -- somebody may have
+# pointed it at a second printer by hand.
 if [ ! -f /etc/prometheya-agent/agent.toml ]; then
     {
         printf '# Written by bootstrap.sh. The page that explains every line:\n'
         printf '# scripts/station-agent/install.md\n'
         printf 'server = "https://svarog.net.ua"\n'
-        printf 'device = "/dev/godex_assembly"\n'
-        printf 'serial = "%s"\n' "$SERIAL"
+        if [ -n "$SERIAL" ]; then
+            printf 'device = "/dev/godex_assembly"\n'
+            printf 'serial = "%s"\n' "$SERIAL"
+        fi
     } > /etc/prometheya-agent/agent.toml
     chown printagent:printagent /etc/prometheya-agent/agent.toml
     chmod 0640 /etc/prometheya-agent/agent.toml
@@ -181,5 +198,6 @@ systemctl is-active --quiet prometheya-print-agent \
     || die "the unit is not running -- journalctl -u prometheya-print-agent -n 40"
 systemctl status prometheya-print-agent --no-pager -n 10 || true
 
-printf "\nDone. The printer card in the panel turns to «на зв'язку · принтер видно»\n"
-printf "within half a minute. Press «Тестовий друк» there.\n"
+printf "\nDone. Within half a minute the PC turns «на зв'язку» in the panel\n"
+printf "(Принтери → Принтери столів), with every device plugged into it. A Godex\n"
+printf "not yet on a card shows «Прикріпити»; once attached, press «Тестовий друк».\n"

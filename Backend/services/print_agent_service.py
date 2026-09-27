@@ -106,6 +106,16 @@ def pc_name(agent: PrintAgent) -> str:
     return agent.label_uk or agent.hostname or f"ПК №{agent.id}"
 
 
+# The agent's own words for its two known failures (`station_agent/agent.py`,
+# `STALLED_ERROR` and `NOT_ATTACHED_ERROR`); `dispatch` turns each into a
+# sentence the person at the table can act on.
+AGENT_STALLED = "write stalled"
+AGENT_NOT_ATTACHED = "printer not attached"
+NOT_ATTACHED_DETAIL = (
+    "Принтер столу «{label}» не підключено до ПК — перевірте кабель USB і живлення принтера."
+)
+
+
 class AgentPrintError(OSError):
     """A station printer refused a run, in the agent's own words.
 
@@ -539,15 +549,18 @@ async def dispatch(
     except AgentPrintError as exc:
         if run_id is not None:
             abort_run(run_id)
-        # The one failure text this server owns a sentence for: the agent
-        # reports a head that stopped taking bytes, and the repair is paper, the
-        # head cover or the pause button -- not the cable it would otherwise
-        # send somebody to check.
-        if "write stalled" in str(exc):
+        # The two failure texts this server owns a sentence for. A head that
+        # stopped taking bytes: the repair is paper, the head cover or the
+        # pause button -- not the cable it would otherwise send somebody to
+        # check. And («С-1») a job whose serial no node on the PC carries: the
+        # printer is unplugged or switched off, and the cable is the repair.
+        if AGENT_STALLED in str(exc):
             raise AgentPrintError(
                 f"Принтер столу «{label}» не приймає дані: перевірте папір, "
                 f"кришку головки і паузу на принтері."
             ) from None
+        if AGENT_NOT_ATTACHED in str(exc):
+            raise AgentPrintError(NOT_ATTACHED_DETAIL.format(label=label)) from None
         raise
     finally:
         _futures.pop(job_id, None)
