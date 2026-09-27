@@ -349,6 +349,20 @@ the server first. Everything from Р-M1 on stays on dev for its own window.
 | С-3 | «Пристрої»: one page, every PC and what hangs on it, renamed where it stands; «Принтери столів» regrouped PC → printers with the new-printer band and the MOCK state; «Додати ПК» inline, «Прикріпити» a sheet with the table and the roll; the page refetches on the `devices` push only; a devices category in the global search; the frontend now knows `agent_mock` (С-2 emitted it before the schemas did) | on dev | 27.09.2026 |
 | С-4 | Two acts from the site — restart the kiosk, reboot the PC — through a polkit rule that allows the agent exactly those two and nothing else; the polkit read-back on station-1 is owed before the buttons are used there | on dev | 27.09.2026 |
 
+## Batch Т — the table is a tablet (27.09.2026)
+
+The owner's final workstation, designed on Fable on 27.09.2026 after Batch С was pushed: a tablet in a locked metal box on a mount runs the station page as a kiosk, the person's badge on the table's scanner seats them and opens their cabinet on that screen, the printer stands on the network, and the monitor, keyboard, mouse and mini-PC leave the table. Cameras are a separate future system (recorded in `docs/future-ideas.md`, nothing here). Nothing is built; the pilot's two tablets are the first purchase. One migration at the tail of the chain after С's `c6e2a9d4f871` (harness `[44/45]`). The design is the plan file's «Batch Т».
+
+| # | What | Status | Date |
+|---|---|---|---|
+| Т-0 | The kit of a table, final: tablet in a locked box on a fixed tilt (production benches) or a gas-spring arm (shared points), its own scanner, a charger, a Godex on Ethernet where the table prints; a mixed fleet by bench — Galaxy Tab Active5 (glove touch, pogo charging, «No Battery Mode») at welding, soldering and ВТК, Galaxy Tab A11+ 11″ at assembly and packing; tablets on Wi-Fi, printers on a drop | planned | 27.09.2026 |
+| Т-1 | The badge: a `worker_badges` token that exists on paper and nowhere else, printed as the `badge` label kind on the 30 × 20 roll, issued and reissued from the dossier and the foreman's phone; scanned at a table it is the З-5b seat with the person's session, no typing; a table session (`worker_sessions.station_code`) never opens pay | planned | 27.09.2026 |
+| Т-2 | The table tablet: `/station/<code>` grows the scan classifier (serial, badge, table sticker), the person's cabinet in a panel (own table, print, instructions), a 180-s idle lock, a seat change by a second badge; the tablet's heartbeat into `station_tablets` and a «Планшети» group on «Пристрої» with the battery, the offline notice and two acts over the station socket | planned | 27.09.2026 |
+| Т-3 | `TRANSPORT_TCP`: a printer card with an address, raw 9100, `~S,CHECK` before every run and in the condition poller as for USB, `^XGET,CONFIG` on the test print, `printer_appeared` / `printer_lost` from the checks; the plant's five USB printers untouched | planned | 27.09.2026 |
+| Т-4 | The tablet's install: one Fully Kiosk settings file, one `install.md` (Device Owner by one `adb` command at the bench, the unlock once, the acceptance list); no MDM until twenty tablets | planned | 27.09.2026 |
+| Т-5 | What leaves the table: the three mini-PCs become the И-2 warm standby, the USB print host and the spare; the monitors are not bought; the shopping list and the network docs rewritten | planned | 27.09.2026 |
+| Т-6 | The pilot: an Active5 on the fixed tilt at soldering and an A11+ in a box on the arm at assembly, two weeks, six measured numbers (charge under load, the wedge through Android, Wi-Fi under welding, glare and reach, the cookie after a restart, a hundred labels over TCP); buy list ≈ ₴61,000 (гипотеза, prices of 27.09.2026) — owner-gated | planned (hardware) | 27.09.2026 |
+
 ## Batch И — infrastructure
 
 | Item | What | Status | Date |

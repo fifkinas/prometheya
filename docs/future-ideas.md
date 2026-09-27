@@ -157,10 +157,22 @@ the station PIN of З-5b, or accepted as identification-not-authentication with 
 happens when somebody scans another person's badge; and whether the phone path stays for the people
 who prefer it. The owner's K2 tablet-with-camera is the other answer to the same question.
 
+**Answered 27.09.2026 (Batch Т, Т-1 in the plan file and `docs/roadmap.md`):** the badge carries a
+secret of its own — a token that exists on the paper and as a hash in `worker_badges`, never the
+payroll number — so a scanned badge is the З-5b seat with the person's session and no typing; a lost
+badge dies when a new one is printed; another person's badge is a seat change with the sitting person
+named first; the phone path stays. Nothing of it is built yet.
+
 ---
 
 ## Recorded, no work implied
 
-- A tablet with a camera at every table (the owner's K2), which would change both questions above.
+- A tablet at every table (the owner's K2) — designed 27.09.2026 as Batch Т (`docs/roadmap.md`): the
+  tablet runs the station page, the badge seats the person, the printer is on the network.
+- **Cameras over the people (owner, 27.09.2026):** «абсолютно отдельная система на отдельных
+  коммутаторах» — a camera above each person that films only them, on its own switches and its own
+  network, later with an AI reading of what the person is doing that reaches the foreman. Not part of
+  Batch Т and not a tablet feature: the tablet's front camera records nothing and is used, at most,
+  for the kiosk's local wake-on-motion, off by default. No work implied until the owner opens it.
 - Access points beyond one per zone, bought only when a node's client list in a peak shift passes
   roughly thirty devices — read from the mesh app, never assumed (`docs/network-pilot.md`).
