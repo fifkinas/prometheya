@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import type { StaffMember } from '@/api/admin.api';
+import { devicesApi } from '@/api/devices.api';
 import { directorApi, type Material } from '@/api/director.api';
 import { staffApi } from '@/api/staff.api';
 import { directorKeys, staffKeys } from '@/api/queryKeys';
@@ -10,6 +11,7 @@ import { compareWorkers } from '@/lib/roles';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
 import { sectionLabel, type TabId } from './nav';
+import { KIND_WORD } from './sections/devices/words';
 
 /** Where a hit lives, and what has to happen to get there. */
 export interface SearchTarget {
@@ -91,6 +93,7 @@ export default function GlobalSearch({
     const canSeeWarehouse = can('view_warehouse', 'warehouse');
     const canSeePosts = can('manage_posts', 'main');
     const canSeePrinters = can('manage_printers', 'printers');
+    const canSeeDevices = can('manage_devices', 'devices');
 
     const { data: batteries = [] } = useQuery({
         queryKey: directorKeys.batteries(),
@@ -108,6 +111,15 @@ export default function GlobalSearch({
         queryKey: staffKeys.printers(),
         queryFn: staffApi.getPrinters,
         enabled: isOpen && canSeePrinters,
+    });
+
+    // «С-3»: a PC by its site name or hostname, a device by its name, serial
+    // or the maker's words — the serial is what somebody reads off a scanner's
+    // sticker when it stops working.
+    const { data: devicePage } = useQuery({
+        queryKey: staffKeys.devices(),
+        queryFn: devicesApi.getDevices,
+        enabled: isOpen && canSeeDevices,
     });
 
     // The post under a name in the results. Gated like everything else in this
@@ -217,6 +229,37 @@ export default function GlobalSearch({
             );
         }
 
+        if (canSeeDevices) {
+            const pcs = devicePage?.pcs ?? [];
+            add('devices', [
+                ...pcs
+                    .filter(
+                        (pc) =>
+                            fold(pc.name).includes(needle) || fold(pc.hostname).includes(needle),
+                    )
+                    .map((pc) => ({
+                        id: `pc-${pc.agent_id}`,
+                        title: pc.name,
+                        hint: pc.label_uk && pc.hostname ? `ПК ${pc.hostname}` : 'ПК столу',
+                        section: 'devices' as const,
+                    })),
+                ...pcs.flatMap((pc) =>
+                    pc.devices
+                        .filter((d) =>
+                            [d.name, d.serial ?? '', d.product ?? '', d.manufacturer ?? ''].some(
+                                (text) => fold(text).includes(needle),
+                            ),
+                        )
+                        .map((d) => ({
+                            id: `device-${d.id}`,
+                            title: d.name,
+                            hint: `${KIND_WORD[d.kind]} на ПК «${pc.name}»${d.present ? '' : ', відсутній'}`,
+                            section: 'devices' as const,
+                        })),
+                ),
+            ]);
+        }
+
         return found;
     }, [
         query,
@@ -225,11 +268,13 @@ export default function GlobalSearch({
         materials,
         posts,
         printerData,
+        devicePage,
         canSeePeople,
         canSeeBatteries,
         canSeeWarehouse,
         canSeePosts,
         canSeePrinters,
+        canSeeDevices,
         specLabel,
     ]);
 
@@ -298,7 +343,11 @@ export default function GlobalSearch({
                     type="search"
                     autoComplete="off"
                     aria-label="Пошук по панелі керування"
-                    placeholder="Людина, батарея, матеріал, посада, принтер…"
+                    placeholder={
+                        canSeeDevices
+                            ? 'Людина, батарея, матеріал, посада, принтер, ПК…'
+                            : 'Людина, батарея, матеріал, посада, принтер…'
+                    }
                     value={query}
                     onChange={(e) => retype(e.target.value)}
                     onKeyDown={onKeyDown}

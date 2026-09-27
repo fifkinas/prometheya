@@ -108,6 +108,25 @@ describe('useDashboardChannel', () => {
         });
     });
 
+    it('with a reason, refetches only on the updates that name it', () => {
+        const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+        renderHook(() => useDashboardChannel(['staff', 'printers', 'devices'], true, 'devices'), {
+            wrapper: wrapper(queryClient),
+        });
+
+        const socket = FakeSocket.instances[0]!;
+        socket.open();
+        // A working day's attendance pushes must not refetch forty PCs.
+        socket.receive({ type: 'dashboard_update', reason: 'attendance' });
+        socket.receive({ type: 'dashboard_update' });
+        expect(invalidate).not.toHaveBeenCalled();
+
+        socket.receive({ type: 'dashboard_update', reason: 'devices' });
+        expect(invalidate).toHaveBeenCalledTimes(1);
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: ['staff', 'printers', 'devices'] });
+    });
+
     it('counts the channel as live only after the subscription is confirmed', () => {
         const { result } = renderHook(() => useDashboardChannel(['director'], true), {
             wrapper: wrapper(queryClient),

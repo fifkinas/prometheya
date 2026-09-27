@@ -600,6 +600,9 @@ export const PrinterProbeSchema = z.object({
         'agent_pending',
         'agent_offline',
         'agent_no_device',
+        // «С-2»: the table's PC is configured to emulate. A run is refused
+        // with a sentence unless this is a bench.
+        'agent_mock',
     ]),
     device: z.string(),
 });
@@ -638,31 +641,6 @@ export const KioskPasswordStatusSchema = z.object({
     updated_at: z.string().nullable(),
 });
 export type KioskPasswordStatus = z.infer<typeof KioskPasswordStatusSchema>;
-
-/**
- * One card in «Принтери столів» («М-6»): the machine, the PC that holds it and
- * the tables that print on it.
- *
- * The tables are named rather than counted, because «which table stops printing
- * if I revoke this» is the question somebody asks before pressing «Відкликати».
- */
-export const StationPrinterSchema = z.object({
-    agent_id: z.number().int(),
-    printer_code: z.string(),
-    printer_label: z.string(),
-    /** What the PC calls itself, learned at enrolment. Empty until then. */
-    hostname: z.string(),
-    agent_version: z.string().nullable(),
-    state: PrinterProbeSchema.shape.state,
-    device: z.string(),
-    last_seen_at: z.string().nullable(),
-    enrolled_at: z.string().nullable(),
-    registered_by_name: z.string(),
-    revoked_at: z.string().nullable(),
-    revoked_by_name: z.string().nullable(),
-    workplaces: z.array(z.object({ code: z.string(), label_uk: z.string() })),
-});
-export type StationPrinter = z.infer<typeof StationPrinterSchema>;
 
 /**
  * The enrolment code, on its way to the installer's hands.
@@ -1012,31 +990,11 @@ export const staffApi = {
     createPrinter: (payload: PrinterCreatePayload) =>
         api.post<{ status: string }>('/api/v1/admin/printers', payload),
 
-    /** «Принтери столів»: every machine that prints through a table's own PC. */
-    getStationPrinters: async (): Promise<StationPrinter[]> => {
-        const data = await api.get<{ status: string; data?: unknown }>(
-            '/api/v1/admin/printers/agents',
-        );
-        return validateList(StationPrinterSchema, data.data ?? [], 'admin/printers/agents');
-    },
-
-    /**
-     * The printer beside one table, its agent row and the code that enrols it —
-     * one press, because they are one act.
-     */
-    addStationPrinter: async (workplaceId: number, roll: string): Promise<EnrollmentCode> => {
-        const data = await api.post<{ status: string; data?: unknown }>(
-            '/api/v1/admin/printers/agents',
-            { workplace_id: workplaceId, roll },
-        );
-        return validate(EnrollmentCodeSchema, data.data, 'admin/printers/agents/create');
-    },
-
     /** Stop that station printing. Undone by a new code, never by undoing this. */
     revokePrintAgent: (agentId: number) =>
         api.post<{ status: string }>(`/api/v1/admin/printers/agents/${agentId}/revoke`, {}),
 
-    /** A fresh code for the same printer — after a revoke, or a key nobody can find. */
+    /** A fresh code for the same PC — after a revoke, or a key nobody can find. */
     newEnrollmentCode: async (agentId: number): Promise<EnrollmentCode> => {
         const data = await api.post<{ status: string; data?: unknown }>(
             `/api/v1/admin/printers/agents/${agentId}/enrollment-code`,

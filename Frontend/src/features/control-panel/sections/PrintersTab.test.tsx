@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import PrintersTab from './PrintersTab';
+import { devicesApi } from '@/api/devices.api';
 import { productionApi } from '@/api/production.api';
 import { staffApi, type PrintersPayload } from '@/api/staff.api';
 
@@ -21,12 +22,17 @@ vi.mock('@/api/staff.api', () => ({
         getKioskPassword: vi.fn(),
         changeKioskPassword: vi.fn(),
         resetKioskPassword: vi.fn(),
-        // «Принтери столів» sits on this tab and asks for its own list («М-6»).
-        getStationPrinters: vi.fn(),
-        addStationPrinter: vi.fn(),
         newEnrollmentCode: vi.fn(),
         revokePrintAgent: vi.fn(),
     },
+}));
+
+// «Принтери столів» sits on this tab and asks for its own list: the PCs and
+// their printers, since «С-3» from the devices module.
+// Not the real module under the mock: it reads its schemas off staff.api,
+// which this file replaces whole.
+vi.mock('@/api/devices.api', () => ({
+    devicesApi: { getStationPrinters: vi.fn(), addPc: vi.fn(), attach: vi.fn() },
 }));
 
 vi.mock('@/api/production.api', () => ({
@@ -138,7 +144,7 @@ beforeEach(() => {
     });
     vi.mocked(staffApi.changeKioskPassword).mockResolvedValue({ status: 'success' });
     vi.mocked(staffApi.resetKioskPassword).mockResolvedValue({ status: 'success' });
-    vi.mocked(staffApi.getStationPrinters).mockResolvedValue([]);
+    vi.mocked(devicesApi.getStationPrinters).mockResolvedValue({ pcs: [], cards_without_pc: [] });
     vi.mocked(productionApi.getWorkplaces).mockResolvedValue([]);
 });
 

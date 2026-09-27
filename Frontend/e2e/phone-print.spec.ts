@@ -16,7 +16,21 @@ interface AgentJob {
     /** The serial the label is for: `dispatch` titles a unit job with it. */
     title: string;
     ezpl_b64: string;
+    /** The Godex the job is for, by the serial the PC reported («С-2»). */
+    serial?: string;
 }
+
+/** The Godex this PC reports: what agent 1.1 reads off sysfs for a G500. */
+const GODEX_SERIAL = 'E2EGODEX1';
+const GODEX = {
+    bus_path: '1-1.3',
+    vendor_id: '195f',
+    product_id: '0001',
+    manufacturer: 'Godex',
+    product: 'G500',
+    serial: GODEX_SERIAL,
+    interfaces: [{ class: '07', protocol: '02' }],
+};
 
 /**
  * The print agent of «М-2», as much of it as this flow needs: it polls, it is
@@ -55,7 +69,7 @@ class StationAgent {
     /** Trade the panel's one-time code for the key this station would keep. */
     static async enrol(api: APIRequestContext, code: string): Promise<StationAgent> {
         const response = await api.post(`${BACKEND_URL}/api/v1/agent/enroll`, {
-            data: { code, hostname: 'e2e-asm-pc', agent_version: 'e2e' },
+            data: { code, hostname: 'e2e-asm-pc', agent_version: '1.1' },
         });
         expect(response.status(), await response.text()).toBe(200);
         const body = (await response.json()) as { data: { agent_id: number; key: string } };
@@ -89,9 +103,13 @@ class StationAgent {
         while (!this.stopped) {
             const polled = await this.api.post(`${BACKEND_URL}/api/v1/agent/poll`, {
                 headers: this.headers,
+                // Agent 1.1 («С-1»): the PC and every device on it, the Godex
+                // among them — which is how the panel learns it exists.
                 data: {
-                    printer: { present: true, device: '/dev/godex_e2e', serial: 'E2E-GODEX' },
-                    agent_version: 'e2e',
+                    printer: { present: true, device: '', serial: '' },
+                    agent_version: '1.1',
+                    station: { hostname: 'e2e-asm-pc', uptime_seconds: 60, kiosk_units: [] },
+                    devices: [GODEX],
                 },
                 // The server holds the request itself; this is only a net under
                 // it, so an abort never races a job out of the outbox.
@@ -106,6 +124,9 @@ class StationAgent {
                 // serial is committed, and an empty payload would mean the run
                 // reported paper for nothing.
                 expect(Buffer.from(job.ezpl_b64, 'base64').byteLength).toBeGreaterThan(0);
+                // The job names the Godex the PC reported, so a PC with two
+                // printers prints on the one the table's card holds.
+                expect(job.serial).toBe(GODEX_SERIAL);
                 const status = this.scripted.shift() ?? 'printed';
                 this.handled.push(job.title);
                 const acked = await this.api.post(
@@ -134,28 +155,60 @@ test('an assembler prints from their own phone, and finishes a run the printer d
     const table = seed.workplaces.print;
     const assembler = seed.people.assembler;
 
-    // The setup is «Додати принтер столу», through the routes the panel's card
-    // calls rather than through the card: the card has its own component tests,
-    // and what this flow exists to prove starts at the phone. Three rows and one
-    // secret in one press — the printer, its agent, and the pointer that makes
-    // this table print on it.
+    // The setup is «С»'s: «Додати ПК», the PC reports the Godex plugged into it,
+    // «Прикріпити» — through the routes the panel's cards call rather than
+    // through the cards, which have their own component tests; what this flow
+    // exists to prove starts at the phone. Nobody types a serial: the one the
+    // job carries is the one the PC reported.
     const office = await desk(browser, seed.people.admin.cookie);
-    const created = await office.request.post('/api/v1/admin/printers/agents', {
-        data: { workplace_id: table.id, roll: '58x40' },
+    const created = await office.request.post('/api/v1/admin/devices/agents', {
+        data: { label_uk: 'ПК стола друку e2e' },
     });
     expect(created.status(), await created.text()).toBe(200);
-    const printer = (
-        (await created.json()) as {
-            data: { printer_code: string; printer_label: string; enrollment_code: string };
-        }
-    ).data;
-    expect(printer.printer_code).toBe(`st_${table.code}`);
-    await office.context().close();
+    const pc = ((await created.json()) as { data: { agent_id: number; enrollment_code: string } })
+        .data;
 
-    const agent = await StationAgent.enrol(request, printer.enrollment_code);
+    const agent = await StationAgent.enrol(request, pc.enrollment_code);
     agent.start();
 
     try {
+        // The first poll carries the Godex; the panel lists it as new until a
+        // card holds it.
+        let godexId = 0;
+        await expect
+            .poll(
+                async () => {
+                    const listed = await office.request.get('/api/v1/admin/printers/agents');
+                    const body = (await listed.json()) as {
+                        data: {
+                            pcs: {
+                                agent_id: number;
+                                new_printers: { id: number; serial: string }[];
+                            }[];
+                        };
+                    };
+                    const mine = body.data.pcs.find((row) => row.agent_id === pc.agent_id);
+                    godexId = mine?.new_printers.find((d) => d.serial === GODEX_SERIAL)?.id ?? 0;
+                    return godexId;
+                },
+                { intervals: [1_000], timeout: 30_000 },
+            )
+            .toBeGreaterThan(0);
+
+        const attached = await office.request.post(`/api/v1/admin/devices/${godexId}/attach`, {
+            data: { workplace_id: table.id, roll: '58x40' },
+        });
+        expect(attached.status(), await attached.text()).toBe(200);
+        const printer = (
+            (await attached.json()) as {
+                data: { printer_code: string; printer_label: string; adopted: boolean };
+            }
+        ).data;
+        // The code no longer names a table: a printer moves with its PC.
+        expect(printer.printer_code).toMatch(/^st_\d+$/);
+        expect(printer.adopted).toBe(false);
+        await office.context().close();
+
         // The scan. A phone on the factory network, the sticker on the table,
         // and one button — and then the screen hands the person to their own
         // cabinet instead of leaving them on a card that says «Ви за столом».

@@ -99,7 +99,7 @@ systemctl status prometheya-print-agent
 journalctl -u prometheya-print-agent -f
 ```
 
-Within a few seconds the PC's row (Принтери → Принтери столів) turns from «очікує реєстрації» to «на зв'язку», and every device plugged into it is listed under it. A Godex that is on no card yet shows «Прикріпити»: pick the assembly table and the roll, and the card is made with the serial nobody typed. Press «Тестовий друк» on it — that is also the «З-0» printer-day diagnostic, run on the machine that will actually print unit labels: the native QR first, then the bitmap, and the verdict goes into `docs/printing.md`.
+Within a few seconds the PC's row (Принтери → Принтери столів) turns from «очікує реєстрації» to «на зв'язку», and a Godex plugged into it appears under it as «Новий принтер» (every other device — scanners, monitors — is listed on «Пристрої», which the director and the programmer open). A Godex that is on no card yet shows «Прикріпити»: pick the assembly table and the roll, and the card is made with the serial nobody typed. Press «Тестовий друк» on it — that is also the «З-0» printer-day diagnostic, run on the machine that will actually print unit labels: the native QR first, then the bitmap, and the verdict goes into `docs/printing.md`.
 
 Then one real run from a phone: a person bound to that table opens the cabinet → «Стіл» → «Друкувати».
 

@@ -26,7 +26,18 @@ const WS_URL = `${WS_PROTOCOL}//${location.host}/ws`;
 
 const RECONNECT_DELAY_MS = 5_000;
 
-export function useDashboardChannel(queryKey: readonly unknown[], enabled: boolean): boolean {
+/**
+ * `reason`, when given, narrows the refetch to the updates that name it
+ * («С-3»): «Пристрої» asks for `devices` only, because the attendance and
+ * production pushes of a working day would otherwise refetch forty PCs on
+ * every mark — and spend the page's read bucket on news it does not show.
+ * Without it every update refetches, as every dashboard did before.
+ */
+export function useDashboardChannel(
+    queryKey: readonly unknown[],
+    enabled: boolean,
+    reason?: string,
+): boolean {
     const queryClient = useQueryClient();
     const [isLive, setIsLive] = useState(false);
 
@@ -35,9 +46,11 @@ export function useDashboardChannel(queryKey: readonly unknown[], enabled: boole
     // Written in an effect rather than during render: mutating a ref while
     // rendering is a Rules of React violation, and the React Compiler is on.
     const queryKeyRef = useRef(queryKey);
+    const reasonRef = useRef(reason);
     useEffect(() => {
         queryKeyRef.current = queryKey;
-    }, [queryKey]);
+        reasonRef.current = reason;
+    }, [queryKey, reason]);
 
     useEffect(() => {
         if (!enabled) return;
@@ -58,9 +71,12 @@ export function useDashboardChannel(queryKey: readonly unknown[], enabled: boole
             };
 
             socket.onmessage = (event) => {
-                let message: { type?: string } = {};
+                let message: { type?: string; reason?: string } = {};
                 try {
-                    message = JSON.parse(event.data as string) as { type?: string };
+                    message = JSON.parse(event.data as string) as {
+                        type?: string;
+                        reason?: string;
+                    };
                 } catch {
                     return;
                 }
@@ -79,6 +95,7 @@ export function useDashboardChannel(queryKey: readonly unknown[], enabled: boole
                         setIsLive(false);
                         break;
                     case 'dashboard_update':
+                        if (reasonRef.current && message.reason !== reasonRef.current) break;
                         void queryClient.invalidateQueries({ queryKey: queryKeyRef.current });
                         break;
                 }

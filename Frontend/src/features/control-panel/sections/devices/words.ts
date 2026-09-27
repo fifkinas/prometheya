@@ -1,0 +1,181 @@
+import type { DeviceKind, PcState, StationCard, StationDevice, StationPc } from '@/api/devices.api';
+import type { BadgeTone } from '@/components/ui';
+
+import { kyivDayClock } from '../production/kyivClock';
+
+/**
+ * The words «Пристрої» and «Принтери столів» both say («С-3», 27.09.2026).
+ *
+ * One module, because the two screens show the same PCs to two audiences and
+ * must not describe one machine two ways: a PC that is «не на зв'язку з 14:32»
+ * on one page and «офлайн» on the other is the disagreement the owner reads as
+ * two different faults.
+ */
+
+type PcFacts = Pick<StationPc, 'state' | 'last_seen_at' | 'revoked_at' | 'revoked_by_name'>;
+
+export const PC_TONE: Record<PcState, BadgeTone> = {
+    pending: 'warning',
+    online: 'success',
+    offline: 'danger',
+    revoked: 'neutral',
+};
+
+/** The PC's state in the words of what has to be done about it. */
+export function pcStateLine(pc: PcFacts): string {
+    switch (pc.state) {
+        case 'pending':
+            return 'очікує реєстрації';
+        case 'online':
+            return "на зв'язку";
+        case 'offline':
+            return pc.last_seen_at
+                ? `не на зв'язку з ${kyivDayClock(pc.last_seen_at)}`
+                : "не на зв'язку — ПК жодного разу не виходив на зв'язок";
+        case 'revoked':
+            return pc.revoked_at
+                ? `відкликано ${kyivDayClock(pc.revoked_at)}${pc.revoked_by_name ? ` · ${pc.revoked_by_name}` : ''}`
+                : 'відкликано';
+    }
+}
+
+/** The errand, when there is one. */
+export function pcRepair(pc: PcFacts): string | null {
+    switch (pc.state) {
+        case 'pending':
+            return 'Встановіть агент на ПК і введіть код реєстрації — кнопка «Новий код» видасть його.';
+        case 'offline':
+            return 'Перевірте, чи увімкнений ПК і чи є в нього мережа.';
+        case 'revoked':
+            return 'Цей ПК не друкує і не звітує. «Зареєструвати знову» видасть новий код.';
+        case 'online':
+            return null;
+    }
+}
+
+/**
+ * «працює 3 дн 4 год». Null when the PC never said — an agent 1.0 does not —
+ * and the line is then left out rather than drawn as zero.
+ */
+export function uptimeText(seconds: number | null): string | null {
+    if (seconds === null) return null;
+    const days = Math.floor(seconds / 86_400);
+    const hours = Math.floor((seconds % 86_400) / 3_600);
+    const minutes = Math.floor((seconds % 3_600) / 60);
+    if (days > 0) return `працює ${days} дн ${hours} год`;
+    if (hours > 0) return `працює ${hours} год ${minutes} хв`;
+    return `працює ${minutes} хв`;
+}
+
+/**
+ * The agent line, and the warning when it is below 1.1: a 1.0 agent reports
+ * its one printer and nothing else, and a PC with no device rows must not read
+ * as a PC with nothing plugged in.
+ */
+export function agentLine(pc: Pick<StationPc, 'agent_version' | 'reports_devices'>): {
+    text: string;
+    stale: boolean;
+} | null {
+    if (!pc.agent_version) return null;
+    if (pc.reports_devices) return { text: `агент ${pc.agent_version}`, stale: false };
+    return {
+        text: `агент ${pc.agent_version}: звітує лише про принтер — оновіть до 1.1`,
+        stale: true,
+    };
+}
+
+/** The tables the PC's kiosk shows, named; «не показує стіл» when it shows none. */
+export function kioskLine(pc: Pick<StationPc, 'kiosk_units' | 'screens_open'>): string {
+    if (pc.kiosk_units.length === 0) return 'не показує стіл';
+    const names = pc.kiosk_units.map((unit) => `«${unit.label_uk ?? unit.code}»`).join(', ');
+    const tail = pc.screens_open > 0 ? ' · екран відкритий' : '';
+    return `${pc.kiosk_units.length === 1 ? 'стіл' : 'столи'} ${names}${tail}`;
+}
+
+/**
+ * Words, not icons: a repeated set of five words is read faster by somebody at
+ * arm's length than five glyphs nobody on the floor has learned.
+ */
+export const KIND_WORD: Record<DeviceKind, string> = {
+    printer: 'принтер',
+    scanner: 'сканер',
+    hid: 'клавіатура або сканер',
+    display: 'монітор',
+    other: 'пристрій',
+};
+
+/** The technical line under a device's name — what identifies it. */
+export function deviceTech(device: StationDevice): string {
+    if (device.kind === 'display') {
+        return [device.bus_path, device.product].filter(Boolean).join(' · ');
+    }
+    const ids =
+        device.vendor_id && device.product_id ? `${device.vendor_id}:${device.product_id}` : '';
+    const where = device.serial
+        ? `серійний ${device.serial}`
+        : device.bus_path
+          ? `порт ${device.bus_path} — без серійного номера, упізнається за портом`
+          : '';
+    return [ids, where].filter(Boolean).join(' · ');
+}
+
+/** «відсутній з 26.09 о 14:32»; null for a device that is plugged in. */
+export function absenceLine(device: StationDevice): string | null {
+    if (device.present) return null;
+    return device.absent_since ? `відсутній з ${kyivDayClock(device.absent_since)}` : 'відсутній';
+}
+
+/**
+ * A missing printer or scanner stops a table; a missing keyboard or monitor is
+ * a note. The colour follows that, not the kind.
+ */
+export const absenceMatters = (device: StationDevice): boolean =>
+    device.kind === 'printer' || device.kind === 'scanner';
+
+/** A printer card's probe in one word, and whether it can print now. */
+export function cardState(state: StationCard['state']): { text: string; tone: BadgeTone } {
+    switch (state) {
+        case 'serial':
+            return { text: 'принтер видно', tone: 'success' };
+        case 'fallback':
+            return { text: 'принтер видно за шляхом', tone: 'success' };
+        case 'missing':
+            return { text: 'принтер не видно', tone: 'danger' };
+        case 'mock':
+            return { text: 'емуляція (MOCK)', tone: 'warning' };
+        case 'agent_pending':
+            return { text: 'ПК очікує реєстрації', tone: 'warning' };
+        case 'agent_offline':
+            return { text: "ПК не на зв'язку", tone: 'danger' };
+        case 'agent_no_device':
+            return { text: 'ПК не бачить принтер', tone: 'danger' };
+        case 'agent_mock':
+            return { text: 'емуляція (MOCK) — етикетки не друкуються', tone: 'danger' };
+    }
+}
+
+/** The repair a card's state asks for, when it asks for one. */
+export function cardRepair(state: StationCard['state']): string | null {
+    switch (state) {
+        case 'agent_no_device':
+        case 'missing':
+            return 'Перевірте кабель USB і живлення принтера.';
+        case 'agent_mock':
+            return 'ПК столу налаштовано на MOCK. Підключіть Godex — він з’явиться тут із кнопкою «Прикріпити».';
+        default:
+            return null;
+    }
+}
+
+/** «Друкує для: …», or the sentence for a card no table points at. */
+export function tablesLine(workplaces: readonly { label_uk: string }[]): string {
+    return workplaces.length > 0
+        ? `друкує для: ${workplaces.map((w) => `«${w.label_uk}»`).join(', ')}`
+        : 'жоден стіл на нього не вказує';
+}
+
+/** The phone-width test the bottom sheet is chosen by. */
+export const isPhoneWidth = (): boolean =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(max-width: 767px)').matches;

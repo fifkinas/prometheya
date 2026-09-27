@@ -348,6 +348,60 @@ async def _assembly_table(db, code: str = "a1_1"):
     return table
 
 
+async def _pc_with_godex(db, serial: str):
+    """An enrolled PC whose agent 1.1 reported one Godex («С-1»)."""
+    from datetime import UTC, datetime
+
+    from database.models import PrintAgent, StationDevice
+    from services import print_agent_service as agents
+
+    now = datetime.now(UTC)
+    agent = PrintAgent(
+        label_uk="",
+        hostname="station-t",
+        registered_at=now,
+        registered_by_name="Тест Директор",
+        key_hash=agents._hash_key(agents.new_key()),
+        enrolled_at=now,
+        last_seen_at=now,
+        agent_version="1.1",
+    )
+    db.add(agent)
+    await db.flush()
+    godex = StationDevice(
+        agent_id=agent.id,
+        kind="printer",
+        device_key=f"usb:195f:0001:{serial}",
+        bus_path="1-1.3",
+        vendor_id="195f",
+        product_id="0001",
+        manufacturer="GODEX",
+        product="G500",
+        serial=serial,
+        label_uk="",
+        present=True,
+        first_seen_at=now,
+        last_seen_at=now,
+    )
+    db.add(godex)
+    await db.flush()
+    return agent, godex
+
+
+async def _attached(db, boss, table_code: str, roll: str):
+    """«Прикріпити» («С-3»): the only way a station printer is made now."""
+    from database.models import Printer
+    from services import device_admin
+
+    table = await _assembly_table(db, table_code)
+    agent, godex = await _pc_with_godex(db, f"SN{table_code}")
+    made = await device_admin.attach_printer_device(db, godex.id, table.id, roll, boss)
+    printer = (
+        await db.execute(select(Printer).where(Printer.code == made["printer_code"]))
+    ).scalar_one()
+    return table, agent, printer
+
+
 @pytest.mark.asyncio
 async def test_the_badge_roll_is_offered_and_carries_its_own_feed(db, make_worker):
     """«М-14»: 30x20 is a station roll, with the numbers that roll is run at.
@@ -358,15 +412,9 @@ async def test_the_badge_roll_is_offered_and_carries_its_own_feed(db, make_worke
     printer at gap 3 and speed 4, and nobody would have looked at the card.
     """
     boss = await make_worker(role="super_admin", tg_chat_id="3200001")
-    table = await _assembly_table(db)
 
-    made = await printer_admin_service.create_station_printer(db, table.id, "30x20", boss)
+    table, _, printer = await _attached(db, boss, "a1_1", "30x20")
 
-    from database.models import Printer
-
-    printer = (
-        await db.execute(select(Printer).where(Printer.code == made["printer_code"]))
-    ).scalar_one()
     assert (printer.width_mm, printer.height_mm) == (30, 20)
     assert (printer.gap_mm, printer.darkness, printer.speed) == (2, 12, 5)
     assert table.printer_id == printer.id
@@ -389,11 +437,14 @@ async def test_each_roll_is_created_with_the_numbers_its_own_machine_runs(db, ma
 
 @pytest.mark.asyncio
 async def test_an_unknown_roll_is_refused_by_a_sentence_naming_all_three(db, make_worker):
+    from services import device_admin
+
     boss = await make_worker(role="super_admin", tg_chat_id="3200002")
     table = await _assembly_table(db, "a1_2")
+    _, godex = await _pc_with_godex(db, "SNROLL")
 
     with pytest.raises(ValidationError) as raised:
-        await printer_admin_service.create_station_printer(db, table.id, "40x30", boss)
+        await device_admin.attach_printer_device(db, godex.id, table.id, "40x30", boss)
 
     assert str(raised.value) == "Невідомий рулон. Оберіть 30x20, 58x40 або 65x20."
     for roll in printer_admin_service.STATION_ROLLS:
@@ -410,21 +461,22 @@ async def test_an_unknown_roll_is_refused_by_a_sentence_naming_all_three(db, mak
 async def test_the_card_of_a_station_printer_saves_with_the_serial_it_holds(db, make_worker):
     """The roll of a station printer is changed in the panel, and it saves.
 
-    A station printer is created with an empty serial on purpose -- the table's
-    own PC chooses the device -- and the card sends every field back as it
-    stands. The edit schema asked for at least one character, so pressing
-    «Зберегти» answered `String should match pattern '^[A-Za-z0-9_-]+$'` and
-    the roll could not be corrected at all.
+    The card sends every field back as it stands, the serial included -- empty
+    on a card made before «С», the attached Godex's since «С-3». The edit
+    schema once asked for at least one character, so pressing «Зберегти»
+    answered `String should match pattern '^[A-Za-z0-9_-]+$'` and the roll
+    could not be corrected at all. The serial itself is the PC's to report and
+    is never changed from the card.
     """
     from api.routers.admin import PrinterEdit
 
     boss = await make_worker(role="super_admin", tg_chat_id="3200003")
-    table = await _assembly_table(db, "a1_3")
-    made = await printer_admin_service.create_station_printer(db, table.id, "58x40", boss)
+    _, _, card = await _attached(db, boss, "a1_3", "58x40")
+    made = {"printer_code": card.code}
 
     sent = PrinterEdit(
         label_uk="Принтер столу «Збирання 1»",
-        usb_serial="",
+        usb_serial=card.usb_serial,
         device_fallback="MOCK",
         width_mm=30,
         height_mm=20,
@@ -441,7 +493,7 @@ async def test_the_card_of_a_station_printer_saves_with_the_serial_it_holds(db, 
     ).scalar_one()
     assert (printer.width_mm, printer.height_mm, printer.gap_mm) == (30, 20, 2)
     assert (printer.darkness, printer.speed) == (12, 5)
-    assert printer.usb_serial == ""
+    assert printer.usb_serial == "SNa1_3"
 
 
 @pytest.mark.asyncio
@@ -525,26 +577,48 @@ async def test_manage_system_alone_no_longer_opens_the_printers(
 # =============================================================================
 
 
-async def _station_card(db, boss, table_code: str):
+async def _card_of_a_pc_nobody_enrolled(db, table_code: str):
+    """The pair «Додати принтер столу» made before «С-3»: a card and a PC with
+    no key. Built by hand, because that button is gone."""
+    from datetime import UTC, datetime
+
     from database.models import PrintAgent, Printer
 
     table = await _assembly_table(db, table_code)
-    made = await printer_admin_service.create_station_printer(db, table.id, "30x20", boss)
-    printer = (
-        await db.execute(select(Printer).where(Printer.code == made["printer_code"]))
-    ).scalar_one()
-    agent = await db.get(PrintAgent, made["agent_id"])
+    agent = PrintAgent(
+        label_uk="", registered_at=datetime.now(UTC), registered_by_name="Тест Директор"
+    )
+    db.add(agent)
+    await db.flush()
+    printer = Printer(
+        code=f"st_{table_code}",
+        label_uk="Принтер столу «Збирання 1»",
+        usb_serial="",
+        device_fallback="MOCK",
+        width_mm=30,
+        height_mm=20,
+        gap_mm=2,
+        darkness=12,
+        speed=5,
+        transport=printer_service.TRANSPORT_AGENT,
+        agent_id=agent.id,
+    )
+    db.add(printer)
+    await db.flush()
+    table.printer_id = printer.id
+    await db.flush()
     return printer, agent
 
 
 @pytest.mark.asyncio
-async def test_a_station_printer_points_at_the_pc_it_was_made_with(db, make_worker):
+async def test_an_attached_printer_points_at_the_pc_that_reported_it(db, make_worker):
     boss = await make_worker(role="super_admin", tg_chat_id="3200005")
 
-    printer, agent = await _station_card(db, boss, "a1_5")
+    table, agent, printer = await _attached(db, boss, "a1_5", "30x20")
 
     assert printer.agent_id == agent.id
-    assert agent.hostname == ""
+    assert printer.usb_serial == "SNa1_5"
+    assert table.printer_id == printer.id
 
 
 @pytest.mark.asyncio
@@ -555,7 +629,7 @@ async def test_deleting_the_card_of_a_pc_nobody_enrolled_takes_the_pc_with_it(db
     from database.models import PrintAgent
 
     boss = await make_worker(role="super_admin", tg_chat_id="3200006")
-    printer, agent = await _station_card(db, boss, "a1_6")
+    printer, agent = await _card_of_a_pc_nobody_enrolled(db, "a1_6")
     agent_id = agent.id
 
     await printer_admin_service.delete_printer(db, printer.code, boss)
@@ -569,13 +643,10 @@ async def test_deleting_the_card_of_an_enrolled_pc_leaves_the_pc(db, make_worker
     """An enrolled PC is a machine on the floor with a key, and a card is only
     one printer on it: deleting the card never revokes the PC."""
     from database.models import PrintAgent
-    from services import print_agent_service as agents
 
     boss = await make_worker(role="super_admin", tg_chat_id="3200007")
-    printer, agent = await _station_card(db, boss, "a1_7")
-    agent.key_hash = agents._hash_key(agents.new_key())
-    agent.enrolled_at = agent.registered_at
-    await db.flush()
+    _, agent, printer = await _attached(db, boss, "a1_7", "30x20")
+    assert agent.key_hash is not None
     agent_id = agent.id
 
     await printer_admin_service.delete_printer(db, printer.code, boss)

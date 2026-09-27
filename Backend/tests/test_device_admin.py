@@ -498,6 +498,8 @@ async def test_the_page_lists_each_pc_with_what_hangs_on_it(db, make_worker, cli
             "label_uk": "Принтер столу «Збирання 1»",
             "is_active": True,
             "state": "serial",
+            "device": "",
+            "serial": "254607F6",
             "workplaces": [{"code": "dp_1", "label_uk": "Збирання 1"}],
         }
     ]
@@ -508,6 +510,50 @@ async def test_the_page_lists_each_pc_with_what_hangs_on_it(db, make_worker, cli
         (KIND_HID, False),
     ]
     assert pc["devices"][0]["printer"]["code"] == "st_page"
+
+
+@pytest.mark.asyncio
+async def test_the_printers_card_shows_each_pc_its_printers_and_the_new_godex_only(
+    db, make_worker, client, auth_cookie
+):
+    """«Принтери столів» («С-3»): a holder of MANAGE_PRINTERS without
+    «Пристрої» attaches a new printer from here, and is shown nothing else of
+    the PC -- no keyboard, no monitor, no absent device."""
+    lead = await make_worker(role="shift_lead", tg_chat_id="3400025")
+    agent = await a_pc(db, hostname="station-7")
+    card = a_card(agent.id, code="st_band", serial="OLD00001")
+    db.add(card)
+    await db.flush()
+    attached = await a_device(db, agent, serial="OLD00001")
+    attached.printer_id = card.id
+    fresh = await a_device(db, agent, serial="NEW00001", bus_path="1-1.5")
+    await a_device(db, agent, serial="GONE0001", bus_path="1-1.6", present=False)
+    await a_device(db, agent, kind=KIND_HID, serial=None, bus_path="1-1.4")
+    await db.flush()
+
+    answer = await client.get("/api/v1/admin/printers/agents", headers=auth_cookie(lead))
+
+    assert answer.status_code == 200
+    [pc] = [p for p in answer.json()["data"]["pcs"] if p["agent_id"] == agent.id]
+    assert "devices" not in pc
+    assert [p["code"] for p in pc["printers"]] == ["st_band"]
+    assert [d["id"] for d in pc["new_printers"]] == [fresh.id]
+    assert pc["new_printers"][0]["serial"] == "NEW00001"
+
+
+@pytest.mark.asyncio
+async def test_the_old_one_press_station_printer_is_gone(db, make_worker, client, auth_cookie):
+    boss = await make_worker(role="super_admin", tg_chat_id="3400026")
+    table = await a_table(db)
+
+    answer = await client.post(
+        "/api/v1/admin/printers/agents",
+        json={"workplace_id": table.id, "roll": "30x20"},
+        headers=auth_cookie(boss),
+    )
+
+    assert answer.status_code == 405
+    assert table.printer_id is None
 
 
 @pytest.mark.asyncio

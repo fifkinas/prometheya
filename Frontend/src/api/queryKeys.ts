@@ -165,6 +165,12 @@ export const staffKeys = {
      * this key placement exists to prevent.
      */
     stationPrinters: () => ['staff', 'printers', 'agents'] as const,
+    /**
+     * «Пристрої» («С-3»): every PC and what hangs on it. Nested under
+     * `printers` for the same reason as the station printers above — an attach
+     * made on either screen changes both.
+     */
+    devices: () => ['staff', 'printers', 'devices'] as const,
     /** Whether the wall tablets have a password, and when it last moved. */
     kioskPassword: () => ['staff', 'kiosk-password'] as const,
     /**

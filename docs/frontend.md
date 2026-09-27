@@ -818,6 +818,44 @@ progress bar — nothing on it is on its way to finishing. The map from a
 server-judged `ok|warning|critical` to a tone is `lib/levelTone.ts`, shared by
 the server load and the ElevenLabs quota.
 
+## «Пристрої» in the control panel
+
+Every station PC and what hangs on it («С-3», 27.09.2026), the owner's panel of
+19.09. `nav.ts` shows the section on `manage_devices` — the director and the
+programmer — and `sections/DevicesTab.tsx` draws it from `GET /admin/devices`
+(`api/devices.api.ts`). A list, not a grid of cards: the data is «PC → what is
+plugged into it», and a grid says «pick one» where the owner asked to see
+everything. The server comes first (its printers with their probe word, and a
+Godex on its USB that no card describes, pointed at «Принтери»), then one
+`devices/PcGroup` per PC: the name renamed in place (`devices/InlineName` — Enter
+saves, Escape puts the old name back, the server's sentence stays under the
+field), the state badge, the facts the PC reported as labelled pairs
+(`devices/PcFacts`), the printer cards with «Тестовий друк», and the devices.
+A device row is its kind as a word in a fixed column («принтер», «сканер»,
+«клавіатура або сканер», «монітор», «пристрій»), its name, the ids and the
+serial or the port, the absence («відсутній з …», red only for a printer or a
+scanner), and the one action its kind has: «Прикріпити», «Це сканер» /
+«Це не сканер», or «Забути» for an absent row no card holds. «Забути» asks first
+only when a given name would be lost. An agent 1.0 draws a warning in place of
+the device list, because an empty list would read as «nothing is plugged in».
+
+«Принтери → Принтери столів» (`printers/StationPrintersCard.tsx`) is the same
+PCs cut to their printers, from `GET /admin/printers/agents`, for a
+`manage_printers` holder without «Пристрої»: the band «Новий принтер» with
+«Прикріпити» for every Godex a PC reported that no card holds, and the cards
+with their state, `agent_mock` in red. Both screens share one set of words
+(`devices/words.ts`) so a PC is never «не на зв'язку» on one and «офлайн» on
+the other, one set of PC actions (`devices/usePcActions`: «Новий код»,
+«Відкликати», «Забути ПК», «Тестовий друк»), «Додати ПК» as an inline form (one
+optional field, so no dialog) and «Прикріпити» as `devices/AttachPrinterDialog`
+— the switched-on assembly tables, free ones first and busy ones named with
+their printer, and the three rolls; a bottom sheet on a phone. Every write
+invalidates `staffKeys.printers()`, the prefix both lists sit under.
+
+Live: the page refetches on a `dashboard_update` whose reason is `devices`
+(`useDashboardChannel`'s third argument) and polls every 30 s as the fallback;
+the attendance and scan pushes of a working day do not reload it.
+
 ## A write that was refused is never reported as done
 
 Three screens told the foreman his work was saved when it was not, each in its

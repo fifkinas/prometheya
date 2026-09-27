@@ -1,0 +1,205 @@
+import { z } from 'zod';
+
+import { api } from '@/api/client';
+import { EnrollmentCodeSchema, PrinterProbeSchema, type EnrollmentCode } from '@/api/staff.api';
+import { validate } from '@/api/validate';
+
+/**
+ * «Пристрої» and «Принтери столів» («С-3», 27.09.2026): every station PC and
+ * what hangs on it, as `services/device_admin.py` answers it.
+ *
+ * The PC is the row since «С-2»: a card is one printer on a PC, and a PC is
+ * added before any printer is plugged into it. The device rows are what the
+ * PC's own agent 1.1 reported — the server never guesses at a device it was not
+ * told about, so an agent 1.0 PC lists none, and says so (`reports_devices`).
+ */
+
+const TableRefSchema = z.object({ code: z.string(), label_uk: z.string() });
+export type TableRef = z.infer<typeof TableRefSchema>;
+
+/**
+ * The five kinds, as the server keeps them. `hid` is «клавіатура або сканер»:
+ * the kernel cannot tell a wedge scanner from an office keyboard, so a person
+ * says «Це сканер» once and the model is remembered.
+ */
+export const DeviceKindSchema = z.enum(['printer', 'scanner', 'hid', 'display', 'other']);
+export type DeviceKind = z.infer<typeof DeviceKindSchema>;
+
+export const StationDeviceSchema = z.object({
+    id: z.number().int(),
+    kind: DeviceKindSchema,
+    /** The name given on the site; empty until somebody gives one. */
+    label_uk: z.string(),
+    /** What to call it now: the given name, else the kernel's words. */
+    name: z.string(),
+    /** A USB port (`1-1.3`), or a display's connector (`HDMI-A-1`). */
+    bus_path: z.string().nullable(),
+    vendor_id: z.string().nullable(),
+    product_id: z.string().nullable(),
+    manufacturer: z.string().nullable(),
+    /** A display's mode (`1920x1080`) for a monitor. */
+    product: z.string().nullable(),
+    serial: z.string().nullable(),
+    present: z.boolean(),
+    first_seen_at: z.string(),
+    last_seen_at: z.string(),
+    absent_since: z.string().nullable(),
+    /** The card this printer is attached to, and the tables that print on it. */
+    printer: z
+        .object({ code: z.string(), label_uk: z.string(), workplaces: z.array(TableRefSchema) })
+        .nullable(),
+});
+export type StationDevice = z.infer<typeof StationDeviceSchema>;
+
+/** One printer card on its PC, with the probe word the print path reads too. */
+export const StationCardSchema = z.object({
+    code: z.string(),
+    label_uk: z.string(),
+    is_active: z.boolean(),
+    state: PrinterProbeSchema.shape.state,
+    /** What the PC's one-printer report names; empty on a 1.1 PC that prints by serial. */
+    device: z.string(),
+    serial: z.string().nullable(),
+    workplaces: z.array(TableRefSchema),
+});
+export type StationCard = z.infer<typeof StationCardSchema>;
+
+export const PcStateSchema = z.enum(['pending', 'online', 'offline', 'revoked']);
+export type PcState = z.infer<typeof PcStateSchema>;
+
+const StationPcBaseSchema = z.object({
+    agent_id: z.number().int(),
+    /** The name given on the site; empty = show the hostname. */
+    label_uk: z.string(),
+    /** The PC's own hostname, read on every poll of agent 1.1. */
+    hostname: z.string(),
+    name: z.string(),
+    address: z.string().nullable(),
+    agent_version: z.string().nullable(),
+    reports_devices: z.boolean(),
+    state: PcStateSchema,
+    last_seen_at: z.string().nullable(),
+    registered_at: z.string(),
+    registered_by_name: z.string(),
+    enrolled_at: z.string().nullable(),
+    revoked_at: z.string().nullable(),
+    revoked_by_name: z.string().nullable(),
+    uptime_seconds: z.number().int().nullable(),
+    /** The kiosk units the PC runs, with the table each one shows. */
+    kiosk_units: z.array(z.object({ code: z.string(), label_uk: z.string().nullable() })),
+    /** Wall screens open right now for those units — the server's memory, not the PC's. */
+    screens_open: z.number().int(),
+    printers: z.array(StationCardSchema),
+});
+
+export const StationPcSchema = StationPcBaseSchema.extend({
+    devices: z.array(StationDeviceSchema),
+});
+export type StationPc = z.infer<typeof StationPcSchema>;
+
+/** A card that points at no PC: it prints nowhere until a Godex is attached to it. */
+const LooseCardSchema = z.object({
+    code: z.string(),
+    label_uk: z.string(),
+    workplaces: z.array(TableRefSchema),
+});
+export type LooseCard = z.infer<typeof LooseCardSchema>;
+
+const ServerPrinterSchema = z.object({
+    code: z.string(),
+    label_uk: z.string(),
+    is_active: z.boolean(),
+    usb_serial: z.string(),
+    state: PrinterProbeSchema.shape.state,
+    device: z.string(),
+});
+export type ServerPrinter = z.infer<typeof ServerPrinterSchema>;
+
+export const DevicesPageSchema = z.object({
+    server: z.object({
+        printers: z.array(ServerPrinterSchema),
+        /** A Godex on the server's own USB that no card describes. */
+        attached_unbound: z.array(z.object({ serial: z.string(), dev_path: z.string() })),
+    }),
+    pcs: z.array(StationPcSchema),
+    cards_without_pc: z.array(LooseCardSchema),
+});
+export type DevicesPage = z.infer<typeof DevicesPageSchema>;
+
+/**
+ * The same PCs for «Принтери → Принтери столів», cut to the printers: the
+ * cards, and `new_printers` — every Godex present on the PC that no card holds.
+ */
+export const StationPcPrintersSchema = StationPcBaseSchema.extend({
+    new_printers: z.array(StationDeviceSchema),
+});
+export type StationPcPrinters = z.infer<typeof StationPcPrintersSchema>;
+
+export const StationPrintersPageSchema = z.object({
+    pcs: z.array(StationPcPrintersSchema),
+    cards_without_pc: z.array(LooseCardSchema),
+});
+export type StationPrintersPage = z.infer<typeof StationPrintersPageSchema>;
+
+const AttachResultSchema = z.object({
+    printer_code: z.string(),
+    printer_label: z.string(),
+    /** True when the table's own MOCK card was taken over rather than a new one made. */
+    adopted: z.boolean(),
+});
+export type AttachResult = z.infer<typeof AttachResultSchema>;
+
+/** «Це сканер» and back — the three changes the server accepts. */
+export type DeviceKindChange = 'scanner' | 'hid' | 'other';
+
+interface Envelope {
+    status: string;
+    data?: unknown;
+}
+
+export const devicesApi = {
+    /** «Пристрої»: the server, then every PC and what hangs on it (MANAGE_DEVICES). */
+    getDevices: async (): Promise<DevicesPage> => {
+        const data = await api.get<Envelope>('/api/v1/admin/devices');
+        return validate(DevicesPageSchema, data.data, 'admin/devices');
+    },
+
+    /** «Принтери столів»: the PCs and their printers only (MANAGE_PRINTERS). */
+    getStationPrinters: async (): Promise<StationPrintersPage> => {
+        const data = await api.get<Envelope>('/api/v1/admin/printers/agents');
+        return validate(StationPrintersPageSchema, data.data, 'admin/printers/agents');
+    },
+
+    /** «Додати ПК»: the row and its enrolment code, shown once. */
+    addPc: async (label: string): Promise<EnrollmentCode> => {
+        const data = await api.post<Envelope>('/api/v1/admin/devices/agents', {
+            label_uk: label,
+        });
+        return validate(EnrollmentCodeSchema, data.data, 'admin/devices/agents/create');
+    },
+
+    /** The PC's name on the site. The hostname stays what the PC calls itself. */
+    renamePc: (agentId: number, label: string) =>
+        api.put<Envelope>(`/api/v1/admin/devices/agents/${agentId}`, { label_uk: label }),
+
+    /** «Забути ПК»: revoked or never enrolled, and carrying no printer card. */
+    forgetPc: (agentId: number) => api.delete<Envelope>(`/api/v1/admin/devices/agents/${agentId}`),
+
+    renameDevice: (deviceId: number, label: string) =>
+        api.put<Envelope>(`/api/v1/admin/devices/${deviceId}`, { label_uk: label }),
+
+    setDeviceKind: (deviceId: number, kind: DeviceKindChange) =>
+        api.put<Envelope>(`/api/v1/admin/devices/${deviceId}`, { kind }),
+
+    /** «Забути»: an absent device no card depends on. */
+    forgetDevice: (deviceId: number) => api.delete<Envelope>(`/api/v1/admin/devices/${deviceId}`),
+
+    /** «Прикріпити»: the reported Godex becomes the table's printer. */
+    attach: async (deviceId: number, workplaceId: number, roll: string): Promise<AttachResult> => {
+        const data = await api.post<Envelope>(`/api/v1/admin/devices/${deviceId}/attach`, {
+            workplace_id: workplaceId,
+            roll,
+        });
+        return validate(AttachResultSchema, data.data, 'admin/devices/attach');
+    },
+};

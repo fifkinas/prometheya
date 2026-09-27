@@ -33,6 +33,7 @@ import PrintPanel from '@/features/staff/PrintPanel';
 import AuditTab from '@/features/control-panel/sections/widgets/AuditTab';
 import InstructionsTab from '@/features/control-panel/sections/InstructionsTab';
 import SystemTab from '@/features/control-panel/sections/SystemTab';
+import DevicesTab from '@/features/control-panel/sections/DevicesTab';
 
 import { todayLocalISO } from '@/lib/date';
 import { bundleLabel } from '@/lib/roles';
@@ -358,6 +359,9 @@ export default function ControlPanel() {
             </TabPanel>
             <TabPanel id="system" active={activeTab}>
                 <SystemTab />
+            </TabPanel>
+            <TabPanel id="devices" active={activeTab}>
+                <DevicesTab />
             </TabPanel>
             <TabPanel id="audit" active={activeTab}>
                 <AuditTab />

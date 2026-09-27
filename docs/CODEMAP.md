@@ -22,7 +22,7 @@ useful fact about it, so it comes first in the clause.
 
 - `Frontend/src/features/auth` — sign-in for both worker and management, plus the session hooks every screen reads — `UnifiedLogin`, `useWorkerAuth`, `useManagementSession`
 - `Frontend/src/features/catalog-media` — catalogue photos and the 3D viewer, opened from the control panel — `MediaPanel`, `ModelViewer`, `useModelScene`
-- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Принтери» hangs off here — `ControlPanel`, `GlobalSearch`, `nav`
+- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Журнал» hangs off here, «Пристрої» among them — `ControlPanel`, `GlobalSearch`, `nav`, `DevicesTab`, `StationPrintersCard`
 - `Frontend/src/features/foreman` — the foreman's shift, roster and battery queries and mutations, no screens of its own — `foremanQueries`, `foremanMutations`
 - `Frontend/src/features/hall` — «Схема залу», the hall plan: tables where they stand and who sits at them, arranged by whoever manages the floor — `HallPlan`, `HallCanvas`, `hallCodes`
 - `Frontend/src/features/instructions` — the instruction knowledge base as a worker and a station read it — `InstructionsViewer`, `InstructionBody`, `EmbeddedInstructions`
@@ -55,6 +55,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Frontend/src/api/authService.ts` — signing in, identifying, and one's own profile — `authApi`, `AuthResponseSchema`, `ProfileSchema`
 - `Frontend/src/api/catalog.api.ts` — catalogue photo and model URLs, and their uploads — `catalogApi`, `CatalogMediaSchema`, `CatalogLayerSchema`
 - `Frontend/src/api/client.ts` — the fetch wrapper every call goes through, and the error type they all throw — `api`, `ApiError`, `setSessionExpiredHandler`
+- `Frontend/src/api/devices.api.ts` — «Пристрої» and «Принтери столів»: every station PC, its cards and what it reported plugged in — `devicesApi`, `StationPcSchema`, `DevicesPageSchema`
 - `Frontend/src/api/director.api.ts` — materials, battery cards, label lines, payments — `directorApi`, `MaterialSchema`, `BatterySpecSchema`
 - `Frontend/src/api/foreman.api.ts` — the shift, the roster, the batteries and the defect reasons — `foremanApi`, `CurrentShiftSchema`, `WorkerInfoSchema`
 - `Frontend/src/api/instructions.api.ts` — the instruction base and its attachments — `instructionsApi`, `InstructionSummarySchema`, `InstructionMediaSchema`

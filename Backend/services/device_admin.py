@@ -214,30 +214,7 @@ async def list_devices(db: AsyncSession) -> dict:
     probe per server printer off the event loop -- the same cost «Принтери»
     already pays for the same three machines.
     """
-    agents = list(
-        (
-            await db.execute(select(PrintAgent).order_by(PrintAgent.registered_at, PrintAgent.id))
-        ).scalars()
-    )
     printers = list((await db.execute(select(Printer).order_by(Printer.code))).scalars())
-    devices = list((await db.execute(select(StationDevice))).scalars())
-    tables = list((await db.execute(select(Workplace).order_by(Workplace.code))).scalars())
-
-    tables_by_code = {t.code: t for t in tables}
-    tables_by_printer: dict[int, list[Workplace]] = {}
-    for table in tables:
-        if table.printer_id is not None:
-            tables_by_printer.setdefault(table.printer_id, []).append(table)
-    cards = {p.id: p for p in printers}
-    device_of_card = {d.printer_id: d for d in devices if d.printer_id is not None}
-    devices_by_agent: dict[int, list[StationDevice]] = {}
-    for row in devices:
-        devices_by_agent.setdefault(row.agent_id, []).append(row)
-    cards_by_agent: dict[int, list[Printer]] = {}
-    for card in printers:
-        if card.agent_id is not None:
-            cards_by_agent.setdefault(card.agent_id, []).append(card)
-
     server_cards = [p for p in printers if p.transport != TRANSPORT_AGENT]
     probes = [
         await asyncio.to_thread(probe_printer, str(p.usb_serial), str(p.device_fallback))
@@ -257,6 +234,54 @@ async def list_devices(db: AsyncSession) -> dict:
         ],
         "attached_unbound": await discover_new_printers(db),
     }
+    pcs, loose = await _station_pcs(db, printers)
+    return {"server": server, "pcs": pcs, "cards_without_pc": loose}
+
+
+async def list_station_pcs(db: AsyncSession) -> dict:
+    """«Принтери → Принтери столів» («С-3»): the PCs and their printers only.
+
+    The same PCs as «Пристрої», with the device list cut to what a holder of
+    MANAGE_PRINTERS acts on: `new_printers`, every Godex present on the PC that
+    no card holds -- the «Прикріпити» band. Keyboards, scanners and monitors
+    are «Пристрої»'s, behind MANAGE_DEVICES.
+    """
+    printers = list((await db.execute(select(Printer).order_by(Printer.code))).scalars())
+    pcs, loose = await _station_pcs(db, printers)
+    for pc in pcs:
+        devices = pc.pop("devices")
+        pc["new_printers"] = [
+            d
+            for d in devices
+            if d["kind"] == KIND_PRINTER and d["present"] and d["printer"] is None
+        ]
+    return {"pcs": pcs, "cards_without_pc": loose}
+
+
+async def _station_pcs(db: AsyncSession, printers: list[Printer]) -> tuple[list[dict], list[dict]]:
+    """Every PC with its cards and devices, and the station cards on no PC."""
+    agents = list(
+        (
+            await db.execute(select(PrintAgent).order_by(PrintAgent.registered_at, PrintAgent.id))
+        ).scalars()
+    )
+    devices = list((await db.execute(select(StationDevice))).scalars())
+    tables = list((await db.execute(select(Workplace).order_by(Workplace.code))).scalars())
+
+    tables_by_code = {t.code: t for t in tables}
+    tables_by_printer: dict[int, list[Workplace]] = {}
+    for table in tables:
+        if table.printer_id is not None:
+            tables_by_printer.setdefault(table.printer_id, []).append(table)
+    cards = {p.id: p for p in printers}
+    device_of_card = {d.printer_id: d for d in devices if d.printer_id is not None}
+    devices_by_agent: dict[int, list[StationDevice]] = {}
+    for row in devices:
+        devices_by_agent.setdefault(row.agent_id, []).append(row)
+    cards_by_agent: dict[int, list[Printer]] = {}
+    for card in printers:
+        if card.agent_id is not None:
+            cards_by_agent.setdefault(card.agent_id, []).append(card)
 
     now = datetime.now(UTC)
     pcs = []
@@ -293,16 +318,7 @@ async def list_devices(db: AsyncSession) -> dict:
                 ],
                 "screens_open": _screens_open(units),
                 "printers": [
-                    {
-                        "code": card.code,
-                        "label_uk": card.label_uk,
-                        "is_active": card.is_active,
-                        "state": agent_state(
-                            agent,
-                            device_of_card[card.id].present if card.id in device_of_card else None,
-                        )["state"],
-                        "workplaces": _tables(tables_by_printer.get(card.id, [])),
-                    }
+                    _card_dict(agent, card, device_of_card.get(card.id), tables_by_printer)
                     for card in own_cards
                 ],
                 "devices": [
@@ -327,7 +343,26 @@ async def list_devices(db: AsyncSession) -> dict:
         for p in printers
         if p.transport == TRANSPORT_AGENT and p.agent_id is None
     ]
-    return {"server": server, "pcs": pcs, "cards_without_pc": loose}
+    return pcs, loose
+
+
+def _card_dict(
+    agent: PrintAgent,
+    card: Printer,
+    device: StationDevice | None,
+    tables: dict[int, list[Workplace]],
+) -> dict:
+    """One printer card on its PC: its probe word, and the node the 1.0 report named."""
+    probe = agent_state(agent, device.present if device is not None else None)
+    return {
+        "code": card.code,
+        "label_uk": card.label_uk,
+        "is_active": card.is_active,
+        "state": probe["state"],
+        "device": probe["device"],
+        "serial": device.serial if device is not None else card.usb_serial,
+        "workplaces": _tables(tables.get(card.id, [])),
+    }
 
 
 # ==========================================
@@ -501,8 +536,8 @@ async def create_pc(db: AsyncSession, label_uk: str | None, actor: Worker) -> di
     named = f"«{label}»" if label else f"№{agent.id}"
     _log(db, actor, f"Додав ПК {named} і створив код реєстрації агента")
     await db.commit()
-    # After the commit, as in `create_station_printer`: a code minted for a row
-    # that then failed to save would enrol nothing.
+    # After the commit: a code minted for a row that then failed to save would
+    # enrol nothing.
     code = await mint_enrollment_code(agent.id, actor.full_name)
     await _repaint()
     logger.info(f"[ПРИСТРОЇ] {actor.full_name} додав ПК {named}")

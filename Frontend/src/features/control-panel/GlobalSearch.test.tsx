@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { StaffMember } from '@/api/admin.api';
+import { devicesApi, type DevicesPage } from '@/api/devices.api';
 import { directorApi, type Material } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
@@ -35,6 +36,10 @@ vi.mock('@/api/staff.api', async (importOriginal) => {
             getSpecializations: vi.fn(),
         },
     };
+});
+vi.mock('@/api/devices.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/devices.api')>();
+    return { ...actual, devicesApi: { getDevices: vi.fn() } };
 });
 // `useSpecLabels` reads the session to decide whether it may ask for the
 // dictionary at all — the palette must not spend a 403 on a viewer who only
@@ -71,6 +76,52 @@ const MATERIALS: Material[] = [
 ];
 
 const ALL_RIGHTS = ['view_all_logs', 'view_warehouse', 'manage_posts', 'manage_printers'];
+
+const DEVICE_PAGE: DevicesPage = {
+    server: { printers: [], attached_unbound: [] },
+    pcs: [
+        {
+            agent_id: 1,
+            label_uk: 'Збирання 1',
+            hostname: 'station-1',
+            name: 'Збирання 1',
+            address: '192.168.0.245',
+            agent_version: '1.1',
+            reports_devices: true,
+            state: 'online',
+            last_seen_at: '2026-09-27T10:00:00+03:00',
+            registered_at: '2026-09-16T08:00:00+03:00',
+            registered_by_name: 'Тест Директор',
+            enrolled_at: '2026-09-16T08:30:00+03:00',
+            revoked_at: null,
+            revoked_by_name: null,
+            uptime_seconds: 3600,
+            kiosk_units: [],
+            screens_open: 0,
+            printers: [],
+            devices: [
+                {
+                    id: 5,
+                    kind: 'scanner',
+                    label_uk: 'Сканер біля стола',
+                    name: 'Сканер біля стола',
+                    bus_path: '1-1.4',
+                    vendor_id: '0c2e',
+                    product_id: '0b61',
+                    manufacturer: 'Honeywell',
+                    product: 'Voyager',
+                    serial: 'HW0042',
+                    present: false,
+                    first_seen_at: '2026-09-20T08:00:00+03:00',
+                    last_seen_at: '2026-09-26T14:32:00+03:00',
+                    absent_since: '2026-09-26T14:32:00+03:00',
+                    printer: null,
+                },
+            ],
+        },
+    ],
+    cards_without_pc: [],
+};
 
 function renderSearch(
     over: { permissions?: string[]; isOpen?: boolean; workers?: StaffMember[] } = {},
@@ -212,6 +263,30 @@ describe('GlobalSearch', () => {
         await type(user, 'бейдж');
         await user.click(await screen.findByRole('button', { name: /Принтер бейджів/ }));
         expect(onGo).toHaveBeenCalledWith({ section: 'printers' });
+    });
+
+    it('finds a PC by its hostname and a scanner by the serial on its sticker («С-3»)', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(DEVICE_PAGE);
+        const user = userEvent.setup();
+        const { onGo } = renderSearch({ permissions: [...ALL_RIGHTS, 'manage_devices'] });
+
+        await type(user, 'station-1');
+        await user.click(await screen.findByRole('button', { name: /Збирання 1/ }));
+        expect(onGo).toHaveBeenCalledWith({ section: 'devices' });
+
+        await user.clear(screen.getByLabelText('Пошук по панелі керування'));
+        await type(user, 'hw0042');
+        const hit = await screen.findByRole('button', { name: /Сканер біля стола/ });
+        expect(within(hit).getByText('сканер на ПК «Збирання 1», відсутній')).toBeInTheDocument();
+    });
+
+    it('never asks for the devices without manage_devices', async () => {
+        const user = userEvent.setup();
+        renderSearch();
+
+        await type(user, 'station');
+
+        expect(devicesApi.getDevices).not.toHaveBeenCalled();
     });
 
     it('offers nothing from a section this viewer cannot open', async () => {

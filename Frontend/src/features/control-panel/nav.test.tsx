@@ -76,6 +76,18 @@ describe('the «Принтери» section', () => {
     });
 });
 
+describe('the «Пристрої» section («С-3»)', () => {
+    it('is offered on manage_devices', () => {
+        renderNav(['access_control_panel', 'manage_devices']);
+        expect(screen.getByRole('button', { name: 'Пристрої' })).toBeInTheDocument();
+    });
+
+    it('is not opened by manage_printers or manage_system, which a shift lead holds', () => {
+        renderNav(['access_control_panel', 'manage_printers', 'manage_system']);
+        expect(screen.queryByRole('button', { name: 'Пристрої' })).not.toBeInTheDocument();
+    });
+});
+
 describe('the «Система» section', () => {
     it('is offered to whoever holds manage_system', () => {
         renderNav(['access_control_panel', 'manage_system']);

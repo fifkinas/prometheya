@@ -15,6 +15,11 @@ import type { TablePrinter } from '@/api/production.api';
  */
 export function printerLine(printer: TablePrinter): string {
     if (printer.detail) return printer.detail;
+    // Only on a bench: the plant's server refuses the run and sends the
+    // sentence above. Said anyway, because «на зв'язку» would be the 26.09 lie.
+    if (printer.state === 'agent_mock') {
+        return `Принтер «${printer.label_uk}» — емуляція (MOCK), папір не виходить`;
+    }
     return printer.own
         ? `Принтер «${printer.label_uk}» — на зв'язку`
         : `Стіл без власного принтера — етикетки друкує «${printer.label_uk}»`;

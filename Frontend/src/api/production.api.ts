@@ -137,6 +137,9 @@ export const PrinterStateSchema = z.enum([
     'agent_pending',
     'agent_offline',
     'agent_no_device',
+    // «С-2»: the table's PC is configured to emulate; a run is refused with
+    // the server's sentence in `detail`, except on a bench.
+    'agent_mock',
 ]);
 export type PrinterState = z.infer<typeof PrinterStateSchema>;
 

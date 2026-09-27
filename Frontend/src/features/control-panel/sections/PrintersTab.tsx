@@ -100,12 +100,20 @@ const probeText = (probe: PrinterProbe): string => {
             return 'ПК столу не на зв’язку — перевірте живлення і мережу ПК';
         case 'agent_no_device':
             return `ПК столу на зв’язку, але не бачить принтер (${probe.device || 'пристрій не названо'})`;
+        // «С-2»: the 26.09 silence, now a state. A run to it is refused.
+        case 'agent_mock':
+            return 'Емуляція: ПК столу налаштовано на MOCK — етикетки не друкуються';
     }
 };
 
 /** Semantic tokens, never colour-named ones (invariant 17). */
 const probeColour = (state: PrinterProbe['state']): string => {
-    if (state === 'missing' || state === 'agent_offline' || state === 'agent_no_device') {
+    if (
+        state === 'missing' ||
+        state === 'agent_offline' ||
+        state === 'agent_no_device' ||
+        state === 'agent_mock'
+    ) {
         return 'text-danger';
     }
     // «Очікує реєстрації» is an install step somebody still owes, not a

@@ -2,6 +2,7 @@ import {
     AlertTriangle,
     BatteryCharging,
     BookOpen,
+    Computer,
     Headphones,
     LayoutDashboard,
     Package,
@@ -49,6 +50,10 @@ export const NAV = [
     // The server itself («К-N13»): its load now, the rest of «И-1» later.
     // MANAGE_SYSTEM, the right GET /director/host-load checks.
     { id: 'system', label: 'Система', icon: Server, permission: 'manage_system' },
+    // Every PC of the plant and what hangs on it («С-3», 27.09.2026). Its own
+    // right, held by the director and the programmer only — the owner's
+    // «только у элиты» of 19.09.
+    { id: 'devices', label: 'Пристрої', icon: Computer, permission: 'manage_devices' },
     // Its own right since 24.09.2026 («Р-16»), the one GET /director/action-logs
     // checks — never view_all_logs, which every foreman holds (audit L-1).
     { id: 'audit', label: 'Журнал', icon: ShieldCheck, permission: 'view_action_logs' },

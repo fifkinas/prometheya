@@ -1,0 +1,416 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import DevicesTab from './DevicesTab';
+import { devicesApi, type DevicesPage } from '@/api/devices.api';
+import { productionApi } from '@/api/production.api';
+import { staffApi } from '@/api/staff.api';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import { useDashboardChannel } from '@/hooks/useDashboardChannel';
+import { assemblyTable, stationCard, stationDevice, stationPc } from '@/test/stationPcs';
+
+/**
+ * «Пристрої» («С-3»): the owner's panel of 19.09 — every PC, everything on it,
+ * renamed where it stands.
+ *
+ * What is pinned: a PC's devices are what its agent said and nothing more, so
+ * an agent 1.0 says it cannot tell rather than drawing an empty PC; a vanished
+ * scanner reads as a fault and a vanished keyboard does not; «Це сканер» is the
+ * one correction the kernel cannot make itself; and a rename happens in the
+ * row, with Escape putting the old name back.
+ */
+
+vi.mock('@/api/staff.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/staff.api')>();
+    return {
+        ...actual,
+        staffApi: { newEnrollmentCode: vi.fn(), revokePrintAgent: vi.fn(), testPrint: vi.fn() },
+    };
+});
+
+vi.mock('@/api/devices.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/devices.api')>();
+    return {
+        ...actual,
+        devicesApi: {
+            getDevices: vi.fn(),
+            addPc: vi.fn(),
+            renamePc: vi.fn(),
+            forgetPc: vi.fn(),
+            renameDevice: vi.fn(),
+            setDeviceKind: vi.fn(),
+            forgetDevice: vi.fn(),
+            attach: vi.fn(),
+        },
+    };
+});
+
+vi.mock('@/api/production.api', () => ({
+    productionApi: { getWorkplaces: vi.fn() },
+}));
+
+vi.mock('@/hooks/useDashboardChannel', () => ({ useDashboardChannel: vi.fn(() => false) }));
+
+function renderTab() {
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <ConfirmProvider>{children}</ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>
+    );
+    return render(<DevicesTab />, { wrapper });
+}
+
+const EMPTY_SERVER: DevicesPage['server'] = { printers: [], attached_unbound: [] };
+
+/** Station-1 as it stands: an attached Godex, a keyboard-class scanner, a monitor. */
+const STATION_1 = stationPc({
+    devices: [
+        stationDevice({
+            printer: {
+                code: 'st_1',
+                label_uk: 'Принтер столу «Складання 1»',
+                workplaces: [{ code: '1_2', label_uk: 'Складання 1' }],
+            },
+        }),
+        stationDevice({
+            id: 12,
+            kind: 'hid',
+            name: 'Honeywell Voyager',
+            manufacturer: 'Honeywell',
+            product: 'Voyager',
+            vendor_id: '0c2e',
+            product_id: '0b61',
+            serial: null,
+            bus_path: '1-1.4',
+        }),
+        stationDevice({
+            id: 13,
+            kind: 'display',
+            name: 'Монітор HDMI-A-1',
+            manufacturer: null,
+            product: '1920x1080',
+            vendor_id: null,
+            product_id: null,
+            serial: null,
+            bus_path: 'HDMI-A-1',
+        }),
+    ],
+});
+
+const page = (over: Partial<DevicesPage> = {}): DevicesPage => ({
+    server: EMPTY_SERVER,
+    pcs: [STATION_1],
+    cards_without_pc: [],
+    ...over,
+});
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(devicesApi.getDevices).mockResolvedValue(page());
+    vi.mocked(productionApi.getWorkplaces).mockResolvedValue([assemblyTable()]);
+    vi.mocked(devicesApi.renameDevice).mockResolvedValue({ status: 'success' });
+    vi.mocked(devicesApi.renamePc).mockResolvedValue({ status: 'success' });
+    vi.mocked(devicesApi.setDeviceKind).mockResolvedValue({ status: 'success' });
+    vi.mocked(devicesApi.forgetDevice).mockResolvedValue({ status: 'success' });
+    vi.mocked(devicesApi.forgetPc).mockResolvedValue({ status: 'success' });
+});
+
+describe('DevicesTab', () => {
+    it('shows the PC, its facts, its card and everything plugged into it', async () => {
+        renderTab();
+
+        expect(await screen.findByText('Збирання 1')).toBeInTheDocument();
+        expect(screen.getByText("на зв'язку")).toBeInTheDocument();
+        expect(screen.getByText('station-1')).toBeInTheDocument();
+        expect(screen.getByText('192.168.0.245')).toBeInTheDocument();
+        expect(screen.getByText('працює 3 дн 4 год')).toBeInTheDocument();
+        expect(screen.getByText('стіл «Складання 1» · екран відкритий')).toBeInTheDocument();
+
+        const devices = screen.getByRole('region', { name: 'Пристрої ПК Збирання 1' });
+        expect(within(devices).getByText('клавіатура або сканер')).toBeInTheDocument();
+        expect(within(devices).getByText('монітор')).toBeInTheDocument();
+        expect(
+            within(devices).getByText('порт 1-1.4 — без серійного номера, упізнається за портом', {
+                exact: false,
+            }),
+        ).toBeInTheDocument();
+        expect(
+            within(devices).getByText('картка «Принтер столу «Складання 1»» (st_1)'),
+        ).toBeInTheDocument();
+    });
+
+    it('refetches on the «devices» push only, and polls as the fallback', async () => {
+        renderTab();
+
+        await screen.findByText('Збирання 1');
+        expect(useDashboardChannel).toHaveBeenCalledWith(
+            ['staff', 'printers', 'devices'],
+            true,
+            'devices',
+        );
+    });
+
+    it('says plainly when no PC is registered', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(page({ pcs: [] }));
+        renderTab();
+
+        expect(await screen.findByText(/Жоден ПК столу ще не зареєстровано/)).toBeInTheDocument();
+        expect(screen.getByText(/До сервера не підключено жодного принтера/)).toBeInTheDocument();
+    });
+
+    it('an agent 1.0 says it cannot tell, instead of an empty PC', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({ pcs: [stationPc({ agent_version: '1.0', reports_devices: false })] }),
+        );
+        renderTab();
+
+        expect(
+            await screen.findByText(/Агент 1\.0 не повідомляє про пристрої/),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText('агент 1.0: звітує лише про принтер — оновіть до 1.1'),
+        ).toBeInTheDocument();
+    });
+
+    it('a vanished scanner is a fault, a vanished keyboard is a note', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({
+                pcs: [
+                    stationPc({
+                        devices: [
+                            stationDevice({
+                                id: 21,
+                                kind: 'scanner',
+                                name: 'Сканер столу',
+                                present: false,
+                                absent_since: '2026-09-26T14:32:00+03:00',
+                            }),
+                            stationDevice({
+                                id: 22,
+                                kind: 'hid',
+                                name: 'Клавіатура офісна',
+                                present: false,
+                                absent_since: '2026-09-26T15:00:00+03:00',
+                            }),
+                        ],
+                    }),
+                ],
+            }),
+        );
+        renderTab();
+
+        const [scanner, keyboard] = await screen.findAllByText(/^відсутній з /);
+        expect(scanner).toHaveClass('text-danger');
+        expect(keyboard).not.toHaveClass('text-danger');
+        // Absent and on no card: the one thing left to do is forget it.
+        expect(screen.getAllByRole('button', { name: 'Забути' })).toHaveLength(2);
+    });
+
+    it('«Це сканер» teaches the kind once', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Це сканер' }));
+
+        await waitFor(() => expect(devicesApi.setDeviceKind).toHaveBeenCalledWith(12, 'scanner'));
+    });
+
+    it('renames a device where it stands: Enter saves, Escape puts the old name back', async () => {
+        renderTab();
+        const user = userEvent.setup();
+        const devices = await screen.findByRole('region', { name: 'Пристрої ПК Збирання 1' });
+
+        const [, scannerRename] = within(devices).getAllByRole('button', { name: 'Перейменувати' });
+        await user.click(scannerRename!);
+        const field = screen.getByLabelText('Назва пристрою Honeywell Voyager');
+        await user.type(field, 'Сканер столу 1{Escape}');
+        expect(screen.queryByLabelText('Назва пристрою Honeywell Voyager')).toBeNull();
+        expect(devicesApi.renameDevice).not.toHaveBeenCalled();
+
+        await user.click(within(devices).getAllByRole('button', { name: 'Перейменувати' })[1]!);
+        await user.type(
+            screen.getByLabelText('Назва пристрою Honeywell Voyager'),
+            'Сканер столу 1{Enter}',
+        );
+        await waitFor(() =>
+            expect(devicesApi.renameDevice).toHaveBeenCalledWith(12, 'Сканер столу 1'),
+        );
+    });
+
+    it('a refused rename keeps the field and shows the server sentence under it', async () => {
+        vi.mocked(devicesApi.renamePc).mockRejectedValue(new Error('Назва ПК — до 80 символів.'));
+        renderTab();
+        const user = userEvent.setup();
+
+        await screen.findByText('Збирання 1');
+        await user.click(screen.getAllByRole('button', { name: 'Перейменувати' })[0]!);
+        await user.type(screen.getByLabelText('Назва ПК Збирання 1'), ' новий{Enter}');
+
+        expect(await screen.findByText('Назва ПК — до 80 символів.')).toBeInTheDocument();
+        expect(screen.getByLabelText('Назва ПК Збирання 1')).toBeInTheDocument();
+    });
+
+    it('«Прикріпити» on a new Godex opens the choice of table and roll', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({ pcs: [stationPc({ printers: [], devices: [stationDevice({ id: 31 })] })] }),
+        );
+        vi.mocked(devicesApi.attach).mockResolvedValue({
+            printer_code: 'st_1',
+            printer_label: 'Принтер столу «Складання 1»',
+            adopted: true,
+        });
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Прикріпити' }));
+        const dialog = await screen.findByRole('dialog', {
+            name: 'Прикріпити принтер з ПК «Збирання 1»',
+        });
+        await user.selectOptions(await within(dialog).findByLabelText('Стіл'), '1');
+        await user.selectOptions(within(dialog).getByLabelText('Рулон'), '58x40');
+        await user.click(within(dialog).getByRole('button', { name: 'Прикріпити до стола' }));
+
+        await waitFor(() => expect(devicesApi.attach).toHaveBeenCalledWith(31, 1, '58x40'));
+        expect(await screen.findByText(/Принтер зайняв наявну картку/)).toBeInTheDocument();
+    });
+
+    it('forgets a revoked PC with no printer only after the confirm', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({
+                pcs: [
+                    stationPc({
+                        state: 'revoked',
+                        revoked_at: '2026-09-27T09:40:00+03:00',
+                        revoked_by_name: 'Тест Директор',
+                        printers: [],
+                    }),
+                ],
+            }),
+        );
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Забути ПК' }));
+        const dialog = await screen.findByRole('dialog', { name: 'Забути ПК «Збирання 1»?' });
+        expect(devicesApi.forgetPc).not.toHaveBeenCalled();
+
+        await user.click(within(dialog).getByRole('button', { name: 'Забути ПК' }));
+        await waitFor(() => expect(devicesApi.forgetPc).toHaveBeenCalledWith(1));
+    });
+
+    it('does not offer to forget a PC that still carries a printer card', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({ pcs: [stationPc({ state: 'revoked', printers: [stationCard()] })] }),
+        );
+        renderTab();
+
+        expect(
+            await screen.findByRole('button', { name: 'Зареєструвати знову' }),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Забути ПК' })).toBeNull();
+    });
+
+    it('asks before forgetting a device only when a given name would be lost', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({
+                pcs: [
+                    stationPc({
+                        devices: [
+                            stationDevice({
+                                id: 41,
+                                kind: 'scanner',
+                                label_uk: 'Сканер столу 1',
+                                name: 'Сканер столу 1',
+                                present: false,
+                                absent_since: '2026-09-26T14:32:00+03:00',
+                            }),
+                        ],
+                    }),
+                ],
+            }),
+        );
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Забути' }));
+        const dialog = await screen.findByRole('dialog', { name: 'Забути «Сканер столу 1»?' });
+        await user.click(within(dialog).getByRole('button', { name: 'Забути' }));
+
+        await waitFor(() => expect(devicesApi.forgetDevice).toHaveBeenCalledWith(41));
+    });
+
+    it('names the server printers and the Godex no card describes', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({
+                server: {
+                    printers: [
+                        {
+                            code: 'people',
+                            label_uk: 'Наклейки працівників',
+                            is_active: true,
+                            usb_serial: '250207F4',
+                            state: 'mock',
+                            device: 'MOCK',
+                        },
+                    ],
+                    attached_unbound: [{ serial: '99X1', dev_path: '/dev/usb/lp1' }],
+                },
+                pcs: [],
+            }),
+        );
+        renderTab();
+
+        expect(await screen.findByText('Наклейки працівників')).toBeInTheDocument();
+        expect(screen.getByText('емуляція (MOCK)')).toBeInTheDocument();
+        expect(screen.getByText('Принтер без картки')).toBeInTheDocument();
+        expect(screen.getByText('серійний 99X1, /dev/usb/lp1')).toBeInTheDocument();
+    });
+
+    it('adds a PC and draws its code before the list has it', async () => {
+        vi.mocked(devicesApi.addPc).mockResolvedValue({
+            agent_id: 9,
+            enrollment_code: 'ZX1P-8KM3',
+            expires_in_minutes: 15,
+        });
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Додати ПК/ }));
+        await user.click(screen.getByRole('button', { name: 'Видати код реєстрації' }));
+
+        await waitFor(() => expect(devicesApi.addPc).toHaveBeenCalledWith(''));
+        expect(await screen.findByText('ZX1P-8KM3')).toBeInTheDocument();
+    });
+
+    it('a new code for a PC is drawn under that PC', async () => {
+        vi.mocked(staffApi.newEnrollmentCode).mockResolvedValue({
+            agent_id: 1,
+            enrollment_code: 'AB3K-7XQ2',
+            expires_in_minutes: 15,
+        });
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Новий код' }));
+
+        expect(await screen.findByText('AB3K-7XQ2')).toBeInTheDocument();
+        expect(
+            screen.getByText('sudo -u printagent prometheya-agent enroll AB3K-7XQ2'),
+        ).toBeInTheDocument();
+    });
+
+    it('an error loading the page is a sentence, not an empty list', async () => {
+        vi.mocked(devicesApi.getDevices).mockRejectedValue(new Error("Немає зв'язку із сервером."));
+        renderTab();
+
+        expect(await screen.findByRole('alert')).toHaveTextContent("Немає зв'язку із сервером.");
+    });
+});

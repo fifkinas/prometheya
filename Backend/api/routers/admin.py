@@ -45,6 +45,7 @@ from services import (
     admin_posts,
     admin_rights,
     admin_service,
+    device_admin,
     kiosk_service,
     photo_service,
     post_requests,
@@ -603,47 +604,28 @@ async def delete_printer(
     return {"status": "success"}
 
 
-# The four station-printer routes below share one bucket. It is a ceiling on
-# a screen a director opens by hand, not a pace: minting codes in a loop is the
+# The three station routes below share one bucket. It is a ceiling on a
+# screen a director opens by hand, not a pace: minting codes in a loop is the
 # one thing here worth rate-limiting at all, and the enrol route has its own
 # bucket on the agent's side of the wire.
 _printer_admin_rate = Depends(RateLimit("printer_admin", limit=60, window=600))
-
-
-class StationPrinterDraft(BaseModel):
-    """«Додати принтер столу»: one table and one roll, and nothing else to get wrong."""
-
-    workplace_id: int
-    roll: str = "58x40"
 
 
 @router.get("/printers/agents", dependencies=[_printer_admin_rate])
 async def list_station_printers(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
-):
-    """The «Принтери столів» card: every station printer, its PC and its tables."""
-    return {"status": "success", "data": await printer_admin_service.list_station_printers(db)}
+) -> dict:
+    """The «Принтери столів» card: every PC, its printers, and the Godex on it
+    that no card holds yet («С-3», 27.09.2026).
 
-
-@router.post("/printers/agents", dependencies=[_printer_admin_rate])
-async def create_station_printer(
-    data: StationPrinterDraft,
-    db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
-):
-    """Create the printer beside a table and the code that enrols its agent.
-
-    The code is in this response and nowhere else -- it is not stored in
-    readable form and cannot be shown again, which is why the panel prints it
-    once beside the two lines the installer types.
+    The printers' half of «Пристрої», for a holder of MANAGE_PRINTERS who does
+    not hold MANAGE_DEVICES: a PC is added and a new printer attached here
+    (`POST /admin/devices/agents`, `POST /admin/devices/{id}/attach`), the
+    keyboards and monitors are not shown. «Додати принтер столу», the one-press
+    card and PC of «М-6», is gone: a printer is attached when it is plugged in.
     """
-    return {
-        "status": "success",
-        "data": await printer_admin_service.create_station_printer(
-            db, data.workplace_id, data.roll, current_user
-        ),
-    }
+    return {"status": "success", "data": await device_admin.list_station_pcs(db)}
 
 
 @router.post("/printers/agents/{agent_id}/revoke", dependencies=[_printer_admin_rate])

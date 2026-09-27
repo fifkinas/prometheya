@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.printer_registry import BUILTIN_PRINTERS, refresh_printers
-from database.models import AdminActionLog, LabelKind, PrintAgent, Printer, Worker, Workplace
+from database.models import AdminActionLog, LabelKind, PrintAgent, Printer, Worker
 from services.print_agent_service import (
     ENROLL_TTL_SECONDS,
     agent_state,
@@ -348,7 +348,8 @@ async def delete_printer(db: AsyncSession, code: str, actor: Worker) -> None:
     # of a station printer leaves an enrolled PC where it was, on «Пристрої»,
     # with the Godex back among its unattached devices. A PC nobody ever
     # enrolled that carried only this card is the row «Додати принтер столу»
-    # made with it, and goes with it -- nothing holds a key for it.
+    # made with it before «С-3» retired that button, and goes with it --
+    # nothing holds a key for it.
     agent = await db.get(PrintAgent, printer.agent_id) if printer.agent_id else None
     label = printer.label_uk
     await db.delete(printer)
@@ -392,124 +393,6 @@ TABLE_NOT_ASSEMBLY = "Власний принтер ставлять лише с
 TABLE_HAS_PRINTER = "У стола «{label}» уже є принтер «{printer}». Спершу відʼєднайте його."
 NO_SUCH_AGENT = "Такого агента принтера немає."
 AGENT_ALREADY_REVOKED = "Цього агента вже відкликано."
-
-
-def _agent_dict(agent: PrintAgent, printer: Printer, tables: list[Workplace]) -> dict:
-    """One card in «Принтери столів»: the machine, its PC and the tables it serves."""
-    state = agent_state(agent)
-    return {
-        "agent_id": agent.id,
-        "printer_code": printer.code,
-        "printer_label": printer.label_uk,
-        "hostname": agent.hostname,
-        "agent_version": agent.agent_version,
-        "state": state["state"],
-        "device": state["device"],
-        "last_seen_at": agent.last_seen_at,
-        "enrolled_at": agent.enrolled_at,
-        "registered_by_name": agent.registered_by_name,
-        "revoked_at": agent.revoked_at,
-        "revoked_by_name": agent.revoked_by_name,
-        # Named rather than counted: «which table stops printing if I revoke
-        # this» is the question somebody asks before pressing «Відкликати».
-        "workplaces": [{"code": w.code, "label_uk": w.label_uk} for w in tables],
-    }
-
-
-async def list_station_printers(db: AsyncSession) -> list[dict]:
-    """Every station printer with its agent, oldest registration first."""
-    rows = list(
-        (
-            await db.execute(
-                select(PrintAgent, Printer)
-                .join(Printer, Printer.agent_id == PrintAgent.id)
-                .order_by(PrintAgent.registered_at, Printer.id)
-            )
-        ).all()
-    )
-    tables = list((await db.execute(select(Workplace).order_by(Workplace.code))).scalars().all())
-    by_printer: dict[int, list[Workplace]] = {}
-    for table in tables:
-        if table.printer_id is not None:
-            by_printer.setdefault(table.printer_id, []).append(table)
-    return [_agent_dict(agent, printer, by_printer.get(printer.id, [])) for agent, printer in rows]
-
-
-async def create_station_printer(
-    db: AsyncSession, workplace_id: int, roll: str, actor: Worker
-) -> dict:
-    """A printer beside one table, its agent row, and the code that enrols it.
-
-    Three rows and one secret in one press, because they are one act: the card,
-    the credential the station PC will hold, and the pointer that makes the
-    table print on it. The agent row is created with no key, which the card
-    reads as «очікує реєстрації», and the enrolment code is shown once, here,
-    because this is the only moment anybody needs to read it.
-    """
-    if roll not in STATION_ROLLS:
-        raise ValidationError(UNKNOWN_ROLL)
-    workplace = await db.get(Workplace, workplace_id)
-    if workplace is None:
-        raise NotFoundError("Такого стола немає")
-    if workplace.station_kind != "assembly":
-        raise ConflictError(TABLE_NOT_ASSEMBLY.format(label=workplace.label_uk))
-    if workplace.printer_id is not None:
-        current = await db.get(Printer, workplace.printer_id)
-        raise ConflictError(
-            TABLE_HAS_PRINTER.format(
-                label=workplace.label_uk, printer=current.label_uk if current else "?"
-            )
-        )
-
-    code = f"st_{workplace.code}"[:40]
-    exists = (await db.execute(select(Printer).where(Printer.code == code))).scalar_one_or_none()
-    if exists:
-        raise ConflictError(f"Принтер з кодом «{code}» вже існує")
-
-    agent = PrintAgent(
-        label_uk="",
-        registered_at=datetime.now(UTC),
-        registered_by_name=actor.full_name,
-    )
-    db.add(agent)
-    await db.flush()
-
-    printer = Printer(
-        code=code,
-        label_uk=f"Принтер столу «{workplace.label_uk}»"[:80],
-        # Both are meaningless for a station printer and stay empty: the device
-        # is chosen by that PC's own udev rule, and a serial or a path held here
-        # would be a fact about the wrong machine.
-        usb_serial="",
-        device_fallback="MOCK",
-        transport=TRANSPORT_AGENT,
-        agent_id=agent.id,
-        **STATION_ROLLS[roll],
-    )
-    db.add(printer)
-    await db.flush()
-    workplace.printer_id = printer.id
-
-    await _log(
-        db,
-        actor,
-        "Принтери",
-        f"Додав принтер столу «{workplace.label_uk}» ({code}), рулон "
-        f"{roll} мм, і створив код реєстрації агента",
-    )
-    await db.commit()
-    await refresh_printers(db)
-    # After the commit: a code minted for a row that then failed to save would
-    # enrol nothing, and the installer would be reading a dead string.
-    code_for_the_installer = await mint_enrollment_code(agent.id, actor.full_name)
-    logger.info(f"[ПРИНТЕРИ] {actor.full_name} додав принтер столу «{workplace.label_uk}»")
-    return {
-        "agent_id": agent.id,
-        "printer_code": printer.code,
-        "printer_label": printer.label_uk,
-        "enrollment_code": code_for_the_installer,
-        "expires_in_minutes": ENROLL_TTL_SECONDS // 60,
-    }
 
 
 async def _agent_label(db: AsyncSession, agent: PrintAgent) -> str:
