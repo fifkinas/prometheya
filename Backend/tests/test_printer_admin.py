@@ -518,3 +518,69 @@ async def test_manage_system_alone_no_longer_opens_the_printers(
 
     refused = await client.get("/api/v1/admin/printers", headers=auth_cookie(keeper))
     assert refused.status_code == 403
+
+
+# =============================================================================
+# The PC is the row («С-2», 27.09.2026)
+# =============================================================================
+
+
+async def _station_card(db, boss, table_code: str):
+    from database.models import PrintAgent, Printer
+
+    table = await _assembly_table(db, table_code)
+    made = await printer_admin_service.create_station_printer(db, table.id, "30x20", boss)
+    printer = (
+        await db.execute(select(Printer).where(Printer.code == made["printer_code"]))
+    ).scalar_one()
+    agent = await db.get(PrintAgent, made["agent_id"])
+    return printer, agent
+
+
+@pytest.mark.asyncio
+async def test_a_station_printer_points_at_the_pc_it_was_made_with(db, make_worker):
+    boss = await make_worker(role="super_admin", tg_chat_id="3200005")
+
+    printer, agent = await _station_card(db, boss, "a1_5")
+
+    assert printer.agent_id == agent.id
+    assert agent.hostname == ""
+
+
+@pytest.mark.asyncio
+async def test_deleting_the_card_of_a_pc_nobody_enrolled_takes_the_pc_with_it(db, make_worker):
+    """The row «Додати принтер столу» made beside the card holds no key and
+    nothing else, so it goes with the card rather than lingering as a PC that
+    never existed."""
+    from database.models import PrintAgent
+
+    boss = await make_worker(role="super_admin", tg_chat_id="3200006")
+    printer, agent = await _station_card(db, boss, "a1_6")
+    agent_id = agent.id
+
+    await printer_admin_service.delete_printer(db, printer.code, boss)
+
+    db.expire_all()
+    assert await db.get(PrintAgent, agent_id) is None
+
+
+@pytest.mark.asyncio
+async def test_deleting_the_card_of_an_enrolled_pc_leaves_the_pc(db, make_worker):
+    """An enrolled PC is a machine on the floor with a key, and a card is only
+    one printer on it: deleting the card never revokes the PC."""
+    from database.models import PrintAgent
+    from services import print_agent_service as agents
+
+    boss = await make_worker(role="super_admin", tg_chat_id="3200007")
+    printer, agent = await _station_card(db, boss, "a1_7")
+    agent.key_hash = agents._hash_key(agents.new_key())
+    agent.enrolled_at = agent.registered_at
+    await db.flush()
+    agent_id = agent.id
+
+    await printer_admin_service.delete_printer(db, printer.code, boss)
+
+    db.expire_all()
+    kept = await db.get(PrintAgent, agent_id)
+    assert kept is not None
+    assert kept.revoked_at is None

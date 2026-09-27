@@ -177,7 +177,7 @@ async def enroll(
     agent.revoked_at = None
     agent.revoked_by_name = None
     if payload.hostname:
-        agent.label_uk = payload.hostname
+        agent.hostname = payload.hostname
     if payload.agent_version:
         agent.agent_version = payload.agent_version
     await db.commit()
@@ -208,8 +208,7 @@ async def poll(
     the head in well under a second.
     """
     await agents.record_poll(db, agent, payload.printer.model_dump(), payload.agent_version)
-    printer_code = agent.printer.code if agent.printer is not None else ""
-    jobs = await agents.wait_for_jobs(printer_code) if printer_code else []
+    jobs = await agents.wait_for_jobs(agent.id)
     return {"status": "success", "data": {"jobs": jobs}}
 
 
@@ -232,7 +231,6 @@ async def ack_job(
     exists could map the plant's runs by guessing, and there is no honest
     reason for it to ask about an id it was not given.
     """
-    printer_code = agent.printer.code if agent.printer is not None else ""
-    if not agents.ack(printer_code, job_id, payload.status, payload.error or None):
+    if not agents.ack(agent.id, job_id, payload.status, payload.error or None):
         raise HTTPException(status_code=404, detail="Такого завдання для цього принтера немає.")
     return {"status": "success", "data": {"job_id": job_id}}

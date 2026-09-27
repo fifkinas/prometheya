@@ -459,7 +459,6 @@ CONSTRAINT_MESSAGES = {
     # these are read by an installer standing at a station rather than by a
     # director at a desk, so they name the file or the button to go to next.
     "ck_printers_transport": "Спосіб підключення принтера — «usb» або «agent»",
-    "uq_print_agents_printer": "У цього принтера вже є рядок агента — другий не потрібен",
     "uq_print_agents_key_hash": "Такий ключ агента вже зареєстровано",
     "ck_print_agents_key_hash_len": "Ключ агента зберігається як хеш із 64 символів",
     "ck_print_agents_enrolled_pair": (
@@ -468,9 +467,22 @@ CONSTRAINT_MESSAGES = {
     "ck_print_agents_revoked_pair": (
         "Відкликання агента має називати, хто відкликав, а чинний агент — ні"
     ),
-    "fk_print_agents_printer": (
-        "Принтер столу має чинного агента — спершу відкличте його, потім видаліть принтер"
+    # Batch «С» («С-2», 27.09.2026): the PC is the row, and every device on it
+    # is a row. The link from a printer to its PC is RESTRICT, so forgetting a
+    # PC names the step that comes first.
+    "fk_printers_agent": (
+        "До цього ПК прикріплено принтер — спершу відʼєднайте принтер, потім забудьте ПК"
     ),
+    "ck_printers_agent_transport": (
+        "До ПК столу прикріплюють лише принтер, що друкує через агент, а не принтер сервера"
+    ),
+    "uq_station_devices_agent_key": "Цей пристрій на цьому ПК уже записано",
+    "uq_station_devices_printer": "Цю картку принтера вже прикріплено до іншого пристрою",
+    "ck_station_devices_kind": "Вид пристрою: принтер, сканер, клавіатура, монітор або інший",
+    "ck_station_devices_absent_pair": ("Відсутній пристрій має час зникнення, присутній — ні"),
+    "ck_station_devices_printer_kind": "Прикріпити до картки принтера можна лише принтер",
+    "fk_station_devices_agent": "Такого ПК немає — оновіть сторінку «Пристрої»",
+    "fk_station_devices_printer": "Такої картки принтера немає — оновіть сторінку",
     "fk_workplaces_printer": "Такого принтера немає — оберіть принтер зі списку",
     "ck_label_runs_requested": "За один запуск друкують від 1 до 200 етикеток",
     "ck_label_runs_printed": "Надрукованих етикеток не може бути більше, ніж замовлених",

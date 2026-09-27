@@ -42,6 +42,7 @@ class PrinterRecord:
     """
 
     __slots__ = (
+        "agent_id",
         "code",
         "darkness",
         "device_fallback",
@@ -70,6 +71,7 @@ class PrinterRecord:
         is_active: bool = True,
         graphic_invert: bool = False,
         transport: str = "usb",
+        agent_id: int | None = None,
     ) -> None:
         self.code = code
         self.label_uk = label_uk
@@ -92,6 +94,9 @@ class PrinterRecord:
         # calls this constructor positionally, and the three machines in the
         # image are all on the server's own USB.
         self.transport = transport
+        # The station PC an `agent` printer hangs on («С-2», 27.09.2026): the
+        # print path hands its jobs to that PC's outbox without a session.
+        self.agent_id = agent_id
 
 
 class LabelKindRecord:
@@ -192,6 +197,7 @@ async def refresh_printers(db: AsyncSession) -> None:
                     Printer.is_active,
                     Printer.graphic_invert,
                     Printer.transport,
+                    Printer.agent_id,
                 )
             )
         ).all()
@@ -228,6 +234,7 @@ async def refresh_printers(db: AsyncSession) -> None:
             active,
             invert,
             transport,
+            agent_id,
         ) = row
         _printers[code] = PrinterRecord(
             code=code,
@@ -242,6 +249,7 @@ async def refresh_printers(db: AsyncSession) -> None:
             is_active=bool(active),
             graphic_invert=bool(invert),
             transport=transport,
+            agent_id=agent_id,
         )
 
     if kind_rows:

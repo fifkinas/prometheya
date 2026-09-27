@@ -264,6 +264,14 @@ BEFORE_MERGE_SETTINGS = "c3f8b1d6e295"
 # key the rule refuses, and the hall held twice. See CANVAS_BY_HAND.
 BEFORE_CANVAS_DOCUMENTS = "d9a4c7e2f318"
 
+# b8e4f1a6c357 is the last revision before c6e2a9d4f871 turns the station PC
+# into the row and gives every device on it a row («С-2»). The shape worth
+# rehearsing: a PC link somebody added to `printers` by hand in words, a server
+# printer with an agent beside it, and a device table started by hand with no
+# key, a kind in Ukrainian, a presence that contradicts its date and one Godex
+# written twice. See STATION_DEVICES_BY_HAND.
+BEFORE_STATION_DEVICES = "b8e4f1a6c357"
+
 failures: list[str] = []
 
 
@@ -1461,7 +1469,7 @@ INSERT INTO battery_configs (id, name, norm, is_active) VALUES
 #   * a sixth pack, `100017`, which pads to a serial whose check digit is
 #     wrong: every station would refuse it, so it is re-minted, not kept;
 #   * two of the five name no battery card -- one a card that does not exist,
-#     one none at all. That is refused, not repaired, so [21/43] reaches the floor
+#     one none at all. That is refused, not repaired, so [21/44] reaches the floor
 #     twice: the refusal, then the deploy once a person has pointed both packs
 #     at their card (PACKS_GIVEN_THEIR_CARD).
 #
@@ -2237,6 +2245,98 @@ CANVAS_DRAWN = (
 )
 
 
+# --------------------------------------------------------------------------
+# Planted at BEFORE_STATION_DEVICES, where a PC was the agent of one printer.
+#
+# Five printers of its own:
+#   * c6_one  -- an agent printer whose PC (9901, named «station-1» in the
+#     old `label_uk`) holds a key; the plain case, linked by the old column.
+#   * c6_two  -- an agent printer on PC 9902, with a hand-added `agent_id` of
+#     «99999»: the old link printed, so it wins.
+#   * c6_usb  -- a server printer with an agent row beside it (9903), which the
+#     old table allowed; the link is cut, the printer keeps its USB.
+#   * c6_free -- an agent printer whose hand-added PC is «station-7», a word.
+#   * c6_lost -- an agent printer pointing at PC 88888, which is not there.
+#
+# `station_devices`, typed by hand: `id` with no key and no numbering, the
+# kind and the text as TEXT, a product longer than the canon, and one row of
+# each shape the adoption has to survive -- a device on a PC that is not there
+# (9913), a device with no key (9914), a keyboard linked to a printer card
+# (9915), a Godex written twice (9916 is the older), a present row with an
+# absent date (9911), an absent row with none (9917) which also shares 9911's
+# card, a presence nobody wrote (9912, whose kind is «сканер»), and a display
+# with no id at all.
+#
+# The director's bundle holds `manage_devices` already, ticked in by hand: the
+# seed says it added one bundle, not two.
+# --------------------------------------------------------------------------
+STATION_DEVICES_BY_HAND = f"""
+INSERT INTO printers
+    (code, label_uk, usb_serial, device_fallback, transport,
+     width_mm, height_mm, gap_mm, darkness, speed) VALUES
+    ('c6_one',  'Принтер С-2 один',     '', 'MOCK', 'agent', 30, 20, 2, 12, 5),
+    ('c6_two',  'Принтер С-2 два',      '', 'MOCK', 'agent', 30, 20, 2, 12, 5),
+    ('c6_usb',  'Принтер С-2 сервера',  'C6USB001', 'MOCK', 'usb', 58, 40, 3, 12, 4),
+    ('c6_free', 'Принтер С-2 вільний',  '', 'MOCK', 'agent', 30, 20, 2, 12, 5),
+    ('c6_lost', 'Принтер С-2 загублений', '', 'MOCK', 'agent', 30, 20, 2, 12, 5);
+
+INSERT INTO print_agents
+    (id, printer_id, label_uk, registered_by_name, key_hash, enrolled_at) VALUES
+    (9901, (SELECT id FROM printers WHERE code = 'c6_one'), 'station-1', 'Міграція',
+     '{AGENT_KEY_BY_HAND}', '2026-09-20 09:00+03'),
+    (9902, (SELECT id FROM printers WHERE code = 'c6_two'), '', 'Міграція', NULL, NULL),
+    (9903, (SELECT id FROM printers WHERE code = 'c6_usb'), 'srv-agent', 'Міграція', NULL, NULL);
+
+ALTER TABLE print_agents ADD COLUMN hostname TEXT;
+UPDATE print_agents SET hostname = repeat('x', 90) WHERE id = 9902;
+
+ALTER TABLE printers ADD COLUMN agent_id TEXT;
+UPDATE printers SET agent_id = '99999' WHERE code = 'c6_two';
+UPDATE printers SET agent_id = 'station-7' WHERE code = 'c6_free';
+UPDATE printers SET agent_id = '88888' WHERE code = 'c6_lost';
+
+CREATE TABLE station_devices (
+    id INTEGER,
+    agent_id INTEGER,
+    kind TEXT,
+    device_key TEXT,
+    product TEXT,
+    present BOOLEAN,
+    absent_since TIMESTAMPTZ,
+    last_seen_at TIMESTAMPTZ,
+    printer_id INTEGER
+);
+INSERT INTO station_devices
+    (id, agent_id, kind, device_key, product, present, absent_since, last_seen_at, printer_id)
+VALUES
+    (9911, 9901, 'printer', 'usb:195f:0001:254607F6', 'Godex G500', TRUE,
+     '2026-09-26 12:00+03', '2026-09-26 10:00+03', (SELECT id FROM printers WHERE code = 'c6_one')),
+    (9912, 9901, 'сканер', 'usb:1-1.3:0c2e:0b61', repeat('Щ', 100), NULL, NULL,
+     '2026-09-26 10:00+03', NULL),
+    (9913, 99999, 'hid', 'usb:1-1.2:046d:c31c', 'Бездомна', TRUE, NULL,
+     '2026-09-26 10:00+03', NULL),
+    (9914, 9901, 'hid', '', 'Без ключа', TRUE, NULL, '2026-09-26 10:00+03', NULL),
+    (9915, 9901, 'hid', 'usb:1-1.4:046d:c31c', 'Клавіатура', TRUE, NULL,
+     '2026-09-26 10:00+03', (SELECT id FROM printers WHERE code = 'c6_two')),
+    (9916, 9901, 'printer', 'usb:195f:0001:254607F6', 'Godex G500', TRUE, NULL,
+     '2026-09-20 10:00+03', NULL),
+    (9917, 9902, 'printer', 'usb:195f:0001:AAAA0001', 'Godex G500', FALSE, NULL,
+     '2026-09-25 10:00+03', (SELECT id FROM printers WHERE code = 'c6_one')),
+    (NULL, 9902, 'display', 'drm:HDMI-A-1', 'HDMI-A-1', TRUE, NULL, NULL, NULL);
+
+INSERT INTO role_permissions (role_code, permission_code) VALUES
+    ('super_admin', 'manage_devices');
+"""
+
+# Planted at head so the way down has something to count: a name given on the
+# site, a second printer on one PC, and a PC that carries no printer at all.
+STATION_DEVICES_AT_HEAD = """
+UPDATE print_agents SET label_uk = 'Стіл збирання' WHERE id = 9901;
+UPDATE printers SET agent_id = 9901 WHERE code = 'c6_free';
+INSERT INTO print_agents (id, hostname, registered_by_name) VALUES (9904, 'station-9', 'Міграція');
+"""
+
+
 def main() -> int:
     base_url = os.getenv("DATABASE_URL")
     if not base_url:
@@ -2254,7 +2354,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/43] schema at {BEFORE}")
+        print(f"[1/44] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -2263,11 +2363,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/43] seeding a thoroughly broken database")
+        print("[2/44] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/43] alembic upgrade {MIDPOINT}")
+        print(f"[3/44] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -2276,12 +2376,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/43] drifting the schema the way production has drifted before")
+        print("[4/44] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/43] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/44] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -2299,7 +2399,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/43] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/44] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -2318,7 +2418,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/43] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/44] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -2332,7 +2432,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/43] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/44] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -2346,7 +2446,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/43] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/44] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -2360,7 +2460,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/43] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/44] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -2375,7 +2475,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/43] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/44] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -2391,7 +2491,7 @@ def main() -> int:
             PRICING_BEFORE = pricing_census(conn)
 
         print(
-            f"[12/43] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            f"[12/44] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
             "for the internship-date backfill to read"
         )
         subprocess.run(
@@ -2405,7 +2505,7 @@ def main() -> int:
             conn.execute(INTERNSHIP_HISTORY)
 
         print(
-            f"[13/43] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
+            f"[13/44] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
             "with no password, only one of which should be handed a grace window"
         )
         subprocess.run(
@@ -2419,14 +2519,14 @@ def main() -> int:
             conn.execute(PASSWORDLESS_MANAGERS)
 
         print(
-            f"[14/43] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
+            f"[14/44] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
             "weight was typed eight different ways, three of them unreadable"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(WEIGHTS_AS_TYPED)
 
         print(
-            f"[15/43] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
+            f"[15/44] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
             "wearing the bundle at the top with a hand-made right in each of his two "
             "overlay arrays, the director beside him under the other job title, and a "
             "stranger already sitting under the code the new bundle wants"
@@ -2451,7 +2551,7 @@ def main() -> int:
         # refusal at all. Pass one is the refusal; then the database is walked
         # back down and the stranger cleared, the way the refusal tells a human
         # to clear it; pass two is the deploy, and it is the one verify() reads.
-        print("[16/43] alembic upgrade head, over the stranger")
+        print("[16/44] alembic upgrade head, over the stranger")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -2466,12 +2566,12 @@ def main() -> int:
             print("Refusing to touch one row is not the same as refusing to deploy.")
             return 1
 
-        print("[17/43] checking what the refusal protected")
+        print("[17/44] checking what the refusal protected")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_refusal(conn)
 
         print(
-            f"[18/43] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
+            f"[18/44] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
             "by hand and the post typed in by hand — the two things the refusal asks "
             "a human for"
         )
@@ -2511,7 +2611,7 @@ def main() -> int:
         # the captured cells — which is the log a director compares against the
         # staging rehearsal before the push to `main`.
         print(
-            f"[19/43] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
+            f"[19/44] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
             "cards named nine different ways and two specification lines, one of them "
             "naming a card that does not exist, and five people whose rights are not "
             "their bundle's"
@@ -2534,7 +2634,7 @@ def main() -> int:
             conn.execute(OVERLAYS_BEFORE_THE_SPLIT)
 
         print(
-            f"[20/43] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
+            f"[20/44] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
             "somebody started by hand: two settings rows under one id, tables with no key, "
             "a table code in Ukrainian and two that differ by case, six packs with short "
             "serials (one with a wrong check digit, two with no card), two post bundles"
@@ -2554,7 +2654,7 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(PRODUCTION_BY_HAND)
 
-        # The floor is reached twice here too, for the reason [16/43] gives:
+        # The floor is reached twice here too, for the reason [16/44] gives:
         # two packs name no card, which a3f7d1c5e982 refuses outright, and the
         # refusal and the deploy cannot both be true of one database. Pass one
         # must stop with both packs named and leave the floor as it found it;
@@ -2562,7 +2662,7 @@ def main() -> int:
         # stop at a3f7d1c5e982 rather than head, so the instructions somebody
         # typed in by hand can go in above the floor and below c6e2a8d4f175.
         print(
-            f"[21/43] alembic upgrade {BEFORE_INSTRUCTIONS}, over two packs with no card, "
+            f"[21/44] alembic upgrade {BEFORE_INSTRUCTIONS}, over two packs with no card, "
             "then again"
         )
         result = subprocess.run(
@@ -2604,7 +2704,7 @@ def main() -> int:
             return 1
 
         print(
-            "[22/43] four instructions somebody typed in by hand -- one addressed to nobody "
+            "[22/44] four instructions somebody typed in by hand -- one addressed to nobody "
             "under a blank title, one nameless on a card, one on a card that does not "
             f"exist, one filed properly -- then alembic upgrade {BEFORE_STATION_PIN}"
         )
@@ -2628,7 +2728,7 @@ def main() -> int:
         # The instructions stop one revision short of head so the table PIN
         # somebody added by hand can go in above them and below e7b3c9d5a216.
         print(
-            "[23/43] a table PIN started by hand -- a hash with no date, a date with no "
+            "[23/44] a table PIN started by hand -- a hash with no date, a date with no "
             "hash, the digits in clear, one done properly -- then alembic upgrade "
             f"{BEFORE_SKIP_RANGE}"
         )
@@ -2652,7 +2752,7 @@ def main() -> int:
         # Batch «К» from here, one stage per migration in the chain order, each
         # planting its own hand-made damage one revision short of the next.
         print(
-            "[24/43] a Drive pause end added by hand as text, typed before its start "
+            "[24/44] a Drive pause end added by hand as text, typed before its start "
             f"-- then alembic upgrade {BEFORE_RETENTION}"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -2673,7 +2773,7 @@ def main() -> int:
         skip_range_log = result.stdout
 
         print(
-            "[25/43] a retention row started by hand -- a second row, a TEXT column, an "
+            "[25/44] a retention row started by hand -- a second row, a TEXT column, an "
             "empty window, one under its floor and one over its ceiling -- then alembic "
             f"upgrade {BEFORE_WORKER_UI_TOGGLES}"
         )
@@ -2695,7 +2795,7 @@ def main() -> int:
         retention_log = result.stdout
 
         print(
-            "[26/43] the roster's two list switches added by hand -- one TEXT holding "
+            "[26/44] the roster's two list switches added by hand -- one TEXT holding "
             "«ні» and a word nobody can read, one with a NULL -- then alembic upgrade "
             f"{BEFORE_SLOT_TEMPO}"
         )
@@ -2716,7 +2816,7 @@ def main() -> int:
             return 1
 
         print(
-            "[27/43] a per-announcement tempo added by hand as text -- one past the "
+            "[27/44] a per-announcement tempo added by hand as text -- one past the "
             "ceiling, one under the floor, one a word nobody can read -- then alembic "
             f"upgrade {BEFORE_ARCHIVE_REASON}"
         )
@@ -2738,7 +2838,7 @@ def main() -> int:
         slot_tempo_log = result.stdout
 
         print(
-            "[28/43] an archive reason and a trial result added by hand -- two words "
+            "[28/44] an archive reason and a trial result added by hand -- two words "
             "typed in Ukrainian, a reason on somebody who works here, a word neither "
             f"column knows -- then alembic upgrade {BEFORE_NOTIFICATION_PREFS}"
         )
@@ -2760,7 +2860,7 @@ def main() -> int:
         archive_reason_log = result.stdout
 
         print(
-            "[29/43] a notification table started by hand -- no key, one person saved "
+            "[29/44] a notification table started by hand -- no key, one person saved "
             "twice, a mode nothing recognises, a list typed as a string, a row for "
             f"nobody -- then alembic upgrade {BEFORE_VIEW_AS_OTHER}"
         )
@@ -2782,7 +2882,7 @@ def main() -> int:
         notification_prefs_log = result.stdout
 
         print(
-            "[30/43] the right to see the site as somebody else already ticked onto a "
+            "[30/44] the right to see the site as somebody else already ticked onto a "
             "bundle of the director's own, granted to one person by hand and refused to "
             "another -- then alembic upgrade head"
         )
@@ -2803,7 +2903,7 @@ def main() -> int:
             return 1
         view_as_other_log = result.stdout
 
-        print("[31/43] checking what it did")
+        print("[31/44] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             # First: it puts the export row back the way verify() expects it.
             verify_skip_range(conn, skip_range_log)
@@ -2826,7 +2926,7 @@ def main() -> int:
         # rehearsed before the fixture is planted rather than after -- then the
         # hand-made shapes, then up.
         print(
-            f"[32/43] alembic downgrade {BEFORE_RANKS_FOLLOW_THE_POST}, then a group "
+            f"[32/44] alembic downgrade {BEFORE_RANKS_FOLLOW_THE_POST}, then a group "
             "leader's post base a director left at rank 2 with a right of his own on "
             "it, five people around it -- then alembic upgrade head"
         )
@@ -2899,34 +2999,34 @@ def main() -> int:
         # there is instead is eight rules that have never met a row. They meet
         # eleven here.
         print(
-            "[33/43] a battery card, a cell and a material at head, then every media "
+            "[33/44] a battery card, a cell and a material at head, then every media "
             "row the catalogue must refuse and the four it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(CATALOG_MEDIA_OWNERS)
             verify_catalog_media(conn)
 
-        # Still at head, and the same shape of stage as [33/43] above:
+        # Still at head, and the same shape of stage as [33/44] above:
         # d5c9b3e7a142 adds three columns to a table that already exists, so
         # there is no earlier revision to damage and no repair to rehearse.
         # What there is instead is three rules that have never met a row, and
         # a fourth that was rewritten to cover a seventh column -- the one
         # thing in this migration that can silently stop biting.
         print(
-            "[34/43] a battery card at head, then every bench fact the card must "
+            "[34/44] a battery card at head, then every bench fact the card must "
             "refuse and the three it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(BENCH_FACT_CARD)
             verify_bench_facts(conn)
 
-        # d4f8b2c6e910 is the newest link, so like [32/43] it goes down before
+        # d4f8b2c6e910 is the newest link, so like [32/44] it goes down before
         # it goes up: the upgrades above have already run it, and a fixture that
         # assumed the columns were absent would be describing a database nobody
         # has. Down to c7e3a1d9b620 -- its own downgrade, rehearsed here rather
         # than only at the end -- then the hand-made shapes, then up.
         print(
-            f"[35/43] alembic downgrade {BEFORE_STATION_PRINTERS}, then a station "
+            f"[35/44] alembic downgrade {BEFORE_STATION_PRINTERS}, then a station "
             "printer started by hand: a transport nobody can read, five agent rows "
             "and a table pointing at a printer that is gone -- then upgrade head"
         )
@@ -2944,8 +3044,12 @@ def main() -> int:
             return 1
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(STATION_PRINTERS_BY_HAND)
+        # Up to d4f8b2c6e910 itself and read there: from c6e2a9d4f871 on, the
+        # agent row no longer points at its printer, and the rules this stage
+        # pins («a second agent for one printer is refused») are that
+        # revision's, not head's. Then the rest of the chain.
         result = subprocess.run(
-            ["alembic", "upgrade", "head"],
+            ["alembic", "upgrade", BEFORE_PRINTER_CONDITION],
             cwd=backend,
             env=env,
             capture_output=True,
@@ -2959,6 +3063,17 @@ def main() -> int:
             return 1
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_station_printers(conn, result.stdout)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: head could not be reached after the station printers rehearsal.")
+            return 1
 
         # f2c6a4e8b1d3 is the newest link now, so the same shape again: down
         # over its own work, the hand-made states, up. Then one more round trip
@@ -2966,7 +3081,7 @@ def main() -> int:
         # old CHECK refuses -- the downgrade either reads it as something the
         # old set admits or it stops a rollback at half past six.
         print(
-            f"[36/43] alembic downgrade {BEFORE_PRINTER_CONDITION}, then a printer "
+            f"[36/44] alembic downgrade {BEFORE_PRINTER_CONDITION}, then a printer "
             "state typed by hand: a literal from the withdrawn batch «Н», a state "
             "with no time and a time with no state -- then upgrade head"
         )
@@ -3032,7 +3147,7 @@ def main() -> int:
         # downgrade either reads it as something the old set admits or it stops
         # a rollback at half past six.
         print(
-            f"[37/43] alembic downgrade {BEFORE_TABLE_ACCESS}, then a restriction "
+            f"[37/44] alembic downgrade {BEFORE_TABLE_ACCESS}, then a restriction "
             "typed by hand: a column carrying a default nobody wants, an empty list "
             "where NULL is the only spelling, and a release reason written with the "
             "CHECK off -- then upgrade head"
@@ -3098,7 +3213,7 @@ def main() -> int:
         # The last rehearsal before the floor is taken apart, and the one that
         # changes what every scan on the plant means.
         print(
-            f"[38/43] alembic downgrade {BEFORE_PRINTED_BLANK}, then a bench that "
+            f"[38/44] alembic downgrade {BEFORE_PRINTED_BLANK}, then a bench that "
             "printed ahead of itself: labels nobody scanned, a pack with a weld on "
             "it, two assembly scans typed onto one pass, half a discard and a stage "
             "nobody can read -- then upgrade head"
@@ -3177,7 +3292,7 @@ def main() -> int:
         # The dictionary's own rehearsal: who may assign a post, what a bundle
         # opens in the panel, and which group a post is in.
         print(
-            f"[39/43] alembic downgrade {BEFORE_POSTS_AND_SECTIONS}, then a dictionary "
+            f"[39/44] alembic downgrade {BEFORE_POSTS_AND_SECTIONS}, then a dictionary "
             "somebody had started sorting by hand: an emptied section list, a group "
             "nobody has heard of, a default post outside any group and two inside one "
             "-- then upgrade head"
@@ -3239,7 +3354,7 @@ def main() -> int:
         # The floor's extras: who seated whom, the idle threshold, a card's
         # sticker, the read-stamp and a catalogue file's state.
         print(
-            f"[40/43] alembic downgrade {BEFORE_FLOOR_EXTRAS}, then five columns "
+            f"[40/44] alembic downgrade {BEFORE_FLOOR_EXTRAS}, then five columns "
             "somebody had added by hand: a seating by nobody, a threshold of ten minutes, "
             "a sticker size nobody has heard of, a file with an unreadable state and half "
             "a stamp, a stamp on a failed job -- then upgrade head"
@@ -3302,7 +3417,7 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_merge_settings_seed(conn)
         print(
-            f"[41/43] alembic downgrade {BEFORE_MERGE_SETTINGS}, then a merge table somebody "
+            f"[41/44] alembic downgrade {BEFORE_MERGE_SETTINGS}, then a merge table somebody "
             "had started by hand: two rows, an hours rule in words, an order that names one "
             "reason twice -- then upgrade head"
         )
@@ -3364,7 +3479,7 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_canvas_documents_seed(conn)
         print(
-            f"[42/43] alembic downgrade {BEFORE_CANVAS_DOCUMENTS}, then a drawings table "
+            f"[42/44] alembic downgrade {BEFORE_CANVAS_DOCUMENTS}, then a drawings table "
             "somebody had started by hand: the hall twice, a drawing that is not a list, a "
             "version of zero, a Cyrillic key -- then upgrade head"
         )
@@ -3423,8 +3538,69 @@ def main() -> int:
             print("\nFAIL: head could not be reached after the hall plan rehearsal.")
             return 1
 
+        # The station PC as the row, and every device on it («С-2»).
         print(
-            f"[43/43] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
+            f"[43/44] alembic downgrade {BEFORE_STATION_DEVICES}, then a PC link typed "
+            "into the printers in words, a server printer with an agent beside it and a "
+            "device table started by hand -- then upgrade head"
+        )
+        result = subprocess.run(
+            ["alembic", "downgrade", BEFORE_STATION_DEVICES],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: c6e2a9d4f871 could not be taken back down over its own empty tables.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(STATION_DEVICES_BY_HAND)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: the station devices could not be adopted over a hand-started table.")
+            print("On the plant's server that is the backend refusing to start.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            verify_station_devices(conn, result.stdout)
+            conn.execute(STATION_DEVICES_AT_HEAD)
+        result = subprocess.run(
+            ["alembic", "downgrade", BEFORE_STATION_DEVICES],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            check(False, "c6e2a9d4f871 comes back down over a PC with two printers and a name")
+        else:
+            with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_station_devices_downgrade(conn, result.stdout)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: head could not be reached after the station devices rehearsal.")
+            return 1
+
+        print(
+            f"[44/44] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
             f"{BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -3453,6 +3629,7 @@ def main() -> int:
             check(False, "a3f7d1c5e982 comes back down over a floor with a scan on it")
         else:
             with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_station_devices_downgrade(conn)
                 verify_canvas_documents_downgrade(conn)
                 verify_merge_settings_downgrade(conn)
                 verify_floor_extras_downgrade(conn)
@@ -6229,6 +6406,234 @@ def verify_canvas_documents_downgrade(conn: psycopg.Connection, log: str | None 
     )
 
 
+def verify_station_devices(conn: psycopg.Connection, log: str) -> None:
+    """What c6e2a9d4f871 made of a PC link and a device table started by hand."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+    printer = "(SELECT id FROM printers WHERE code = '{}')".format
+
+    print("\n the PC is the row, and a printer points at it")
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns WHERE table_name = 'print_agents' "
+            "AND column_name = 'printer_id'"
+        )
+        == 0
+        and one(
+            "SELECT data_type FROM information_schema.columns WHERE table_name = 'printers' "
+            "AND column_name = 'agent_id'"
+        )
+        == "integer",
+        "the old link is gone from the PC and the new one on the printer is a number, not "
+        "the TEXT it was typed as",
+    )
+    check(
+        one(f"SELECT agent_id FROM printers WHERE id = {printer('c6_one')}") == 9901
+        and one(f"SELECT agent_id FROM printers WHERE id = {printer('c6_two')}") == 9902
+        and "Принтерів, прикріплених до свого ПК: 3" in log,
+        "each printer points at the PC the old column named -- and where a hand-added value "
+        "disagreed, the link that printed won",
+    )
+    check(
+        one(f"SELECT agent_id IS NULL FROM printers WHERE id = {printer('c6_free')}")
+        and "ПК принтера записано не числом — посилання знято: c6_free" in log
+        and one(f"SELECT agent_id IS NULL FROM printers WHERE id = {printer('c6_lost')}")
+        and "ПК, якого немає — посилання знято: c6_lost" in log
+        and one(f"SELECT agent_id IS NULL FROM printers WHERE id = {printer('c6_usb')}")
+        and "Принтер сервера не прикріплюють до ПК столу — посилання знято: c6_usb" in log,
+        "a PC written as a word, a PC that is not there and a server printer hung on a PC "
+        "each lose the link, and the log names every printer by code",
+    )
+    check(
+        one("SELECT hostname FROM print_agents WHERE id = 9901") == "station-1"
+        and one("SELECT label_uk FROM print_agents WHERE id = 9901") == ""
+        and one("SELECT length(hostname) FROM print_agents WHERE id = 9902") == 80
+        and one("SELECT hostname FROM print_agents WHERE id = 9903") == "srv-agent"
+        and one(
+            "SELECT is_nullable FROM information_schema.columns WHERE table_name = 'print_agents' "
+            "AND column_name = 'hostname'"
+        )
+        == "NO",
+        "the hostname moved out of the name people give the PC, a hand-typed one is cut to "
+        "the canon's eighty, and the column is NOT NULL",
+    )
+    check(
+        refused(conn, f"UPDATE printers SET agent_id = 9901 WHERE id = {printer('c6_usb')}")
+        and refused(conn, f"UPDATE printers SET agent_id = 99999 WHERE id = {printer('c6_free')}")
+        and refused(conn, "DELETE FROM print_agents WHERE id = 9901"),
+        "from here on a server printer cannot hang on a PC, a PC that is not there is "
+        "refused, and a PC with a printer on it cannot be deleted from under it",
+    )
+    check(
+        not refused(conn, f"UPDATE printers SET agent_id = 9901 WHERE id = {printer('c6_free')}"),
+        "and one PC may carry a second printer -- the reason the link turned round",
+    )
+    conn.execute(f"UPDATE printers SET agent_id = NULL WHERE id = {printer('c6_free')}")
+
+    print("\n the devices of every PC, adopted")
+    check(
+        one("SELECT count(*) FROM station_devices WHERE id IN (9913, 9914, 9916)") == 0
+        and "Пристроїв без свого ПК видалено: 1" in log
+        and "Пристроїв без ключа впізнавання видалено: 1" in log
+        and "Повторів одного пристрою видалено (залишено новіший): 1" in log,
+        "a device on a PC that is not there, a device with no key and the older of one Godex "
+        "written twice are gone, each counted",
+    )
+    check(
+        one("SELECT kind FROM station_devices WHERE id = 9912") == "other"
+        and one("SELECT present FROM station_devices WHERE id = 9912")
+        and one("SELECT length(product) FROM station_devices WHERE id = 9912") == 80
+        and "Пристроїв невідомого виду записано як «інший»: 1" in log,
+        "a kind written in Ukrainian becomes «other» for a person to correct, a presence "
+        "nobody wrote is read from the date, and the product is cut to eighty",
+    )
+    check(
+        one("SELECT absent_since IS NULL FROM station_devices WHERE id = 9911")
+        and one("SELECT absent_since IS NOT NULL FROM station_devices WHERE id = 9917")
+        and "Станів присутності узгоджено з датою зникнення: 3" in log,
+        "a present device loses its absent date, an absent one gets one from when it was "
+        "last seen",
+    )
+    check(
+        one(f"SELECT printer_id = {printer('c6_one')} FROM station_devices WHERE id = 9911")
+        and one("SELECT printer_id IS NULL FROM station_devices WHERE id = 9915")
+        and one("SELECT printer_id IS NULL FROM station_devices WHERE id = 9917")
+        and "Посилань на картку принтера знято (не принтер або картки немає): 1" in log
+        and "Одну картку принтера мали кілька пристроїв — залишено один: 1" in log,
+        "a keyboard loses the printer card it was linked to, and of two Godex claiming one "
+        "card the first keeps it",
+    )
+    check(
+        one("SELECT count(*) FROM station_devices WHERE id IS NULL") == 0
+        and one("SELECT count(*) FROM station_devices") == 5
+        and one(
+            "SELECT count(*) FROM pg_constraint WHERE conrelid = 'station_devices'::regclass "
+            "AND contype = 'p'"
+        )
+        == 1,
+        "the display typed with no id got one, and the table has a primary key",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO station_devices (agent_id, kind, device_key, present) "
+            "VALUES (9901, 'чудо', 'usb:x', TRUE)",
+        )
+        and refused(
+            conn,
+            "INSERT INTO station_devices (agent_id, kind, device_key, present) "
+            "VALUES (9901, 'hid', 'usb:y', FALSE)",
+        )
+        and refused(
+            conn,
+            "INSERT INTO station_devices (agent_id, kind, device_key, present, printer_id) "
+            f"VALUES (9901, 'hid', 'usb:z', TRUE, {printer('c6_two')})",
+        )
+        and refused(
+            conn,
+            "INSERT INTO station_devices (agent_id, kind, device_key, present) "
+            "VALUES (9901, 'printer', 'usb:195f:0001:254607F6', TRUE)",
+        )
+        and refused(
+            conn,
+            "INSERT INTO station_devices (agent_id, kind, device_key, present, printer_id) "
+            f"VALUES (9902, 'printer', 'usb:w', TRUE, {printer('c6_one')})",
+        ),
+        "from here on the table refuses a kind it does not know, an absent device with no "
+        "date, a printer card on a keyboard, one device written twice on one PC and one card "
+        "claimed by two devices",
+    )
+    conn.execute(
+        "INSERT INTO station_devices (agent_id, kind, device_key, present) "
+        "VALUES (9903, 'hid', 'usb:1-1.1:046d:c31c', TRUE)"
+    )
+    conn.execute("DELETE FROM print_agents WHERE id = 9903")
+    check(
+        one("SELECT count(*) FROM station_devices WHERE agent_id = 9903") == 0,
+        "and forgetting a PC takes its devices with it",
+    )
+
+    print("\n the right to see all of it")
+    check(
+        one(
+            "SELECT array_agg(role_code ORDER BY role_code)::text FROM role_permissions "
+            "WHERE permission_code = 'manage_devices'"
+        )
+        == "{programmer,super_admin}"
+        and "Вбудованих наборів, що отримали «manage_devices»: 1" in log,
+        "«Директор» and «Програміст» hold manage_devices and nobody else; the director's "
+        "hand-ticked row was left alone, so the seed added one bundle",
+    )
+
+
+def verify_station_devices_downgrade(conn: psycopg.Connection, log: str | None = None) -> None:
+    """Read twice: at BEFORE_STATION_DEVICES with the log at hand, and at the bottom."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n the station devices taken back down")
+    check(
+        one("SELECT to_regclass('public.station_devices') IS NULL")
+        and (
+            one("SELECT to_regclass('public.printers') IS NULL")
+            or one(
+                "SELECT count(*) FROM information_schema.columns WHERE table_name = 'printers' "
+                "AND column_name = 'agent_id'"
+            )
+            == 0
+        ),
+        "the device table and the printer's link to its PC are gone below c6e2a9d4f871",
+    )
+    if log is None:
+        return
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns WHERE table_name = 'print_agents' "
+            "AND column_name IN ('hostname', 'address', 'last_inventory_hash', "
+            "'offline_notified_at')"
+        )
+        == 0
+        and one(
+            "SELECT is_nullable FROM information_schema.columns WHERE table_name = 'print_agents' "
+            "AND column_name = 'printer_id'"
+        )
+        == "NO",
+        "the PC's four columns are gone and the agent points at its printer again, NOT NULL",
+    )
+    check(
+        one("SELECT printer_id = (SELECT id FROM printers WHERE code = 'c6_one') "
+            "FROM print_agents WHERE id = 9901")
+        and one("SELECT printer_id = (SELECT id FROM printers WHERE code = 'c6_two') "
+                "FROM print_agents WHERE id = 9902")
+        and "Принтерів, що втратять свій ПК (на ньому їх кілька): 1" in log,
+        "every PC gets back the lowest of its printers, and the second one on station-1 is "
+        "counted as the printer that loses its PC",
+    )
+    check(
+        one("SELECT count(*) FROM print_agents WHERE id = 9904") == 0
+        and "ПК без принтера видалено — їх додають знову після повернення: 1" in log,
+        "a PC that carries no printer cannot live in the old table and is counted as it goes",
+    )
+    check(
+        one("SELECT label_uk FROM print_agents WHERE id = 9901") == "station-1"
+        and "Назв ПК, даних на сайті, буде втрачено: 1" in log
+        and "Записів про пристрої ПК буде втрачено: 5" in log,
+        "the name given on the site and the device rows are counted before they go, and the "
+        "old name column holds the hostname again",
+    )
+    check(
+        one("SELECT count(*) FROM role_permissions WHERE permission_code = 'manage_devices'")
+        == 0,
+        "and manage_devices leaves every bundle",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO print_agents (printer_id, registered_by_name) "
+            "SELECT id, 'Міграція' FROM printers WHERE code = 'c6_one'",
+        ),
+        "the old rule bites again: one agent per printer",
+    )
+
+
 def verify_station_printers_downgrade(conn: psycopg.Connection) -> None:
     """d4f8b2c6e910 taken back down, and the one thing that cannot come back."""
     one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
@@ -6959,7 +7364,7 @@ def verify(conn: psycopg.Connection) -> None:
     # a right cannot untick it either, which is how he switches it off.
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'")
-        == 27,
+        == 28,
         "«Директор» kept every right it held in the hardcoded map, and gained only the "
         "trainee labels, the warehouse read, the posts dictionary, the attendance "
         "correction, the payroll export, the archive door split out of it, the "
@@ -6970,7 +7375,8 @@ def verify(conn: psycopg.Connection) -> None:
         "both onto this bundle and «Програміст» and nowhere else, and the three "
         "a7d2e9c4b163 seeds onto every bundle of rank 5 and up — assigning a post on "
         "one's own section of the floor, and the printers and the journal split off "
-        "manage_system. "
+        "manage_system, and the device page c6e2a9d4f871 seeds onto this bundle and "
+        "«Програміст» and nowhere else. "
         "b6e4d9a2c751 changed the word over this bundle and nothing inside it — this "
         "number is where a relabel that had quietly become a re-permission would show",
     )
@@ -7844,13 +8250,14 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'programmer'")
-        == 28,
-        "every right «Директор» holds, plus delete_action_logs — twenty-eight since "
+        == 29,
+        "every right «Директор» holds, plus delete_action_logs — twenty-nine since "
         "e3a9f6c1b724 put print_for_others (+1) and a3f7d1c5e982 the two shop-floor "
         "rights (+2) into both bundles, f1b3c5e7a802 the view-as key (+1), "
         "e4c9a7b2f150 the right to erase a label for good (+1) — those two sit "
         "on this bundle and «Директор» and nowhere else — and a7d2e9c4b163 the three "
-        "of batch «Р» (+3), which sit on every bundle of rank 5 and up",
+        "of batch «Р» (+3), which sit on every bundle of rank 5 and up, and "
+        "c6e2a9d4f871 the device page (+1), on the two rank-6 bundles only",
     )
     check(
         one(

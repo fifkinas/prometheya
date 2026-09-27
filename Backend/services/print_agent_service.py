@@ -20,11 +20,12 @@ per printer and released the instant a job is queued, so «Друкувати» 
 reaches the head in well under a second while the agent is connected. The 25
 second hold is only what bounds an idle connection.
 
-**Why the outbox is keyed by printer code and not by agent id.** `_attempt_print`
-is handed a `PrinterRecord` and no database session, and resolving an agent row
-per label would be two hundred queries for one run. The agent's own poll knows
-which printer it is, because its key identifies exactly one row. So the two ends
-meet on the printer's code, `dispatch` needs no session at all, and the refusal
+**The outbox is the PC's, keyed by agent id** («С-2», 27.09.2026). It was keyed
+by printer code while an agent row belonged to exactly one printer; now a PC
+carries any number of them (`printers.agent_id`), so a job names its printer by
+code and by USB serial and the agent finds the node itself. `_attempt_print` is
+still handed a `PrinterRecord` and no session: the record carries `agent_id`
+from the registry cache, so `dispatch` needs no query at all, and the refusal
 that actually protects the person is made earlier and with a session, in
 `probe_agent_printer` -- «принтер не на зв'язку, нічого не надруковано».
 """
@@ -41,7 +42,6 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from core.printer_registry import PrinterRecord
 from core.redis_client import redis_client
@@ -117,18 +117,18 @@ class AgentPrintError(OSError):
 # The durable half of an agent -- its key, its last report, its revocation --
 # is in `print_agents`.
 
-_outbox: dict[str, deque[dict]] = {}
-_wakeups: dict[str, asyncio.Event] = {}
-_issued: dict[str, str] = {}  # job id -> printer code it was handed to
+_outbox: dict[int, deque[dict]] = {}
+_wakeups: dict[int, asyncio.Event] = {}
+_issued: dict[str, int] = {}  # job id -> the agent it was handed to
 _futures: dict[str, asyncio.Future] = {}
 _aborted_runs: set[str] = set()
 
 
-def _wakeup(printer_code: str) -> asyncio.Event:
-    event = _wakeups.get(printer_code)
+def _wakeup(agent_id: int) -> asyncio.Event:
+    event = _wakeups.get(agent_id)
     if event is None:
         event = asyncio.Event()
-        _wakeups[printer_code] = event
+        _wakeups[agent_id] = event
     return event
 
 
@@ -203,11 +203,7 @@ async def agent_for_key(db: AsyncSession, key: str) -> PrintAgent | None:
     if not key:
         return None
     return (
-        await db.execute(
-            select(PrintAgent)
-            .options(selectinload(PrintAgent.printer))
-            .where(PrintAgent.key_hash == _hash_key(key))
-        )
+        await db.execute(select(PrintAgent).where(PrintAgent.key_hash == _hash_key(key)))
     ).scalar_one_or_none()
 
 
@@ -224,23 +220,16 @@ def _report_of(agent: PrintAgent | None) -> dict:
 async def agent_for_printer(
     db: AsyncSession, printer: Printer | PrinterRecord
 ) -> PrintAgent | None:
-    """The agent row of one printer, addressed by id or by code.
+    """The PC one printer hangs on, or None for a card no PC carries.
 
-    Two shapes reach this module. The panel's list holds ORM `Printer` rows and
-    has an id; every print path holds the registry's `PrinterRecord`, which is
-    a code and a roll and was never given an id. Resolving both here keeps that
-    join out of four call sites and out of `_attempt_print`, which has no
-    session at all.
+    Two shapes reach this module -- the panel's ORM `Printer` rows and the
+    print path's registry `PrinterRecord` -- and since «С-2» both carry
+    `agent_id`, so the answer is one primary-key read either way.
     """
-    printer_id = getattr(printer, "id", None)
-    stmt = select(PrintAgent)
-    if printer_id is not None:
-        stmt = stmt.where(PrintAgent.printer_id == printer_id)
-    else:
-        stmt = stmt.join(Printer, Printer.id == PrintAgent.printer_id).where(
-            Printer.code == printer.code
-        )
-    return (await db.execute(stmt)).scalar_one_or_none()
+    agent_id = getattr(printer, "agent_id", None)
+    if agent_id is None:
+        return None
+    return await db.get(PrintAgent, agent_id)
 
 
 def agent_state(agent: PrintAgent | None) -> dict[str, str]:
@@ -298,6 +287,11 @@ AGENT_OFFLINE_DETAIL = (
 AGENT_NO_DEVICE_DETAIL = (
     "ПК столу «{label}» на зв'язку, але не бачить принтер. "
     "Перевірте кабель USB і живлення принтера."
+)
+# A station card whose PC was forgotten, or never attached («С-2»).
+NO_PC_DETAIL = (
+    "Принтер столу «{label}» не прикріплено до жодного ПК. "
+    "Прикріпіть його: Принтери → Принтери столів."
 )
 
 
@@ -367,15 +361,18 @@ async def record_poll(
     await db.commit()
 
 
-async def wait_for_jobs(printer_code: str) -> list[dict]:
-    """Hold the request until this printer has work, or until the hold expires.
+async def wait_for_jobs(agent_id: int) -> list[dict]:
+    """Hold the request until this PC has work, or until the hold expires.
 
-    Returns at most one job: `_drain_printer` is sequential per printer, so one
-    outstanding job at a time is the pipeline's own invariant and the agent
-    never has to reason about order.
+    Returns at most one job: `_drain_printer` is sequential per printer, so a
+    PC with one printer never has two outstanding, and a PC with two takes them
+    one per poll -- the next poll is immediate, because the agent polls again
+    the moment it has acked. The job names its printer by `serial` so the agent
+    finds the node itself; an empty serial is a card made before «С-2», and the
+    agent then writes to the device in its own config, as 1.0 always did.
     """
-    queue = _outbox.setdefault(printer_code, deque())
-    event = _wakeup(printer_code)
+    queue = _outbox.setdefault(agent_id, deque())
+    event = _wakeup(agent_id)
     if not queue:
         event.clear()
         with contextlib.suppress(TimeoutError):
@@ -383,11 +380,19 @@ async def wait_for_jobs(printer_code: str) -> list[dict]:
     if not queue:
         return []
     job = queue.popleft()
-    _issued[job["id"]] = printer_code
-    return [{"id": job["id"], "title": job["title"], "ezpl_b64": job["ezpl_b64"]}]
+    _issued[job["id"]] = agent_id
+    return [
+        {
+            "id": job["id"],
+            "title": job["title"],
+            "ezpl_b64": job["ezpl_b64"],
+            "printer_code": job["printer_code"],
+            "serial": job["serial"],
+        }
+    ]
 
 
-def ack(printer_code: str, job_id: str, status: str, error: str | None) -> bool:
+def ack(agent_id: int, job_id: str, status: str, error: str | None) -> bool:
     """Resolve the waiting `dispatch`. False when this agent was never issued it.
 
     A job id it does not hold is a 404 with no hint in it, and a late ack for an
@@ -396,7 +401,7 @@ def ack(printer_code: str, job_id: str, status: str, error: str | None) -> bool:
     already reported as unprinted. That is the physical outcome of any reprint:
     one of the two is discarded.
     """
-    if _issued.get(job_id) != printer_code:
+    if _issued.get(job_id) != agent_id:
         return False
     _issued.pop(job_id, None)
     future = _futures.pop(job_id, None)
@@ -427,8 +432,8 @@ def abort_run(run_id: str) -> None:
 
 def forget_run(run_id: str) -> None:
     _aborted_runs.discard(run_id)
-    for job_id, code in list(_issued.items()):
-        if _outbox.get(code) is None:
+    for job_id, agent_id in list(_issued.items()):
+        if _outbox.get(agent_id) is None:
             _issued.pop(job_id, None)
 
 
@@ -437,11 +442,13 @@ def run_is_aborted(run_id: str | None) -> bool:
 
 
 async def dispatch(
+    agent_id: int | None,
     printer_code: str,
     label: str,
     ezpl_bytes: bytes,
     title: str,
     run_id: str | None = None,
+    serial: str = "",
 ) -> None:
     """Hand one label to the station that owns this printer and wait for the ack.
 
@@ -450,6 +457,8 @@ async def dispatch(
     socket» and a serial could be committed for a label that never came out.
     The whole point of an agent is that the far end can say whether paper moved.
     """
+    if agent_id is None:
+        raise AgentPrintError(NO_PC_DETAIL.format(label=label))
     if run_is_aborted(run_id):
         raise AgentPrintError(f"Принтер столу «{label}» не відповідає — решту запуску скасовано.")
     if len(ezpl_bytes) > MAX_JOB_BYTES:
@@ -459,14 +468,16 @@ async def dispatch(
     loop = asyncio.get_running_loop()
     future: asyncio.Future = loop.create_future()
     _futures[job_id] = future
-    _outbox.setdefault(printer_code, deque()).append(
+    _outbox.setdefault(agent_id, deque()).append(
         {
             "id": job_id,
             "title": title,
             "ezpl_b64": base64.b64encode(ezpl_bytes).decode(),
+            "printer_code": printer_code,
+            "serial": serial,
         }
     )
-    _wakeup(printer_code).set()
+    _wakeup(agent_id).set()
 
     try:
         await asyncio.wait_for(future, timeout=ACK_TIMEOUT_SECONDS)
@@ -496,6 +507,6 @@ async def dispatch(
         _futures.pop(job_id, None)
 
 
-def outbox_depth(printer_code: str) -> int:
-    """For the tests and the panel: how many labels are waiting for one station."""
-    return len(_outbox.get(printer_code, ()))
+def outbox_depth(agent_id: int) -> int:
+    """For the tests and the panel: how many labels are waiting for one PC."""
+    return len(_outbox.get(agent_id, ()))

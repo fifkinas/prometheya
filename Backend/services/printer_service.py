@@ -620,11 +620,13 @@ async def _attempt_print(
 
         try:
             await dispatch(
+                printer.agent_id,
                 printer.code,
                 printer.label_uk,
                 ezpl_bytes,
                 job_title,
                 run_id,
+                serial=printer.usb_serial,
             )
             return "success"
         except OSError as exc:

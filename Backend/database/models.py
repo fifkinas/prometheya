@@ -2544,6 +2544,19 @@ class Printer(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # The station PC this printer hangs on («С-2», 27.09.2026). Until then the
+    # link ran the other way -- one agent row per printer -- and a PC with two
+    # Godex, or a PC enrolled before its printer was plugged in, had no shape.
+    # RESTRICT: a PC is forgotten only after its printers are detached, and
+    # the sentence in CONSTRAINT_MESSAGES says so. NULL for every `usb` machine
+    # (`ck_printers_agent_transport`), and for a station card whose PC is gone.
+    agent_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("print_agents.id", name="fk_printers_agent", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+
     __table_args__ = (
         # Named, because label_kinds.printer_code points at it and because a
         # duplicate has to reach CONSTRAINT_MESSAGES as Ukrainian, not a 500.
@@ -2558,6 +2571,9 @@ class Printer(Base):
         CheckConstraint("darkness BETWEEN 0 AND 20", name="ck_printers_darkness"),
         CheckConstraint("speed BETWEEN 1 AND 10", name="ck_printers_speed"),
         CheckConstraint("transport IN ('usb', 'agent')", name="ck_printers_transport"),
+        CheckConstraint(
+            "agent_id IS NULL OR transport = 'agent'", name="ck_printers_agent_transport"
+        ),
         CheckConstraint(
             "last_condition IS NULL OR last_condition IN ('ready', 'attention', 'busy', 'unknown')",
             name="ck_printers_last_condition",
@@ -2604,7 +2620,7 @@ class LabelKind(Base):
 
 # 🔥 ENTITY 17: the station PC that owns a printer of its own
 class PrintAgent(Base):
-    """The PC standing at a table, and the key it prints with.
+    """The station PC, and the key it dials the server with.
 
     Batch «М». Until now every printer was a device node on the factory server
     and the whole queue was one in-process pipeline. A printer that stands at
@@ -2612,10 +2628,19 @@ class PrintAgent(Base):
     way a server should reach a machine on the floor: it does not. The station
     dials out, holds a long-poll open, and is handed the bytes to write.
 
-    One row per printer by construction (`uq_print_agents_printer`) -- a revoke
-    and a fresh enrolment reuse this row rather than growing a history, because
-    the history of who revoked what and when is the «Принтери» journal, which
-    outlives the row and cannot be rewritten by the next enrolment.
+    **Since «С-2» (27.09.2026) the row is the PC, not a printer's agent.** It
+    was one row per printer (`print_agents.printer_id`, unique); the link now
+    runs from `printers.agent_id`, so one PC carries any number of printers and
+    a PC is enrolled before a printer is ever plugged into it. The table keeps
+    its name -- renaming it would be churn for a word. A revoke and a fresh
+    enrolment reuse this row rather than growing a history, because the history
+    of who revoked what and when is the journal, which outlives the row and
+    cannot be rewritten by the next enrolment.
+
+    `label_uk` is the name people give the PC on the site, say
+    «Збирання, лівий ПК»; empty means «show the hostname». `hostname` is what the PC calls
+    itself, read on every poll from agent 1.1 on, so a rename by `hostnamectl`
+    reaches the panel within one poll and nobody re-enrols for it.
 
     `key_hash` is `sha256` of the key the agent was given, 64 hex characters,
     and the key itself is never stored anywhere on this side. A 256-bit random
@@ -2625,21 +2650,20 @@ class PrintAgent(Base):
     CHECK ties the hash and the enrolment date together instead of demanding
     both. `registered_*` is the panel's act, `enrolled_*` the agent's.
 
-    RESTRICT on the printer: deleting a machine an agent is still holding a key
-    for would leave that key valid against nothing. Revoke first, then delete
-    -- the sentence the constraint carries says exactly that.
+    `printers.agent_id` is RESTRICT: a PC that still carries a printer card is
+    not forgotten, because the card would print to a key valid against nothing.
+    Detach first, then forget -- the sentence the constraint carries says so.
     """
 
     __tablename__ = "print_agents"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    printer_id: Mapped[int] = mapped_column(
-        Integer,
-        ForeignKey("printers.id", name="fk_print_agents_printer", ondelete="RESTRICT"),
-        nullable=False,
-    )
-    # The hostname the agent reported at enrolment; empty until it does.
+    # The name given on the site; empty until somebody names the PC.
     label_uk: Mapped[str] = mapped_column(String(80), nullable=False, server_default=sa_text("''"))
+    # What the PC calls itself: sent at enrolment, and on every poll from 1.1.
+    hostname: Mapped[str] = mapped_column(String(80), nullable=False, server_default=sa_text("''"))
+    # The client address of the last poll, as the proxy forwarded it.
+    address: Mapped[str | None] = mapped_column(String(45), nullable=True)
 
     registered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -2654,14 +2678,22 @@ class PrintAgent(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_report: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     agent_version: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # sha1 of the canonical device list of the last poll that carried one: an
+    # unchanged list writes no device row, so a hundred PCs polling every 25 s
+    # cost one UPDATE each and nothing more.
+    last_inventory_hash: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # When «ПК не на зв'язку» was sent for the current silence; cleared by the
+    # next poll, so one silence is one message.
+    offline_notified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_by_name: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    printer: Mapped["Printer"] = relationship("Printer")
+    printers: Mapped[list["Printer"]] = relationship("Printer", order_by="Printer.id")
 
     __table_args__ = (
-        UniqueConstraint("printer_id", name="uq_print_agents_printer"),
         UniqueConstraint("key_hash", name="uq_print_agents_key_hash"),
         CheckConstraint(
             "key_hash IS NULL OR key_hash ~ '^[0-9a-f]{64}$'",
@@ -2673,6 +2705,77 @@ class PrintAgent(Base):
         CheckConstraint(
             "(revoked_at IS NULL) = (revoked_by_name IS NULL)", name="ck_print_agents_revoked_pair"
         ),
+    )
+
+
+class StationDevice(Base):
+    """One device a station PC reports: a printer, a scanner, a monitor.
+
+    Batch «С» («С-2», 27.09.2026). Agent 1.1 walks the PC's USB and display
+    connectors on every poll and sends what it finds; the server writes a row
+    per device the first time it appears and keeps it, present or not, so the
+    panel can say «сканер зник з 14:32» rather than simply stop listing it.
+
+    `device_key` is how a device is recognised from poll to poll, built by
+    `core.devices.device_key`: the USB serial when the device has one, else the
+    port it sits in -- a wedge scanner without a serial that moves to another
+    port is a new row and the old one reads absent, and the card says why.
+    `kind` is the kernel's guess (`core.devices.classify`) until a person
+    corrects it: a keyboard-class device is `hid` («клавіатура або сканер»)
+    because the kernel cannot tell a wedge scanner from an office keyboard.
+
+    `present` and `absent_since` move together (`ck_station_devices_absent_pair`)
+    -- an absent device always says since when. `lost_notified_at` makes «зник»
+    one message per disappearance. `printer_id` is set for a printer that has
+    been attached to a card, and only for a printer.
+    """
+
+    __tablename__ = "station_devices"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    agent_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("print_agents.id", name="fk_station_devices_agent", ondelete="CASCADE"),
+        nullable=False,
+    )
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    device_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    bus_path: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    vendor_id: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    product_id: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    manufacturer: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    product: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    serial: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    label_uk: Mapped[str] = mapped_column(String(80), nullable=False, server_default=sa_text("''"))
+    present: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    absent_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lost_notified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    printer_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("printers.id", name="fk_station_devices_printer", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    __table_args__ = (
+        UniqueConstraint("agent_id", "device_key", name="uq_station_devices_agent_key"),
+        UniqueConstraint("printer_id", name="uq_station_devices_printer"),
+        CheckConstraint(
+            "kind IN ('printer', 'scanner', 'hid', 'display', 'other')",
+            name="ck_station_devices_kind",
+        ),
+        CheckConstraint("(absent_since IS NULL) = present", name="ck_station_devices_absent_pair"),
+        CheckConstraint(
+            "printer_id IS NULL OR kind = 'printer'", name="ck_station_devices_printer_kind"
+        ),
+        Index("ix_station_devices_agent_present", "agent_id", "present"),
     )
 
 

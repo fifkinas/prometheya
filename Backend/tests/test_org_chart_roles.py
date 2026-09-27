@@ -131,6 +131,8 @@ NOT_THE_DIRECTORS_KEYS = (
     Permission.MANAGE_ORDERS,
     Permission.APPROVE_ORDERS,
     Permission.DELETE_ACTION_LOGS,
+    # «С», 27.09.2026: a reboot stops a table; the owner's «только у элиты».
+    Permission.MANAGE_DEVICES,
 )
 
 MIGRATION = (
@@ -298,13 +300,18 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
     Twenty-seven the same day: `view_action_logs`, «Журнал» split off
     MANAGE_SYSTEM onto a right of its own rather than VIEW_ALL_LOGS (audit
     L-1), under the same rule.
+
+    Twenty-eight since 27.09.2026 (batch «С»): `manage_devices`, the page of
+    every PC and device and the two acts on a PC. Unlike the three above it
+    stops at rank 6 -- a reboot stops a table, and the owner said
+    «только у элиты» -- so «Керівник зміни» does not hold it.
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 27
+    assert len(director.permissions) == 28
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 

@@ -226,6 +226,12 @@ class Permission(str, Enum):
     # builtins, every bundle that held MANAGE_SYSTEM, and the group leader's
     # base. Emptying the journal stays DELETE_ACTION_LOGS.
     VIEW_ACTION_LOGS = "view_action_logs"
+    # «Пристрої»: every station PC, printer, scanner and monitor on one page,
+    # renamed on the site, and the two acts a PC can be asked for -- restart
+    # its screen, reboot it («С», 27.09.2026). The owner's «только у элиты»:
+    # «Директор» and «Програміст» only, never «Керівник зміни», because a
+    # reboot stops a table. Attaching a printer stays MANAGE_PRINTERS.
+    MANAGE_DEVICES = "manage_devices"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -273,4 +279,5 @@ PERMISSION_LABELS = {
     Permission.ASSIGN_TRADE_POSTS: "Призначає посади своєї ділянки",
     Permission.MANAGE_PRINTERS: "Керує принтерами столів і сервера",
     Permission.VIEW_ACTION_LOGS: "Читає журнал дій",
+    Permission.MANAGE_DEVICES: "Керує пристроями цеху: ПК столів, принтери, сканери",
 }

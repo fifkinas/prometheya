@@ -707,18 +707,19 @@ class TestViewAsOther:
         already knows stays where he last saw it.
 
         This right was the last column until «П-8» (20.09.2026) appended
-        `erase_labels` behind it, and batch «Р» appended three more on
-        24.09.2026 — the same rule applied four times. So the pin is no longer «view-as is
-        last» but «view-as kept its column and nothing was inserted in front of
-        it»: every right added since is behind it, each where the day it was
-        added put it.
+        `erase_labels` behind it, batch «Р» appended three more on 24.09.2026
+        and batch «С» one on 27.09.2026 — the same rule applied five times. So
+        the pin is no longer «view-as is last» but «view-as kept its column and
+        nothing was inserted in front of it»: every right added since is behind
+        it, each where the day it was added put it.
         """
-        assert list(Permission)[-5:] == [
+        assert list(Permission)[-6:] == [
             Permission.VIEW_AS_OTHER,
             Permission.ERASE_LABELS,
             Permission.ASSIGN_TRADE_POSTS,
             Permission.MANAGE_PRINTERS,
             Permission.VIEW_ACTION_LOGS,
+            Permission.MANAGE_DEVICES,
         ]
 
     async def test_only_the_two_top_tier_bundles_were_seeded(self, db):

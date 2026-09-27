@@ -242,6 +242,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # «Журнал» left MANAGE_SYSTEM the same morning, for a right of its
             # own rather than VIEW_ALL_LOGS (audit 26.08.2026, L-1).
             Permission.VIEW_ACTION_LOGS,
+            # 27.09.2026, «С»: the device page and the two acts on a PC. The
+            # top tier only -- the owner's «только у элиты».
+            Permission.MANAGE_DEVICES,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -312,6 +315,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # «Журнал» left MANAGE_SYSTEM the same morning, for a right of its
             # own rather than VIEW_ALL_LOGS (audit 26.08.2026, L-1).
             Permission.VIEW_ACTION_LOGS,
+            # 27.09.2026, «С»: the device page and the two acts on a PC. The
+            # top tier only -- the owner's «только у элиты».
+            Permission.MANAGE_DEVICES,
         ],
     ),
     # The person who settles the working day, one step under the two who own

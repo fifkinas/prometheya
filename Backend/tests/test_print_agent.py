@@ -66,6 +66,9 @@ ARTICLE = "PRO-6S3P-21700-EVE50E-01"
 DAY = date(2026, 9, 17)
 REPORT = {"present": True, "device": "/dev/godex_assembly", "serial": "254607F6"}
 JOB_ACK_404 = "Такого завдання для цього принтера немає."
+# A PC that exists only in memory: the dispatch tests below never touch the
+# database, and since «С-2» the outbox is keyed by the PC, not the printer.
+PC = 9001
 
 
 # --------------------------------------------------------------------------
@@ -135,22 +138,54 @@ def bearer(key: str) -> dict:
     return {"Authorization": f"Bearer {key}"}
 
 
-def on_the_map(code: str, *, is_active: bool = True, transport: str = ps.TRANSPORT_AGENT):
+def on_the_map(
+    code: str,
+    *,
+    is_active: bool = True,
+    transport: str = ps.TRANSPORT_AGENT,
+    agent_id: int | None = None,
+    usb_serial: str = "",
+):
     """One printer on the registry every print job is routed through."""
     made = PrinterRecord(
-        code, LABEL, "", "MOCK", 58, 40, 3, 12, 4, is_active=is_active, transport=transport
+        code,
+        LABEL,
+        usb_serial,
+        "MOCK",
+        58,
+        40,
+        3,
+        12,
+        4,
+        is_active=is_active,
+        transport=transport,
+        agent_id=agent_id,
     )
     registry._printers[code] = made
     return made
 
 
-async def station_printer(db) -> tuple[Printer, PrintAgent, PrinterRecord]:
-    """A printer beside a table, its agent row, and its place on the map."""
+async def station_printer(
+    db, agent: PrintAgent | None = None, *, usb_serial: str = ""
+) -> tuple[Printer, PrintAgent, PrinterRecord]:
+    """A printer beside a table, its PC's row, and its place on the map.
+
+    Since «С-2» the PC is the row and the printer points at it; passing an
+    agent hangs a second printer on the same PC.
+    """
+    if agent is None:
+        agent = PrintAgent(
+            label_uk="",
+            registered_at=datetime.now(UTC),
+            registered_by_name="Тест Директор",
+        )
+        db.add(agent)
+        await db.flush()
     code = f"st_{uuid.uuid4().hex[:8]}"
     printer = Printer(
         code=code,
         label_uk=LABEL,
-        usb_serial="",
+        usb_serial=usb_serial,
         device_fallback="MOCK",
         width_mm=58,
         height_mm=40,
@@ -158,18 +193,11 @@ async def station_printer(db) -> tuple[Printer, PrintAgent, PrinterRecord]:
         darkness=12,
         speed=4,
         transport=ps.TRANSPORT_AGENT,
+        agent_id=agent.id,
     )
     db.add(printer)
     await db.flush()
-    agent = PrintAgent(
-        printer_id=printer.id,
-        label_uk="",
-        registered_at=datetime.now(UTC),
-        registered_by_name="Тест Директор",
-    )
-    db.add(agent)
-    await db.flush()
-    return printer, agent, on_the_map(code)
+    return printer, agent, on_the_map(code, agent_id=agent.id, usb_serial=usb_serial)
 
 
 async def enrolled(db, agent: PrintAgent) -> str:
@@ -186,7 +214,7 @@ def alive(agent: PrintAgent, *, present: bool = True, seconds_ago: int = 0) -> N
     agent.last_report = {"present": present, "device": "/dev/godex_assembly"}
 
 
-async def station(code: str, plan: list[tuple[str, str | None]]) -> list[str]:
+async def station(agent_id: int, plan: list[tuple[str, str | None]]) -> list[str]:
     """The agent's own loop, in the two calls it actually makes.
 
     One label at a time, because that is the pipeline's invariant: the drain
@@ -195,12 +223,12 @@ async def station(code: str, plan: list[tuple[str, str | None]]) -> list[str]:
     """
     answered: list[str] = []
     for status, error in plan:
-        jobs = await agents.wait_for_jobs(code)
+        jobs = await agents.wait_for_jobs(agent_id)
         if not jobs:
             break
         job = jobs[0]
         answered.append(job["title"])
-        agents.ack(code, job["id"], status, error)
+        agents.ack(agent_id, job["id"], status, error)
     return answered
 
 
@@ -248,7 +276,10 @@ async def test_an_enrolment_code_is_good_once(client, db, enroll_budget):
     key = first.json()["data"]["key"]
     assert agent.key_hash == agents._hash_key(key), "the key itself is never stored"
     assert agent.enrolled_at is not None
-    assert agent.label_uk == "asm-01"
+    # The PC's own name goes to `hostname`, which every 1.1 poll refreshes;
+    # `label_uk` is the name a person gives it on the site («С-2»).
+    assert agent.hostname == "asm-01"
+    assert agent.label_uk == ""
 
     # GETDEL, so the second reader of a code somebody read over a shoulder gets
     # the same answer as somebody who invented one.
@@ -442,7 +473,7 @@ async def test_the_label_reaches_the_station_and_the_ack_ends_the_wait(client, d
     key = await enrolled(db, agent)
     ezpl = b"^L\r\nAD,1,1,1,1,0,0,0000000001\r\nE\r\n"
 
-    waiting = asyncio.create_task(agents.dispatch(record.code, LABEL, ezpl, "0000000001"))
+    waiting = asyncio.create_task(agents.dispatch(agent.id, record.code, LABEL, ezpl, "0000000001"))
     await asyncio.sleep(0)
 
     polled = await client.post(POLL, json={"printer": REPORT}, headers=bearer(key))
@@ -460,23 +491,67 @@ async def test_the_label_reaches_the_station_and_the_ack_ends_the_wait(client, d
 async def test_a_poll_carries_nothing_that_was_queued_for_another_printer(client, db, monkeypatch):
     monkeypatch.setattr(agents, "POLL_HOLD_SECONDS", 0.05)
     _, mine, my_printer = await station_printer(db)
-    _, theirs, their_printer = await station_printer(db)
+    _, theirs, _ = await station_printer(db)
     their_key = await enrolled(db, theirs)
     await enrolled(db, mine)
 
     waiting = asyncio.create_task(
-        agents.dispatch(my_printer.code, LABEL, b"^L\r\nE\r\n", "0000000001")
+        agents.dispatch(mine.id, my_printer.code, LABEL, b"^L\r\nE\r\n", "0000000001")
     )
     await asyncio.sleep(0)
 
     answer = await client.post(POLL, json={"printer": REPORT}, headers=bearer(their_key))
 
     assert answer.json()["data"]["jobs"] == []
-    assert agents.outbox_depth(my_printer.code) == 1, "the label is still the other station's"
-    assert agents.outbox_depth(their_printer.code) == 0
+    assert agents.outbox_depth(mine.id) == 1, "the label is still the other station's"
+    assert agents.outbox_depth(theirs.id) == 0
     waiting.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await waiting
+
+
+@pytest.mark.db
+async def test_one_pc_with_two_printers_is_one_poll_and_each_job_names_its_printer(client, db):
+    # «С-2»: the PC is the row, so a second Godex on the same USB hub is a
+    # second card and not a second agent. The job carries the printer's serial
+    # and the agent finds the node by it.
+    _, agent, first = await station_printer(db, usb_serial="254607F6")
+    _, _, second = await station_printer(db, agent, usb_serial="2546A001")
+    key = await enrolled(db, agent)
+
+    one = asyncio.create_task(
+        agents.dispatch(
+            agent.id, first.code, LABEL, b"^L\r\nE\r\n", "0000000001", serial="254607F6"
+        )
+    )
+    two = asyncio.create_task(
+        agents.dispatch(
+            agent.id, second.code, LABEL, b"^L\r\nE\r\n", "0000000002", serial="2546A001"
+        )
+    )
+    await asyncio.sleep(0)
+    assert agents.outbox_depth(agent.id) == 2
+
+    seen = []
+    for _ in range(2):
+        polled = await client.post(POLL, json={"printer": REPORT}, headers=bearer(key))
+        [job] = polled.json()["data"]["jobs"]
+        seen.append((job["printer_code"], job["serial"]))
+        acked = await client.post(
+            ack_url(job["id"]), json={"status": "printed"}, headers=bearer(key)
+        )
+        assert acked.status_code == 200
+
+    assert seen == [(first.code, "254607F6"), (second.code, "2546A001")]
+    await asyncio.wait_for(asyncio.gather(one, two), timeout=1)
+
+
+async def test_a_card_attached_to_no_pc_names_the_repair():
+    with pytest.raises(agents.AgentPrintError) as raised:
+        await agents.dispatch(None, "st_x", LABEL, b"^L\r\nE\r\n", "0000000001")
+
+    assert str(raised.value) == agents.NO_PC_DETAIL.format(label=LABEL)
+    assert not agents._outbox
 
 
 @pytest.mark.db
@@ -487,7 +562,7 @@ async def test_an_ack_for_another_agents_job_is_a_404_and_resolves_nothing(clien
     their_key = await enrolled(db, theirs)
 
     waiting = asyncio.create_task(
-        agents.dispatch(my_printer.code, LABEL, b"^L\r\nE\r\n", "0000000001")
+        agents.dispatch(mine.id, my_printer.code, LABEL, b"^L\r\nE\r\n", "0000000001")
     )
     await asyncio.sleep(0)
     polled = await client.post(POLL, json={"printer": REPORT}, headers=bearer(my_key))
@@ -526,10 +601,10 @@ async def test_an_id_that_was_never_issued_is_the_same_404(client, db):
 
 async def test_a_failure_reaches_the_person_in_the_agents_own_words(monkeypatch):
     monkeypatch.setattr(agents, "ACK_TIMEOUT_SECONDS", 1.0)
-    told = asyncio.create_task(station("st_x", [("failed", "нема паперу у лотку")]))
+    told = asyncio.create_task(station(PC, [("failed", "нема паперу у лотку")]))
 
     with pytest.raises(agents.AgentPrintError) as raised:
-        await agents.dispatch("st_x", LABEL, b"^L\r\nE\r\n", "0000000001")
+        await agents.dispatch(PC, "st_x", LABEL, b"^L\r\nE\r\n", "0000000001")
 
     assert "нема паперу у лотку" in str(raised.value)
     await told
@@ -537,10 +612,10 @@ async def test_a_failure_reaches_the_person_in_the_agents_own_words(monkeypatch)
 
 async def test_a_head_that_stopped_taking_bytes_names_paper_and_not_the_cable(monkeypatch):
     monkeypatch.setattr(agents, "ACK_TIMEOUT_SECONDS", 1.0)
-    told = asyncio.create_task(station("st_x", [("failed", "write stalled")]))
+    told = asyncio.create_task(station(PC, [("failed", "write stalled")]))
 
     with pytest.raises(agents.AgentPrintError) as raised:
-        await agents.dispatch("st_x", LABEL, b"^L\r\nE\r\n", "0000000001")
+        await agents.dispatch(PC, "st_x", LABEL, b"^L\r\nE\r\n", "0000000001")
 
     # The one failure text this server owns a sentence for: the repair is paper,
     # the head cover or the pause button, and not the cable it would otherwise
@@ -556,7 +631,7 @@ async def test_a_station_that_says_nothing_is_named_in_the_refusal(monkeypatch):
     monkeypatch.setattr(agents, "ACK_TIMEOUT_SECONDS", 0.1)
 
     with pytest.raises(agents.AgentPrintError) as raised:
-        await agents.dispatch("st_x", LABEL, b"^L\r\nE\r\n", "0000000001")
+        await agents.dispatch(PC, "st_x", LABEL, b"^L\r\nE\r\n", "0000000001")
 
     assert LABEL in str(raised.value)
     assert "не відповів за" in str(raised.value)
@@ -567,13 +642,13 @@ async def test_a_late_ack_resolves_nothing(monkeypatch):
     monkeypatch.setattr(agents, "ACK_TIMEOUT_SECONDS", 0.05)
 
     with pytest.raises(agents.AgentPrintError):
-        await agents.dispatch("st_x", LABEL, b"^L\r\nE\r\n", "0000000001")
+        await agents.dispatch(PC, "st_x", LABEL, b"^L\r\nE\r\n", "0000000001")
 
     # The id left `_issued` at the timeout. A label that comes out late
     # duplicates a serial the run has already reported as unprinted, and that is
     # the physical outcome of any reprint: one of the two is discarded.
     assert agents._issued == {}
-    assert agents.ack("st_x", "whatever", "printed", None) is False
+    assert agents.ack(PC, "whatever", "printed", None) is False
 
 
 async def test_the_first_failure_spares_the_rest_of_the_run_its_own_wait(monkeypatch):
@@ -582,21 +657,21 @@ async def test_the_first_failure_spares_the_rest_of_the_run_its_own_wait(monkeyp
 
     started = time.monotonic()
     with pytest.raises(agents.AgentPrintError) as raised:
-        await agents.dispatch("st_x", LABEL, b"^L\r\nE\r\n", "0000000002", "run-1")
+        await agents.dispatch(PC, "st_x", LABEL, b"^L\r\nE\r\n", "0000000002", "run-1")
 
     # Without this a two-hundred-label run against an unplugged PC would hold
     # one request for fifty minutes.
     assert time.monotonic() - started < 1.0
     assert "решту запуску скасовано" in str(raised.value)
-    assert agents.outbox_depth("st_x") == 0
+    assert agents.outbox_depth(PC) == 0
 
 
 async def test_a_job_larger_than_the_cap_never_reaches_the_station():
     with pytest.raises(agents.AgentPrintError) as raised:
-        await agents.dispatch("st_x", LABEL, b"0" * (agents.MAX_JOB_BYTES + 1), "0000000001")
+        await agents.dispatch(PC, "st_x", LABEL, b"0" * (agents.MAX_JOB_BYTES + 1), "0000000001")
 
     assert "завелике" in str(raised.value)
-    assert agents.outbox_depth("st_x") == 0
+    assert agents.outbox_depth(PC) == 0
 
 
 # --------------------------------------------------------------------------
@@ -605,14 +680,14 @@ async def test_a_job_larger_than_the_cap_never_reaches_the_station():
 
 
 def test_a_row_the_panel_made_and_nobody_enrolled_is_pending():
-    pending = PrintAgent(printer_id=1, registered_by_name="Тест")
+    pending = PrintAgent(registered_by_name="Тест")
 
     assert agents.agent_state(None)["state"] == agents.PROBE_AGENT_PENDING
     assert agents.agent_state(pending)["state"] == agents.PROBE_AGENT_PENDING
 
 
 def test_a_revoked_agent_is_offline_whatever_it_last_reported():
-    agent = PrintAgent(printer_id=1, registered_by_name="Тест", key_hash="a" * 64)
+    agent = PrintAgent(registered_by_name="Тест", key_hash="a" * 64)
     alive(agent)
     agent.revoked_at = datetime.now(UTC)
     agent.revoked_by_name = "Тест"
@@ -621,7 +696,7 @@ def test_a_revoked_agent_is_offline_whatever_it_last_reported():
 
 
 def test_a_pc_that_has_not_polled_for_forty_seconds_is_offline():
-    agent = PrintAgent(printer_id=1, registered_by_name="Тест", key_hash="a" * 64)
+    agent = PrintAgent(registered_by_name="Тест", key_hash="a" * 64)
     alive(agent, seconds_ago=agents.OFFLINE_AFTER_SECONDS + 1)
 
     assert agents.agent_state(agent)["state"] == agents.PROBE_AGENT_OFFLINE
@@ -633,7 +708,7 @@ def test_a_pc_that_has_not_polled_for_forty_seconds_is_offline():
 
 
 def test_a_pc_that_has_never_polled_is_offline_rather_than_pending():
-    agent = PrintAgent(printer_id=1, registered_by_name="Тест", key_hash="a" * 64)
+    agent = PrintAgent(registered_by_name="Тест", key_hash="a" * 64)
     agent.enrolled_at = datetime.now(UTC)
 
     assert agents.agent_state(agent)["state"] == agents.PROBE_AGENT_OFFLINE
@@ -641,7 +716,7 @@ def test_a_pc_that_has_never_polled_is_offline_rather_than_pending():
 
 
 def test_a_pc_on_the_line_that_cannot_see_the_printer_is_its_own_case():
-    agent = PrintAgent(printer_id=1, registered_by_name="Тест", key_hash="a" * 64)
+    agent = PrintAgent(registered_by_name="Тест", key_hash="a" * 64)
     alive(agent, present=False)
 
     state = agents.agent_state(agent)
@@ -652,7 +727,7 @@ def test_a_pc_on_the_line_that_cannot_see_the_printer_is_its_own_case():
 
 
 def test_each_refusal_names_the_hand_that_repairs_it():
-    agent = PrintAgent(printer_id=1, registered_by_name="Тест", key_hash="a" * 64)
+    agent = PrintAgent(registered_by_name="Тест", key_hash="a" * 64)
     alive(agent)
 
     pending = agents.not_ready_detail(LABEL, None, agents.PROBE_AGENT_PENDING)
@@ -716,7 +791,7 @@ async def test_a_station_printer_that_is_not_answering_mints_nothing(db):
     # the assembly table is looking.
     assert raised.value.status_code == 503
     assert "не на зв'язку" in raised.value.detail
-    assert agents.outbox_depth(record.code) == 0
+    assert agents.outbox_depth(agent.id) == 0
 
 
 @pytest.mark.db
@@ -752,7 +827,7 @@ async def test_a_whole_run_is_confirmed_label_by_label(db, pipeline):
     await db.flush()
     wanted = serials(5)
 
-    answering = asyncio.create_task(station(record.code, [("printed", None)] * 5))
+    answering = asyncio.create_task(station(record.agent_id, [("printed", None)] * 5))
     run = await unit_labels.queue_unit_labels(db, wanted, a_battery(), DAY, printer=record)
 
     assert await answering == wanted, "one label at a time, in the order they were minted"
@@ -777,7 +852,7 @@ async def test_a_run_that_stops_half_way_hands_back_the_serials_that_did_not_pri
     wanted = serials(5)
 
     # The station answers twice and then the PC stops: a cable pulled, a reboot.
-    answering = asyncio.create_task(station(record.code, [("printed", None)] * 2))
+    answering = asyncio.create_task(station(record.agent_id, [("printed", None)] * 2))
     run = await unit_labels.queue_unit_labels(db, wanted, a_battery(), DAY, printer=record)
     await answering
 
@@ -802,7 +877,7 @@ async def test_a_head_out_of_paper_stops_the_run_at_once_and_says_what_to_check(
     await db.flush()
     wanted = serials(5)
 
-    answering = asyncio.create_task(station(record.code, [("failed", "write stalled")]))
+    answering = asyncio.create_task(station(record.agent_id, [("failed", "write stalled")]))
     started = time.monotonic()
     run = await unit_labels.queue_unit_labels(db, wanted, a_battery(), DAY, printer=record)
     await answering
@@ -861,7 +936,7 @@ async def test_a_printer_switched_off_in_the_panel_mid_run_leaves_the_serial_unp
     with pytest.raises(OSError) as raised:
         future.result()
     assert str(raised.value) == f"Принтер «{LABEL}» вимкнений у налаштуваннях."
-    assert agents.outbox_depth(code) == 0
+    assert not agents._outbox
 
 
 @pytest.mark.db
@@ -881,7 +956,7 @@ async def test_a_printer_on_this_servers_own_usb_never_reaches_an_agent(db, monk
     run = await unit_labels.queue_unit_labels(db, serials(3), a_battery(), DAY, printer=record)
 
     assert len(queue.jobs) == 3
-    assert agents.outbox_depth(code) == 0, "nothing on this path knows an agent exists"
+    assert not agents._outbox, "nothing on this path knows an agent exists"
     # Nothing acks there, and a number nobody measured is not written down as if
     # somebody had.
     assert run.printed is None
