@@ -27,6 +27,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # CI has neither a database nor secrets, so a test key is supplied -- it signs
 # nothing but tokens inside the tests.
 os.environ.setdefault("JWT_SECRET_KEY", "test-key-" + "0" * 32)
+# «С-2»: a run into MOCK is refused unless the environment says this is a
+# bench. The suite prints into MOCK everywhere; the refusal itself is tested by
+# unsetting this per test.
+os.environ.setdefault("PRINT_EMULATION_ALLOWED", "true")
 
 from core import security
 from core.role_registry import BUILTIN_ROLES, refresh_roles

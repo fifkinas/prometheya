@@ -54,8 +54,7 @@ from database.models import BatteryConfig
 from services import printer_service
 from services.print_agent_service import (
     abort_run,
-    agent_for_printer,
-    agent_state,
+    agent_and_state,
     forget_run,
     not_ready_detail,
 )
@@ -110,8 +109,8 @@ async def _refuse_unless_ready(db: AsyncSession, printer: PrinterRecord) -> None
     nobody at the assembly table can see it.
     """
     if printer.transport == printer_service.TRANSPORT_AGENT:
-        agent = await agent_for_printer(db, printer)
-        refusal = not_ready_detail(printer.label_uk, agent, agent_state(agent)["state"])
+        agent, probe_state = await agent_and_state(db, printer)
+        refusal = not_ready_detail(printer.label_uk, agent, probe_state["state"])
         if refusal is not None:
             raise HTTPException(status_code=503, detail=refusal)
         return
@@ -119,6 +118,12 @@ async def _refuse_unless_ready(db: AsyncSession, printer: PrinterRecord) -> None
     probe = await asyncio.to_thread(
         printer_service.probe_printer, printer.usb_serial, printer.device_fallback
     )
+    if probe["state"] == printer_service.PROBE_MOCK and not printer_service.emulation_allowed():
+        # «С-2»: refused before a serial is minted, like every other state that
+        # would leave the run with nothing on paper.
+        raise HTTPException(
+            status_code=503, detail=printer_service.MOCK_REFUSAL.format(label=printer.label_uk)
+        )
     if probe["state"] == printer_service.PROBE_MISSING:
         raise HTTPException(
             status_code=503,

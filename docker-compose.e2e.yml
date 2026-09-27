@@ -47,6 +47,9 @@ x-backend-env: &backend-env
   PRINTER_DEVICE: MOCK
   PRINTER_BATTERIES: MOCK
   PRINTER_SPEC: MOCK
+  # «С-2»: the plant refuses a run into MOCK; this stack has no Godex and
+  # exists to print into one. Never set by deploy.yml.
+  PRINT_EMULATION_ALLOWED: "true"
 
 services:
   db:

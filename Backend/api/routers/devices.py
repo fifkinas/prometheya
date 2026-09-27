@@ -1,0 +1,145 @@
+"""«Пристрої»: every station PC and what hangs on it («С-2», 27.09.2026).
+
+Its own router rather than more handlers in `admin.py`: the page is one screen
+with one right (`MANAGE_DEVICES`, the director and the programmer), and its two
+printer acts -- «Додати ПК» and «Прикріпити» -- sit on `MANAGE_PRINTERS` so a
+person who could add a station printer yesterday keeps it without the page.
+
+The writes share the `printer_admin` bucket of «Принтери столів» (60 in ten
+minutes), because they are the same kind of act on the same machines. The read
+has a bucket of its own: the page polls every 30 seconds and repaints on every
+device change, and a shared ceiling would turn a busy morning of plugging in
+scanners into a 429 on the screen meant to watch it.
+"""
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.permissions import Permission
+from core.ratelimit import RateLimit
+from core.security import RequirePermission
+from database.config import get_db
+from database.models import Worker
+from services import device_admin
+
+router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
+
+_devices_read = Depends(RateLimit("devices_read", limit=240, window=600))
+_devices_write = Depends(RateLimit("printer_admin", limit=60, window=600))
+
+
+class PcDraft(BaseModel):
+    """«Додати ПК»: an optional name, and nothing else to get wrong."""
+
+    label_uk: str = Field(default="", max_length=80)
+
+
+class PcName(BaseModel):
+    label_uk: str = Field(default="", max_length=80)
+
+
+class DevicePatch(BaseModel):
+    """A device's name, or «Це сканер» and back. Either may be left out."""
+
+    label_uk: str | None = Field(default=None, max_length=80)
+    kind: Literal["scanner", "hid", "other"] | None = None
+
+
+class AttachDraft(BaseModel):
+    """«Прикріпити»: the table and the roll. The serial is the device's own."""
+
+    workplace_id: int
+    roll: str = "30x20"
+
+
+@router.get("/devices", dependencies=[_devices_read])
+async def list_devices(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """The server's printers, then every PC with its printers and devices."""
+    return {"status": "success", "data": await device_admin.list_devices(db)}
+
+
+@router.post("/devices/agents", dependencies=[_devices_write])
+async def create_pc(
+    data: PcDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
+) -> dict:
+    """«Додати ПК»: the row and the enrolment code, shown once in this answer."""
+    return {
+        "status": "success",
+        "data": await device_admin.create_pc(db, data.label_uk, current_user),
+    }
+
+
+@router.put("/devices/agents/{agent_id}", dependencies=[_devices_write])
+async def rename_pc(
+    agent_id: int,
+    data: PcName,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """The PC's name on the site. The hostname is left alone."""
+    return {
+        "status": "success",
+        "data": await device_admin.rename_agent(db, agent_id, data.label_uk, current_user),
+    }
+
+
+@router.delete("/devices/agents/{agent_id}", dependencies=[_devices_write])
+async def forget_pc(
+    agent_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """«Забути ПК»: revoked or never enrolled, and carrying no printer card."""
+    await device_admin.forget_agent(db, agent_id, current_user)
+    return {"status": "success"}
+
+
+@router.put("/devices/{device_id}", dependencies=[_devices_write])
+async def update_device(
+    device_id: int,
+    data: DevicePatch,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """Rename a device, or mark a keyboard-class one as the scanner it is."""
+    return {
+        "status": "success",
+        "data": await device_admin.update_device(
+            db, device_id, data.label_uk, data.kind, current_user
+        ),
+    }
+
+
+@router.delete("/devices/{device_id}", dependencies=[_devices_write])
+async def forget_device(
+    device_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """«Забути»: an absent device that no printer card depends on."""
+    await device_admin.forget_device(db, device_id, current_user)
+    return {"status": "success"}
+
+
+@router.post("/devices/{device_id}/attach", dependencies=[_devices_write])
+async def attach_printer(
+    device_id: int,
+    data: AttachDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
+) -> dict:
+    """«Прикріпити»: the Godex a PC reported becomes a table's printer."""
+    return {
+        "status": "success",
+        "data": await device_admin.attach_printer_device(
+            db, device_id, data.workplace_id, data.roll, current_user
+        ),
+    }

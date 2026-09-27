@@ -45,7 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.printer_registry import PrinterRecord
 from core.redis_client import redis_client
-from database.models import PrintAgent, Printer
+from database.models import PrintAgent, Printer, StationDevice
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +96,14 @@ MAX_JOB_BYTES = 256 * 1024
 PROBE_AGENT_PENDING = "agent_pending"  # a row in the panel, no agent enrolled yet
 PROBE_AGENT_OFFLINE = "agent_offline"  # revoked, or no poll for OFFLINE_AFTER_SECONDS
 PROBE_AGENT_NO_DEVICE = "agent_no_device"  # the PC answers and does not see the printer
+# «С-2»: the PC answers and its agent is configured to emulate. Printing
+# «succeeds» and no paper comes out -- the 26.09.2026 silence at table 1_1.
+PROBE_AGENT_MOCK = "agent_mock"
+
+
+def pc_name(agent: PrintAgent) -> str:
+    """What a person calls this PC: the name given on the site, else its hostname."""
+    return agent.label_uk or agent.hostname or f"ПК №{agent.id}"
 
 
 class AgentPrintError(OSError):
@@ -232,8 +240,14 @@ async def agent_for_printer(
     return await db.get(PrintAgent, agent_id)
 
 
-def agent_state(agent: PrintAgent | None) -> dict[str, str]:
+def agent_state(agent: PrintAgent | None, device_present: bool | None = None) -> dict[str, str]:
     """What `probe_printer` answers for a machine this server cannot see.
+
+    `device_present` is the printer's own row in `station_devices` when a 1.1
+    agent has reported one attached to this card («С-2»): the job then names
+    the printer by serial, so that row's presence is the answer and neither the
+    agent's configured device nor its MOCK matters. None -- a 1.0 agent, or a
+    card no device row holds yet -- reads the agent's one-printer report.
 
     Same `{state, device}` shape as `printer_service.probe_printer`, and a
     separate function rather than a branch inside it: that one is a synchronous
@@ -262,18 +276,51 @@ def agent_state(agent: PrintAgent | None) -> dict[str, str]:
     if datetime.now(UTC) - last_seen > timedelta(seconds=OFFLINE_AFTER_SECONDS):
         return {"state": PROBE_AGENT_OFFLINE, "device": device}
 
-    if not report.get("present"):
-        return {"state": PROBE_AGENT_NO_DEVICE, "device": device}
-
     # The good case answers the word the panel already knows.
     from services.printer_service import PROBE_SERIAL
 
+    if device_present is not None:
+        return {
+            "state": PROBE_SERIAL if device_present else PROBE_AGENT_NO_DEVICE,
+            "device": device,
+        }
+    if device == "MOCK":
+        return {"state": PROBE_AGENT_MOCK, "device": device}
+    if not report.get("present"):
+        return {"state": PROBE_AGENT_NO_DEVICE, "device": device}
     return {"state": PROBE_SERIAL, "device": device}
+
+
+async def attached_device_present(
+    db: AsyncSession, printer: Printer | PrinterRecord
+) -> bool | None:
+    """Whether the device row attached to this card is plugged in; None if none is."""
+    return (
+        await db.execute(
+            select(StationDevice.present)
+            .join(Printer, Printer.id == StationDevice.printer_id)
+            .where(Printer.code == printer.code)
+        )
+    ).scalar_one_or_none()
+
+
+async def agent_and_state(
+    db: AsyncSession, printer: Printer | PrinterRecord
+) -> tuple[PrintAgent | None, dict[str, str]]:
+    """The PC a card hangs on and what it says about this printer, in one call.
+
+    The three readiness callers (the test print, a label run, the phone's
+    «Стіл» tab) need both: the state decides, the row names when it was last
+    heard from.
+    """
+    agent = await agent_for_printer(db, printer)
+    present = await attached_device_present(db, printer) if agent is not None else None
+    return agent, agent_state(agent, present)
 
 
 async def probe_agent_printer(db: AsyncSession, printer: Printer | PrinterRecord) -> dict[str, str]:
     """`agent_state` for a caller that holds a printer and no agent row."""
-    return agent_state(await agent_for_printer(db, printer))
+    return (await agent_and_state(db, printer))[1]
 
 
 AGENT_PENDING_DETAIL = (
@@ -293,6 +340,11 @@ NO_PC_DETAIL = (
     "Принтер столу «{label}» не прикріплено до жодного ПК. "
     "Прикріпіть його: Принтери → Принтери столів."
 )
+# «С-2»: the agent emulates, so a run would «print» and nothing would come out.
+AGENT_MOCK_DETAIL = (
+    "Принтер столу «{label}» працює в емуляції (MOCK): папір не вийде. "
+    "Підключіть Godex до ПК столу і прикріпіть його: Принтери → Принтери столів."
+)
 
 
 def not_ready_detail(label: str, agent: PrintAgent | None, state: str) -> str | None:
@@ -310,6 +362,11 @@ def not_ready_detail(label: str, agent: PrintAgent | None, state: str) -> str | 
         return AGENT_OFFLINE_DETAIL.format(label=label, seen=offline_since(agent))
     if state == PROBE_AGENT_NO_DEVICE:
         return AGENT_NO_DEVICE_DETAIL.format(label=label)
+    if state == PROBE_AGENT_MOCK:
+        from services.printer_service import emulation_allowed
+
+        if not emulation_allowed():
+            return AGENT_MOCK_DETAIL.format(label=label)
     return None
 
 
@@ -348,17 +405,6 @@ def sanitise_report(raw: object) -> dict:
     if len(json.dumps(kept).encode()) > MAX_REPORT_BYTES:
         return {"present": kept["present"]}
     return kept
-
-
-async def record_poll(
-    db: AsyncSession, agent: PrintAgent, report: object, agent_version: str | None
-) -> None:
-    """Stamp the heartbeat. Every poll writes it, so presence needs no memory."""
-    agent.last_seen_at = datetime.now(UTC)
-    agent.last_report = sanitise_report(report)
-    if agent_version:
-        agent.agent_version = str(agent_version)[:20]
-    await db.commit()
 
 
 async def wait_for_jobs(agent_id: int) -> list[dict]:

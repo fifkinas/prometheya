@@ -375,6 +375,46 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="idle_watch.notify_idle_workers",
         audience_note="SUBMIT_REPORTS holders by reach, MANAGE_PRODUCTION holders for the plant",
     ),
+    # ---- The stations («С-2», 27.09.2026). A transition is a message, never a
+    # state: each is sent once per event, and the panel shows the return. The
+    # printers go to whoever may attach one; the scanner and the silent PC go
+    # to whoever runs the floor, because a table that stops scanning is theirs.
+    NotificationKind(
+        code="printer_appeared",
+        label_uk="Новий принтер на ПК столу",
+        importance=ROUTINE,
+        offered_to=Permission.MANAGE_PRINTERS,
+        mutable=True,
+        sent_by="device_inventory.sync_devices",
+        audience_note="MANAGE_PRINTERS holders; only a Godex attached to no card",
+    ),
+    NotificationKind(
+        code="printer_lost",
+        label_uk="Принтер зник з ПК столу",
+        importance=IMPORTANT,
+        offered_to=Permission.MANAGE_PRINTERS,
+        mutable=True,
+        sent_by="device_inventory.confirm_lost",
+        audience_note="MANAGE_PRINTERS holders; attached printers only, after 30 s absent",
+    ),
+    NotificationKind(
+        code="scanner_lost",
+        label_uk="Сканер зник з ПК столу",
+        importance=IMPORTANT,
+        offered_to=Permission.MANAGE_PRODUCTION,
+        mutable=True,
+        sent_by="device_inventory.confirm_lost",
+        audience_note="MANAGE_PRODUCTION holders; rows marked «сканер», never a keyboard",
+    ),
+    NotificationKind(
+        code="station_offline",
+        label_uk="ПК столу не на зв'язку",
+        importance=IMPORTANT,
+        offered_to=Permission.MANAGE_PRODUCTION,
+        mutable=True,
+        sent_by="station_watch.watch_stations",
+        audience_note="MANAGE_PRODUCTION holders; 5 min silent, 06–19 Mon–Sat, once per silence",
+    ),
     # ---- The warehouse.
     NotificationKind(
         code="warehouse_confirm",

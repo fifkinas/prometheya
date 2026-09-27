@@ -15,6 +15,7 @@ from api.routers import (
     audio,
     auth,
     catalog_media,
+    devices,
     director,
     foreman,
     instructions,
@@ -665,6 +666,9 @@ app.include_router(production_reads.router)
 # nor a station screen -- it is a program on a shop-floor PC, and every route it
 # may reach should be visible in one file.
 app.include_router(print_agent.router)
+# «С-2»: the «Пристрої» page -- every station PC and what hangs on it. Its own
+# router under the /admin prefix, see api/routers/devices.py.
+app.include_router(devices.router)
 # «К-N15»: entering and leaving «режим перегляду очима іншого». Its own router
 # under the /admin prefix — see api/routers/view_as.py.
 app.include_router(view_as.router)

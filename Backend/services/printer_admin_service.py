@@ -39,6 +39,7 @@ from services.print_agent_service import (
     ENROLL_TTL_SECONDS,
     agent_state,
     mint_enrollment_code,
+    pc_name,
 )
 from services.printer_service import TRANSPORT_AGENT, probe_printer, scan_attached_printers
 
@@ -391,11 +392,6 @@ TABLE_NOT_ASSEMBLY = "Власний принтер ставлять лише с
 TABLE_HAS_PRINTER = "У стола «{label}» уже є принтер «{printer}». Спершу відʼєднайте його."
 NO_SUCH_AGENT = "Такого агента принтера немає."
 AGENT_ALREADY_REVOKED = "Цього агента вже відкликано."
-
-
-def pc_name(agent: PrintAgent) -> str:
-    """What a person calls this PC: the name given on the site, else its hostname."""
-    return agent.label_uk or agent.hostname or f"ПК №{agent.id}"
 
 
 def _agent_dict(agent: PrintAgent, printer: Printer, tables: list[Workplace]) -> dict:

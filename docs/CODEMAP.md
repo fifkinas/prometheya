@@ -76,6 +76,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/api/routers/audio.py` — the radio, the announcement slots and the plant-wide audio settings — `radio_status`, `add_slot`, `get_settings`
 - `Backend/api/routers/auth.py` — signing in, the session, and everything a person may do about themselves — `login_worker`, `station_login`, `my_profile`, `my_tables`
 - `Backend/api/routers/catalog_media.py` — the photo or 3D model on a catalogue card — `get_catalog_media`, `upload_catalog_media`, `delete_catalog_media`
+- `Backend/api/routers/devices.py` — «Пристрої»: every station PC and what hangs on it, the renames, «Додати ПК» and «Прикріпити» — `list_devices`, `create_pc`, `attach_printer`
 - `Backend/api/routers/director.py` — the director's panel: analytics, quality, payroll, the battery catalogue, worker requests — `get_live_shifts_status`, `export_salary_report`, `list_batteries`
 - `Backend/api/routers/foreman.py` — the foreman's own door: the session, the crew, the shift — `request_foreman_auth`, `get_foreman_workers`, `close_shift`
 - `Backend/api/routers/instructions.py` — the instruction base over HTTP, reads for everyone and writes for admins — `list_instructions`, `get_instruction`, `create_instruction`
@@ -112,6 +113,8 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/catalog_media_service.py` — validating, stamping and storing a card's photo or model — `prepare_model`, `store`, `versions_for`
 - `Backend/services/conflict_watch.py` — warning about attendance conflicts (twice an evening at most), the tablet's «Повідомити про розбіжність», and the Friday defect report — `check_and_spam_conflicts`, `send_conflict_notice`, `weekly_defect_report`
 - `Backend/services/defect_service.py` — the defect-reason dictionary and the quality figures built on it — `get_defect_reasons`, `create_defect_reason`
+- `Backend/services/device_admin.py` — the «Пристрої» page: the list, the names, the kind a person corrects, «Забути», «Додати ПК» and П-11's attach — `list_devices`, `attach_printer_device`, `forget_absent_devices`
+- `Backend/services/device_inventory.py` — what a station PC's poll says about itself and every device on it; a transition becomes a message — `record_poll`, `sync_devices`, `confirm_lost`, `deliver`
 - `Backend/services/director_analytics.py` — today's output, by stage and by person — `get_phases_analytics`, `get_worker_output`
 - `Backend/services/director_attendance.py` — the director's overrides and resets of a recorded day — `reset_worker_attendance`, `reset_day_attendance`
 - `Backend/services/director_batteries.py` — the battery cards: creating, editing, their label lines — `create_battery_config`, `update_battery_config`
@@ -158,6 +161,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/shift_cleanup.py` — the nightly retention pass over exported shifts
 - `Backend/services/spec_order.py` — the canonical order of people: post, then surname, then id
 - `Backend/services/station_pin.py` — the table password: setting it, and signing in with it
+- `Backend/services/station_watch.py` — the minute pulse's check for a station PC silent in shift hours, told once per silence — `watch_stations`, `in_watch_hours`
 - `Backend/services/stats_service.py` — a worker's own summary for a day
 - `Backend/services/stealth_expiry.py` — the nightly pass that expires a hide-until date
 - `Backend/services/stock_prediction.py` — the nightly stock forecast
@@ -185,6 +189,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/boxes.py` — pure: splitting an order into box-label runs
 - `Backend/core/crud.py` — the shared print-log writes and worker lookups — `create_print_log`
 - `Backend/core/defects.py` — pure: the defect stages, validating what a station sends, and which scan made a defect — `producer_stage`
+- `Backend/core/devices.py` — pure: what a PC's device list may become, the key a device is recognised by, and the kind the kernel's words allow — `clean_devices`, `device_key`, `classify`, `inventory_hash`
 - `Backend/core/errors.py` — pure: the domain exceptions, translated to HTTP in one place — `NotFoundError`, `ConflictError`, `ForbiddenError`
 - `Backend/core/glb.py` — pure: reading and writing binary glTF with the standard library
 - `Backend/core/http.py` — the one outbound HTTP client the whole backend shares

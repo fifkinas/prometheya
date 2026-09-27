@@ -139,3 +139,13 @@ async def pulse() -> None:
     checks = await health_snapshot()
     await report_component_changes(checks)
     await send_heartbeat(checks)
+    if checks.get("database"):
+        # «С-2»: the station PC that went silent in shift hours. After the
+        # heartbeat, and never able to stop it: a failure here is logged, and
+        # the watchdog still hears that the backend is alive.
+        from services.station_watch import watch_stations
+
+        try:
+            await watch_stations()
+        except Exception:
+            logger.exception("[ПРИСТРОЇ] Перевірка ПК столів не вдалася")

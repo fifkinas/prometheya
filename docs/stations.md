@@ -52,6 +52,29 @@ A mini-PC running Debian, logged into an unprivileged `station` user by LightDM,
 
 **What `COOKIE_SECURE=true` over plain http looks like on the floor, so it is recognised.** The kiosk cookie carries the `Secure` flag whenever `COOKIE_SECURE=true` (`KIOSK_COOKIE_PARAMS` in `core/security.py`), and a browser does not store a `Secure` cookie that arrives over plain http. The unlock **succeeds** - the password is right and the server answers 200 - and the very next request goes out with no cookie, so the screen returns to «Станцію заблоковано. Введіть пароль планшета.» Every time, on every station, however many times the password is typed correctly, and with nothing on screen to say why. It was found on station-solder-1 on 18.09.2026 in the server's own log, not on the monitor: `docker logs prometheya_frontend | grep <station address>` shows `POST /api/v1/auth/kiosk-unlock` answering 200 and the `GET /api/v1/production/station/<code>` on the next line answering 401. Which value the plant runs is read from the repository's GitHub Variables, not from this file: `deploy.yml` defaults it to `false`, `docs/https-runbook.md` step 4 switches it to `true`. https to the bare IP is not the repair - the certificate names `svarog.net.ua`.
 
+## Every device on the site («С»)
+
+Batch «С» (designed 27.09.2026; «С-2» is the server half) answers the owner's two asks of 19.09.2026: a new printer finds itself and tells everybody, and every PC, printer, scanner and monitor is on one page, renamed on the site.
+
+**What the agent reports.** Agent 1.1 (`Backend/station_agent/agent.py`, «С-1») sends with every poll, beside the one-printer report 1.0 always sent: the PC's own facts — its hostname (every poll, so a rename by `hostnamectl` reaches the panel within one poll and nobody re-enrols for it), `/proc/uptime`, and the kiosk units it runs — and the device list, a walk over `/sys/bus/usb/devices` and `/sys/class/drm` with no privilege and no third-party module. The server keeps one `station_devices` row per device (`services/device_inventory.py`); the list is compared by fingerprint and synced only when it changed, so a hundred PCs polling every 25 seconds cost one UPDATE each. A 1.0 agent syncs nothing, and «Пристрої» says «агент 1.0 звітує лише про принтер — оновіть до 1.1» instead of listing no devices as if there were none.
+
+**How a device is recognised, and what a scanner without a serial is.** By its USB serial when it has one, so a Godex moved to another port stays the same row; by the port it sits in when it has none. A wedge scanner usually has none: moving it to another port makes a new row, and the old one reads «відсутній з …» until somebody presses «Забути» or the 03:10 job forgets it after `DEVICE_FORGET_DAYS` (30). The kernel cannot tell a wedge scanner from an office keyboard, so a keyboard-class device is shown as «клавіатура або сканер» until a person presses «Це сканер» once; from then on the same model (vendor and product id) is born a scanner on any PC.
+
+**The four messages.** Each is a notification kind a person may mute (`docs/auth.md`, ««Сповіщення» — who hears what»), and each is also a repaint of the page:
+
+| Kind | Who hears it | When |
+|---|---|---|
+| `printer_appeared` | `MANAGE_PRINTERS` | a Godex attached to no card is plugged in, new or back |
+| `printer_lost` | `MANAGE_PRINTERS` | an attached printer has been absent for 30 s — once per disappearance |
+| `scanner_lost` | `MANAGE_PRODUCTION` | a device marked «сканер» has been absent for 30 s; never a keyboard-class row, so nobody is woken for an office keyboard |
+| `station_offline` | `MANAGE_PRODUCTION` | an enrolled PC silent for 5 minutes, 06:00–19:00 Kyiv, Monday to Saturday — once per silence, cleared by its next poll (`services/station_watch.py`, run by the minute pulse) |
+
+The absence is written at once and the message goes only when it has lasted, so a USB re-enumeration that comes back within a poll says nothing. A PC switched off at the end of the day is not a fault, which is why the watch keeps the plant's hours; there is no «повернувся» message — the page shows the return.
+
+**The PC's name is set on the site.** `print_agents.label_uk` is the name people give the PC on «Пристрої» («Збирання, лівий ПК»); empty shows the hostname. The hostname stays the `station-N` inventory number it was installed with and is never renamed from the site — the SSH rename of 19.09.2026 stops being anybody's errand.
+
+**Who opens what.** «Пристрої» (`GET /admin/devices`) and its renames and «Забути» are `MANAGE_DEVICES` — the director and the programmer only. «Додати ПК» and «Прикріпити» stay on `MANAGE_PRINTERS` («Принтери → Принтери столів»), so whoever added a station printer before «С» still does. `docs/printing.md` «Since «С»» has the attach and the MOCK refusal.
+
 ## Phones at the tables (`/w/<code>`)
 
 Each table has a laminated QR of `<PUBLIC_BASE_URL>/w/<code>` (`production_service.qr_base_url`, `https://svarog.net.ua` when the variable is unset). The variable is its own since «М-4»: `FRONTEND_URL` is answered three different ways in this repository — the LAN address in `.env.example`, the public name in the code default, a GitHub secret in the deploy — and a sticker bakes in whichever it was the day it was printed. A phone camera opens exactly what the symbol says, so the symbol says the public name and the router's split DNS keeps it inside the plant. A worker scans it with the phone camera and lands on `/w/<code>` (`features/workplace/WorkplaceBindScreen.tsx`), an ordinary signed-in route: the worker's own QR session, not the kiosk's. The phone names whoever holds the table now before offering anything. A free table offers «Зайняти стіл»; an occupied one opens «Стіл «…» зайнятий» with «Пересісти сюди» and «Скасувати»; a worker already bound elsewhere is told that the other table will be freed. «Звільнити стіл» asks nothing first, because it is undone by scanning the QR again.

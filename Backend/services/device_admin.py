@@ -1,0 +1,634 @@
+"""The «Пристрої» page: every PC, every device on it, renamed where it stands,
+and the one tap that makes a plugged-in Godex a table's printer («С-2»,
+designed 27.09.2026 as batch «С»).
+
+Two rights meet here. `MANAGE_DEVICES` (the director and the programmer) opens
+the page, its renames and its «Забути». `MANAGE_PRINTERS` attaches a printer
+and adds a PC, because those are the two acts «Принтери столів» already did,
+and a person who could add a station printer yesterday must not lose it to a
+page they cannot open.
+
+The PC's name is `label_uk`, set here. The hostname is not renamed from the
+site: it is the `station-N` inventory number the PC calls itself, read on every
+poll, and a privileged act on the PC for a word the database already holds
+would be a door opened for nothing.
+
+Every write is a journal row under «Пристрої», which the cosmetic purge never
+touches.
+"""
+
+import asyncio
+import re
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.devices import (
+    KIND_DISPLAY,
+    KIND_HID,
+    KIND_OTHER,
+    KIND_PRINTER,
+    KIND_SCANNER,
+    MAX_TEXT,
+    reports_devices,
+)
+from core.errors import ConflictError, NotFoundError, ValidationError
+from core.logger import logger
+from core.printer_registry import refresh_printers
+from database.models import AdminActionLog, PrintAgent, Printer, StationDevice, Worker, Workplace
+from services.device_inventory import device_label
+from services.print_agent_service import (
+    ENROLL_TTL_SECONDS,
+    OFFLINE_AFTER_SECONDS,
+    agent_state,
+    mint_enrollment_code,
+    pc_name,
+)
+from services.printer_admin_service import (
+    STATION_ROLLS,
+    TABLE_HAS_PRINTER,
+    TABLE_NOT_ASSEMBLY,
+    UNKNOWN_ROLL,
+    discover_new_printers,
+)
+from services.printer_service import TRANSPORT_AGENT, probe_printer
+
+JOURNAL = "Пристрої"
+
+# A PC's own state, apart from its printers': the panel's header badge.
+PC_PENDING = "pending"  # made on the site, no agent enrolled yet
+PC_ONLINE = "online"
+PC_OFFLINE = "offline"  # enrolled and silent for OFFLINE_AFTER_SECONDS
+PC_REVOKED = "revoked"
+
+# How long an absent, unattached device row is kept (the 03:10 job). A month is
+# long enough for «сканер зник у вівторок» to still be answerable, and short
+# enough that a hundred PCs with rotating scanners do not keep every port ever
+# used.
+DEVICE_FORGET_DAYS = 30
+
+# The order devices are listed in under their PC: what somebody acts on first.
+_KIND_ORDER = {KIND_PRINTER: 0, KIND_SCANNER: 1, KIND_HID: 2, KIND_DISPLAY: 3, KIND_OTHER: 4}
+
+# What a person may correct about the kernel's guess, and only this: a
+# keyboard-class or unknown device is a scanner, and a scanner is not. A
+# printer and a display are the kernel's facts.
+_KIND_CHANGES = {
+    (KIND_HID, KIND_SCANNER),
+    (KIND_OTHER, KIND_SCANNER),
+    (KIND_SCANNER, KIND_HID),
+    (KIND_SCANNER, KIND_OTHER),
+}
+KIND_WORDS = {
+    KIND_PRINTER: "принтер",
+    KIND_SCANNER: "сканер",
+    KIND_HID: "клавіатура або сканер",
+    KIND_DISPLAY: "монітор",
+    KIND_OTHER: "пристрій",
+}
+
+# «st_» and a number: the code no longer names a table, because a printer moves
+# with its PC and the table is `workplaces.printer_id`.
+_STATION_CODE = re.compile(r"^st_([0-9]{1,6})$")
+
+NO_SUCH_PC = "Такого ПК немає — оновіть сторінку «Пристрої»."
+NO_SUCH_DEVICE = "Такого пристрою немає — оновіть сторінку «Пристрої»."
+NO_SUCH_TABLE = "Такого стола немає — оновіть сторінку."
+NOT_A_PRINTER = "Прикріпити до стола можна лише принтер, а це {kind}."
+ALREADY_ATTACHED = "Цей принтер уже прикріплено до картки «{label}»."
+PC_REVOKED_ATTACH = (
+    "ПК «{pc}» відкликано — принтер на ньому не друкуватиме. "
+    "Спершу створіть ПК новий код реєстрації."
+)
+KIND_REFUSED = (
+    "Сканером можна позначити лише клавіатуру або інший пристрій, "
+    "а повернути назад — лише сканер. Принтер і монітор так і лишаються."
+)
+FORGET_PRESENT = "«{label}» зараз підключено — забути можна лише відсутній пристрій."
+FORGET_ATTACHED = (
+    "«{label}» прикріплено до картки «{printer}» — спершу видаліть картку в «Принтери»."
+)
+FORGET_LIVE_PC = "ПК «{pc}» зареєстровано і не відкликано — спершу відкличте його, потім забудьте."
+FORGET_PC_WITH_PRINTERS = (
+    "До ПК «{pc}» прикріплено {labels} — спершу видаліть картку в «Принтери», потім забудьте ПК."
+)
+
+
+def _clean_label(raw: str | None) -> str:
+    """A name as typed: printable, single-spaced, cut to the column."""
+    text = "".join(ch for ch in (raw or "") if ch.isprintable())
+    return " ".join(text.split())[:MAX_TEXT]
+
+
+def _log(db: AsyncSession, actor: Worker, description: str) -> None:
+    db.add(AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL, description=description))
+
+
+async def _repaint() -> None:
+    from services.ws_manager import manager
+
+    await manager.notify_dashboard("devices")
+
+
+# ==========================================
+# THE PAGE
+# ==========================================
+
+
+def pc_state(agent: PrintAgent, now: datetime | None = None) -> str:
+    """The PC's own badge: revoked, waiting for its agent, silent, or here."""
+    if agent.revoked_at is not None:
+        return PC_REVOKED
+    if agent.key_hash is None:
+        return PC_PENDING
+    last_seen = agent.last_seen_at
+    if last_seen is None:
+        return PC_OFFLINE
+    if last_seen.tzinfo is None:
+        last_seen = last_seen.replace(tzinfo=UTC)
+    now = now or datetime.now(UTC)
+    if now - last_seen > timedelta(seconds=OFFLINE_AFTER_SECONDS):
+        return PC_OFFLINE
+    return PC_ONLINE
+
+
+def _screens_open(units: list[str]) -> int:
+    """Wall screens connected right now for these kiosk units.
+
+    Read from the websocket manager's memory: it is this process's view, empty
+    after a backend restart until the screens reconnect (they do within
+    seconds), and it counts sockets, so a page opened twice counts twice.
+    """
+    from services.ws_manager import manager
+
+    return sum(len(manager.topic_subscribers.get(f"station:{unit}", ())) for unit in units if unit)
+
+
+def _tables(rows: list[Workplace]) -> list[dict]:
+    return [{"code": t.code, "label_uk": t.label_uk} for t in rows]
+
+
+def _device_dict(
+    row: StationDevice, card: Printer | None, tables: dict[int, list[Workplace]]
+) -> dict:
+    return {
+        "id": row.id,
+        "kind": row.kind,
+        "label_uk": row.label_uk,
+        "name": device_label(row),
+        "bus_path": row.bus_path,
+        "vendor_id": row.vendor_id,
+        "product_id": row.product_id,
+        "manufacturer": row.manufacturer,
+        "product": row.product,
+        "serial": row.serial,
+        "present": row.present,
+        "first_seen_at": row.first_seen_at,
+        "last_seen_at": row.last_seen_at,
+        "absent_since": row.absent_since,
+        "printer": (
+            {
+                "code": card.code,
+                "label_uk": card.label_uk,
+                "workplaces": _tables(tables.get(card.id, [])),
+            }
+            if card is not None
+            else None
+        ),
+    }
+
+
+def _device_order(row: StationDevice) -> tuple:
+    """Present first by kind and port; then the absent, the latest loss first."""
+    if row.present:
+        return (0, _KIND_ORDER.get(row.kind, 9), row.bus_path or "", row.id)
+    since = row.absent_since.timestamp() if row.absent_since else 0.0
+    return (1, -since, row.id)
+
+
+async def list_devices(db: AsyncSession) -> dict:
+    """The whole page in one answer: the server, then every PC and what hangs on it.
+
+    Four reads whatever the fleet's size (PCs, cards, devices, tables) plus one
+    probe per server printer off the event loop -- the same cost «Принтери»
+    already pays for the same three machines.
+    """
+    agents = list(
+        (
+            await db.execute(select(PrintAgent).order_by(PrintAgent.registered_at, PrintAgent.id))
+        ).scalars()
+    )
+    printers = list((await db.execute(select(Printer).order_by(Printer.code))).scalars())
+    devices = list((await db.execute(select(StationDevice))).scalars())
+    tables = list((await db.execute(select(Workplace).order_by(Workplace.code))).scalars())
+
+    tables_by_code = {t.code: t for t in tables}
+    tables_by_printer: dict[int, list[Workplace]] = {}
+    for table in tables:
+        if table.printer_id is not None:
+            tables_by_printer.setdefault(table.printer_id, []).append(table)
+    cards = {p.id: p for p in printers}
+    device_of_card = {d.printer_id: d for d in devices if d.printer_id is not None}
+    devices_by_agent: dict[int, list[StationDevice]] = {}
+    for row in devices:
+        devices_by_agent.setdefault(row.agent_id, []).append(row)
+    cards_by_agent: dict[int, list[Printer]] = {}
+    for card in printers:
+        if card.agent_id is not None:
+            cards_by_agent.setdefault(card.agent_id, []).append(card)
+
+    server_cards = [p for p in printers if p.transport != TRANSPORT_AGENT]
+    probes = [
+        await asyncio.to_thread(probe_printer, str(p.usb_serial), str(p.device_fallback))
+        for p in server_cards
+    ]
+    server = {
+        "printers": [
+            {
+                "code": p.code,
+                "label_uk": p.label_uk,
+                "is_active": p.is_active,
+                "usb_serial": p.usb_serial,
+                "state": probe["state"],
+                "device": probe["device"],
+            }
+            for p, probe in zip(server_cards, probes, strict=True)
+        ],
+        "attached_unbound": await discover_new_printers(db),
+    }
+
+    now = datetime.now(UTC)
+    pcs = []
+    for agent in agents:
+        report = agent.last_report if isinstance(agent.last_report, dict) else {}
+        units = [u for u in report.get("kiosk_units") or [] if isinstance(u, str)]
+        own_cards = cards_by_agent.get(agent.id, [])
+        own_devices = sorted(devices_by_agent.get(agent.id, []), key=_device_order)
+        pcs.append(
+            {
+                "agent_id": agent.id,
+                "label_uk": agent.label_uk,
+                "hostname": agent.hostname,
+                "name": pc_name(agent),
+                "address": agent.address,
+                "agent_version": agent.agent_version,
+                "reports_devices": reports_devices(agent.agent_version),
+                "state": pc_state(agent, now),
+                "last_seen_at": agent.last_seen_at,
+                "registered_at": agent.registered_at,
+                "registered_by_name": agent.registered_by_name,
+                "enrolled_at": agent.enrolled_at,
+                "revoked_at": agent.revoked_at,
+                "revoked_by_name": agent.revoked_by_name,
+                "uptime_seconds": report.get("uptime_seconds"),
+                "kiosk_units": [
+                    {
+                        "code": unit,
+                        "label_uk": tables_by_code[unit].label_uk
+                        if unit in tables_by_code
+                        else None,
+                    }
+                    for unit in units
+                ],
+                "screens_open": _screens_open(units),
+                "printers": [
+                    {
+                        "code": card.code,
+                        "label_uk": card.label_uk,
+                        "is_active": card.is_active,
+                        "state": agent_state(
+                            agent,
+                            device_of_card[card.id].present if card.id in device_of_card else None,
+                        )["state"],
+                        "workplaces": _tables(tables_by_printer.get(card.id, [])),
+                    }
+                    for card in own_cards
+                ],
+                "devices": [
+                    _device_dict(
+                        row,
+                        cards.get(row.printer_id) if row.printer_id is not None else None,
+                        tables_by_printer,
+                    )
+                    for row in own_devices
+                ],
+            }
+        )
+
+    # A station card whose PC was forgotten, or which the «С-2» migration cut
+    # loose: it prints nowhere until a Godex is attached to it.
+    loose = [
+        {
+            "code": p.code,
+            "label_uk": p.label_uk,
+            "workplaces": _tables(tables_by_printer.get(p.id, [])),
+        }
+        for p in printers
+        if p.transport == TRANSPORT_AGENT and p.agent_id is None
+    ]
+    return {"server": server, "pcs": pcs, "cards_without_pc": loose}
+
+
+# ==========================================
+# NAMES AND KINDS
+# ==========================================
+
+
+async def _load_agent(db: AsyncSession, agent_id: int) -> PrintAgent:
+    agent = await db.get(PrintAgent, agent_id)
+    if agent is None:
+        raise NotFoundError(NO_SUCH_PC)
+    return agent
+
+
+async def _load_device(db: AsyncSession, device_id: int) -> StationDevice:
+    row = await db.get(StationDevice, device_id)
+    if row is None:
+        raise NotFoundError(NO_SUCH_DEVICE)
+    return row
+
+
+async def rename_agent(db: AsyncSession, agent_id: int, label_uk: str, actor: Worker) -> dict:
+    """The PC's name on the site. Empty gives the hostname back."""
+    agent = await _load_agent(db, agent_id)
+    was = pc_name(agent)
+    label = _clean_label(label_uk)
+    if label == agent.label_uk:
+        return {"agent_id": agent.id, "label_uk": agent.label_uk, "name": was}
+    agent.label_uk = label
+    if label:
+        _log(db, actor, f"Перейменував ПК «{was}» на «{label}»")
+    else:
+        _log(db, actor, f"Прибрав назву ПК «{was}» — показується ім'я комп'ютера")
+    await db.commit()
+    await _repaint()
+    logger.info(f"[ПРИСТРОЇ] {actor.full_name} перейменував ПК «{was}» на «{pc_name(agent)}»")
+    return {"agent_id": agent.id, "label_uk": agent.label_uk, "name": pc_name(agent)}
+
+
+async def update_device(
+    db: AsyncSession,
+    device_id: int,
+    label_uk: str | None,
+    kind: str | None,
+    actor: Worker,
+) -> dict:
+    """A device's name, and the one correction of its kind a person may make."""
+    row = await _load_device(db, device_id)
+    agent = await db.get(PrintAgent, row.agent_id)
+    pc = pc_name(agent) if agent is not None else "?"
+    was = device_label(row)
+    notes: list[str] = []
+
+    if kind is not None and kind != row.kind:
+        if (row.kind, kind) not in _KIND_CHANGES:
+            raise ValidationError(KIND_REFUSED)
+        notes.append(f"позначив «{was}» як {KIND_WORDS[kind]} (було: {KIND_WORDS[row.kind]})")
+        row.kind = kind
+    if label_uk is not None:
+        label = _clean_label(label_uk)
+        if label != row.label_uk:
+            row.label_uk = label
+            notes.append(
+                f"перейменував «{was}» на «{label}»"
+                if label
+                else f"прибрав назву «{was}» — показується назва виробника"
+            )
+
+    if notes:
+        _log(db, actor, f"ПК «{pc}»: {'; '.join(notes)}")
+        await db.commit()
+        await _repaint()
+    return {"id": row.id, "kind": row.kind, "label_uk": row.label_uk, "name": device_label(row)}
+
+
+# ==========================================
+# FORGETTING
+# ==========================================
+
+
+async def forget_device(db: AsyncSession, device_id: int, actor: Worker) -> None:
+    """«Забути»: an absent row nobody's card depends on.
+
+    A present device would be written back by the next poll, and an attached
+    printer's row is how its card knows whether paper can come out.
+    """
+    row = await _load_device(db, device_id)
+    label = device_label(row)
+    if row.present:
+        raise ConflictError(FORGET_PRESENT.format(label=label))
+    if row.printer_id is not None:
+        card = await db.get(Printer, row.printer_id)
+        raise ConflictError(
+            FORGET_ATTACHED.format(label=label, printer=card.label_uk if card else "?")
+        )
+    agent = await db.get(PrintAgent, row.agent_id)
+    pc = pc_name(agent) if agent is not None else "?"
+    await db.delete(row)
+    _log(db, actor, f"Забув пристрій «{label}» ({KIND_WORDS.get(row.kind, row.kind)}) на ПК «{pc}»")
+    await db.commit()
+    await _repaint()
+
+
+async def forget_agent(db: AsyncSession, agent_id: int, actor: Worker) -> None:
+    """«Забути ПК»: revoked or never enrolled, and carrying no printer card.
+
+    A live PC is revoked first -- forgetting is not the way to stop one, and
+    the revoke is what the poll route refuses on. Its devices go with it
+    (CASCADE); its journal lines stay.
+    """
+    agent = await _load_agent(db, agent_id)
+    pc = pc_name(agent)
+    if agent.key_hash is not None and agent.revoked_at is None:
+        raise ConflictError(FORGET_LIVE_PC.format(pc=pc))
+    labels = list(
+        (
+            await db.execute(
+                select(Printer.label_uk).where(Printer.agent_id == agent.id).order_by(Printer.id)
+            )
+        ).scalars()
+    )
+    if labels:
+        raise ConflictError(
+            FORGET_PC_WITH_PRINTERS.format(pc=pc, labels=", ".join(f"«{x}»" for x in labels))
+        )
+    await db.delete(agent)
+    _log(db, actor, f"Забув ПК «{pc}»")
+    await db.commit()
+    await _repaint()
+    logger.info(f"[ПРИСТРОЇ] {actor.full_name} забув ПК «{pc}»")
+
+
+async def forget_absent_devices(db: AsyncSession, now: datetime | None = None) -> int:
+    """The 03:10 step: rows absent for `DEVICE_FORGET_DAYS`, attached to no card.
+
+    Does not commit -- the job that calls it does.
+    """
+    cutoff = (now or datetime.now(UTC)) - timedelta(days=DEVICE_FORGET_DAYS)
+    result = await db.execute(
+        delete(StationDevice)
+        .where(
+            StationDevice.present.is_(False),
+            StationDevice.printer_id.is_(None),
+            StationDevice.absent_since < cutoff,
+        )
+        .returning(StationDevice.id)
+    )
+    return len(result.scalars().all())
+
+
+# ==========================================
+# «ДОДАТИ ПК» AND «ПРИКРІПИТИ»
+# ==========================================
+
+
+async def create_pc(db: AsyncSession, label_uk: str | None, actor: Worker) -> dict:
+    """A PC row and the code that enrols its agent -- no printer, no roll.
+
+    The printer comes when it is plugged in: the agent reports it, the panel
+    offers «Прикріпити», and nobody types a serial. The code is shown once,
+    here, and is not stored in readable form.
+    """
+    label = _clean_label(label_uk)
+    agent = PrintAgent(
+        label_uk=label,
+        registered_at=datetime.now(UTC),
+        registered_by_name=actor.full_name,
+    )
+    db.add(agent)
+    await db.flush()
+    named = f"«{label}»" if label else f"№{agent.id}"
+    _log(db, actor, f"Додав ПК {named} і створив код реєстрації агента")
+    await db.commit()
+    # After the commit, as in `create_station_printer`: a code minted for a row
+    # that then failed to save would enrol nothing.
+    code = await mint_enrollment_code(agent.id, actor.full_name)
+    await _repaint()
+    logger.info(f"[ПРИСТРОЇ] {actor.full_name} додав ПК {named}")
+    return {
+        "agent_id": agent.id,
+        "enrollment_code": code,
+        "expires_in_minutes": ENROLL_TTL_SECONDS // 60,
+    }
+
+
+async def _free_station_code(db: AsyncSession) -> str:
+    """`st_<n>` with the smallest n no card holds."""
+    taken = {
+        int(match.group(1))
+        for code in (
+            await db.execute(select(Printer.code).where(Printer.code.like("st\\_%")))
+        ).scalars()
+        if (match := _STATION_CODE.match(code))
+    }
+    n = 1
+    while n in taken:
+        n += 1
+    return f"st_{n}"
+
+
+async def _adoptable(db: AsyncSession, card: Printer, device: StationDevice) -> bool:
+    """Whether the table's existing card can simply become this printer's.
+
+    A station card on the same PC, or on none, that no device row holds yet --
+    the plant's `st_1_2` of 26.09.2026 is the case, made by the old
+    «Додати принтер столу» before any Godex was plugged in and printing into
+    MOCK since. Taking it over keeps its code, its roll and its journal,
+    instead of refusing with «у стола вже є принтер» about a printer that does
+    not exist.
+    """
+    if card.transport != TRANSPORT_AGENT:
+        return False
+    if card.agent_id is not None and card.agent_id != device.agent_id:
+        return False
+    held = (
+        await db.execute(select(StationDevice.id).where(StationDevice.printer_id == card.id))
+    ).scalar_one_or_none()
+    return held is None
+
+
+async def attach_printer_device(
+    db: AsyncSession, device_id: int, workplace_id: int, roll: str, actor: Worker
+) -> dict:
+    """The one tap of «П-11»: a Godex the PC reported becomes the table's printer.
+
+    Makes the card (`st_<n>`, the serial nobody typed, the roll's geometry) and
+    points the table at it -- or takes over the table's existing card when it
+    is a station card nobody's Godex holds yet.
+    """
+    if roll not in STATION_ROLLS:
+        raise ValidationError(UNKNOWN_ROLL)
+    device = await _load_device(db, device_id)
+    if device.kind != KIND_PRINTER:
+        raise ConflictError(NOT_A_PRINTER.format(kind=KIND_WORDS.get(device.kind, device.kind)))
+    if device.printer_id is not None:
+        held = await db.get(Printer, device.printer_id)
+        raise ConflictError(ALREADY_ATTACHED.format(label=held.label_uk if held else "?"))
+    agent = await _load_agent(db, device.agent_id)
+    pc = pc_name(agent)
+    if agent.revoked_at is not None:
+        raise ConflictError(PC_REVOKED_ATTACH.format(pc=pc))
+    workplace = await db.get(Workplace, workplace_id)
+    if workplace is None:
+        raise NotFoundError(NO_SUCH_TABLE)
+    if workplace.station_kind != "assembly":
+        raise ConflictError(TABLE_NOT_ASSEMBLY.format(label=workplace.label_uk))
+
+    geometry = STATION_ROLLS[roll]
+    serial = device.serial or ""
+    adopted = False
+    if workplace.printer_id is not None:
+        card = await db.get(Printer, workplace.printer_id)
+        if card is None or not await _adoptable(db, card, device):
+            raise ConflictError(
+                TABLE_HAS_PRINTER.format(
+                    label=workplace.label_uk, printer=card.label_uk if card else "?"
+                )
+            )
+        adopted = True
+        card.agent_id = agent.id
+        card.usb_serial = serial
+        if (card.width_mm, card.height_mm) != (geometry["width_mm"], geometry["height_mm"]):
+            for field, value in geometry.items():
+                setattr(card, field, value)
+    else:
+        card = Printer(
+            code=await _free_station_code(db),
+            label_uk=f"Принтер столу «{workplace.label_uk}»"[:80],
+            usb_serial=serial,
+            # Never read for a station card -- the job names the printer by
+            # serial and the PC finds the node -- and kept at the column's own
+            # default so «Змінити принтер» does not see a change nobody made.
+            device_fallback="MOCK",
+            transport=TRANSPORT_AGENT,
+            agent_id=agent.id,
+            **geometry,
+        )
+        db.add(card)
+        await db.flush()
+        workplace.printer_id = card.id
+    device.printer_id = card.id
+
+    product = " ".join(w for w in (device.manufacturer, device.product) if w) or "Принтер"
+    serial_note = f"серійний {serial}" if serial else "без серійного номера"
+    verb = "Прикріпив до наявної картки" if adopted else "Прикріпив"
+    _log(
+        db,
+        actor,
+        f"{verb} {product} ({serial_note}) з ПК «{pc}» до стола «{workplace.label_uk}»: "
+        f"картка {card.code}, рулон {roll} мм",
+    )
+    await db.commit()
+    await refresh_printers(db)
+    await _repaint()
+    logger.info(
+        f"[ПРИСТРОЇ] {actor.full_name} прикріпив принтер {serial or '?'} до стола "
+        f"«{workplace.label_uk}» ({card.code})"
+    )
+    return {
+        "printer_code": card.code,
+        "printer_label": card.label_uk,
+        "adopted": adopted,
+        "workplace": {"code": workplace.code, "label_uk": workplace.label_uk},
+    }

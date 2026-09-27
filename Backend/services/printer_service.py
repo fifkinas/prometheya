@@ -146,6 +146,22 @@ PROBE_FALLBACK = "fallback"  # serial not found, but the configured path is a de
 PROBE_MISSING = "missing"  # nothing usable there: no node, or something that is not one
 PROBE_MOCK = "mock"  # emulation — printing succeeds and nothing comes out
 
+# «С-2» (27.09.2026): a run to an emulated device is refused, on the server's
+# own USB and on a station PC alike, unless the environment says this is a
+# bench. 26.09.2026 is why: table 1_1 assembled all day into `MOCK`, every run
+# answered «готово», and no label came out. The flag is set by the test suite
+# and the e2e stack, never by the plant's deploy.
+MOCK_REFUSAL = (
+    "Принтер «{label}» працює в емуляції (MOCK): папір не вийде. "
+    "Підключіть Godex і вкажіть його в картці."
+)
+
+
+def emulation_allowed() -> bool:
+    """Whether printing into `MOCK` is a bench here rather than a silent loss."""
+    return os.getenv("PRINT_EMULATION_ALLOWED", "false").strip().lower() in ("1", "true", "yes")
+
+
 # The write itself. These three names are shared, deliberately, with
 # Backend/station_agent/agent.py: one printer family, one chunk size, one
 # deadline, so a stalled head reads the same whichever side of the wire it is
@@ -635,6 +651,11 @@ async def _attempt_print(
             raise
 
     port = get_printer_port_by_serial(printer.usb_serial, printer.device_fallback)
+    if port == "MOCK" and not emulation_allowed():
+        message = MOCK_REFUSAL.format(label=printer.label_uk)
+        logger.error(f"[ДРУК] {message}")
+        await _notify(websocket, {"type": "print_error", "message": message})
+        raise OSError(message)
     try:
         # «О-7»: ask before writing, under the short deadline, holding the same
         # lock the write holds -- usblp gives EBUSY to a second opener, so the
@@ -1659,15 +1680,16 @@ async def queue_test_print(
         # (docs/printing.md: the verdict is per machine), so this diagnostic
         # has to reach it -- and it is the one press that proves the whole
         # chain, enrolment to paper, before a worker depends on it.
-        from services.print_agent_service import agent_for_printer, agent_state, not_ready_detail
+        from services.print_agent_service import agent_and_state, not_ready_detail
 
-        agent = await agent_for_printer(db, printer)
-        probe = agent_state(agent)
+        agent, probe = await agent_and_state(db, printer)
         refusal = not_ready_detail(printer.label_uk, agent, probe["state"])
         if refusal is not None:
             raise HTTPException(status_code=503, detail=refusal)
     else:
         probe = await asyncio.to_thread(probe_printer, printer.usb_serial, printer.device_fallback)
+        if probe["state"] == PROBE_MOCK and not emulation_allowed():
+            raise HTTPException(status_code=503, detail=MOCK_REFUSAL.format(label=printer.label_uk))
         if probe["state"] == PROBE_MISSING:
             # Named before anything is queued: the drain task would report the
             # same thing into a log nobody is reading at that moment.

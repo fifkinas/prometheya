@@ -86,7 +86,7 @@ from services import unit_labels
 from services.admin_posts import RETIRED_POST
 from services.defect_service import get_defect_reasons
 from services.foreman_service import on_the_floor_today
-from services.print_agent_service import agent_for_printer, agent_state, not_ready_detail
+from services.print_agent_service import agent_and_state, not_ready_detail
 from services.printer_service import PROBE_SERIAL, TRANSPORT_AGENT
 from services.spec_order import sort_workers
 from services.station_pin import STATION_SESSION_LABEL
@@ -2994,8 +2994,8 @@ async def printer_state(db: AsyncSession, workplace: Workplace) -> dict[str, Any
             "last_seen_at": None,
         }
 
-    agent = await agent_for_printer(db, printer)
-    state = agent_state(agent)["state"]
+    agent, probe = await agent_and_state(db, printer)
+    state = probe["state"]
     return {
         "label_uk": printer.label_uk,
         "own": own,

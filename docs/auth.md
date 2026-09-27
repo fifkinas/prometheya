@@ -715,6 +715,24 @@ lost the screen. The tablet-password card on that tab stays on `MANAGE_SYSTEM`
 and is not drawn without it: rotating the password relocks every station on the
 floor, which is a settings act, not a printer one. `tests/test_printer_admin.py`.
 
+**`MANAGE_DEVICES` — «Пристрої», the director's and the programmer's only
+(«С-2», 27.09.2026).** The owner's «только у элиты»: every station PC, every
+device plugged into it, renamed where it stands. Seeded by `c6e2a9d4f871` to
+`super_admin` and `programmer` by code and nobody else — `shift_lead` does not
+hold it, and it sits in the list of the director's keys the shift lead's shape
+is tested against. Opens `GET /admin/devices`, `PUT /admin/devices/agents/{id}`
+(the PC's name on the site; the hostname is never renamed from here),
+`PUT /admin/devices/{id}` (a device's name, and «Це сканер» and back — the only
+correction of the kernel's kind a person may make), and the two «Забути»
+(`DELETE /admin/devices/{id}`: an absent row no card depends on;
+`DELETE /admin/devices/agents/{id}`: revoked or never enrolled, and carrying no
+printer card). The two printer acts stay on `MANAGE_PRINTERS`, so a person who
+could add a station printer before «С» keeps it without the page:
+`POST /admin/devices/agents` («Додати ПК» — the row and a code, no printer) and
+`POST /admin/devices/{id}/attach` («Прикріпити» — a reported Godex becomes a
+table's card). Every write is a journal row under «Пристрої», which the cosmetic
+purge never touches. `tests/test_device_admin.py`.
+
 **A bundle's own section list — `roles.control_panel_sections` («Р-16»).** The
 two rights above decide which sections a person *may* open; the list decides
 which of those a bundle's panel *draws*. NULL is «every section the rights
@@ -1311,6 +1329,10 @@ the resolve test is there so the column cannot rot again.
 | `post_deletion_requested` | Запит на видалення посади | important | `MANAGE_POSTS` (sent to rank ≥ 5 only) | yes | `post_requests._tell_the_deciders` |
 | `post_deletion_decided` | Рішення щодо вашого запиту про посаду | important | — | **no** | `post_requests._tell_the_asker` |
 | `worker_starts_today` | Сьогодні виходять на роботу | routine | `REGISTER_WORKERS` | yes | `employment_dates.unarchive_started` |
+| `printer_appeared` | Новий принтер на ПК столу | routine | `MANAGE_PRINTERS` | yes | `device_inventory.sync_devices` (a Godex attached to no card) |
+| `printer_lost` | Принтер зник з ПК столу | important | `MANAGE_PRINTERS` | yes | `device_inventory.confirm_lost` (attached cards only, after 30 s) |
+| `scanner_lost` | Сканер зник з ПК столу | important | `MANAGE_PRODUCTION` | yes | `device_inventory.confirm_lost` (rows marked «сканер» only, after 30 s) |
+| `station_offline` | ПК столу не на зв'язку | important | `MANAGE_PRODUCTION` | yes | `station_watch.watch_stations` (5 min silent, 06:00–19:00 Mon–Sat, once per silence) |
 | `warehouse_confirm` | Підтвердіть отримання матеріалу | important | `SUBMIT_REPORTS` | yes | `warehouse_service.process_transaction` |
 | `low_stock` | Матеріали закінчуються | routine | `MANAGE_WAREHOUSE` | yes | `stock_prediction.analyze_stock_and_predict` |
 | `backup_ok` | Бекап бази вдався | routine | `MANAGE_SYSTEM` | yes | `backup_job._notify_backup_success` |

@@ -268,6 +268,12 @@ On 20.08.2026 the owner reported «печать вообще не работае
 | `missing` | the path does not exist | «Пристрою … немає — не створено правило udev» (red) |
 | `mock` | emulation | «Емуляція: наклейка не виходить із принтера» (amber) |
 
+**Since «С-2» (27.09.2026) a run into `mock` is refused**, not emulated, unless the environment says
+this is a bench (`PRINT_EMULATION_ALLOWED=true` — the test suite and `docker-compose.e2e.yml` set
+it; the plant's deploy never does). A label run, a test print and the drain task itself answer
+«Принтер «…» працює в емуляції (MOCK): папір не вийде. Підключіть Godex і вкажіть його в картці.»
+The station half is below («Since «С»»).
+
 `GET /admin/printers` runs one probe per machine through `asyncio.to_thread` (invariant 21) and returns it as `probe` on each card. The edit routes do not probe: they answer with the row they just wrote.
 
 **`POST /admin/printers/{code}/test` prints one label and waits for the outcome.** Every other caller in the module reports over the tablet's websocket, which is right for a worker at a wall tablet and useless for a director asking «is this machine alive» — so the test job carries an `asyncio.Future` the drain task resolves, and the route awaits it (30 s). It goes **through the queue**, not straight to the device: the per-printer worker exists because two runs interleaved on one head produce two half-labels, and a diagnostic that can ruin a roll is not one. The job is addressed by `printer_code` rather than by label kind (`printer_for_job`) — routing a printer test by label kind would test whichever machine that kind points at today, which is the wrong one and silently so.
@@ -514,6 +520,7 @@ backend restart changes no answer:
 | `agent_pending` | a row in the panel, no agent has enrolled yet | «Очікує реєстрації: агент на ПК столу ще не ввів код» |
 | `agent_offline` | revoked, or no poll for `OFFLINE_AFTER_SECONDS` (40 s — one missed hold plus slack) | «ПК столу не на зв'язку — перевірте живлення і мережу ПК» |
 | `agent_no_device` | the PC answers and reports no printer | «ПК столу на зв'язку, але не бачить принтер (…)» |
+| `agent_mock` | the PC answers and its agent is configured to emulate («С-2») | «Емуляція: ПК столу налаштовано на MOCK» — a run is refused |
 | `ok` | the PC answers and names the device it sees | the device the **station** reported, never one this server looked at |
 
 Four callers branch on `printer.transport` **before** their `to_thread(probe_printer, …)` call:
@@ -599,3 +606,39 @@ the person who asked (NULL for a kiosk with nobody bound), `requested`, `printed
 answers «who printed 300 labels at 03:00», which nothing could answer before: `create_print_log`
 is only ever called from the staff-badge path. `PrintLog` is untouched and still means what it
 meant.
+
+### Since «С»: the PC is the row, the job names its printer, and MOCK refuses
+
+Batch «С» (designed 27.09.2026, «С-2») turns the agent's row from «one printer's agent» into the
+PC itself. `printers.agent_id` points at the PC (RESTRICT), so one PC carries any number of
+cards and a PC is enrolled before a printer is ever plugged into it. The outbox, the wake-up and
+the issued ids are keyed by the PC, and **a job carries `serial`** — the card's `usb_serial` —
+so an agent 1.1 finds the node by the printer's own serial, and two Godex on one PC are two cards
+and one poll. An empty serial is a card made before «С», and the agent then writes to its
+configured device as 1.0 did.
+
+**The printer that finds itself (П-11).** Agent 1.1 reports every USB device and display on its
+PC with each poll (`services/device_inventory.py`, table `station_devices`). A Godex attached to
+no card is a `printer_appeared` message to `MANAGE_PRINTERS` holders, and «Прикріпити»
+(`POST /admin/devices/{id}/attach {workplace_id, roll}`) makes it the table's printer in one
+press: the card `st_<n>` (the smallest free number — the code no longer names a table, because a
+printer moves with its PC and the table is `workplaces.printer_id`), the serial nobody typed,
+the roll's geometry, and the table's pointer. A table whose card is a station card that no Godex
+holds yet — the plant's `st_1_2`, made before any printer and printing into MOCK since — has that
+card taken over instead of refused: same code, the serial written in. «Додати принтер столу»
+becomes «Додати ПК» (`POST /admin/devices/agents`): the row and a code, no printer, no roll.
+
+**Presence reads the printer's own row.** For a card a 1.1 agent has reported attached,
+`agent_state(agent, device_present)` answers `serial` or `agent_no_device` from that row's
+`present` — the configured device and its MOCK no longer matter, because the job names the
+printer by serial. Without such a row (a 1.0 agent, or a card not yet attached) the one-printer
+report decides as before, and a configured `MOCK` is its own state, **`agent_mock`**, refused like
+the server's `mock` with «Принтер столу «…» працює в емуляції (MOCK): папір не вийде. Підключіть
+Godex до ПК столу і прикріпіть його: Принтери → Принтери столів.» `agent_and_state` gives the
+three readiness callers (the test print, a label run, the phone's «Стіл» tab) the PC and the
+state in one call.
+
+**Lost is a message once.** An attached printer absent for `DEVICE_LOST_CONFIRM_SECONDS` (30 s)
+is `printer_lost` to `MANAGE_PRINTERS` holders, once per disappearance; a USB re-enumeration that
+comes back within a poll says nothing. `docs/stations.md` «Every device on the site («С»)» has the
+scanners, the monitors and the silent PC.

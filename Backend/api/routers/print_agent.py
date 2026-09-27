@@ -33,9 +33,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.netpolicy import connection_on_factory_lan
-from core.ratelimit import RateLimit
+from core.ratelimit import RateLimit, client_ip
 from database.config import get_db
 from database.models import PrintAgent
+from services import device_inventory
 from services import print_agent_service as agents
 
 logger = logging.getLogger(__name__)
@@ -130,6 +131,12 @@ class PrinterReport(BaseModel):
 class PollIn(BaseModel):
     printer: PrinterReport = PrinterReport()
     agent_version: str = Field(default="", max_length=20)
+    # Agent 1.1 («С-2»): the PC's own facts and every device on it. Absent from
+    # a 1.0 agent, which then syncs nothing. Typed loosely on purpose and
+    # cleaned in `core/devices.py`: one malformed device must cost that device,
+    # not the heartbeat of the whole PC.
+    station: dict | None = None
+    devices: list | None = Field(default=None, max_length=64)
 
 
 class AckIn(BaseModel):
@@ -165,8 +172,8 @@ async def enroll(
 
     agent = await db.get(PrintAgent, claim["agent_id"])
     if agent is None:
-        # The row was deleted between minting and enrolling -- the panel's
-        # «Видалити принтер» is the only way. The code is already consumed.
+        # The row was deleted between minting and enrolling -- «Забути ПК» on
+        # «Пристрої» is the only way. The code is already consumed.
         raise HTTPException(status_code=404, detail=AGENT_BAD_CODE_DETAIL)
 
     key = agents.new_key()
@@ -195,6 +202,7 @@ async def enroll(
 )
 async def poll(
     payload: PollIn,
+    request: Request,
     _gate: None = Depends(agent_transport_gate),
     agent: PrintAgent = Depends(authenticated_agent),
     db: AsyncSession = Depends(get_db),
@@ -207,7 +215,16 @@ async def poll(
     there is a job or until the hold expires, so a phone's «Друкувати» reaches
     the head in well under a second.
     """
-    await agents.record_poll(db, agent, payload.printer.model_dump(), payload.agent_version)
+    notices = await device_inventory.record_poll(
+        db,
+        agent,
+        printer_report=payload.printer.model_dump(),
+        agent_version=payload.agent_version,
+        station=payload.station,
+        devices=payload.devices,
+        address=client_ip(request),
+    )
+    await device_inventory.deliver(db, notices)
     jobs = await agents.wait_for_jobs(agent.id)
     return {"status": "success", "data": {"jobs": jobs}}
 
