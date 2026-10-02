@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 
 import type { StaffMember } from '@/api/admin.api';
 import { Avatar, Badge, Input } from '@/components/ui';
@@ -26,6 +26,11 @@ interface PeopleListProps {
  * The order is `compareWorkers` and nothing else: post, then surname, then id.
  * No count of marks, no output, nothing that changes during a shift — this list
  * must look the same at 08:00 and at 16:00 (invariant 28).
+ *
+ * One exception, and it is not an order of the staff: an outside partner
+ * («У-1», the order manager from Dnipro) is listed after everybody, under
+ * «Зовнішні партнери». He is on no other list of the plant, and the
+ * programmer, who alone gives and takes his post, has to find the card here.
  */
 export default function PeopleList({
     workers,
@@ -52,7 +57,9 @@ export default function PeopleList({
             : workers;
         // A copy: `workers` is the query's cached array, and sorting in place
         // would reorder it for every other panel reading the same object.
-        return [...matched].sort(compareWorkers);
+        return [...matched].sort(
+            (a, b) => Number(!!a.is_external) - Number(!!b.is_external) || compareWorkers(a, b),
+        );
     }, [workers, query]);
 
     return (
@@ -71,40 +78,46 @@ export default function PeopleList({
                 taller than this list on a wide screen and shorter on a narrow
                 one, and neither should drag the other. */}
             <div className="flex max-h-[70vh] flex-col gap-1 overflow-y-auto pr-1">
-                {found.map((w) => {
+                {found.map((w, index) => {
                     const isSelected = w.id === selectedId;
+                    const firstPartner = w.is_external && !found[index - 1]?.is_external;
                     return (
-                        <button
-                            key={w.id}
-                            type="button"
-                            aria-current={isSelected}
-                            onClick={() => onSelect(w.id)}
-                            className={`flex w-full items-center justify-between gap-3 rounded-md border px-3 py-2 text-left transition-colors ${
-                                isSelected
-                                    ? 'border-accent bg-accent/10'
-                                    : 'border-transparent hover:border-line-strong hover:bg-surface-raised'
-                            }`}
-                        >
-                            {/* No `fullSrc` here, and it is not an oversight:
+                        <Fragment key={w.id}>
+                            {firstPartner && (
+                                <h3 className="mt-3 px-3 text-xs font-semibold text-ink-muted">
+                                    Зовнішні партнери
+                                </h3>
+                            )}
+                            <button
+                                type="button"
+                                aria-current={isSelected}
+                                onClick={() => onSelect(w.id)}
+                                className={`flex w-full items-center justify-between gap-3 rounded-md border px-3 py-2 text-left transition-colors ${
+                                    isSelected
+                                        ? 'border-accent bg-accent/10'
+                                        : 'border-transparent hover:border-line-strong hover:bg-surface-raised'
+                                }`}
+                            >
+                                {/* No `fullSrc` here, and it is not an oversight:
                                 the row itself is the button that opens the
                                 person, and a second button nested inside it is
                                 invalid markup the keyboard cannot resolve. The
                                 face at full size is one click further on, in
                                 the dossier this row opens. */}
-                            <Avatar
-                                name={w.full_name}
-                                src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
-                                size="sm"
-                            />
-                            <span className="min-w-0 flex-1">
-                                <span className="block truncate text-sm font-semibold text-ink">
-                                    {w.full_name}
+                                <Avatar
+                                    name={w.full_name}
+                                    src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
+                                    size="sm"
+                                />
+                                <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-sm font-semibold text-ink">
+                                        {w.full_name}
+                                    </span>
+                                    <span className="block truncate text-xs text-ink-muted">
+                                        {specLabel(w.specialization)}
+                                    </span>
                                 </span>
-                                <span className="block truncate text-xs text-ink-muted">
-                                    {specLabel(w.specialization)}
-                                </span>
-                            </span>
-                            {/* The number and how the office files the person,
+                                {/* The number and how the office files the person,
                                 one under the other on the right. Both are
                                 paperwork about the same person, and neither
                                 may push the surname — the thing being searched
@@ -120,11 +133,11 @@ export default function PeopleList({
                                 is HR's business, listed by name in
                                 «До заповнення» rather than repeated sixty
                                 times here. */}
-                            <span className="flex shrink-0 flex-col items-end gap-1">
-                                <span className="font-mono text-xs text-ink-muted">
-                                    {w.unique_code}
-                                </span>
-                                {/* The one status word «Штат» carries, and the
+                                <span className="flex shrink-0 flex-col items-end gap-1">
+                                    <span className="font-mono text-xs text-ink-muted">
+                                        {w.unique_code}
+                                    </span>
+                                    {/* The one status word «Штат» carries, and the
                                     only one on any live screen («К-N16b»,
                                     owner 12.09.2026). A hire entered for next
                                     Monday is on this list and on no foreman's
@@ -132,18 +145,19 @@ export default function PeopleList({
                                     had simply gone missing. Everybody else is
                                     here because they work here, and a badge
                                     saying «Працює» sixty times says nothing. */}
-                                {!hasStarted(w.starts_on, today) && w.starts_on && (
-                                    <Badge tone="info" size="sm">
-                                        Вийде {formatStartDate(w.starts_on)}
-                                    </Badge>
-                                )}
-                                {w.employment_kind && (
-                                    <Badge tone={EMPLOYMENT_TONE[w.employment_kind]} size="sm">
-                                        {EMPLOYMENT_LABELS[w.employment_kind]}
-                                    </Badge>
-                                )}
-                            </span>
-                        </button>
+                                    {!hasStarted(w.starts_on, today) && w.starts_on && (
+                                        <Badge tone="info" size="sm">
+                                            Вийде {formatStartDate(w.starts_on)}
+                                        </Badge>
+                                    )}
+                                    {w.employment_kind && (
+                                        <Badge tone={EMPLOYMENT_TONE[w.employment_kind]} size="sm">
+                                            {EMPLOYMENT_LABELS[w.employment_kind]}
+                                        </Badge>
+                                    )}
+                                </span>
+                            </button>
+                        </Fragment>
                     );
                 })}
                 {found.length === 0 && (

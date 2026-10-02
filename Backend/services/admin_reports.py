@@ -29,7 +29,7 @@ from database.models import (
     Worker,
 )
 from services import merge_settings
-from services.employment_dates import had_left_before, on_the_books
+from services.employment_dates import had_left_before, on_the_books, on_the_staff
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -133,7 +133,8 @@ async def get_workers_dataframe(db: AsyncSession, *, office: bool = False) -> pd
     to whoever it serves. Keyword-only for the same reason: no positional
     caller can hand it a truthy value by accident.
     """
-    res = await db.execute(select(Worker).where(on_the_books()))
+    # The partner from Dnipro («У-1») is not on the plant's roster sheet.
+    res = await db.execute(select(Worker).where(on_the_books(), on_the_staff()))
     data = [
         {
             "Унікальний код": w.unique_code,

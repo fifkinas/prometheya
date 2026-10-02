@@ -26,14 +26,22 @@ vi.mock('@/components/layout/AppShell', () => ({
     default: ({
         title,
         nav,
+        userName,
+        isExternal,
         children,
     }: {
         title: string;
         nav: { id: string; label: string; badge?: number }[];
+        userName: string;
+        isExternal?: boolean;
         children: ReactNode;
     }) => (
         <div>
             <h1>{title}</h1>
+            {/* The two values the shell's cabinet link and corner read («У-1»). */}
+            <p>
+                shell:{userName}:{isExternal ? 'external' : 'staff'}
+            </p>
             <ul aria-label="Розділи">
                 {nav.map((item) => (
                     <li key={item.id}>
@@ -74,11 +82,14 @@ function withSession(
     printFor: 'plant' | 'trade' | 'nobody' = 'nobody',
     sections: string[] | null = null,
     askedAboutTrials = false,
+    isExternal = false,
 ) {
     vi.mocked(useManagementSession).mockReturnValue({
         isLoading: false,
         isReady: true,
         workerId: '028',
+        fullName: isExternal ? 'Партнер Із Дніпра' : 'Груп Лідер',
+        isExternal,
         role: 'post_12',
         rank: 4,
         roleLabel: 'Груп лідер',
@@ -144,6 +155,33 @@ describe('ControlPanel with no section open', () => {
         expect(
             screen.queryByText('Панель відкрито, але жоден розділ вам не доступний'),
         ).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * The order partner from Dnipro («У-1») opens the panel with
+ * `access_control_panel` and `manage_orders` alone: the panel hands its reads
+ * his rights so it asks the server nothing it would refuse, names him from the
+ * session, and offers him no worker's cabinet.
+ */
+describe('ControlPanel for an outside partner', () => {
+    const rights = ['access_control_panel', 'manage_orders'];
+
+    it("hands the panel's reads the session's own rights", () => {
+        withSession(rights, 'nobody', ['orders'], false, true);
+        render(<ControlPanel />);
+
+        expect(useDirectorData).toHaveBeenCalledWith('028', expect.any(String), rights, false);
+    });
+
+    // The roster is empty for him (no view_all_logs), so the name comes from
+    // the session; the shell drops «Кабінет працівника» on the flag
+    // (Sidebar.test pins the link itself).
+    it('names him from the session and tells the shell he is not staff', () => {
+        withSession(rights, 'nobody', ['orders'], false, true);
+        render(<ControlPanel />);
+
+        expect(screen.getByText('shell:Партнер Із Дніпра:external')).toBeInTheDocument();
     });
 });
 

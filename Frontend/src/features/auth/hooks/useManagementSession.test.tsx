@@ -97,6 +97,39 @@ describe('useManagementSession', () => {
         expect(result.current.printFor).toBe('plant');
     });
 
+    // «У-1»: the order partner's panel cannot read the roster, so his name and
+    // the fact that he is not staff come from the session itself.
+    it('carries the name and the outside-partner flag', async () => {
+        vi.mocked(foremanApi.checkSession).mockResolvedValue({
+            status: 'success',
+            worker_id: '00412',
+            role: 'post_31',
+            full_name: 'Партнер Із Дніпра',
+            is_external: true,
+            permissions: ['access_control_panel', 'manage_orders'],
+        });
+
+        const { result } = renderSession('access_control_panel');
+
+        await waitFor(() => expect(result.current.isReady).toBe(true));
+        expect(result.current.fullName).toBe('Партнер Із Дніпра');
+        expect(result.current.isExternal).toBe(true);
+    });
+
+    it('reads a server that does not say «external» as staff', async () => {
+        vi.mocked(foremanApi.checkSession).mockResolvedValue({
+            status: 'success',
+            worker_id: 'F001',
+            role: 'sub_admin',
+            permissions: ['access_control_panel'],
+        });
+
+        const { result } = renderSession('access_control_panel');
+
+        await waitFor(() => expect(result.current.isReady).toBe(true));
+        expect(result.current.isExternal).toBe(false);
+    });
+
     it('reads a server that does not answer it as «nobody»', async () => {
         vi.mocked(foremanApi.checkSession).mockResolvedValue({
             status: 'success',

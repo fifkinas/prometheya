@@ -37,6 +37,7 @@ from database.models import (
     Specialization,
     Worker,
 )
+from services.admin_authority import external_refusal
 from services.foreman_service import print_reach_of, reaches
 from services.notification_prefs import filter_chats
 from services.role_service import (
@@ -110,6 +111,11 @@ def assert_registrable_bundle(actor: Worker, code: str, *, has_contact: bool) ->
     role = get_role(code)
     if role is None:
         raise ValidationError("Невідомий набір прав")
+    # The partner's post is rank 0, so the ladder below waves every foreman
+    # through; the key is asked first («У-1»).
+    refusal = external_refusal(actor, code)
+    if refusal:
+        raise ForbiddenError(refusal)
     if role.rank >= role_rank(actor.system_role):
         raise ForbiddenError("Не можна зареєструвати людину з правами, рівними вашим або вищими")
     if role.long_session and not has_contact:

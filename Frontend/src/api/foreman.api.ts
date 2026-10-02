@@ -309,6 +309,13 @@ export const SessionCheckSchema = z.object({
      */
     rank: z.number().optional(),
     /**
+     * Whether this person is an outside partner rather than staff («У-1»,
+     * 02.10.2026): the order manager from Dnipro. The panel offers him no
+     * «Кабінет працівника» — there is no cabinet for somebody who is not on
+     * the plant's books. Absent reads as staff.
+     */
+    is_external: z.boolean().optional(),
+    /**
      * What that bundle is called («Л-2d», fix 8).
      *
      * The local map names the seven builtins; a post bundle it cannot name, and

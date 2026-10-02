@@ -52,10 +52,23 @@ const PANEL_LINKS: readonly PanelLink[] = [
     { to: '/cabinet', label: 'Кабінет працівника', permission: null, icon: Home },
 ];
 
-/** The links this session may follow, minus the screen it is standing on. */
-export function panelLinksFor(permissions: string[], currentPath: string): PanelLink[] {
+/**
+ * The links this session may follow, minus the screen it is standing on.
+ *
+ * `isExternal` («У-1», 02.10.2026): the order partner from Dnipro has no
+ * cabinet — the cabinet is a worker's own day, and he is not on the plant's
+ * books — so the one link everybody gets is the one he does not.
+ */
+export function panelLinksFor(
+    permissions: string[],
+    currentPath: string,
+    isExternal = false,
+): PanelLink[] {
     return PANEL_LINKS.filter(
         (link) =>
-            link.to !== currentPath && (!link.permission || permissions.includes(link.permission)),
+            link.to !== currentPath &&
+            (link.permission
+                ? permissions.includes(link.permission)
+                : !(isExternal && link.to === '/cabinet')),
     );
 }

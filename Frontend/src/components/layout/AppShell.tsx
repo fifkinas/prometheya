@@ -23,6 +23,8 @@ interface AppShellProps {
      */
     onOpenProfile?: () => void;
     permissions: string[];
+    /** An outside partner («У-1»): no «Кабінет працівника» link. */
+    isExternal?: boolean;
     children: ReactNode;
 }
 
@@ -38,6 +40,7 @@ export default function AppShell(props: AppShellProps) {
         onLogout,
         onOpenProfile,
         permissions,
+        isExternal = false,
         children,
     } = props;
     return (
@@ -54,6 +57,7 @@ export default function AppShell(props: AppShellProps) {
                 // is not the same thing as an absent optional prop.
                 {...(onOpenProfile && { onOpenProfile })}
                 permissions={permissions}
+                isExternal={isExternal}
             />
             <div className="flex min-w-0 flex-1 flex-col">
                 <TopBar
@@ -63,6 +67,7 @@ export default function AppShell(props: AppShellProps) {
                     active={active}
                     onSelect={onSelect}
                     permissions={permissions}
+                    isExternal={isExternal}
                     userName={userName}
                     roleLabel={roleLabel}
                     onLogout={onLogout}

@@ -15,6 +15,8 @@ interface SidebarProps {
     /** Open «Мій профіль». Absent — the control is not drawn at all. */
     onOpenProfile?: () => void;
     permissions: string[];
+    /** An outside partner («У-1»): no «Кабінет працівника» link. */
+    isExternal?: boolean;
 }
 
 /**
@@ -45,11 +47,12 @@ export default function Sidebar({
     onLogout,
     onOpenProfile,
     permissions,
+    isExternal = false,
 }: SidebarProps) {
     const navigate = useNavigate();
     const { pathname } = useLocation();
     const visible = nav.filter((item) => !item.permission || permissions.includes(item.permission));
-    const panelLinks = panelLinksFor(permissions, pathname);
+    const panelLinks = panelLinksFor(permissions, pathname, isExternal);
 
     return (
         <aside className="hidden md:sticky md:top-0 md:flex md:h-screen md:self-start md:w-16 lg:w-60 shrink-0 flex-col border-r border-line bg-surface">

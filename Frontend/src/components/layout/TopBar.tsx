@@ -14,6 +14,8 @@ interface TopBarProps {
     active?: string;
     onSelect?: (id: string) => void;
     permissions?: string[];
+    /** An outside partner («У-1»): no «Кабінет працівника» link. */
+    isExternal?: boolean;
     /** Below 768 the sidebar is gone, so its footer is rebuilt here. */
     userName?: string;
     roleLabel?: string;
@@ -36,6 +38,7 @@ export default function TopBar({
     active,
     onSelect,
     permissions = [],
+    isExternal = false,
     userName,
     roleLabel,
     onLogout,
@@ -46,7 +49,7 @@ export default function TopBar({
     const visible = (nav ?? []).filter(
         (item) => !item.permission || permissions.includes(item.permission),
     );
-    const panelLinks = panelLinksFor(permissions, pathname);
+    const panelLinks = panelLinksFor(permissions, pathname, isExternal);
 
     // The rail's footer used to sit in this bar as four bare 44px icons. On a
     // 390px phone that is 176px of the row, and with the panel's own «Пошук»,

@@ -58,6 +58,7 @@ from core.sessions import revoke_for_role
 from core.spec_registry import refresh_specs
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
+from services.admin_authority import EXTERNAL_POST_REFUSAL, holds_external_key
 
 # The one bundle no deletion may reach. `super_admin` is the «Творець»
 # (id = 1) account the plant is recovered with.
@@ -516,6 +517,10 @@ async def update_role(
     row = await _load_role(db, code)
     if row.is_post_base and not allow_post_base:
         raise ForbiddenError("Це базові права посади — їх редагують у «Довіднику посад»")
+    # Read off the row, not the cache: a director ticking VIEW_ALL_LOGS onto
+    # the partner's bundle would hand Dnipro the plant's floor («У-1»).
+    if row.is_external and not holds_external_key(current_user):
+        raise ForbiddenError(EXTERNAL_POST_REFUSAL)
     _assert_rank_within_actor(current_user, row.rank)
 
     # «К-N15b», bound 1: asked about the state this edit would END on, and asked

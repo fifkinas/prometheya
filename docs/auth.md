@@ -932,6 +932,60 @@ clone of a senior post — the shape every senior appointed since Д1 actually
 wears — and to the three bundles at rank 5 and above, which could already do
 all of it through `REGISTER_WORKERS`. `tests/test_trade_post_door.py`.
 
+### An outside partner is not on the ladder («У-1», 02.10.2026)
+
+The order manager from Dnipro places and corrects orders and is not staff: no
+attendance, no table, no pay, no roster, no TV. The rank ladder has no word for
+«not staff», and it is the wrong word anyway: a rank-0 bundle is one that any
+foreman may register a card into and any director may re-post or re-tick. So
+the post «Менеджер замовлень» (`order_manager`, seeded by `e5b8c2f7a931`) wears
+a bundle marked **`roles.is_external`**, and the flag is read in three places.
+
+**Who may touch it.** `Permission.ASSIGN_EXTERNAL_POSTS` («Призначає посади
+зовнішніх партнерів») is held by «Програміст» alone — the director included
+does not hold it, the `DELETE_ACTION_LOGS` precedent. One predicate,
+`admin_authority.external_refusal(actor, *bundle_codes)`, answers «Посаду
+зовнішнього партнера призначає і змінює лише програміст» at four doors,
+because the ladder has no single one:
+
+1. `role_grant_refusal` — onto the post and off it (a director moving the
+   partner to «Працівник» is refused too);
+2. `can_manage` / `assert_can_manage` — every card edit, archive and password
+   reset of a wearer; oneself excepted, so the partner edits his own profile
+   the way anybody does;
+3. `admin_posts.assert_registrable_bundle` — registration, the one door the
+   ladder never guarded: a foreman with `REGISTER_WORKERS` would otherwise mint
+   the post;
+4. `role_service.update_role` — «Права посади» on the bundle itself, read from
+   the row and not the registry, so a director cannot tick `VIEW_ALL_LOGS` onto
+   it.
+
+**Where he is not.** `employment_dates.on_the_staff()` — the wearer's bundle is
+not an external one, a subquery on `roles`, so it holds whatever the registry
+snapshot says — sits beside `on_the_books()` on every list of the floor: the
+foreman's and the print roster (`on_the_floor_today`), the public `/tv` board,
+«До заповнення» and the «Працівники» sheet of the day export. HR «Люди» keeps
+him, because the programmer has to find the card: `/admin/leaderboard` ships
+`is_external`, and `PeopleList` puts him last under «Зовнішні партнери».
+«Огляд» and the HR tablet's «Штат» leave him out client-side.
+
+**What his browser is told.** Rank 0 with `is_external` — not rank 5, which
+would have bought the landing and pulled him into the shift alerts that read
+`supervisor_roles()` with no rights check and cannot be muted.
+`/foreman/check-session` answers `landing = control_panel` when the session
+holds `ACCESS_CONTROL_PANEL` and is rank ≥ 5 **or** external, and ships
+`is_external`; the panel then offers no «Кабінет працівника» and names him from
+the session (`full_name`), because the roster it used to read the name from is
+behind `VIEW_ALL_LOGS`. `useDirectorData` asks each of its seven reads only
+when the right that read's route checks is held (five on `VIEW_ALL_LOGS`, two
+on `VIEW_WAREHOUSE`) and opens the dashboard socket only on `VIEW_ALL_LOGS` —
+before, the partner's panel fired seven requests the server refused and, off
+the LAN, knocked on a socket the handshake refuses every five seconds.
+
+Under the registry's shipped fallback (an empty `roles` table) the bundle is
+unknown and resolves to «Працівник» with no rights — the panel stays shut,
+which is the safe side. `tests/test_external_post.py`.
+
 ## Leaving the plant: archive or delete
 
 `DELETE /admin/worker/{id}` takes a `mode`, because taking somebody off the roster is two different acts and the owner asked for the choice at the moment of pressing (20.08.2026). The difference is the payroll number.

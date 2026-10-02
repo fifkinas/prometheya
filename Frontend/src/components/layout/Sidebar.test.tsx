@@ -12,7 +12,11 @@ const nav: NavItem[] = [
     { id: 'hr', label: 'Персонал', icon: Users, permission: 'MANAGE_STAFF' },
 ];
 
-function renderSidebar(permissions: string[] = ['MANAGE_STAFF', 'submit_reports'], path = '/') {
+function renderSidebar(
+    permissions: string[] = ['MANAGE_STAFF', 'submit_reports'],
+    path = '/',
+    isExternal = false,
+) {
     return render(
         // useNavigate drives the panel links, so a router has to wrap it.
         <MemoryRouter initialEntries={[path]}>
@@ -24,6 +28,7 @@ function renderSidebar(permissions: string[] = ['MANAGE_STAFF', 'submit_reports'
                 roleLabel="Директор"
                 onLogout={vi.fn()}
                 permissions={permissions}
+                isExternal={isExternal}
             />
         </MemoryRouter>,
     );
@@ -85,6 +90,16 @@ describe('Sidebar', () => {
         expect(screen.getByRole('button', { name: 'Кабінет працівника' })).toBeInTheDocument();
         // No right — no door; the server would refuse the screen anyway.
         expect(screen.queryByRole('button', { name: 'Панель бригадира' })).not.toBeInTheDocument();
+    });
+
+    // The order partner from Dnipro («У-1») is not on the plant's books, so
+    // there is no worker's day behind «Кабінет працівника» for him.
+    it('offers an outside partner no cabinet', () => {
+        renderSidebar(['access_control_panel', 'manage_orders'], '/control-panel', true);
+
+        expect(
+            screen.queryByRole('button', { name: 'Кабінет працівника' }),
+        ).not.toBeInTheDocument();
     });
 
     it('does not offer the screen the person is already standing on', () => {

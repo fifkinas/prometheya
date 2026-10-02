@@ -97,7 +97,7 @@ export default function HRDashboardDirect() {
         data: dashboardData,
         isLoading: isDataLoading,
         isError,
-    } = useDirectorData(workerCode ?? null, attDate);
+    } = useDirectorData(workerCode ?? null, attDate, permissions);
 
     /**
      * The count on the «До заповнення» label.
@@ -137,7 +137,8 @@ export default function HRDashboardDirect() {
      * them below full authority — this screen never wanted them either way.
      */
     const staff = useMemo(() => {
-        const rows = (dashboardData?.workers ?? []).filter((w) => !w.is_hidden);
+        // «Штат» is the staff; the order partner («У-1») is not on it.
+        const rows = (dashboardData?.workers ?? []).filter((w) => !w.is_hidden && !w.is_external);
         return [...rows].sort(compareWorkers);
     }, [dashboardData]);
 

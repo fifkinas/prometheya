@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core.logger import logger
-from core.role_registry import role_rank
+from core.role_registry import is_external_role, role_rank
 from core.timeutils import start_of_day_kyiv, today_kyiv
 from database.models import (
     PrintLog,
@@ -21,7 +21,7 @@ from database.models import (
 )
 from services import self_attendance
 from services.director_analytics import worker_output_totals
-from services.employment_dates import on_the_books
+from services.employment_dates import on_the_books, on_the_staff
 from services.photo_service import photo_versions
 from services.role_service import (
     is_management_worker,
@@ -70,6 +70,8 @@ async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
             Worker.is_hidden_from_rating.isnot(True),
             # Somebody who no longer works here cannot be on today's board.
             Worker.archived_at.is_(None),
+            # Nor somebody who never did: the order partner («У-1»).
+            on_the_staff(),
         )
         .group_by(Worker.id, Worker.full_name)
     )
@@ -210,6 +212,10 @@ async def get_leaderboard_data(
                 "is_hidden_from_status": getattr(w, "is_hidden_from_status", False),
                 "show_in_status_when_hidden": getattr(w, "show_in_status_when_hidden", False),
                 "is_hidden_from_rating": getattr(w, "is_hidden_from_rating", False),
+                # HR «Люди» groups him last as «Зовнішні партнери» («У-1»): the
+                # programmer has to find the card, and nobody else should
+                # mistake it for staff.
+                "is_external": is_external_role(w.system_role),
                 "can_mark_self": getattr(w, "can_mark_self", False),
                 # Whether that switch means anything for this person: the rank
                 # floor and the named exclusion, from `self_attendance` itself

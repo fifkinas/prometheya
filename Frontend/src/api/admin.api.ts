@@ -51,6 +51,9 @@ export const StaffMemberSchema = z.object({
     // Not a stealth level at all: an independent axis that keeps the name off
     // the shop-floor TV board and nowhere else.
     is_hidden_from_rating: z.boolean().optional(),
+    // An outside partner, not staff («У-1»): the order manager from Dnipro.
+    // On no floor list; HR «Люди» names him last, under his own heading.
+    is_external: z.boolean().optional(),
     // ISO date; null means «безстроково». A passed date is cleared by the 03:00
     // job, not by this client — the flags are the only thing anything reads.
     stealth_until: z.string().nullable().optional(),

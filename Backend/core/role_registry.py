@@ -53,6 +53,7 @@ class RoleRecord:
         "control_panel_sections",
         "display_order",
         "is_builtin",
+        "is_external",
         "is_management",
         "is_post_base",
         "label_uk",
@@ -73,6 +74,7 @@ class RoleRecord:
         long_session: bool = False,
         is_post_base: bool = False,
         control_panel_sections: Iterable[str] | None = None,
+        is_external: bool = False,
     ) -> None:
         self.code = code
         self.label_uk = label_uk
@@ -82,6 +84,9 @@ class RoleRecord:
         self.is_management = is_management
         self.long_session = long_session
         self.is_post_base = is_post_base
+        # Worn by somebody who is not staff («У-1», 02.10.2026): the order
+        # partner from Dnipro. Never on a builtin (a CHECK says so).
+        self.is_external = is_external
         # None = every section the rights allow; a tuple narrows that («Р-16»).
         self.control_panel_sections = (
             None if control_panel_sections is None else tuple(control_panel_sections)
@@ -612,6 +617,7 @@ async def _read_roles(db: AsyncSession) -> dict[str, RoleRecord]:
                 Role.long_session,
                 Role.is_post_base,
                 Role.control_panel_sections,
+                Role.is_external,
             )
         )
     ).all()
@@ -626,6 +632,7 @@ async def _read_roles(db: AsyncSession) -> dict[str, RoleRecord]:
             long_session=bool(row.long_session),
             is_post_base=bool(row.is_post_base),
             control_panel_sections=row.control_panel_sections,
+            is_external=bool(row.is_external),
             permissions=granted.get(row.code, []),
         )
         for row in rows
@@ -775,6 +782,18 @@ def panel_sections_for_role(code: str | None) -> list[str] | None:
     if role is None or role.control_panel_sections is None:
         return None
     return list(role.control_panel_sections)
+
+
+def is_external_role(code: str | None) -> bool:
+    """Whether this bundle is worn by an outside partner rather than staff.
+
+    On the shipped fallback map a post bundle resolves to «Працівник» and so
+    reads False here -- and so does every right its wearer holds, so the
+    partner is a line worker with no panel for as long as the roles table is
+    unreadable, not a partner anybody may edit into something else.
+    """
+    role = get_role(code)
+    return bool(role and role.is_external)
 
 
 def role_label(code: str | None) -> str:

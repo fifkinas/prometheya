@@ -41,14 +41,28 @@ export interface DashboardData {
 const FALLBACK_POLL_MS = 120_000;
 
 /**
+ * @param permissions The session's own rights. Each read is asked only when
+ *   the right its route checks is held: the order partner («У-1») opens the
+ *   panel with `access_control_panel` and `manage_orders` alone, and seven
+ *   requests answered 403 and swallowed were seven lies in the server's log.
  * @param showDrafts «Показати чернетки» — pull in shifts the foremen have not
  *   submitted yet. Attendance only; every other panel here is unaffected.
  */
-export const useDirectorData = (workerCode: string | null, attDate: string, showDrafts = false) => {
+export const useDirectorData = (
+    workerCode: string | null,
+    attDate: string,
+    permissions: readonly string[],
+    showDrafts = false,
+) => {
     const queryKey = directorKeys.dashboard(attDate, showDrafts);
+    const seesTheFloor = permissions.includes('view_all_logs');
+    const seesTheWarehouse = permissions.includes('view_warehouse');
 
-    // Push updates only make sense once there is a session to authorize them.
-    const isLive = useDashboardChannel(queryKey, !!workerCode);
+    // Push updates only make sense once there is a session to authorize them,
+    // and the server pushes them only to a socket holding `view_all_logs`: off
+    // the plant the handshake refuses anybody else, and the client would knock
+    // again every five seconds all day.
+    const isLive = useDashboardChannel(queryKey, !!workerCode && seesTheFloor);
 
     const query = useQuery<DashboardData | null>({
         queryKey,
@@ -57,17 +71,22 @@ export const useDirectorData = (workerCode: string | null, attDate: string, show
 
             // Each request falls back to an empty result on its own, so one
             // dead panel cannot blank the other six.
+            const floor = <T>(read: () => Promise<T>, empty: T): Promise<T> =>
+                seesTheFloor ? read().catch(() => empty) : Promise.resolve(empty);
+            const warehouse = <T>(read: () => Promise<T>, empty: T): Promise<T> =>
+                seesTheWarehouse ? read().catch(() => empty) : Promise.resolve(empty);
             const [shifts, analytics, attendance, workers, phases, materials, specs] =
                 await Promise.all([
-                    directorApi.getLiveShifts(attDate).catch(() => [] as ShiftLiveStatus[]),
-                    directorApi.getAnalytics().catch(() => null),
-                    directorApi
-                        .getLiveAttendance(attDate, showDrafts)
-                        .catch(() => [] as LiveAttendanceRow[]),
-                    adminApi.getStaff().catch(() => [] as StaffMember[]),
-                    directorApi.getPhasesAnalytics().catch(() => [] as PhasePoint[]),
-                    directorApi.getMaterials().catch(() => [] as Material[]),
-                    directorApi.getSpecs().catch(() => [] as BatterySpec[]),
+                    floor(() => directorApi.getLiveShifts(attDate), [] as ShiftLiveStatus[]),
+                    floor<DirectorAnalytics | null>(() => directorApi.getAnalytics(), null),
+                    floor(
+                        () => directorApi.getLiveAttendance(attDate, showDrafts),
+                        [] as LiveAttendanceRow[],
+                    ),
+                    floor(() => adminApi.getStaff(), [] as StaffMember[]),
+                    floor(() => directorApi.getPhasesAnalytics(), [] as PhasePoint[]),
+                    warehouse(() => directorApi.getMaterials(), [] as Material[]),
+                    warehouse(() => directorApi.getSpecs(), [] as BatterySpec[]),
                 ]);
 
             return {

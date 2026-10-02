@@ -10,10 +10,13 @@ authority had nobody able to correct either of them.
 
 from fastapi import HTTPException
 
+from core.permissions import Permission
 from core.role_registry import (
     FULL_AUTHORITY_RANK,
+    is_external_role,
     role_rank,
 )
+from core.security import permissions_for
 from database.models import (
     Worker,
 )
@@ -66,6 +69,33 @@ def has_full_authority(actor: Worker) -> bool:
     return role_rank(actor.system_role) >= FULL_AUTHORITY_RANK
 
 
+# The order partner's post («У-1», 02.10.2026). The owner:
+# «посада, яку може призначати тільки програміст».
+# Rank is the wrong word for it -- the partner
+# manages nobody and sits at rank 0, below every foreman -- so the ladder alone
+# would let anybody with REGISTER_WORKERS mint the post and any director re-post
+# or re-tick it. One key instead, held by «Програміст» alone, asked at every
+# door the ladder has: the grant (`role_grant_refusal`), the card
+# (`can_manage` / `assert_can_manage`), the registration form
+# (`admin_posts.assert_registrable_bundle`) and the bundle's own rights
+# (`role_service.update_role`).
+EXTERNAL_POST_REFUSAL = "Посаду зовнішнього партнера призначає і змінює лише програміст"
+
+
+def holds_external_key(actor: Worker) -> bool:
+    return Permission.ASSIGN_EXTERNAL_POSTS in permissions_for(actor)
+
+
+def external_refusal(actor: Worker, *codes: str | None) -> str | None:
+    """The sentence when one of these bundles is a partner's and the actor
+    lacks the key -- None otherwise, including for every staff bundle."""
+    if not any(is_external_role(code) for code in codes):
+        return None
+    if holds_external_key(actor):
+        return None
+    return EXTERNAL_POST_REFUSAL
+
+
 def self_role_change_refusal(actor: Worker, target: Worker, new_role: str) -> str | None:
     """Why the actor may not move their OWN role there — None when they may.
 
@@ -102,7 +132,12 @@ def role_grant_refusal(actor: Worker, target: Worker, new_role: str) -> str | No
     — and since 04.09.2026 the exception has a precondition, which is the only
     reason this function needs the target at all. The ladder itself still does
     not care who the person is.
+
+    The partner's post is asked first, both ways: onto him, and off him.
     """
+    refusal = external_refusal(actor, new_role, target.system_role)
+    if refusal:
+        return refusal
     if new_role in UPWARD_GRANTABLE_ROLES.get(actor.system_role or "", frozenset()):
         # The upward grant is for onboarding somebody who keeps the plant
         # running, not for animating a card. An account that holds no
@@ -143,6 +178,8 @@ def can_manage(actor: Worker, target: Worker) -> bool:
     """
     if actor.id == target.id:
         return True
+    if external_refusal(actor, target.system_role):
+        return False
     actor_rank = role_rank(actor.system_role)
     target_rank = role_rank(target.system_role)
     return actor_rank > target_rank or (has_full_authority(actor) and actor_rank == target_rank)
@@ -166,5 +203,6 @@ def assert_can_manage(actor: Worker, target: Worker) -> None:
         return
     raise HTTPException(
         status_code=403,
-        detail="Недостатньо прав: не можна редагувати профіль рівного або вищого за посадою",
+        detail=external_refusal(actor, target.system_role)
+        or "Недостатньо прав: не можна редагувати профіль рівного або вищого за посадою",
     )

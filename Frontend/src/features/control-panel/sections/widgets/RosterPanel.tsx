@@ -434,6 +434,9 @@ export default function RosterPanel({
             workers.filter(
                 (w) =>
                     !w.is_hidden &&
+                    // The order partner («У-1») is not staff: nobody marks
+                    // him, and «Не потребує відмітки» would say he works here.
+                    !w.is_external &&
                     hasStarted(w.starts_on, attDate) &&
                     // Nobody ticks themselves in. A foreman's presence is
                     // written when he submits the shift, and nobody marks

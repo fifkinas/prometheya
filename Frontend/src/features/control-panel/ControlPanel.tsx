@@ -45,6 +45,8 @@ export default function ControlPanel() {
         isLoading: isAuthChecking,
         isReady,
         workerId: adminCode,
+        fullName,
+        isExternal,
         role,
         // The rank of the bundle behind that code, from the server («Л-2d»,
         // fix 8). Drilled beside `role` wherever a screen decides whose card
@@ -75,7 +77,7 @@ export default function ControlPanel() {
         isLive,
         dataUpdatedAt,
         refetch: loadData,
-    } = useDirectorData(adminCode || '', attDate, showDrafts);
+    } = useDirectorData(adminCode || '', attDate, permissions, showDrafts);
 
     // The persisted tab may name a section this session cannot see (e.g.
     // «Журнал» remembered from before manage_system was revoked) — fall back
@@ -110,8 +112,10 @@ export default function ControlPanel() {
         ? storedTab
         : (visibleNav[0]?.id ?? 'main');
 
+    // The roster needs `view_all_logs`; the session's own name does not, so the
+    // order partner («У-1») reads his name in the corner too.
     const userName =
-        dashboardData?.workers.find((w) => w.unique_code === adminCode)?.full_name ?? '';
+        dashboardData?.workers.find((w) => w.unique_code === adminCode)?.full_name || fullName;
 
     // Nine sections and, until now, a search box inside exactly one of them.
     // Finding a battery, a material, a post or a printer meant knowing which
@@ -221,6 +225,7 @@ export default function ControlPanel() {
             onLogout={() => void logout()}
             onOpenProfile={() => setProfileOpen(true)}
             permissions={permissions}
+            isExternal={isExternal}
         >
             {/* Owned here rather than by the shell: `components/` does not
                 import from `features/`, so the shell only raises the event. */}

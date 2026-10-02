@@ -47,6 +47,7 @@ from database.models import (
 # Telegram stub patches the attribute on the module (docs/testing.md), and a
 # direct import would keep a private reference to the real sender.
 from services import telegram_service
+from services.employment_dates import on_the_staff
 from services.notification_prefs import filter_chat_ids, filter_workers
 from services.role_service import workers_with_permission
 from services.spec_order import sort_workers
@@ -290,6 +291,10 @@ def on_the_floor_today() -> tuple:
         # foreman can mark. NULL means «вже працює» — every row written before
         # the column existed, and most rows since.
         or_(Worker.starts_on.is_(None), Worker.starts_on <= today_kyiv()),
+        # The order partner («У-1») is nobody's to mark or print for: he is not
+        # staff, and a foreman's roster offering him a 9-hour day would be a
+        # payroll line for a man in Dnipro.
+        on_the_staff(),
     )
 
 

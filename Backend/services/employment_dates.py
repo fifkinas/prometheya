@@ -32,7 +32,7 @@ from core.logger import logger
 from core.permissions import Permission
 from core.timeutils import to_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
-from database.models import AdminActionLog, Attendance, Shift, Worker
+from database.models import AdminActionLog, Attendance, Role, Shift, Worker
 from services import worker_journal
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
@@ -78,6 +78,18 @@ def on_the_books() -> ColumnElement[bool]:
     were saved.
     """
     return or_(Worker.archived_at.is_(None), not_yet_started())
+
+
+def on_the_staff() -> ColumnElement[bool]:
+    """Everybody whose bundle is not an outside partner's («У-1», 02.10.2026).
+
+    The order partner from Dnipro has a card -- he signs in, and the programmer
+    has to find him -- but he is not on the plant's books: no attendance, no
+    table, no roster, no TV, no roster sheet. Every list of the floor adds this
+    beside its own filters; HR «Люди» does not, and groups him last instead.
+    `system_role` is NOT NULL and `roles.code` is the key, so NOT IN is safe.
+    """
+    return Worker.system_role.not_in(select(Role.code).where(Role.is_external.is_(True)))
 
 
 async def unarchive_started() -> None:

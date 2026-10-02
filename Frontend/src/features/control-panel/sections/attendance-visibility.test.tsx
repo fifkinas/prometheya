@@ -341,6 +341,30 @@ describe('RosterPanel renders the whole roster', () => {
         // off, and a count alone would pass on the wrong fifty.
         expect(screen.getByText('Робітник 50')).toBeInTheDocument();
     });
+
+    // The order partner from Dnipro («У-1») is on the HR roster the panel reads,
+    // and on no floor list: a card here would read «Не потребує відмітки», as
+    // if he worked a shift nobody marks.
+    it('leaves an outside partner off the floor', () => {
+        const partner = worker(9, 'Партнер Із Дніпра', { is_external: true, is_management: true });
+        render(
+            <RosterPanel
+                workers={[PRESENT, partner]}
+                liveAttendance={[]}
+                onSelectWorker={() => undefined}
+                attDate="2026-08-21"
+                viewerCode={null}
+                statusFilter="all"
+                setStatusFilter={() => undefined}
+                showDrafts
+                setShowDrafts={() => undefined}
+                showTint
+            />,
+        );
+
+        expect(screen.getByText('Присутній Петро')).toBeInTheDocument();
+        expect(screen.queryByText('Партнер Із Дніпра')).not.toBeInTheDocument();
+    });
 });
 
 /**

@@ -19,6 +19,7 @@ from core.print_roles import print_role_for
 from core.ratelimit import RateLimit
 from core.role_registry import (
     SUPERVISOR_RANK,
+    is_external_role,
     panel_sections_for_role,
     password_2fa_roles,
     role_label,
@@ -347,7 +348,12 @@ async def check_session(
     # Whether the dossier's stealth switches are live for this viewer, decided
     # by the same call the save route makes.
     stealth_editable = has_full_authority(worker)
-    if rank >= SUPERVISOR_RANK and Permission.ACCESS_CONTROL_PANEL in allowed:
+    # The order partner («У-1», 02.10.2026) sits at rank 0 and runs no shift,
+    # yet the panel is the only screen he has -- there is no cabinet for
+    # somebody who is not staff. A flag of its own, not a rank: rank 5 would
+    # have pulled him into the shift alerts nobody can mute.
+    is_external = is_external_role(worker.system_role)
+    if Permission.ACCESS_CONTROL_PANEL in allowed and (rank >= SUPERVISOR_RANK or is_external):
         landing = "control_panel"
     elif Permission.VIEW_ALL_LOGS in allowed and Permission.SUBMIT_REPORTS not in allowed:
         landing = "hr"
@@ -372,6 +378,9 @@ async def check_session(
         # The client's own table has a row for the seven builtins and none for a
         # post bundle, which every foreman and senior on the plant wears.
         "rank": rank,
+        # An outside partner, not staff («У-1»): the panel offers him no
+        # «Кабінет працівника» link and fires none of the director's reads.
+        "is_external": is_external,
         "permissions": [p.value for p in allowed],
         # Which control-panel sections this bundle opens («Р-16», 24.09.2026):
         # null for «every one its rights allow», the rule before the column

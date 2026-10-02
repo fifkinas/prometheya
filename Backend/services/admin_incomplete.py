@@ -47,7 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.trainee_policy import QUALIFYING_DAYS, qualifying_mark
 from database.models import Attendance, Shift, Worker
 from services.admin_authority import can_manage
-from services.employment_dates import on_the_books
+from services.employment_dates import on_the_books, on_the_staff
 from services.photo_service import photo_versions
 
 # The keys the frontend switches on. ASCII tags rather than the Ukrainian
@@ -116,6 +116,7 @@ async def list_incomplete_workers(
                     # it yet, and waiting for their first day to ask for a
                     # photograph wastes the week HR has.
                     on_the_books(),
+                    on_the_staff(),
                     Worker.is_hidden.isnot(True),
                 )
             )
@@ -194,6 +195,7 @@ async def finished_paper_trainees(db: AsyncSession, current_user: Worker) -> lis
             .where(
                 Worker.employment_kind == "trainee",
                 on_the_books(),
+                on_the_staff(),
                 Worker.is_hidden.isnot(True),
             )
         )

@@ -80,6 +80,10 @@ export function useManagementSession(requiredPermission?: string) {
         isLoading,
         isReady: permitted,
         workerId: data?.status === 'success' ? data.worker_id : null,
+        // The person's own name, from the session itself: the roster the
+        // panel used to read it from needs `view_all_logs`, which the order
+        // partner («У-1») does not hold.
+        fullName: data?.status === 'success' ? (data.full_name ?? '') : '',
         role: data?.status === 'success' ? data.role : null,
         // The rank of the bundle behind that code, answered by the server
         // («Л-2d», fix 8). The screens used to look the code up in
@@ -91,6 +95,8 @@ export function useManagementSession(requiredPermission?: string) {
         // seven builtins and nothing about a post bundle, whose caption would
         // otherwise be blank — see `bundleLabel`.
         roleLabel: data?.status === 'success' ? (data.role_label ?? null) : null,
+        // An outside partner, not staff («У-1»). Absent reads as staff.
+        isExternal: data?.status === 'success' ? (data.is_external ?? false) : false,
         permissions,
         // What this session may NOT do, with the server's own sentence for
         // each — see `guards` in the check-session schema.
