@@ -1,0 +1,124 @@
+"""Every route carries a gate, or is on the public list («M2-20a», 03.10.2026).
+
+The vibe-coded apps of the census fell to a route somebody shipped without a
+right. Here a gate is a dependency FastAPI actually runs — the resolved tree,
+including the router's and the include's own lists — and the routes without
+one are exactly the list in `docs/security-checklist.md`, «The routes without a
+gate dependency». A new route without a right fails here; so does a public
+route that gained a gate without the list being told, because the list is
+what a reviewer reads.
+"""
+
+from collections.abc import Callable, Iterator
+from typing import Any
+
+from fastapi.routing import APIRoute, APIWebSocketRoute
+
+from api.routers.instructions import instruction_reader
+from api.routers.print_agent import agent_transport_gate, authenticated_agent
+from api.routers.production import bind_gate, station_gate
+from core.netpolicy import require_factory_lan
+from core.security import RequireAnyPermission, RequirePermission, get_current_user
+from main import app
+
+GATES: set[Callable[..., Any]] = {
+    get_current_user,
+    station_gate,
+    bind_gate,
+    agent_transport_gate,
+    authenticated_agent,
+    instruction_reader,
+    require_factory_lan,
+}
+
+# The checklist's table, method by method. `WS` is the socket: its handshake
+# reads the cookie itself (`api/routers/websocket.py`), not through a dependency.
+PUBLIC = {
+    ("POST", "/api/v1/auth/login"),
+    ("POST", "/api/v1/auth/identify"),
+    ("POST", "/api/v1/auth/set-first-password"),
+    ("POST", "/api/v1/auth/kiosk-unlock"),
+    ("GET", "/api/v1/auth/check"),
+    ("POST", "/api/v1/auth/logout"),
+    ("WS", "/ws"),
+    ("POST", "/api/v1/foreman/request-auth"),
+    ("GET", "/api/v1/foreman/auth-status/{poll_token}"),
+    ("POST", "/api/v1/foreman/auth-status/{poll_token}"),
+    ("GET", "/api/v1/foreman/check-session"),
+    ("POST", "/api/v1/foreman/confirm-auth/{confirm_token}"),
+    ("POST", "/api/v1/foreman/deny-auth/{confirm_token}"),
+    ("GET", "/api/v1/public/leaderboard"),
+    ("GET", "/api/v1/public/shifts/live"),
+    ("GET", "/api/v1/public/quality/today"),
+    ("GET", "/api/v1/public/production-today"),
+    ("GET", "/"),
+    ("GET", "/health"),
+}
+
+# FastAPI's own schema pages; «M2-20l» turns them off in production.
+SCHEMA_PAGES = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
+
+
+def _calls(dependant: Any) -> Iterator[Any]:
+    for sub in dependant.dependencies:
+        yield sub.call
+        yield from _calls(sub)
+
+
+def _is_gate(call: Any) -> bool:
+    return isinstance(call, RequirePermission | RequireAnyPermission) or call in GATES
+
+
+def _routes(
+    routes: list[Any], prefix: str = "", outer: tuple[Any, ...] = ()
+) -> Iterator[tuple[str, str, bool]]:
+    """(method, path, gated) for every route, through included routers.
+
+    This FastAPI keeps an included router as one entry with its include
+    context; an older one flattened it into `APIRoute`s. Both are walked, and
+    the include's own `dependencies=` count as the route's.
+    """
+    for route in routes:
+        context = getattr(route, "include_context", None)
+        if context is not None:
+            yield from _routes(
+                context.included_router.routes,
+                prefix + context.prefix,
+                outer + tuple(dep.dependency for dep in context.dependencies),
+            )
+            continue
+        if isinstance(route, APIRoute | APIWebSocketRoute):
+            gated = any(_is_gate(call) for call in outer) or any(
+                _is_gate(call) for call in _calls(route.dependant)
+            )
+            methods = route.methods if isinstance(route, APIRoute) else {"WS"}
+            for method in methods:
+                yield method, prefix + route.path, gated
+        elif getattr(route, "path", None) in SCHEMA_PAGES:
+            continue
+        else:
+            raise AssertionError(f"a route of a kind this test does not know: {route!r}")
+
+
+def test_every_route_but_the_public_list_carries_a_gate():
+    found = list(_routes(app.routes))
+    assert len(found) > 250, f"the walk found {len(found)} routes -- the app holds ~300"
+
+    ungated = {(method, path) for method, path, gated in found if not gated}
+
+    assert ungated - PUBLIC == set(), (
+        "routes without a gate: give each a right, or add it to the checklist's "
+        "public list and to PUBLIC here with the reason"
+    )
+    assert PUBLIC - ungated == set(), (
+        "on the public list but gated now (or gone): take it off the checklist and PUBLIC"
+    )
+
+
+def test_a_gate_is_found_through_a_permission_class_and_through_a_wrapper():
+    """The two shapes the walk must see: a right on the decorator, and a
+    route-local dependency that itself depends on the session."""
+    found = {(method, path): gated for method, path, gated in _routes(app.routes)}
+
+    assert found[("GET", "/api/v1/orders")] is True
+    assert found[("POST", "/api/v1/production/scan")] is True

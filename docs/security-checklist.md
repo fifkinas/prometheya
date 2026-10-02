@@ -20,7 +20,7 @@ was found (the app's Postgres role, И-8), six MEDIUM and seven LOW.
 | Attack | How it is closed here | Gap | Row |
 |---|---|---|---|
 | A secret committed to the tree | `.env` is assembled from GitHub Secrets at deploy (`deploy.yml`, chmod 600); `scripts/check_committed_secrets.py` is a CI gate (`pr.yml:243`) and a pre-commit hook (M2-17-1); the image is scanned for leaked files at build | The Drive refresh token and service-account key from before 05.09.2026 are still in git history | M2-17-2 (owner) |
-| A route without a right | 298 routes; 280 carry a gate dependency (`get_current_user`, `RequirePermission`, `station_gate`, `bind_gate`, `agent_transport_gate`, `authenticated_agent`, `instruction_reader`); the 18 without one are listed below and are public by design | Nothing stops a new route from shipping without a gate | M2-20a |
+| A route without a right | 298 routes (320 method-path pairs on 03.10.2026); 280 carry a gate dependency (`get_current_user`, `RequirePermission`, `station_gate`, `bind_gate`, `agent_transport_gate`, `authenticated_agent`, `instruction_reader`); the 18 without one are listed below and are public by design | ~~Nothing stops a new route from shipping without a gate~~ closed by M2-20a on dev 03.10.2026 | M2-20a |
 | Another person's object by id | Every write to a person goes through `assert_can_manage` (`services/admin_authority.py:151`) and `role_grant_refusal`; cabinet reads take the person from the session, never from the path; view-as has 25+ tests | — | — |
 | SQL injection / XSS | SQLAlchemy binds every value; `tests/test_sql_surface.py` refuses string-built SQL in the app; React escapes by default and `dangerouslySetInnerHTML` is absent; CSP `script-src 'self'`, `frame-ancestors 'none'` (`Frontend/nginx-ssl.conf:34`); person-typed text is escaped in every Telegram HTML message (M2-6) | `test_sql_surface.py` skips `Backend/alembic/`; ~~xlsx exports turn a cell that starts with `=` into a live formula~~ closed by M2-20c on dev 03.10.2026 | M2-20l, M2-20c |
 | An invented package (slopsquatting) | Every unfamiliar dependency name was checked on its index (`ast-serialize`, `librt`, `annotated-doc`, `@rolldown/plugin-babel` are real); 60 `==` pins and `package-lock.json`; `pip-audit` and `npm audit` block on dev (`pr.yml:206-210`, `:95-97`) | GitHub Actions are pinned by tag (11 sites, all `actions/*`, GitHub-owned) | M2-20m |
@@ -50,8 +50,10 @@ was found (the app's Postgres role, И-8), six MEDIUM and seven LOW.
 
 ## The routes without a gate dependency (02.10.2026, 18 of 298)
 
-Public by design. A route not in this list must carry a gate; M2-20a turns this list
-into a CI test.
+Public by design. A route not in this list must carry a gate; `tests/test_route_gates.py`
+(«M2-20a», 03.10.2026) holds this list as `PUBLIC` and fails in both directions — a new
+route without a gate, and a listed route that gained one without the list being told.
+FastAPI's schema pages (`/openapi.json`, `/docs`, `/redoc`) are outside it until M2-20l.
 
 | Method | Path | Why it is open |
 |---|---|---|
@@ -79,7 +81,7 @@ into a CI test.
 | Row | What | Severity | ≈ d | Window |
 |---|---|---|---|---|
 | И-8 | Three Postgres roles instead of the superuser: `app` (DML only) for the API and the bot, `migrate` (schema owner) for alembic at start, `backup` (read only) for `pg_dump`; a second DSN in `.env` — recreates db, backend and bot, ≈ 13 s down | HIGH | 1 | 06:30, its own |
-| M2-20a | `tests/test_route_gates.py`: every route carries a known gate or stands in the allowlist above | MEDIUM | 0.25 | — |
+| M2-20a | `tests/test_route_gates.py`: every route carries a known gate or stands in the allowlist above — **on dev 03.10.2026** | MEDIUM | 0.25 | — |
 | M2-20b | nginx: security headers `always` on both vhosts, `Permissions-Policy` with `camera=(self)`, `server_tokens off`, dotfiles → 404, `sourcemap: 'hidden'`; the CSP untouched | MEDIUM | 0.5 | frontend deploy |
 | M2-20c | xlsx: `strings_to_formulas` and `strings_to_urls` off at every writer through `excel_service.SAFE_STRINGS` (the generic export, the one-sheet table of «У-3», the shift report, the production report, the salary sheet); `tests/test_excel_formulas.py` reads `=HYPERLINK(…)` back as a string with no `<f>` and no `<hyperlink>` — **on dev 03.10.2026** | MEDIUM | 0.5 | — |
 | M2-20d | A logging filter that renders `\r` / `\n` in messages as `\\r` / `\\n` — `core/logger._LineBreakFilter` on both app handlers; the five `getLogger(__name__)` modules (print agent router and service, order reads, payments, scan write-off) now log under «prometheya»; `tests/test_log_line_breaks.py` — **on dev 03.10.2026** | LOW | 0.25 | — |
