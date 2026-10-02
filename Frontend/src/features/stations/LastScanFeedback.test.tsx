@@ -1,0 +1,124 @@
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { BatteryCard } from '@/api/production.api';
+import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
+import { makeScanResult } from './stationFixtures';
+
+// three.js has no WebGL in jsdom; the viewer's own tests are its business.
+vi.mock('@/features/catalog-media/ModelViewer', () => ({
+    default: ({ url }: { url: string }) => <div data-testid="model-viewer">{url}</div>,
+}));
+
+const CARD: BatteryCard = {
+    id: 7,
+    name: '13S4P Ebike',
+    display_name: null,
+    cell_code: 'EVE50E',
+    cells_series: 13,
+    cells_parallel: 4,
+    media: { photo: null, model3d: null, model3d_thumb: null },
+};
+
+function accepted(
+    stage: 'assembled' | 'welded',
+    battery: BatteryCard | null,
+    extra: Partial<Extract<StationFeedback, { kind: 'result' }>> = {},
+): StationFeedback {
+    return {
+        kind: 'result',
+        result: { ...makeScanResult('0000000017', stage), battery },
+        at: 1,
+        ...extra,
+    };
+}
+
+describe('LastScanFeedback — the scan card («У-4»)', () => {
+    it('names the serial it assigned and asks whether it is the same article', async () => {
+        render(
+            <LastScanFeedback
+                feedback={accepted('assembled', {
+                    ...CARD,
+                    media: { photo: null, model3d: 'abc', model3d_thumb: null },
+                })}
+                lastScan={null}
+            />,
+        );
+
+        expect(screen.getByText('Присвоєно № 0000000017')).toBeInTheDocument();
+        expect(screen.getByText('Перевірте: той самий виріб?')).toBeInTheDocument();
+        expect(await screen.findByTestId('model-viewer')).toHaveTextContent(
+            '/api/v1/catalog/battery/7/model3d?v=abc',
+        );
+    });
+
+    it('names the stage on a later scan and falls back to the photo', () => {
+        render(
+            <LastScanFeedback
+                feedback={accepted('welded', {
+                    ...CARD,
+                    media: { photo: 'p1', model3d: null, model3d_thumb: null },
+                })}
+                lastScan={null}
+            />,
+        );
+
+        expect(screen.getByText(/^№ 0000000017 — /)).toBeInTheDocument();
+        expect(screen.getByRole('img', { name: 'Фото: 13S4P Ebike' })).toHaveAttribute(
+            'src',
+            '/api/v1/catalog/battery/7/photo?v=p1',
+        );
+    });
+
+    it('draws no card when the answer carries no article', () => {
+        render(<LastScanFeedback feedback={accepted('welded', null)} lastScan={null} />);
+
+        expect(screen.queryByText('Перевірте: той самий виріб?')).not.toBeInTheDocument();
+    });
+
+    it('says nothing about a missing picture under a scan', () => {
+        render(<LastScanFeedback feedback={accepted('welded', CARD)} lastScan={null} />);
+
+        expect(screen.getByText('Перевірте: той самий виріб?')).toBeInTheDocument();
+        expect(screen.queryByText('Моделі й фото цього виробу ще немає.')).not.toBeInTheDocument();
+    });
+
+    it('names both articles when the scan is another one than before', () => {
+        render(
+            <LastScanFeedback
+                feedback={accepted('welded', CARD, { changedFrom: '16S2P Scooter' })}
+                lastScan={null}
+            />,
+        );
+
+        expect(
+            screen.getByText('Інший виріб, ніж попередній: було 16S2P Scooter, зараз 13S4P Ebike'),
+        ).toBeInTheDocument();
+    });
+
+    it('holds the first-pack line only when the station says so', () => {
+        const { rerender } = render(
+            <LastScanFeedback
+                feedback={accepted('assembled', CARD, { firstOfRun: true })}
+                lastScan={null}
+            />,
+        );
+        expect(screen.getByText('Перший виріб партії: звірте з моделлю')).toBeInTheDocument();
+
+        rerender(<LastScanFeedback feedback={accepted('assembled', CARD)} lastScan={null} />);
+        expect(screen.queryByText('Перший виріб партії: звірте з моделлю')).not.toBeInTheDocument();
+    });
+
+    it('draws neither band nor card for a refusal', () => {
+        render(
+            <LastScanFeedback
+                feedback={{ kind: 'refusal', serial: '123', message: 'Не той номер', at: 1 }}
+                lastScan={null}
+            />,
+        );
+
+        expect(screen.getByText('Не той номер')).toBeInTheDocument();
+        expect(screen.queryByText('Перевірте: той самий виріб?')).not.toBeInTheDocument();
+        expect(screen.queryByText(/Інший виріб/)).not.toBeInTheDocument();
+    });
+});

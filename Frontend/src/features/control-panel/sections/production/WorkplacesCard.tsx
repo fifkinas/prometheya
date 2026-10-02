@@ -25,6 +25,7 @@ import {
 import { STATION_KIND_LABELS, stationKindLabel } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import IdleThresholdForm from './IdleThresholdForm';
+import PickModeForm from './PickModeForm';
 import { kyivClock } from './kyivClock';
 import SeatDialog from './SeatDialog';
 import TableAccessDialog from './TableAccessDialog';
@@ -702,6 +703,7 @@ export default function WorkplacesCard() {
             </form>
 
             <IdleThresholdForm />
+            <PickModeForm />
 
             {/* Mounted only while a row is picked, so the dialog always opens on
                 the restriction that row carries now -- a dialog kept mounted

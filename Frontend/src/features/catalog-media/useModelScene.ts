@@ -108,7 +108,19 @@ export interface ModelSceneOptions {
      * model.
      */
     onSnapshot?: ((snapshot: File) => void) | undefined;
+    /**
+     * Turn the model slowly for its first `AUTO_ROTATE_MS`, then stop («У-4»).
+     *
+     * For the station's cards, where nobody is holding a mouse: the pack is
+     * seen from every side before anybody touches it. It stops by itself so a
+     * tablet does not render sixty frames a second for a whole shift, and it
+     * never starts when the person asked the system for less motion.
+     */
+    autoRotate?: boolean | undefined;
 }
+
+/** How long a station card turns its model before it settles. */
+export const AUTO_ROTATE_MS = 12_000;
 
 export interface ModelScene {
     status: ModelStatus;
@@ -268,9 +280,17 @@ function disposeTree(root: Object3D): void {
     }
 }
 
-export function useModelScene({ containerRef, url, onSnapshot }: ModelSceneOptions): ModelScene {
+export function useModelScene({
+    containerRef,
+    url,
+    onSnapshot,
+    autoRotate,
+}: ModelSceneOptions): ModelScene {
     const stageRef = useRef<Stage | null>(null);
     const snapshotRef = useRef(onSnapshot);
+    // Read once when the scene is built, like the snapshot callback: the
+    // effect below rebuilds on the URL and nothing else.
+    const autoRotateRef = useRef(autoRotate);
     // Held in a ref so that a card refetching its row does not tear the scene
     // down and rebuild it: the effect below depends on the URL and nothing
     // else, and this is what lets the callback change underneath it.
@@ -326,7 +346,16 @@ export function useModelScene({ containerRef, url, onSnapshot }: ModelSceneOptio
         const controls = new OrbitControls(camera, renderer.domElement);
         controls.enableDamping = true;
         controls.dampingFactor = 0.08;
-        controls.autoRotate = false;
+        const lessMotion =
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        controls.autoRotate = Boolean(autoRotateRef.current) && !lessMotion;
+        controls.autoRotateSpeed = 1.5;
+        const settle = controls.autoRotate
+            ? window.setTimeout(() => {
+                  controls.autoRotate = false;
+              }, AUTO_ROTATE_MS)
+            : 0;
 
         const stage: Stage = {
             renderer,
@@ -534,6 +563,7 @@ export function useModelScene({ containerRef, url, onSnapshot }: ModelSceneOptio
         return () => {
             stage.disposed = true;
             if (stage.pending) cancelAnimationFrame(stage.pending);
+            if (settle) window.clearTimeout(settle);
             observer.disconnect();
             controls.removeEventListener('change', requestRender);
             renderer.domElement.removeEventListener('pointerdown', markTouched);

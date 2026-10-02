@@ -127,6 +127,16 @@ The pilot's assembly tablet runs `/station/<code>` itself, so the seated person'
 - **It closes itself.** Three minutes without a touch (`TABLET_IDLE_SECONDS = 180`; pointer and wheel events only — a scanner burst is keys and keeps nothing open) close the panel; the seat stays. A seat change closes it at once: the panel is held for one person's id, so the next person never inherits it.
 - **A scan is classified once** (`features/stations/scans.ts`, `classifyScan`): ten digits are a unit, a table sticker is the PC-move gesture of «О-4» and is left to the homing hook, anything else goes to the server, whose refusal names the repair. The badge (`PMB.` + a token) joins as a fourth answer.
 
+## The pick by order and the card after a scan («У-4», «У-4a»)
+
+The rules live in `docs/orders.md` («The pick by order at assembly»); this is what the floor sees.
+
+- **The assembly table picks a run from an order.** Two tabs on `/station/<code>` — «За замовленням» (opened by default when an order is in work) and «За виробом» (the article list as before). With `assembly_pick_mode = order` the second tab is gone and an empty list reads «Замовлень у роботі немає — зверніться до бригадира.» Each order shows its number, customer, the customer's number, the due date and, when the shelf is short, the stock sentence; each article shows its thumbnail and «залишилось N з M». The list is polled every 30 s.
+- **Either tab opens the same confirmation card** (`RunConfirmCard.tsx`): the model turning for twelve seconds (else the photo, else «Моделі й фото цього виробу ще немає.»), the article, the order line, a row to tick per fact the bench can check (the cell code on the box, the holder's S×P count, the look), the quantity, «Друкувати N етикеток» — disabled until every row is ticked — and «Ні, інший виріб». The ticks reset each time the card opens and after every printed run.
+- **Every station draws the article after every scan** (`LastScanFeedback.tsx`): the model or the photo, «Присвоєно № …» or «№ … — {stage}», «Перевірте: той самий виріб?». A pack of another article than the scan before it on this station today draws «Інший виріб, ніж попередній: було A, зараз B» (`scanWatch.ts`); it never refuses. The first pack after a printed run holds «Перший виріб партії: звірте з моделлю» until the next scan.
+- **The phone** shows the same card on «Стіл» («Останнє сканування», `LatestScanCard.tsx`), polling every 10 s while the page is on screen; a phone in a pocket asks nothing.
+- **The station reads the catalogue's media with its kiosk cookie on the LAN** — the instructions' reader (`instruction_reader`) gates the two catalogue routes too.
+
 ## The kiosk-password rule
 
 One password unlocks every wall tablet and every station. It lives in the `kiosk_settings` row and is changed on «Принтери та формати» → «Пароль планшетів» (`docs/auth.md`, «The kiosk password»).

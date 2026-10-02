@@ -40,7 +40,7 @@ from core.ratelimit import RateLimit, client_ip
 from core.security import RequirePermission, get_current_user, kiosk_token_is_valid
 from database.config import get_db
 from database.models import Worker
-from services import canvas_service, production_reads
+from services import canvas_service, order_reads, production_reads
 from services import production_service as production
 
 router = APIRouter(prefix="/api/v1/production", tags=["production"])
@@ -144,6 +144,12 @@ class UnitsBody(BaseModel):
     # Whom the station screen drew as holding this table. A table that changed
     # hands since is answered, not credited to the newcomer («О-9»).
     expected_worker_id: int | None = None
+    # The pick by order («У-4»): the run's units carry it. Absent = «За виробом».
+    order_id: int | None = None
+
+
+class PickModeBody(BaseModel):
+    mode: str
 
 
 class ReprintBody(BaseModel):
@@ -268,6 +274,15 @@ async def get_station(code: str, db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(await production.station_view(db, code))
 
 
+@router.get("/station/{code}/orders", dependencies=[_station])
+async def get_station_orders(code: str, db: AsyncSession = Depends(get_db)) -> dict:
+    """The orders in work for the assembly picker («У-4»), with the pick mode.
+
+    `code` names the screen asking; every assembly table reads the same queue.
+    """
+    return _ok(await order_reads.station_orders(db))
+
+
 @router.get("/batteries", dependencies=[_station])
 async def get_station_batteries(db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(await production.station_batteries(db))
@@ -307,6 +322,7 @@ async def create_units(body: UnitsBody, db: AsyncSession = Depends(get_db)) -> d
             body.battery_id,
             body.quantity,
             expected_worker_id=body.expected_worker_id,
+            order_id=body.order_id,
         )
     )
 
@@ -570,6 +586,14 @@ async def put_idle_threshold(
     body: IdleThresholdBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
 ) -> dict:
     return _ok(await production.set_idle_threshold(db, body.minutes, user))
+
+
+@router.put("/pick-mode")
+async def put_pick_mode(
+    body: PickModeBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> dict:
+    """«Лише за замовленням» or both («У-4») — the owner's switch, the foreman's card."""
+    return _ok(await production.set_pick_mode(db, body.mode, user))
 
 
 @router.get("/settings", dependencies=[Depends(_view)])

@@ -35,6 +35,7 @@ import pytest
 from sqlalchemy import select
 
 from core.errors import ValidationError
+from core.security import create_kiosk_token
 from database.models import BatteryCell, BatteryConfig, CatalogMedia, Material
 from services import catalog_media_service as media
 
@@ -992,7 +993,10 @@ class TestTheRoutes:
     """Who may read, who may write, and what comes back over the wire."""
 
     @pytest.mark.asyncio
-    async def test_a_stranger_may_not_read(self, client, db):
+    async def test_a_stranger_may_not_read(self, client, db, monkeypatch):
+        # A plant with a kiosk password set: without one, the station rule
+        # lets any LAN device through, as the instructions' reader does («У-4»).
+        monkeypatch.setenv("TABLET_KIOSK_PASSWORD", "correct-horse-battery")
         battery = await _a_battery(db)
         response = await client.get(f"/api/v1/catalog/battery/{battery.id}/model3d")
         assert response.status_code == 401
@@ -1019,6 +1023,44 @@ class TestTheRoutes:
         assert response.headers["content-type"] == media.MODEL_CONTENT_TYPE
         assert "immutable" in response.headers["cache-control"]
         assert response.headers["vary"] == "Accept-Encoding"
+
+    @pytest.mark.asyncio
+    async def test_a_station_on_the_lan_reads_the_model_and_its_thumbnail(
+        self, client, db, monkeypatch
+    ):
+        """«У-4»: the assembly card and the card after a scan draw the model."""
+        monkeypatch.setenv("TABLET_KIOSK_PASSWORD", "correct-horse-battery")
+        battery = await _a_battery(db)
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        await media.store(
+            db,
+            owner_kind="battery",
+            owner_id=battery.id,
+            kind="model3d",
+            prepared=prepared,
+            actor_name="Тест",
+        )
+        kiosk = {"Cookie": f"kiosk_token={create_kiosk_token()}"}
+        url = f"/api/v1/catalog/battery/{battery.id}/model3d"
+
+        assert (await client.get(url, headers=kiosk)).status_code == 200
+        thumb = await client.get(f"{url}/thumb", headers=kiosk)
+        assert thumb.status_code in (200, 404), thumb.text
+
+        off_lan = await client.get(url, headers={**kiosk, "X-Forwarded-For": "203.0.113.7"})
+        assert off_lan.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_a_station_cannot_write(self, client, db, monkeypatch):
+        monkeypatch.setenv("TABLET_KIOSK_PASSWORD", "correct-horse-battery")
+        battery = await _a_battery(db)
+        kiosk = {"Cookie": f"kiosk_token={create_kiosk_token()}"}
+        response = await client.post(
+            f"/api/v1/catalog/battery/{battery.id}/model3d",
+            files={"file": ("pack.glb", a_pack(), "model/gltf-binary")},
+            headers=kiosk,
+        )
+        assert response.status_code == 401
 
     @pytest.mark.asyncio
     async def test_a_client_that_cannot_take_gzip_gets_it_decompressed(

@@ -262,6 +262,35 @@ export const StationViewSchema = z.object({
 export type StationView = z.infer<typeof StationViewSchema>;
 
 /**
+ * The digests of an article's photo and model («У-4»). The shape of the
+ * catalog's own `CatalogMediaSchema`, declared again here for the reason the
+ * note above `StationBatterySchema` gives: a station screen must not pull
+ * another api module's schema at runtime.
+ */
+const BatteryMediaSchema = z.object({
+    photo: z.string().nullable(),
+    model3d: z.string().nullable(),
+    model3d_thumb: z.string().nullable(),
+});
+
+/**
+ * The article as a bench checks it by hand («У-4»): the cell code the box in
+ * front of the assembler carries, the S×P count of the holder, and the
+ * picture. Every scan answers with it, and the station's orders carry it per
+ * item, so the card is drawn without a second request.
+ */
+export const BatteryCardSchema = z.object({
+    id: z.number().int(),
+    name: z.string(),
+    display_name: z.string().nullable(),
+    cell_code: z.string().nullable(),
+    cells_series: z.number().int().nullable(),
+    cells_parallel: z.number().int().nullable(),
+    media: BatteryMediaSchema,
+});
+export type BatteryCard = z.infer<typeof BatteryCardSchema>;
+
+/**
  * What a scan or a test verdict produced.
  *
  * `message` is the station's own sentence — «Зараховано: …» or the warning
@@ -278,6 +307,9 @@ export const ScanResultSchema = z.object({
         })
         .nullable(),
     message: z.string(),
+    /** The card of the article just scanned («У-4»). Optional so an answer
+        from a server before the field still parses. */
+    battery: BatteryCardSchema.nullable().optional(),
 });
 export type ScanResult = z.infer<typeof ScanResultSchema>;
 
@@ -348,6 +380,8 @@ const RunOutcomeSchema = {
 export const CreateUnitsResultSchema = z.object({
     units: z.array(z.object({ serial: z.string() })),
     battery: CurrentBatterySchema,
+    /** The order the run was picked by («У-4»); null on «За виробом». */
+    order_id: z.number().int().nullable().optional(),
     ...RunOutcomeSchema,
 });
 export type CreateUnitsResult = z.infer<typeof CreateUnitsResultSchema>;
@@ -498,8 +532,12 @@ export const ProductionSettingsSchema = z.object({
     /** «Р-18»: how long a bound person may go without a scan before the foremen
         are told. Optional only so a cached answer from before the field parses. */
     idle_after_minutes: z.number().int().optional(),
+    /** «У-4»: «both» offers «За виробом» beside the orders, «order» only the
+        orders. Optional for the same reason as the field above. */
+    assembly_pick_mode: z.enum(['both', 'order']).optional(),
 });
 export type ProductionSettings = z.infer<typeof ProductionSettingsSchema>;
+export type PickMode = 'both' | 'order';
 
 export const DefectShelfUnitSchema = UnitViewSchema.extend({
     defect_at: z.string(),
@@ -803,8 +841,46 @@ export const StationBatterySchema = z.object({
     cell_code: z.string().nullable(),
     display_name: z.string().nullable(),
     norm_weld: z.number().int().nullable(),
+    /** «У-4»: what the confirmation card checks. Optional so an older server's
+        rows still parse — the card then shows the article alone. */
+    cells_series: z.number().int().nullable().optional(),
+    cells_parallel: z.number().int().nullable().optional(),
+    media: BatteryMediaSchema.nullable().optional(),
 });
 export type StationBattery = z.infer<typeof StationBatterySchema>;
+
+/**
+ * The orders in work as an assembly table picks them («У-4»), due first.
+ *
+ * `remaining` is the quantity less what is made, never below zero; a run
+ * over it is allowed and the card says what the spares are for. `mode` says
+ * whether «За виробом» is offered at all.
+ */
+export const StationOrderItemSchema = z.object({
+    battery_id: z.number().int(),
+    article: z.string(),
+    quantity: z.number().int(),
+    made: z.number().int(),
+    remaining: z.number().int(),
+    battery: BatteryCardSchema.nullable(),
+});
+export type StationOrderItem = z.infer<typeof StationOrderItemSchema>;
+
+export const StationOrderSchema = z.object({
+    id: z.number().int(),
+    customer: z.string(),
+    external_number: z.string().nullable(),
+    due_date: z.string().nullable(),
+    stock: z.object({ status: z.string(), sentence: z.string().nullable() }).nullable(),
+    items: z.array(StationOrderItemSchema),
+});
+export type StationOrder = z.infer<typeof StationOrderSchema>;
+
+export const StationOrdersSchema = z.object({
+    mode: z.enum(['both', 'order']),
+    orders: z.array(StationOrderSchema),
+});
+export type StationOrders = z.infer<typeof StationOrdersSchema>;
 
 /**
  * The testing station's defect picker (GET /defect-reasons) — the foreman
@@ -843,6 +919,8 @@ export interface CreateUnitsBody {
      * asserts nothing, the way `expected_occupant_id` does on a bind.
      */
     expected_worker_id?: number;
+    /** The order the run is picked by («У-4»); omitted on «За виробом». */
+    order_id?: number;
 }
 
 export interface ScanBody {
@@ -1291,6 +1369,12 @@ export const productionApi = {
         return validate(ProductionSettingsSchema, res.data, 'production/idle-threshold');
     },
 
+    /** «У-4»: «order» takes «За виробом» off every assembly table. */
+    setPickMode: async (mode: PickMode): Promise<ProductionSettings> => {
+        const res = await api.put<Envelope>(`${BASE}/pick-mode`, { mode });
+        return validate(ProductionSettingsSchema, res.data, 'production/pick-mode');
+    },
+
     /** Which printers a table may be sent to, and what prints when none is chosen. */
     getTablePrinters: async (): Promise<TablePrinterChoices> => {
         const res = await api.get<Envelope>(`${BASE}/printers`);
@@ -1500,6 +1584,12 @@ export const productionApi = {
     getStationBatteries: async (): Promise<StationBattery[]> => {
         const res = await api.get<Envelope>(`${BASE}/batteries`);
         return validateList(StationBatterySchema, res.data ?? [], 'production/batteries');
+    },
+
+    /** The orders an assembly table picks by («У-4»); behind the kiosk cookie. */
+    getStationOrders: async (code: string): Promise<StationOrders> => {
+        const res = await api.get<Envelope>(`${BASE}/station/${encodeURIComponent(code)}/orders`);
+        return validate(StationOrdersSchema, res.data, 'production/station/orders');
     },
 
     /** The testing station's reasons and stages, typed as the foreman picker already takes them. */

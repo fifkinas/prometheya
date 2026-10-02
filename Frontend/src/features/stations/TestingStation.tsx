@@ -6,6 +6,7 @@ import { productionApi, type StationView, type TestResultBody } from '@/api/prod
 import { productionKeys } from '@/api/queryKeys';
 import { Button, Modal, StatCard } from '@/components/ui';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
+import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { classifyScan } from './scans';
 import { CHOICE_BASE, CHOICE_OFF, CHOICE_ON, VERDICT_DEFECT, VERDICT_OK } from './stationStyles';
@@ -44,6 +45,7 @@ export default function TestingStation({ code, view }: TestingStationProps) {
     const [defectOpen, setDefectOpen] = useState(false);
     const [reason, setReason] = useState<string | null>(null);
     const [stage, setStage] = useState<string | null>(null);
+    const watchArticle = useArticleWatch(view.last_scan);
 
     const options = useQuery({
         queryKey: productionKeys.defectReasons(),
@@ -66,7 +68,9 @@ export default function TestingStation({ code, view }: TestingStationProps) {
         mutationFn: (body: VerdictVars) =>
             productionApi.testResult({ ...body, workplace_code: code }),
         onSuccess: (result) => {
-            setFeedback({ kind: 'result', result, at: Date.now() });
+            // «У-4»: a pack of another article than the one before is named.
+            const changedFrom = watchArticle(result);
+            setFeedback({ kind: 'result', result, at: Date.now(), changedFrom });
             setPending(null);
             closeDefect();
         },

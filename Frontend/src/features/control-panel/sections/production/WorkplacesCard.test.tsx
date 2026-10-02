@@ -46,6 +46,7 @@ vi.mock('@/api/production.api', async (importOriginal) => {
             seat: vi.fn(),
             releaseTable: vi.fn(),
             setIdleThreshold: vi.fn(),
+            setPickMode: vi.fn(),
         },
     };
 });
@@ -862,5 +863,64 @@ describe('WorkplacesCard, the idle threshold', () => {
             await screen.findByText('Введіть ціле число хвилин від 30 до 480.'),
         ).toBeInTheDocument();
         expect(productionApi.setIdleThreshold).not.toHaveBeenCalled();
+    });
+});
+
+describe('WorkplacesCard, the pick mode («У-4»)', () => {
+    it('turns the assembly pick to orders only and says what changed', async () => {
+        vi.mocked(productionApi.getSettings).mockResolvedValue({
+            current_battery: null,
+            assembly_pick_mode: 'both',
+        });
+        vi.mocked(productionApi.setPickMode).mockResolvedValue({
+            current_battery: null,
+            assembly_pick_mode: 'order',
+        });
+        renderPanel(true);
+        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+
+        const toggle = await screen.findByRole('switch', {
+            name: /Друк на збиранні лише за замовленням/,
+        });
+        await waitFor(() => expect(toggle).toBeEnabled());
+        expect(toggle).not.toBeChecked();
+        await userEvent.click(toggle);
+
+        await waitFor(() => expect(productionApi.setPickMode).toHaveBeenCalledWith('order'));
+        expect(
+            await screen.findByText('Столи збирання друкують лише за замовленням.'),
+        ).toBeInTheDocument();
+        expect(toggle).toBeChecked();
+    });
+
+    it('stays disabled against a server that does not send the mode', async () => {
+        renderPanel(true);
+        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+
+        expect(
+            await screen.findByRole('switch', { name: /Друк на збиранні лише за замовленням/ }),
+        ).toBeDisabled();
+    });
+
+    it("shows the server's sentence when the switch is refused", async () => {
+        vi.mocked(productionApi.getSettings).mockResolvedValue({
+            current_battery: null,
+            assembly_pick_mode: 'order',
+        });
+        vi.mocked(productionApi.setPickMode).mockRejectedValue(
+            new ApiError(403, { detail: 'Режим вибору змінює бригадир або керівник.' }),
+        );
+        renderPanel(true);
+        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+
+        const toggle = await screen.findByRole('switch', {
+            name: /Друк на збиранні лише за замовленням/,
+        });
+        await waitFor(() => expect(toggle).toBeChecked());
+        await userEvent.click(toggle);
+
+        expect(
+            await screen.findByText('Режим вибору змінює бригадир або керівник.'),
+        ).toBeInTheDocument();
     });
 });

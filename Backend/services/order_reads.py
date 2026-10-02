@@ -39,7 +39,7 @@ from database.models import (
     StageEvent,
     Worker,
 )
-from services import catalog_media_service, order_stock, productivity
+from services import catalog_media_service, order_stock, production_service, productivity
 
 logger = logging.getLogger(__name__)
 
@@ -352,6 +352,80 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
         else None
     )
     return view
+
+
+async def station_orders(db: AsyncSession) -> dict[str, Any]:
+    """The assembly picker's orders («У-4», 02.10.2026), in the queue's order.
+
+    Every assembly table sees the same queue: an order belongs to the plant,
+    not to a bench. `remaining` is the order's quantity less what is made
+    (`live`, the one definition), never below zero — a run over it is the
+    station's business to announce, not this read's. The stock answer is the
+    sentence only: the bench reads «не вистачає …» as a warning, never a
+    block, and the material lines stay on the order page.
+
+    `mode` rides along so the picker knows whether «За виробом» is offered
+    without a second request.
+    """
+    settings = await production_service.ensure_settings(db)
+    orders = list(
+        (
+            await db.execute(
+                select(ProductionOrder)
+                .where(ProductionOrder.status == "placed")
+                .options(_with_items())
+                .order_by(
+                    ProductionOrder.due_date.asc().nulls_last(),
+                    ProductionOrder.placed_at,
+                    ProductionOrder.id,
+                )
+                .limit(LIST_LIMIT)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    counts = await stage_counts(db, [o.id for o in orders])
+    stock = await order_stock.answers(db, orders)
+    batteries = {
+        item.battery.id: item.battery
+        for order in orders
+        for item in order.items
+        if item.battery is not None
+    }
+    cards = await production_service.battery_cards(db, batteries.values())
+    rows = []
+    for order in orders:
+        by_battery = counts.get(order.id, {})
+        answer = stock.get(order.id)
+        items = []
+        for item in order.items:
+            made = live(by_battery.get(item.battery_id, {}))
+            items.append(
+                {
+                    "battery_id": item.battery_id,
+                    "article": article(item),
+                    "quantity": item.quantity,
+                    "made": made,
+                    "remaining": max(0, item.quantity - made),
+                    "battery": cards.get(item.battery_id),
+                }
+            )
+        rows.append(
+            {
+                "id": order.id,
+                "customer": order.customer,
+                "external_number": order.external_number,
+                "due_date": _iso(order.due_date),
+                "stock": (
+                    {"status": answer["status"], "sentence": answer["sentence"]}
+                    if answer is not None
+                    else None
+                ),
+                "items": items,
+            }
+        )
+    return {"mode": settings.assembly_pick_mode, "orders": rows}
 
 
 def _order_span(order: ProductionOrder) -> tuple[date, date]:

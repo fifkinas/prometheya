@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import type { ScanEvent, ScanResult } from '@/api/production.api';
 import { Card } from '@/components/ui';
 import { eventStageLabel } from '@/features/production/stageLabels';
+import BatteryPreview from './BatteryPreview';
 import { FEEDBACK_SERIAL, TONE_TEXT, type FeedbackTone } from './stationStyles';
 
 /**
@@ -10,9 +11,21 @@ import { FEEDBACK_SERIAL, TONE_TEXT, type FeedbackTone } from './stationStyles';
  *
  * `at` is when it arrived here, and it is what restarts the colour hold: the
  * same serial refused twice in a row is two events on the screen, not one.
+ *
+ * `changedFrom` and `firstOfRun` are decided by the station when the answer
+ * arrives («У-4»), not here in render: the article before is a fact about the
+ * sequence of answers, which this card does not keep.
  */
 export type StationFeedback =
-    | { kind: 'result'; result: ScanResult; at: number }
+    | {
+          kind: 'result';
+          result: ScanResult;
+          at: number;
+          /** The previous accepted scan's article, when it was another one. */
+          changedFrom?: string | null | undefined;
+          /** The first pack scanned of the run this table has just printed. */
+          firstOfRun?: boolean | undefined;
+      }
     | { kind: 'refusal'; serial: string; message: string; at: number };
 
 // Long enough to be seen from the next table, short enough that the colour
@@ -99,6 +112,12 @@ interface LastScanFeedbackProps {
  * serial large enough to be compared with a label. The colour holds for a
  * second and the figure returns to ink; the sentence under it keeps its tone
  * until the next scan replaces it.
+ *
+ * Since «У-4» (02.10.2026) an accepted scan also draws the article it was —
+ * the model, else the photo — with «Перевірте: той самий виріб?»: a run is one
+ * article, so the picture after pack N is the reference for pack N + 1. When
+ * the article differs from the scan before, a band says which two, and it
+ * stays until the next scan.
  */
 export default function LastScanFeedback({ feedback, lastScan }: LastScanFeedbackProps) {
     const [fadedAt, setFadedAt] = useState<number | null>(null);
@@ -111,6 +130,8 @@ export default function LastScanFeedback({ feedback, lastScan }: LastScanFeedbac
 
     const shown = shownOf(feedback, lastScan);
     const held = feedback !== null && fadedAt !== feedback.at;
+    const accepted = feedback?.kind === 'result' ? feedback : null;
+    const card = accepted?.result.battery ?? null;
 
     return (
         <Card padding="lg" className="flex flex-col gap-3">
@@ -147,6 +168,16 @@ export default function LastScanFeedback({ feedback, lastScan }: LastScanFeedbac
                                 {shown.message}
                             </p>
                         )}
+                        {accepted?.changedFrom && (
+                            <p className="rounded-2xl bg-warning/10 px-4 py-3 text-xl font-semibold text-warning">
+                                {`Інший виріб, ніж попередній: було ${accepted.changedFrom}, зараз ${accepted.result.unit.battery_name}`}
+                            </p>
+                        )}
+                        {accepted?.firstOfRun && (
+                            <p className="rounded-2xl bg-accent/10 px-4 py-3 text-xl font-semibold text-ink">
+                                Перший виріб партії: звірте з моделлю
+                            </p>
+                        )}
                     </>
                 ) : (
                     <p className="text-2xl text-ink-muted">
@@ -154,6 +185,22 @@ export default function LastScanFeedback({ feedback, lastScan }: LastScanFeedbac
                     </p>
                 )}
             </section>
+
+            {accepted && card && (
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+                    <div className="min-w-0 sm:w-80 sm:shrink-0">
+                        <BatteryPreview batteryId={card.id} name={card.name} media={card.media} />
+                    </div>
+                    <div className="flex flex-col gap-2 text-xl">
+                        <p className="text-ink">
+                            {accepted.result.event.stage === 'assembled'
+                                ? `Присвоєно № ${accepted.result.unit.serial}`
+                                : `№ ${accepted.result.unit.serial} — ${eventStageLabel(accepted.result.event.stage)}`}
+                        </p>
+                        <p className="font-semibold text-ink">Перевірте: той самий виріб?</p>
+                    </div>
+                </div>
+            )}
         </Card>
     );
 }

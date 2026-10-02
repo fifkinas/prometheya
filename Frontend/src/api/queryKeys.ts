@@ -443,6 +443,9 @@ export const productionKeys = {
     seatable: () => ['production', 'seatable'] as const,
     /** The assembly station's article picker (GET /production/batteries). */
     batteries: () => ['production', 'batteries'] as const,
+    /** The orders an assembly table picks by («У-4»). Under `all`, so the
+        `production` topic's refetch moves it with the rest of the floor. */
+    stationOrders: (code: string) => ['production', 'station-orders', code] as const,
     /** The testing station's defect picker (GET /production/defect-reasons). */
     defectReasons: () => ['production', 'defect-reasons'] as const,
     /** What the phone shows at `/w/:code` before any button. */

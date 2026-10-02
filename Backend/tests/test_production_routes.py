@@ -309,8 +309,13 @@ async def test_the_shift_lead_views_and_manages(client, db, make_worker, auth_co
 
     assert listed.status_code == 200, listed.text
     assert settings.status_code == 200, settings.text
-    # «Р-18» added the idle threshold: the panel's «Столи» card reads it here.
-    assert set(settings.json()["data"]) == {"current_battery", "idle_after_minutes"}
+    # «Р-18» added the idle threshold: the panel's «Столи» card reads it here;
+    # «У-4» the pick mode, the switch beside it.
+    assert set(settings.json()["data"]) == {
+        "current_battery",
+        "idle_after_minutes",
+        "assembly_pick_mode",
+    }
     row = listed.json()["data"][0]
     # «М-6» widened the row: the panel now chooses which machine a table prints
     # on, so the table has to say which one it points at and what that machine
@@ -697,7 +702,12 @@ async def test_the_station_reads_active_cards_in_the_foreman_shape(client, db):
         "cell_code",
         "display_name",
         "norm_weld",
+        # The confirmation card's facts («У-4»): the scheme and the model.
+        "cells_series",
+        "cells_parallel",
+        "media",
     }
+    assert row["media"] == {"photo": None, "model3d": None, "model3d_thumb": None}
 
 
 async def test_the_station_reads_the_reasons_still_in_use(client, db):

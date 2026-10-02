@@ -12,7 +12,8 @@ this file describes what is built and grows with each item.
 | У-2 | the order: placed, corrected, shipped, cancelled; the files; the word to everyone | on dev |
 | У-6 | the components: totals from the bill of material, the stock answer, «Довеземо до», arrivals booked to an order | on dev |
 | У-3 (+У-3a, У-3b) | the bar by stage, the date by each article's tempo and the queue, the export, productivity per person × stage | on dev |
-| У-4, У-5, У-7 | pick by order, norm clock, write-off by scan | planned |
+| У-4 (+У-4a) | the pick by order at assembly, the confirmation card with ticks, the model after every scan | on dev |
+| У-5, У-7 | norm clock, write-off by scan | planned |
 
 ## The rows
 
@@ -188,6 +189,54 @@ absent, not a row of zeros) and the defects ВТК traced back to them; it is a
 named person's days and needs `VIEW_ALL_LOGS`, the rule of every named-person
 read on that router. Both answer `?format=xlsx`. On screen: «Огляд →
 Виробництво → Люди → За період», a name opens the card.
+
+## The pick by order at assembly («У-4», «У-4a»)
+
+**The mode.** `production_settings.assembly_pick_mode` ∈ `both` (the default)
+and `order`, switched on «Огляд → Виробництво → Столи» («Друк на збиранні лише
+за замовленням», `PUT /production/pick-mode`, `MANAGE_PRODUCTION`). In `order`
+mode a run without an order is refused on the station and on the phone's «Стіл»
+alike («Друк лише за замовленням: виберіть замовлення…»); the switch is the
+owner's word and is never flipped by a deploy.
+
+**The station's orders.** `GET /production/station/{code}/orders` (the station
+gate) — `{mode, orders}`: the placed orders, due first, each with its stock
+word and its items as `{battery_id, article, quantity, made, remaining,
+battery}`. `made` is `order_reads.live_units` — the definition the order page
+and a correction share — and `battery` is the card the confirmation needs (the
+cell, the scheme, the media digests). The station polls it every 30 s; there is
+no socket for it.
+
+**The run.** `POST /production/units` takes `order_id`; an order that is not
+`placed` is refused («Замовлення № {n} вже відвантажено або скасовано»), so is
+an article the order does not hold, and a run
+over what is left is allowed — spares are part of a run, and the card says what
+they are for («{n} понад замовлення — на брак»). The pick «За виробом» leaves
+`order_id` empty. The mint has no actor, so the order is named in the server's
+log line of the run, not in the journal.
+
+**The confirmation card.** One row to tick per fact the card has — «Комірки на
+столі — {cell}», «Холдер — {S}S{P}P, {S×P} комірок», «Виріб на вигляд як
+модель» (or «…як на фото»); a card with neither a cell nor a scheme asks about
+the article itself. «Друкувати {N} етикеток» stays disabled, with «Підтвердіть
+{k} пункти вище» under it, until every row is ticked; the ticks reset each time
+the card opens, after every printed run too. The quantity opens on what the
+order still needs, at most 200. The model turns for twelve seconds and stops.
+
+**After every scan.** The scan answer carries `battery` (the same card), and
+every station draws it under the result line: the model or the photo,
+«Присвоєно № {serial}» on the assembly scan or «№ {serial} — {stage}», and
+«Перевірте: той самий виріб?». A pack of another article than the scan before
+it draws a band «Інший виріб, ніж попередній: було {A}, зараз {B}» — a line,
+never a refusal. The first pack scanned after a printed run holds «Перший виріб
+партії: звірте з моделлю» until the next scan (page state, forgotten on
+reload). The phone's «Стіл» tab draws the same card from
+`own_production.latest`, polling every 10 s while the page is visible.
+
+**The media.** The two catalogue reads (`/api/v1/catalog/{kind}/{id}/{media}`
+and `…/thumb`) admit a worker cookie or the station's kiosk cookie on the plant
+LAN (`catalog_media_reader = instruction_reader`); the immutable cache behind
+the `?v=` digest stays, so fifty scans of one article fetch the model once.
 
 ## The word to everyone
 

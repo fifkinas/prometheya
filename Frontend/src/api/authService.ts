@@ -9,6 +9,7 @@ import {
     type WorkerRequestKind,
 } from '@/api/payments.schema';
 import {
+    BatteryCardSchema,
     BindResultSchema,
     CurrentBatterySchema,
     HallItemSchema,
@@ -376,6 +377,19 @@ export const MyProductionSchema = z.object({
         .optional(),
     /** The median between their own scans («П-6»); null under two intervals. */
     tempo: TempoSchema.nullable().optional(),
+    /**
+     * The newest scan of the day with its article's card («У-4»): what the
+     * «Стіл» tab draws the way the station does. Optional for an older server.
+     */
+    latest: z
+        .object({
+            serial: z.string(),
+            stage: z.string(),
+            scanned_at: z.string(),
+            battery: BatteryCardSchema,
+        })
+        .nullable()
+        .optional(),
     norm: z.object({
         percent: z.number().nullable(),
         without_norm: z.number().int(),

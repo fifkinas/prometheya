@@ -1,0 +1,160 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+
+import RunConfirmCard from './RunConfirmCard';
+import { checkRows, labelsAfterVerb, pointsWord, type RunSubject } from './runSubject';
+
+vi.mock('@/features/catalog-media/ModelViewer', () => ({
+    default: ({ url }: { url: string }) => <div data-testid="model-viewer">{url}</div>,
+}));
+
+const SUBJECT: RunSubject = {
+    key: 'battery:12',
+    batteryId: 12,
+    name: 'PRO-13S4P-21700-EVE50E-01',
+    displayName: 'Велобатарея 13S4P',
+    cellCode: 'EVE50E',
+    series: 13,
+    parallel: 4,
+    media: null,
+    order: null,
+};
+
+function renderCard(subject: RunSubject = SUBJECT) {
+    const onPrint = vi.fn();
+    const onDismiss = vi.fn();
+    render(
+        <RunConfirmCard
+            subject={subject}
+            printing={false}
+            error={null}
+            onPrint={onPrint}
+            onDismiss={onDismiss}
+        />,
+    );
+    return { onPrint, onDismiss };
+}
+
+describe('checkRows — what the bench ticks («У-4a»)', () => {
+    it('asks about the cells, the holder and the look when the card has them', () => {
+        expect(
+            checkRows({ ...SUBJECT, media: { photo: 'p', model3d: 'm', model3d_thumb: null } }),
+        ).toEqual([
+            'Комірки на столі — EVE50E',
+            'Холдер — 13S4P, 52 комірки',
+            'Виріб на вигляд як модель',
+        ]);
+    });
+
+    it('asks about the photo when there is no model', () => {
+        expect(
+            checkRows({ ...SUBJECT, media: { photo: 'p', model3d: null, model3d_thumb: null } }),
+        ).toContain('Виріб на вигляд як на фото');
+    });
+
+    it('asks about the article itself when the card names no cell and no scheme', () => {
+        expect(checkRows({ ...SUBJECT, cellCode: null, series: null, parallel: null })).toEqual([
+            'Виріб — PRO-13S4P-21700-EVE50E-01',
+        ]);
+    });
+
+    it('counts the holder in the right plural', () => {
+        expect(checkRows({ ...SUBJECT, cellCode: null, series: 1, parallel: 1 })).toEqual([
+            'Холдер — 1S1P, 1 комірка',
+        ]);
+        expect(checkRows({ ...SUBJECT, cellCode: null, series: 3, parallel: 4 })).toEqual([
+            'Холдер — 3S4P, 12 комірок',
+        ]);
+    });
+
+    it('declines the labels and the points', () => {
+        expect([1, 2, 5, 11, 21, 22, 112].map(labelsAfterVerb)).toEqual([
+            'етикетку',
+            'етикетки',
+            'етикеток',
+            'етикеток',
+            'етикетку',
+            'етикетки',
+            'етикеток',
+        ]);
+        expect([1, 3, 7].map(pointsWord)).toEqual(['пункт', 'пункти', 'пунктів']);
+    });
+});
+
+describe('RunConfirmCard', () => {
+    it('prints only after every row is ticked, and says how many are left', async () => {
+        const user = userEvent.setup();
+        const { onPrint } = renderCard();
+
+        const print = screen.getByRole('button', { name: 'Друкувати 1 етикетку' });
+        expect(print).toBeDisabled();
+        expect(screen.getByText('Підтвердіть 2 пункти вище')).toBeInTheDocument();
+
+        const cells = screen.getByRole('checkbox', { name: 'Комірки на столі — EVE50E' });
+        await user.click(cells);
+        await user.click(cells);
+        expect(cells).toHaveAttribute('aria-checked', 'false');
+        expect(screen.getByText('Підтвердіть 2 пункти вище')).toBeInTheDocument();
+
+        await user.click(cells);
+        await user.click(screen.getByRole('checkbox', { name: 'Холдер — 13S4P, 52 комірки' }));
+        expect(screen.queryByText(/Підтвердіть/)).not.toBeInTheDocument();
+        await user.click(print);
+
+        expect(onPrint).toHaveBeenCalledWith(1);
+    });
+
+    it('says when a run asks for more than one roll allows', () => {
+        renderCard();
+
+        fireEvent.change(screen.getByLabelText('Кількість етикеток'), { target: { value: '250' } });
+
+        expect(screen.getByRole('alert')).toHaveTextContent('Не більше 200 етикеток за раз.');
+        expect(screen.getByRole('button', { name: 'Друкувати етикетки' })).toBeDisabled();
+    });
+
+    it('steps the quantity inside 1..200', async () => {
+        const user = userEvent.setup();
+        renderCard();
+
+        expect(screen.getByRole('button', { name: 'Менше на одну' })).toBeDisabled();
+        await user.click(screen.getByRole('button', { name: 'Більше на одну' }));
+        expect(screen.getByLabelText('Кількість етикеток')).toHaveValue('2');
+
+        fireEvent.change(screen.getByLabelText('Кількість етикеток'), { target: { value: '200' } });
+        expect(screen.getByRole('button', { name: 'Більше на одну' })).toBeDisabled();
+    });
+
+    it('opens on what the order still needs, capped at one run', () => {
+        renderCard({ ...SUBJECT, order: { id: 41, remaining: 1500 } });
+
+        expect(screen.getByText('Замовлення № 41 · залишилось 1 500')).toBeInTheDocument();
+        expect(screen.getByLabelText('Кількість етикеток')).toHaveValue('200');
+        expect(screen.queryByText(/понад замовлення/)).not.toBeInTheDocument();
+    });
+
+    it('shows the display name under the article and the refusal in place', () => {
+        render(
+            <RunConfirmCard
+                subject={SUBJECT}
+                printing={false}
+                error="Принтер не відповідає"
+                onPrint={vi.fn()}
+                onDismiss={vi.fn()}
+            />,
+        );
+
+        expect(screen.getByText('Велобатарея 13S4P')).toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent('Принтер не відповідає');
+    });
+
+    it('lets the assembler say it is the wrong article', async () => {
+        const user = userEvent.setup();
+        const { onDismiss } = renderCard();
+
+        await user.click(screen.getByRole('button', { name: 'Ні, інший виріб' }));
+
+        expect(onDismiss).toHaveBeenCalledOnce();
+    });
+});

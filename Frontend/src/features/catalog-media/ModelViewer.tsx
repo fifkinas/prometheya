@@ -14,6 +14,14 @@ export interface ModelViewerProps {
      * from re-uploading the same picture every time somebody opens a card.
      */
     onSnapshot?: ((snapshot: File) => void) | undefined;
+    /** Turn slowly for the first seconds — the station's cards («У-4»). */
+    autoRotate?: boolean | undefined;
+    /**
+     * The station's shape: the model and nothing else. No layer switches and
+     * no «Початковий вигляд» — at a bench the model is a reference to compare
+     * a pack against, not a drawing to take apart.
+     */
+    compact?: boolean | undefined;
 }
 
 /**
@@ -29,17 +37,24 @@ export interface ModelViewerProps {
  * off the layer codes the server wrote into the file at upload — never off
  * CAD names, which `GLTFLoader` sanitises on the way in.
  */
-export default function ModelViewer({ url, onSnapshot }: ModelViewerProps) {
+export default function ModelViewer({
+    url,
+    onSnapshot,
+    autoRotate,
+    compact = false,
+}: ModelViewerProps) {
     const containerRef = useRef<HTMLDivElement>(null);
-    const scene = useModelScene({ containerRef, url, onSnapshot });
+    const scene = useModelScene({ containerRef, url, onSnapshot, autoRotate });
     const { status, error, warning, groups, hidden, shown, total, unplaced } = scene;
 
     return (
         <div className="flex flex-col gap-3">
-            <div className="relative h-72 w-full overflow-hidden rounded-lg border border-line bg-surface">
+            <div
+                className={`relative ${compact ? 'h-56' : 'h-72'} w-full overflow-hidden rounded-lg border border-line bg-surface`}
+            >
                 <div ref={containerRef} className="h-full w-full" aria-label="Тривимірна модель" />
 
-                {status === 'ready' && (
+                {status === 'ready' && !compact && (
                     <Button
                         variant="secondary"
                         size="sm"
@@ -73,7 +88,7 @@ export default function ModelViewer({ url, onSnapshot }: ModelViewerProps) {
                 <p className="text-xs text-danger">{warning}</p>
             )}
 
-            {status === 'ready' && groups.length > 0 && (
+            {status === 'ready' && !compact && groups.length > 0 && (
                 <div className="flex flex-col gap-2">
                     <div className="flex items-center justify-between gap-3">
                         <p className="text-xs text-ink-muted">

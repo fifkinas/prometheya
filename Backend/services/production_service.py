@@ -68,6 +68,8 @@ from database.models import (
     ErasedLabel,
     LabelRun,
     Printer,
+    ProductionOrder,
+    ProductionOrderItem,
     ProductionSettings,
     Specialization,
     StageEvent,
@@ -78,7 +80,7 @@ from database.models import (
     Workplace,
     WorkplaceBinding,
 )
-from services import unit_labels
+from services import catalog_media_service, unit_labels
 
 # One wording for «this post is out of use», shared with the post dictionary:
 # a foreman narrowing a table to a retired post must read the same sentence
@@ -258,6 +260,22 @@ TABLE_TAKEN = "Ваш стіл зайняв інший працівник. Ві�
 # and the button somebody pressed on it.
 TABLE_CHANGED_HANDS = "За столом тепер {name}. Оновіть сторінку і надрукуйте знову."
 TABLE_FREED = "Стіл уже нікому не закріплений. Оновіть сторінку і надрукуйте знову."
+
+# The pick by order («У-4», 02.10.2026). `both` until the owner says
+# «лише замовлення»; the two words are `ck_production_settings_pick_mode`'s.
+PICK_MODES = ("both", "order")
+PICK_MODE_UNKNOWN = (
+    "Режим вибору на збиранні — «за замовленням і за виробом» або «лише за замовленням»"
+)
+ORDER_NOT_PLACED = "Замовлення № {n} вже відвантажено або скасовано"
+NO_SUCH_ORDER = "Замовлення не знайдено — оновіть список замовлень"
+ITEM_NOT_IN_ORDER = (
+    "У замовленні № {n} немає виробу «{name}» — виберіть позицію зі списку замовлення"
+)
+ORDERS_ONLY = (
+    "Друк лише за замовленням: виберіть замовлення на вкладці «За замовленням» "
+    "на екрані стола складання"
+)
 NO_SUCH_RUN = "Такого запуску друку немає."
 RUN_ALREADY_WHOLE = "Цей запуск уже завершено — ненадрукованих етикеток немає."
 NOTHING_PRINTED = "Жодної етикетки не надруковано. {cause} Номери не створено — спробуйте ще раз."
@@ -418,6 +436,31 @@ def battery_dict(battery: BatteryConfig) -> dict[str, Any]:
         "norm": battery.norm,
         "norm_weld": battery.norm_weld,
     }
+
+
+def battery_card(battery: BatteryConfig, media: dict[str, str | None]) -> dict[str, Any]:
+    """What a person checks a pack against («У-4», 02.10.2026).
+
+    The article, the cell the box on the bench names, the S×P scheme the holder
+    is counted by, and the digests of the photo and the model — the catalogue's
+    `media` shape, so the screen builds the same `?v=` URLs the panel does.
+    """
+    return {
+        "id": battery.id,
+        "name": battery.name,
+        "display_name": battery.display_name,
+        "cell_code": battery.cell_code,
+        "cells_series": battery.cells_series,
+        "cells_parallel": battery.cells_parallel,
+        "media": media,
+    }
+
+
+async def battery_cards(db: AsyncSession, batteries: Iterable[BatteryConfig]) -> dict[int, Any]:
+    """battery id → its card, with one media query for all of them."""
+    rows = list(batteries)
+    versions = await catalog_media_service.versions_for(db, "battery", [b.id for b in rows])
+    return {b.id: battery_card(b, catalog_media_service.media_block(versions, b.id)) for b in rows}
 
 
 def unit_view(unit: BatteryUnit, battery_name: str) -> dict[str, Any]:
@@ -1120,7 +1163,31 @@ async def settings_view(db: AsyncSession) -> dict[str, Any]:
     return {
         "current_battery": battery_dict(battery) if battery else None,
         "idle_after_minutes": settings.idle_after_minutes,
+        "assembly_pick_mode": settings.assembly_pick_mode,
     }
+
+
+async def set_pick_mode(db: AsyncSession, mode: str, actor: Worker) -> dict[str, Any]:
+    """«За замовленням і за виробом» or «лише за замовленням» («У-4»).
+
+    The owner's switch («как только я скажу»), journaled like the idle
+    threshold, and every station repaints its picker on the signal.
+    """
+    if mode not in PICK_MODES:
+        raise ValidationError(PICK_MODE_UNKNOWN)
+    settings = await ensure_settings(db)
+    if settings.assembly_pick_mode != mode:
+        settings.assembly_pick_mode = mode
+        _journal(
+            db,
+            actor,
+            "Вибір на збиранні: лише за замовленням"
+            if mode == "order"
+            else "Вибір на збиранні: за замовленням і за виробом",
+        )
+        await db.commit()
+        await _notify(["production"], "settings")
+    return await settings_view(db)
 
 
 async def set_idle_threshold(db: AsyncSession, minutes: int, actor: Worker) -> dict[str, Any]:
@@ -1253,6 +1320,7 @@ async def create_units(
     actor: Worker | None = None,
     source: str = "station",
     expected_worker_id: int | None = None,
+    order_id: int | None = None,
 ) -> dict[str, Any]:
     """Mint `quantity` serials at an assembly table and print one label each.
 
@@ -1282,12 +1350,43 @@ async def create_units(
     asserts nothing — a wall that drew a free table and found somebody bound by
     the time the button was pressed still mints for them, which is the harmless
     direction of the race.
+
+    `order_id` is the pick by order («У-4», 02.10.2026): the run's units carry
+    it, and an order's progress is read from them and from nothing else. A
+    shipped or cancelled order is refused; a run over what the order still
+    needs is not — the spares go to the defect shelf, and the station says so
+    before the press. While `assembly_pick_mode` is `order` a run without one
+    is refused, on the phone's path too: «лише за замовленням» is the plant's
+    rule, not the wall's.
     """
     if not 1 <= quantity <= MAX_UNITS_PER_RUN:
         raise ValidationError(QUANTITY_RANGE)
     workplace = await _active_workplace(db, workplace_code)
     if workplace.station_kind != "assembly":
         raise ConflictError(MINT_ONLY_AT_ASSEMBLY.format(label=workplace.label_uk))
+
+    order: ProductionOrder | None = None
+    if order_id is not None:
+        order = await db.get(ProductionOrder, order_id)
+        if order is None:
+            raise NotFoundError(NO_SUCH_ORDER)
+        if order.status != "placed":
+            raise ConflictError(ORDER_NOT_PLACED.format(n=order.id))
+        if battery_id is None:
+            raise ValidationError(NO_CURRENT_BATTERY)
+        in_order = (
+            await db.execute(
+                select(ProductionOrderItem.id).where(
+                    ProductionOrderItem.order_id == order.id,
+                    ProductionOrderItem.battery_id == battery_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if in_order is None:
+            name = await db.scalar(select(BatteryConfig.name).where(BatteryConfig.id == battery_id))
+            raise ConflictError(ITEM_NOT_IN_ORDER.format(n=order.id, name=name or battery_id))
+    elif (await ensure_settings(db)).assembly_pick_mode == "order":
+        raise ConflictError(ORDERS_ONLY)
 
     battery: BatteryConfig | None
     if battery_id is not None:
@@ -1328,6 +1427,7 @@ async def create_units(
                 rework_pass=1,
                 created_at=now,
                 created_by_id=maker.id if maker is not None else None,
+                order_id=order.id if order is not None else None,
             )
             for serial in serials
         ]
@@ -1362,15 +1462,17 @@ async def create_units(
     await db.commit()
 
     logger.info(
-        "[PRODUCTION] Minted %s serials for %s at %s",
+        "[PRODUCTION] Minted %s serials for %s at %s%s",
         len(serials),
         snapshot["name"],
         workplace_code,
+        f" for order {order_id}" if order_id is not None else "",
     )
     await _notify([_station_topic(workplace.code), "production"], "units")
     return {
         "units": [{"serial": serial} for serial in serials],
         "battery": snapshot,
+        "order_id": order_id,
         "run_id": run_id,
         "printer_label": run.printer_label,
         "printed": run.printed,
@@ -2152,9 +2254,15 @@ async def erase_labels(
 async def _scan_result(
     db: AsyncSession, unit: BatteryUnit, event: StageEvent, worker: Worker | None, code: str
 ) -> dict[str, Any]:
-    battery_name = await _battery_name(db, unit.battery_id)
+    battery = await db.get(BatteryConfig, unit.battery_id)
+    assert battery is not None  # noqa: S101 — the unit's FK is RESTRICT
+    battery_name = battery.name
     return {
         "unit": unit_view(unit, battery_name),
+        # The card after every scan («У-4»): the screen and the phone draw the
+        # model of what was just scanned, so a pack of another article on the
+        # rack is seen at the scan rather than at testing.
+        "battery": (await battery_cards(db, [battery]))[battery.id],
         "event": _event_dict(
             event, unit.serial, battery_name, worker.full_name if worker else None, code
         ),
@@ -2906,6 +3014,9 @@ async def station_batteries(db: AsyncSession) -> list[dict[str, Any]]:
             .order_by(BatteryConfig.name)
         )
     ).all()
+    # The confirmation card («У-4») reads the scheme and the model from the
+    # same row, so a pick never needs a second request before it can be checked.
+    cards = await battery_cards(db, [battery for battery, _ in rows])
     return [
         {
             "id": str(battery.id),
@@ -2916,6 +3027,9 @@ async def station_batteries(db: AsyncSession) -> list[dict[str, Any]]:
             "cell_code": battery.cell_code,
             "display_name": battery.display_name,
             "norm_weld": battery.norm_weld,
+            "cells_series": battery.cells_series,
+            "cells_parallel": battery.cells_parallel,
+            "media": cards[battery.id]["media"],
         }
         for battery, manufacturer in rows
     ]

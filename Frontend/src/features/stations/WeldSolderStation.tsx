@@ -6,6 +6,7 @@ import { productionKeys } from '@/api/queryKeys';
 import { Button, Input, StatCard } from '@/components/ui';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
+import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { classifyScan } from './scans';
 import { useWedgeScanner } from './useWedgeScanner';
@@ -46,6 +47,7 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
     const inputRef = useRef<HTMLInputElement>(null);
     const lastSent = useRef(0);
     const lastShown = useRef(0);
+    const watchArticle = useArticleWatch(view.last_scan);
 
     const stage = STAGE_OF[kind];
     const stageWord = eventStageLabel(stage);
@@ -70,7 +72,10 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
             // Cleared only once the server took it, and only if the field
             // still holds that number: a refused one stays to be corrected.
             if (source === 'manual') setManual((now) => (now.trim() === serial ? '' : now));
-            if (isNewest(seq)) setFeedback({ kind: 'result', result, at: Date.now() });
+            if (!isNewest(seq)) return;
+            // «У-4»: a pack of another article on this rack is named, never refused.
+            const changedFrom = watchArticle(result);
+            setFeedback({ kind: 'result', result, at: Date.now(), changedFrom });
         },
         onError: (error, { serial, seq }) => {
             if (!isNewest(seq)) return;

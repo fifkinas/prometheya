@@ -37,10 +37,11 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import Worker
-from services import norms_service, production_reads
+from database.models import BatteryConfig, BatteryUnit, Worker
+from services import norms_service, production_reads, production_service
 
 # What a scan says to the person who made it.
 EVENT_FIELDS = (
@@ -75,6 +76,35 @@ def _norm_view(norm_day: norms_service.NormDay) -> dict[str, Any]:
             }
             for task in norm_day["tasks"]
         ],
+    }
+
+
+async def _latest_card(db: AsyncSession, events: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The person's newest scan of the day with the card of its article («У-4», 02.10.2026).
+
+    The «Стіл» tab draws it the way the station does — the model and
+    «Перевірте: той самий виріб?» — for a phone that is open at the bench. A
+    reprint is a label, not a pack, and is passed over. `events` comes newest
+    first.
+    """
+    newest = next((event for event in events if event["stage"] != "reprint"), None)
+    if newest is None:
+        return None
+    battery = (
+        await db.execute(
+            select(BatteryConfig)
+            .join(BatteryUnit, BatteryUnit.battery_id == BatteryConfig.id)
+            .where(BatteryUnit.serial == newest["serial"])
+        )
+    ).scalar_one_or_none()
+    if battery is None:
+        return None
+    card = (await production_service.battery_cards(db, [battery]))[battery.id]
+    return {
+        "serial": newest["serial"],
+        "stage": newest["stage"],
+        "scanned_at": newest["scanned_at"],
+        "battery": card,
     }
 
 
@@ -113,4 +143,5 @@ async def own_production(db: AsyncSession, worker: Worker, day: date) -> dict[st
         ),
         # «П-6»: the median between their own scans, or None under two intervals.
         "tempo": day_view["tempo"],
+        "latest": await _latest_card(db, day_view["events"]),
     }

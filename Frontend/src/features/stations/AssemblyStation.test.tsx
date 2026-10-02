@@ -1,17 +1,25 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/client';
 import {
     productionApi,
+    type BatteryCard,
+    type CreateUnitsResult,
     type StationBattery,
+    type StationOrders,
     type StationView,
     type UnitState,
 } from '@/api/production.api';
 import AssemblyStation from './AssemblyStation';
 import { makeQueryClient, makeScanResult, makeStationView } from './stationFixtures';
+
+// three.js has no WebGL in jsdom; the viewer's own tests are its business.
+vi.mock('@/features/catalog-media/ModelViewer', () => ({
+    default: ({ url }: { url: string }) => <div data-testid="model-viewer">{url}</div>,
+}));
 
 const BATTERIES: StationBattery[] = [
     {
@@ -35,6 +43,69 @@ const BATTERIES: StationBattery[] = [
         norm_weld: null,
     },
 ];
+
+const NO_ORDERS: StationOrders = { mode: 'both', orders: [] };
+
+/** A constructor article: a cell code and a scheme the bench can count. */
+const CARD: BatteryCard = {
+    id: 12,
+    name: 'PRO-3S4P-21700-EVE50E-01',
+    display_name: 'Велобатарея 3S4P',
+    cell_code: 'EVE50E',
+    cells_series: 3,
+    cells_parallel: 4,
+    media: { photo: null, model3d: null, model3d_thumb: null },
+};
+
+function ordersWith(card: BatteryCard, quantity: number, made: number): StationOrders {
+    return {
+        mode: 'both',
+        orders: [
+            {
+                id: 41,
+                customer: 'ТОВ «Дніпро»',
+                external_number: 'DN-7',
+                due_date: '2026-10-08',
+                stock: { status: 'short', sentence: 'Не вистачає: стрічка 4 м.' },
+                items: [
+                    {
+                        battery_id: card.id,
+                        article: card.name,
+                        quantity,
+                        made,
+                        remaining: Math.max(0, quantity - made),
+                        battery: card,
+                    },
+                ],
+            },
+        ],
+    };
+}
+
+function run(serials: string[], battery = { id: 9, name: '16S2P Scooter' }): CreateUnitsResult {
+    return {
+        units: serials.map((serial) => ({ serial })),
+        battery: {
+            id: battery.id,
+            name: battery.name,
+            display_name: null,
+            norm: 10,
+            norm_weld: null,
+        },
+        printer_label: 'Godex цех',
+        run_id: 501,
+        printed: null,
+        unprinted: [],
+        detail: null,
+    };
+}
+
+/** Tick every row the confirmation card asks about. */
+async function tickAll(user: ReturnType<typeof userEvent.setup>) {
+    for (const box of await screen.findAllByRole('checkbox')) {
+        if (box.getAttribute('aria-checked') !== 'true') await user.click(box);
+    }
+}
 
 /** A scanner's burst at whatever holds the focus, the way a wedge scanner types. */
 function scanBurst(serial: string, target: Element = document.body) {
@@ -79,6 +150,7 @@ describe('AssemblyStation', () => {
         vi.spyOn(productionApi, 'getUnitStates').mockImplementation((serials) =>
             Promise.resolve(unscanned(serials)),
         );
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(NO_ORDERS);
     });
 
     it('prints the chosen number of labels for the picked article', async () => {
@@ -96,7 +168,8 @@ describe('AssemblyStation', () => {
 
         await user.click(await screen.findByRole('button', { name: '13S4P Ebike' }));
         fireEvent.change(screen.getByLabelText('Кількість етикеток'), { target: { value: '3' } });
-        await user.click(screen.getByRole('button', { name: 'Друк 3 етикеток' }));
+        await user.click(screen.getByRole('checkbox', { name: 'Виріб — 13S4P Ebike' }));
+        await user.click(screen.getByRole('button', { name: 'Друкувати 3 етикетки' }));
 
         expect(createUnits).toHaveBeenCalledWith({
             workplace_code: 'asm_1',
@@ -135,7 +208,8 @@ describe('AssemblyStation', () => {
 
         // The current battery is the article until another card is picked.
         await screen.findByRole('button', { name: '16S2P Scooter' });
-        await user.click(screen.getByRole('button', { name: 'Друк 1 етикетки' }));
+        await tickAll(user);
+        await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
         expect(createUnits).toHaveBeenCalledWith({
             workplace_code: 'asm_1',
             battery_id: 9,
@@ -181,7 +255,8 @@ describe('AssemblyStation', () => {
         });
 
         await screen.findByRole('button', { name: '16S2P Scooter' });
-        await user.click(screen.getByRole('button', { name: 'Друк 1 етикетки' }));
+        await tickAll(user);
+        await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
 
         expect(createUnits).toHaveBeenCalledWith({
             workplace_code: 'asm_1',
@@ -280,7 +355,8 @@ describe('AssemblyStation', () => {
 
         await screen.findByRole('button', { name: '16S2P Scooter' });
         fireEvent.change(screen.getByLabelText('Кількість етикеток'), { target: { value: '3' } });
-        await user.click(screen.getByRole('button', { name: 'Друк 3 етикеток' }));
+        await tickAll(user);
+        await user.click(screen.getByRole('button', { name: 'Друкувати 3 етикетки' }));
 
         expect(await screen.findByText('Не відскановано')).toBeInTheDocument();
         expect(screen.getByText('Зібрано о 12:12')).toBeInTheDocument();
@@ -293,5 +369,152 @@ describe('AssemblyStation', () => {
         expect(
             screen.queryByRole('button', { name: 'Передрукувати 0000000033' }),
         ).not.toBeInTheDocument();
+    });
+
+    // ── «У-4»: the pick by order and the confirmation card ──────────────────
+
+    it('opens on the orders when one is in work and prints the run by it', async () => {
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 3));
+        const createUnits = vi
+            .spyOn(productionApi, 'createUnits')
+            .mockResolvedValue(run(['0000000017'], CARD));
+        const user = userEvent.setup();
+        renderStation();
+
+        await user.click(await screen.findByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }));
+
+        expect(screen.getByText('Замовлення № 41 · залишилось 7')).toBeInTheDocument();
+        expect(screen.getByText('Не вистачає: стрічка 4 м.')).toBeInTheDocument();
+        // What the bench can check by hand; no look row without a picture.
+        expect(screen.getAllByRole('checkbox').map((box) => box.textContent)).toEqual([
+            'Комірки на столі — EVE50E',
+            'Холдер — 3S4P, 12 комірок',
+        ]);
+        expect(screen.getByText('Моделі й фото цього виробу ще немає.')).toBeInTheDocument();
+        // The quantity opens on what the order still needs.
+        expect(screen.getByLabelText('Кількість етикеток')).toHaveValue('7');
+
+        const print = screen.getByRole('button', { name: 'Друкувати 7 етикеток' });
+        expect(print).toBeDisabled();
+        expect(screen.getByText('Підтвердіть 2 пункти вище')).toBeInTheDocument();
+        await user.click(screen.getByRole('checkbox', { name: 'Комірки на столі — EVE50E' }));
+        expect(screen.getByText('Підтвердіть 1 пункт вище')).toBeInTheDocument();
+        await user.click(screen.getByRole('checkbox', { name: 'Холдер — 3S4P, 12 комірок' }));
+        expect(print).toBeEnabled();
+        await user.click(print);
+
+        expect(createUnits).toHaveBeenCalledWith({
+            workplace_code: 'asm_1',
+            battery_id: 12,
+            quantity: 7,
+            order_id: 41,
+        });
+    });
+
+    it('allows a run over the order and says what the spares are for', async () => {
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 8));
+        const user = userEvent.setup();
+        renderStation();
+
+        await user.click(await screen.findByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }));
+        fireEvent.change(screen.getByLabelText('Кількість етикеток'), { target: { value: '5' } });
+
+        expect(screen.getByText('3 понад замовлення — на брак')).toBeInTheDocument();
+    });
+
+    it('asks for the ticks again every time the card opens', async () => {
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 0));
+        const user = userEvent.setup();
+        renderStation();
+
+        const item = await screen.findByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ });
+        await user.click(item);
+        await tickAll(user);
+        await user.click(screen.getByRole('button', { name: 'Ні, інший виріб' }));
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+
+        await user.click(item);
+        for (const box of screen.getAllByRole('checkbox')) {
+            expect(box).toHaveAttribute('aria-checked', 'false');
+        }
+    });
+
+    it('draws the model and asks about the look when the article has one', async () => {
+        const withModel: BatteryCard = {
+            ...CARD,
+            media: { photo: null, model3d: 'abc123', model3d_thumb: null },
+        };
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(withModel, 10, 0));
+        const user = userEvent.setup();
+        renderStation();
+
+        await user.click(await screen.findByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }));
+
+        expect(await screen.findByTestId('model-viewer')).toHaveTextContent(
+            '/api/v1/catalog/battery/12/model3d?v=abc123',
+        );
+        expect(
+            screen.getByRole('checkbox', { name: 'Виріб на вигляд як модель' }),
+        ).toBeInTheDocument();
+    });
+
+    it('offers only the orders when the plant picks by order alone', async () => {
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue({
+            mode: 'order',
+            orders: [],
+        });
+        renderStation();
+
+        expect(
+            await screen.findByText('Замовлень у роботі немає — зверніться до бригадира.'),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('tab', { name: 'За виробом' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: '16S2P Scooter' })).not.toBeInTheDocument();
+    });
+
+    it('holds a line over the first pack of the run it just printed', async () => {
+        vi.spyOn(productionApi, 'createUnits').mockResolvedValue(run(['0000000017', '0000000025']));
+        vi.spyOn(productionApi, 'scan').mockImplementation(({ serial }) =>
+            Promise.resolve(makeScanResult(serial, 'assembled')),
+        );
+        const user = userEvent.setup();
+        renderStation();
+
+        await screen.findByRole('button', { name: '16S2P Scooter' });
+        fireEvent.change(screen.getByLabelText('Кількість етикеток'), { target: { value: '2' } });
+        await tickAll(user);
+        await user.click(screen.getByRole('button', { name: 'Друкувати 2 етикетки' }));
+        await screen.findByText('0000000025');
+
+        scanBurst('0000000017');
+        expect(
+            await screen.findByText('Перший виріб партії: звірте з моделлю'),
+        ).toBeInTheDocument();
+
+        scanBurst('0000000025');
+        await waitFor(() =>
+            expect(
+                screen.queryByText('Перший виріб партії: звірте з моделлю'),
+            ).not.toBeInTheDocument(),
+        );
+    });
+
+    it('names the article change between two scans and still records the second', async () => {
+        const first = makeScanResult('0000000017', 'assembled');
+        const second = makeScanResult('0000000025', 'assembled');
+        second.unit = { ...second.unit, battery_id: 9, battery_name: '16S2P Scooter' };
+        vi.spyOn(productionApi, 'scan').mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+        renderStation();
+
+        scanBurst('0000000017');
+        expect(await screen.findByText('Зараховано: Коваленко Олег.')).toBeInTheDocument();
+        expect(screen.queryByText(/Інший виріб, ніж попередній/)).not.toBeInTheDocument();
+
+        scanBurst('0000000025');
+        expect(
+            await screen.findByText(
+                'Інший виріб, ніж попередній: було 13S4P Ebike, зараз 16S2P Scooter',
+            ),
+        ).toBeInTheDocument();
     });
 });

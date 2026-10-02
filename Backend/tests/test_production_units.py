@@ -301,6 +301,8 @@ async def test_the_units_route_answers_the_envelope(client, db, printer):
     assert set(data) == {
         "units",
         "battery",
+        # «У-4»: the order the run was picked by; null on «За виробом».
+        "order_id",
         "run_id",
         "printer_label",
         "printed",

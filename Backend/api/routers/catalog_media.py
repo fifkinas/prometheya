@@ -10,6 +10,13 @@ built on that being true: an assembler standing at a bench is not a director.
 The line is drawn at signed in. `public.py` is where routes without a session
 live, and this is not one of them.
 
+Since «У-4» (02.10.2026) the two READS also answer a station: the assembly
+card and the card after every scan draw the model of the article, and the
+wall screen holds only the kiosk cookie. The rule is the instructions' reader
+word for word — a signed-in person anywhere, else a valid kiosk cookie from
+the factory LAN — and it is that very dependency, not a copy, so the two doors
+cannot drift. Writing is untouched.
+
 Writing splits by what is being written to, and the split is the one
 `director.py:1357` already makes for material kinds: a battery card and a cell
 are the system's own catalogue (MANAGE_SYSTEM), while a material is the
@@ -30,6 +37,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.routers.instructions import Reader, instruction_reader
 from core.ratelimit import RateLimit
 from core.security import Permission, get_current_user, permissions_for
 from database.config import get_db
@@ -37,6 +45,9 @@ from database.models import CatalogMedia, Worker
 from services import catalog_media_service
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["catalog"])
+
+# A person signed in, or a station on the LAN with its kiosk cookie («У-4»).
+catalog_media_reader = instruction_reader
 
 # A month, and immutable, which is only safe because the URL carries `?v=` —
 # the first sixteen characters of the file's own sha256. Replacing the file
@@ -109,7 +120,7 @@ async def get_catalog_media(
     owner_id: int,
     kind: MediaKind,
     db: AsyncSession = Depends(get_db),
-    _viewer: Worker = Depends(get_current_user),
+    _viewer: Reader = Depends(catalog_media_reader),
 ) -> Response:
     """The stored photograph or model.
 
@@ -132,7 +143,7 @@ async def get_catalog_media_thumb(
     owner_id: int,
     kind: MediaKind,
     db: AsyncSession = Depends(get_db),
-    _viewer: Worker = Depends(get_current_user),
+    _viewer: Reader = Depends(catalog_media_reader),
 ) -> Response:
     """The 512-pixel thumbnail — always WebP, whatever the file behind it is.
 

@@ -11,6 +11,7 @@ import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatKyivMoment } from '@/features/workplace/kyivTime';
 import { todayKyivISO } from '@/lib/date';
+import LatestScanCard from './LatestScanCard';
 
 /** The route's own ceiling (`quantity: 1..200`), said here so the button can refuse first. */
 const MAX_UNITS = 200;
@@ -214,6 +215,8 @@ export function TableTab({ table, onReleased }: TableTabProps) {
                     </p>
                 )}
             </Card>
+
+            <LatestScanCard />
 
             {isAssembly ? (
                 <>
