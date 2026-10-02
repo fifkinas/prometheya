@@ -8,14 +8,14 @@ a rework never re-assembles a pack. «ВТК» and no stage name nobody.
 """
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import text
 
 from core.defects import QC_STAGE, producer_stage
 from core.serials import mint_serial
-from core.timeutils import now_kyiv, today_kyiv
+from core.timeutils import start_of_day_kyiv, today_kyiv
 from database.models import BatteryConfig, BatteryUnit, StageEvent, TaskType
 from services import production_reads, self_production
 from services.norms_service import day_bounds
@@ -23,6 +23,17 @@ from services.norms_service import day_bounds
 pytestmark = pytest.mark.db
 
 BASE = "/api/v1/production"
+
+
+def noon() -> datetime:
+    """Today's noon in Kyiv — the anchor every fixture time is counted back from.
+
+    Counting back from the wall clock put «30 minutes ago» into yesterday for a
+    run between midnight and 05:00 Kyiv (CI at 00:11 on 03.10.2026), and the
+    day-bounded reads then found nothing. The reads under test filter by the
+    day, never against the clock, so a time later than now is harmless.
+    """
+    return start_of_day_kyiv() + timedelta(hours=12)
 
 
 @pytest.fixture
@@ -45,7 +56,7 @@ def unit(db):
             battery_id=battery.id,
             current_stage=stage,
             rework_pass=rework_pass,
-            created_at=now_kyiv() - timedelta(hours=6),
+            created_at=noon() - timedelta(hours=6),
             **kw,
         )
         db.add(made)
@@ -63,7 +74,7 @@ def scan(db):
             stage=stage,
             pass_no=pass_no,
             worker_id=person.id if person is not None else None,
-            scanned_at=now_kyiv() - timedelta(minutes=minutes_ago),
+            scanned_at=noon() - timedelta(minutes=minutes_ago),
             source=kw.pop("source", "station"),
             **kw,
         )
