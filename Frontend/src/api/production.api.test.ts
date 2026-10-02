@@ -148,6 +148,7 @@ const SCAN_RESULT = {
     event: EVENT,
     credited: { worker_id: 17, full_name: 'Іваненко Петро' },
     message: 'Зараховано: Іваненко Петро.',
+    stock_shortage: [],
 };
 
 const NORM_ARTICLE = { battery_id: 5, battery_name: '8S4P', count: 30, norm: 60, percent: 50 };

@@ -20,6 +20,23 @@ export type { PayDay, WorkerRequest } from '@/api/payments.schema';
 // schemas below give the components real types and report drift at runtime —
 // see api/validate.ts for why they report instead of throwing.
 
+/** «Списання за скануванням» — the warehouse's one switch («У-7»). */
+export const WarehouseSettingsSchema = z.object({
+    auto_spend_by_scan: z.boolean(),
+});
+export type WarehouseSettings = z.infer<typeof WarehouseSettingsSchema>;
+
+/**
+ * One day of «Списано за сканами» («У-7»): the packs whose assembly scan took
+ * components off the shelf, and what they took, already worded («44,4»).
+ */
+export const ScanWriteOffDaySchema = z.object({
+    day: z.string(),
+    packs: z.number().int(),
+    materials: z.array(z.object({ name: z.string(), unit: z.string(), amount: z.string() })),
+});
+export type ScanWriteOffDay = z.infer<typeof ScanWriteOffDaySchema>;
+
 /** An order in work as the warehouse's «До замовлення» picker reads it («У-6»). */
 export const ArrivalOrderSchema = z.object({
     id: z.number().int(),
@@ -1623,6 +1640,28 @@ export const directorApi = {
             '/api/v1/director/arrival-orders',
         );
         return validateList(ArrivalOrderSchema, res.data ?? [], 'director/arrival-orders');
+    },
+
+    getWarehouseSettings: async (): Promise<WarehouseSettings> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/warehouse-settings',
+        );
+        return WarehouseSettingsSchema.parse(res.data);
+    },
+
+    putWarehouseSettings: async (autoSpendByScan: boolean): Promise<WarehouseSettings> => {
+        const res = await api.put<{ status: string; data: unknown }>(
+            '/api/v1/director/warehouse-settings',
+            { auto_spend_by_scan: autoSpendByScan },
+        );
+        return WarehouseSettingsSchema.parse(res.data);
+    },
+
+    getScanWriteOffs: async (): Promise<ScanWriteOffDay[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/scan-write-offs',
+        );
+        return validateList(ScanWriteOffDaySchema, res.data ?? [], 'director/scan-write-offs');
     },
 
     getSpecs: async (): Promise<BatterySpec[]> => {

@@ -419,7 +419,8 @@ async def test_the_station_receives_the_scan_result_in_the_envelope(client, db, 
     assert body["status"] == "success"
     data = body["data"]
     # «battery» since «У-4»: the card the station draws under the result line.
-    assert set(data) == {"unit", "event", "credited", "message", "battery"}
+    assert set(data) == {"unit", "event", "credited", "message", "battery", "stock_shortage"}
+    assert data["stock_shortage"] == []
     assert data["battery"]["id"] == unit.battery_id
     assert data["event"]["source"] == "station"
     assert data["event"]["serial"] == unit.serial

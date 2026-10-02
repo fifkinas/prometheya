@@ -22,7 +22,7 @@ useful fact about it, so it comes first in the clause.
 
 - `Frontend/src/features/auth` — sign-in for both worker and management, plus the session hooks every screen reads — `UnifiedLogin`, `useWorkerAuth`, `useManagementSession`
 - `Frontend/src/features/catalog-media` — catalogue photos and the 3D viewer, opened from the control panel — `MediaPanel`, `ModelViewer`, `useModelScene`
-- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Журнал» hangs off here, «Пристрої» and «Замовлення» among them — `ControlPanel`, `GlobalSearch`, `nav`, `DevicesTab`, `OrdersTab`, `StationPrintersCard`, the assembly pick-mode switch `PickModeForm`
+- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Журнал» hangs off here, «Пристрої» and «Замовлення» among them — `ControlPanel`, `GlobalSearch`, `nav`, `DevicesTab`, `OrdersTab`, `StationPrintersCard`, the assembly pick-mode switch `PickModeForm`, the write-off-by-scan switch `ScanWriteOffCard`
 - `Frontend/src/features/foreman` — the foreman's shift, roster and battery queries and mutations, no screens of its own — `foremanQueries`, `foremanMutations`
 - `Frontend/src/features/hall` — «Схема залу», the hall plan: tables where they stand and who sits at them, arranged by whoever manages the floor — `HallPlan`, `HallCanvas`, `hallCodes`
 - `Frontend/src/features/instructions` — the instruction knowledge base as a worker and a station read it — `InstructionsViewer`, `InstructionBody`, `EmbeddedInstructions`
@@ -180,6 +180,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/unit_labels.py` — queueing the unit QR label for each serial just minted — `queue_unit_labels`
 - `Backend/services/view_as_service.py` — entering and leaving the read-only view-as-another mode
 - `Backend/services/warehouse_service.py` — materials, their movements, and the bill of materials — `process_transaction`
+- `Backend/services/scan_write_off.py` — «У-7»: the assembly scan writes its pack's components off the shelf behind the warehouse switch, and the days it did — `write_off_unit`, `auto_spend_on`, `set_auto_spend`, `write_off_days`
 - `Backend/services/worked_days.py` — which days a person worked, priced by the post they held that day — `days_from_marks`
 - `Backend/services/worker_journal.py` — the journal on a person's own dossier — `purge_worker_journal`
 - `Backend/services/post_requests.py` — «Запросити видалення»: a post retired by request below rank 5, and the answer — `open_request`, `decide_request`, `list_requests`

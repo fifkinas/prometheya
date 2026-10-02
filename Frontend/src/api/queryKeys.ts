@@ -305,6 +305,9 @@ export const directorKeys = {
     /** What kind of part a warehouse material is, for the components picker. */
     materialKinds: () => ['director', 'material-kinds'] as const,
     materials: () => ['director', 'materials'] as const,
+    /** «Списання за скануванням» and the days it wrote off («У-7»). */
+    warehouseSettings: () => ['director', 'warehouse-settings'] as const,
+    scanWriteOffs: () => ['director', 'scan-write-offs'] as const,
     /** The dossier's «Історія змін явки» for one worker. */
     attendanceHistory: (workerId: number) => ['director', 'attendance-history', workerId] as const,
     /** Which files a day has already produced, and whether it is frozen. */

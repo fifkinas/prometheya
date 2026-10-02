@@ -10,6 +10,7 @@ import { Button, useToast } from '@/components/ui';
 import { CatalogThumb } from '@/components/ui/CatalogThumb';
 
 import WarehouseTxModal from '@/TabletApp/components/modals/WarehouseTxModal';
+import { ScanWriteOffCard } from './warehouse/ScanWriteOffCard';
 import WarehouseMaterialModal from '@/TabletApp/components/modals/WarehouseMaterialModal';
 
 interface WarehouseTabProps {
@@ -203,6 +204,8 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                     </Button>
                 </div>
             </div>
+
+            <ScanWriteOffCard canWrite={canWrite} />
 
             {materials.length === 0 ? (
                 <div className="p-10 text-center border border-dashed border-line-strong rounded-lg text-ink-subtle font-semibold">

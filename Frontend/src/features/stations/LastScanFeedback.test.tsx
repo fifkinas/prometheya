@@ -109,6 +109,24 @@ describe('LastScanFeedback — the scan card («У-4»)', () => {
         expect(screen.queryByText('Перший виріб партії: звірте з моделлю')).not.toBeInTheDocument();
     });
 
+    it('says what the shelf could not give the pack («У-7»)', () => {
+        const feedback: StationFeedback = {
+            kind: 'result',
+            result: {
+                ...makeScanResult('0000000017', 'assembled'),
+                battery: null,
+                stock_shortage: ['Провід 18 AWG: списано 1 з 4 шт — на складі 1'],
+            },
+            at: 1,
+        };
+        render(<LastScanFeedback feedback={feedback} lastScan={null} />);
+
+        expect(screen.getByText('Склад не віддав усього:')).toBeInTheDocument();
+        expect(
+            screen.getByText('Провід 18 AWG: списано 1 з 4 шт — на складі 1'),
+        ).toBeInTheDocument();
+    });
+
     it('draws neither band nor card for a refusal', () => {
         render(
             <LastScanFeedback

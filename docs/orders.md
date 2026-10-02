@@ -14,7 +14,7 @@ this file describes what is built and grows with each item.
 | У-3 (+У-3a, У-3b) | the bar by stage, the date by each article's tempo and the queue, the export, productivity per person × stage | on dev |
 | У-4 (+У-4a) | the pick by order at assembly, the confirmation card with ticks, the model after every scan | on dev |
 | У-5 (+У-5a) | the norm as a clock for everybody who scans: what is left, the hour, the day in segments; the assembly and ВТК norms | on dev |
-| У-7 | write-off by scan | planned |
+| У-7 | the write-off by the assembly scan, behind a «Склад» switch | on dev |
 
 ## The rows
 
@@ -275,6 +275,40 @@ The «Люди» board: a «До норми» column, the sentence on hover. The
 header: one line, never money — `production_service._seat_clock` drops
 `bonus_kopecks` and `rate_missing` before the wall reads it. Nothing is paid:
 `piece_bonus_enabled` stays off.
+
+## The write-off by scan («У-7»)
+
+**The switch.** `warehouse_settings.auto_spend_by_scan`, off from the migration,
+turned on by a `MANAGE_WAREHOUSE` holder on «Склад» («Списання за скануванням на
+збиранні», `PUT /director/warehouse-settings`, a journal row under «Склад»). The
+sentence beside it is the condition: the shelf is counted first, or the
+write-off starts from a wrong number. Nobody else flips it; a deploy never does.
+
+**What the scan does** (`services/scan_write_off.write_off_unit`, inside
+`production_service.record_scan`'s transaction). On the `assembled` scan, and
+only there, the pack takes its bill of material off the shelf: one `AUTO_SPEND`
+row per material, carrying `unit_id` and the pack's `order_id`, each material
+row locked in id order. A pack writes off once — any `AUTO_SPEND` row already
+naming the unit ends it. A printed label takes nothing, a defect gives nothing
+back, a rework writes no second assembly.
+
+**A short shelf.** The row takes what the shelf holds and its comment names the
+rest («списано 1 з 4 шт — на складі 1»); the scan answer carries
+`stock_shortage`, and every station draws it under the result line («Склад не
+віддав усього: …»). The scan is never refused for it: the pack exists, and the
+warehouse book being wrong is the news.
+
+**The book steps aside.** While the switch is on, `_charge_shift_for_output`
+charges nothing and writes one journal line per submit («Списання за сканами
+увімкнено — книга бригадира склад не списує (зміна #N)»). The path is kept so the
+switch goes back. **Switching it off mid-day** charges that day's shifts in full
+when they are submitted — the packs the scans already took are taken again; the
+card says so beside the switch.
+
+**«Списано за сканами»** (`GET /director/scan-write-offs`, `VIEW_WAREHOUSE`): per
+Kyiv day, newest first, the packs and what they took — «03.10: 148 шт → Стрічка
+44,4 м, Провід 296 шт». Only rows with a pack; the book's own write-offs belong
+to its shift report. A day with no scan write-off is absent.
 
 ## The word to everyone
 

@@ -173,6 +173,17 @@ export default function LastScanFeedback({ feedback, lastScan }: LastScanFeedbac
                                 {`Інший виріб, ніж попередній: було ${accepted.changedFrom}, зараз ${accepted.result.unit.battery_name}`}
                             </p>
                         )}
+                        {/* «У-7»: the pack took what the shelf had; the rest
+                            is the warehouse book being wrong, said where
+                            somebody can go and look. */}
+                        {accepted && accepted.result.stock_shortage.length > 0 && (
+                            <div className="rounded-2xl bg-warning/10 px-4 py-3 text-lg text-warning">
+                                <p className="font-semibold">Склад не віддав усього:</p>
+                                {accepted.result.stock_shortage.map((line) => (
+                                    <p key={line}>{line}</p>
+                                ))}
+                            </div>
+                        )}
                         {accepted?.firstOfRun && (
                             <p className="rounded-2xl bg-accent/10 px-4 py-3 text-xl font-semibold text-ink">
                                 Перший виріб партії: звірте з моделлю

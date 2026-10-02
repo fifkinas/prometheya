@@ -348,6 +348,8 @@ export const ScanResultSchema = z.object({
     /** The card of the article just scanned («У-4»). Optional so an answer
         from a server before the field still parses. */
     battery: BatteryCardSchema.nullable().optional(),
+    /** «У-7»: what the shelf could not give this pack, one sentence a material. */
+    stock_shortage: z.array(z.string()).default([]),
 });
 export type ScanResult = z.infer<typeof ScanResultSchema>;
 

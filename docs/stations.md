@@ -136,6 +136,7 @@ The rules live in `docs/orders.md` («The pick by order at assembly»); this is 
 - **Every station draws the article after every scan** (`LastScanFeedback.tsx`): the model or the photo, «Присвоєно № …» or «№ … — {stage}», «Перевірте: той самий виріб?». A pack of another article than the scan before it on this station today draws «Інший виріб, ніж попередній: було A, зараз B» (`scanWatch.ts`); it never refuses. The first pack after a printed run holds «Перший виріб партії: звірте з моделлю» until the next scan.
 - **The phone** shows the same card on «Стіл» («Останнє сканування», `LatestScanCard.tsx`), polling every 10 s while the page is on screen; a phone in a pocket asks nothing.
 - **The station reads the catalogue's media with its kiosk cookie on the LAN** — the instructions' reader (`instruction_reader`) gates the two catalogue routes too.
+- **A short shelf is said under the scan** («У-7»): with the write-off by scan on, an assembly scan whose pack took less than its bill of material from the shelf draws «Склад не віддав усього:» and one line a material. The scan is recorded all the same.
 - **The seat header counts the norm down** («У-5»): under the person's post, one line — «До норми ≈ 1 год 5 хв — о 16:40», «До норми ще 28 шт 8S4P», «Норму виконано» or «Норму збирання для 8S4P не задано» — from the station view's `norm_clock`, the same clock the cabinet reads, with the money taken off on the server. The day's segments and the premium stay on the phone. The rules are in `docs/orders.md` («The norm as a clock»).
 
 ## The kiosk-password rule

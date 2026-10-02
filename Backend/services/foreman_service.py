@@ -46,7 +46,7 @@ from database.models import (
 # The module, not `from ... import send_message`: the test suite's autouse
 # Telegram stub patches the attribute on the module (docs/testing.md), and a
 # direct import would keep a private reference to the real sender.
-from services import telegram_service
+from services import scan_write_off, telegram_service
 from services.employment_dates import on_the_staff
 from services.notification_prefs import filter_chat_ids, filter_workers
 from services.role_service import workers_with_permission
@@ -1371,7 +1371,17 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
     same number computed two ways and did not compare equal, so an exact replay
     wrote a row for the difference -- and the code needed an epsilon to decide
     which differences were real.
+
+    **Not while the scans write off** («У-7»): with
+    `warehouse_settings.auto_spend_by_scan` on, every pack took its own
+    components at its `assembled` scan, and charging the report too would take
+    them twice. The book then writes one journal line instead and nothing else;
+    the path stays so the switch can go back.
     """
+    if await scan_write_off.auto_spend_on(db):
+        if logs:
+            db.add(scan_write_off.skip_journal(shift.id, foreman_name))
+        return
     already_charged: dict = {}
     rows = (
         (

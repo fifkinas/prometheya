@@ -24,6 +24,9 @@ vi.mock('@/api/director.api', async (importOriginal) => {
             ...actual.directorApi,
             addTransaction: vi.fn(),
             getArrivalOrders: vi.fn(),
+            // «У-7»'s card sits on the tab; its two reads answer «off, nothing yet».
+            getWarehouseSettings: vi.fn().mockResolvedValue({ auto_spend_by_scan: false }),
+            getScanWriteOffs: vi.fn().mockResolvedValue([]),
         },
     };
 });
