@@ -233,7 +233,7 @@ def refusal(code: str, permissions: set[Permission], rank: int) -> str | None:
             f"Сповіщення «{entry.label_uk}» надходить завжди — його не можна вимкнути. "
             "Зніміть його зі списку вимкнених і збережіть ще раз."
         )
-    if not is_eligible(entry, permissions):
+    if not is_eligible(entry, permissions, rank):
         return (
             f"Сповіщення «{entry.label_uk}» вам не надходить — вимикати нема чого. "
             "Зніміть його зі списку вимкнених і збережіть ще раз."
@@ -273,7 +273,7 @@ def catalogue(permissions: set[Permission], rank: int) -> list[dict]:
                 "importance": entry.importance,
                 "mutable": movable,
                 "mutable_note": "" if movable else entry.mutable_note,
-                "eligible": is_eligible(entry, permissions),
+                "eligible": is_eligible(entry, permissions, rank),
             }
         )
     return rows

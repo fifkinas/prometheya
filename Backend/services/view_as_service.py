@@ -22,6 +22,7 @@ from core.permissions import PERMISSION_LABELS
 from core.role_registry import FULL_AUTHORITY_RANK, role_rank
 from core.security import VIEW_AS_EXPIRE_MINUTES, create_view_as_token, permissions_for
 from database.models import AdminActionLog, Worker
+from services import power_watch
 
 logger = logging.getLogger("prometheya.view_as")
 
@@ -110,6 +111,9 @@ async def enter(
         )
     )
     await db.commit()
+    await power_watch.announce(
+        db, actor, f"увійшов у режим перегляду очима «{target.full_name}» ({target.unique_code})"
+    )
     logger.info("[ПЕРЕГЛЯД] %s дивиться очима %s", actor.unique_code, target.unique_code)
     return token, target, expires_at
 

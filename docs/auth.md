@@ -1407,6 +1407,7 @@ the resolve test is there so the column cannot rot again.
 | `password_changed` | Ваш пароль змінено | important | — | **no** | `admin_roles.change_worker_password` |
 | `password_window` | Вікно для пароля відкрито | important | — | **no** | `admin_roles.reopen_first_password_window` |
 | `account_relinked` | Акаунт прив'язано до іншого чату | important | — | **no** | `auth_bot._link_and_congratulate` |
+| `security_admin_change` | Нова влада в системі | important | `VIEW_ACTION_LOGS`, rank ≥ 5 only (`offered_from_rank`) | **no** | `power_watch.census`, `power_watch.announce` |
 | `shift_submitted` | Бригадир здав звіт | routine | `VIEW_ALL_LOGS` | yes | `foreman_service.close_shift_and_notify`, `._notify_other_admins` |
 | `shift_closed_for_you` | Вашу зміну здали за вас | important | — | **no** | `foreman_service.close_shift_and_notify` |
 | `shift_reopened` | Звіт відкликано після вивантаження | important | `OVERRIDE_ATTENDANCE` | yes | `foreman_service.reopen_shift` |
@@ -1461,6 +1462,30 @@ the resolve test is there so the column cannot rot again.
   at all — there is nothing to filter and nobody may switch them off — but
   they are catalogued anyway, so «may I be sure a password change still
   reaches me?» is answered by the table rather than by the absence of a row.
+- **New power is said out loud** («M2-20f», 03.10.2026). `security_admin_change`
+  goes to the journal's readers at rank 5 and above — «Керівник зміни»,
+  «Директор», «Програміст», hidden accounts included, because it is an alarm
+  and not a mailing — and nobody may switch it off. Two halves:
+  - **the census** (`services/power_watch.census`, run by the minute pulse):
+    who stands at rank 4 or above and who holds one of `SENSITIVE_RIGHTS`
+    (`MANAGE_SYSTEM`, `MANAGE_DEVICES`, `DELETE_ACTION_LOGS`, `VIEW_AS_OTHER`,
+    `ERASE_LABELS`, `ASSIGN_EXTERNAL_POSTS`) is compared with the last minute's
+    answer, kept in Redis (`power_census:v1`). A census rather than a hook in
+    every writer: five places assign `system_role`, bundles and personal
+    rights are edited elsewhere, and the path an alarm exists for is the one
+    nobody wrote. Who did it is read from the journals of the same window —
+    the person's own lines (registration, post, rights) or, for a bundle edit,
+    the plant journal's «Ролі»; when the window holds neither, the message says
+    the change was made around the panel (database, migration or script).
+    The first look in an empty Redis is silent — it takes the plant as it is.
+    Losing power is not news. Each gain also writes a «Безпека» journal row,
+    kept forever;
+  - **the acts** with no state to compare, told by their writers after the
+    commit (`power_watch.announce`): the kiosk password set, changed or reset,
+    a view-as session opened, somebody else's password changed or reset.
+  `offered_from_rank` (new on `NotificationKind`) is what keeps the screen
+  honest: a rank-4 holder of `VIEW_ACTION_LOGS` is never written to, so the
+  kind reads «не надходить» there instead of «завжди надходить».
 - **`export_done` and `export_failed` are two kinds because they are two
   messages.** `_notify_export_result` has three branches and only the first
   means the workbook reached Drive; the other two ATTACH the `.xlsx` precisely

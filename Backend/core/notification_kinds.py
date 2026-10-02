@@ -63,7 +63,7 @@ no-op rather than a promise.
 from dataclasses import dataclass
 
 from core.permissions import Permission
-from core.role_registry import FOREMAN_RANK
+from core.role_registry import FOREMAN_RANK, SUPERVISOR_RANK
 
 IMPORTANT = "important"
 ROUTINE = "routine"
@@ -88,6 +88,10 @@ class NotificationKind:
     # reason is their rank and not the kind. Empty everywhere else — there the
     # screen's own «завжди надходить» is the true sentence.
     mutable_note: str = ""
+    # The rank the emitter narrows the audience to, where the screen must know
+    # it too («M2-20f»): a holder of the right below this rank is never written
+    # to, and a fixed «завжди надходить» on their screen would be a lie.
+    offered_from_rank: int | None = None
 
 
 # The order here is the order the settings screen draws them in: the security
@@ -155,6 +159,21 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         mutable=False,
         sent_by="auth_bot._link_and_congratulate",
         audience_note="the chat that has just STOPPED being the second factor",
+    ),
+    # «M2-20f» (03.10.2026): new power anywhere in the plant — rank 4 and up, a
+    # key only the top holds, a kiosk password, a view-as session, somebody
+    # else's password. Not about the reader's own account, so not offered to
+    # everybody: the journal's readers at rank 5 and above, the people who would
+    # have to undo it. Never mutable, for the reason the rest of this set is.
+    NotificationKind(
+        code="security_admin_change",
+        label_uk="Нова влада в системі",
+        importance=IMPORTANT,
+        offered_to=Permission.VIEW_ACTION_LOGS,
+        mutable=False,
+        sent_by="power_watch.census, power_watch.announce",
+        audience_note="VIEW_ACTION_LOGS holders at rank 5 and above, hidden accounts included",
+        offered_from_rank=SUPERVISOR_RANK,
     ),
     # ---- The shift floor.
     NotificationKind(
@@ -572,13 +591,18 @@ def kind(code: str) -> NotificationKind | None:
     return KINDS_BY_CODE.get(code)
 
 
-def is_eligible(entry: NotificationKind, permissions: set[Permission]) -> bool:
+def is_eligible(
+    entry: NotificationKind, permissions: set[Permission], rank: int | None = None
+) -> bool:
     """Whether this person may be offered the switch at all.
 
     `offered_to=None` is eligible for everybody — those kinds are about the
     person themself and reach them whatever their bundle holds. A tuple is
-    eligible on any one of its rights.
+    eligible on any one of its rights. `offered_from_rank` narrows a kind the
+    emitter narrows; without a rank to compare the right alone answers.
     """
+    if entry.offered_from_rank is not None and rank is not None and rank < entry.offered_from_rank:
+        return False
     return entry.offered_to is None or any(right in permissions for right in audience(entry))
 
 

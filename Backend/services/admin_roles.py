@@ -39,7 +39,7 @@ from database.models import (
 # api.telegram.org with the factory's live bot token (invariant 26).
 from services import telegram_service  # isort: skip
 
-from services import worker_journal
+from services import power_watch, worker_journal
 from services.admin_authority import (
     assert_can_manage,
     role_grant_refusal,
@@ -332,6 +332,9 @@ async def change_worker_password(
         )
 
     logger.info("[ПАРОЛІ] %s змінив пароль %s", current_user.full_name, worker.unique_code)
+    await power_watch.announce(
+        db, current_user, f"змінив пароль «{worker.full_name}» (№{worker.unique_code})"
+    )
 
 
 async def reset_worker_password(
@@ -432,6 +435,9 @@ async def reset_worker_password(
         )
 
     logger.info("[ПАРОЛІ] %s скинув пароль %s", current_user.full_name, worker.unique_code)
+    await power_watch.announce(
+        db, current_user, f"скинув пароль «{worker.full_name}» (№{worker.unique_code})"
+    )
 
 
 async def reopen_first_password_window(

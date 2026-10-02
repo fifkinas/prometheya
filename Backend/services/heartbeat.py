@@ -149,3 +149,11 @@ async def pulse() -> None:
             await watch_stations()
         except Exception:
             logger.exception("[ПРИСТРОЇ] Перевірка ПК столів не вдалася")
+        # «M2-20f»: who gained power since the last minute. The same rule —
+        # after the heartbeat, and a failure is a log line, never a stopped pulse.
+        from services.power_watch import watch_power
+
+        try:
+            await watch_power()
+        except Exception:
+            logger.exception("[БЕЗПЕКА] Перепис влади не вдався")

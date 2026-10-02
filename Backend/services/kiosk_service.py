@@ -29,6 +29,7 @@ from core.passwords import hash_secret, verify_secret
 from core.role_registry import FULL_AUTHORITY_RANK, role_rank
 from core.security import refresh_kiosk_settings
 from database.models import AdminActionLog, KioskSettings, Worker
+from services import power_watch
 
 
 async def _settings_row(db: AsyncSession) -> KioskSettings:
@@ -111,6 +112,11 @@ async def change_kiosk_password(
     # just made that snapshot stale.
     await refresh_kiosk_settings(db)
     logger.info("[ПЛАНШЕТИ] %s змінив пароль планшетів", current_user.full_name)
+    await power_watch.announce(
+        db,
+        current_user,
+        "встановив пароль планшетів" if first_time else "змінив пароль планшетів",
+    )
 
 
 async def reset_kiosk_password(
@@ -145,3 +151,4 @@ async def reset_kiosk_password(
     await db.commit()
     await refresh_kiosk_settings(db)
     logger.info("[ПЛАНШЕТИ] %s аварійно скинув пароль планшетів", current_user.full_name)
+    await power_watch.announce(db, current_user, "аварійно скинув пароль планшетів")
