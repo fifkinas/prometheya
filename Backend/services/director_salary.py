@@ -22,6 +22,7 @@ from database.models import (
     SalaryReportRun,
     Worker,
 )
+from services.excel_service import SAFE_STRINGS
 from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
 from services.worked_days import (
     WorkedDay,
@@ -40,7 +41,9 @@ def _generate_salary_excel(
     stamp: str,
 ) -> io.BytesIO:
     output = io.BytesIO()
-    with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+    with pd.ExcelWriter(
+        output, engine="xlsxwriter", engine_kwargs={"options": SAFE_STRINGS}
+    ) as writer:
         # startrow=2, not 1: row 1 is the stamp — the rates and the high-rate
         # set this copy was priced with. Two printouts of the same period used
         # to be indistinguishable on paper (H-2).

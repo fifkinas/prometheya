@@ -19,6 +19,15 @@ KYIV_TZ = ZoneInfo("Europe/Kyiv")
 # a dozen hand-copied format dicts that drifted apart over time.
 _BORDERED_CELL = {"align": "center", "valign": "vcenter", "border": 1}
 
+# Strings stay strings in every workbook this server writes («M2-20c»,
+# 03.10.2026). xlsxwriter's `write()` turns a string that starts with `=` into
+# a formula and one that looks like an address into a link, so a foreman's
+# comment, a defect reason or a customer's order number typed as
+# `=HYPERLINK("http://…","…")` would open in the director's Excel as a live
+# formula. Every builder below passes these options; a report that needs a
+# formula writes it with `write_formula` and says so.
+SAFE_STRINGS = {"strings_to_formulas": False, "strings_to_urls": False}
+
 
 def _bordered(workbook, **overrides):
     """A bordered table-cell format; overrides win over the shared base."""
@@ -42,7 +51,9 @@ def _finish_print_layout(worksheet, last_row, last_col) -> None:
 
 def _generate_excel_response(df, base_filename) -> tuple[io.BytesIO, str]:
     output = io.BytesIO()
-    with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+    with pd.ExcelWriter(
+        output, engine="xlsxwriter", engine_kwargs={"options": SAFE_STRINGS}
+    ) as writer:
         # "Звіт", not the Russian "Отчет" it shipped as: the sheet tab is
         # user-visible in three admin exports, and the policy is Ukrainian only.
         df.to_excel(writer, index=False, sheet_name="Звіт")
@@ -63,17 +74,9 @@ async def create_excel_response(df: pd.DataFrame, base_filename: str) -> Streami
 
 
 def _table_buffer(sheet: str, headers: list[str], rows: list[list[Any]]) -> io.BytesIO:
-    """One plain sheet: a bold header row, then the rows as they are.
-
-    Strings stay strings («M2-20c»): a customer's number or a name typed as
-    `=HYPERLINK(...)` arrives in the director's Excel as text, never as a
-    formula, and an address is not made a link.
-    """
+    """One plain sheet: a bold header row, then the rows as they are."""
     output = io.BytesIO()
-    workbook = xlsxwriter.Workbook(
-        output,
-        {"in_memory": True, "strings_to_formulas": False, "strings_to_urls": False},
-    )
+    workbook = xlsxwriter.Workbook(output, {"in_memory": True, **SAFE_STRINGS})
     worksheet = workbook.add_worksheet(sheet)
     head = workbook.add_format({"bold": True, "bottom": 1})
     _write_header_row(worksheet, 0, headers, head)
@@ -168,7 +171,9 @@ def generate_shift_report_buffer(
     df_log = pd.DataFrame(log_data)
 
     output = io.BytesIO()
-    with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+    with pd.ExcelWriter(
+        output, engine="xlsxwriter", engine_kwargs={"options": SAFE_STRINGS}
+    ) as writer:
         if not df_att.empty:
             df_att.to_excel(writer, sheet_name="Явка", index=False, startrow=1)
         if not df_log.empty:
@@ -299,7 +304,7 @@ def generate_corporate_worklog_buffer(
     date_str = target_date.strftime("%d.%m.%Y")
 
     output = io.BytesIO()
-    workbook = xlsxwriter.Workbook(output, {"in_memory": True})
+    workbook = xlsxwriter.Workbook(output, {"in_memory": True, **SAFE_STRINGS})
     worksheet = workbook.add_worksheet("Виробництво")
 
     # --- APPLE/TESLA COLOUR SCHEME ---
