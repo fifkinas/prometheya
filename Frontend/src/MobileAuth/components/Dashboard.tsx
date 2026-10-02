@@ -138,15 +138,30 @@ const EmbeddedInstructions = lazy(() =>
  * scanned was the only way to one; now the tab is also where a table is taken
  * — by the camera inside this page, by its code, or on the hall plan — so a
  * person standing nowhere reads «Ви зараз не за столом» and three doors.
+ *
+ * Seated, the table is the big button (owner, 02.10.2026, «У-0b»):
+ * «стол должен становиться такой большой кнопкой… с него можно зайти в свой профиль, в инструкции».
+ * First in the strip, twice the share, filled in the accent and named by the
+ * table, with the other four beside it as they are.
+ * Unbound, the strip is the plain one — the three doors need no emphasis.
  */
-const TABS: TabItem[] = [
-    { id: 'overview', label: 'Огляд' },
-    { id: 'table', label: 'Стіл' },
+const REST: TabItem[] = [
     { id: 'pay', label: 'Оплата' },
     { id: 'print', label: 'Друк' },
     // «З-11»: the knowledge base, opened on the worker's own post.
     { id: 'instructions', label: 'Інструкції' },
 ];
+
+function tabsFor(tableLabel: string | null): TabItem[] {
+    if (tableLabel === null) {
+        return [{ id: 'overview', label: 'Огляд' }, { id: 'table', label: 'Стіл' }, ...REST];
+    }
+    return [
+        { id: 'table', label: `Стіл · ${tableLabel}`, emphasis: true },
+        { id: 'overview', label: 'Огляд' },
+        ...REST,
+    ];
+}
 
 export function Dashboard({
     workerName,
@@ -304,7 +319,7 @@ export function Dashboard({
             </Card>
 
             <Tabs
-                tabs={TABS}
+                tabs={tabsFor(table.data?.binding?.workplace.label_uk ?? null)}
                 active={active}
                 onChange={setTab}
                 size="lg"

@@ -154,6 +154,13 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
     });
 
     const short = !editing && fresh?.status === 'short';
+    // The owner's own word for the wait (02.10.2026, «У-2b»):
+    // «вводит количество… ждёт… там снизу пишет „очікуйте“».
+    // Both paths that ask the shelf say it — the button's own check, and the
+    // one «Розмістити замовлення» runs first when there is no fresh answer —
+    // and it stands in place of the hint or a stale answer until the new one
+    // replaces it.
+    const checking = check.isPending || (save.isPending && !editing && fresh === null);
 
     const addFiles = (picked: FileList | null) => {
         setFileError(null);
@@ -421,7 +428,11 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
                             {fresh ? 'Перевірити склад ще раз' : 'Перевірити склад'}
                         </Button>
                     </div>
-                    {fresh ? (
+                    {checking ? (
+                        <p role="status" className="m-0 text-sm font-semibold text-ink">
+                            Очікуйте — рахуємо комплектуючі й перевіряємо склад…
+                        </p>
+                    ) : fresh ? (
                         <OrderStockLines answer={fresh} />
                     ) : (
                         <p className="m-0 text-sm text-ink-muted">

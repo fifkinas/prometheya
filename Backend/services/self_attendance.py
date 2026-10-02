@@ -86,15 +86,18 @@ def may_mark_self(worker: Worker) -> bool:
     return self_mark_is_offered(worker) and worker.can_mark_self is True
 
 
-async def _own_row(db: AsyncSession, worker: Worker) -> Attendance | None:
-    """This person's mark in this person's own shift for today, if there is one.
+async def _own_row(db: AsyncSession, worker: Worker) -> tuple[Attendance | None, str | None]:
+    """This person's mark in this person's own shift for today, and that shift's status.
 
     Deliberately not «any mark for today»: a foreman who marked the director
     present wrote a row in HIS shift, and that is his statement about somebody
     else, not something this widget may edit away.
+
+    The status rides along because a mark inside a draft is saved and still
+    absent from the board and the export until the draft is handed in («ДФ-1b»).
     """
     res = await db.execute(
-        select(Attendance)
+        select(Attendance, Shift.status)
         .join(Shift, Shift.id == Attendance.shift_id)
         .where(
             Shift.date == today_kyiv(),
@@ -102,10 +105,11 @@ async def _own_row(db: AsyncSession, worker: Worker) -> Attendance | None:
             Attendance.worker_id == worker.id,
         )
     )
-    return res.scalar_one_or_none()
+    found = res.one_or_none()
+    return (found[0], found[1]) if found else (None, None)
 
 
-def _state(worker: Worker, row: Attendance | None) -> dict[str, Any]:
+def _state(worker: Worker, row: Attendance | None, shift_status: str | None) -> dict[str, Any]:
     """What the widget renders, whether or not the day has been marked yet."""
     return {
         "date": today_kyiv().isoformat(),
@@ -121,6 +125,10 @@ def _state(worker: Worker, row: Attendance | None) -> dict[str, Any]:
         "marked_at": (
             to_kyiv(row.marked_at).isoformat() if row and row.marked_at is not None else None
         ),
+        # «draft» means the mark sits in a shift the person's crew is still
+        # filling: saved, and not on the board or in the 17:40 export until
+        # that shift is handed in. The card says so instead of «saved» alone.
+        "shift_status": shift_status,
     }
 
 
@@ -131,7 +139,7 @@ async def own_attendance(db: AsyncSession, worker: Worker) -> dict[str, Any]:
     switch is off should still see what their day says, and the widget renders
     it as a sentence instead of a form.
     """
-    return _state(worker, await _own_row(db, worker))
+    return _state(worker, *await _own_row(db, worker))
 
 
 async def _shift_holds_nobody_else(db: AsyncSession, shift: Shift, worker_id: int) -> bool:
@@ -184,9 +192,9 @@ async def mark_own_attendance(
     #
     # A shift holding anybody else is somebody's working day. Closing it here
     # would hand in their crew's timesheet hours before it is finished, so its
-    # status is left exactly as it was. The counterpart is in
-    # foreman_service.get_or_create_shift: opening the panel on a shift closed
-    # this way, and never actually submitted, puts it back to draft.
+    # status is left exactly as it was. Opening the foreman panel on a shift
+    # closed this way changes nothing («ДФ-1», 02.10.2026): a crew comes in only
+    # through «Відкрити зміну для бригади» (foreman_service.reopen_shift).
     if created_empty and shift.status == "draft":
         shift.status = "closed"
 
@@ -203,4 +211,4 @@ async def mark_own_attendance(
     await db.commit()
     logger.info("[ЯВКА] %s відмітив(ла) себе: %s", worker.full_name, spent)
 
-    return _state(worker, await _own_row(db, worker))
+    return _state(worker, *await _own_row(db, worker))

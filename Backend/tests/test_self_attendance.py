@@ -8,14 +8,15 @@ manager's day left in a draft nobody submits is a day that is never paid.
 """
 
 import pytest
+from fastapi import BackgroundTasks
 from sqlalchemy import select
 
 from core.errors import ForbiddenError, ShiftStateError
-from core.schemas import AttendanceUpdate
+from core.schemas import AttendanceItem, AttendanceUpdate, SyncShiftRequest
 from core.timeutils import today_kyiv
 from database.models import AdminActionLog, Attendance, Shift
 from services import self_attendance
-from services.foreman_service import get_or_create_shift
+from services.foreman_service import get_or_create_shift, process_offline_sync, reopen_shift
 
 pytestmark = pytest.mark.asyncio
 
@@ -31,6 +32,11 @@ async def own_row(db, worker):
         .where(Shift.foreman_id == worker.id, Attendance.worker_id == worker.id)
     )
     return res.scalar_one_or_none()
+
+
+async def rows_in(db, shift_id: int) -> set[int]:
+    res = await db.execute(select(Attendance.worker_id).where(Attendance.shift_id == shift_id))
+    return {wid for wid in res.scalars().all() if wid is not None}
 
 
 async def test_a_director_marking_himself_lands_in_a_shift_the_export_will_claim(db, make_worker):
@@ -92,27 +98,98 @@ async def test_a_foremans_own_shift_is_not_submitted_out_from_under_him(
     assert row is not None and row.shift_id == shift.id
 
 
-async def test_a_shift_closed_by_a_self_mark_reopens_when_the_panel_does(db, make_worker):
+async def test_a_self_marked_shift_takes_a_crew_only_through_reopen(db, make_worker):
     """The other half of the same rule, at the moment the two cases meet.
 
     He marks himself from the control panel at 08:00 with no crew entered yet,
-    so the shift is closed and exportable. Then he picks up the tablet. Left
-    closed, the 17:40 export would ship a day he was still filling in, and his
-    own submit at the end of it would be refused outright.
+    so the shift is closed and exportable. Until 02.10.2026 picking up the
+    tablet put it back to draft and filled it with the whole roster — and a
+    look that went no further left his mark hidden in a draft nobody handed in
+    («ДФ-1»). Now a look changes nothing; the crew comes in through
+    «Відкрити зміну для бригади», and the day goes back in with his mark.
     """
     foreman = await make_worker("sub_admin", can_mark_self=True, specialization="foreman")
+    welder = await make_worker("worker", specialization="welder")
 
     await self_attendance.mark_own_attendance(db, foreman, mark())
     shift = (await db.execute(select(Shift).where(Shift.foreman_id == foreman.id))).scalar_one()
+    shift_id = shift.id
     assert shift.status == "closed"
+
+    # A look: the shift stays closed and holds his one row.
+    await get_or_create_shift(foreman.unique_code, db)
+    await db.refresh(shift)
+    assert shift.status == "closed"
+    assert await rows_in(db, shift_id) == {foreman.id}
+
+    # The door: reopen, and the next look prefills the draft it leaves.
+    await reopen_shift(db, shift_id, foreman, BackgroundTasks())
+    await get_or_create_shift(foreman.unique_code, db)
+    await db.refresh(shift)
+    assert shift.status == "draft"
+    assert await rows_in(db, shift_id) == {foreman.id, welder.id}
+    log = (
+        await db.execute(
+            select(AdminActionLog.description).where(AdminActionLog.action_type == "Зміна")
+        )
+    ).scalar_one()
+    assert log == f"Відкрито зміну для бригади після власної відмітки (зміна #{shift_id})"
+
+    # His own mark is still his, and the submit takes the day with it.
+    await process_offline_sync(
+        SyncShiftRequest(
+            shift_date=today_kyiv(),
+            foreman_code=foreman.unique_code,
+            attendances=[
+                AttendanceItem(worker_id=foreman.id, is_present=True, hours=7, minutes=30),
+                AttendanceItem(worker_id=welder.id, is_present=True, hours=9),
+            ],
+            work_logs=[],
+        ),
+        db,
+        BackgroundTasks(),
+        foreman,
+    )
+    await db.refresh(shift)
+    assert shift.status == "closed" and shift.submitted_at is not None
+    row = await own_row(db, foreman)
+    assert row is not None and (row.hours, row.minutes) == (7, 30)
+
+
+async def test_the_widget_is_told_when_the_mark_sits_in_a_draft(db, make_worker, make_shift):
+    """«ДФ-1b»: a mark saved into a crew's draft is not on the board yet.
+
+    The card used to say «saved» where the board said «unmarked». The shift's
+    status rides with the state so the card can say why.
+    """
+    alone = await make_worker("super_admin", can_mark_self=True)
+    state = await self_attendance.mark_own_attendance(db, alone, mark())
+    assert state["shift_status"] == "closed"
+
+    foreman = await make_worker("sub_admin", can_mark_self=True)
+    shift = await make_shift(foreman)
+    worker = await make_worker("worker")
+    db.add(Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9))
+    await db.flush()
+    state = await self_attendance.mark_own_attendance(db, foreman, mark())
+    assert state["shift_status"] == "draft"
+
+    unmarked = await make_worker("super_admin", can_mark_self=True)
+    assert (await self_attendance.own_attendance(db, unmarked))["shift_status"] is None
+
+
+async def test_a_look_writes_nothing_into_an_exported_shift(db, make_worker, make_shift):
+    """A worker registered after the export would otherwise gain nine hours in it."""
+    foreman = await make_worker("sub_admin", specialization="foreman")
+    shift = await make_shift(foreman, status="exported")
+    shift_id = shift.id
+    await make_worker("worker", specialization="welder")
 
     await get_or_create_shift(foreman.unique_code, db)
 
     await db.refresh(shift)
-    assert shift.status == "draft"
-    # And his own mark is still in it — reopening the day must not lose it.
-    row = await own_row(db, foreman)
-    assert row is not None and row.hours == 7
+    assert shift.status == "exported"
+    assert await rows_in(db, shift_id) == set()
 
 
 async def test_a_submitted_shift_is_left_submitted(db, make_worker, make_shift):
@@ -284,6 +361,7 @@ async def test_the_route_writes_for_the_cookie_and_for_today(client, make_worker
         "absence_reason": None,
         "locked": False,
         "marked_at": None,
+        "shift_status": None,
     }
 
     wrote = await client.put(

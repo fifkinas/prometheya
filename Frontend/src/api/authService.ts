@@ -164,6 +164,11 @@ export type Device = z.infer<typeof DeviceSchema>;
  *
  * `locked` means a director settled the day with «Перезаписати явку»; the
  * fields go read-only rather than offering a save that would come back 409.
+ *
+ * `shift_status` is the status of the person's own shift that holds the mark
+ * («ДФ-1b»): `draft` means it sits among the crew's marks and reaches the
+ * board and the 17:40 export only when that shift is handed in. Optional so a
+ * server one release behind still parses.
  */
 export const SelfAttendanceSchema = z.object({
     date: z.string(),
@@ -175,6 +180,7 @@ export const SelfAttendanceSchema = z.object({
     absence_reason: z.string().nullable(),
     locked: z.boolean(),
     marked_at: z.string().nullable(),
+    shift_status: z.enum(['draft', 'closed', 'exported']).nullable().optional(),
 });
 export type SelfAttendance = z.infer<typeof SelfAttendanceSchema>;
 

@@ -13,6 +13,9 @@ import ForemanDashboard from './ForemanDashboard';
 // The dashboard's data plumbing is not under test — only the header's
 // permission-gated Control Panel button and the action bar are.
 let shiftStatus = 'draft';
+// `null` is the server saying nobody handed the shift in; left undefined the
+// strip has nothing to say about it either way.
+let submittedAt: string | null | undefined = undefined;
 // The two the submit lock reads: who is looking at the panel, and whether
 // today's roster holds a row for them. `me` is null for an ordinary foreman —
 // he is in nobody's list, his own included.
@@ -20,7 +23,7 @@ let me: WorkerInfo | null = null;
 let attendance: Record<number, AttendanceRecord> = {};
 vi.mock('@/TabletApp/components/useForemanDashboard', () => ({
     useForemanDashboard: () => ({
-        state: { shiftStatus, attendance, currentShiftId: 1 },
+        state: { shiftStatus, submittedAt, attendance, currentShiftId: 1 },
         actions: {},
         computed: { me, filteredWorkers: [], availableSpecs: [] },
     }),
@@ -94,6 +97,7 @@ function renderDashboard(permissions: string[], askedAboutTrials = false) {
 
 beforeEach(() => {
     shiftStatus = 'draft';
+    submittedAt = undefined;
     me = null;
     attendance = {};
     lastModal = null;
@@ -123,6 +127,24 @@ describe('ForemanDashboard', () => {
     it('has nothing to recall while the shift is a draft', () => {
         renderDashboard(['submit_reports']);
         expect(screen.queryByRole('button', { name: /Відкликати/ })).not.toBeInTheDocument();
+    });
+
+    // «ДФ-1» (owner, 02.10.2026): the shift his own «Моя явка сьогодні» closed.
+    // Nothing was handed in, so this is not a recall: it lets a crew in, and
+    // the confirmation says what the draft will hold and what it costs to leave it.
+    it('opens a self-marked shift for the crew behind a confirmation that says so', async () => {
+        shiftStatus = 'closed';
+        submittedAt = null;
+        renderDashboard(['submit_reports']);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Відкрити зміну для бригади' }));
+
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('Відкрити зміну для бригади?');
+        expect(dialog).toHaveTextContent(/усіма вашими людьми за замовчуванням \(9 год\)/);
+        expect(dialog).toHaveTextContent(/інакше ваша відмітка не потрапить у зведення/);
+        expect(screen.getByRole('button', { name: 'Відкрити' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Відкликати' })).not.toBeInTheDocument();
     });
 
     it('lets the foreman recall his own exported shift', () => {

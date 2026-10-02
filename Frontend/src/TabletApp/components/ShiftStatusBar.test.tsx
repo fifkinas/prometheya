@@ -76,6 +76,28 @@ describe('ShiftStatusBar', () => {
         expect(screen.getByText('Зміна: чернетка')).toBeInTheDocument();
     });
 
+    // «ДФ-1» (owner, 02.10.2026): a shift closed by «Моя явка сьогодні» and
+    // never handed in. Read as «здана» it had no time to prove it and sent the
+    // holder to recall a report nobody wrote.
+    it('says a self-marked shift holds only that mark, and opens it for the crew', async () => {
+        const onRecall = vi.fn();
+        render(<ShiftStatusBar status="closed" submittedAt={null} onRecall={onRecall} />);
+
+        expect(screen.getByText('Зміна: відмічено лише вас')).toBeInTheDocument();
+        expect(screen.getByText(/бригаду в цій зміні не відмічено/)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Відкликати/ })).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Відкрити зміну для бригади' }));
+        expect(onRecall).toHaveBeenCalledTimes(1);
+    });
+
+    it('still reads a handed-in shift as handed in, with its time', () => {
+        render(<ShiftStatusBar status="closed" submittedAt="2026-10-02T16:10:00+03:00" />);
+
+        expect(screen.getByText(/Зміна: здана о \d{2}:\d{2}/)).toBeInTheDocument();
+        expect(screen.queryByText(/відмічено лише вас/)).not.toBeInTheDocument();
+    });
+
     it('is announced, so the state is not carried by colour alone', () => {
         render(<ShiftStatusBar status="closed" />);
 

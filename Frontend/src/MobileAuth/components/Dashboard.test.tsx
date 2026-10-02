@@ -422,6 +422,8 @@ describe('Dashboard while a table is held', () => {
     };
 
     const FREE: MyTable = { binding: null, printer: null, current_battery: null };
+    // Seated, the tab is named by the table («У-0b»).
+    const SEATED = 'Стіл · Складання 1';
 
     const DAY: MyProduction = {
         date: '2026-09-03',
@@ -468,28 +470,46 @@ describe('Dashboard while a table is held', () => {
         );
     });
 
-    it('draws «Стіл» second for everybody, at a table or at none («П-10»)', async () => {
-        const strip = ['Огляд', 'Стіл', 'Оплата', 'Друк', 'Інструкції'];
-        const { unmount } = renderCabinet();
+    it('draws «Стіл» second and plain for a person at no table («П-10»)', async () => {
+        renderCabinet();
         await waitFor(() => expect(authApi.getMyTable).toHaveBeenCalled());
         // At no table: the tab is where a table is taken now (owner, 19.09.2026).
-        expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(strip);
-        unmount();
+        expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+            'Огляд',
+            'Стіл',
+            'Оплата',
+            'Друк',
+            'Інструкції',
+        ]);
+        expect(screen.getByRole('tab', { name: 'Стіл' })).not.toHaveAttribute('data-emphasis');
+    });
 
+    // «У-0b» (owner, 02.10.2026):
+    // «стол должен становиться такой большой кнопкой… с него можно зайти в свой профиль, в инструкции».
+    it('makes the held table the big button, first and named, with the rest beside it', async () => {
         vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
         renderCabinet();
 
-        expect(await screen.findByRole('tab', { name: 'Стіл' })).toBeInTheDocument();
-        // Second, not last: whoever came here from the bench came for the
-        // table, and «Оплата» is not what they are holding the phone for.
-        expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(strip);
+        const tab = await screen.findByRole('tab', { name: SEATED });
+        expect(tab).toHaveAttribute('data-emphasis', 'true');
+        expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
+            SEATED,
+            'Огляд',
+            'Оплата',
+            'Друк',
+            'Інструкції',
+        ]);
+        // One big button, not five.
+        expect(
+            screen.getAllByRole('tab').filter((t) => t.hasAttribute('data-emphasis')),
+        ).toHaveLength(1);
     });
 
     it('opens on the table when the bind screen hands the person over, and lets the address go', async () => {
         vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
         renderCabinet({}, '/cabinet?from=table');
 
-        const tab = await screen.findByRole('tab', { name: 'Стіл' });
+        const tab = await screen.findByRole('tab', { name: SEATED });
         await waitFor(() => expect(tab).toHaveAttribute('aria-selected', 'true'));
         // The parameter did its one job. Left in place, a reload or the back
         // button a week later would open the table tab for somebody standing
@@ -504,7 +524,7 @@ describe('Dashboard while a table is held', () => {
         renderCabinet();
 
         await waitFor(() =>
-            expect(screen.getByRole('tab', { name: 'Стіл' })).toHaveAttribute(
+            expect(screen.getByRole('tab', { name: SEATED })).toHaveAttribute(
                 'aria-selected',
                 'true',
             ),
@@ -537,7 +557,7 @@ describe('Dashboard while a table is held', () => {
             'aria-selected',
             'true',
         );
-        expect(screen.getByRole('tab', { name: 'Стіл' })).toHaveAttribute('aria-selected', 'false');
+        expect(screen.getByRole('tab', { name: SEATED })).toHaveAttribute('aria-selected', 'false');
     });
 
     it('falls back to the shift when the table is let go from the tab itself', async () => {
@@ -545,7 +565,7 @@ describe('Dashboard while a table is held', () => {
         vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
         renderCabinet({}, '/cabinet?from=table');
 
-        await screen.findByRole('tab', { name: 'Стіл' });
+        await screen.findByRole('tab', { name: SEATED });
         vi.mocked(authApi.getMyTable).mockResolvedValue(FREE);
         await user.click(await screen.findByRole('button', { name: 'Звільнити стіл' }));
 
@@ -593,8 +613,8 @@ describe('Dashboard while a table is held', () => {
         vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
         renderCabinet({}, '/cabinet?from=table');
 
-        await screen.findByRole('tab', { name: 'Стіл' });
-        for (const name of ['Огляд', 'Стіл']) {
+        await screen.findByRole('tab', { name: SEATED });
+        for (const name of ['Огляд', SEATED]) {
             await user.click(screen.getByRole('tab', { name }));
         }
 

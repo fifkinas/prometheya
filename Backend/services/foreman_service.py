@@ -904,67 +904,72 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
     try:
         shift = await get_or_insert_shift(db, foreman.id, today)
 
-        # Closed, but never handed in: the only writer that produces that is a
-        # self-mark from the control panel («Моя явка сьогодні»), which closes
-        # the shift it had to create so the 17:40 export can claim it. Opening
-        # the panel says a crew is about to go into that shift after all, so it
-        # goes back to draft -- otherwise the export ships a day still being
-        # filled, and the submit at the end of it is refused outright
-        # («Зміну вже вивантажено у звіт»).
-        if shift.status == "closed" and shift.submitted_at is None:
-            shift.status = "draft"
-
-        # Management gets no default row (owner decision, 2026-08): a director
-        # visible in every roster would otherwise be recorded present 9h in
-        # every foreman's shift nobody ever touched. They reach «Явка» only
-        # when someone explicitly marks them -- or, for a foreman, when his own
-        # submit writes the auto-self row. Deliberately management_roles() and
-        # not password_2fa_roles(): a `senior` logs in like management but is a
-        # line worker in the «табель» and MUST keep the «авто-явка» default.
+        # A look never changes a shift («ДФ-1», 02.10.2026). Until then a shift
+        # that was closed but never handed in -- the self-mark from the control
+        # panel («Моя явка сьогодні») closes the empty shift it creates so the
+        # 17:40 export can claim it -- went back to draft here and took the
+        # whole roster at nine hours. Opening the panel and leaving at once then
+        # hid the mark: the board, the export and the merge read closed shifts
+        # only, and nothing re-closed it. A crew after a self-mark now comes
+        # through the recall that exists («Відкрити зміну для бригади» →
+        # `reopen_shift`), and the next GET prefills the draft it leaves.
         #
-        # And nobody gets one in their OWN shift, whatever their bundle. The
-        # panel must be able to tell «has not said yet» from «said nine hours»,
-        # because from 28.08.2026 it refuses to hand the shift in until the
-        # person holding the tablet has answered for their own day (owner: do
-        # not let them past until they have marked themselves). A default row is
-        # already an answer, and a prefilled one at that. The `senior` in
-        # somebody ELSE'S roster is untouched -- `w.id != foreman.id` removes
-        # exactly one person from exactly one shift.
-        default_rows = [
-            w
-            for w in allowed_workers
-            if w.system_role not in management_roles() and w.id != foreman.id
-        ]
-        # A worker whose day a director reset stays unmarked until a person
-        # marks them again — the default insert must not resurrect the row.
-        if default_rows:
-            tombstoned = await _reset_tombstones(db, today, {w.id for w in default_rows})
-            default_rows = [w for w in default_rows if w.id not in tombstoned]
-        if default_rows:
-            # Insert the rows that are missing, in one statement, and let the
-            # database decide what "missing" means. Reading the existing worker
-            # ids and inserting the difference is a decision made from a
-            # snapshot: two panels opening at once both saw the same gap and
-            # both filled it, leaving one worker on the timesheet twice -- which
-            # the payroll merge reads as two foremen disagreeing about them.
-            await db.execute(
-                pg_insert(Attendance)
-                .values(
-                    [
-                        {
-                            "shift_id": shift.id,
-                            "worker_id": w.id,
-                            # The post as of the day the row is written (H-2).
-                            "spec_code": w.specialization,
-                            "is_present": True,
-                            "hours": 9,
-                            "minutes": 0,
-                        }
-                        for w in default_rows
-                    ]
+        # Only a draft takes default rows. A closed or exported shift is a
+        # statement already made; a row inserted into it by a look (a worker
+        # registered after the export, the next panel open) would be a claim
+        # nobody made.
+        if shift.status == "draft":
+            # Management gets no default row (owner decision, 2026-08): a director
+            # visible in every roster would otherwise be recorded present 9h in
+            # every foreman's shift nobody ever touched. They reach «Явка» only
+            # when someone explicitly marks them -- or, for a foreman, when his own
+            # submit writes the auto-self row. Deliberately management_roles() and
+            # not password_2fa_roles(): a `senior` logs in like management but is a
+            # line worker in the «табель» and MUST keep the «авто-явка» default.
+            #
+            # And nobody gets one in their OWN shift, whatever their bundle. The
+            # panel must be able to tell «has not said yet» from «said nine hours»,
+            # because from 28.08.2026 it refuses to hand the shift in until the
+            # person holding the tablet has answered for their own day (owner: do
+            # not let them past until they have marked themselves). A default row is
+            # already an answer, and a prefilled one at that. The `senior` in
+            # somebody ELSE'S roster is untouched -- `w.id != foreman.id` removes
+            # exactly one person from exactly one shift.
+            default_rows = [
+                w
+                for w in allowed_workers
+                if w.system_role not in management_roles() and w.id != foreman.id
+            ]
+            # A worker whose day a director reset stays unmarked until a person
+            # marks them again — the default insert must not resurrect the row.
+            if default_rows:
+                tombstoned = await _reset_tombstones(db, today, {w.id for w in default_rows})
+                default_rows = [w for w in default_rows if w.id not in tombstoned]
+            if default_rows:
+                # Insert the rows that are missing, in one statement, and let the
+                # database decide what "missing" means. Reading the existing worker
+                # ids and inserting the difference is a decision made from a
+                # snapshot: two panels opening at once both saw the same gap and
+                # both filled it, leaving one worker on the timesheet twice -- which
+                # the payroll merge reads as two foremen disagreeing about them.
+                await db.execute(
+                    pg_insert(Attendance)
+                    .values(
+                        [
+                            {
+                                "shift_id": shift.id,
+                                "worker_id": w.id,
+                                # The post as of the day the row is written (H-2).
+                                "spec_code": w.specialization,
+                                "is_present": True,
+                                "hours": 9,
+                                "minutes": 0,
+                            }
+                            for w in default_rows
+                        ]
+                    )
+                    .on_conflict_do_nothing(constraint="uq_attendances_shift_worker")
                 )
-                .on_conflict_do_nothing(constraint="uq_attendances_shift_worker")
-            )
         await db.commit()
 
     except Exception as e:
@@ -1130,19 +1135,27 @@ async def reopen_shift(
     if shift.status == "draft":
         raise ShiftStateError("Зміну ще не здано — відкликати нічого")
 
+    # Closed and never handed in is the self-mark's shift («ДФ-1»): nothing was
+    # submitted, so «Відкликано звіт» would name a report nobody wrote. This is
+    # the door a crew takes into a day the holder has already marked himself.
+    self_marked_only = not was_exported and shift.submitted_at is None
     shift.status = "draft"
     if was_exported:
         shift.reopened_at = now_kyiv()
+    if was_exported:
+        description = (
+            f"Відкликано вивантажений звіт (зміна #{shift.id}) у чернетку — "
+            f"потрібна корекція за {shift.date.strftime('%d.%m.%Y')}"
+        )
+    elif self_marked_only:
+        description = f"Відкрито зміну для бригади після власної відмітки (зміна #{shift.id})"
+    else:
+        description = f"Відкликано звіт (зміна #{shift.id}) у чернетку"
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Зміна",
-            description=(
-                f"Відкликано вивантажений звіт (зміна #{shift.id}) у чернетку — "
-                f"потрібна корекція за {shift.date.strftime('%d.%m.%Y')}"
-                if was_exported
-                else f"Відкликано звіт (зміна #{shift.id}) у чернетку"
-            ),
+            description=description,
         )
     )
     await db.commit()

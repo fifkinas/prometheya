@@ -194,6 +194,17 @@ export default function MyAttendanceCard() {
                 </p>
             )}
 
+            {/* «ДФ-1b»: saved, and still not on the board. The mark went into
+                the person's own shift while their crew is in it as a draft;
+                the board and the export read handed-in shifts only, so «saved»
+                alone would contradict the board's «без відмітки». */}
+            {data.marked && data.shift_status === 'draft' && (
+                <p className="mt-3 mb-0 text-xs text-warning">
+                    Відмітку записано у вашу чернетку зміни разом із бригадою. На дошці та у
+                    зведенні вона з’явиться після «Зберегти зміну» в панелі бригадира.
+                </p>
+            )}
+
             {data.locked && (
                 <p className="mt-3 mb-0 flex items-center gap-2 text-xs text-warning">
                     <Lock size={14} aria-hidden="true" className="shrink-0" />

@@ -7,6 +7,15 @@ export interface TabItem {
     id: string;
     label: ReactNode;
     badge?: ReactNode;
+    /**
+     * The one tab the screen is built around, drawn as the big button.
+     *
+     * The cabinet's «Стіл» while the person holds a table (owner, 02.10.2026,
+     * «У-0b»: «стол должен становиться такой большой кнопкой»): filled in the
+     * accent, and under `fill` twice the share of the row. At most one per
+     * strip — two big buttons are none.
+     */
+    emphasis?: boolean;
 }
 
 export interface TabsProps {
@@ -240,6 +249,7 @@ export function Tabs({
                             aria-selected={selected}
                             aria-controls={`panel-${tab.id}`}
                             tabIndex={selected ? 0 : -1}
+                            data-emphasis={tab.emphasis ? 'true' : undefined}
                             onClick={() => onChange(tab.id)}
                             // `min-h-11 md:min-h-0`: 44px wherever a finger is the
                             // pointer, and the desktop's own density above that —
@@ -252,13 +262,27 @@ export function Tabs({
                             // place. The 44px target is a height, and it is kept.
                             className={`relative z-[1] flex items-center gap-2 rounded-sm text-sm font-semibold whitespace-nowrap transition-colors duration-100 ${
                                 fill
-                                    ? 'min-w-0 flex-1 basis-0 justify-center px-2'
+                                    ? `min-w-0 basis-0 justify-center px-2 ${
+                                          tab.emphasis ? 'flex-[2]' : 'flex-1'
+                                      }`
                                     : 'shrink-0 px-4'
-                            } ${
-                                size === 'lg' ? 'min-h-11 py-2.5' : 'min-h-11 py-2.5 md:min-h-0'
-                            } ${selected ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}
+                            } ${size === 'lg' ? 'min-h-11 py-2.5' : 'min-h-11 py-2.5 md:min-h-0'} ${
+                                tab.emphasis
+                                    ? 'bg-accent text-on-accent hover:bg-accent-hover'
+                                    : selected
+                                      ? 'text-ink'
+                                      : 'text-ink-muted hover:text-ink'
+                            }`}
                         >
-                            {tab.label}
+                            {/* Under `fill` a label longer than its share ends in
+                            an ellipsis instead of running under its neighbour:
+                            «Стіл · Збирання 1» beside four other tabs on a
+                            360px phone is the case that made it matter. */}
+                            {fill ? (
+                                <span className="min-w-0 truncate">{tab.label}</span>
+                            ) : (
+                                tab.label
+                            )}
                             {/* In its own element, and that is the whole reason it
                             exists here. Two bare children of a flex row are
                             merged into ONE anonymous box, so `gap-2` applied

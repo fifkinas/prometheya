@@ -1,4 +1,4 @@
-import { CheckCircle2, CloudUpload, PencilLine, RotateCcw } from 'lucide-react';
+import { CheckCircle2, CloudUpload, PencilLine, RotateCcw, UserCheck, Users } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui';
@@ -31,9 +31,18 @@ import { Button } from '@/components/ui';
  * A destructive action must not appear where a finger already is. Up here it
  * is next to the sentence that explains why one would want it, and a stray tap
  * in the action bar can no longer undo the day's work.
+ *
+ * **The fourth look — closed, and nobody handed it in («ДФ-1», 02.10.2026).**
+ * Only «Моя явка сьогодні» on the control panel produces that: it closes the
+ * empty shift it creates so the 17:40 export takes the mark. Opening the panel
+ * used to put such a shift back to draft and hide the mark; now a look changes
+ * nothing, and without this look the strip would read «здана» with no time and
+ * send the holder to recall a report nobody wrote. It says what the shift
+ * holds and offers the one way a crew gets into it.
  */
 
 export type ShiftStatus = 'draft' | 'closed' | 'exported';
+type LookKey = ShiftStatus | 'selfMarked';
 
 interface Look {
     /* Lower case: it is read as «Зміна: чернетка», one phrase, not a heading. */
@@ -45,7 +54,7 @@ interface Look {
     accent: string;
 }
 
-const LOOKS: Record<ShiftStatus, Look> = {
+const LOOKS: Record<LookKey, Look> = {
     draft: {
         title: 'чернетка',
         next: 'Зміну ще не здано. Заповніть явку та виробіток і натисніть «Зберегти зміну».',
@@ -60,6 +69,13 @@ const LOOKS: Record<ShiftStatus, Look> = {
         frame: 'border-success/30 bg-success/10',
         accent: 'text-success',
     },
+    selfMarked: {
+        title: 'відмічено лише вас',
+        next: 'Ви відмітили свою явку з панелі керування; бригаду в цій зміні не відмічено. Звіт із вашою відміткою піде у зведення о 17:40.',
+        icon: <UserCheck size={18} aria-hidden="true" />,
+        frame: 'border-success/30 bg-success/10',
+        accent: 'text-success',
+    },
     exported: {
         title: 'вивантажена',
         next: 'Табель уже на Google Drive. Правки — тільки через «Відкликати звіт», і тоді знадобиться нова корекція.',
@@ -71,7 +87,11 @@ const LOOKS: Record<ShiftStatus, Look> = {
 
 interface ShiftStatusBarProps {
     status: string;
-    /** ISO timestamp of the handover, so the strip can say «здана о 07:16». */
+    /**
+     * ISO timestamp of the handover, so the strip can say «здана о 07:16».
+     * `null` is the server saying nobody handed it in — on a closed shift,
+     * the self-mark's look; omitted means «not known here» (the report view).
+     */
     submittedAt?: string | null;
     /** Omitted where there is nothing to recall — the read-only report view. */
     onRecall?: () => void;
@@ -96,7 +116,10 @@ export function ShiftStatusBar({
     // Anything unrecognised reads as a draft: the panel opens on `draft` when
     // there is no shift row yet, and inventing a fourth state on the screen
     // for a value the server should never send would be the less honest error.
-    const key: ShiftStatus = (status as ShiftStatus) in LOOKS ? (status as ShiftStatus) : 'draft';
+    const known: ShiftStatus = ['draft', 'closed', 'exported'].includes(status)
+        ? (status as ShiftStatus)
+        : 'draft';
+    const key: LookKey = known === 'closed' && submittedAt === null ? 'selfMarked' : known;
     const look = LOOKS[key];
     const submitted = key === 'closed' || key === 'exported';
 
@@ -125,6 +148,18 @@ export function ShiftStatusBar({
                 >
                     <RotateCcw size={16} aria-hidden="true" />
                     {key === 'exported' ? 'Відкликати звіт' : 'Відкликати звіти'}
+                </Button>
+            )}
+            {key === 'selfMarked' && onRecall && (
+                <Button
+                    variant="ghost"
+                    size="md"
+                    className="shrink-0"
+                    onClick={onRecall}
+                    isLoading={recallPending ?? false}
+                >
+                    <Users size={16} aria-hidden="true" />
+                    Відкрити зміну для бригади
                 </Button>
             )}
         </div>

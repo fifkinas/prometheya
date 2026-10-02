@@ -165,22 +165,41 @@ export default function ForemanDashboard({
     // queue the shift, tell the foreman it was saved, and drop the answer.
     const selfUnmarked = Boolean(computed.me && !state.attendance[computed.me.id] && !isExported);
 
+    // Closed and never handed in: the self-mark from the control panel closed
+    // it («ДФ-1»). Reopening it is not a recall — nothing was submitted — but
+    // the door a crew takes into a day the holder has already marked; the
+    // refetched shift comes back as a draft with the roster at nine hours.
+    const selfMarkedOnly = state.shiftStatus === 'closed' && state.submittedAt === null;
+
     const handleReopenShift = async () => {
         if (!state.currentShiftId) return;
-        const ok = await confirm({
-            title: isExported ? 'Відкликати вивантажений звіт?' : 'Відкликати здані звіти?',
-            message: isExported
-                ? 'Табель за цей день уже вивантажено на Google Drive. Зміна повернеться у ' +
-                  'чернетку, керівництво отримає сповіщення, і після ваших правок знадобиться ' +
-                  'нова корекція звіту.'
-                : 'Зміна повернеться у чернетку — її треба буде здати повторно.',
-            confirmLabel: 'Відкликати',
-            danger: true,
-        });
+        const ok = selfMarkedOnly
+            ? await confirm({
+                  title: 'Відкрити зміну для бригади?',
+                  message:
+                      'Зміна відкриється як чернетка з усіма вашими людьми за замовчуванням ' +
+                      '(9 год). Здайте її наприкінці дня — інакше ваша відмітка не потрапить ' +
+                      'у зведення.',
+                  confirmLabel: 'Відкрити',
+              })
+            : await confirm({
+                  title: isExported ? 'Відкликати вивантажений звіт?' : 'Відкликати здані звіти?',
+                  message: isExported
+                      ? 'Табель за цей день уже вивантажено на Google Drive. Зміна повернеться у ' +
+                        'чернетку, керівництво отримає сповіщення, і після ваших правок знадобиться ' +
+                        'нова корекція звіту.'
+                      : 'Зміна повернеться у чернетку — її треба буде здати повторно.',
+                  confirmLabel: 'Відкликати',
+                  danger: true,
+              });
         if (!ok) return;
         try {
             await reopenShiftMut.mutateAsync(state.currentShiftId);
-            toast.success('Звіти відкликано — зміна знову у чернетці');
+            toast.success(
+                selfMarkedOnly
+                    ? 'Зміну відкрито — бригада у чернетці'
+                    : 'Звіти відкликано — зміна знову у чернетці',
+            );
         } catch (e) {
             toast.error(e instanceof Error ? e.message : 'Не вдалося відкликати звіти', 6000);
         }

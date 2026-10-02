@@ -134,6 +134,38 @@ describe('OrderForm', () => {
         expect(vi.mocked(ordersApi.place).mock.calls[0]?.[1]).toBe(false);
     });
 
+    // «У-2b» (owner, 02.10.2026): «ждёт… там снизу пишет „очікуйте“».
+    it.each([
+        ['«Перевірити склад»', 'Перевірити склад'],
+        ['«Розмістити замовлення», which checks first', 'Розмістити замовлення'],
+    ])(
+        'says «Очікуйте» while the shelf is asked from %s, and the answer replaces it',
+        async (_, button) => {
+            const user = userEvent.setup();
+            let answer: (value: ReturnType<typeof stockAnswer>) => void = () => {};
+            vi.mocked(ordersApi.checkStock).mockReturnValue(
+                new Promise((resolve) => {
+                    answer = resolve;
+                }),
+            );
+            vi.mocked(ordersApi.place).mockResolvedValue(orderDetail({ id: 44 }));
+            renderForm({ lastCustomer: 'ТОВ «Дніпро-Енерго»' });
+            await user.click(
+                await screen.findByRole('button', { name: 'Додати PRO-3S4P-21700-EVE50E' }),
+            );
+            await user.type(screen.getByLabelText('Кількість, шт'), '1000');
+            await user.click(screen.getByRole('button', { name: button }));
+
+            expect(
+                await screen.findByText('Очікуйте — рахуємо комплектуючі й перевіряємо склад…'),
+            ).toHaveAttribute('role', 'status');
+            answer(stockAnswer());
+
+            expect(await screen.findByText('Складу вистачає')).toBeInTheDocument();
+            expect(screen.queryByText(/Очікуйте/)).not.toBeInTheDocument();
+        },
+    );
+
     it('a short answer stops the first press; «Розмістити попри нестачу» places', async () => {
         const user = userEvent.setup();
         vi.mocked(ordersApi.checkStock).mockResolvedValue(

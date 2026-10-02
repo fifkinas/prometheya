@@ -947,6 +947,20 @@ the list it read as a setting for the screen.
   `me` out of `safeWorkers` and hands the rest on as `crew`, so the block above
   the list and the rows in it write through the same path — one set of rules
   about hours, the switch and the lock.
+- **«Saved» is not «on the board» when the mark sits in a draft («ДФ-1b»).**
+  The read carries `shift_status`; under a saved mark in a `draft` the card
+  says the mark reaches the board and the export only after the crew's shift
+  is handed in. The foreman panel's `ShiftStatusBar` has a fourth look for the
+  other half — `closed` with `submittedAt === null` (the self-mark closed it,
+  nobody handed it in): «Зміна: відмічено лише вас» and «Відкрити зміну для
+  бригади», which is `reopen_shift` behind a non-danger confirmation. `null`
+  there is the server's answer; an omitted `submittedAt` keeps the plain
+  «здана» look.
+
+`Tabs` items take an optional `emphasis` (one per strip): filled in the
+accent and, under `fill`, twice the share of the row. The cabinet uses it for
+«Стіл · {table}» while the person is seated («У-0b»); under `fill` every label
+truncates with an ellipsis instead of running under its neighbour.
 
 ## Four fields, and the same sentence on both sides of the wire
 
