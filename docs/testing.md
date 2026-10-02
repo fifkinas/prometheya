@@ -18,7 +18,7 @@ An autouse fixture stubs `telegram_service.send_message`, the single point every
 
 ## Structural checks
 
-Seven checks are structural rather than behavioural, because the properties they defend cannot be expressed in a type:
+Eleven checks are structural rather than behavioural, because the properties they defend cannot be expressed in a type:
 
 1. Query-key literals may appear only in `queryKeys.ts`.
 2. The two themes must declare the same tokens.
@@ -27,6 +27,14 @@ Seven checks are structural rather than behavioural, because the properties they
 5. `scheduler_service` must not contain a Telegram URL — that would mean notifications without retries again.
 6. Every named constraint must have a Ukrainian message in `CONSTRAINT_MESSAGES`.
 7. Warehouse quantities must arrive on the wire as JSON numbers (no `response_model` with a Decimal field).
+8. Every route carries a gate, or is on the checklist's public list — both ways (`test_route_gates.py`, «M2-20a»).
+9. A migration's f-string SQL interpolates constants only (`test_sql_surface.py`, «M2-20l»; the rule in `docs/database.md`).
+10. Typed text stays text in every xlsx the server writes (`test_excel_formulas.py`, «M2-20c»).
+11. Every workflow action is GitHub's own on a tag, or pinned by a full SHA (`test_workflow_actions.py`, «M2-20m»; below).
+
+## The workflows' actions
+
+An action runs with the repository's token and the deploy's secrets. `actions/*` — GitHub's own — stay on a major tag (`actions/checkout@v4`): GitHub ships them, and without Dependabot version PRs (owner, 15.08.2026) a SHA would never move again. Any other action is pinned by its full commit SHA with the tag in a comment (`uses: owner/action@<40 hex> # v1.2.3`): a tag is a pointer its owner can move, which is how `tj-actions/changed-files` leaked secrets in March 2025. On 03.10.2026 the workflows use eleven `actions/*` and no third-party action. `tests/test_workflow_actions.py` holds the rule; it reads `.github/workflows/`, so it runs from a checkout (CI) and skips inside the backend image.
 
 ## Browser flows run on their own stack
 
