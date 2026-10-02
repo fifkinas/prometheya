@@ -758,6 +758,10 @@ async def health() -> Response:
     The body names components and says ok or fail, never why. This is
     reachable from the internet, and a driver's error text describes the
     inside of the machine to a stranger. The reason goes to the log.
+
+    `routes` is the deploy's second check -- every router came up. It read
+    `/openapi.json` until «M2-20l» (03.10.2026) turned the schema pages off in
+    production; a count says nothing a stranger can use, the map did.
     """
     checks = await health_snapshot()
     healthy = all(checks.values())
@@ -766,5 +770,15 @@ async def health() -> Response:
         content={
             "status": "ok" if healthy else "fail",
             "checks": {name: "ok" if passed else "fail" for name, passed in checks.items()},
+            "routes": api_route_count(),
         },
     )
+
+
+def api_route_count() -> int:
+    """How many `/api/v1` paths are mounted.
+
+    From the schema FastAPI builds in memory: `app.openapi()` works with the
+    schema pages off and caches what it built, so this is one walk per process.
+    """
+    return sum(1 for path in app.openapi()["paths"] if path.startswith("/api/v1/"))

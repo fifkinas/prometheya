@@ -554,8 +554,10 @@ jobs:
           done
 
           if [ "$ok" = "true" ]; then
-            # Checkpoint: the routes really are registered.
-            routes=$(curl -fsS --max-time 5 http://localhost:8000/openapi.json | grep -o '"/api/v1/[^"]*"' | wc -l)
+            # Checkpoint: the routes really are registered. /health counts
+            # them; /openapi.json is off in production since M2-20l.
+            routes=$(curl -fsS --max-time 5 http://localhost:8000/health | grep -o '"routes":[0-9]*' | cut -d: -f2)
+            routes=${routes:-0}
             echo "ℹ️  Зареєстровано маршрутів API: $routes"
             if [ "$routes" -ge 20 ]; then
               exit 0

@@ -62,9 +62,12 @@ async def test_everything_up_is_a_plain_200(client, scheduler_running):
     resp = await client.get("/health")
 
     assert resp.status_code == 200
-    assert resp.json() == {
+    body = resp.json()
+    assert body["routes"] > 200, "the deploy refuses a build with fewer than 20 routes"
+    assert body == {
         "status": "ok",
         "checks": {"database": "ok", "redis": "ok", "scheduler": "ok"},
+        "routes": body["routes"],
     }
 
 
