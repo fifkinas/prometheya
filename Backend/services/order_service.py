@@ -1,0 +1,631 @@
+"""Writing an order («У-2», 02.10.2026).
+
+The partner in Dnipro places an order, corrects it, attaches the invoice; the
+plant ships it or cancels it. Every write here is one transaction and one
+journal row, and every one the plant should hear about goes out after the
+commit through the route's BackgroundTasks -- a notice about an order that
+failed to save is worse than no notice.
+
+A correction is never a silent overwrite: each one is a numbered row in
+`production_order_revisions` with the difference in words («було → стало»),
+because the owner's ask was exactly that -- «исправили такое число на такое».
+Revision 0 is the order as placed.
+
+What is made is read, never stored (`order_reads.live_units`), so the two
+refusals that depend on it -- a quantity below what is made, a placer
+cancelling an order already in work -- read the scan log at the moment of the
+write, under the order's row lock.
+"""
+
+import hashlib
+import html
+import io
+import re
+import zipfile
+from datetime import date
+from typing import Any
+
+from fastapi import BackgroundTasks
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from core.notification_kinds import audience, kind
+from core.permissions import Permission
+from core.security import permissions_for
+from core.timeutils import now_kyiv, today_kyiv
+from database.models import (
+    AdminActionLog,
+    BatteryConfig,
+    ProductionOrder,
+    ProductionOrderFile,
+    ProductionOrderItem,
+    ProductionOrderRevision,
+    Worker,
+)
+from services.notification_prefs import filter_chats
+from services.order_reads import (
+    article,
+    change_line,
+    day_words,
+    live_units,
+    ship_sentence,
+    stage_counts,
+)
+from services.role_service import workers_with_permission
+
+# Imported as a module, not by name: the autouse test fixture stubs
+# `telegram_service.send_message`, and a `from … import` here would bind the
+# real function before the stub is installed (invariant 26).
+from services import telegram_service  # isort: skip
+
+JOURNAL_TYPE = "Замовлення"
+
+# The bounds the schema also holds (`ck_production_order_items_quantity`,
+# `ck_production_order_files_size`), checked here first so the refusal is the
+# sentence and not a constraint name.
+QUANTITY_MAX = 100_000
+# An order is a handful of articles; fifty rows is a catalogue, and the list
+# the panel draws is bounded (invariant 20).
+ITEMS_MAX = 50
+ORDER_FILE_MAX_BYTES = 5 * 1024 * 1024
+ORDER_FILES_MAX = 10
+FILENAME_MAX = 160
+
+CUSTOMER_MAX = 120
+EXTERNAL_NUMBER_MAX = 40
+NOTE_MAX = 1000
+REASON_MAX = 300
+
+PDF = "application/pdf"
+PNG = "image/png"
+JPEG = "image/jpeg"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+# The extension a stored file is served under follows its bytes, not the name
+# it arrived with: «invoice.exe» that is a PDF downloads as «invoice.exe.pdf».
+EXTENSIONS = {
+    PDF: (".pdf",),
+    PNG: (".png",),
+    JPEG: (".jpg", ".jpeg"),
+    XLSX: (".xlsx",),
+    DOCX: (".docx",),
+}
+
+FILE_KINDS = ("invoice", "other")
+
+
+def order_title(order: ProductionOrder) -> str:
+    """How people call an order: «№ 12». The stored `ORD-00012` is for the export."""
+    return f"№ {order.id}"
+
+
+def _text(value: str | None, limit: int, sentence: str) -> str:
+    cleaned = (value or "").strip()
+    if len(cleaned) > limit:
+        raise ValidationError(sentence)
+    return cleaned
+
+
+def _customer(value: str | None) -> str:
+    customer = _text(value, CUSTOMER_MAX, f"Замовник — до {CUSTOMER_MAX} символів")
+    if not customer:
+        raise ValidationError("Вкажіть замовника — від кого це замовлення")
+    return customer
+
+
+def _external_number(value: str | None) -> str | None:
+    number = _text(
+        value, EXTERNAL_NUMBER_MAX, f"Номер замовника — до {EXTERNAL_NUMBER_MAX} символів"
+    )
+    return number or None
+
+
+def _note(value: str | None) -> str:
+    return _text(value, NOTE_MAX, f"Примітка — до {NOTE_MAX} символів")
+
+
+def _due(value: date | None) -> date | None:
+    if value is not None and value < today_kyiv():
+        raise ValidationError("Термін не може бути в минулому")
+    return value
+
+
+async def _checked_items(
+    db: AsyncSession, items: list[tuple[int, int]]
+) -> dict[int, BatteryConfig]:
+    """The rows as asked, refused before anything is written; battery id → card."""
+    if not items:
+        raise ValidationError("Додайте хоча б один виріб")
+    if len(items) > ITEMS_MAX:
+        raise ValidationError(f"У замовленні до {ITEMS_MAX} позицій")
+    seen: set[int] = set()
+    for battery_id, quantity in items:
+        if battery_id in seen:
+            raise ValidationError("Цей виріб уже є в замовленні — змініть кількість у його рядку")
+        seen.add(battery_id)
+        if not 1 <= quantity <= QUANTITY_MAX:
+            raise ValidationError("Кількість у позиції — від 1 до 100 000")
+    cards = (
+        (await db.execute(select(BatteryConfig).where(BatteryConfig.id.in_(seen)))).scalars().all()
+    )
+    found = {card.id: card for card in cards}
+    if len(found) != len(seen):
+        raise NotFoundError("Виріб не знайдено — оновіть сторінку і оберіть його ще раз")
+    return found
+
+
+def _items_line(order: ProductionOrder) -> str:
+    return ", ".join(f"{article(item)} × {item.quantity}" for item in order.items)
+
+
+async def _locked_order(db: AsyncSession, order_id: int) -> ProductionOrder:
+    """The order under its row lock, so two corrections cannot share a revision."""
+    order = (
+        await db.execute(
+            select(ProductionOrder)
+            .where(ProductionOrder.id == order_id)
+            .options(selectinload(ProductionOrder.items).selectinload(ProductionOrderItem.battery))
+            .with_for_update(of=ProductionOrder)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if order is None:
+        raise NotFoundError("Замовлення не знайдено — можливо, його номер змінився. Оновіть список")
+    return order
+
+
+def _assert_placed(order: ProductionOrder) -> None:
+    if order.status == "shipped":
+        raise ConflictError("Замовлення вже відвантажено — зміни неможливі, оформіть нове")
+    if order.status == "cancelled":
+        raise ConflictError("Замовлення скасовано — зміни неможливі, оформіть нове")
+
+
+def _journal(db: AsyncSession, actor: Worker, description: str) -> None:
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL_TYPE,
+            description=description,
+        )
+    )
+
+
+async def place_order(
+    db: AsyncSession,
+    actor: Worker,
+    *,
+    customer: str,
+    external_number: str | None,
+    due_date: date | None,
+    note: str | None,
+    items: list[tuple[int, int]],
+    background_tasks: BackgroundTasks,
+) -> ProductionOrder:
+    """A new order with its rows and revision 0; everybody it concerns is told."""
+    customer = _customer(customer)
+    external = _external_number(external_number)
+    note_text = _note(note)
+    due = _due(due_date)
+    cards = await _checked_items(db, items)
+
+    now = now_kyiv()
+    order = ProductionOrder(
+        status="placed",
+        customer=customer,
+        external_number=external,
+        due_date=due,
+        note=note_text,
+        placed_by_id=actor.id,
+        placed_by_name=actor.full_name,
+        placed_at=now,
+        stock_status="unknown",
+    )
+    order.items = [
+        ProductionOrderItem(battery_id=battery_id, quantity=quantity, position=index)
+        for index, (battery_id, quantity) in enumerate(items)
+    ]
+    for item in order.items:
+        item.battery = cards[item.battery_id]
+    db.add(order)
+    await db.flush()
+    order.order_number = f"ORD-{order.id:05d}"
+    db.add(
+        ProductionOrderRevision(
+            order_id=order.id,
+            revision=0,
+            changed_by_id=actor.id,
+            changed_by_name=actor.full_name,
+            changed_at=now,
+            changes=[],
+            note=None,
+        )
+    )
+    _journal(
+        db,
+        actor,
+        f"Розмістив замовлення {order_title(order)} ({customer}): {_items_line(order)}",
+    )
+    await db.commit()
+
+    total = sum(item.quantity for item in order.items)
+    lines = [
+        f"<b>Нове замовлення {order_title(order)}</b> від {html.escape(customer)}",
+        f"Розмістив(ла): {html.escape(actor.full_name)}",
+        html.escape(_items_line(order)),
+        f"Разом {total} шт" + (f", термін {day_words(due)}" if due else ""),
+    ]
+    if external:
+        lines.append(f"Номер замовника: {html.escape(external)}")
+    await announce(db, "order_placed", actor, "\n".join(lines), background_tasks)
+    return order
+
+
+async def update_order(
+    db: AsyncSession,
+    order_id: int,
+    actor: Worker,
+    *,
+    customer: str,
+    external_number: str | None,
+    due_date: date | None,
+    note: str | None,
+    items: list[tuple[int, int]],
+    change_note: str | None,
+    background_tasks: BackgroundTasks,
+) -> ProductionOrder:
+    """A correction: the new state in full, stored as its difference from the old."""
+    order = await _locked_order(db, order_id)
+    _assert_placed(order)
+    customer = _customer(customer)
+    external = _external_number(external_number)
+    note_text = _note(note)
+    reason = _text(change_note, REASON_MAX, f"Пояснення до зміни — до {REASON_MAX} символів")
+    cards = await _checked_items(db, items)
+
+    changes: list[dict[str, Any]] = []
+    for field, new in (
+        ("customer", customer),
+        ("external_number", external),
+        ("note", note_text),
+    ):
+        old = getattr(order, field)
+        if (old or None) != (new or None):
+            changes.append({"field": field, "old": old or None, "new": new or None})
+    if due_date != order.due_date:
+        _due(due_date)
+        changes.append(
+            {
+                "field": "due_date",
+                "old": order.due_date.isoformat() if order.due_date else None,
+                "new": due_date.isoformat() if due_date else None,
+            }
+        )
+
+    made = await live_units(db, order.id)
+    wanted = dict(items)
+    current = {item.battery_id: item for item in order.items}
+    for battery_id, item in current.items():
+        n = made.get(battery_id, 0)
+        new_quantity = wanted.get(battery_id)
+        if new_quantity is None and n:
+            raise ConflictError(
+                f"Для {article(item)} вже виготовлено {n} — прибрати виріб із замовлення не можна"
+            )
+        if new_quantity is not None and new_quantity < n:
+            raise ConflictError(f"Для {article(item)} вже виготовлено {n} — менше вказати не можна")
+    for battery_id, item in current.items():
+        if battery_id not in wanted:
+            changes.append(
+                {
+                    "field": "quantity",
+                    "battery_id": battery_id,
+                    "article": article(item),
+                    "old": item.quantity,
+                    "new": None,
+                }
+            )
+    for battery_id, quantity in items:
+        existing = current.get(battery_id)
+        if existing is None:
+            changes.append(
+                {
+                    "field": "quantity",
+                    "battery_id": battery_id,
+                    "article": cards[battery_id].name,
+                    "old": None,
+                    "new": quantity,
+                }
+            )
+        elif existing.quantity != quantity:
+            changes.append(
+                {
+                    "field": "quantity",
+                    "battery_id": battery_id,
+                    "article": article(existing),
+                    "old": existing.quantity,
+                    "new": quantity,
+                }
+            )
+    if not changes:
+        raise ValidationError("Нічого не змінено — виправте кількість, термін чи примітку")
+
+    order.customer = customer
+    order.external_number = external
+    order.note = note_text
+    order.due_date = due_date
+    kept = []
+    for index, (battery_id, quantity) in enumerate(items):
+        row = current.get(battery_id)
+        if row is None:
+            row = ProductionOrderItem(battery_id=battery_id, quantity=quantity, position=index)
+            row.battery = cards[battery_id]
+        else:
+            row.quantity = quantity
+            row.position = index
+        kept.append(row)
+    # delete-orphan on the relationship: a row left out of the list is deleted.
+    order.items = kept
+
+    revision = (
+        await db.execute(
+            select(func.coalesce(func.max(ProductionOrderRevision.revision), -1)).where(
+                ProductionOrderRevision.order_id == order.id
+            )
+        )
+    ).scalar_one() + 1
+    db.add(
+        ProductionOrderRevision(
+            order_id=order.id,
+            revision=revision,
+            changed_by_id=actor.id,
+            changed_by_name=actor.full_name,
+            changed_at=now_kyiv(),
+            changes=changes,
+            note=reason or None,
+        )
+    )
+    words = "; ".join(change_line(c) for c in changes)
+    _journal(db, actor, f"Змінив замовлення {order_title(order)} (виправлення {revision}): {words}")
+    await db.commit()
+
+    lines = [
+        f"<b>Замовлення {order_title(order)} змінено</b> ({html.escape(order.customer)})",
+        f"Змінив(ла): {html.escape(actor.full_name)}",
+        *(html.escape(change_line(c)) for c in changes),
+    ]
+    if reason:
+        lines.append(f"Пояснення: {html.escape(reason)}")
+    await announce(db, "order_changed", actor, "\n".join(lines), background_tasks)
+    return order
+
+
+async def cancel_order(
+    db: AsyncSession,
+    order_id: int,
+    actor: Worker,
+    reason: str,
+    background_tasks: BackgroundTasks,
+) -> ProductionOrder:
+    """The placer cancels while nothing is made; the plant (APPROVE_ORDERS) at any time."""
+    text = _text(reason, REASON_MAX, f"Причина — до {REASON_MAX} символів")
+    if not text:
+        raise ValidationError("Вкажіть причину скасування")
+    order = await _locked_order(db, order_id)
+    _assert_placed(order)
+    if Permission.APPROVE_ORDERS not in permissions_for(actor):
+        if order.placed_by_id != actor.id:
+            raise ForbiddenError("Скасувати замовлення може той, хто його розмістив, або директор")
+        made = sum((await live_units(db, order.id)).values())
+        if made:
+            raise ConflictError(
+                f"За замовленням уже виготовлено {made} шт — скасувати його тепер може лише директор"
+            )
+
+    order.status = "cancelled"
+    order.cancelled_at = now_kyiv()
+    order.cancelled_by_name = actor.full_name
+    order.cancel_reason = text
+    _journal(db, actor, f"Скасував замовлення {order_title(order)} ({order.customer}): {text}")
+    await db.commit()
+
+    await announce(
+        db,
+        "order_cancelled",
+        actor,
+        f"<b>Замовлення {order_title(order)} скасовано</b> ({html.escape(order.customer)})\n"
+        f"Скасував(ла): {html.escape(actor.full_name)}\n"
+        f"Причина: {html.escape(text)}",
+        background_tasks,
+    )
+    return order
+
+
+async def ship_order(
+    db: AsyncSession,
+    order_id: int,
+    actor: Worker,
+    background_tasks: BackgroundTasks,
+) -> ProductionOrder:
+    """The plant's act: every row has as many packs through «ВТК» as were ordered."""
+    order = await _locked_order(db, order_id)
+    _assert_placed(order)
+    counts = (await stage_counts(db, [order.id])).get(order.id, {})
+    for item in order.items:
+        ready = counts.get(item.battery_id, {}).get("ready", 0)
+        if ready < item.quantity:
+            raise ConflictError(
+                ship_sentence({"article": article(item), "ready": ready, "quantity": item.quantity})
+            )
+
+    order.status = "shipped"
+    order.shipped_at = now_kyiv()
+    order.shipped_by_name = actor.full_name
+    total = sum(item.quantity for item in order.items)
+    _journal(
+        db, actor, f"Відвантажив замовлення {order_title(order)} ({order.customer}): {total} шт"
+    )
+    await db.commit()
+
+    await announce(
+        db,
+        "order_shipped",
+        actor,
+        f"<b>Замовлення {order_title(order)} відвантажено</b> ({html.escape(order.customer)})\n"
+        f"Відвантажив(ла): {html.escape(actor.full_name)}\n"
+        f"{html.escape(_items_line(order))} — разом {total} шт",
+        background_tasks,
+    )
+    return order
+
+
+def sniff(data: bytes) -> str | None:
+    """The file's type from its first bytes; None for anything off the list.
+
+    An Office file is a zip: the signature alone admits any archive, so the
+    central directory is read (names only -- nothing is inflated, so a zip
+    bomb costs a directory listing) and must carry the OOXML manifest and the
+    part folder of a workbook or a document.
+    """
+    if data.startswith(b"%PDF-"):
+        return PDF
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return PNG
+    if data.startswith(b"\xff\xd8\xff"):
+        return JPEG
+    if data.startswith(b"PK\x03\x04"):
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                names = archive.namelist()
+        except (zipfile.BadZipFile, ValueError):
+            return None
+        if "[Content_Types].xml" not in names:
+            return None
+        if any(name.startswith("xl/") for name in names):
+            return XLSX
+        if any(name.startswith("word/") for name in names):
+            return DOCX
+    return None
+
+
+_UNSAFE = re.compile(r"[\x00-\x1f\x7f\"<>|:*?]")
+
+
+def safe_filename(raw: str | None, content_type: str) -> str:
+    """The base name only, no control characters, ≤ 160, its extension true to the bytes."""
+    name = (raw or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = _UNSAFE.sub("_", name).strip(" .")
+    allowed = EXTENSIONS[content_type]
+    if not name.lower().endswith(allowed):
+        name = f"{name or 'файл'}{allowed[0]}"
+    if len(name) > FILENAME_MAX:
+        suffix = "." + name.rsplit(".", 1)[-1]
+        name = name[: FILENAME_MAX - len(suffix)] + suffix
+    return name
+
+
+async def add_file(
+    db: AsyncSession,
+    order_id: int,
+    actor: Worker,
+    *,
+    filename: str | None,
+    data: bytes,
+    file_kind: str,
+) -> ProductionOrderFile:
+    """An invoice or another paper beside the order; the type is read from the bytes."""
+    if file_kind not in FILE_KINDS:
+        raise ValidationError("Невідомий вид файлу — накладна або інший документ")
+    if not data:
+        raise ValidationError("Файл порожній")
+    if len(data) > ORDER_FILE_MAX_BYTES:
+        raise ValidationError("Файл до 5 МБ")
+    content_type = sniff(data)
+    if content_type is None:
+        raise ValidationError("Файл має бути PDF, зображенням або документом Office")
+    order = await _locked_order(db, order_id)
+    if order.status == "cancelled":
+        raise ConflictError("Замовлення скасовано — файли до нього не додаються")
+    count = (
+        await db.execute(
+            select(func.count())
+            .select_from(ProductionOrderFile)
+            .where(ProductionOrderFile.order_id == order.id)
+        )
+    ).scalar_one()
+    if count >= ORDER_FILES_MAX:
+        raise ConflictError(
+            f"До замовлення можна прикріпити до {ORDER_FILES_MAX} файлів — видаліть зайвий"
+        )
+    name = safe_filename(filename, content_type)
+    row = ProductionOrderFile(
+        order_id=order.id,
+        kind=file_kind,
+        filename=name,
+        content_type=content_type,
+        size_bytes=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+        data=data,
+        uploaded_by_name=actor.full_name,
+        uploaded_at=now_kyiv(),
+    )
+    db.add(row)
+    word = "накладну" if file_kind == "invoice" else "файл"
+    _journal(db, actor, f"Прикріпив {word} «{name}» до замовлення {order_title(order)}")
+    await db.commit()
+    return row
+
+
+async def _order_file(db: AsyncSession, order_id: int, file_id: int) -> ProductionOrderFile:
+    row = (
+        await db.execute(
+            select(ProductionOrderFile).where(
+                ProductionOrderFile.id == file_id, ProductionOrderFile.order_id == order_id
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise NotFoundError("Файл не знайдено — можливо, його вже видалили. Оновіть сторінку")
+    return row
+
+
+async def file_bytes(db: AsyncSession, order_id: int, file_id: int) -> ProductionOrderFile:
+    """The file with its bytes (the column is deferred everywhere else)."""
+    row = await _order_file(db, order_id, file_id)
+    await db.refresh(row, ["data"])
+    return row
+
+
+async def delete_file(db: AsyncSession, order_id: int, file_id: int, actor: Worker) -> None:
+    """Only while the order is in work: a shipped order keeps its papers."""
+    order = await _locked_order(db, order_id)
+    _assert_placed(order)
+    row = await _order_file(db, order_id, file_id)
+    name = row.filename
+    await db.delete(row)
+    _journal(db, actor, f"Видалив файл «{name}» із замовлення {order_title(order)}")
+    await db.commit()
+
+
+async def announce(
+    db: AsyncSession,
+    code: str,
+    actor: Worker,
+    text: str,
+    background_tasks: BackgroundTasks,
+) -> None:
+    """Everyone the kind is offered to, minus the actor and whoever muted it."""
+    entry = kind(code)
+    if entry is None:
+        raise ValueError(f"unknown notification kind {code!r}")
+    audience_by_id: dict[int, Worker] = {}
+    for right in audience(entry):
+        for worker in await workers_with_permission(db, right, exclude_id=actor.id):
+            audience_by_id[worker.id] = worker
+    chat_ids = await filter_chats(db, code, audience_by_id.values())
+    if not chat_ids:
+        return
+    background_tasks.add_task(telegram_service.notify_chats, chat_ids, text)

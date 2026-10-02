@@ -19,6 +19,7 @@ from api.routers import (
     director,
     foreman,
     instructions,
+    orders,
     print_agent,
     production,
     production_reads,
@@ -698,6 +699,9 @@ app.include_router(devices.router)
 # «К-N15»: entering and leaving «режим перегляду очима іншого». Its own router
 # under the /admin prefix — see api/routers/view_as.py.
 app.include_router(view_as.router)
+# «У-2»: the orders from Dnipro -- placed, corrected, shipped, with their papers.
+# Its own router under /api/v1/orders, see api/routers/orders.py.
+app.include_router(orders.router)
 
 
 @app.get("/")

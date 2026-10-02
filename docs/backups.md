@@ -12,6 +12,8 @@ Until Ж-2 the dump was text and small. A `catalog_media` row is not: an optimis
 
 Instructions (З-11) add video. One video can be up to 50 MB, which is more than the whole catalogue's models together, and it costs the same three passes each night.
 
+Orders (У-2) add their papers: an invoice or another document of up to 5 MB, at most ten an order, stored as bytea in `production_order_files` beside the order. At the plan's guess of about twenty orders a month with two files of about 1 MB each, that is roughly 0.5 GB a year (a guess — no order is in the database yet); the size warning below is what says when it has grown past that.
+
 **`BACKUP_SIZE_WARN_MB` (default 200) is the one size threshold in the job, and it only warns.** When the dump is bigger than that many megabytes, the nightly Telegram report gains a ⚠️ line under the size: «Дамп більший за N МБ. Найважче в ньому — відео інструкцій: видаліть зайві або стисніть їх, інакше нічний бекап перестане вкладатися у свій час.» The same line goes to the log. The job still uploads, verifies and reports success: the copy is good, and a backup that refused to run because the plant filmed too much would be worse. Nothing is pruned by size. 200 is chosen against the one measured figure above: the catalogue's models are about 36 MB, so 200 leaves more than five times that for the text, the photos and a normal set of videos, and three full-size videos past that are enough to set it off. `0` turns the warning off. Beyond the warning, a night where the dump jumps by more than that day's uploads explain is the signal to look, and a 04:00 window that stops finishing is what growth looks like before anything fails.
 
 ## Restore

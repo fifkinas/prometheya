@@ -986,6 +986,16 @@ Under the registry's shipped fallback (an empty `roles` table) the bundle is
 unknown and resolves to «Працівник» with no rights — the panel stays shut,
 which is the safe side. `tests/test_external_post.py`.
 
+**His one section** («У-2», 02.10.2026). «Замовлення» opens on
+`MANAGE_ORDERS`; every route under `/api/v1/orders` checks it, and
+«Відвантажено» alone needs `APPROVE_ORDERS`, which only «Директор» and
+«Програміст» hold. The article picker reads `GET /orders/articles`, not the
+catalogue: `/director/batteries` is `VIEW_ALL_LOGS`, which he must not hold.
+Off the plant's LAN the dashboard socket is refused to him, so the section
+polls every 30 s and on focus; the plant's panels refetch on the socket's
+`orders` push. Telegram is his live channel — the four order kinds below reach
+him wherever he is. Rows, rules and files: `docs/orders.md`.
+
 ## Leaving the plant: archive or delete
 
 `DELETE /admin/worker/{id}` takes a `mode`, because taking somebody off the roster is two different acts and the owner asked for the choice at the moment of pressing (20.08.2026). The difference is the payroll number.
@@ -1386,6 +1396,10 @@ the resolve test is there so the column cannot rot again.
 | `post_deletion_requested` | Запит на видалення посади | important | `MANAGE_POSTS` (sent to rank ≥ 5 only) | yes | `post_requests._tell_the_deciders` |
 | `post_deletion_decided` | Рішення щодо вашого запиту про посаду | important | — | **no** | `post_requests._tell_the_asker` |
 | `worker_starts_today` | Сьогодні виходять на роботу | routine | `REGISTER_WORKERS` | yes | `employment_dates.unarchive_started` |
+| `order_placed` | Нове замовлення | important | `MANAGE_ORDERS`, `SUBMIT_REPORTS`, `MANAGE_PRODUCTION` | yes | `order_service.announce` (never to the actor) |
+| `order_changed` | Замовлення змінено | important | `MANAGE_ORDERS`, `SUBMIT_REPORTS`, `MANAGE_PRODUCTION` | yes | `order_service.announce` (the difference in words, `order_reads.change_line`) |
+| `order_shipped` | Замовлення відвантажено | routine | `MANAGE_ORDERS`, `SUBMIT_REPORTS`, `MANAGE_PRODUCTION` | yes | `order_service.announce` |
+| `order_cancelled` | Замовлення скасовано | important | `MANAGE_ORDERS`, `SUBMIT_REPORTS`, `MANAGE_PRODUCTION` | yes | `order_service.announce` (with the reason) |
 | `printer_appeared` | Новий принтер на ПК столу | routine | `MANAGE_PRINTERS` | yes | `device_inventory.sync_devices` (a Godex attached to no card) |
 | `printer_lost` | Принтер зник з ПК столу | important | `MANAGE_PRINTERS` | yes | `device_inventory.confirm_lost` (attached cards only, after 30 s) |
 | `scanner_lost` | Сканер зник з ПК столу | important | `MANAGE_PRODUCTION` | yes | `device_inventory.confirm_lost` (rows marked «сканер» only, after 30 s) |
@@ -1397,6 +1411,12 @@ the resolve test is there so the column cannot rot again.
 | `component_down` | Частина системи не відповідає | important | `MANAGE_SYSTEM` | yes | `heartbeat.report_component_changes` |
 | `stealth_expiry` | Закінчився термін стелсу | routine | `MANAGE_SYSTEM` | yes | `stealth_expiry.expire_stealth` |
 
+- **A kind may be offered to more than one right** («У-2», 02.10.2026). The
+  four order kinds go to the placers (`MANAGE_ORDERS`), the foremen
+  (`SUBMIT_REPORTS`) and the plant (`MANAGE_PRODUCTION`) — the owner's «всем».
+  `offered_to` is a tuple there; `audience(kind)` returns it, eligibility and
+  the mute refusal read «holds any of them», and every older kind keeps its
+  one right. The actor never hears about their own act.
 - **The never-mutable set is what keeps «вимкнено» honest.** The six messages
   an account gets about ITSELF (`login_2fa`, `login_alarm`, `password_reset`,
   `password_changed`, `password_window`, `account_relinked`), the answer to

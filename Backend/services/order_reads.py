@@ -1,0 +1,367 @@
+"""What an order looks like on a screen («У-2», 02.10.2026).
+
+Nothing here writes. How much of an order is made is never a stored counter:
+it is read from `battery_units.order_id`, the one place the floor writes to,
+so the number the partner in Dnipro reads is the scan log and nothing else.
+
+«Made» has one definition, `LIVE_EXCLUDED` below, and three readers share it:
+the order page, the refusal to cut a quantity below what is made, and the
+station picker's «залишилось» («У-4»). A spare label printed over the order
+is made too -- a run needs spares, and the pack exists.
+"""
+
+from collections import defaultdict
+from datetime import date, datetime
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.strategy_options import _AbstractLoad
+
+from core.errors import NotFoundError
+from core.permissions import Permission
+from core.security import permissions_for
+from core.timeutils import to_kyiv
+from database.models import (
+    BatteryCell,
+    BatteryConfig,
+    BatteryUnit,
+    CellManufacturer,
+    ProductionOrder,
+    ProductionOrderFile,
+    ProductionOrderItem,
+    ProductionOrderRevision,
+    Worker,
+)
+from services import catalog_media_service
+
+# Stages a pack is not «made» in: a discarded label never became a pack, a
+# scrapped one is gone, and one at «Брак» is waiting to be reworked or thrown
+# out -- counting it would let a quantity be cut below what will ship.
+LIVE_EXCLUDED = frozenset({"discarded", "scrapped", "defect"})
+
+STATUSES = ("placed", "shipped", "cancelled")
+
+# The list is bounded (invariant 20): an order a working day for a year is
+# well under it, and the shipped tab is newest first.
+LIST_LIMIT = 200
+
+
+def live(counts: dict[str, int]) -> int:
+    """Packs of one article on one order that exist and are not spoiled."""
+    return sum(n for stage, n in counts.items() if stage not in LIVE_EXCLUDED)
+
+
+async def stage_counts(
+    db: AsyncSession, order_ids: list[int]
+) -> dict[int, dict[int, dict[str, int]]]:
+    """order id → battery id → stage → packs, in one query for any number of orders."""
+    out: dict[int, dict[int, dict[str, int]]] = defaultdict(lambda: defaultdict(dict))
+    if not order_ids:
+        return out
+    rows = await db.execute(
+        select(
+            BatteryUnit.order_id,
+            BatteryUnit.battery_id,
+            BatteryUnit.current_stage,
+            func.count(),
+        )
+        .where(BatteryUnit.order_id.in_(order_ids))
+        .group_by(BatteryUnit.order_id, BatteryUnit.battery_id, BatteryUnit.current_stage)
+    )
+    for order_id, battery_id, stage, n in rows.all():
+        out[order_id][battery_id][stage] = int(n)
+    return out
+
+
+async def live_units(db: AsyncSession, order_id: int) -> dict[int, int]:
+    """battery id → packs made on this order (every stage but the spoiled ones)."""
+    counts = (await stage_counts(db, [order_id])).get(order_id, {})
+    return {battery_id: live(stages) for battery_id, stages in counts.items()}
+
+
+def article(item: ProductionOrderItem) -> str:
+    """The article as the label prints it -- what both sides call the battery."""
+    return item.battery.name if item.battery is not None else f"#{item.battery_id}"
+
+
+FIELD_WORDS = {
+    "customer": "замовник",
+    "external_number": "номер замовника",
+    "due_date": "термін",
+    "note": "примітка",
+}
+
+
+def day_words(value: date | None) -> str:
+    return value.strftime("%d.%m.%Y") if value is not None else "—"
+
+
+def _day_iso(value: str | None) -> str:
+    return day_words(date.fromisoformat(value)) if value else "—"
+
+
+def change_line(change: dict[str, Any]) -> str:
+    """One correction in words -- the line under the order and in Telegram.
+
+    Composed here, not in the page: the revision stores the facts
+    (`{field, old, new}`), and one function turns them into the sentence both
+    the panel and the phone read, so the two never word it differently.
+    """
+    field = change.get("field")
+    old, new = change.get("old"), change.get("new")
+    if field == "quantity":
+        name = change.get("article") or f"#{change.get('battery_id')}"
+        if old is None:
+            return f"{name}: додано {new} шт"
+        if new is None:
+            return f"{name}: прибрано (було {old} шт)"
+        return f"{name}: {old} → {new} шт"
+    if field == "due_date":
+        return f"термін: {_day_iso(old)} → {_day_iso(new)}"
+    if field == "note":
+        return "примітку змінено"
+    word = FIELD_WORDS.get(str(field), str(field))
+    return f"{word}: {old or '—'} → {new or '—'}"
+
+
+def _iso(value: datetime | date | None) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return to_kyiv(value).isoformat()
+    return value.isoformat()
+
+
+def _item_view(item: ProductionOrderItem, stages: dict[str, int]) -> dict[str, Any]:
+    return {
+        "battery_id": item.battery_id,
+        "article": article(item),
+        "display_name": item.battery.display_name if item.battery is not None else None,
+        "quantity": item.quantity,
+        "counts": dict(stages),
+        "made": live(stages),
+        "ready": stages.get("ready", 0),
+    }
+
+
+def _order_view(order: ProductionOrder, counts: dict[int, dict[str, int]]) -> dict[str, Any]:
+    items = [_item_view(item, counts.get(item.battery_id, {})) for item in order.items]
+    return {
+        "id": order.id,
+        "order_number": order.order_number,
+        "status": order.status,
+        "customer": order.customer,
+        "external_number": order.external_number,
+        "placed_by_name": order.placed_by_name,
+        "placed_at": _iso(order.placed_at),
+        "due_date": _iso(order.due_date),
+        "note": order.note,
+        "shipped_at": _iso(order.shipped_at),
+        "shipped_by_name": order.shipped_by_name,
+        "cancelled_at": _iso(order.cancelled_at),
+        "cancelled_by_name": order.cancelled_by_name,
+        "cancel_reason": order.cancel_reason,
+        "stock_status": order.stock_status,
+        "items": items,
+        "total": sum(i["quantity"] for i in items),
+        "made": sum(i["made"] for i in items),
+        "ready": sum(i["ready"] for i in items),
+    }
+
+
+def _with_items() -> _AbstractLoad:
+    return selectinload(ProductionOrder.items).selectinload(ProductionOrderItem.battery)
+
+
+async def load_order(db: AsyncSession, order_id: int) -> ProductionOrder:
+    """The order with its items and their cards, or the sentence for a gone one."""
+    order = (
+        await db.execute(
+            select(ProductionOrder)
+            .where(ProductionOrder.id == order_id)
+            .options(_with_items())
+            # Fresh after a write in the same session: the identity map would
+            # otherwise hand back the rows as they were before the correction.
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if order is None:
+        raise NotFoundError("Замовлення не знайдено — можливо, його номер змінився. Оновіть список")
+    return order
+
+
+async def list_orders(db: AsyncSession, status: str = "placed") -> list[dict[str, Any]]:
+    """One status at a time: the orders in work by due date, the rest newest first."""
+    query = select(ProductionOrder).where(ProductionOrder.status == status).options(_with_items())
+    if status == "placed":
+        query = query.order_by(
+            ProductionOrder.due_date.asc().nulls_last(),
+            ProductionOrder.placed_at,
+            ProductionOrder.id,
+        )
+    elif status == "shipped":
+        query = query.order_by(ProductionOrder.shipped_at.desc(), ProductionOrder.id.desc())
+    else:
+        query = query.order_by(ProductionOrder.cancelled_at.desc(), ProductionOrder.id.desc())
+    orders = list((await db.execute(query.limit(LIST_LIMIT))).scalars().all())
+    counts = await stage_counts(db, [o.id for o in orders])
+    revisions = await _last_revisions(db, [o.id for o in orders])
+    rows = []
+    for order in orders:
+        row = _order_view(order, counts.get(order.id, {}))
+        row["last_revision"] = revisions.get(order.id)
+        rows.append(row)
+    return rows
+
+
+async def _last_revisions(db: AsyncSession, order_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """The latest correction of each order (revision > 0), for the line under its row."""
+    if not order_ids:
+        return {}
+    newest = (
+        select(
+            ProductionOrderRevision.order_id,
+            func.max(ProductionOrderRevision.revision).label("revision"),
+        )
+        .where(
+            ProductionOrderRevision.order_id.in_(order_ids),
+            ProductionOrderRevision.revision > 0,
+        )
+        .group_by(ProductionOrderRevision.order_id)
+        .subquery()
+    )
+    rows = await db.execute(
+        select(ProductionOrderRevision).join(
+            newest,
+            (ProductionOrderRevision.order_id == newest.c.order_id)
+            & (ProductionOrderRevision.revision == newest.c.revision),
+        )
+    )
+    return {rev.order_id: _revision_view(rev) for rev in rows.scalars().all()}
+
+
+def _revision_view(rev: ProductionOrderRevision) -> dict[str, Any]:
+    return {
+        "revision": rev.revision,
+        "changed_by_name": rev.changed_by_name,
+        "changed_at": _iso(rev.changed_at),
+        "changes": rev.changes or [],
+        "lines": [change_line(c) for c in rev.changes or []],
+        "note": rev.note,
+    }
+
+
+def acts(order: ProductionOrder, view: dict[str, Any], viewer: Worker) -> dict[str, Any]:
+    """What this viewer may do to this order, decided here so the page keeps no copy.
+
+    `ship_refusal` is the sentence beside a greyed «Відвантажено» -- the plant
+    knows why it cannot press it yet, instead of pressing and being told.
+    """
+    rights = permissions_for(viewer)
+    approver = Permission.APPROVE_ORDERS in rights
+    placed = order.status == "placed"
+    is_placer = order.placed_by_id is not None and order.placed_by_id == viewer.id
+    short = [i for i in view["items"] if i["ready"] < i["quantity"]]
+    ship_refusal = None
+    if placed and approver and short:
+        ship_refusal = ship_sentence(short[0])
+    return {
+        "may_edit": placed,
+        "may_cancel": placed and (approver or (is_placer and view["made"] == 0)),
+        "may_ship": placed and approver and not short,
+        "ship_refusal": ship_refusal,
+    }
+
+
+def ship_sentence(item: dict[str, Any]) -> str:
+    return (
+        f"{item['article']}: готово {item['ready']} з {item['quantity']} — "
+        "відвантажити можна після ВТК решти"
+    )
+
+
+async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[str, Any]:
+    """The order page: items with their stage counts, the corrections, the files, the acts."""
+    order = await load_order(db, order_id)
+    counts = (await stage_counts(db, [order.id])).get(order.id, {})
+    view = _order_view(order, counts)
+    revisions = (
+        (
+            await db.execute(
+                select(ProductionOrderRevision)
+                .where(ProductionOrderRevision.order_id == order.id)
+                .order_by(ProductionOrderRevision.revision.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    files = (
+        (
+            await db.execute(
+                select(ProductionOrderFile)
+                .where(ProductionOrderFile.order_id == order.id)
+                # The invoice first: it is what the plant opens the order for.
+                .order_by(
+                    (ProductionOrderFile.kind != "invoice"),
+                    ProductionOrderFile.uploaded_at,
+                    ProductionOrderFile.id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    view["revisions"] = [_revision_view(rev) for rev in revisions]
+    view["files"] = [file_view(f) for f in files]
+    view["acts"] = acts(order, view, viewer)
+    return view
+
+
+async def articles(db: AsyncSession) -> list[dict[str, Any]]:
+    """The cards a new order may name, with what the picker groups and draws by.
+
+    Its own read under MANAGE_ORDERS because the catalogue's list
+    (`GET /director/batteries`) is VIEW_ALL_LOGS, which the partner does not
+    hold and must not: it carries norms, weights and label lines the plant
+    keeps to itself. Here: the article, the plain name, the cell and whose cell
+    it is, the scheme, and the media digests for the thumbnail. Active cards
+    only -- a retired article is not something to order.
+    """
+    rows = (
+        await db.execute(
+            select(BatteryConfig, CellManufacturer.name)
+            .outerjoin(BatteryCell, BatteryCell.code == BatteryConfig.cell_code)
+            .outerjoin(CellManufacturer, CellManufacturer.code == BatteryCell.manufacturer_code)
+            .where(BatteryConfig.is_active.is_(True))
+            .order_by(BatteryConfig.name)
+        )
+    ).all()
+    versions = await catalog_media_service.versions_for(db, "battery", [b.id for b, _ in rows])
+    return [
+        {
+            "id": card.id,
+            "name": card.name,
+            "display_name": card.display_name,
+            "cell_code": card.cell_code,
+            "manufacturer": manufacturer,
+            "cells_series": card.cells_series,
+            "cells_parallel": card.cells_parallel,
+            "media": catalog_media_service.media_block(versions, card.id),
+        }
+        for card, manufacturer in rows
+    ]
+
+
+def file_view(row: ProductionOrderFile) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "kind": row.kind,
+        "filename": row.filename,
+        "content_type": row.content_type,
+        "size_bytes": row.size_bytes,
+        "uploaded_by_name": row.uploaded_by_name,
+        "uploaded_at": _iso(row.uploaded_at),
+    }

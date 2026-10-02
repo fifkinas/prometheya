@@ -1,0 +1,163 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import OrdersTab from './OrdersTab';
+import { ordersApi } from '@/api/orders.api';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import { useDashboardChannel } from '@/hooks/useDashboardChannel';
+import { order, orderDetail, orderItem } from '@/test/orders';
+
+/**
+ * «Замовлення» («У-2»): the list both sides read.
+ *
+ * What is pinned: each status says what its emptiness means; a row carries the
+ * whole order in one read (what, when, how far) with a gone-by due date marked;
+ * a corrected order shows its last change in words under the row — the durable
+ * trace, not a toast; and the plant's socket is asked for only when the viewer
+ * holds it, the partner's tab living on its poll.
+ */
+
+vi.mock('@/api/orders.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/orders.api')>();
+    return {
+        ...actual,
+        ordersApi: {
+            list: vi.fn(),
+            get: vi.fn(),
+            articles: vi.fn(),
+            place: vi.fn(),
+            correct: vi.fn(),
+            cancel: vi.fn(),
+            ship: vi.fn(),
+            attach: vi.fn(),
+            download: vi.fn(),
+            removeFile: vi.fn(),
+        },
+    };
+});
+
+vi.mock('@/hooks/useDashboardChannel', () => ({ useDashboardChannel: vi.fn(() => false) }));
+
+function renderTab(live = true) {
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <ConfirmProvider>{children}</ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>
+    );
+    return render(<OrdersTab live={live} />, { wrapper });
+}
+
+describe('OrdersTab', () => {
+    beforeEach(() => {
+        vi.mocked(ordersApi.list).mockReset();
+        vi.mocked(ordersApi.get).mockReset();
+        vi.mocked(ordersApi.articles).mockResolvedValue([]);
+        vi.mocked(useDashboardChannel).mockClear();
+    });
+
+    it('says what an empty status means instead of drawing nothing', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([]);
+        renderTab();
+        expect(
+            await screen.findByText('Замовлень у роботі немає. «Нове замовлення» відкриває форму.'),
+        ).toBeInTheDocument();
+        expect(ordersApi.list).toHaveBeenCalledWith('placed');
+    });
+
+    it('reads a whole order in one row, the gone-by due date marked', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([
+            order({
+                due_date: '2020-01-15',
+                external_number: 'DN-881',
+                items: [orderItem(), orderItem({ battery_id: 8, article: '8S4P', quantity: 200 })],
+                total: 1700,
+                ready: 312,
+            }),
+        ]);
+        renderTab();
+
+        expect(await screen.findByText('№ 12')).toBeInTheDocument();
+        expect(screen.getByText('їхній номер DN-881')).toBeInTheDocument();
+        expect(screen.getByText('PRO-3S4P-21700-EVE50E × 1 500, 8S4P × 200')).toBeInTheDocument();
+        expect(screen.getByText(/термін 15\.01\.2020 — минув/)).toHaveClass('text-danger');
+        expect(screen.getByText(/готово 312 з 1/)).toBeInTheDocument();
+    });
+
+    it('shows the last correction in words under the row', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([
+            order({
+                due_date: '2099-12-31',
+                last_revision: {
+                    revision: 2,
+                    changed_by_name: 'Мельник Олег',
+                    changed_at: '2026-10-02T11:30:00+03:00',
+                    lines: ['PRO-3S4P-21700-EVE50E: 1000 → 1500 шт', 'термін: — → 31.12.2099'],
+                    note: null,
+                },
+            }),
+        ]);
+        renderTab();
+
+        expect(
+            await screen.findByText(
+                /Зміна 2 · Мельник Олег · .*: PRO-3S4P-21700-EVE50E: 1000 → 1500 шт; термін: — → 31\.12\.2099/,
+            ),
+        ).toBeInTheDocument();
+        expect(screen.getByText(/термін 31\.12\.2099/)).not.toHaveClass('text-danger');
+    });
+
+    it('switches status by the chips and opens an order on a tap', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.list).mockImplementation((status) =>
+            Promise.resolve(status === 'shipped' ? [order({ id: 31, status: 'shipped' })] : []),
+        );
+        vi.mocked(ordersApi.get).mockResolvedValue(
+            orderDetail({ id: 31, status: 'shipped', acts: noActs() }),
+        );
+        renderTab();
+
+        await screen.findByText(/Замовлень у роботі немає/);
+        await user.click(screen.getByRole('button', { name: 'Відвантажено' }));
+        expect(screen.getByRole('button', { name: 'Відвантажено' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        await user.click(await screen.findByRole('button', { name: /№ 31/ }));
+
+        expect(await screen.findByText('Замовлення № 31')).toBeInTheDocument();
+        expect(ordersApi.get).toHaveBeenCalledWith(31);
+    });
+
+    it('asks for the plant socket only for a viewer who holds it', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([]);
+        renderTab(false);
+        await screen.findByText(/Замовлень у роботі немає/);
+        expect(useDashboardChannel).toHaveBeenCalledWith(['orders'], false, 'orders');
+    });
+
+    it('opens the form and comes back to the list', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.list).mockResolvedValue([]);
+        renderTab();
+        await user.click(await screen.findByRole('button', { name: 'Нове замовлення' }));
+        expect(
+            await screen.findByRole('button', { name: 'Розмістити замовлення' }),
+        ).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'До списку' }));
+        await waitFor(() =>
+            expect(screen.getByRole('button', { name: 'Нове замовлення' })).toBeInTheDocument(),
+        );
+    });
+});
+
+function noActs() {
+    return { may_edit: false, may_cancel: false, may_ship: false, ship_refusal: null };
+}

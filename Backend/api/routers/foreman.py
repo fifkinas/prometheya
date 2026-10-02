@@ -559,7 +559,14 @@ async def get_active_orders(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
 ):
-    res = await db.execute(select(ProductionOrder).where(ProductionOrder.status == "active"))
+    # «placed» since «У-2» (02.10.2026): the stub's «active» was backfilled by
+    # «У-M», and the orders in work are the ones the partner has placed.
+    res = await db.execute(
+        select(ProductionOrder)
+        .where(ProductionOrder.status == "placed")
+        .order_by(ProductionOrder.due_date.asc().nulls_last(), ProductionOrder.id)
+        .limit(200)
+    )
     return res.scalars().all()
 
 

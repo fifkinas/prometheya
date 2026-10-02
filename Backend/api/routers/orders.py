@@ -1,0 +1,252 @@
+"""«Замовлення» — the orders from Dnipro («У-2», 02.10.2026).
+
+Every route here is behind MANAGE_ORDERS, the partner's one right and the
+director's; «Відвантажено» alone needs APPROVE_ORDERS, the plant's act. The
+partner reaches these from the public internet by password + Telegram, the
+chain that already exists -- nothing here is LAN-bound and nothing here opens
+anything a cookie without the right could read.
+
+After every write the plant's panels are told on the socket they hold
+(`notify_dashboard("orders")`) and the station pickers on `production`; the
+partner's tab polls, because the socket handshake refuses a holder without
+`view_all_logs` off the plant's network (`websocket.py`).
+"""
+
+from datetime import date
+from typing import Literal
+
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+)
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.permissions import Permission
+from core.ratelimit import RateLimit
+from core.security import RequirePermission
+from core.timeutils import content_disposition
+from database.config import get_db
+from database.models import Worker
+from services import order_reads, order_service
+from services.order_reads import file_view
+from services.ws_manager import manager
+
+router = APIRouter(prefix="/api/v1/orders", tags=["orders"])
+
+_orders_read = Depends(RateLimit("orders_read", limit=240, window=600))
+_orders_write = Depends(RateLimit("orders_write", limit=60, window=600))
+_order_files = Depends(RateLimit("order_files", limit=30, window=600))
+
+_may_order = RequirePermission(Permission.MANAGE_ORDERS)
+_may_ship = RequirePermission(Permission.APPROVE_ORDERS)
+
+
+class OrderItemDraft(BaseModel):
+    battery_id: int
+    quantity: int
+
+
+class OrderDraft(BaseModel):
+    """The order as the form holds it. The real bounds are the service's sentences;
+    these only stop a body nobody typed."""
+
+    customer: str = Field(default="", max_length=400)
+    external_number: str | None = Field(default=None, max_length=200)
+    due_date: date | None = None
+    note: str | None = Field(default=None, max_length=4000)
+    items: list[OrderItemDraft] = Field(default_factory=list, max_length=200)
+
+
+class OrderCorrection(OrderDraft):
+    change_note: str | None = Field(default=None, max_length=1000)
+
+
+class CancelDraft(BaseModel):
+    reason: str = Field(default="", max_length=1000)
+
+
+async def _told(reason: str = "orders") -> None:
+    await manager.notify_dashboard(reason)
+    await manager.notify_topic("production", reason)
+
+
+@router.get("", dependencies=[_orders_read])
+async def list_orders(
+    status: Literal["placed", "shipped", "cancelled"] = "placed",
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """One status at a time: in work by due date, the rest newest first."""
+    return {"status": "success", "data": await order_reads.list_orders(db, status)}
+
+
+@router.get("/articles", dependencies=[_orders_read])
+async def list_articles(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """The batteries a new order may name -- the catalogue's list is not his to read."""
+    return {"status": "success", "data": await order_reads.articles(db)}
+
+
+@router.get("/{order_id}", dependencies=[_orders_read])
+async def get_order(
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """The order page: rows with stage counts, corrections, files, what this viewer may do."""
+    return {
+        "status": "success",
+        "data": await order_reads.order_detail(db, order_id, current_user),
+    }
+
+
+@router.post("", dependencies=[_orders_write])
+async def place_order(
+    data: OrderDraft,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """«Розмістити замовлення»."""
+    order = await order_service.place_order(
+        db,
+        current_user,
+        customer=data.customer,
+        external_number=data.external_number,
+        due_date=data.due_date,
+        note=data.note,
+        items=[(i.battery_id, i.quantity) for i in data.items],
+        background_tasks=background_tasks,
+    )
+    await _told()
+    return {
+        "status": "success",
+        "data": await order_reads.order_detail(db, order.id, current_user),
+    }
+
+
+@router.put("/{order_id}", dependencies=[_orders_write])
+async def correct_order(
+    order_id: int,
+    data: OrderCorrection,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """«Зберегти зміни»: a numbered correction with the difference in words."""
+    order = await order_service.update_order(
+        db,
+        order_id,
+        current_user,
+        customer=data.customer,
+        external_number=data.external_number,
+        due_date=data.due_date,
+        note=data.note,
+        items=[(i.battery_id, i.quantity) for i in data.items],
+        change_note=data.change_note,
+        background_tasks=background_tasks,
+    )
+    await _told()
+    return {
+        "status": "success",
+        "data": await order_reads.order_detail(db, order.id, current_user),
+    }
+
+
+@router.post("/{order_id}/cancel", dependencies=[_orders_write])
+async def cancel_order(
+    order_id: int,
+    data: CancelDraft,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """«Скасувати замовлення»: the placer while nothing is made, the plant any time."""
+    order = await order_service.cancel_order(
+        db, order_id, current_user, data.reason, background_tasks
+    )
+    await _told()
+    return {
+        "status": "success",
+        "data": await order_reads.order_detail(db, order.id, current_user),
+    }
+
+
+@router.post("/{order_id}/ship", dependencies=[_orders_write])
+async def ship_order(
+    order_id: int,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_ship),
+) -> dict:
+    """«Відвантажено»: every row has its packs through «ВТК»."""
+    order = await order_service.ship_order(db, order_id, current_user, background_tasks)
+    await _told()
+    return {
+        "status": "success",
+        "data": await order_reads.order_detail(db, order.id, current_user),
+    }
+
+
+@router.post("/{order_id}/files", dependencies=[_order_files])
+async def attach_file(
+    order_id: int,
+    file: UploadFile = File(...),
+    # A query parameter, not a form field: the panel's upload helper sends the
+    # file alone, the same way every other upload on the site does.
+    kind: str = Query("invoice"),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """An invoice or another paper. Read with a ceiling: `limit + 1` bytes, never
+    the whole body -- an unbounded read is a way to fill the disk with one request."""
+    limit = order_service.ORDER_FILE_MAX_BYTES
+    raw = await file.read(limit + 1)
+    if len(raw) > limit:
+        raise HTTPException(status_code=413, detail="Файл до 5 МБ — зменште його або зробіть PDF")
+    row = await order_service.add_file(
+        db,
+        order_id,
+        current_user,
+        filename=file.filename,
+        data=raw,
+        file_kind=kind,
+    )
+    await _told()
+    return {"status": "success", "data": file_view(row)}
+
+
+@router.get("/{order_id}/files/{file_id}", dependencies=[_orders_read])
+async def download_file(
+    order_id: int,
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> Response:
+    """Always an attachment, never rendered in the page; `nosniff` is global."""
+    row = await order_service.file_bytes(db, order_id, file_id)
+    headers = content_disposition(row.filename)
+    headers["Cache-Control"] = "private, no-store"
+    return Response(content=row.data, media_type=row.content_type, headers=headers)
+
+
+@router.delete("/{order_id}/files/{file_id}", dependencies=[_orders_write])
+async def delete_file(
+    order_id: int,
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """While the order is in work; a shipped order keeps its papers."""
+    await order_service.delete_file(db, order_id, file_id, current_user)
+    await _told()
+    return {"status": "success"}

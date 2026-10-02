@@ -24,6 +24,7 @@ import { NAV, type TabId } from '@/features/control-panel/nav';
 import MainTab from '@/features/control-panel/sections/widgets/MainTab.tsx';
 import WarehouseTab from '@/features/control-panel/sections/WarehouseTab';
 import BatteriesTab from '@/features/control-panel/sections/BatteriesTab';
+import OrdersTab from '@/features/control-panel/sections/OrdersTab';
 import QualityTab from '@/features/control-panel/sections/QualityTab';
 import PrintersTab from '@/features/control-panel/sections/PrintersTab';
 import AudioTab from '@/features/control-panel/sections/AudioTab';
@@ -301,6 +302,9 @@ export default function ControlPanel() {
                     canViewWarehouse={permissions.includes('view_warehouse')}
                     canManageWarehouse={permissions.includes('manage_warehouse')}
                 />
+            </TabPanel>
+            <TabPanel id="orders" active={activeTab}>
+                <OrdersTab live={permissions.includes('view_all_logs')} />
             </TabPanel>
             <TabPanel id="people" active={activeTab}>
                 {dashboardData && (

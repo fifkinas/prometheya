@@ -545,3 +545,18 @@ export const statsKeys = {
      */
     worker: (workerCode: string, date: string) => ['stats', 'worker', workerCode, date] as const,
 };
+
+/**
+ * «Замовлення» («У-2», 02.10.2026).
+ *
+ * One `orders` prefix: a write invalidates every status list, the open order
+ * and the article picker in one call, and the dashboard push `orders` — sent
+ * after every write and on the plant's side only — refetches the same prefix.
+ * The status is part of the list key because the server filters by it.
+ */
+export const orderKeys = {
+    all: ['orders'] as const,
+    list: (status: string) => ['orders', 'list', status] as const,
+    one: (id: number) => ['orders', 'one', id] as const,
+    articles: () => ['orders', 'articles'] as const,
+};

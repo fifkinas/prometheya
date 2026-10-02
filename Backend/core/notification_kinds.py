@@ -34,7 +34,10 @@ Four things a row states, and each one is a decision:
 * `offered_to` — the Permission that makes a person ELIGIBLE, which is the
   right their audience is derived from at the emitter. `None` means the message
   is about the person themself (a login, an answer to their own ask), so
-  everybody is eligible and nobody can be handed somebody else's.
+  everybody is eligible and nobody can be handed somebody else's. A tuple
+  («У-2», 02.10.2026) is an audience of several rights, any one of which makes
+  a person eligible: an order is news to whoever placed it, whoever runs a
+  shift and whoever runs the floor, and those are three keys.
 * `mutable` — whether the person may turn it off at all. The never-mutable set
   is what keeps «вимкнено» from being a lie: the security messages, the answer
   to your own request, your shift closed for you while you pressed nothing, a
@@ -73,7 +76,7 @@ class NotificationKind:
     code: str
     label_uk: str
     importance: str
-    offered_to: Permission | None
+    offered_to: Permission | tuple[Permission, ...] | None
     mutable: bool
     sent_by: str
     audience_note: str = ""
@@ -375,6 +378,63 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="idle_watch.notify_idle_workers",
         audience_note="SUBMIT_REPORTS holders by reach, MANAGE_PRODUCTION holders for the plant",
     ),
+    # ---- The orders («У-2», 02.10.2026). The owner's «уведомление всем»: the
+    # placers, the foremen and the plant hear every order and every correction
+    # of one, in words («було → стало»), over the name of who did it. Mutable,
+    # because «всем» includes every senior, and a senior who does not want the
+    # orders on his phone should be able to say so.
+    NotificationKind(
+        code="order_placed",
+        label_uk="Нове замовлення",
+        importance=IMPORTANT,
+        offered_to=(
+            Permission.MANAGE_ORDERS,
+            Permission.SUBMIT_REPORTS,
+            Permission.MANAGE_PRODUCTION,
+        ),
+        mutable=True,
+        sent_by="order_service.announce",
+        audience_note="MANAGE_ORDERS, SUBMIT_REPORTS or MANAGE_PRODUCTION holders, never the placer",
+    ),
+    NotificationKind(
+        code="order_changed",
+        label_uk="Замовлення змінено",
+        importance=IMPORTANT,
+        offered_to=(
+            Permission.MANAGE_ORDERS,
+            Permission.SUBMIT_REPORTS,
+            Permission.MANAGE_PRODUCTION,
+        ),
+        mutable=True,
+        sent_by="order_service.announce",
+        audience_note="the same three rights, never the person who changed it",
+    ),
+    NotificationKind(
+        code="order_shipped",
+        label_uk="Замовлення відвантажено",
+        importance=ROUTINE,
+        offered_to=(
+            Permission.MANAGE_ORDERS,
+            Permission.SUBMIT_REPORTS,
+            Permission.MANAGE_PRODUCTION,
+        ),
+        mutable=True,
+        sent_by="order_service.announce",
+        audience_note="the same three rights, never the person who shipped it",
+    ),
+    NotificationKind(
+        code="order_cancelled",
+        label_uk="Замовлення скасовано",
+        importance=IMPORTANT,
+        offered_to=(
+            Permission.MANAGE_ORDERS,
+            Permission.SUBMIT_REPORTS,
+            Permission.MANAGE_PRODUCTION,
+        ),
+        mutable=True,
+        sent_by="order_service.announce",
+        audience_note="the same three rights, never the person who cancelled it",
+    ),
     # ---- The stations («С-2», 27.09.2026). A transition is a message, never a
     # state: each is sent once per event, and the panel shows the return. The
     # printers go to whoever may attach one; the scanner and the silent PC go
@@ -494,9 +554,23 @@ def is_eligible(entry: NotificationKind, permissions: set[Permission]) -> bool:
     """Whether this person may be offered the switch at all.
 
     `offered_to=None` is eligible for everybody — those kinds are about the
-    person themself and reach them whatever their bundle holds.
+    person themself and reach them whatever their bundle holds. A tuple is
+    eligible on any one of its rights.
     """
-    return entry.offered_to is None or entry.offered_to in permissions
+    return entry.offered_to is None or any(right in permissions for right in audience(entry))
+
+
+def audience(entry: NotificationKind) -> tuple[Permission, ...]:
+    """The rights a kind is offered on, as a tuple whatever the row spelled.
+
+    Empty for `offered_to=None`: that kind has no audience to derive, only the
+    one person it is about.
+    """
+    if entry.offered_to is None:
+        return ()
+    if isinstance(entry.offered_to, tuple):
+        return entry.offered_to
+    return (entry.offered_to,)
 
 
 def may_mute(entry: NotificationKind, rank: int) -> bool:

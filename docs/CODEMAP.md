@@ -22,7 +22,7 @@ useful fact about it, so it comes first in the clause.
 
 - `Frontend/src/features/auth` — sign-in for both worker and management, plus the session hooks every screen reads — `UnifiedLogin`, `useWorkerAuth`, `useManagementSession`
 - `Frontend/src/features/catalog-media` — catalogue photos and the 3D viewer, opened from the control panel — `MediaPanel`, `ModelViewer`, `useModelScene`
-- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Журнал» hangs off here, «Пристрої» among them — `ControlPanel`, `GlobalSearch`, `nav`, `DevicesTab`, `StationPrintersCard`
+- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Журнал» hangs off here, «Пристрої» and «Замовлення» among them — `ControlPanel`, `GlobalSearch`, `nav`, `DevicesTab`, `OrdersTab`, `StationPrintersCard`
 - `Frontend/src/features/foreman` — the foreman's shift, roster and battery queries and mutations, no screens of its own — `foremanQueries`, `foremanMutations`
 - `Frontend/src/features/hall` — «Схема залу», the hall plan: tables where they stand and who sits at them, arranged by whoever manages the floor — `HallPlan`, `HallCanvas`, `hallCodes`
 - `Frontend/src/features/instructions` — the instruction knowledge base as a worker and a station read it — `InstructionsViewer`, `InstructionBody`, `EmbeddedInstructions`
@@ -60,6 +60,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Frontend/src/api/foreman.api.ts` — the shift, the roster, the batteries and the defect reasons — `foremanApi`, `CurrentShiftSchema`, `WorkerInfoSchema`
 - `Frontend/src/api/instructions.api.ts` — the instruction base and its attachments — `instructionsApi`, `InstructionSummarySchema`, `InstructionMediaSchema`
 - `Frontend/src/api/notificationPrefs.schema.ts` — what a person may mute and what always reaches them — `NotificationPrefsSchema`, `NotificationModeSchema`
+- `Frontend/src/api/orders.api.ts` — the orders from Dnipro: the list, one order with its stage counts, the files — `ordersApi`, `OrderSchema`, `OrderDetailSchema`
 - `Frontend/src/api/payments.schema.ts` — the pay day and the worker request, shared by office and phone — `PayDaySchema`, `WorkerRequestSchema`
 - `Frontend/src/api/production.api.ts` — the QR production contract: stations, bindings, scans, reconciliation — `productionApi`, `UnitStageSchema`, `StationKindSchema`
 - `Frontend/src/api/public.api.ts` — the shop-floor TV, the one surface with no cookie — `publicApi`, `PublicLeaderboardRowSchema`, `ProductionTodaySchema`
@@ -81,6 +82,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/api/routers/director.py` — the director's panel: analytics, quality, payroll, the battery catalogue, worker requests — `get_live_shifts_status`, `export_salary_report`, `list_batteries`
 - `Backend/api/routers/foreman.py` — the foreman's own door: the session, the crew, the shift — `request_foreman_auth`, `get_foreman_workers`, `close_shift`
 - `Backend/api/routers/instructions.py` — the instruction base over HTTP, reads for everyone and writes for admins — `list_instructions`, `get_instruction`, `create_instruction`
+- `Backend/api/routers/orders.py` — «Замовлення» over HTTP: place, correct, cancel, ship, the files, the picker — `place_order`, `correct_order`, `ship_order`, `attach_file`
 - `Backend/api/routers/print.py` — creating a label job and previewing one — `create_mobile_print_job`, `create_battery_print_job`, `preview_label`
 - `Backend/api/routers/print_agent.py` — the three routes a station's print agent speaks, and nothing else — `enroll`, `poll`, `ack_job`
 - `Backend/api/routers/production.py` — the floor's writes: minting units, scanning, taking a table — `create_units`, `scan`, `bind`
@@ -143,6 +145,8 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/merge_settings.py` — the rule a disputed day is settled by, as a row a director may edit — `load_rule`, `set_rule`
 - `Backend/services/norms_service.py` — one person's scanned day and the percent of norm it comes to — `worker_norms`
 - `Backend/services/notification_prefs.py` — what a person has muted, and who is left to notify
+- `Backend/services/order_reads.py` — an order as the screens read it: stage counts from the scan log, revisions in words, what this viewer may do — `list_orders`, `order_detail`, `change_line`, `acts`
+- `Backend/services/order_service.py` — the order's writes, the file allowlist read from the bytes, the word to everyone — `place_order`, `update_order`, `cancel_order`, `ship_order`, `add_file`, `sniff`
 - `Backend/services/payments.py` — which worked days are paid, and settling the ones that are not — `worker_payments`, `month_grid`, `period_grid`
 - `Backend/services/photo_service.py` — decoding, cropping and storing a worker's photograph
 - `Backend/services/post_roles.py` — one person's sticker series, read from the post dictionary — `print_role_of`

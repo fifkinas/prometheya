@@ -2,6 +2,7 @@ import {
     AlertTriangle,
     BatteryCharging,
     BookOpen,
+    ClipboardList,
     Computer,
     Headphones,
     LayoutDashboard,
@@ -34,6 +35,9 @@ export const NAV = [
     { id: 'quality', label: 'Якість', icon: AlertTriangle, permission: 'view_all_logs' },
     { id: 'warehouse', label: 'Склад', icon: Package, permission: 'view_warehouse' },
     { id: 'batteries', label: 'Батареї', icon: BatteryCharging, permission: 'view_all_logs' },
+    // The orders from Dnipro («У-2», 02.10.2026): the partner's one section and
+    // the director's. MANAGE_ORDERS, the right every /api/v1/orders route checks.
+    { id: 'orders', label: 'Замовлення', icon: ClipboardList, permission: 'manage_orders' },
     { id: 'people', label: 'Люди', icon: Users, permission: 'view_all_logs' },
     // export_salary, the same right the payroll workbook is behind: this IS
     // salary information, and the owner hands that right out without a deploy,

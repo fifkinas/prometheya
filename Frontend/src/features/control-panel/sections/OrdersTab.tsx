@@ -1,0 +1,202 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
+
+import { ordersApi, type Order, type OrderStatus } from '@/api/orders.api';
+import { orderKeys } from '@/api/queryKeys';
+import { Button, Card, CardHeader, Skeleton } from '@/components/ui';
+import { stationErrorText } from '@/features/stations/stationErrors';
+import { useDashboardChannel } from '@/hooks/useDashboardChannel';
+import { formatFullDate, todayKyivISO } from '@/lib/date';
+
+import { kyivDayClock } from './production/kyivClock';
+import OrderForm from './orders/OrderForm';
+import OrderPage from './orders/OrderPage';
+import {
+    STATUS_ORDER,
+    STATUS_WORDS,
+    isOverdue,
+    itemsLine,
+    orderTitle,
+    pieces,
+} from './orders/words';
+
+/** The server's cap on one list; past it the oldest are not shown. */
+const LIST_LIMIT = 200;
+
+const ZERO: Record<OrderStatus, string> = {
+    placed: 'Замовлень у роботі немає. «Нове замовлення» відкриває форму.',
+    shipped: 'Відвантажених замовлень ще немає.',
+    cancelled: 'Скасованих замовлень немає.',
+};
+
+type View =
+    | { kind: 'list' }
+    | { kind: 'new' }
+    | { kind: 'order'; id: number; notes?: string[] }
+    | { kind: 'edit'; id: number };
+
+function OrderRow({ order, today, onOpen }: { order: Order; today: string; onOpen: () => void }) {
+    const overdue = isOverdue(order, today);
+    const change = order.last_revision;
+    return (
+        <li>
+            <button
+                type="button"
+                onClick={onOpen}
+                className="flex w-full flex-col gap-1 py-3 text-left hover:bg-surface-hover focus-visible:bg-surface-hover"
+            >
+                <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                    <span className="text-base font-semibold text-ink">{orderTitle(order)}</span>
+                    <span className="text-base text-ink">{order.customer}</span>
+                    {order.external_number && (
+                        <span className="text-sm text-ink-muted">
+                            їхній номер {order.external_number}
+                        </span>
+                    )}
+                </span>
+                <span className="text-sm text-ink">{itemsLine(order.items)}</span>
+                <span className="flex flex-wrap gap-x-4 gap-y-0.5 text-sm text-ink-muted">
+                    <span>
+                        розміщено {kyivDayClock(order.placed_at)} · {order.placed_by_name}
+                    </span>
+                    {order.due_date && (
+                        <span className={overdue ? 'font-semibold text-danger' : undefined}>
+                            термін {formatFullDate(order.due_date)}
+                            {overdue ? ' — минув' : ''}
+                        </span>
+                    )}
+                    <span className="tabular-nums">
+                        готово {pieces(order.ready)} з {pieces(order.total)}
+                    </span>
+                </span>
+                {change && change.lines.length > 0 && (
+                    <span className="text-sm text-ink-muted">
+                        Зміна {change.revision} · {change.changed_by_name} ·{' '}
+                        {kyivDayClock(change.changed_at)}: {change.lines.join('; ')}
+                    </span>
+                )}
+            </button>
+        </li>
+    );
+}
+
+/**
+ * «Замовлення» — the orders from Dnipro («У-2», 02.10.2026).
+ *
+ * One section for both sides: the partner places and corrects, the plant reads,
+ * ships and cancels — what each may press comes from the server with the order
+ * (`acts`), so the screens keep no copy of the rule.
+ *
+ * A list and not cards: an order is a row of facts read across (number,
+ * customer, what, when, how far), and the plant scans forty of them for the
+ * one that is late.
+ *
+ * Live: the plant's panels hold the dashboard socket and refetch on `orders`;
+ * the partner signs in from outside the plant, where the socket is refused, so
+ * the list also polls every 30 s and on focus — the bar moves one pack at a
+ * time, and thirty seconds is invisible on it.
+ */
+export default function OrdersTab({ live }: { live: boolean }) {
+    const [view, setView] = useState<View>({ kind: 'list' });
+    const [status, setStatus] = useState<OrderStatus>('placed');
+    const today = todayKyivISO();
+
+    const list = useQuery({
+        queryKey: orderKeys.list(status),
+        queryFn: () => ordersApi.list(status),
+        refetchInterval: 30_000,
+        refetchOnWindowFocus: true,
+        enabled: view.kind === 'list',
+    });
+    useDashboardChannel(orderKeys.all, live, 'orders');
+
+    if (view.kind === 'new') {
+        // The customer of the newest order seen: one firm today, typed once.
+        const lastCustomer = [...(list.data ?? [])].sort((a, b) =>
+            (b.placed_at ?? '').localeCompare(a.placed_at ?? ''),
+        )[0]?.customer;
+        return (
+            <OrderForm
+                lastCustomer={lastCustomer ?? ''}
+                onCancel={() => setView({ kind: 'list' })}
+                onSaved={(id, notes) => setView({ kind: 'order', id, notes })}
+            />
+        );
+    }
+    if (view.kind === 'edit') {
+        return (
+            <OrderForm
+                orderId={view.id}
+                onCancel={() => setView({ kind: 'order', id: view.id })}
+                onSaved={(id) => setView({ kind: 'order', id })}
+            />
+        );
+    }
+    if (view.kind === 'order') {
+        return (
+            <OrderPage
+                id={view.id}
+                notes={view.notes ?? []}
+                onBack={() => setView({ kind: 'list' })}
+                onEdit={() => setView({ kind: 'edit', id: view.id })}
+            />
+        );
+    }
+
+    const rows = list.data ?? [];
+    return (
+        <Card padding="lg" className="min-w-0">
+            <CardHeader
+                title="Замовлення"
+                subtitle="Що замовлено, на коли і скільки вже готово. Кожна зміна приходить у Telegram заводу і тому, хто розміщує."
+                action={
+                    <Button variant="success" size="sm" onClick={() => setView({ kind: 'new' })}>
+                        <Plus size={16} aria-hidden="true" />
+                        Нове замовлення
+                    </Button>
+                }
+            />
+            <div role="group" aria-label="Стан замовлень" className="mb-3 flex flex-wrap gap-2">
+                {STATUS_ORDER.map((code) => (
+                    <Button
+                        key={code}
+                        size="sm"
+                        variant={code === status ? 'primary' : 'outline'}
+                        aria-pressed={code === status}
+                        onClick={() => setStatus(code)}
+                    >
+                        {STATUS_WORDS[code]}
+                    </Button>
+                ))}
+            </div>
+            {list.isPending ? (
+                <Skeleton lines={3} className="h-[120px]" />
+            ) : list.isError ? (
+                <p role="alert" className="text-sm font-semibold text-danger">
+                    {stationErrorText(list.error)}
+                </p>
+            ) : rows.length === 0 ? (
+                <p className="m-0 text-sm text-ink-muted">{ZERO[status]}</p>
+            ) : (
+                <>
+                    <ul className="m-0 list-none divide-y divide-line p-0">
+                        {rows.map((order) => (
+                            <OrderRow
+                                key={order.id}
+                                order={order}
+                                today={today}
+                                onOpen={() => setView({ kind: 'order', id: order.id })}
+                            />
+                        ))}
+                    </ul>
+                    {rows.length >= LIST_LIMIT && (
+                        <p className="mt-3 text-sm text-ink-muted">
+                            Показано {LIST_LIMIT} замовлень — старіші в цьому списку не вміщаються.
+                        </p>
+                    )}
+                </>
+            )}
+        </Card>
+    );
+}

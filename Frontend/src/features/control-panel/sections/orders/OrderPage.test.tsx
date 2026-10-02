@@ -1,0 +1,215 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import OrderPage from './OrderPage';
+import { ApiError } from '@/api/client';
+import { ordersApi, type OrderDetail } from '@/api/orders.api';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import { orderDetail, orderItem } from '@/test/orders';
+
+/**
+ * One order («У-2»).
+ *
+ * What is pinned: the buttons are the server's `acts` and nothing else — a
+ * greyed «Відвантажено» says why beside it; both irreversible acts ask first,
+ * the cancel with its reason typed in place; the spoiled stages appear only
+ * when a pack is spoiled; a closed order says who closed it and when; and the
+ * files left behind by a placement are named until they are re-attached.
+ */
+
+vi.mock('@/api/orders.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/orders.api')>();
+    return {
+        ...actual,
+        ordersApi: {
+            list: vi.fn(),
+            get: vi.fn(),
+            articles: vi.fn(),
+            place: vi.fn(),
+            correct: vi.fn(),
+            cancel: vi.fn(),
+            ship: vi.fn(),
+            attach: vi.fn(),
+            download: vi.fn(),
+            removeFile: vi.fn(),
+        },
+    };
+});
+
+function renderPage(detail: OrderDetail, notes: string[] = []) {
+    vi.mocked(ordersApi.get).mockResolvedValue(detail);
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <ConfirmProvider>{children}</ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>
+    );
+    const onEdit = vi.fn();
+    const onBack = vi.fn();
+    render(<OrderPage id={detail.id} notes={notes} onBack={onBack} onEdit={onEdit} />, {
+        wrapper,
+    });
+    return { onEdit, onBack };
+}
+
+const SHIP_REFUSAL =
+    'PRO-3S4P-21700-EVE50E: готово 312 з 1500 — відвантажити можна після ВТК решти';
+
+describe('OrderPage', () => {
+    beforeEach(() => {
+        vi.mocked(ordersApi.ship).mockReset();
+        vi.mocked(ordersApi.cancel).mockReset();
+        vi.mocked(ordersApi.removeFile).mockReset();
+        vi.mocked(ordersApi.attach).mockReset();
+    });
+
+    it("draws the placer's acts and no shipping", async () => {
+        const user = userEvent.setup();
+        const { onEdit } = renderPage(orderDetail());
+        await user.click(await screen.findByRole('button', { name: 'Виправити' }));
+        expect(onEdit).toHaveBeenCalled();
+        expect(screen.getByRole('button', { name: 'Скасувати замовлення' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Відвантажено' })).not.toBeInTheDocument();
+    });
+
+    it('greys «Відвантажено» with the reason beside it', async () => {
+        renderPage(
+            orderDetail({
+                acts: {
+                    may_edit: true,
+                    may_cancel: true,
+                    may_ship: false,
+                    ship_refusal: SHIP_REFUSAL,
+                },
+            }),
+        );
+        expect(await screen.findByRole('button', { name: 'Відвантажено' })).toBeDisabled();
+        expect(screen.getByText(SHIP_REFUSAL)).toBeInTheDocument();
+    });
+
+    it('ships after the confirm, and only then', async () => {
+        const user = userEvent.setup();
+        const shipped = orderDetail({
+            status: 'shipped',
+            shipped_at: '2026-10-02T15:00:00+03:00',
+            shipped_by_name: 'Директор Заводу',
+            acts: { may_edit: false, may_cancel: false, may_ship: false, ship_refusal: null },
+        });
+        // The server's state after the act: the refetch that follows reads it too.
+        vi.mocked(ordersApi.ship).mockImplementation(() => {
+            vi.mocked(ordersApi.get).mockResolvedValue(shipped);
+            return Promise.resolve(shipped);
+        });
+        renderPage(
+            orderDetail({
+                acts: { may_edit: true, may_cancel: true, may_ship: true, ship_refusal: null },
+            }),
+        );
+        await user.click(await screen.findByRole('button', { name: 'Відвантажено' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(ordersApi.ship).not.toHaveBeenCalled();
+        await user.click(within(dialog).getByRole('button', { name: 'Відвантажено' }));
+
+        await waitFor(() => expect(ordersApi.ship).toHaveBeenCalledWith(12));
+        expect(await screen.findByText(/Відвантажено .* · Директор Заводу/)).toBeInTheDocument();
+    });
+
+    it('cancels with the reason typed in place, behind a confirm', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.cancel).mockRejectedValue(
+            new ApiError(409, {
+                detail: 'За замовленням уже виготовлено 3 шт — скасувати його тепер може лише директор',
+            }),
+        );
+        renderPage(orderDetail());
+        await user.click(await screen.findByRole('button', { name: 'Скасувати замовлення' }));
+        await user.type(screen.getByLabelText('Причина скасування'), 'Клієнт відмовився');
+        await user.click(screen.getByRole('button', { name: 'Скасувати замовлення' }));
+        const dialog = await screen.findByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'Скасувати замовлення' }));
+
+        await waitFor(() => expect(ordersApi.cancel).toHaveBeenCalledWith(12, 'Клієнт відмовився'));
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'За замовленням уже виготовлено 3 шт — скасувати його тепер може лише директор',
+        );
+    });
+
+    it('says who cancelled and why, with no acts left', async () => {
+        renderPage(
+            orderDetail({
+                status: 'cancelled',
+                cancelled_at: '2026-10-02T10:00:00+03:00',
+                cancelled_by_name: 'Мельник Олег',
+                cancel_reason: 'Клієнт відмовився',
+                acts: { may_edit: false, may_cancel: false, may_ship: false, ship_refusal: null },
+            }),
+        );
+        expect(
+            await screen.findByText(/Скасовано .* · Мельник Олег: Клієнт відмовився/),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Виправити' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Прикріпити файл' })).not.toBeInTheDocument();
+    });
+
+    it('adds the spoiled columns only when a pack is spoiled', async () => {
+        renderPage(
+            orderDetail({
+                items: [orderItem({ counts: { printed: 10, assembled: 4, defect: 2 } })],
+            }),
+        );
+        expect(await screen.findByRole('columnheader', { name: 'Брак' })).toBeInTheDocument();
+        expect(screen.queryByRole('columnheader', { name: 'Списано' })).not.toBeInTheDocument();
+        expect(screen.getByRole('columnheader', { name: 'Зібрано' })).toBeInTheDocument();
+    });
+
+    it('names the files a placement left behind', async () => {
+        renderPage(orderDetail(), ['накладна.pdf: Файл до 5 МБ']);
+        expect(await screen.findByText('накладна.pdf: Файл до 5 МБ')).toBeInTheDocument();
+    });
+
+    it('deletes a file after the confirm and lists the revisions in words', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.removeFile).mockResolvedValue(undefined);
+        renderPage(
+            orderDetail({
+                files: [
+                    {
+                        id: 5,
+                        kind: 'invoice',
+                        filename: 'накладна.pdf',
+                        content_type: 'application/pdf',
+                        size_bytes: 340 * 1024,
+                        uploaded_by_name: 'Мельник Олег',
+                        uploaded_at: '2026-10-01T09:16:00+03:00',
+                    },
+                ],
+                revisions: [
+                    {
+                        revision: 1,
+                        changed_by_name: 'Мельник Олег',
+                        changed_at: '2026-10-02T11:30:00+03:00',
+                        lines: ['PRO-3S4P-21700-EVE50E: 1000 → 1500 шт'],
+                        note: 'Днiпро додав партію',
+                    },
+                ],
+            }),
+        );
+        expect(
+            await screen.findByText('PRO-3S4P-21700-EVE50E: 1000 → 1500 шт'),
+        ).toBeInTheDocument();
+        expect(screen.getByText('Пояснення: Днiпро додав партію')).toBeInTheDocument();
+        expect(screen.getByText('Накладна', { selector: 'span' })).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Видалити накладна.pdf' }));
+        const dialog = await screen.findByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'Видалити файл' }));
+        await waitFor(() => expect(ordersApi.removeFile).toHaveBeenCalledWith(12, 5));
+    });
+});

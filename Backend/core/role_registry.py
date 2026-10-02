@@ -762,6 +762,7 @@ PANEL_SECTIONS: dict[str, str] = {
     "quality": "Якість",
     "warehouse": "Склад",
     "batteries": "Батареї",
+    "orders": "Замовлення",
     "people": "Люди",
     "payments": "Оплати",
     "print": "Друк",

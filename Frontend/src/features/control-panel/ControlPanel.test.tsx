@@ -75,6 +75,7 @@ vi.mock('@/features/staff/PrintPanel', () => ({
 vi.mock('@/features/control-panel/sections/widgets/AuditTab', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/InstructionsTab', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/SystemTab', () => ({ default: () => null }));
+vi.mock('@/features/control-panel/sections/OrdersTab', () => ({ default: () => null }));
 
 /** What check-session answers for whoever opened the panel. */
 function withSession(
