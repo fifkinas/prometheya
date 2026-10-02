@@ -167,9 +167,13 @@ class TestTheProgrammerAtTheTop:
         # It was never the journal's case: erasing a line is a right the
         # journal's own subject may not hold, while wearing a screen read-only
         # writes nothing at all — and the director is who gets told
-        # «у мене цього не видно». So the journal key is once again the single
-        # right that separates these two bundles.
-        assert programmer_rights - owner_rights == {Permission.DELETE_ACTION_LOGS}
+        # «у мене цього не видно». So the journal key separated these two
+        # bundles alone until 02.10.2026, when the order partner's post («У-1»)
+        # was given to the programmer and nobody else.
+        assert programmer_rights - owner_rights == {
+            Permission.DELETE_ACTION_LOGS,
+            Permission.ASSIGN_EXTERNAL_POSTS,
+        }
 
 
 class TestSupervisionDidNotMoveWithHer:

@@ -133,6 +133,8 @@ NOT_THE_DIRECTORS_KEYS = (
     Permission.DELETE_ACTION_LOGS,
     # «С», 27.09.2026: a reboot stops a table; the owner's «только у элиты».
     Permission.MANAGE_DEVICES,
+    # «У-1», 02.10.2026: the order partner's post is the programmer's alone.
+    Permission.ASSIGN_EXTERNAL_POSTS,
 )
 
 MIGRATION = (

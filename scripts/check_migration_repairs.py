@@ -272,6 +272,15 @@ BEFORE_CANVAS_DOCUMENTS = "d9a4c7e2f318"
 # written twice. See STATION_DEVICES_BY_HAND.
 BEFORE_STATION_DEVICES = "b8e4f1a6c357"
 
+# c6e2a9d4f871 is the last revision before e5b8c2f7a931 brings the orders from
+# Dnipro («У-M»): the partner's post, and the order with its rows, history and
+# files. The shape worth rehearsing: an order stub whose states were typed in
+# words, a partner's flag typed as text, the post typed in and retired, and the
+# order's three tables started by hand with orphans, zeros, one article twice
+# and a file past the cap -- beside a warehouse settings table of two rows with
+# the write-off switched on in Ukrainian. See ORDERS_BY_HAND.
+BEFORE_ORDERS = "c6e2a9d4f871"
+
 failures: list[str] = []
 
 
@@ -1469,7 +1478,7 @@ INSERT INTO battery_configs (id, name, norm, is_active) VALUES
 #   * a sixth pack, `100017`, which pads to a serial whose check digit is
 #     wrong: every station would refuse it, so it is re-minted, not kept;
 #   * two of the five name no battery card -- one a card that does not exist,
-#     one none at all. That is refused, not repaired, so [21/44] reaches the floor
+#     one none at all. That is refused, not repaired, so [21/45] reaches the floor
 #     twice: the refusal, then the deploy once a person has pointed both packs
 #     at their card (PACKS_GIVEN_THEIR_CARD).
 #
@@ -2337,6 +2346,135 @@ INSERT INTO print_agents (id, hostname, registered_by_name) VALUES (9904, 'stati
 """
 
 
+# --------------------------------------------------------------------------
+# Planted at BEFORE_ORDERS, where an order was a three-column stub nothing wrote.
+#
+# Five orders typed into the stub, beside 9951 of the base seed (A-7's «active»):
+#   * 9961 -- «active», the plain case; a customer longer than the canon, a
+#     shipping date on an order that never shipped, a placer who is not there
+#     and a stock answer in words.
+#   * 9962 -- «Done», shipped in somebody's word, with no date.
+#   * 9963 -- «canceled», the American spelling, with no date.
+#   * 9964 -- «щось», a state nobody wrote code for, holding the number
+#     ORD-09965 that 9965 would have been given.
+#   * 9965 -- «в роботі», no number, and its own number already taken.
+#
+# Two battery cards and a reel to order them against. The partner's flag added
+# to `roles` as TEXT: «так» on a bundle of the director's own and «true» on the
+# builtin «Працівник», which no builtin may be. The post itself typed in and
+# retired before the migration came. The order's three tables started by hand:
+# items with an order that is not there, a card that is not there, a zero, one
+# article written twice, a quantity past the cap and a row with no id;
+# corrections numbered 3 twice and one homeless; files with a kind in words,
+# one empty, one past 5 MiB and one homeless. The pick mode as a sentence, the
+# warehouse settings as two rows with the write-off switched on in Ukrainian,
+# and three warehouse arrivals: one booked for an order, one whose order is a
+# word, one whose order and pack are not there.
+# --------------------------------------------------------------------------
+ORDERS_BY_HAND = """
+INSERT INTO battery_configs (id, name, norm, is_active) VALUES
+    (9981, 'У-ВИРІБ-3S4P', 150, true),
+    (9982, 'У-ВИРІБ-8S4P', 90, true);
+INSERT INTO materials (id, name, unit, current_stock) VALUES
+    (9681, 'Стрічка нікелева У-М', 'м', 100);
+
+ALTER TABLE production_orders ADD COLUMN customer TEXT;
+ALTER TABLE production_orders ADD COLUMN shipped_at TEXT;
+ALTER TABLE production_orders ADD COLUMN placed_by_id INTEGER;
+ALTER TABLE production_orders ADD COLUMN stock_status TEXT;
+INSERT INTO production_orders (id, order_number, description, status) VALUES
+    (9961, 'ORD-ДНІПРО-1', 'Перше з Дніпра', 'active'),
+    (9962, NULL, 'Відвантажене словом', 'Done'),
+    (9963, NULL, 'Скасоване по-американськи', 'canceled'),
+    (9964, 'ORD-09965', 'Чужий номер', 'щось'),
+    (9965, NULL, 'Номер уже зайнятий', 'в роботі');
+UPDATE production_orders SET customer = repeat('К', 130), shipped_at = '2026-09-30 10:00+03',
+    placed_by_id = 999999, stock_status = 'багато' WHERE id = 9961;
+
+ALTER TABLE roles ADD COLUMN is_external TEXT;
+INSERT INTO roles (code, label_uk, rank, display_order, is_builtin) VALUES
+    ('u_partner', 'Партнер, набраний вручну', 0, 93, false);
+UPDATE roles SET is_external = 'так' WHERE code = 'u_partner';
+UPDATE roles SET is_external = 'true' WHERE code = 'worker';
+
+INSERT INTO specializations (code, label_uk, display_order, is_high_rate, is_retired,
+                             default_role_code)
+VALUES ('order_manager', 'Менеджер замовлень', 950, false, true, 'worker');
+
+CREATE TABLE production_order_items (
+    id INTEGER, order_id INTEGER, battery_id INTEGER, quantity TEXT, position INTEGER
+);
+INSERT INTO production_order_items (id, order_id, battery_id, quantity, position) VALUES
+    (9971, 9961, 9981, '500', 3),
+    (9972, 9961, 9981, '200', NULL),
+    (9973, 9961, 9982, '150000', 1),
+    (9974, 99999, 9981, '5', 0),
+    (9975, 9961, NULL, '5', 0),
+    (9976, 9962, 88888, '5', 0),
+    (9977, 9962, 9982, '0', 0),
+    (NULL, 9962, 9981, '40', 5);
+
+CREATE TABLE production_order_revisions (
+    id INTEGER, order_id INTEGER, revision TEXT, changed_by_name TEXT, changes TEXT,
+    changed_at TIMESTAMPTZ
+);
+INSERT INTO production_order_revisions
+    (id, order_id, revision, changed_by_name, changes, changed_at) VALUES
+    (9981, 9961, '3', 'Директор', '[{"field": "note", "old": "", "new": "терміново"}]',
+     '2026-09-30 10:00+03'),
+    (9982, 9961, '3', NULL, NULL, '2026-09-30 11:00+03'),
+    (9983, 77777, '0', 'Ніхто', '[]', NULL);
+
+CREATE TABLE production_order_files (
+    id INTEGER, order_id INTEGER, kind TEXT, filename TEXT, size_bytes TEXT, sha256 TEXT,
+    data BYTEA
+);
+INSERT INTO production_order_files (id, order_id, kind, filename, size_bytes, sha256, data)
+VALUES
+    (9991, 9961, 'накладна', 'накладна.pdf', '1', 'abc', decode('255044462d312e34', 'hex')),
+    (9992, 9961, 'invoice', 'порожній.pdf', NULL, NULL, decode('', 'hex')),
+    (9993, 9961, 'invoice', 'великий.zip', NULL, NULL,
+     convert_to(repeat('x', 5242881), 'UTF8')),
+    (9994, 66666, 'other', 'бездомний.pdf', NULL, NULL, decode('00', 'hex'));
+
+ALTER TABLE production_settings ADD COLUMN assembly_pick_mode TEXT;
+UPDATE production_settings SET assembly_pick_mode = 'тільки замовлення';
+
+CREATE TABLE warehouse_settings (id TEXT, auto_spend_by_scan TEXT);
+INSERT INTO warehouse_settings (id, auto_spend_by_scan) VALUES ('3', 'так'), ('7', 'ні');
+
+ALTER TABLE material_transactions ADD COLUMN order_id TEXT;
+ALTER TABLE material_transactions ADD COLUMN unit_id INTEGER;
+INSERT INTO material_transactions (id, material_id, amount, tx_type, order_id, unit_id) VALUES
+    (9681, 9681, 40.0, 'IN', '9961', NULL),
+    (9682, 9681, 10.0, 'IN', 'ORD-1', NULL),
+    (9683, 9681, 5.0, 'IN', '55555', 4444444);
+"""
+
+# Planted at head so the way down has something to count: a customer and a due
+# date on one more order, the two switches turned on, and somebody wearing the
+# partner's post with its key granted to him by hand.
+ORDERS_AT_HEAD = """
+UPDATE production_orders SET customer = 'ТОВ «Дніпро-Акум»', external_number = 'DN-17',
+    due_date = '2026-10-20' WHERE id = 9964;
+UPDATE production_settings SET assembly_pick_mode = 'order';
+UPDATE warehouse_settings SET auto_spend_by_scan = true;
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, specialization,
+                     granted_permissions) VALUES
+    (9966, 'Партнер Із Дніпра', 'U966',
+     (SELECT default_role_code FROM specializations WHERE code = 'order_manager'), false,
+     'order_manager', ARRAY['assign_external_posts']);
+"""
+
+# Back at head after the rehearsal: the wearer and the hand-made bundle leave,
+# so the final block finds the post nobody wears and takes it down whole --
+# every older downgrade below then meets a roles table it knows.
+ORDERS_CLEARED = """
+DELETE FROM workers WHERE id = 9966;
+DELETE FROM roles WHERE code = 'u_partner';
+"""
+
+
 def main() -> int:
     base_url = os.getenv("DATABASE_URL")
     if not base_url:
@@ -2354,7 +2492,7 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/44] schema at {BEFORE}")
+        print(f"[1/45] schema at {BEFORE}")
         subprocess.run(
             ["alembic", "upgrade", BEFORE],
             cwd=backend,
@@ -2363,11 +2501,11 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[2/44] seeding a thoroughly broken database")
+        print("[2/45] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/44] alembic upgrade {MIDPOINT}")
+        print(f"[3/45] alembic upgrade {MIDPOINT}")
         subprocess.run(
             ["alembic", "upgrade", MIDPOINT],
             cwd=backend,
@@ -2376,12 +2514,12 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
         )
 
-        print("[4/44] drifting the schema the way production has drifted before")
+        print("[4/45] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
         print(
-            f"[5/44] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
+            f"[5/45] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own"
         )
         subprocess.run(
             ["alembic", "upgrade", ROLES_ARE_DATA],
@@ -2399,7 +2537,7 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(
-            f"[6/44] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+            f"[6/45] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
             "two office columns somebody added, a journal nobody had a policy for, "
             "trainee posts typed in by hand and rights columns half-installed"
         )
@@ -2418,7 +2556,7 @@ def main() -> int:
             conn.execute(RIGHTS_BY_HAND)
 
         print(
-            f"[7/44] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
+            f"[7/45] alembic upgrade {AUDIO_LANDED}, then two audio columns somebody "
             "added by hand and five slots that answer differently"
         )
         subprocess.run(
@@ -2432,7 +2570,7 @@ def main() -> int:
             conn.execute(AUDIO_BY_HAND)
 
         print(
-            f"[8/44] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
+            f"[8/45] alembic upgrade {BEFORE_PAYROLL}, then a rates table somebody "
             "made by hand before the deploy"
         )
         subprocess.run(
@@ -2446,7 +2584,7 @@ def main() -> int:
             conn.execute(PAYROLL_BY_HAND)
 
         print(
-            f"[9/44] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
+            f"[9/45] alembic upgrade {BEFORE_UI_SETTINGS}, then a settings table with "
             "a nullable switch and a row belonging to nobody"
         )
         subprocess.run(
@@ -2460,7 +2598,7 @@ def main() -> int:
             conn.execute(UI_SETTINGS_BY_HAND)
 
         print(
-            f"[10/44] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
+            f"[10/45] alembic upgrade {BEFORE_EXPORT_SETTINGS}, then an upload schedule "
             "with an empty day in it and a second row, and a post bundle somebody renamed"
         )
         subprocess.run(
@@ -2475,7 +2613,7 @@ def main() -> int:
             conn.execute(POST_LABEL_EDITED_BY_HAND)
 
         print(
-            f"[11/44] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
+            f"[11/45] alembic upgrade {BEFORE_ENGLISH_CODES}, then a trainee whose five "
             "days straddle two trial flavours — and a census of what payroll would pay"
         )
         subprocess.run(
@@ -2491,7 +2629,7 @@ def main() -> int:
             PRICING_BEFORE = pricing_census(conn)
 
         print(
-            f"[12/44] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
+            f"[12/45] alembic upgrade {BEFORE_INTERNSHIP_DATES}, then three careers "
             "for the internship-date backfill to read"
         )
         subprocess.run(
@@ -2505,7 +2643,7 @@ def main() -> int:
             conn.execute(INTERNSHIP_HISTORY)
 
         print(
-            f"[13/44] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
+            f"[13/45] alembic upgrade {BEFORE_FIRST_PASSWORD_WINDOW}, then four accounts "
             "with no password, only one of which should be handed a grace window"
         )
         subprocess.run(
@@ -2519,14 +2657,14 @@ def main() -> int:
             conn.execute(PASSWORDLESS_MANAGERS)
 
         print(
-            f"[14/44] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
+            f"[14/45] still at {BEFORE_FIRST_PASSWORD_WINDOW}: eight battery cards whose "
             "weight was typed eight different ways, three of them unreadable"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(WEIGHTS_AS_TYPED)
 
         print(
-            f"[15/44] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
+            f"[15/45] alembic upgrade {BEFORE_ORG_CHART}, then the shift supervisor "
             "wearing the bundle at the top with a hand-made right in each of his two "
             "overlay arrays, the director beside him under the other job title, and a "
             "stranger already sitting under the code the new bundle wants"
@@ -2551,7 +2689,7 @@ def main() -> int:
         # refusal at all. Pass one is the refusal; then the database is walked
         # back down and the stranger cleared, the way the refusal tells a human
         # to clear it; pass two is the deploy, and it is the one verify() reads.
-        print("[16/44] alembic upgrade head, over the stranger")
+        print("[16/45] alembic upgrade head, over the stranger")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -2566,12 +2704,12 @@ def main() -> int:
             print("Refusing to touch one row is not the same as refusing to deploy.")
             return 1
 
-        print("[17/44] checking what the refusal protected")
+        print("[17/45] checking what the refusal protected")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_refusal(conn)
 
         print(
-            f"[18/44] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
+            f"[18/45] alembic downgrade {BEFORE_ORG_CHART}, then the stranger cleared "
             "by hand and the post typed in by hand — the two things the refusal asks "
             "a human for"
         )
@@ -2611,7 +2749,7 @@ def main() -> int:
         # the captured cells — which is the log a director compares against the
         # staging rehearsal before the push to `main`.
         print(
-            f"[19/44] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
+            f"[19/45] alembic upgrade {BEFORE_BATTERY_CONSTRUCTOR}, then nine battery "
             "cards named nine different ways and two specification lines, one of them "
             "naming a card that does not exist, and five people whose rights are not "
             "their bundle's"
@@ -2634,7 +2772,7 @@ def main() -> int:
             conn.execute(OVERLAYS_BEFORE_THE_SPLIT)
 
         print(
-            f"[20/44] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
+            f"[20/45] alembic upgrade {BEFORE_PRODUCTION_FLOOR}, then a shop floor "
             "somebody started by hand: two settings rows under one id, tables with no key, "
             "a table code in Ukrainian and two that differ by case, six packs with short "
             "serials (one with a wrong check digit, two with no card), two post bundles"
@@ -2654,7 +2792,7 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(PRODUCTION_BY_HAND)
 
-        # The floor is reached twice here too, for the reason [16/44] gives:
+        # The floor is reached twice here too, for the reason [16/45] gives:
         # two packs name no card, which a3f7d1c5e982 refuses outright, and the
         # refusal and the deploy cannot both be true of one database. Pass one
         # must stop with both packs named and leave the floor as it found it;
@@ -2662,7 +2800,7 @@ def main() -> int:
         # stop at a3f7d1c5e982 rather than head, so the instructions somebody
         # typed in by hand can go in above the floor and below c6e2a8d4f175.
         print(
-            f"[21/44] alembic upgrade {BEFORE_INSTRUCTIONS}, over two packs with no card, "
+            f"[21/45] alembic upgrade {BEFORE_INSTRUCTIONS}, over two packs with no card, "
             "then again"
         )
         result = subprocess.run(
@@ -2704,7 +2842,7 @@ def main() -> int:
             return 1
 
         print(
-            "[22/44] four instructions somebody typed in by hand -- one addressed to nobody "
+            "[22/45] four instructions somebody typed in by hand -- one addressed to nobody "
             "under a blank title, one nameless on a card, one on a card that does not "
             f"exist, one filed properly -- then alembic upgrade {BEFORE_STATION_PIN}"
         )
@@ -2728,7 +2866,7 @@ def main() -> int:
         # The instructions stop one revision short of head so the table PIN
         # somebody added by hand can go in above them and below e7b3c9d5a216.
         print(
-            "[23/44] a table PIN started by hand -- a hash with no date, a date with no "
+            "[23/45] a table PIN started by hand -- a hash with no date, a date with no "
             "hash, the digits in clear, one done properly -- then alembic upgrade "
             f"{BEFORE_SKIP_RANGE}"
         )
@@ -2752,7 +2890,7 @@ def main() -> int:
         # Batch «К» from here, one stage per migration in the chain order, each
         # planting its own hand-made damage one revision short of the next.
         print(
-            "[24/44] a Drive pause end added by hand as text, typed before its start "
+            "[24/45] a Drive pause end added by hand as text, typed before its start "
             f"-- then alembic upgrade {BEFORE_RETENTION}"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -2773,7 +2911,7 @@ def main() -> int:
         skip_range_log = result.stdout
 
         print(
-            "[25/44] a retention row started by hand -- a second row, a TEXT column, an "
+            "[25/45] a retention row started by hand -- a second row, a TEXT column, an "
             "empty window, one under its floor and one over its ceiling -- then alembic "
             f"upgrade {BEFORE_WORKER_UI_TOGGLES}"
         )
@@ -2795,7 +2933,7 @@ def main() -> int:
         retention_log = result.stdout
 
         print(
-            "[26/44] the roster's two list switches added by hand -- one TEXT holding "
+            "[26/45] the roster's two list switches added by hand -- one TEXT holding "
             "«ні» and a word nobody can read, one with a NULL -- then alembic upgrade "
             f"{BEFORE_SLOT_TEMPO}"
         )
@@ -2816,7 +2954,7 @@ def main() -> int:
             return 1
 
         print(
-            "[27/44] a per-announcement tempo added by hand as text -- one past the "
+            "[27/45] a per-announcement tempo added by hand as text -- one past the "
             "ceiling, one under the floor, one a word nobody can read -- then alembic "
             f"upgrade {BEFORE_ARCHIVE_REASON}"
         )
@@ -2838,7 +2976,7 @@ def main() -> int:
         slot_tempo_log = result.stdout
 
         print(
-            "[28/44] an archive reason and a trial result added by hand -- two words "
+            "[28/45] an archive reason and a trial result added by hand -- two words "
             "typed in Ukrainian, a reason on somebody who works here, a word neither "
             f"column knows -- then alembic upgrade {BEFORE_NOTIFICATION_PREFS}"
         )
@@ -2860,7 +2998,7 @@ def main() -> int:
         archive_reason_log = result.stdout
 
         print(
-            "[29/44] a notification table started by hand -- no key, one person saved "
+            "[29/45] a notification table started by hand -- no key, one person saved "
             "twice, a mode nothing recognises, a list typed as a string, a row for "
             f"nobody -- then alembic upgrade {BEFORE_VIEW_AS_OTHER}"
         )
@@ -2882,7 +3020,7 @@ def main() -> int:
         notification_prefs_log = result.stdout
 
         print(
-            "[30/44] the right to see the site as somebody else already ticked onto a "
+            "[30/45] the right to see the site as somebody else already ticked onto a "
             "bundle of the director's own, granted to one person by hand and refused to "
             "another -- then alembic upgrade head"
         )
@@ -2903,7 +3041,7 @@ def main() -> int:
             return 1
         view_as_other_log = result.stdout
 
-        print("[31/44] checking what it did")
+        print("[31/45] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             # First: it puts the export row back the way verify() expects it.
             verify_skip_range(conn, skip_range_log)
@@ -2926,7 +3064,7 @@ def main() -> int:
         # rehearsed before the fixture is planted rather than after -- then the
         # hand-made shapes, then up.
         print(
-            f"[32/44] alembic downgrade {BEFORE_RANKS_FOLLOW_THE_POST}, then a group "
+            f"[32/45] alembic downgrade {BEFORE_RANKS_FOLLOW_THE_POST}, then a group "
             "leader's post base a director left at rank 2 with a right of his own on "
             "it, five people around it -- then alembic upgrade head"
         )
@@ -2999,34 +3137,34 @@ def main() -> int:
         # there is instead is eight rules that have never met a row. They meet
         # eleven here.
         print(
-            "[33/44] a battery card, a cell and a material at head, then every media "
+            "[33/45] a battery card, a cell and a material at head, then every media "
             "row the catalogue must refuse and the four it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(CATALOG_MEDIA_OWNERS)
             verify_catalog_media(conn)
 
-        # Still at head, and the same shape of stage as [33/44] above:
+        # Still at head, and the same shape of stage as [33/45] above:
         # d5c9b3e7a142 adds three columns to a table that already exists, so
         # there is no earlier revision to damage and no repair to rehearse.
         # What there is instead is three rules that have never met a row, and
         # a fourth that was rewritten to cover a seventh column -- the one
         # thing in this migration that can silently stop biting.
         print(
-            "[34/44] a battery card at head, then every bench fact the card must "
+            "[34/45] a battery card at head, then every bench fact the card must "
             "refuse and the three it must accept"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(BENCH_FACT_CARD)
             verify_bench_facts(conn)
 
-        # d4f8b2c6e910 is the newest link, so like [32/44] it goes down before
+        # d4f8b2c6e910 is the newest link, so like [32/45] it goes down before
         # it goes up: the upgrades above have already run it, and a fixture that
         # assumed the columns were absent would be describing a database nobody
         # has. Down to c7e3a1d9b620 -- its own downgrade, rehearsed here rather
         # than only at the end -- then the hand-made shapes, then up.
         print(
-            f"[35/44] alembic downgrade {BEFORE_STATION_PRINTERS}, then a station "
+            f"[35/45] alembic downgrade {BEFORE_STATION_PRINTERS}, then a station "
             "printer started by hand: a transport nobody can read, five agent rows "
             "and a table pointing at a printer that is gone -- then upgrade head"
         )
@@ -3081,7 +3219,7 @@ def main() -> int:
         # old CHECK refuses -- the downgrade either reads it as something the
         # old set admits or it stops a rollback at half past six.
         print(
-            f"[36/44] alembic downgrade {BEFORE_PRINTER_CONDITION}, then a printer "
+            f"[36/45] alembic downgrade {BEFORE_PRINTER_CONDITION}, then a printer "
             "state typed by hand: a literal from the withdrawn batch «Н», a state "
             "with no time and a time with no state -- then upgrade head"
         )
@@ -3147,7 +3285,7 @@ def main() -> int:
         # downgrade either reads it as something the old set admits or it stops
         # a rollback at half past six.
         print(
-            f"[37/44] alembic downgrade {BEFORE_TABLE_ACCESS}, then a restriction "
+            f"[37/45] alembic downgrade {BEFORE_TABLE_ACCESS}, then a restriction "
             "typed by hand: a column carrying a default nobody wants, an empty list "
             "where NULL is the only spelling, and a release reason written with the "
             "CHECK off -- then upgrade head"
@@ -3213,7 +3351,7 @@ def main() -> int:
         # The last rehearsal before the floor is taken apart, and the one that
         # changes what every scan on the plant means.
         print(
-            f"[38/44] alembic downgrade {BEFORE_PRINTED_BLANK}, then a bench that "
+            f"[38/45] alembic downgrade {BEFORE_PRINTED_BLANK}, then a bench that "
             "printed ahead of itself: labels nobody scanned, a pack with a weld on "
             "it, two assembly scans typed onto one pass, half a discard and a stage "
             "nobody can read -- then upgrade head"
@@ -3292,7 +3430,7 @@ def main() -> int:
         # The dictionary's own rehearsal: who may assign a post, what a bundle
         # opens in the panel, and which group a post is in.
         print(
-            f"[39/44] alembic downgrade {BEFORE_POSTS_AND_SECTIONS}, then a dictionary "
+            f"[39/45] alembic downgrade {BEFORE_POSTS_AND_SECTIONS}, then a dictionary "
             "somebody had started sorting by hand: an emptied section list, a group "
             "nobody has heard of, a default post outside any group and two inside one "
             "-- then upgrade head"
@@ -3354,7 +3492,7 @@ def main() -> int:
         # The floor's extras: who seated whom, the idle threshold, a card's
         # sticker, the read-stamp and a catalogue file's state.
         print(
-            f"[40/44] alembic downgrade {BEFORE_FLOOR_EXTRAS}, then five columns "
+            f"[40/45] alembic downgrade {BEFORE_FLOOR_EXTRAS}, then five columns "
             "somebody had added by hand: a seating by nobody, a threshold of ten minutes, "
             "a sticker size nobody has heard of, a file with an unreadable state and half "
             "a stamp, a stamp on a failed job -- then upgrade head"
@@ -3417,7 +3555,7 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_merge_settings_seed(conn)
         print(
-            f"[41/44] alembic downgrade {BEFORE_MERGE_SETTINGS}, then a merge table somebody "
+            f"[41/45] alembic downgrade {BEFORE_MERGE_SETTINGS}, then a merge table somebody "
             "had started by hand: two rows, an hours rule in words, an order that names one "
             "reason twice -- then upgrade head"
         )
@@ -3479,7 +3617,7 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_canvas_documents_seed(conn)
         print(
-            f"[42/44] alembic downgrade {BEFORE_CANVAS_DOCUMENTS}, then a drawings table "
+            f"[42/45] alembic downgrade {BEFORE_CANVAS_DOCUMENTS}, then a drawings table "
             "somebody had started by hand: the hall twice, a drawing that is not a list, a "
             "version of zero, a Cyrillic key -- then upgrade head"
         )
@@ -3540,7 +3678,7 @@ def main() -> int:
 
         # The station PC as the row, and every device on it («С-2»).
         print(
-            f"[43/44] alembic downgrade {BEFORE_STATION_DEVICES}, then a PC link typed "
+            f"[43/45] alembic downgrade {BEFORE_STATION_DEVICES}, then a PC link typed "
             "into the printers in words, a server printer with an agent beside it and a "
             "device table started by hand -- then upgrade head"
         )
@@ -3599,8 +3737,71 @@ def main() -> int:
             print("\nFAIL: head could not be reached after the station devices rehearsal.")
             return 1
 
+        # The orders from Dnipro and the partner's post («У-M»).
         print(
-            f"[44/44] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
+            f"[44/45] alembic downgrade {BEFORE_ORDERS}, then an order stub whose states "
+            "were typed in words, a partner's flag typed as text and the order's three "
+            "tables started by hand -- then upgrade head"
+        )
+        result = subprocess.run(
+            ["alembic", "downgrade", BEFORE_ORDERS],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: e5b8c2f7a931 could not be taken back down over its own empty tables.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(ORDERS_BY_HAND)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: the orders could not be adopted over a hand-started stub and tables.")
+            print("On the plant's server that is the backend refusing to start.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            verify_orders(conn, result.stdout)
+            conn.execute(ORDERS_AT_HEAD)
+        result = subprocess.run(
+            ["alembic", "downgrade", BEFORE_ORDERS],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            check(False, "e5b8c2f7a931 comes back down over an order with rows and a wearer")
+        else:
+            with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_orders_downgrade(conn, result.stdout)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: head could not be reached after the orders rehearsal.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(ORDERS_CLEARED)
+
+        print(
+            f"[45/45] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
             f"{BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -3629,6 +3830,7 @@ def main() -> int:
             check(False, "a3f7d1c5e982 comes back down over a floor with a scan on it")
         else:
             with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_orders_downgrade(conn)
                 verify_station_devices_downgrade(conn)
                 verify_canvas_documents_downgrade(conn)
                 verify_merge_settings_downgrade(conn)
@@ -6634,6 +6836,366 @@ def verify_station_devices_downgrade(conn: psycopg.Connection, log: str | None =
     )
 
 
+def verify_orders(conn: psycopg.Connection, log: str) -> None:
+    """What e5b8c2f7a931 made of an order stub typed in words and three tables started by hand."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+    spec_id = one("SELECT id FROM specializations WHERE code = 'order_manager'")
+    bundle = one("SELECT default_role_code FROM specializations WHERE code = 'order_manager'")
+
+    print("\n the partner's flag, the key to his post, and the post")
+    check(
+        one(
+            "SELECT data_type FROM information_schema.columns WHERE table_name = 'roles' "
+            "AND column_name = 'is_external'"
+        )
+        == "boolean"
+        and one("SELECT is_external FROM roles WHERE code = 'u_partner'")
+        and one("SELECT is_external FROM roles WHERE code = 'worker'") is False
+        and "Вбудований набір не буває зовнішнім — позначку знято: worker" in log
+        and one("SELECT count(*) FROM roles WHERE is_external IS NULL") == 0,
+        "the flag typed as text is yes for «так», the builtin «Працівник» loses it by name, "
+        "and no bundle is left without an answer",
+    )
+    check(
+        "Наборів прав, позначених як зовнішні, до посади «Менеджер замовлень»: 1" in log
+        and refused(conn, "UPDATE roles SET is_external = true WHERE code = 'super_admin'"),
+        "the one external bundle typed by hand is counted before the post, and from here on "
+        "a builtin is refused the flag",
+    )
+    check(
+        one(
+            "SELECT array_agg(role_code ORDER BY role_code)::text FROM role_permissions "
+            "WHERE permission_code = 'assign_external_posts'"
+        )
+        == "{programmer}"
+        and "Вбудованих наборів, що отримали «assign_external_posts»: 1" in log,
+        "«Програміст» alone holds the key to the partner's post -- the director does not",
+    )
+    check(
+        one("SELECT is_retired FROM specializations WHERE code = 'order_manager'") is False
+        and bundle == f"post_{spec_id}"
+        and "Посаду «Менеджер замовлень» додано: 0, повернуто в ужиток: 1" in log,
+        "the post typed in and retired by hand is back in use and wears a bundle of its own",
+    )
+    check(
+        one(
+            "SELECT rank = 0 AND is_management AND long_session AND is_post_base "
+            "AND is_external AND NOT is_builtin "
+            "AND control_panel_sections = ARRAY['orders']::varchar[] "
+            f"FROM roles WHERE code = '{bundle}'"
+        )
+        and one(
+            "SELECT array_agg(permission_code ORDER BY permission_code)::text "
+            f"FROM role_permissions WHERE role_code = '{bundle}'"
+        )
+        == "{access_control_panel,manage_orders}"
+        and f"Набір прав посади «Менеджер замовлень» ({bundle}): створено 1, прав додано: 2" in log,
+        "its bundle is rank 0, management, password + Telegram, external, opens the one "
+        "section «orders» and holds two rights and nothing else",
+    )
+
+    print("\n the order stub becomes the order")
+    check(
+        one("SELECT status FROM production_orders WHERE id = 9961") == "placed"
+        and one("SELECT status FROM production_orders WHERE id = 9951") == "placed"
+        and "Замовлень «active» записано як «placed»: 2" in log,
+        "«active» is «placed» now -- the base seed's order and the plain one",
+    )
+    check(
+        one("SELECT status FROM production_orders WHERE id = 9962") == "shipped"
+        and one("SELECT status FROM production_orders WHERE id = 9963") == "cancelled"
+        and "Стан замовлення словами переписано: відвантажено — 1, скасовано — 1" in log
+        and one("SELECT status FROM production_orders WHERE id = 9964") == "placed"
+        and one("SELECT status FROM production_orders WHERE id = 9965") == "placed"
+        and "Невідомий стан замовлення записано як «placed»: в роботі, щось" in log,
+        "«Done» and «canceled» are read as the words they mean, and a state nobody wrote "
+        "code for is placed, every word named",
+    )
+    check(
+        one("SELECT shipped_at IS NOT NULL FROM production_orders WHERE id = 9962")
+        and one("SELECT cancelled_at IS NOT NULL FROM production_orders WHERE id = 9963")
+        and "Відвантаженим і скасованим без дати поставлено дату розміщення: 2" in log
+        and one("SELECT shipped_at IS NULL FROM production_orders WHERE id = 9961")
+        and "Дат відвантаження чи скасування, що суперечили стану, знято: 1" in log,
+        "a shipped or cancelled order without a date takes the placing date, and a shipping "
+        "date on an order that never shipped is cleared",
+    )
+    check(
+        one("SELECT length(customer) FROM production_orders WHERE id = 9961") == 120
+        and one("SELECT stock_status FROM production_orders WHERE id = 9961") == "unknown"
+        and "Невідома відповідь складу записана як «unknown»: 1" in log
+        and one("SELECT placed_by_id IS NULL FROM production_orders WHERE id = 9961")
+        and "Замовлень, що посилалися на людину, якої немає: 1" in log
+        and one(
+            "SELECT data_type FROM information_schema.columns WHERE table_name = "
+            "'production_orders' AND column_name = 'shipped_at'"
+        )
+        == "timestamp with time zone",
+        "the customer is cut to the canon's 120, a stock answer in words is «unknown», a "
+        "placer who is not there is unlinked, and a date typed as text is a date",
+    )
+    check(
+        one("SELECT order_number FROM production_orders WHERE id = 9962") == "ORD-09962"
+        and one("SELECT order_number FROM production_orders WHERE id = 9963") == "ORD-09963"
+        and one("SELECT order_number IS NULL FROM production_orders WHERE id = 9965")
+        and "Замовленням без номера дано номер ORD-…: 2" in log
+        and "Без номера залишено (номер ORD-… уже зайнятий іншим): 1" in log,
+        "an order without a number gets ORD-{id}, and the one whose number another order "
+        "already holds is left without one and counted",
+    )
+    check(
+        refused(conn, "UPDATE production_orders SET status = 'done' WHERE id = 9961")
+        and refused(conn, "UPDATE production_orders SET stock_status = 'many' WHERE id = 9961")
+        and refused(conn, "UPDATE production_orders SET status = 'shipped' WHERE id = 9961")
+        and refused(conn, "UPDATE production_orders SET cancelled_at = now() WHERE id = 9961")
+        and refused(conn, "UPDATE production_orders SET placed_by_id = 999999 WHERE id = 9961"),
+        "from here on an order refuses a state in words, a stock answer in words, a shipped "
+        "state without its date, a cancel date on a live order and a placer who is not there",
+    )
+
+    print("\n the rows, the corrections and the files, adopted")
+    check(
+        one(
+            "SELECT count(*) FROM production_order_items WHERE id IN (9972, 9974, 9975, 9976, 9977)"
+        )
+        == 0
+        and "Позицій без свого замовлення видалено: 1" in log
+        and "Позицій без картки виробу видалено: 2" in log
+        and "Позицій без кількості видалено: 1" in log,
+        "an item of an order that is not there, of a card that is not there and of nothing "
+        "at all is gone, each counted",
+    )
+    check(
+        one("SELECT quantity FROM production_order_items WHERE id = 9971") == 700
+        and "Виріб двічі в одному замовленні — рядки злито, кількість додано: 1" in log
+        and one("SELECT quantity FROM production_order_items WHERE id = 9973") == 100000
+        and "Кількість понад 100000 зменшено до межі: 1" in log,
+        "one article written twice in one order is one line with both quantities, and a "
+        "quantity past the cap is the cap",
+    )
+    check(
+        one("SELECT quantity FROM production_order_items WHERE id = 9978") == 40
+        and "production_order_items: рядків без номера або з чужим номером перенумеровано: 1" in log
+        and one("SELECT position FROM production_order_items WHERE id = 9973") == 0
+        and one("SELECT position FROM production_order_items WHERE id = 9971") == 1
+        and one("SELECT position FROM production_order_items WHERE id = 9978") == 0,
+        "the row typed with no id got one, and the positions run from 0 in each order",
+    )
+    item = "INSERT INTO production_order_items (order_id, battery_id, quantity) VALUES "
+    check(
+        refused(conn, item + "(9961, 9981, 1)")
+        and refused(conn, item + "(9964, 9981, 0)")
+        and refused(conn, item + "(9964, 9981, 100001)")
+        and refused(conn, item + "(9964, 88888, 1)")
+        and refused(conn, "DELETE FROM battery_configs WHERE id = 9981"),
+        "from here on an order refuses one article twice, a quantity of 0 or past 100 000 and "
+        "a card that is not there, and a card in an order cannot be deleted",
+    )
+    check(
+        one("SELECT count(*) FROM production_order_revisions WHERE id = 9983") == 0
+        and "Змін без свого замовлення видалено: 1" in log
+        and one("SELECT revision FROM production_order_revisions WHERE id = 9981") == 0
+        and one("SELECT revision FROM production_order_revisions WHERE id = 9982") == 1
+        and "Змін замовлень перенумеровано по порядку: 2" in log
+        and one("SELECT changed_by_name FROM production_order_revisions WHERE id = 9982") == ""
+        and one("SELECT changes::text FROM production_order_revisions WHERE id = 9982") == "[]",
+        "a homeless correction is gone, two corrections both numbered 3 run 0 and 1 in time "
+        "order, and a nameless one keeps an empty name and an empty diff",
+    )
+    revision = "INSERT INTO production_order_revisions (order_id, revision) VALUES "
+    check(
+        refused(conn, revision + "(9961, 1)") and refused(conn, revision + "(9964, -1)"),
+        "from here on one order's correction number is taken once and is never negative",
+    )
+    check(
+        one("SELECT count(*) FROM production_order_files") == 1
+        and "Файлів без свого замовлення видалено: 1" in log
+        and "Файлів без вмісту видалено: 1" in log
+        and "Файли понад 5 МБ видалено — завантажте їх стиснутими: великий.zip" in log,
+        "a homeless file, an empty one and one past 5 MiB are gone, the heavy one by name",
+    )
+    check(
+        one("SELECT size_bytes FROM production_order_files WHERE id = 9991") == 8
+        and one(
+            "SELECT sha256 = encode(sha256(data), 'hex') FROM production_order_files "
+            "WHERE id = 9991"
+        )
+        and one("SELECT kind FROM production_order_files WHERE id = 9991") == "other"
+        and "Файлів невідомого виду записано як «інший»: 1" in log
+        and one("SELECT content_type FROM production_order_files WHERE id = 9991")
+        == "application/octet-stream",
+        "the size and the digest are read from the bytes whatever was typed, and a kind in "
+        "words is «other»",
+    )
+    upload = (
+        "INSERT INTO production_order_files "
+        "(order_id, kind, filename, content_type, size_bytes, sha256, data) VALUES "
+    )
+    check(
+        refused(
+            conn,
+            upload + "(9961, 'pdf', 'a.pdf', 'application/pdf', 1, repeat('0', 64), "
+            "decode('00', 'hex'))",
+        )
+        and refused(
+            conn,
+            upload + "(9961, 'invoice', 'a.pdf', 'application/pdf', 5242881, repeat('0', 64), "
+            "decode('00', 'hex'))",
+        ),
+        "from here on a file is an invoice or another, and never past 5 MiB",
+    )
+
+    print("\n the floor's switches and the warehouse's links")
+    check(
+        one("SELECT to_regclass('public.ix_battery_units_order_stage') IS NOT NULL"),
+        "the order's bar has its index over the packs",
+    )
+    rows = one("SELECT count(*) FROM production_settings")
+    check(
+        rows > 0
+        and one("SELECT count(*) FROM production_settings WHERE assembly_pick_mode <> 'both'") == 0
+        and f"«за замовленням і за виробом»; виправлено: {rows}" in log
+        and refused(conn, "UPDATE production_settings SET assembly_pick_mode = 'all'"),
+        "the pick mode typed as a sentence is «both» -- «order» is the owner's word on the "
+        "card, never read from a sentence -- and from here on nothing else is accepted",
+    )
+    check(
+        one("SELECT count(*) FROM warehouse_settings") == 1
+        and one("SELECT id FROM warehouse_settings") == 1
+        and one("SELECT auto_spend_by_scan FROM warehouse_settings") is False
+        and "Зайвих рядків налаштувань складу видалено: 1" in log
+        and "Списання за сканами вимкнено — його вмикає директор на «Склад» після інвентаризації"
+        in log,
+        "two hand-typed rows are one row 1, and a write-off switched on as «так» is off -- "
+        "the director switches it on after an inventory count",
+    )
+    check(
+        refused(conn, "INSERT INTO warehouse_settings (id) VALUES (2)")
+        and refused(conn, "UPDATE warehouse_settings SET auto_spend_by_scan = NULL"),
+        "from here on the warehouse has one settings row and its switch is never unknown",
+    )
+    check(
+        one("SELECT order_id FROM material_transactions WHERE id = 9681") == 9961
+        and one("SELECT order_id IS NULL FROM material_transactions WHERE id = 9682")
+        and "Складських рухів, де замовлення записано не числом — посилання знято: 1" in log
+        and one(
+            "SELECT order_id IS NULL AND unit_id IS NULL FROM material_transactions WHERE id = 9683"
+        )
+        and "Складських рухів, що посилалися на замовлення, якого немає: 1" in log
+        and "Складських рухів, що посилалися на виріб, якого немає: 1" in log,
+        "an arrival keeps the order it was booked for, and an order written as a word, an "
+        "order that is not there and a pack that is not there are unlinked, each counted",
+    )
+    check(
+        refused(conn, "UPDATE material_transactions SET order_id = 55555 WHERE id = 9681")
+        and refused(conn, "UPDATE material_transactions SET unit_id = 4444444 WHERE id = 9681"),
+        "from here on a movement points at an order and a pack that exist",
+    )
+    conn.execute(
+        "INSERT INTO production_orders (id, order_number, customer) "
+        "VALUES (9969, 'ORD-09969', 'Тимчасове')"
+    )
+    conn.execute(item + "(9969, 9982, 3)")
+    conn.execute(
+        "INSERT INTO material_transactions (id, material_id, amount, tx_type, order_id) "
+        "VALUES (9689, 9681, 1.0, 'IN', 9969)"
+    )
+    fresh = one("SELECT status || ' ' || stock_status FROM production_orders WHERE id = 9969")
+    conn.execute("DELETE FROM production_orders WHERE id = 9969")
+    check(
+        fresh == "placed unknown"
+        and one("SELECT count(*) FROM production_order_items WHERE order_id = 9969") == 0
+        and one("SELECT order_id IS NULL FROM material_transactions WHERE id = 9689"),
+        "a new order is placed with the stock unknown, and deleting one takes its rows and "
+        "unlinks the arrival booked for it",
+    )
+    conn.execute("DELETE FROM material_transactions WHERE id = 9689")
+
+
+def verify_orders_downgrade(conn: psycopg.Connection, log: str | None = None) -> None:
+    """Read twice: at BEFORE_ORDERS with the log at hand, and at the bottom."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+    column = lambda table, name: one(  # noqa: E731
+        "SELECT count(*) FROM information_schema.columns "
+        f"WHERE table_name = '{table}' AND column_name = '{name}'"
+    )
+
+    print("\n the orders taken back down")
+    check(
+        one("SELECT to_regclass('public.production_order_items') IS NULL")
+        and one("SELECT to_regclass('public.production_order_revisions') IS NULL")
+        and one("SELECT to_regclass('public.production_order_files') IS NULL")
+        and one("SELECT to_regclass('public.warehouse_settings') IS NULL")
+        and column("production_orders", "customer") == 0
+        and column("material_transactions", "order_id") == 0
+        and column("material_transactions", "unit_id") == 0
+        and column("production_settings", "assembly_pick_mode") == 0
+        and column("roles", "is_external") == 0
+        and one(
+            "SELECT count(*) FROM role_permissions WHERE permission_code = 'assign_external_posts'"
+        )
+        == 0,
+        "the order's three tables, the warehouse switch, the pick mode, the partner's flag "
+        "and the key to his post are gone below e5b8c2f7a931",
+    )
+    if log is None:
+        check(
+            one("SELECT count(*) FROM specializations WHERE code = 'order_manager'") == 0
+            and one(
+                "SELECT count(*) FROM roles WHERE code LIKE 'post_%' "
+                "AND label_uk = 'Менеджер замовлень'"
+            )
+            == 0,
+            "nobody wears the partner's post down here, so the post and its bundle are gone",
+        )
+        return
+    check(
+        "Прив'язок складських рухів до замовлень буде втрачено: 1" in log
+        and "Прив'язок складських рухів до виробів буде втрачено: 0" in log,
+        "the arrival booked for an order is counted before the link goes",
+    )
+    check(
+        "Списання за сканами було увімкнено — у старій версії склад знову списує книга бригадира"
+        in log
+        and "Збирання працювало лише за замовленнями — у старій версії виріб знову вибирають "
+        "зі списку"
+        in log,
+        "a write-off by scan and an order-only pick that were on are said as they go",
+    )
+    check(
+        "Замовлень, чиї позиції, зміни й файли буде втрачено: 2 (позицій: 3, змін: 2, файлів: 1)"
+        in log
+        and "Замовлень, чиїх замовника, термін і історію стану буде втрачено: 4" in log,
+        "the orders that lose their rows, corrections and files are counted, and so are the "
+        "ones that lose their customer, due date and dates",
+    )
+    check(
+        one("SELECT status FROM production_orders WHERE id = 9961") == "active"
+        and one("SELECT status FROM production_orders WHERE id = 9951") == "active"
+        and one("SELECT status FROM production_orders WHERE id = 9962") == "shipped"
+        and "Замовлень «placed» повернуто в «active»: 4" in log
+        and one(
+            "SELECT column_default FROM information_schema.columns "
+            "WHERE table_name = 'production_orders' AND column_name = 'status'"
+        ).startswith("'active'"),
+        "«placed» is «active» again and the default with it; a shipped order keeps its word",
+    )
+    check(
+        one("SELECT count(*) FROM specializations WHERE code = 'order_manager'") == 1
+        and "Посаду «Менеджер замовлень» залишено — її носять: 1" in log
+        and one(
+            "SELECT NOT ('assign_external_posts' = ANY(granted_permissions)) "
+            "FROM workers WHERE id = 9966"
+        ),
+        "the post stays while somebody wears it, said with the count, and the key granted to "
+        "a person by hand leaves his own list too",
+    )
+    check(
+        "Наборів зовнішніх партнерів, що стануть звичайними: 2" in log,
+        "and the two external bundles are counted before the flag goes",
+    )
+
+
 def verify_station_printers_downgrade(conn: psycopg.Connection) -> None:
     """d4f8b2c6e910 taken back down, and the one thing that cannot come back."""
     one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
@@ -7070,8 +7632,8 @@ def verify(conn: psycopg.Connection) -> None:
         "and true would silently put it back on every tablet",
     )
     check(
-        one("SELECT status FROM production_orders WHERE id = 9951") == "active",
-        "NULL order status -> active",
+        one("SELECT status FROM production_orders WHERE id = 9951") == "placed",
+        "NULL order status -> active (A-7), which e5b8c2f7a931 then writes as placed",
     )
 
     print("\n the warehouse")
@@ -8250,14 +8812,16 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'programmer'")
-        == 29,
-        "every right «Директор» holds, plus delete_action_logs — twenty-nine since "
+        == 30,
+        "every right «Директор» holds, plus delete_action_logs and "
+        "assign_external_posts — thirty since "
         "e3a9f6c1b724 put print_for_others (+1) and a3f7d1c5e982 the two shop-floor "
         "rights (+2) into both bundles, f1b3c5e7a802 the view-as key (+1), "
         "e4c9a7b2f150 the right to erase a label for good (+1) — those two sit "
         "on this bundle and «Директор» and nowhere else — and a7d2e9c4b163 the three "
         "of batch «Р» (+3), which sit on every bundle of rank 5 and up, and "
-        "c6e2a9d4f871 the device page (+1), on the two rank-6 bundles only",
+        "c6e2a9d4f871 the device page (+1), on the two rank-6 bundles only, and "
+        "e5b8c2f7a931 the key to the order partner's post (+1), on this bundle alone",
     )
     check(
         one(

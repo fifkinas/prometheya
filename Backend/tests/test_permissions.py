@@ -229,7 +229,8 @@ def test_the_two_owners_hold_everything_but_the_named_exceptions():
     """The completeness pin of «Р-16», as far as it is true.
 
     «Програміст» holds every right the enum has; «Директор» holds every one but
-    the journal-emptying key, which is the programmer's alone. A right added
+    the journal-emptying key and, since 02.10.2026 («У-1»), the key to the
+    order partner's post -- both the programmer's alone. A right added
     tomorrow fails here until one of the two is given it or the exception is
     written down with its reason.
 
@@ -240,7 +241,10 @@ def test_the_two_owners_hold_everything_but_the_named_exceptions():
     """
     everything = set(Permission)
     assert set(ROLE_PERMISSIONS["programmer"]) == everything
-    assert everything - set(ROLE_PERMISSIONS["super_admin"]) == {Permission.DELETE_ACTION_LOGS}
+    assert everything - set(ROLE_PERMISSIONS["super_admin"]) == {
+        Permission.DELETE_ACTION_LOGS,
+        Permission.ASSIGN_EXTERNAL_POSTS,
+    }
 
 
 def test_the_journal_is_not_read_on_the_calendar_key():

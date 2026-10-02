@@ -254,8 +254,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # whoever holds it. A rank of 7 would have made the programmer unremovable
     # by the person paying for the plant, which is the wrong way round.
     #
-    # It holds every right «Директор» holds plus DELETE_ACTION_LOGS. That one
-    # right was the reason the bundle exists at all: erasing a line of the
+    # It holds every right «Директор» holds plus DELETE_ACTION_LOGS and, since
+    # 02.10.2026, ASSIGN_EXTERNAL_POSTS (below). The first was the reason the
+    # bundle exists at all: erasing a line of the
     # journal was maintenance, not management, and management should not be
     # able to edit the record of what management did. Since «Р-9» (the owner,
     # 20.09.2026) nothing may erase a line, so the right opens no route — it
@@ -296,9 +297,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # 12.09.2026 («К-N15b», the owner's question 7). It is NOT the
             # DELETE_ACTION_LOGS case: erasing a journal line was a right the
             # journal's own subject may not hold, while wearing a screen
-            # read-only writes nothing. So DELETE_ACTION_LOGS above stays the
-            # single member that makes this bundle more than «Директор», even
-            # now that it opens nothing.
+            # read-only writes nothing. So DELETE_ACTION_LOGS above stays a
+            # member that makes this bundle more than «Директор», even now that
+            # it opens nothing; ASSIGN_EXTERNAL_POSTS at the end is the other.
             Permission.VIEW_AS_OTHER,
             # 19.09.2026, «П-8», on the same tier as «Директор» above and for
             # the same reason: the act leaves no way back from any screen.
@@ -318,6 +319,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # 27.09.2026, «С»: the device page and the two acts on a PC. The
             # top tier only -- the owner's «только у элиты».
             Permission.MANAGE_DEVICES,
+            # 02.10.2026, «У-1»: the order partner's post. This bundle only --
+            # the owner's «посада, яку може призначати лише програміст».
+            Permission.ASSIGN_EXTERNAL_POSTS,
         ],
     ),
     # The person who settles the working day, one step under the two who own

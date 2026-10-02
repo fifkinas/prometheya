@@ -362,10 +362,12 @@ class TestWhatTheSeedLeftBehind:
         )
         assert held == 1
 
-    async def test_the_section_list_is_null_everywhere_but_the_one_bundle_seeded(self, db):
+    async def test_the_section_list_is_null_everywhere_but_the_bundles_seeded(self, db):
         """NULL is the rule that held before the column existed -- every section the
         bundle's rights already allow. Anything else here would have narrowed a
-        panel nobody asked to narrow."""
+        panel nobody asked to narrow. Two bundles were narrowed on purpose: the
+        group leader's here, and since e5b8c2f7a931 («У-1», 02.10.2026) the order
+        partner's, which opens «orders» alone."""
         listed = {
             row[0]
             for row in (
@@ -379,7 +381,10 @@ class TestWhatTheSeedLeftBehind:
             "SELECT default_role_code FROM specializations WHERE code = :post",
             post=MIGRATION.LEAD_POST,
         )
-        assert listed <= {lead_base}
+        partner_base = await one(
+            db, "SELECT default_role_code FROM specializations WHERE code = 'order_manager'"
+        )
+        assert listed <= {lead_base, partner_base}
 
     async def test_an_empty_section_list_is_refused_as_a_shape_nobody_means(self, db):
         """Not by a constraint -- the ids are the client's nav and carry none -- but

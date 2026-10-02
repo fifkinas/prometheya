@@ -81,9 +81,13 @@ class Permission(str, Enum):
     # types what the plant will build is not the person who decides the plant
     # will build it.
     MANAGE_ORDERS = "manage_orders"
-    # Deciding on a written order: approve, decline with a reason, close.
-    # Approving is what puts an article in front of the assembly station, so it
-    # is a production decision and stays with management.
+    # The plant's two acts on an order («У-2», 02.10.2026): «Відвантажено»
+    # once every pack is through «ВТК», and a cancel after the first pack is
+    # made (the placer cancels his own only while nothing is). Designed as the
+    # approval of «Ж-5»; «У» has no approval step -- a placed order is in the
+    # station's picker at once -- so the key went to the act that closes one.
+    # A production decision, so it stays with management and never with the
+    # partner who places the order.
     APPROVE_ORDERS = "approve_orders"
     # The «Довідник посад»: adding a post, retiring one, its pay tier, and the
     # drag-order every roster and report sorts by. Split off MANAGE_SYSTEM on
@@ -232,6 +236,13 @@ class Permission(str, Enum):
     # «Директор» and «Програміст» only, never «Керівник зміни», because a
     # reboot stops a table. Attaching a printer stays MANAGE_PRINTERS.
     MANAGE_DEVICES = "manage_devices"
+    # Giving, editing and taking away the post of somebody who is not staff --
+    # the order partner in Dnipro («У-1», 02.10.2026). «Програміст» only: the
+    # owner's «посада, яку може призначати лише програміст». The director does
+    # not hold it, for the reason DELETE_ACTION_LOGS is his exception: a
+    # partner's door to the panel is opened by the person who answers for the
+    # site, and by nobody the ladder happens to put above the partner.
+    ASSIGN_EXTERNAL_POSTS = "assign_external_posts"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -265,7 +276,7 @@ PERMISSION_LABELS = {
     Permission.VIEW_WAREHOUSE: "Бачить склад і залишки",
     Permission.MANAGE_WAREHOUSE: "Керує складом і матеріалами",
     Permission.MANAGE_ORDERS: "Подає замовлення",
-    Permission.APPROVE_ORDERS: "Затверджує замовлення",
+    Permission.APPROVE_ORDERS: "Відвантажує та закриває замовлення",
     Permission.MANAGE_POSTS: "Керує довідником посад",
     Permission.ASSIGN_ROLES: "Призначає набори прав людям",
     Permission.MANAGE_SYSTEM: "Керує системою: налаштування, скидання явки за день",
@@ -280,4 +291,5 @@ PERMISSION_LABELS = {
     Permission.MANAGE_PRINTERS: "Керує принтерами столів і сервера",
     Permission.VIEW_ACTION_LOGS: "Читає журнал дій",
     Permission.MANAGE_DEVICES: "Керує пристроями цеху: ПК столів, принтери, сканери",
+    Permission.ASSIGN_EXTERNAL_POSTS: "Призначає посади зовнішніх партнерів",
 }

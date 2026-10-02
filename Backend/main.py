@@ -366,8 +366,8 @@ CONSTRAINT_MESSAGES = {
     # The nightly pass inserts ON CONFLICT DO NOTHING, so only a second writer
     # racing it reaches this; the sentence keeps that from being a 500.
     "uq_trainee_promotions_open": "У цього стажера вже є відкрите питання про посаду",
-    # production_orders has no writer yet (orders are deferred); the index is
-    # the baseline's, and a future writer inherits the sentence.
+    # The order's number is the service's (ORD-{id:05d}); the index is the
+    # baseline's, and this sentence is for the race between two placements.
     "ix_production_orders_order_number": "Замовлення з таким номером уже існує",
     # The rule the payments feature rests on: a day is paid once. The service
     # names the days when it can (it inserts ON CONFLICT and reads back what
@@ -528,6 +528,32 @@ CONSTRAINT_MESSAGES = {
     "ck_merge_settings_absence_order": (
         "Порядок відсутностей має містити всі чотири причини по одному разу"
     ),
+    # Batch «У» (02.10.2026): the partner's post and the orders from Dnipro.
+    # The form offers only what these allow, so they are floors under it.
+    "ck_roles_external_not_builtin": (
+        "Вбудований набір прав не може бути набором зовнішнього партнера"
+    ),
+    "ck_production_orders_status": "Стан замовлення — placed, shipped або cancelled",
+    "ck_production_orders_stock_status": "Відповідь складу — ok, short або unknown",
+    "ck_production_orders_shipped_fields": (
+        "Відвантажене замовлення має час відвантаження, інше — ні"
+    ),
+    "ck_production_orders_cancelled_fields": "Скасоване замовлення має час скасування, інше — ні",
+    "uq_production_order_items_order_battery": (
+        "Цей виріб уже є в замовленні — змініть кількість у його рядку"
+    ),
+    "ck_production_order_items_quantity": "Кількість у позиції — від 1 до 100 000",
+    "fk_production_order_items_battery": (
+        "Цей виріб є в замовленнях — картку не можна видалити, лише вивести з виробництва"
+    ),
+    "uq_production_order_revisions_order_revision": (
+        "Замовлення щойно змінив хтось інший — оновіть сторінку й виправте ще раз"
+    ),
+    "ck_production_order_revisions_revision": "Номер зміни замовлення не буває від'ємним",
+    "ck_production_order_files_kind": "Файл замовлення — накладна або інший",
+    "ck_production_order_files_size": "Файл до 5 МБ",
+    "ck_production_settings_pick_mode": "Режим вибору на збиранні — both або order",
+    "ck_warehouse_settings_singleton": "Налаштування складу зберігаються одним рядком",
 }
 
 

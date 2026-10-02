@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
+    CHAR,
     Boolean,
     CheckConstraint,
     Computed,
@@ -553,11 +554,24 @@ class Role(Base):
     # into a failed migration.
     control_panel_sections: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
 
+    # Worn by somebody who is not staff («У-1», 02.10.2026): the partner in
+    # Dnipro who places the orders. Not on any roster, not on the TV, not in
+    # the day's «Працівники» sheet, and given, edited or taken away only by a
+    # holder of ASSIGN_EXTERNAL_POSTS (the programmer). A flag of its own and
+    # not a rank: rank 5 would pull the partner into shift alerts he cannot
+    # mute, and the ladder says who manages whom -- he manages nobody.
+    is_external: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+
     __table_args__ = (
         UniqueConstraint("code", name="uq_roles_code"),
         # The ladder is comparative and small; a rank outside it is a typo that
         # would silently put a storekeeper above the director.
         CheckConstraint("rank >= 0 AND rank <= 6", name="ck_roles_rank"),
+        # The builtins are the plant's own people; an external builtin would
+        # take every one of its wearers off every floor list at once.
+        CheckConstraint("NOT (is_builtin AND is_external)", name="ck_roles_external_not_builtin"),
     )
 
 
@@ -780,13 +794,192 @@ class DefectReason(Base):
 
 
 class ProductionOrder(Base):
+    """One order from the customer -- in practice the partner in Dnipro («У-2»).
+
+    Placed by a holder of MANAGE_ORDERS, corrected by him while it is placed
+    (each correction a `ProductionOrderRevision`), shipped or closed by the
+    plant (APPROVE_ORDERS). «Done» is never stored: how much of an order is
+    made and through «ВТК» is read from `battery_units.order_id`, so the bar on
+    the screen is the scan log and nothing else.
+
+    `order_number` is `ORD-{id:05d}`, set by the service right after the
+    insert; `external_number` is the customer's own. `stock_status` and
+    `stock_report` are the warehouse's answer on the day the order was placed
+    (`ok`, `short`, `unknown` -- the page re-reads it live), and
+    `shortage_note` / `shortage_eta` the placer's «довеземо до». `description`
+    is the three-column stub's own field from before «У»; nothing writes it.
+    """
+
     __tablename__ = "production_orders"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     order_number: Mapped[str | None] = mapped_column(String, unique=True, index=True)
     description: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(
-        String, default="active", server_default="active", nullable=False
+        String(12), default="placed", server_default="placed", nullable=False
+    )
+    external_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    customer: Mapped[str] = mapped_column(String(120), server_default="", nullable=False)
+    placed_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_production_orders_placed_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+    placed_by_name: Mapped[str] = mapped_column(String(120), server_default="", nullable=False)
+    placed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    note: Mapped[str] = mapped_column(String(1000), server_default="", nullable=False)
+    shipped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    shipped_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    cancel_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    stock_status: Mapped[str] = mapped_column(String(8), server_default="unknown", nullable=False)
+    stock_report: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
+    shortage_note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    shortage_eta: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+    items: Mapped[list["ProductionOrderItem"]] = relationship(
+        "ProductionOrderItem",
+        order_by="ProductionOrderItem.position",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('placed', 'shipped', 'cancelled')", name="ck_production_orders_status"
+        ),
+        CheckConstraint(
+            "stock_status IN ('ok', 'short', 'unknown')", name="ck_production_orders_stock_status"
+        ),
+        CheckConstraint(
+            "(status = 'shipped') = (shipped_at IS NOT NULL)",
+            name="ck_production_orders_shipped_fields",
+        ),
+        CheckConstraint(
+            "(status = 'cancelled') = (cancelled_at IS NOT NULL)",
+            name="ck_production_orders_cancelled_fields",
+        ),
+    )
+
+
+class ProductionOrderItem(Base):
+    """One article in an order and how many of it.
+
+    No «made» counter: made, through «ВТК» and spoiled are counted from the
+    order's units, the one place the floor writes to. One row per article --
+    a second line of the same article is a change of this row's quantity.
+    """
+
+    __tablename__ = "production_order_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    order_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey(
+            "production_orders.id", name="fk_production_order_items_order", ondelete="CASCADE"
+        ),
+        nullable=False,
+    )
+    # RESTRICT: a card that was ordered keeps its name on the order.
+    battery_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey(
+            "battery_configs.id", name="fk_production_order_items_battery", ondelete="RESTRICT"
+        ),
+        nullable=False,
+    )
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    position: Mapped[int] = mapped_column(SmallInteger, server_default="0", nullable=False)
+
+    battery: Mapped["BatteryConfig"] = relationship("BatteryConfig")
+
+    __table_args__ = (
+        UniqueConstraint("order_id", "battery_id", name="uq_production_order_items_order_battery"),
+        CheckConstraint("quantity BETWEEN 1 AND 100000", name="ck_production_order_items_quantity"),
+    )
+
+
+class ProductionOrderRevision(Base):
+    """One correction of an order, as the diff the notification words.
+
+    `changes` is `[{field, battery_id?, old, new}]`. Revision 0 is the order
+    as placed; each «Виправити» writes the next number.
+    """
+
+    __tablename__ = "production_order_revisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    order_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey(
+            "production_orders.id", name="fk_production_order_revisions_order", ondelete="CASCADE"
+        ),
+        nullable=False,
+    )
+    revision: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    changed_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "workers.id", name="fk_production_order_revisions_changed_by", ondelete="SET NULL"
+        ),
+        nullable=True,
+    )
+    changed_by_name: Mapped[str] = mapped_column(String(120), server_default="", nullable=False)
+    changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    changes: Mapped[Any] = mapped_column(
+        JSONB, server_default=sa_text("'[]'::jsonb"), nullable=False
+    )
+    note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "order_id", "revision", name="uq_production_order_revisions_order_revision"
+        ),
+        CheckConstraint("revision >= 0", name="ck_production_order_revisions_revision"),
+    )
+
+
+class ProductionOrderFile(Base):
+    """A file hung on an order: the invoice first, anything else beside it.
+
+    In the database like `catalog_media`, so the nightly dump carries it and
+    there is no second thing to back up. 5 MiB a file, ten an order (the
+    second is the service's count). The type is read from the bytes when the
+    file arrives, never from its name; `data` is deferred so the order page's
+    list of files loads no bytes.
+    """
+
+    __tablename__ = "production_order_files"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    order_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey(
+            "production_orders.id", name="fk_production_order_files_order", ondelete="CASCADE"
+        ),
+        nullable=False,
+    )
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    filename: Mapped[str] = mapped_column(String(160), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, deferred=True)
+    uploaded_by_name: Mapped[str] = mapped_column(String(120), server_default="", nullable=False)
+    uploaded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('invoice', 'other')", name="ck_production_order_files_kind"),
+        CheckConstraint("size_bytes BETWEEN 1 AND 5242880", name="ck_production_order_files_size"),
+        Index("ix_production_order_files_order", "order_id"),
     )
 
 
@@ -1387,6 +1580,23 @@ class MaterialTransaction(Base):
     shift_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("shifts.id", ondelete="SET NULL"), nullable=True
     )
+    # The order an arrival was booked for («У-6», «Довезено»), or the order of
+    # the pack a scan wrote components off for («У-7»). SET NULL: the ledger
+    # outlives the order the way it outlives the shift.
+    order_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "production_orders.id", name="fk_material_transactions_order", ondelete="SET NULL"
+        ),
+        nullable=True,
+    )
+    # The pack whose `assembled` scan wrote this row off («У-7»): which reel a
+    # defective pack's strip came from. NULL on every other row.
+    unit_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("battery_units.id", name="fk_material_transactions_unit", ondelete="SET NULL"),
+        nullable=True,
+    )
     timestamp: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -1399,6 +1609,18 @@ class MaterialTransaction(Base):
         # "What has this shift already been charged?" -- read on the sync path,
         # inside the request that closes a shift.
         Index("ix_material_transactions_shift_id", "shift_id"),
+        # What is already booked for an order, and the pack a write-off is
+        # for. Partial: almost every row carries neither.
+        Index(
+            "ix_material_transactions_order_id",
+            "order_id",
+            postgresql_where=sa_text("order_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_material_transactions_unit_id",
+            "unit_id",
+            postgresql_where=sa_text("unit_id IS NOT NULL"),
+        ),
         # This one is load-bearing. _charge_shift_for_output finds what a shift
         # has already been charged with `WHERE tx_type = 'AUTO_SPEND'`, so a
         # single row written as 'AUTO_SPENT' would be invisible to that query,
@@ -1411,6 +1633,30 @@ class MaterialTransaction(Base):
             name="ck_material_transactions_tx_type",
         ),
     )
+
+
+class WarehouseSettings(Base):
+    """The warehouse's switches, in one row («У-7»).
+
+    `auto_spend_by_scan` moves the write-off from the foreman's book to the
+    `assembled` scan: each pack writes off its own components the moment it
+    exists. Off until an inventory count -- the switch is the director's on
+    «Склад», never a migration's -- and while it is off the foreman's book
+    charges as it always has; the two writers never run together. The
+    singleton shape of `production_settings`, for its reason.
+    """
+
+    __tablename__ = "warehouse_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    auto_spend_by_scan: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_warehouse_settings_singleton"),)
 
 
 # 🔥 ENTITY 3: bills of material (how much goes into one battery)
@@ -2825,6 +3071,11 @@ class ProductionSettings(Base):
     idle_after_minutes: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=sa_text("120")
     )
+    # How the assembly station picks a run («У-4»): `both` -- by order or by
+    # article -- until the owner says `order`, and then only by order.
+    assembly_pick_mode: Mapped[str] = mapped_column(
+        String(8), nullable=False, server_default=sa_text("'both'")
+    )
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -2833,6 +3084,9 @@ class ProductionSettings(Base):
         CheckConstraint("id = 1", name="ck_production_settings_singleton"),
         CheckConstraint(
             "idle_after_minutes BETWEEN 30 AND 480", name="ck_production_settings_idle_after"
+        ),
+        CheckConstraint(
+            "assembly_pick_mode IN ('both', 'order')", name="ck_production_settings_pick_mode"
         ),
     )
 
@@ -3043,7 +3297,8 @@ class BatteryUnit(Base):
 
     `battery_id` is RESTRICT: a card with scanned units cannot be deleted, only
     taken out of production — the packs carry its name on their labels.
-    `order_id` waits for «Ж-5» and nothing writes it yet. `defect_reason` and
+    `order_id` is written by the assembly pick by order («У-4»); a run picked
+    by article leaves it NULL. `defect_reason` and
     `defect_stage` are text copies of the foreman's dictionary, not keys into
     it, for the reason `work_logs.defect_reason` is: a reason renamed next
     month must not rewrite why this pack failed. They survive `scrapped` — a
@@ -3105,6 +3360,14 @@ class BatteryUnit(Base):
         # The board: work in progress by stage, and one article's packs by day.
         Index("ix_battery_units_stage_created", "current_stage", "created_at"),
         Index("ix_battery_units_battery_created", "battery_id", "created_at"),
+        # An order's bar: its units by stage, one GROUP BY («У-3»). Partial,
+        # because most packs on the plant were printed for no order.
+        Index(
+            "ix_battery_units_order_stage",
+            "order_id",
+            "current_stage",
+            postgresql_where=sa_text("order_id IS NOT NULL"),
+        ),
     )
 
 
