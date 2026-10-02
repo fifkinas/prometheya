@@ -22,7 +22,7 @@ was found (the app's Postgres role, И-8), six MEDIUM and seven LOW.
 | A secret committed to the tree | `.env` is assembled from GitHub Secrets at deploy (`deploy.yml`, chmod 600); `scripts/check_committed_secrets.py` is a CI gate (`pr.yml:243`) and a pre-commit hook (M2-17-1); the image is scanned for leaked files at build | The Drive refresh token and service-account key from before 05.09.2026 are still in git history | M2-17-2 (owner) |
 | A route without a right | 298 routes (320 method-path pairs on 03.10.2026); 280 carry a gate dependency (`get_current_user`, `RequirePermission`, `station_gate`, `bind_gate`, `agent_transport_gate`, `authenticated_agent`, `instruction_reader`); the 18 without one are listed below and are public by design | ~~Nothing stops a new route from shipping without a gate~~ closed by M2-20a on dev 03.10.2026 | M2-20a |
 | Another person's object by id | Every write to a person goes through `assert_can_manage` (`services/admin_authority.py:151`) and `role_grant_refusal`; cabinet reads take the person from the session, never from the path; view-as has 25+ tests | — | — |
-| SQL injection / XSS | SQLAlchemy binds every value; `tests/test_sql_surface.py` refuses string-built SQL in the app; React escapes by default and `dangerouslySetInnerHTML` is absent; CSP `script-src 'self'`, `frame-ancestors 'none'` (`Frontend/nginx-ssl.conf:34`); person-typed text is escaped in every Telegram HTML message (M2-6) | `test_sql_surface.py` skips `Backend/alembic/`; ~~xlsx exports turn a cell that starts with `=` into a live formula~~ closed by M2-20c on dev 03.10.2026 | M2-20l, M2-20c |
+| SQL injection / XSS | SQLAlchemy binds every value; `tests/test_sql_surface.py` refuses string-built SQL in the app; React escapes by default and `dangerouslySetInnerHTML` is absent; CSP `script-src 'self'`, `frame-ancestors 'none'` (`Frontend/nginx-ssl.conf:34`); person-typed text is escaped in every Telegram HTML message (M2-6) | ~~`test_sql_surface.py` skips `Backend/alembic/`~~ closed by M2-20l on dev 03.10.2026; ~~xlsx exports turn a cell that starts with `=` into a live formula~~ closed by M2-20c on dev 03.10.2026 | M2-20l, M2-20c |
 | An invented package (slopsquatting) | Every unfamiliar dependency name was checked on its index (`ast-serialize`, `librt`, `annotated-doc`, `@rolldown/plugin-babel` are real); 60 `==` pins and `package-lock.json`; `pip-audit` and `npm audit` block on dev (`pr.yml:206-210`, `:95-97`) | GitHub Actions are pinned by tag (11 sites, all `actions/*`, GitHub-owned) | M2-20m |
 
 ## The owner's eighteen slide items
@@ -53,7 +53,8 @@ was found (the app's Postgres role, И-8), six MEDIUM and seven LOW.
 Public by design. A route not in this list must carry a gate; `tests/test_route_gates.py`
 («M2-20a», 03.10.2026) holds this list as `PUBLIC` and fails in both directions — a new
 route without a gate, and a listed route that gained one without the list being told.
-FastAPI's schema pages (`/openapi.json`, `/docs`, `/redoc`) are outside it until M2-20l.
+FastAPI's schema pages (`/openapi.json`, `/docs`, `/redoc`) are outside it: they exist on a
+developer's machine only, and production turns them off (M2-20l, `main.schema_pages`).
 
 | Method | Path | Why it is open |
 |---|---|---|
@@ -91,7 +92,7 @@ FastAPI's schema pages (`/openapi.json`, `/docs`, `/redoc`) are outside it until
 | M2-20i | Containers: non-root `USER` (the backend in group `lp`, the server-room Godex test-printed on the bench first), certbot tag pinned, healthchecks, `mem_limit` | MEDIUM | 0.5 | 06:30, its own |
 | M2-20j | `limit_req` on `/api/`, sized from the access log's peak minute (the plant arrives as one address through the hairpin) | LOW | 0.25 | frontend deploy |
 | M2-20k | Management passwords: minimum 8 at the next change; the station PIN stays 4–6 | LOW | 0.25 | — |
-| M2-20l | `test_sql_surface.py` covers `Backend/alembic/`; `openapi_url=None`, `docs_url=None` in production | LOW | 0.25 | — |
+| M2-20l | `test_sql_surface.py` covers `Backend/alembic/` (constants only in a migration's f-string SQL; 29 older files listed); `openapi_url`, `docs_url`, `redoc_url` `None` when `APP_ENV=production` — **on dev 03.10.2026** | LOW | 0.25 | — |
 | M2-20m | `actions/*` stay on tags; any third-party action pinned by SHA (rule in `docs/testing.md`) | LOW | 0.1 | — |
 | M2-20n | Owner: a fine-grained PAT for this repository instead of the OAuth token | LOW | — | owner |
 | M2-17-2 | Owner: rotate the Drive refresh token and the service-account key (`docs/backups.md`) | MEDIUM | — | owner |

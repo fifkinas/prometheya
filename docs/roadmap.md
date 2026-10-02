@@ -438,7 +438,7 @@ The owner's message of 02.10.2026: the Dnipro distributor sends orders and invoi
 | M2-20i | Containers: a non-root `USER` in both Dockerfiles (the backend in group `lp` — the server-room Godex test-printed on the bench before the window; the host `/dev` mount and `device_fallback` untouched), certbot pinned to the tag the plant runs, healthchecks, memory limits. Its own 06:30 window | planned | 27.09.2026 |
 | M2-20j | `limit_req` on `/api/` in nginx, sized from the access log's peak minute — the whole plant arrives as one address through the hairpin; a CDN not now (it rewrites the source addresses the LAN gates read) | planned | 27.09.2026 |
 | M2-20k | Management passwords (the `password_2fa_roles()` bundles): minimum 8 at the next change, no forced reset; the station PIN stays 4–6 | planned | 27.09.2026 |
-| M2-20l | `test_sql_surface.py` covers `Backend/alembic/` with an allowlist of constant identifiers; `/docs` and `/openapi.json` off in production | planned | 27.09.2026 |
+| M2-20l | `test_sql_surface.py` covers `Backend/alembic/`: f-string SQL in a migration interpolates UPPER_CASE constants only (`_quoted(NAME)`, `", ".join(NAME)`), the 29 files written before the rule listed and kept honest both ways; `/docs`, `/redoc` and `/openapi.json` off when `APP_ENV=production` (`main.schema_pages`) | on dev | 03.10.2026 |
 | M2-20m | A rule in `docs/testing.md`: `actions/*` stay on tags (GitHub-owned, 11 sites), any third-party action is pinned by SHA (none today) | planned | 27.09.2026 |
 | M2-20n | **Owner:** a fine-grained token for this repository only (`contents: write`, `actions: read`, `workflows: write`) in Git Credential Manager instead of the broad OAuth token | planned | 27.09.2026 |
 | M3 | This document | deployed | 04.09.2026 |

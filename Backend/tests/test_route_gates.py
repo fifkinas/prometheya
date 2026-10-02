@@ -122,3 +122,16 @@ def test_a_gate_is_found_through_a_permission_class_and_through_a_wrapper():
 
     assert found[("GET", "/api/v1/orders")] is True
     assert found[("POST", "/api/v1/production/scan")] is True
+
+
+def test_the_schema_pages_are_off_in_production():
+    """«M2-20l»: the route map is a developer's tool, never served by the plant."""
+    from main import schema_pages
+
+    assert schema_pages("production") == {
+        "openapi_url": None,
+        "docs_url": None,
+        "redoc_url": None,
+    }
+    assert schema_pages("Production")["openapi_url"] is None
+    assert schema_pages("")["openapi_url"] == "/openapi.json"

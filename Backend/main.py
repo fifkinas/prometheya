@@ -4,6 +4,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import TypedDict
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -152,7 +153,26 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await http.aclose()
 
 
-app = FastAPI(title="Prometheya API", lifespan=lifespan)
+class SchemaPages(TypedDict):
+    openapi_url: str | None
+    docs_url: str | None
+    redoc_url: str | None
+
+
+def schema_pages(app_env: str) -> SchemaPages:
+    """FastAPI's schema pages, off in production («M2-20l», 03.10.2026).
+
+    `/openapi.json` is the whole route map with every parameter and every
+    model — a developer's tool, and a reader's map of what to try. nginx never
+    proxied it and nothing on the plant reads it; the port is bound to
+    127.0.0.1, so this closes the last door, a shell on the server itself.
+    """
+    if app_env.lower() == "production":
+        return {"openapi_url": None, "docs_url": None, "redoc_url": None}
+    return {"openapi_url": "/openapi.json", "docs_url": "/docs", "redoc_url": "/redoc"}
+
+
+app = FastAPI(title="Prometheya API", lifespan=lifespan, **schema_pages(os.getenv("APP_ENV", "")))
 
 
 @app.exception_handler(Exception)
