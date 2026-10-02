@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.ratelimit import RateLimit
 from core.security import Permission, RequirePermission
-from core.timeutils import today_kyiv
+from core.timeutils import now_kyiv, today_kyiv
 from database.config import get_db
 from services import excel_service, norms_service, production_reads, productivity
 from services import production_service as production
@@ -139,7 +139,7 @@ async def get_worker_norms(
 ) -> dict[str, Any]:
     if not await production_reads.worker_exists(db, worker_id):
         raise HTTPException(status_code=404, detail=WORKER_NOT_FOUND)
-    data = await norms_service.worker_norms(db, worker_id, day or today_kyiv())
+    data = await norms_service.worker_norms(db, worker_id, day or today_kyiv(), now_kyiv())
     return {"status": "success", "data": data}
 
 

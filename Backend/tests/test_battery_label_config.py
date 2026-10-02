@@ -58,6 +58,8 @@ class Payload:
         self.name = name
         self.norm = norm
         self.norm_weld = kw.get("norm_weld")
+        self.norm_assemble = kw.get("norm_assemble")
+        self.norm_test = kw.get("norm_test")
         self.weight = weight
         self.weight_gross = kw.get("weight_gross")
         self.weight_box = kw.get("weight_box")

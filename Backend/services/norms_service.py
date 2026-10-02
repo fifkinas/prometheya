@@ -46,21 +46,25 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal, TypedDict
+from typing import Any, Literal, TypedDict
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core import tempo
 from core.norms import (
+    ClockScan,
+    NormClock,
     Task,
     UnitTick,
     bonus_kopecks,
+    norm_clock,
     norm_for,
     over_norm_units,
     percent_of_norm,
 )
 from core.output import consolidate_output
-from core.timeutils import start_of_day_kyiv
+from core.timeutils import KYIV_TZ, start_of_day_kyiv
 from database.models import (
     BatteryConfig,
     BatteryRoleBonus,
@@ -73,11 +77,33 @@ from database.models import (
     WorkLog,
 )
 
-TASKS: tuple[Task, ...] = ("welding", "soldering")
+TASKS: tuple[Task, ...] = ("assembly", "welding", "soldering", "testing")
 
-# The scan stage that finishes each task. Test results and reprints are not a
-# task anybody has a norm for.
-STAGE_TASK: dict[str, Task] = {"welded": "welding", "soldered": "soldering"}
+# The scan stage that finishes each task. Assembly and testing joined on
+# 02.10.2026 («У-5a»): every person who scans has a norm to count down. A
+# reprint is a label, not a unit, and is no task.
+STAGE_TASK: dict[str, Task] = {
+    "assembled": "assembly",
+    "welded": "welding",
+    "soldered": "soldering",
+    "tested_ok": "testing",
+    "tested_defect": "testing",
+}
+
+# The two tasks both books keep. The foreman's book has welding and soldering
+# rows only, so the choice of book for a day («scans first») and «Звірка» look
+# at these two; assembly and testing are read from the scans whatever book the
+# other two came from — there is no paper version of them to prefer.
+BOOK_TASKS: tuple[Task, ...] = ("welding", "soldering")
+BOOK_STAGE_TASK: dict[str, Task] = {"welded": "welding", "soldered": "soldering"}
+
+# The tempo family each task is timed by (`core.tempo.FAMILY_OF_STAGE`).
+FAMILY_OF_TASK: dict[Task, str] = {
+    "assembly": "assembled",
+    "welding": "welded",
+    "soldering": "soldered",
+    "testing": "testing",
+}
 
 # The foreman's book stores the task as the legacy Ukrainian `TaskType` value.
 # Mapped here and read only through this map; «Збірка» and anything
@@ -117,6 +143,7 @@ class NormDay(TypedDict):
     tasks: list[NormTask]
     bonus_enabled: bool
     threshold: int
+    clock: dict[str, Any] | None
 
 
 ForemanKey = tuple[int | None, str, Task]
@@ -183,6 +210,11 @@ class _Card:
     name: str
     norm: int | None
     norm_weld: int | None
+    norm_assemble: int | None = None
+    norm_test: int | None = None
+
+    def norm_of(self, task: Task) -> int | None:
+        return norm_for(task, self.norm, self.norm_weld, self.norm_assemble, self.norm_test)
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,24 +273,78 @@ def _task_block(
     }
 
 
+def _clock_view(
+    clock: NormClock | None,
+    block: NormTask | None,
+    rate: int | None,
+    now: datetime | None,
+    day: date,
+) -> dict[str, Any] | None:
+    """The clock as the screens read it: times in ISO, the hour of the day, the premium beside it.
+
+    `finish_at` is drawn only on the day itself — on a past day the hour
+    the norm would close is a time that has gone. The premium is the task block's own figure
+    (the threshold walk priced it); `rate_missing` says that the article in
+    hand has no rate for the post it was scanned under, so the screen can name
+    the gap instead of drawing ₴0.
+    """
+    if clock is None:
+        return None
+    finish_at = None
+    if now is not None and clock["seconds_left"] is not None:
+        local_now = now.astimezone(KYIV_TZ)
+        if local_now.date() == day:
+            finish_at = (local_now + timedelta(seconds=clock["seconds_left"])).isoformat()
+    over = block["over_norm_units"] if block else 0
+    return {
+        **clock,
+        "segments": [
+            {**segment, "start": segment["start"].isoformat(), "end": segment["end"].isoformat()}
+            for segment in clock["segments"]
+        ],
+        "finish_at": finish_at,
+        "over_norm_units": over,
+        "bonus_kopecks": block["bonus_kopecks"] if block else 0,
+        "rate_missing": over > 0 and rate is None,
+    }
+
+
 async def day_norms(
-    db: AsyncSession, day: date, worker_ids: list[int] | None = None
+    db: AsyncSession,
+    day: date,
+    worker_ids: list[int] | None = None,
+    now: datetime | None = None,
 ) -> dict[int, NormDay]:
     """Every requested person's `NormDay` for one Kyiv day, in five queries.
 
     With `worker_ids` every id gets an entry, an empty `tasks` list included;
-    without it, everybody who scanned a weld or a solder that day or appears
-    in the foreman's welding or soldering rows. `tasks` lists only the tasks
-    the person has units in, welding before soldering.
+    without it, everybody who scanned a counted stage that day or appears in
+    the foreman's welding or soldering rows. `tasks` lists only the tasks the
+    person has units in, in the line's order: assembly, welding, soldering,
+    testing.
+
+    Which units count: welding and soldering pass 1 only (a rework is the same
+    pack, paid once); assembly is pass 1 by construction (a rework writes no
+    `assembled`); testing every verdict — a retest after a rework is the
+    tester's work again. The book for welding and soldering is chosen on those
+    two tasks alone (`BOOK_TASKS`); assembly and testing come from the scans
+    either way.
+
+    `clock` is «до норми» for the task the person is on now
+    (`core.norms.norm_clock`), timed by their own median between scans today;
+    `now` gives it the hour of the day.
     """
     start, end = day_bounds(day)
     scan_stmt = (
         select(
+            StageEvent.id,
             StageEvent.worker_id,
             StageEvent.stage,
             StageEvent.pass_no,
             StageEvent.specialization_code,
             StageEvent.scanned_at,
+            StageEvent.workplace_id,
+            StageEvent.source,
             BatteryUnit.battery_id,
         )
         .join(BatteryUnit, BatteryUnit.id == StageEvent.unit_id)
@@ -276,17 +362,33 @@ async def day_norms(
         scan_stmt = scan_stmt.where(StageEvent.worker_id.in_(worker_ids))
 
     scans: dict[int, list[_Scan]] = defaultdict(list)
+    events: dict[int, list[tempo.TempoEvent]] = defaultdict(list)
     scanning: set[int] = set()
-    for worker_id, stage, pass_no, spec, scanned_at, battery_id in (
-        await db.execute(scan_stmt)
-    ).all():
+    scanned_any: set[int] = set()
+    for (
+        event_id,
+        worker_id,
+        stage,
+        pass_no,
+        spec,
+        scanned_at,
+        workplace_id,
+        event_source,
+        battery_id,
+    ) in (await db.execute(scan_stmt)).all():
         if worker_id is None:
             continue
-        # Any pass makes the scan book the source for the day; only pass 1
-        # counts inside it.
-        scanning.add(worker_id)
-        if pass_no == 1:
-            scans[worker_id].append(_Scan(STAGE_TASK[stage], battery_id, spec, scanned_at))
+        task = STAGE_TASK[stage]
+        scanned_any.add(worker_id)
+        events[worker_id].append(
+            tempo.TempoEvent(event_id, stage, workplace_id, scanned_at, event_source, battery_id)
+        )
+        # Any pass of a book task makes the scan book the source for those two
+        # tasks; only pass 1 counts inside it.
+        if task in BOOK_TASKS:
+            scanning.add(worker_id)
+        if pass_no == 1 or task == "testing":
+            scans[worker_id].append(_Scan(task, battery_id, spec, scanned_at))
 
     if worker_ids is not None:
         fallback = [wid for wid in worker_ids if wid not in scanning]
@@ -299,7 +401,7 @@ async def day_norms(
             if key[0] is not None and key[0] not in scanning
         }
         fallback = sorted({key[0] for key in foreman if key[0] is not None})
-        people = sorted(scanning | set(fallback))
+        people = sorted(scanned_any | set(fallback))
 
     battery_ids = {scan.battery_id for rows in scans.values() for scan in rows}
     battery_names = {name for _, name, _ in foreman}
@@ -311,17 +413,19 @@ async def day_norms(
     if battery_names:
         conditions.append(BatteryConfig.name.in_(sorted(battery_names)))
     if conditions:
-        for card_id, name, norm, norm_weld in (
+        for card_id, name, norm, norm_weld, norm_assemble, norm_test in (
             await db.execute(
                 select(
                     BatteryConfig.id,
                     BatteryConfig.name,
                     BatteryConfig.norm,
                     BatteryConfig.norm_weld,
+                    BatteryConfig.norm_assemble,
+                    BatteryConfig.norm_test,
                 ).where(or_(*conditions))
             )
         ).all():
-            card = _Card(card_id, name, norm, norm_weld)
+            card = _Card(card_id, name, norm, norm_weld, norm_assemble, norm_test)
             cards_by_id[card_id] = card
             cards_by_name[name] = card
 
@@ -365,54 +469,80 @@ async def day_norms(
         ticks: dict[Task, list[UnitTick]] = {task: [] for task in TASKS}
         names: dict[int, str] = {}
         norms: dict[Task, dict[int, int | None]] = {task: {} for task in TASKS}
+        clock_scans: list[ClockScan] = []
 
-        source: Literal["scans", "foreman"]
-        if worker_id in scanning:
-            source = "scans"
-            for scan in scans.get(worker_id, []):
-                card = cards_by_id[scan.battery_id]
-                norm = norm_for(scan.task, card.norm, card.norm_weld)
-                names[card.id] = card.name
-                norms[scan.task][card.id] = norm
-                counts[scan.task][card.id] += 1
-                ticks[scan.task].append(
-                    UnitTick(card.id, scan.specialization_code, scan.scanned_at, norm)
-                )
-        else:
-            source = "foreman"
+        for scan in scans.get(worker_id, []):
+            card = cards_by_id[scan.battery_id]
+            norm = card.norm_of(scan.task)
+            names[card.id] = card.name
+            norms[scan.task][card.id] = norm
+            counts[scan.task][card.id] += 1
+            ticks[scan.task].append(
+                UnitTick(card.id, scan.specialization_code, scan.scanned_at, norm)
+            )
+            clock_scans.append(ClockScan(scan.task, card.id, card.name, scan.scanned_at, norm))
+
+        source: Literal["scans", "foreman"] = "scans"
+        if worker_id not in scanning:
             post = current_post.get(worker_id)
             jobs = sorted(
                 (name, task, net)
                 for (wid, name, task), net in foreman.items()
                 if wid == worker_id and net > 0
             )
+            if jobs:
+                source = "foreman"
             for name, task, net in jobs:
                 known = cards_by_name.get(name)
                 battery_id = known.id if known else unknown_ids[name]
-                norm = norm_for(task, known.norm, known.norm_weld) if known else None
+                norm = known.norm_of(task) if known else None
                 names[battery_id] = name
                 norms[task][battery_id] = norm
                 counts[task][battery_id] += net
                 ticks[task].extend(UnitTick(battery_id, post, day_start, norm) for _ in range(net))
 
+        blocks = {
+            task: _task_block(task, counts[task], names, norms[task], ticks[task], threshold, rates)
+            for task in TASKS
+            if counts[task]
+        }
+
+        clock_view = None
+        if clock_scans:
+            current_task = clock_scans[-1].task
+            family_seconds = [
+                i.seconds
+                for i in tempo.by_family(events[worker_id]).get(FAMILY_OF_TASK[current_task], [])
+            ]
+            summary = tempo.summarise(family_seconds)
+            clock = norm_clock(
+                clock_scans, summary["median_seconds"] if summary else None, threshold
+            )
+            last_spec = scans[worker_id][-1].specialization_code
+            rate = (
+                rates.get((clock_scans[-1].battery_id, last_spec))
+                if last_spec is not None
+                else None
+            )
+            clock_view = _clock_view(clock, blocks.get(current_task), rate, now, day)
+
         result[worker_id] = {
             "date": day.isoformat(),
             "worker_id": worker_id,
             "source": source,
-            "tasks": [
-                _task_block(task, counts[task], names, norms[task], ticks[task], threshold, rates)
-                for task in TASKS
-                if counts[task]
-            ],
+            "tasks": list(blocks.values()),
             "bonus_enabled": enabled,
             "threshold": threshold,
+            "clock": clock_view,
         }
     return result
 
 
-async def worker_norms(db: AsyncSession, worker_id: int, day: date) -> NormDay:
+async def worker_norms(
+    db: AsyncSession, worker_id: int, day: date, now: datetime | None = None
+) -> NormDay:
     """One person's `NormDay` — `day_norms` for a list of one."""
-    return (await day_norms(db, day, [worker_id]))[worker_id]
+    return (await day_norms(db, day, [worker_id], now))[worker_id]
 
 
 def day_percent(norm_day: NormDay) -> tuple[float | None, int]:

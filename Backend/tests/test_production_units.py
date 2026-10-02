@@ -339,7 +339,12 @@ async def test_the_station_screen_counts_today_at_its_own_table(db, make_worker,
     assert view["today"]["printed"] <= before + 2
     assert view["last_scan"]["serial"] == minted[0]["serial"]
     assert view["last_scan"]["worker_name"] == welder.full_name
+    # «У-5»: the seated welder's clock, and no money on a shared screen.
+    assert view["norm_clock"]["task"] == "welding"
+    assert "bonus_kopecks" not in view["norm_clock"]
+    assert "rate_missing" not in view["norm_clock"]
 
     at_assembly = await production.station_view(db, assembly.code)
     assert at_assembly["today"]["welded"] == 0
     assert at_assembly["binding"] is None
+    assert at_assembly["norm_clock"] is None

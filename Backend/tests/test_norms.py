@@ -12,8 +12,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from core.norms import (
+    ClockScan,
     UnitTick,
     bonus_kopecks,
+    clock_norm,
+    norm_clock,
     norm_for,
     over_norm_units,
     percent_of_norm,
@@ -59,8 +62,16 @@ def test_a_norm_at_or_below_zero_counts_as_missing():
 
 
 def test_an_unknown_task_is_refused():
-    with pytest.raises(ValueError, match="assembly"):
-        norm_for("assembly", norm=30, norm_weld=40)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="packing"):
+        norm_for("packing", norm=30, norm_weld=40)  # type: ignore[arg-type]
+
+
+def test_assembly_and_testing_read_their_own_columns():
+    """«У-5a»: four tasks, four columns, none falling back to another's."""
+    assert norm_for("assembly", 30, 40, norm_assemble=120, norm_test=200) == 120
+    assert norm_for("testing", 30, 40, norm_assemble=120, norm_test=200) == 200
+    assert norm_for("assembly", 30, 40) is None
+    assert norm_for("testing", 30, 40, norm_assemble=120) is None
 
 
 # --- the day's percentage -------------------------------------------------
@@ -168,3 +179,122 @@ def test_a_missing_rate_pays_nothing():
 
 def test_nothing_over_the_norm_pays_nothing():
     assert bonus_kopecks([], {(1, "welder"): 1500}) == 0
+
+
+# --- the norm clock («У-5», «У-5a») ----------------------------------------
+
+
+def unit(task, battery_id: int, minute: int, norm: int | None, name: str = "") -> ClockScan:
+    return ClockScan(
+        task=task,
+        battery_id=battery_id,
+        battery_name=name or f"A{battery_id}",
+        scanned_at=MORNING + timedelta(minutes=minute),
+        norm=norm,
+    )
+
+
+def test_a_mixed_day_counts_down_in_units_of_the_article_in_hand():
+    # The plan's example: 60 of a 150-norm article, then 27 of a 90-norm one,
+    # is 0.40 + 0.30 = 0.70 of the day; the rest, 0.30, is 27 units of the
+    # second article at its norm of 90.
+    morning = [unit("welding", 1, m, 150) for m in range(60)]
+    afternoon = [unit("welding", 2, 60 + m, 90) for m in range(27)]
+
+    clock = norm_clock(morning + afternoon, median_seconds=150.0, threshold=105)
+
+    assert clock is not None
+    assert clock["battery_id"] == 2
+    assert clock["norm"] == 90
+    assert clock["packs_left"] == 27
+    assert clock["seconds_left"] == 27 * 150
+    assert clock["packs_to_premium"] is None
+
+
+def test_a_clock_without_a_tempo_says_so_instead_of_guessing_one():
+    clock = norm_clock([unit("assembly", 1, 0, 100)], median_seconds=None, threshold=105)
+
+    assert clock is not None
+    assert clock["packs_left"] == 99
+    assert clock["seconds_left"] is None
+    assert clock["tempo_seconds"] is None
+
+
+def test_an_article_without_a_norm_draws_no_clock_but_keeps_its_segment():
+    clock = norm_clock([unit("testing", 1, 0, None)], median_seconds=60.0, threshold=105)
+
+    assert clock is not None
+    assert clock["norm"] is None
+    assert clock["packs_left"] is None
+    assert clock["seconds_left"] is None
+    assert clock["segments"][0]["fraction"] is None
+
+
+def test_the_soldering_placeholder_is_not_a_norm_to_the_clock():
+    assert clock_norm("soldering", 1) is None
+    assert clock_norm("welding", 1) == 1
+    clock = norm_clock([unit("soldering", 1, 0, 1)], median_seconds=60.0, threshold=105)
+
+    assert clock is not None
+    assert clock["norm"] is None
+    assert clock["packs_left"] is None
+
+
+def test_between_the_norm_and_the_threshold_it_counts_to_the_first_premium_unit():
+    # Norm 20, threshold 105 %: twenty units close the norm, the 22nd is the
+    # first one strictly above 105 % (21/20 = 105 % is still the norm).
+    clock = norm_clock(
+        [unit("welding", 1, m, 20) for m in range(20)], median_seconds=60.0, threshold=105
+    )
+
+    assert clock is not None
+    assert clock["packs_left"] == 0
+    assert clock["seconds_left"] == 0
+    assert clock["packs_to_premium"] == 2
+
+
+def test_past_the_threshold_there_is_nothing_left_to_count():
+    clock = norm_clock(
+        [unit("welding", 1, m, 20) for m in range(25)], median_seconds=60.0, threshold=105
+    )
+
+    assert clock is not None
+    assert clock["packs_left"] == 0
+    assert clock["packs_to_premium"] is None
+
+
+def test_the_clock_follows_the_task_of_the_last_unit():
+    # Welded all morning, then went to testing: the clock is the testing one,
+    # and the morning's welding does not count towards it.
+    welding = [unit("welding", 1, m, 10) for m in range(10)]
+    testing = [unit("testing", 2, 30 + m, 100) for m in range(4)]
+
+    clock = norm_clock(welding + testing, median_seconds=30.0, threshold=105)
+
+    assert clock is not None
+    assert clock["task"] == "testing"
+    assert clock["packs_left"] == 96
+
+
+def test_the_day_reads_as_segments_and_a_return_opens_a_new_one():
+    day = (
+        [unit("welding", 1, m, 10, "3S4P") for m in range(3)]
+        + [unit("welding", 2, 10 + m, 20, "8S4P") for m in range(2)]
+        + [unit("welding", 1, 20 + m, 10, "3S4P") for m in range(4)]
+    )
+
+    clock = norm_clock(day, median_seconds=60.0, threshold=105)
+
+    assert clock is not None
+    assert [(s["battery_name"], s["packs"], s["fraction"]) for s in clock["segments"]] == [
+        ("3S4P", 3, 0.3),
+        ("8S4P", 2, 0.1),
+        ("3S4P", 4, 0.4),
+    ]
+    first = clock["segments"][0]
+    assert first["start"] == MORNING
+    assert first["end"] == MORNING + timedelta(minutes=2)
+
+
+def test_no_units_no_clock():
+    assert norm_clock([], median_seconds=60.0, threshold=105) is None

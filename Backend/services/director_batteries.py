@@ -57,6 +57,8 @@ def _battery_dict(
         "name": bat.name,
         "norm": bat.norm,
         "norm_weld": bat.norm_weld,
+        "norm_assemble": bat.norm_assemble,
+        "norm_test": bat.norm_test,
         "weight": bat.weight,
         "weight_gross": bat.weight_gross,
         "weight_box": bat.weight_box,
@@ -336,6 +338,15 @@ def _weld_note(norm_weld: int | None) -> str:
     return f"норма зварювання {norm_weld} шт." if norm_weld else "норма зварювання не задана"
 
 
+def _stage_norms_note(norm_assemble: int | None, norm_test: int | None) -> str:
+    """The assembly and testing norms for the journal line, under `_weld_note`'s rule."""
+    assemble = (
+        f"норма збирання {norm_assemble} шт." if norm_assemble else "норма збирання не задана"
+    )
+    test = f"норма ВТК {norm_test} шт." if norm_test else "норма ВТК не задана"
+    return f"{assemble}, {test}"
+
+
 async def _load_card(db: AsyncSession, battery_id: int) -> BatteryConfig:
     res = await db.execute(select(BatteryConfig).where(BatteryConfig.id == battery_id))
     bat = res.scalar_one_or_none()
@@ -354,6 +365,8 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
     bat = BatteryConfig(
         norm=data.norm,
         norm_weld=data.norm_weld,
+        norm_assemble=data.norm_assemble,
+        norm_test=data.norm_test,
         weight=data.weight,
         weight_gross=data.weight_gross,
         weight_box=data.weight_box,
@@ -388,7 +401,7 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
         AdminActionLog(
             admin_name=director.full_name,
             action_type="Створення",
-            description=f"Додав батарею «{data.name}» ({identity}; норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, {_sticker_note(data.preferred_label_kind)})",
+            description=f"Додав батарею «{data.name}» ({identity}; норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, {_stage_norms_note(data.norm_assemble, data.norm_test)}, {_sticker_note(data.preferred_label_kind)})",
         )
     )
     try:
@@ -429,6 +442,8 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
 
     bat.norm = data.norm
     bat.norm_weld = data.norm_weld
+    bat.norm_assemble = data.norm_assemble
+    bat.norm_test = data.norm_test
     bat.weight = data.weight
     bat.weight_gross = data.weight_gross
     bat.weight_box = data.weight_box
@@ -460,7 +475,7 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
         AdminActionLog(
             admin_name=director.full_name,
             action_type="Редагування",
-            description=f"Змінив батарею «{bat.name}» (норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, активна={data.is_active}{box_note}, рядків на наклейці: {len(data.label_lines)}, {_sticker_note(data.preferred_label_kind)})",
+            description=f"Змінив батарею «{bat.name}» (норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, {_stage_norms_note(data.norm_assemble, data.norm_test)}, активна={data.is_active}{box_note}, рядків на наклейці: {len(data.label_lines)}, {_sticker_note(data.preferred_label_kind)})",
         )
     )
     try:

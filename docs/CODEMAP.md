@@ -26,7 +26,7 @@ useful fact about it, so it comes first in the clause.
 - `Frontend/src/features/foreman` — the foreman's shift, roster and battery queries and mutations, no screens of its own — `foremanQueries`, `foremanMutations`
 - `Frontend/src/features/hall` — «Схема залу», the hall plan: tables where they stand and who sits at them, arranged by whoever manages the floor — `HallPlan`, `HallCanvas`, `hallCodes`
 - `Frontend/src/features/instructions` — the instruction knowledge base as a worker and a station read it — `InstructionsViewer`, `InstructionBody`, `EmbeddedInstructions`
-- `Frontend/src/features/production` — pure labels and row state shared by every production screen — `stageLabels`, `unitRowState`, `printerLine`
+- `Frontend/src/features/production` — pure labels and row state shared by every production screen — `stageLabels`, `unitRowState`, `printerLine`; «до норми» in words `normClock.clockLines`, `boardCell`, `segmentText` («У-5»)
 - `Frontend/src/features/profile` — «Мій профіль», which any signed-in person opens about themselves — `MyProfileModal`, `DevicesPanel`, `NotificationsPanel`
 - `Frontend/src/features/staff` — the HR panels inside the control panel: register, archive, print for somebody — `RegisterWorkerPanel`, `ArchivedWorkersPanel`, `PrintPanel`
 - `Frontend/src/features/stations` — the wall PC at one bench: assembly, weld or solder, testing — `StationApp`, `AssemblyStation`, `TestingStation`; the seated person's cabinet panel `StationCabinet` and the burst classifier `scans.classifyScan` («Т-2a»); the pick by order and the run card `OrderPicker`, `RunConfirmCard`, `runSubject.checkRows`, the article preview `BatteryPreview`, the article-change watch `scanWatch.useArticleWatch` («У-4»)
@@ -35,7 +35,7 @@ useful fact about it, so it comes first in the clause.
 ## Frontend — everything else under `src/`
 
 - `Frontend/src/App` — the router, the lazy screens and the gates that run before any of them — `App`, `PasswordChangeGate`, `ViewAsBanner`
-- `Frontend/src/MobileAuth` — the worker's phone cabinet: overview, pay, print, instructions, and the table — the one held, or three doors to one — `MobileAuth`, `Dashboard`, `TakeTableTab`, `AdminDashboard`; the newest scan with its model `LatestScanCard` («У-4»)
+- `Frontend/src/MobileAuth` — the worker's phone cabinet: overview, pay, print, instructions, and the table — the one held, or three doors to one — `MobileAuth`, `Dashboard`, `TakeTableTab`, `AdminDashboard`; the newest scan with its model `LatestScanCard` («У-4»); «до норми» in the «Норма» card `NormClockLines` («У-5»)
 - `Frontend/src/TabletApp` — the wall kiosk a badge unlocks, and the foreman dashboard it also carries — `TabletApp`, `useTabletCore`, `ForemanDashboard`
 - `Frontend/src/api` — the typed server contract: fetchers, zod schemas, cache keys (listed below)
 - `Frontend/src/data` — typed content the bundle ships, checked by the compiler rather than parsed at run time — `CHANGES`, `unseenChanges`
@@ -144,7 +144,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/kiosk_service.py` — the shared tablet password: read it, change it, reset it — `change_kiosk_password`, `reset_kiosk_password`
 - `Backend/services/label_render.py` — a label as printer commands, and the same label as a picture — `plan_label`, `ezpl_items`, `render_items`
 - `Backend/services/merge_settings.py` — the rule a disputed day is settled by, as a row a director may edit — `load_rule`, `set_rule`
-- `Backend/services/norms_service.py` — one person's scanned day and the percent of norm it comes to — `worker_norms`
+- `Backend/services/norms_service.py` — one person's scanned day and the percent of norm it comes to, and the clock to the norm — `worker_norms`, `day_norms`
 - `Backend/services/notification_prefs.py` — what a person has muted, and who is left to notify
 - `Backend/services/order_reads.py` — an order as the screens read it: stage counts from the scan log, the bar and the date by the queue, revisions in words, what this viewer may do, the sheet — `list_orders`, `order_detail`, `change_line`, `acts`, `estimate`, `order_eta`, `sheet_rows`
 - `Backend/services/order_service.py` — the order's writes, the file allowlist read from the bytes, the word to everyone — `place_order`, `update_order`, `cancel_order`, `ship_order`, `add_file`, `sniff`, `check_draft`, `set_shortage`, `announce_stock`, `recheck_short`
@@ -209,7 +209,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/netpolicy.py` — pure: whether a request came from the factory network — `require_factory_lan`
 - `Backend/core/eta.py` — pure: an order's bar by stage weights and its date from each article's standard time and the queue ahead — `weighted_percent`, `passed`, `standard_time`, `estimate_queue`, `working_day_after`
 - `Backend/core/tempo.py` — pure: a day's scans cut into runs, the median between them and the breaks it cuts out — `person_tempo`, `marked_intervals`, `summarise`
-- `Backend/core/norms.py` — pure: percent of norm, over-norm units, the bonus — `percent_of_norm`, `over_norm_units`
+- `Backend/core/norms.py` — pure: percent of norm, over-norm units, the bonus, the clock to the norm and the day in segments — `percent_of_norm`, `over_norm_units`, `norm_clock`
 - `Backend/core/notification_kinds.py` — pure: every notification kind, and which may be muted
 - `Backend/core/observability.py` — wiring error reporting for the backend
 - `Backend/core/output.py` — pure: two foremen's books consolidated into one figure — `consolidate_output`

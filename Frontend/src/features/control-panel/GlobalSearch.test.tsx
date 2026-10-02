@@ -163,6 +163,8 @@ beforeEach(() => {
             name: 'PRO-6S3P-EVE50E',
             norm: 40,
             norm_weld: null,
+            norm_assemble: null,
+            norm_test: null,
             weight: null,
             weight_gross: null,
             weight_box: null,

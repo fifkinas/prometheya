@@ -1,3 +1,4 @@
+import { boardCell, clockLines } from '@/features/production/normClock';
 import type { DashboardPerson, ProductionDashboard } from '@/api/production.api';
 import { Badge } from '@/components/ui';
 import { EVENT_STAGE_LABELS } from '@/features/production/stageLabels';
@@ -116,6 +117,9 @@ export default function PeopleBoard({
                                     Норма
                                 </th>
                                 <th scope="col" className="px-3 py-2 text-right font-semibold">
+                                    До норми
+                                </th>
+                                <th scope="col" className="px-3 py-2 text-right font-semibold">
                                     Останній скан
                                 </th>
                             </tr>
@@ -192,6 +196,18 @@ export default function PeopleBoard({
                                             percent={person.norm.percent}
                                             withoutNorm={person.norm.without_norm}
                                         />
+                                    </td>
+                                    {/* «У-5»: what is left at the person's own
+                                        tempo; the sentence behind it on hover. */}
+                                    <td
+                                        className="tnum px-3 py-2 text-right text-ink"
+                                        title={
+                                            person.norm.clock
+                                                ? clockLines(person.norm.clock, false).main
+                                                : 'Сьогодні ще не сканував'
+                                        }
+                                    >
+                                        {boardCell(person.norm.clock)}
                                     </td>
                                     <td className="tnum px-3 py-2 text-right text-ink-muted">
                                         {kyivClock(person.last_scan_at)}

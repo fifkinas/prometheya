@@ -78,6 +78,10 @@ export const BatteryConfigSchema = z.object({
     // form shipped with, not because anybody timed a shift. null is «не задана»
     // and the card says those words instead of a number nobody stands behind.
     norm_weld: z.number().nullable(),
+    // The assembly and the testing norm («У-5a», 02.10.2026), under the same
+    // rule: null is «не задана». Defaulted for a reply from before the columns.
+    norm_assemble: z.number().nullable().default(null),
+    norm_test: z.number().nullable().default(null),
     // The number alone. Until 04.09.2026 it was the whole phrase, and two cards
     // filled in «1,95 кг» printed «Вага: 1,95 кг кг» -- the sticker appends the
     // unit itself.
@@ -797,6 +801,8 @@ export interface BatteryConfigPayload {
     // on all twelve live cards because that is what the form shipped with, not
     // because anybody timed a shift.
     norm_weld: number | null;
+    norm_assemble: number | null;
+    norm_test: number | null;
     // Digits and at most one separator. The server refuses anything else rather
     // than tidying it, so what is sent here is what the sticker will say.
     weight: string | null;

@@ -22,11 +22,12 @@ What is left out, and why:
 * `pass_no` and `source` on an event — the floor's bookkeeping. A person needs
   to know a pack came back for a second weld; the pass number is how the
   system counts it, not how they read it.
-* `bonus_kopecks`, `bonus_enabled`, `threshold` — money the payroll does not
-  yet pay (`payroll_settings.piece_bonus_enabled` is off, and «З-7» ships the
-  line last on purpose). A figure on a phone is read as a promise, and the
-  M-6 lesson is that a number the screen never draws has no business in its
-  payload either.
+* The task blocks' `bonus_kopecks`, `bonus_enabled`, `threshold` — money the
+  payroll does not yet pay (`payroll_settings.piece_bonus_enabled` is off,
+  and «З-7» ships the line last on purpose). The one exception is the
+  clock's premium line («У-5»; the owner of 02.10.2026 asked for the premium
+  beyond the norm): the phone draws it as a display, never an accrual, and on
+  the person's own phone only — the station's wall gets the clock without it.
 * Anybody else's name. `worker_day` carries the person's own name on every
   event because management reads it that way; here it is the caller's, and
   the caller knows it.
@@ -40,6 +41,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.timeutils import now_kyiv
 from database.models import BatteryConfig, BatteryUnit, Worker
 from services import norms_service, production_reads, production_service
 
@@ -66,6 +68,8 @@ def _norm_view(norm_day: norms_service.NormDay) -> dict[str, Any]:
         "percent": percent,
         "without_norm": without_norm,
         "source": norm_day["source"],
+        # «У-5»: «до норми ≈ 1 год 05 хв — ≈ о 16:40», the day in segments.
+        "clock": norm_day["clock"],
         "tasks": [
             {
                 **{field: task[field] for field in TASK_FIELDS},  # type: ignore[literal-required]
@@ -135,7 +139,7 @@ async def own_production(db: AsyncSession, worker: Worker, day: date) -> dict[st
         "printed_by_battery": day_view["printed_by_battery"],
         "labels": day_view["labels"],
         "events": [{field: event[field] for field in EVENT_FIELDS} for event in day_view["events"]],
-        "norm": _norm_view(await norms_service.worker_norms(db, worker.id, day)),
+        "norm": _norm_view(await norms_service.worker_norms(db, worker.id, day, now_kyiv())),
         # «П-5»: the defects this person MADE that were found on the day — not
         # the ones they found, which `counts.tested_defect` already carries.
         "defects_made": await production_reads.defects_made_by(

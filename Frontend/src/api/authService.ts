@@ -14,6 +14,7 @@ import {
     CurrentBatterySchema,
     HallItemSchema,
     LabelSweepResultSchema,
+    NormClockSchema,
     StationKindSchema,
     TablePrinterSchema,
     TempoSchema,
@@ -394,6 +395,8 @@ export const MyProductionSchema = z.object({
         percent: z.number().nullable(),
         without_norm: z.number().int(),
         source: z.enum(['scans', 'foreman']),
+        /** «У-5»: «до норми», the day in segments, the premium shown and not paid. */
+        clock: NormClockSchema.nullable().optional(),
         tasks: z.array(
             z.object({
                 task: z.string(),

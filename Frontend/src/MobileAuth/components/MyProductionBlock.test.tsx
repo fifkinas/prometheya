@@ -245,6 +245,59 @@ describe('MyProductionBlock', () => {
         expect(screen.getByText('Без норми: 3 шт.')).toBeInTheDocument();
     });
 
+    it('counts the norm down at the person’s own tempo and draws the day in segments («У-5»)', async () => {
+        read.mockResolvedValue(
+            dayOf(
+                { welded: 87 },
+                {
+                    norm: {
+                        percent: 70,
+                        without_norm: 0,
+                        source: 'scans',
+                        tasks: [],
+                        clock: {
+                            task: 'welding' as const,
+                            battery_id: 7,
+                            battery_name: '8S4P',
+                            norm: 90,
+                            packs_left: 28,
+                            seconds_left: 3900,
+                            tempo_seconds: 138,
+                            packs_to_premium: null,
+                            finish_at: '2026-10-02T13:40:00+00:00',
+                            segments: [
+                                {
+                                    task: 'welding',
+                                    battery_id: 3,
+                                    battery_name: '3S4P',
+                                    start: '2026-10-02T05:05:00+00:00',
+                                    end: '2026-10-02T11:30:00+00:00',
+                                    packs: 60,
+                                    fraction: 0.4,
+                                },
+                                {
+                                    task: 'welding',
+                                    battery_id: 7,
+                                    battery_name: '8S4P',
+                                    start: '2026-10-02T11:32:00+00:00',
+                                    end: '2026-10-02T12:35:00+00:00',
+                                    packs: 27,
+                                    fraction: 0.3,
+                                },
+                            ],
+                        },
+                    },
+                },
+            ),
+        );
+        renderBlock();
+
+        expect(await screen.findByText('До норми ≈ 1 год 5 хв — о 16:40')).toBeInTheDocument();
+        expect(screen.getByText('ще 28 шт 8S4P · ваш темп 2,3 хв/шт')).toBeInTheDocument();
+        expect(screen.getByText('08:05–14:30 · 3S4P × 60 · 0,40 норми')).toBeInTheDocument();
+        expect(screen.getByText('14:32–15:35 · 8S4P × 27 · 0,30 норми')).toBeInTheDocument();
+    });
+
     it('says which of the two books it is reading', async () => {
         read.mockResolvedValue(dayOf({ welded: 4 }));
         renderBlock();

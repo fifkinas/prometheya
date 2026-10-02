@@ -37,8 +37,14 @@ from services.spec_order import spec_priority_map, worker_sort_key
 
 WORK_STAGES = ("assembled", "welded", "soldered", "tested_ok", "tested_defect")
 
-# The norm tasks by the family that earns them; assembly and «ВТК» have none yet.
-NORM_TASK_OF_FAMILY = {"welded": "welding", "soldered": "soldering"}
+# The norm tasks by the family that earns them — all four since «У-5a»
+# (02.10.2026), when assembly and testing got norms on the card.
+NORM_TASK_OF_FAMILY = {
+    "assembled": "assembly",
+    "welded": "welding",
+    "soldered": "soldering",
+    "testing": "testing",
+}
 
 FAMILY_WORDS = {
     "assembled": "Збирання",
@@ -140,7 +146,7 @@ async def _tallies(
 
 
 async def _norm_days(db: AsyncSession, tallies: dict[int, _Tally]) -> dict[int, dict[str, float]]:
-    """worker → family → Σ norm fraction over their days, welding and soldering only."""
+    """worker → family → Σ norm fraction over their days, every family with a norm."""
     days: set[date] = set()
     for tally in tallies.values():
         for family in NORM_TASK_OF_FAMILY:

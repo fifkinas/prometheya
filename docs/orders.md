@@ -13,7 +13,8 @@ this file describes what is built and grows with each item.
 | У-6 | the components: totals from the bill of material, the stock answer, «Довеземо до», arrivals booked to an order | on dev |
 | У-3 (+У-3a, У-3b) | the bar by stage, the date by each article's tempo and the queue, the export, productivity per person × stage | on dev |
 | У-4 (+У-4a) | the pick by order at assembly, the confirmation card with ticks, the model after every scan | on dev |
-| У-5, У-7 | norm clock, write-off by scan | planned |
+| У-5 (+У-5a) | the norm as a clock for everybody who scans: what is left, the hour, the day in segments; the assembly and ВТК norms | on dev |
+| У-7 | write-off by scan | planned |
 
 ## The rows
 
@@ -237,6 +238,43 @@ reload). The phone's «Стіл» tab draws the same card from
 and `…/thumb`) admit a worker cookie or the station's kiosk cookie on the plant
 LAN (`catalog_media_reader = instruction_reader`); the immutable cache behind
 the `?v=` digest stays, so fifty scans of one article fetch the model once.
+
+## The norm as a clock («У-5», «У-5a»)
+
+**A norm for every scanned stage.** A battery card carries four norms a shift:
+`norm_weld` (welding), `norm` (soldering) and, since «У-5a», `norm_assemble`
+(assembly) and `norm_test` (ВТК) — NULL or above zero, typed on the card as
+«Норма збирання» and «Норма ВТК». An empty one is «не задано» and the clock says
+so instead of counting; a soldering norm of 1 is the old placeholder and reads
+the same. Packers and feeders have no coefficient: nothing is scanned there.
+
+**What counts** (`services/norms_service.day_norms`). Welding, soldering and
+assembly count the first pass only (a rework writes no second assembly); ВТК
+counts every verdict — a retest is the tester's work. The foreman's book still
+answers for welding and soldering when the person scanned nothing; assembly and
+ВТК come from the scans alone, and «Звірка» stays on the two book tasks.
+
+**The clock** (`core/norms.norm_clock`, pure). The task and the article are those
+of the last counted pack. `done` is the day's packs of that task as fractions of
+each article's norm — 60 × 3S4P at 150 and 27 × 8S4P at 90 is 0,40 + 0,30 =
+0,70. What is left is counted in the article in hand: `packs_left = ⌈(1 − done)
+× norm⌉`, `seconds_left = packs_left × median` (the person's median between scans
+of that stage today, `core/tempo`; under two intervals there is no tempo and no
+time, and the screen says «темп ще не виміряно»). `finish_at` is now plus that
+time, on today's date only. Past the norm: «Норму виконано», then «до премії ще
+N шт» while below `payroll_settings.piece_bonus_threshold`, then «понад норму: N
+шт». The day in segments: consecutive packs of one article are one segment, a
+return to an earlier article opens a new one, each with its share of the norm —
+«08:05–14:30 · 3S4P × 60 · 0,40 норми».
+
+**Where it shows.** The cabinet's «Норма» block: the headline («До норми ≈ 1 год
+5 хв — о 16:40»), the article and the tempo, the segments when there are two or
+more, and — on the person's own phone only — «премія ≈ ₴45 — показ, не
+нарахування» from `battery_role_bonuses`, or «ставку для {article} не задано».
+The «Люди» board: a «До норми» column, the sentence on hover. The station's seat
+header: one line, never money — `production_service._seat_clock` drops
+`bonus_kopecks` and `rate_missing` before the wall reads it. Nothing is paid:
+`piece_bonus_enabled` stays off.
 
 ## The word to everyone
 

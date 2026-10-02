@@ -177,6 +177,8 @@ async def test_a_station_with_a_valid_cookie_reads_its_screen(client, db, monkey
     assert set(data) == {
         "workplace",
         "binding",
+        # «У-5»: the seated person's clock, null with nobody at the table.
+        "norm_clock",
         "current_battery",
         "today",
         "last_scan",

@@ -39,6 +39,7 @@ export function makeStationView(
         effective_kind: table.station_kind,
         qr_base_url: 'https://svarog.net.ua',
         binding: null,
+        norm_clock: null,
         current_battery: null,
         today: {
             printed: 41,

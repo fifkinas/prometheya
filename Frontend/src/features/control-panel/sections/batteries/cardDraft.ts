@@ -31,6 +31,8 @@ export const DEFAULT_UNIT = 'кг';
 export interface CardDraft {
     norm: string;
     norm_weld: string;
+    norm_assemble: string;
+    norm_test: string;
     weight: string;
     weight_gross: string;
     weight_box: string;
@@ -162,6 +164,8 @@ const numberText = (value: number | null): string => (value === null ? '' : Stri
 export const draftFromCard = (card: BatteryConfig): CardDraft => ({
     norm: String(card.norm),
     norm_weld: numberText(card.norm_weld),
+    norm_assemble: numberText(card.norm_assemble),
+    norm_test: numberText(card.norm_test),
     weight: card.weight ?? '',
     weight_gross: card.weight_gross ?? '',
     weight_box: card.weight_box ?? '',
@@ -190,6 +194,8 @@ export const draftFromCard = (card: BatteryConfig): CardDraft => ({
 export const emptyCardDraft = (): CardDraft => ({
     norm: '1',
     norm_weld: '',
+    norm_assemble: '',
+    norm_test: '',
     weight: '',
     weight_gross: '',
     weight_box: '',
@@ -236,6 +242,8 @@ export function buildPayload(
         // `norm` is NOT NULL with a `> 0` CHECK behind it.
         norm: parseCount(draft.norm) ?? 1,
         norm_weld: parseCount(draft.norm_weld),
+        norm_assemble: parseCount(draft.norm_assemble),
+        norm_test: parseCount(draft.norm_test),
         weight: draft.weight.trim() || null,
         weight_gross: draft.weight_gross.trim() || null,
         weight_box: draft.weight_box.trim() || null,

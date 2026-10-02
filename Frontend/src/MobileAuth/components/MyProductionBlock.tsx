@@ -1,3 +1,4 @@
+import { NormClockLines } from './NormClockLines';
 import { useQuery } from '@tanstack/react-query';
 
 import { authApi, type MyProduction } from '@/api/authService';
@@ -190,6 +191,9 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
                                 {`Без норми: ${norm.without_norm} шт.`}
                             </p>
                         )}
+                        {/* «У-5»: what is left at the person's own tempo, the
+                            hour it lands on, and the day in segments. */}
+                        {norm.clock && <NormClockLines clock={norm.clock} />}
                     </Card>
 
                     {data.events.length > 0 && (

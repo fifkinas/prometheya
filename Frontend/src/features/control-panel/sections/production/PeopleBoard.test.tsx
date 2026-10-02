@@ -124,6 +124,66 @@ describe('PeopleBoard', () => {
         expect(second).toHaveAttribute('title', 'Замало сканів поспіль, щоб порахувати темп');
     });
 
+    it('says what is left to the norm, and why a row has nothing («У-5»)', () => {
+        render(
+            <PeopleBoard
+                people={[
+                    person({
+                        worker_id: 1,
+                        norm: {
+                            percent: 70,
+                            without_norm: 0,
+                            clock: {
+                                task: 'welding' as const,
+                                battery_id: 7,
+                                battery_name: '8S4P',
+                                norm: 90,
+                                packs_left: 28,
+                                seconds_left: 3900,
+                                tempo_seconds: 138,
+                                packs_to_premium: null,
+                                finish_at: '2026-10-02T13:40:00+00:00',
+                                segments: [
+                                    {
+                                        task: 'welding',
+                                        battery_id: 3,
+                                        battery_name: '3S4P',
+                                        start: '2026-10-02T05:05:00+00:00',
+                                        end: '2026-10-02T11:30:00+00:00',
+                                        packs: 60,
+                                        fraction: 0.4,
+                                    },
+                                    {
+                                        task: 'welding',
+                                        battery_id: 7,
+                                        battery_name: '8S4P',
+                                        start: '2026-10-02T11:32:00+00:00',
+                                        end: '2026-10-02T12:35:00+00:00',
+                                        packs: 27,
+                                        fraction: 0.3,
+                                    },
+                                ],
+                            },
+                        },
+                    }),
+                    person({ worker_id: 2, full_name: 'Шевченко Іван' }),
+                ]}
+                unattributed={0}
+            />,
+        );
+
+        const heads = screen.getAllByRole('columnheader').map((th) => th.textContent);
+        const column = heads.indexOf('До норми');
+        const rows = screen.getAllByRole('row').slice(1);
+        const first = within(rows[0]!).getAllByRole('cell')[column - 1]!;
+        const second = within(rows[1]!).getAllByRole('cell')[column - 1]!;
+
+        expect(first).toHaveTextContent('≈ 1 год 5 хв');
+        expect(first).toHaveAttribute('title', 'До норми ≈ 1 год 5 хв — о 16:40');
+        expect(second).toHaveTextContent('—');
+        expect(second).toHaveAttribute('title', 'Сьогодні ще не сканував');
+    });
+
     it('says how many defects name nobody, and nothing when none do', () => {
         const { rerender } = render(
             <PeopleBoard people={[person()]} unattributed={0} defectsUnattributed={2} />,

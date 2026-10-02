@@ -32,6 +32,8 @@ describe('the payload a card is saved as', () => {
             ...emptyCardDraft(),
             norm: '90',
             norm_weld: '120',
+            norm_assemble: '200',
+            norm_test: '',
             weight: '1,95',
             weight_gross: '2,10',
             weight_box: '12,4',
@@ -53,6 +55,9 @@ describe('the payload a card is saved as', () => {
             name: 'PRO-6S3P-21700-EVE50E-01',
             norm: 90,
             norm_weld: 120,
+            // «У-5a»: a typed norm goes as a number, an empty one as null.
+            norm_assemble: 200,
+            norm_test: null,
             weight: '1,95',
             weight_gross: '2,10',
             weight_box: '12,4',

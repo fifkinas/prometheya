@@ -63,10 +63,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
-from math import floor
-from typing import Literal
+from math import ceil, floor
+from typing import Literal, TypedDict
 
-Task = Literal["welding", "soldering"]
+Task = Literal["assembly", "welding", "soldering", "testing"]
 
 
 def _usable(norm: int | None) -> int | None:
@@ -76,17 +76,28 @@ def _usable(norm: int | None) -> int | None:
     return norm
 
 
-def norm_for(task: Task, norm: int | None, norm_weld: int | None) -> int | None:
+def norm_for(
+    task: Task,
+    norm: int | None,
+    norm_weld: int | None,
+    norm_assemble: int | None = None,
+    norm_test: int | None = None,
+) -> int | None:
     """The battery card's norm for one task, or None when the card has none.
 
     Welding reads `norm_weld`, soldering reads `norm` (the column that predates
-    the split and was always the soldering one). A task code outside the two is
+    the split and was always the soldering one), assembly `norm_assemble` and
+    testing `norm_test` («У-5a», 02.10.2026). A task code outside the four is
     refused: guessing a column for it would price a trade by another's norm.
     """
     if task == "welding":
         value = norm_weld
     elif task == "soldering":
         value = norm
+    elif task == "assembly":
+        value = norm_assemble
+    elif task == "testing":
+        value = norm_test
     else:
         raise ValueError(f"no norm is kept for task {task!r}")
     return _usable(value)
@@ -176,3 +187,134 @@ def bonus_kopecks(over: Sequence[UnitTick], rate_by: Mapping[tuple[int, str], in
             continue
         total += rate_by.get((unit.battery_id, unit.specialization_code), 0)
     return total
+
+
+# The soldering column's placeholder. `norm` shipped as 1 on every card the
+# form made before anybody timed a shift; a clock over it would promise the
+# norm after a single pack. The percentage above keeps reading 1 as the value
+# it is — the clock alone says «норму не задано» instead of inventing a time.
+PLACEHOLDER_SOLDERING_NORM = 1
+
+
+def clock_norm(task: Task, norm: int | None) -> int | None:
+    """The norm the clock counts down from, or None — the placeholder included."""
+    usable = _usable(norm)
+    if task == "soldering" and usable == PLACEHOLDER_SOLDERING_NORM:
+        return None
+    return usable
+
+
+@dataclass(frozen=True, slots=True)
+class ClockScan:
+    """One counted unit of the day as the clock sees it (the norm through `norm_for`)."""
+
+    task: Task
+    battery_id: int
+    battery_name: str
+    scanned_at: datetime
+    norm: int | None
+
+
+class ClockSegment(TypedDict):
+    task: Task
+    battery_id: int
+    battery_name: str
+    start: datetime
+    end: datetime
+    packs: int
+    fraction: float | None
+
+
+class NormClock(TypedDict):
+    task: Task
+    battery_id: int
+    battery_name: str
+    norm: int | None
+    packs_left: int | None
+    seconds_left: int | None
+    tempo_seconds: float | None
+    packs_to_premium: int | None
+    segments: list[ClockSegment]
+
+
+def _segments(ordered: Sequence[ClockScan]) -> list[ClockSegment]:
+    """Consecutive units of one article at one task; a return to an earlier article opens a new one."""
+    out: list[ClockSegment] = []
+    for scan in ordered:
+        last = out[-1] if out else None
+        if last is not None and (last["task"], last["battery_id"]) == (scan.task, scan.battery_id):
+            last["end"] = scan.scanned_at
+            last["packs"] += 1
+            continue
+        out.append(
+            {
+                "task": scan.task,
+                "battery_id": scan.battery_id,
+                "battery_name": scan.battery_name,
+                "start": scan.scanned_at,
+                "end": scan.scanned_at,
+                "packs": 1,
+                "fraction": None,
+            }
+        )
+    norm_of = {(s.task, s.battery_id): s.norm for s in ordered}
+    for segment in out:
+        norm = clock_norm(segment["task"], norm_of[(segment["task"], segment["battery_id"])])
+        if norm is not None:
+            segment["fraction"] = round(segment["packs"] / norm, 2)
+    return out
+
+
+def norm_clock(
+    scans: Sequence[ClockScan], median_seconds: float | None, threshold: int
+) -> NormClock | None:
+    """«Сколько ещё до нормы» for the task the person is on now («У-5», 02.10.2026).
+
+    The current task and article are those of the last unit of the day. The
+    day already made at that task is Σ 1 / norm over its units — the mixed-day
+    rule of `percent_of_norm`, unit by unit — so half a day of one article and
+    an afternoon of another add up as fractions of each one's norm, and what
+    is left is counted in units of the article in hand: `packs_left =
+    ceil((1 − done) × norm)`. The time is those units at the person's own
+    median between scans today (`core.tempo`), None under two intervals —
+    a clock with no tempo says so instead of guessing one.
+
+    Between 100 % and the threshold `packs_to_premium` is the units until the
+    first one the premium walk counts (strictly above the threshold, as
+    `over_norm_units` decides it). Nothing here is money: the caller attaches
+    the premium the task block already priced.
+    """
+    if not scans:
+        return None
+    ordered = sorted(scans, key=lambda scan: scan.scanned_at)
+    current = ordered[-1]
+    task = current.task
+    done = Fraction(0)
+    for scan in ordered:
+        if scan.task != task:
+            continue
+        norm = clock_norm(task, scan.norm)
+        if norm is not None:
+            done += Fraction(1, norm)
+    norm = clock_norm(task, current.norm)
+    packs_left: int | None = None
+    seconds_left: int | None = None
+    packs_to_premium: int | None = None
+    if norm is not None:
+        packs_left = ceil(max(Fraction(0), 1 - done) * norm)
+        if median_seconds is not None:
+            seconds_left = round(packs_left * median_seconds)
+        limit = Fraction(threshold, 100)
+        if 1 <= done <= limit:
+            packs_to_premium = floor((limit - done) * norm) + 1
+    return {
+        "task": task,
+        "battery_id": current.battery_id,
+        "battery_name": current.battery_name,
+        "norm": norm,
+        "packs_left": packs_left,
+        "seconds_left": seconds_left,
+        "tempo_seconds": median_seconds,
+        "packs_to_premium": packs_to_premium,
+        "segments": _segments(ordered),
+    }

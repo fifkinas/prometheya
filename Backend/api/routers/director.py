@@ -130,6 +130,10 @@ class BatteryConfigPayload(BaseModel):
     # the journal line prints those words instead of a number nobody stands
     # behind.
     norm_weld: int | None = Field(default=None, gt=0)
+    # The assembly and the testing norm («У-5a», 02.10.2026) under the same
+    # rule as the welding one: None is «не задана», and nothing defaults them.
+    norm_assemble: int | None = Field(default=None, gt=0)
+    norm_test: int | None = Field(default=None, gt=0)
     # The number alone. Until 04.09.2026 this was unconstrained free text, and
     # two cards filled in «1,95 кг» printed «Вага: 1,95 кг кг» on every sticker
     # for a month -- the renderer appends the unit itself. It is refused here

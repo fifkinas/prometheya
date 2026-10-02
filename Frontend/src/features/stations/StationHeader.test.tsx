@@ -124,3 +124,48 @@ describe('StationHeader «Мій кабінет»', () => {
         expect(await screen.findByLabelText('Пароль для столу')).toBeInTheDocument();
     });
 });
+
+describe('StationHeader «до норми» («У-5»)', () => {
+    it('draws the seated person’s norm in one line, and nothing at a free table', () => {
+        const seated = seatedView(5, 'Коваль Марія');
+        const { rerenderWith } = renderHeader({
+            ...seated,
+            norm_clock: {
+                task: 'welding' as const,
+                battery_id: 7,
+                battery_name: '8S4P',
+                norm: 90,
+                packs_left: 28,
+                seconds_left: 3900,
+                tempo_seconds: 138,
+                packs_to_premium: null,
+                finish_at: '2026-10-02T13:40:00+00:00',
+                segments: [
+                    {
+                        task: 'welding',
+                        battery_id: 3,
+                        battery_name: '3S4P',
+                        start: '2026-10-02T05:05:00+00:00',
+                        end: '2026-10-02T11:30:00+00:00',
+                        packs: 60,
+                        fraction: 0.4,
+                    },
+                    {
+                        task: 'welding',
+                        battery_id: 7,
+                        battery_name: '8S4P',
+                        start: '2026-10-02T11:32:00+00:00',
+                        end: '2026-10-02T12:35:00+00:00',
+                        packs: 27,
+                        fraction: 0.3,
+                    },
+                ],
+            },
+        });
+
+        expect(screen.getByText('До норми ≈ 1 год 5 хв — о 16:40')).toBeInTheDocument();
+
+        rerenderWith(makeStationView());
+        expect(screen.queryByText(/До норми/)).toBeNull();
+    });
+});

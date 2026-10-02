@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { StationView } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { Avatar, Button, ConnectionBadge } from '@/components/ui';
+import { clockLines } from '@/features/production/normClock';
 import { printerLine } from '@/features/production/printerLine';
 import { stationKindLabel } from '@/features/production/stageLabels';
 import { StationLoginModal } from '@/features/workplace/StationLoginModal';
@@ -78,6 +79,13 @@ export default function StationHeader({ code, view, isError, updatedAt }: Statio
                             {bound.post_label && (
                                 <p className="truncate text-lg text-ink-muted">
                                     {bound.post_label}
+                                </p>
+                            )}
+                            {/* «У-5»: the seated person's norm, counted down —
+                                read from the aisle, so one line, no money. */}
+                            {view.norm_clock && (
+                                <p className="truncate text-lg font-semibold tnum text-ink">
+                                    {clockLines(view.norm_clock, false).main}
                                 </p>
                             )}
                         </div>

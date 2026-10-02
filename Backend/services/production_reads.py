@@ -69,8 +69,8 @@ from database.models import (
 )
 from services import norms_service
 from services.norms_service import (
-    STAGE_TASK,
-    TASKS,
+    BOOK_STAGE_TASK,
+    BOOK_TASKS,
     ForemanKey,
     day_bounds,
     day_percent,
@@ -182,7 +182,7 @@ async def _printed_by_battery(
 
     The owner asked which models, and one bare number over three articles
     answers a different question. No norm stands behind either figure:
-    `norms_service.TASKS` is welding and soldering, and a printed label is
+    `norms_service.TASKS` are the four work stages, and a printed label is
     paid by nothing — it is not work, it is a sticker.
 
     Erased labels are folded in by `printed_at` («П-8») and keyed by article
@@ -504,7 +504,7 @@ async def _people(
         workers[worker.id] = worker
         photos[worker.id] = version
 
-    norms = await norms_service.day_norms(db, day, list(workers))
+    norms = await norms_service.day_norms(db, day, list(workers), now_kyiv())
     ranks = await spec_priority_map(db)
     people: list[dict[str, Any]] = []
     # «Посада → прізвище → id» (invariant 28): output never enters the order.
@@ -521,7 +521,12 @@ async def _people(
                 "defects_made": defects_of.get(worker.id, 0),
                 "tempo": tempos.get(worker.id),
                 "last_scan_at": _iso(last_scan.get(worker.id)),
-                "norm": {"percent": percent, "without_norm": without_norm},
+                # «У-5»: «до норми» for the task the person is on now.
+                "norm": {
+                    "percent": percent,
+                    "without_norm": without_norm,
+                    "clock": norms[worker.id]["clock"],
+                },
             }
         )
     return people
@@ -563,7 +568,7 @@ async def reconcile(db: AsyncSession, day: date) -> dict[str, Any]:
             .join(BatteryUnit, BatteryUnit.id == StageEvent.unit_id)
             .join(BatteryConfig, BatteryConfig.id == BatteryUnit.battery_id)
             .where(
-                StageEvent.stage.in_(tuple(STAGE_TASK)),
+                StageEvent.stage.in_(tuple(BOOK_STAGE_TASK)),
                 StageEvent.scanned_at >= start,
                 StageEvent.scanned_at < end,
                 StageEvent.pass_no == 1,
@@ -572,7 +577,7 @@ async def reconcile(db: AsyncSession, day: date) -> dict[str, Any]:
             .group_by(StageEvent.worker_id, BatteryConfig.name, StageEvent.stage)
         )
     ).all():
-        scanned[(worker_id, name, STAGE_TASK[stage])] += int(count)
+        scanned[(worker_id, name, BOOK_STAGE_TASK[stage])] += int(count)
 
     foreman = await foreman_net(db, day)
 
@@ -614,7 +619,7 @@ async def reconcile(db: AsyncSession, day: date) -> dict[str, Any]:
             r["worker_id"] is None,
             r["worker_id"] or 0,
             r["battery_name"],
-            TASKS.index(r["task"]),
+            BOOK_TASKS.index(r["task"]),
         )
     )
 

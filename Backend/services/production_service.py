@@ -80,7 +80,7 @@ from database.models import (
     Workplace,
     WorkplaceBinding,
 )
-from services import catalog_media_service, unit_labels
+from services import catalog_media_service, norms_service, unit_labels
 
 # One wording for «this post is out of use», shared with the post dictionary:
 # a foreman narrowing a table to a retired post must read the same sentence
@@ -2917,6 +2917,26 @@ async def _close_bindings(
 # =============================================================================
 
 
+# The clock's money fields: a wall is a shared screen, and money opens on the
+# person's own phone only (Т-1's rule, the cabinet's premium line).
+_CLOCK_MONEY = frozenset({"bonus_kopecks", "rate_missing"})
+
+
+async def _seat_clock(db: AsyncSession, binding: WorkplaceBinding | None) -> dict[str, Any] | None:
+    """«До норми» for whoever sits at the table («У-5», 02.10.2026), or None.
+
+    The seat header draws it on every scanning table — assembly and testing
+    joined welding and soldering with «У-5a». Read without the premium.
+    """
+    if binding is None or binding.worker_id is None:
+        return None
+    norm_day = await norms_service.worker_norms(db, binding.worker_id, today_kyiv(), now_kyiv())
+    clock = norm_day["clock"]
+    if clock is None:
+        return None
+    return {key: value for key, value in clock.items() if key not in _CLOCK_MONEY}
+
+
 async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
     """Everything one station's screen shows, in one read.
 
@@ -2984,6 +3004,7 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
         # edits. Empty list = open to anyone, which is what most tables are.
         "allowed_posts_labels": [post_label(post) for post in (workplace.allowed_posts or [])],
         "binding": await _bound_worker(db, binding),
+        "norm_clock": await _seat_clock(db, binding),
         "current_battery": battery_dict(battery) if battery else None,
         "printer": await printer_state(db, workplace),
         "today": {

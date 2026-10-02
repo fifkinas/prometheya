@@ -199,7 +199,14 @@ async def test_a_person_carries_counts_the_whole_day_norm_and_the_last_scan(
         "tested_ok": 0,
         "tested_defect": 0,
     }
-    assert person["norm"] == {"percent": 100.0, "without_norm": 0}
+    assert {k: person["norm"][k] for k in ("percent", "without_norm")} == {
+        "percent": 100.0,
+        "without_norm": 0,
+    }
+    # «У-5»: the clock rides the row and follows the last counted unit — the
+    # solder at minute 30 (the pass-2 weld is not counted): one of two is left.
+    assert person["norm"]["clock"]["task"] == "soldering"
+    assert person["norm"]["clock"]["packs_left"] == 1
     assert datetime.fromisoformat(person["last_scan_at"]) == at(40)
 
 
@@ -320,7 +327,7 @@ async def test_a_person_holding_a_table_is_on_todays_board_only(
     [person] = [p for p in today["people"] if p["worker_id"] == worker.id]
     assert person["workplace_code"] == table.code
     assert person["last_scan_at"] is None
-    assert person["norm"] == {"percent": None, "without_norm": 0}
+    assert person["norm"] == {"percent": None, "without_norm": 0, "clock": None}
     assert all(p["worker_id"] != worker.id for p in past["people"])
 
 

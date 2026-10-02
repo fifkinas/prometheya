@@ -11,7 +11,7 @@ can land in the figures.
 """
 
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from sqlalchemy import text
@@ -42,9 +42,18 @@ def at(minute: int, day: date = DAY):
 
 @pytest.fixture
 def make_card(db):
-    async def _make(norm: int = 1, norm_weld: int | None = None) -> BatteryConfig:
+    async def _make(
+        norm: int = 1,
+        norm_weld: int | None = None,
+        norm_assemble: int | None = None,
+        norm_test: int | None = None,
+    ) -> BatteryConfig:
         card = BatteryConfig(
-            name=f"PRO-NORM-{uuid.uuid4().hex[:8]}", norm=norm, norm_weld=norm_weld
+            name=f"PRO-NORM-{uuid.uuid4().hex[:8]}",
+            norm=norm,
+            norm_weld=norm_weld,
+            norm_assemble=norm_assemble,
+            norm_test=norm_test,
         )
         db.add(card)
         await db.flush()
@@ -390,3 +399,160 @@ async def test_without_ids_the_day_holds_scanners_and_the_foreman_book_people(
     assert days[scanner.id]["source"] == "scans"
     assert days[paper.id]["source"] == "foreman"
     assert days[paper.id]["tasks"][0]["percent"] == 100.0
+
+
+# --- assembly and testing, and the clock («У-5», «У-5a») --------------------
+
+
+async def test_an_assemblers_day_counts_against_the_assembly_norm(
+    db, make_worker, make_card, scan, bonus_off
+):
+    worker = await make_worker()
+    card = await make_card(norm_assemble=20)
+    await scan(worker, card, "assembled", 5)
+
+    day = await norms_service.worker_norms(db, worker.id, DAY)
+
+    assert day["source"] == "scans"
+    [assembly] = day["tasks"]
+    assert assembly["task"] == "assembly"
+    assert assembly["percent"] == 25.0
+    clock = day["clock"]
+    assert clock["task"] == "assembly"
+    assert clock["norm"] == 20
+    assert clock["packs_left"] == 15
+    # Five scans a minute apart are four one-minute intervals.
+    assert clock["tempo_seconds"] == 60.0
+    assert clock["seconds_left"] == 15 * 60
+    assert clock["finish_at"] is None  # no `now` given, no hour of the day
+
+
+async def test_a_retest_counts_for_the_tester(db, make_worker, make_card, scan):
+    """Every verdict is the tester's work: a pass-2 retest counts, unlike a second weld."""
+    worker = await make_worker()
+    card = await make_card(norm_test=10)
+    n = (await db.execute(text("SELECT nextval('battery_unit_serial_seq')"))).scalar_one()
+    pack = BatteryUnit(serial=mint_serial(n), battery_id=card.id, current_stage="ready")
+    db.add(pack)
+    await db.flush()
+    db.add_all(
+        StageEvent(
+            unit_id=pack.id,
+            stage="tested_ok",
+            pass_no=pass_no,
+            worker_id=worker.id,
+            specialization_code=worker.specialization,
+            scanned_at=at(minute),
+            source="station",
+        )
+        for pass_no, minute in ((1, 0), (2, 5))
+    )
+    await db.flush()
+
+    [testing] = (await norms_service.worker_norms(db, worker.id, DAY))["tasks"]
+
+    assert testing["task"] == "testing"
+    assert testing["articles"][0]["count"] == 2
+    assert testing["percent"] == 20.0
+
+
+async def test_a_card_without_the_assembly_norm_draws_no_clock_and_no_percent(
+    db, make_worker, make_card, scan
+):
+    worker = await make_worker()
+    card = await make_card(norm_weld=40)
+    await scan(worker, card, "assembled", 3)
+
+    day = await norms_service.worker_norms(db, worker.id, DAY)
+
+    assert day["tasks"][0]["percent"] is None
+    assert day["tasks"][0]["without_norm"] == 3
+    assert day["clock"]["norm"] is None
+    assert day["clock"]["packs_left"] is None
+
+
+async def test_assembly_scans_leave_the_foreman_book_its_welding(
+    db, make_worker, make_shift, make_card, scan
+):
+    """The book is chosen on welding and soldering alone; assembly comes from the scans."""
+    worker = await make_worker()
+    card = await make_card(norm_weld=40, norm_assemble=50)
+    await scan(worker, card, "assembled", 5)
+    shift = await make_shift(await make_worker(role="sub_admin"), date=DAY)
+    await foreman_log(db, shift, worker, card.name, TaskType.WELDING, 20)
+
+    day = await norms_service.worker_norms(db, worker.id, DAY)
+
+    assert day["source"] == "foreman"
+    assert [(t["task"], t["percent"]) for t in day["tasks"]] == [
+        ("assembly", 10.0),
+        ("welding", 50.0),
+    ]
+
+
+async def test_without_ids_an_assembler_is_on_the_day(db, make_worker, make_card, scan):
+    worker = await make_worker()
+    card = await make_card(norm_assemble=10)
+    await scan(worker, card, "assembled", 2)
+
+    days = await norms_service.day_norms(db, DAY)
+
+    assert days[worker.id]["source"] == "scans"
+    assert days[worker.id]["tasks"][0]["task"] == "assembly"
+
+
+async def test_the_clock_names_the_hour_only_on_its_own_day(db, make_worker, make_card, scan):
+    worker = await make_worker()
+    card = await make_card(norm_weld=10)
+    await scan(worker, card, "welded", 3)
+    now = at(10)
+
+    today = await norms_service.worker_norms(db, worker.id, DAY, now)
+    later = await norms_service.worker_norms(db, worker.id, DAY, now + timedelta(days=1))
+
+    seconds = today["clock"]["seconds_left"]
+    assert seconds == 7 * 60
+    assert today["clock"]["finish_at"] == (now + timedelta(seconds=seconds)).isoformat()
+    assert later["clock"]["finish_at"] is None
+
+
+async def test_the_clock_carries_the_premium_and_names_a_missing_rate(
+    db, make_worker, make_card, make_post, scan, bonus_off
+):
+    post = await make_post()
+    worker = await make_worker(specialization=post.code)
+    priced = await make_card(norm_weld=2)
+    unpriced = await make_card(norm_weld=2)
+    await rate(db, priced, post, 1500)
+    await scan(worker, priced, "welded", 4)
+
+    day = await norms_service.worker_norms(db, worker.id, DAY)
+
+    # Two units close the norm, the third is 150 %: units 3 and 4 are over.
+    assert day["clock"]["over_norm_units"] == 2
+    assert day["clock"]["bonus_kopecks"] == 3000
+    assert day["clock"]["rate_missing"] is False
+
+    await scan(worker, unpriced, "welded", 1, first=10)
+    day = await norms_service.worker_norms(db, worker.id, DAY)
+
+    assert day["clock"]["battery_id"] == unpriced.id
+    assert day["clock"]["rate_missing"] is True
+
+
+async def test_the_day_in_segments(db, make_worker, make_card, scan):
+    worker = await make_worker()
+    first = await make_card(norm_weld=10)
+    second = await make_card(norm_weld=20)
+    await scan(worker, first, "welded", 2)
+    await scan(worker, second, "welded", 2, first=5)
+    await scan(worker, first, "welded", 1, first=10)
+
+    segments = (await norms_service.worker_norms(db, worker.id, DAY))["clock"]["segments"]
+
+    assert [(s["battery_id"], s["packs"], s["fraction"]) for s in segments] == [
+        (first.id, 2, 0.2),
+        (second.id, 2, 0.1),
+        (first.id, 1, 0.1),
+    ]
+    assert datetime.fromisoformat(segments[0]["start"]) == at(0)

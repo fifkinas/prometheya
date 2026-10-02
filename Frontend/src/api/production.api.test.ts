@@ -136,6 +136,7 @@ const STATION = {
     effective_kind: 'welding',
     qr_base_url: 'https://svarog.net.ua',
     binding: BOUND,
+    norm_clock: null,
     current_battery: BATTERY,
     today: { printed: 30, ...COUNTS },
     last_scan: EVENT,

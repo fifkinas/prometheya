@@ -186,6 +186,42 @@ export const TempoSchema = z.object({
 });
 export type Tempo = z.infer<typeof TempoSchema>;
 
+/**
+ * «До норми» («У-5», «У-5a»): the task the person is on now, counted down in
+ * units of the article in hand and timed by their own median. `norm` null is
+ * «не задано» and nothing else is counted; `seconds_left` null is a day with
+ * no tempo yet. The three money fields come only to the person's own phone —
+ * the wall's copy leaves them off (`Backend/services/production_service.py`).
+ */
+export const NormClockSchema = z.object({
+    task: z.enum(['assembly', 'welding', 'soldering', 'testing']),
+    battery_id: z.number().int(),
+    battery_name: z.string(),
+    norm: z.number().int().nullable(),
+    packs_left: z.number().int().nullable(),
+    seconds_left: z.number().int().nullable(),
+    tempo_seconds: z.number().nullable(),
+    packs_to_premium: z.number().int().nullable(),
+    finish_at: z.string().nullable().default(null),
+    segments: z
+        .array(
+            z.object({
+                task: z.string(),
+                battery_id: z.number().int(),
+                battery_name: z.string(),
+                start: z.string(),
+                end: z.string(),
+                packs: z.number().int(),
+                fraction: z.number().nullable(),
+            }),
+        )
+        .default([]),
+    over_norm_units: z.number().int().optional(),
+    bonus_kopecks: z.number().int().optional(),
+    rate_missing: z.boolean().optional(),
+});
+export type NormClock = z.infer<typeof NormClockSchema>;
+
 export const ScanEventSchema = z.object({
     id: z.number().int(),
     serial: z.string(),
@@ -254,6 +290,8 @@ export const StationViewSchema = z.object({
      */
     qr_base_url: z.string().default(''),
     binding: BoundWorkerSchema.nullable(),
+    /** «У-5»: «до норми» for whoever sits here, without money; null with nobody. */
+    norm_clock: NormClockSchema.nullable().default(null),
     current_battery: CurrentBatterySchema.nullable(),
     today: EventCountsSchema.extend({ printed: z.number().int() }),
     last_scan: ScanEventSchema.nullable(),
@@ -564,6 +602,8 @@ export const DashboardPersonSchema = z.object({
     norm: z.object({
         percent: z.number().nullable(),
         without_norm: z.number().int(),
+        /** «У-5»: «до норми» for the task the person is on now. */
+        clock: NormClockSchema.nullable().optional(),
     }),
     /** Minutes at a table without a scan, past the threshold — today only
         («Р-18»). Null for everybody else and for every row of a past day. */
