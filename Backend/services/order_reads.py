@@ -10,8 +10,10 @@ station picker's «залишилось» («У-4»). A spare label printed over
 is made too -- a run needs spares, and the pack exists.
 """
 
+import json
+import logging
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
@@ -19,10 +21,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.strategy_options import _AbstractLoad
 
+from core import eta, tempo
 from core.errors import NotFoundError
 from core.permissions import Permission
+from core.redis_client import redis_client, redis_get_str
 from core.security import permissions_for
-from core.timeutils import to_kyiv
+from core.timeutils import start_of_day_kyiv, to_kyiv, today_kyiv
 from database.models import (
     BatteryCell,
     BatteryConfig,
@@ -32,9 +36,12 @@ from database.models import (
     ProductionOrderFile,
     ProductionOrderItem,
     ProductionOrderRevision,
+    StageEvent,
     Worker,
 )
-from services import catalog_media_service, order_stock
+from services import catalog_media_service, order_stock, productivity
+
+logger = logging.getLogger(__name__)
 
 # Stages a pack is not «made» in: a discarded label never became a pack, a
 # scrapped one is gone, and one at «Брак» is waiting to be reworked or thrown
@@ -141,8 +148,10 @@ def _item_view(item: ProductionOrderItem, stages: dict[str, int]) -> dict[str, A
         "display_name": item.battery.display_name if item.battery is not None else None,
         "quantity": item.quantity,
         "counts": dict(stages),
+        "passed": eta.passed(stages),
         "made": live(stages),
         "ready": stages.get("ready", 0),
+        "percent": eta.weighted_percent([(item.quantity, stages)]),
     }
 
 
@@ -170,6 +179,11 @@ def _order_view(order: ProductionOrder, counts: dict[int, dict[str, int]]) -> di
         "total": sum(i["quantity"] for i in items),
         "made": sum(i["made"] for i in items),
         "ready": sum(i["ready"] for i in items),
+        "percent": eta.weighted_percent([(i["quantity"], i["counts"]) for i in items]),
+        "passed": {stage: sum(i["passed"][stage] for i in items) for stage in eta.STAGES},
+        "spoiled": {
+            stage: sum(i["counts"].get(stage, 0) for i in items) for stage in sorted(LIVE_EXCLUDED)
+        },
     }
 
 
@@ -213,11 +227,15 @@ async def list_orders(db: AsyncSession, status: str = "placed") -> list[dict[str
     # Live, not the stored answer: an arrival turns the row green the moment
     # it is booked. Orders in work only -- a shipped order needs nothing.
     stock = await order_stock.answers(db, orders)
+    # The list of orders in work IS the queue, in the queue's order, so the
+    # estimate reads it as it is; a shipped or cancelled order needs none.
+    estimates = await estimate(db, orders, counts) if status == "placed" else {}
     rows = []
     for order in orders:
         row = _order_view(order, counts.get(order.id, {}))
         row["last_revision"] = revisions.get(order.id)
         row["stock"] = stock.get(order.id)
+        row["eta"] = estimates.get(order.id)
         rows.append(row)
     return rows
 
@@ -325,7 +343,102 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
     view["stock"] = (await order_stock.answers(db, [order])).get(order.id)
     view["arrivals"] = await order_stock.arrivals(db, order.id)
     view["acts"] = acts(order, view, viewer)
+    view["eta"] = await order_eta(db, order) if order.status == "placed" else None
+    # «Хто робив» names the plant's people and their tempo: the plant reads it
+    # (VIEW_PRODUCTION), the partner in Dnipro reads the counts and the date.
+    view["people"] = (
+        await productivity.people(db, *_order_span(order), order_id=order.id)
+        if Permission.VIEW_PRODUCTION in permissions_for(viewer)
+        else None
+    )
     return view
+
+
+def _order_span(order: ProductionOrder) -> tuple[date, date]:
+    """From the day it was placed to today, held to the period bound a read may take."""
+    today = today_kyiv()
+    placed = to_kyiv(order.placed_at).date() if order.placed_at is not None else today
+    return max(placed, today - timedelta(days=productivity.MAX_RANGE_DAYS - 1)), today
+
+
+STAGE_WORDS = {
+    "assembled": "збирання",
+    "welded": "зварювання",
+    "soldered": "паяння",
+    "testing": "ВТК",
+}
+
+STATUS_WORDS = {"placed": "у роботі", "shipped": "відвантажено", "cancelled": "скасовано"}
+
+
+def eta_words(answer: dict[str, Any] | None) -> str:
+    """The date in one phrase, for the sheet and the Telegram line alike."""
+    if answer is None:
+        return "—"
+    if answer["state"] == "done":
+        return "усе пройшло ВТК"
+    if answer["state"] == "unknown":
+        return f"темп {STAGE_WORDS[answer['unknown_stage']]} ще не виміряно"
+    at = date.fromisoformat(answer["at"]).strftime("%d.%m.%Y")
+    return f"до {at} · вузьке місце — {STAGE_WORDS[answer['bottleneck']]}"
+
+
+def sheet_rows(orders: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]]:
+    """The orders as a sheet: a line an order × an article."""
+    headers = [
+        "Замовлення",
+        "Номер замовника",
+        "Замовник",
+        "Стан",
+        "Розміщено",
+        "Термін",
+        "Виріб",
+        "Замовлено",
+        "Зібрано",
+        "Зварено",
+        "Спаяно",
+        "Пройшло ВТК",
+        "Готовність, %",
+        "Орієнтовно",
+        "Склад",
+    ]
+    lines: list[list[Any]] = []
+    for order in orders:
+        stock = order.get("stock") or {}
+        for item in order["items"]:
+            done = item["passed"]
+            lines.append(
+                [
+                    order["order_number"] or f"#{order['id']}",
+                    order["external_number"] or "",
+                    order["customer"],
+                    STATUS_WORDS.get(order["status"], order["status"]),
+                    _sheet_day(order["placed_at"]),
+                    _sheet_day(order["due_date"]),
+                    item["article"],
+                    item["quantity"],
+                    done["assembled"],
+                    done["welded"],
+                    done["soldered"],
+                    done["testing"],
+                    item["percent"],
+                    eta_words(order.get("eta")),
+                    _stock_word(stock.get("status") or order.get("stock_status")),
+                ]
+            )
+    return headers, lines
+
+
+def _sheet_day(value: str | None) -> str:
+    if not value:
+        return ""
+    return date.fromisoformat(value[:10]).strftime("%d.%m.%Y")
+
+
+def _stock_word(status: str | None) -> str:
+    return {"ok": "вистачає", "short": "не вистачає", "unknown": "не перевірено"}.get(
+        status or "", ""
+    )
 
 
 async def articles(db: AsyncSession) -> list[dict[str, Any]]:
@@ -373,3 +486,146 @@ def file_view(row: ProductionOrderFile) -> dict[str, Any]:
         "uploaded_by_name": row.uploaded_by_name,
         "uploaded_at": _iso(row.uploaded_at),
     }
+
+
+# ── The date beside the bar («У-3a») ─────────────────────────────────────────
+#
+# One read of the scan log serves every order: the window's medians and the
+# stages' output do not depend on which order asks. It is kept in Redis under
+# today's date and the newest scan's id, so a new scan is a new key and the
+# number is never older than the log -- the cache only saves the walk when
+# nothing has been scanned since (a night, a Sunday, two panels in a second).
+
+ETA_CACHE_PREFIX = "order_eta:window"
+ETA_CACHE_TTL_SECONDS = 300
+
+ETA_WORK_STAGES = ("assembled", "welded", "soldered", "tested_ok", "tested_defect")
+
+
+async def eta_window(db: AsyncSession, today: date) -> eta.Window:
+    """The window's intervals, scans and worked days, from the log or from the cache."""
+    newest = (await db.execute(select(func.max(StageEvent.id)))).scalar_one_or_none()
+    key = f"{ETA_CACHE_PREFIX}:{today.isoformat()}:{newest or 0}"
+    try:
+        cached = await redis_get_str(key)
+        if cached:
+            return eta.Window.from_json(json.loads(cached))
+    except Exception:  # a cache that does not answer is no cache, not an error
+        logger.warning("order ETA cache unreadable; reading the scan log", exc_info=True)
+    window = await _read_window(db, today)
+    try:
+        await redis_client.set(key, json.dumps(window.to_json()), ex=ETA_CACHE_TTL_SECONDS)
+    except Exception:
+        logger.warning("order ETA cache unwritable", exc_info=True)
+    return window
+
+
+async def _read_window(db: AsyncSession, today: date) -> eta.Window:
+    """Every work scan of the window, cut into each person's days for the tempo.
+
+    A person's day is timed as `core.tempo` times it -- runs at one table, the
+    person's own breaks left out -- and every interval is charged to the
+    article of the pack that closed it. Scans without a person (an unbound
+    table) count as output and time nothing.
+    """
+    days = eta.window_days(today)
+    start = start_of_day_kyiv(min(days))
+    per_day: dict[tuple[int, date], list[tempo.TempoEvent]] = defaultdict(list)
+    window = eta.Window()
+    worked: dict[str, set[date]] = defaultdict(set)
+    rows = await db.execute(
+        select(
+            StageEvent.id,
+            StageEvent.worker_id,
+            StageEvent.stage,
+            StageEvent.workplace_id,
+            StageEvent.scanned_at,
+            StageEvent.source,
+            BatteryUnit.battery_id,
+        )
+        .join(BatteryUnit, BatteryUnit.id == StageEvent.unit_id)
+        .where(StageEvent.stage.in_(ETA_WORK_STAGES), StageEvent.scanned_at >= start)
+    )
+    for row in rows.all():
+        event = tempo.TempoEvent(
+            key=row.id,
+            stage=row.stage,
+            workplace_id=row.workplace_id,
+            scanned_at=row.scanned_at,
+            source=row.source,
+            battery_id=row.battery_id,
+        )
+        family = tempo.family_of(event)
+        if family is None:
+            continue
+        day = to_kyiv(row.scanned_at).date()
+        worked[family].add(day)
+        key = (family, row.battery_id)
+        window.scans[key] = window.scans.get(key, 0) + 1
+        if row.worker_id is not None:
+            per_day[(row.worker_id, day)].append(event)
+    for events in per_day.values():
+        for family, family_intervals in tempo.by_family(events).items():
+            summary = tempo.summarise([i.seconds for i in family_intervals])
+            for interval in family_intervals:
+                if summary is not None and interval.seconds > summary["threshold_seconds"]:
+                    continue
+                battery_id = interval.event.battery_id
+                assert battery_id is not None  # noqa: S101 — every event above carries one
+                window.article_seconds.setdefault((family, battery_id), []).append(interval.seconds)
+                window.stage_seconds.setdefault(family, []).append(interval.seconds)
+    window.days_worked = {family: len(dates) for family, dates in worked.items()}
+    return window
+
+
+def _queued(
+    orders: list[ProductionOrder], counts: dict[int, dict[int, dict[str, int]]]
+) -> list[eta.QueuedOrder]:
+    return [
+        eta.QueuedOrder(
+            order_id=order.id,
+            rows=[
+                eta.Row(
+                    battery_id=item.battery_id,
+                    quantity=item.quantity,
+                    counts=counts.get(order.id, {}).get(item.battery_id, {}),
+                )
+                for item in order.items
+            ],
+        )
+        for order in orders
+    ]
+
+
+async def estimate(
+    db: AsyncSession,
+    orders: list[ProductionOrder],
+    counts: dict[int, dict[int, dict[str, int]]],
+) -> dict[int, dict[str, Any]]:
+    """Every order's answer, for orders already in the queue's order."""
+    today = today_kyiv()
+    window = await eta_window(db, today)
+    return eta.estimate_queue(window, _queued(orders, counts), today)
+
+
+async def order_eta(db: AsyncSession, order: ProductionOrder) -> dict[str, Any] | None:
+    """One order's answer: the whole queue is walked, because what stands before it counts."""
+    queue = list(
+        (
+            await db.execute(
+                select(ProductionOrder)
+                .where(ProductionOrder.status == "placed")
+                .options(_with_items())
+                .order_by(
+                    ProductionOrder.due_date.asc().nulls_last(),
+                    ProductionOrder.placed_at,
+                    ProductionOrder.id,
+                )
+                .limit(LIST_LIMIT)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    counts = await stage_counts(db, [o.id for o in queue])
+    return (await estimate(db, queue, counts)).get(order.id)

@@ -11,7 +11,8 @@ this file describes what is built and grows with each item.
 | У-1 | «Менеджер замовлень» — the partner's post and panel | on dev |
 | У-2 | the order: placed, corrected, shipped, cancelled; the files; the word to everyone | on dev |
 | У-6 | the components: totals from the bill of material, the stock answer, «Довеземо до», arrivals booked to an order | on dev |
-| У-3, У-4, У-5, У-7 | progress bar and ETA, pick by order, norm clock, write-off by scan | planned |
+| У-3 (+У-3a, У-3b) | the bar by stage, the date by each article's tempo and the queue, the export, productivity per person × stage | on dev |
+| У-4, У-5, У-7 | pick by order, norm clock, write-off by scan | planned |
 
 ## The rows
 
@@ -130,6 +131,64 @@ no-store`; `nosniff` is global.
 The kind (`invoice` / `other`) is a query parameter, because the panel's upload
 helper sends the file alone, as every other upload on the site does.
 
+## How far, and when («У-3», «У-3a»)
+
+Pure arithmetic in `core/eta.py`; `services/order_reads.py` reads the scan log
+once and hands it over. Nothing is stored — every number is recomputed on the read.
+
+**The bar.** Each work stage is a quarter of a pack (`STAGE_WEIGHTS`: assembled
+0.25, welded 0.5, soldered 0.75, ready 1.0); `percent = Σ weight / Σ ordered`,
+each row capped at its quantity (spares printed over an order are packs too). A
+ready-only bar would read 0 % for days on a large order, so the words beside it
+are the ready count — «готово 312 з 1 500» — and both truths show. `passed` is
+cumulative per stage (a ready pack was welded too); `defect`, `scrapped` and
+`discarded` sit outside the bar and are named beside it. A `defect` pack has
+passed nothing: it is back on somebody's bench before it ships.
+
+**The date.** For a stage `s` and an article `a`:
+
+- `t(s, a)` — the median interval of that article at that stage over the last
+  7 working days (Sundays skipped, today included), everybody's intervals with
+  each person's own breaks left out (`core.tempo`, the П-6 rule). Under 20
+  intervals the stage's median over every article stands in, and the page marks
+  it «*»; a stage nobody scanned has no number.
+- `out(s)` — the standard seconds the stage turns out a working day: `Σ scans ×
+  t` over the window ÷ the days the stage had a scan.
+- `work(k, s)` — the order's packs not yet past `s` (unprinted ones too) × `t`.
+- `ahead(k, s)` — the same over the orders in work before it, in the list's
+  order: due date first, undated last, then placement.
+- `days = max_s (ahead + work) / out` over the stages the order still needs; the
+  slowest is named the bottleneck; `at` = the working day it ends on.
+
+Three answers: `done` (every pack is past ВТК), `unknown` with the stage that has
+no tempo — no date is said, a guessed one would be read as a promise — or the
+date with its basis. A working day is eight hours for the words «3 дні 4 год»
+(the plant has no shift-hours setting). One article and one order give exactly
+remaining ÷ packs a day. The window is cached in Redis for 5 minutes under a key
+that carries the newest scan's id, so a scan is never answered with a stale date.
+
+**«Хто робив»** on the order page is `services/productivity.people` filtered by
+the order's packs, without the norm (a norm is a day's whole work, not one
+order's). It names the plant's people and their tempo, so it is shipped to a
+`VIEW_PRODUCTION` holder only; the partner gets `null` and no card.
+
+**The export.** `GET /orders/export.xlsx?status=` — one sheet «Замовлення», a
+line an order × an article: the counts past each stage, the percent, the date in
+words, the stock word. Written with `strings_to_formulas` off: the customer's
+number is where an `=` would arrive.
+
+**Productivity** («У-3», «У-3b»; `services/productivity.py`). `GET
+/production/people/productivity?start&end` (`VIEW_PRODUCTION`, ≤ 92 days, the
+«Р-21» sentence): per person × stage family — packs, days with a scan, packs a
+day, the median tempo of the range (each day timed on its own), and for welding
+and soldering the norm fraction summed over the days. A person who welded and
+then soldered is two rows of one name. `GET
+/production/people/{id}/productivity` adds the days (a day without a scan is
+absent, not a row of zeros) and the defects ВТК traced back to them; it is a
+named person's days and needs `VIEW_ALL_LOGS`, the rule of every named-person
+read on that router. Both answer `?format=xlsx`. On screen: «Огляд →
+Виробництво → Люди → За період», a name opens the card.
+
 ## The word to everyone
 
 Four notification kinds (`docs/auth.md`, «Сповіщення»): `order_placed`,
@@ -148,14 +207,18 @@ dashboard socket (`notify_dashboard("orders")`) and the station pickers on the
 (`PANEL_SECTIONS` and `nav.ts`). A list by status — «У роботі» (due date first,
 undated last), «Відвантажено», «Скасовано» (newest first) — each row the whole
 order in one read: number, customer, the items in one line, placed, due (in red
-when gone by on an order in work), «готово N з M», and the last correction in
-words. «Нове замовлення» is a page, not a modal: the customer (prefilled from
+when gone by on an order in work), the bar with «готово N з M» and the stage
+line, the date in one sentence, and the last correction in words; «Завантажити
+xlsx» writes the chosen status as a workbook. «Нове замовлення» is a page, not a modal: the customer (prefilled from
 the newest order), the customer's number, the due date, the articles from
 `GET /orders/articles` grouped by cell maker with a search, the quantities, a
 note, and the files, which are attached right after the order is placed — a file
 that fails then is named on the order page; «Склад» under the items checks the
-shelf before anything is placed. The order page: the items with a count per
-stage (the spoiled columns only when one is not zero), the acts, «Склад» (the
+shelf before anything is placed. The order page: the bar with what a quarter
+means, the date with «На чому базується» (per stage: packs left, the order's
+work, the queue before it, the stage's day; the minutes per article), the items
+with a count per stage (the spoiled columns only when one is not zero), «Хто
+робив» for the plant, the acts, «Склад» (the
 live lines, «Довеземо до», the arrivals), the files, and the history. Each list
 row carries the stock in one line — «не вистачає: …» in red until it is
 covered.

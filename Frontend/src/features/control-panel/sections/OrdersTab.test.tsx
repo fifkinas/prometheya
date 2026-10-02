@@ -35,6 +35,7 @@ vi.mock('@/api/orders.api', async (importOriginal) => {
             attach: vi.fn(),
             download: vi.fn(),
             removeFile: vi.fn(),
+            exportList: vi.fn(),
         },
     };
 });
@@ -157,6 +158,51 @@ describe('OrdersTab', () => {
 
         expect(await screen.findByText('Замовлення № 31')).toBeInTheDocument();
         expect(ordersApi.get).toHaveBeenCalledWith(31);
+    });
+
+    it('draws the bar and the date under an order in work («У-3»)', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([
+            order({
+                ready: 312,
+                percent: 62.5,
+                passed: { assembled: 820, welded: 410, soldered: 340, testing: 312 },
+                eta: {
+                    state: 'estimate',
+                    days: 3.5,
+                    hours: 28,
+                    at: '2026-10-08',
+                    bottleneck: 'soldered',
+                    stages: [],
+                    articles: [],
+                    ahead: [],
+                },
+            }),
+            order({
+                id: 13,
+                eta: { state: 'unknown', unknown_stage: 'welded', articles: [], ahead: [12] },
+            }),
+        ]);
+        renderTab();
+
+        const bars = await screen.findAllByRole('progressbar');
+        expect(bars[0]).toHaveAttribute('aria-valuenow', '62.5');
+        expect(
+            screen.getByText('≈ 3 дні 4 год — до 08.10.2026 · вузьке місце — паяння'),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText('Термін ще не порахувати: темп зварювання ще не виміряно'),
+        ).toHaveClass('text-warning');
+    });
+
+    it('downloads the list of the chosen status as a workbook', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.list).mockResolvedValue([]);
+        vi.mocked(ordersApi.exportList).mockResolvedValue(undefined);
+        renderTab();
+        await screen.findByText(/Замовлень у роботі немає/);
+        await user.click(screen.getByRole('button', { name: 'Відвантажено' }));
+        await user.click(screen.getByRole('button', { name: 'Завантажити xlsx' }));
+        expect(ordersApi.exportList).toHaveBeenCalledWith('shipped');
     });
 
     it('asks for the plant socket only for a viewer who holds it', async () => {

@@ -13,15 +13,17 @@ both inclusive.
 """
 
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.ratelimit import RateLimit
 from core.security import Permission, RequirePermission
 from core.timeutils import today_kyiv
 from database.config import get_db
-from services import norms_service, production_reads
+from services import excel_service, norms_service, production_reads, productivity
 from services import production_service as production
 
 router = APIRouter(prefix="/api/v1/production", tags=["production"])
@@ -47,6 +49,59 @@ async def get_dashboard(
     board = await production_reads.dashboard(db, day or today_kyiv())
     data = await production.mark_idle(db, board)
     return {"status": "success", "data": data}
+
+
+def _period(start: date | None, end: date | None) -> tuple[date, date]:
+    """Absent bounds mean this month to today -- the period a pay talk starts from."""
+    today = today_kyiv()
+    return start or today.replace(day=1), end or today
+
+
+# A period read walks every scan of up to 92 days and a norm day per active day.
+_period_rate = Depends(RateLimit("productivity", limit=60, window=600))
+
+
+@router.get("/people/productivity", dependencies=[_view, _period_rate], response_model=None)
+async def get_productivity(
+    start: date | None = _start,
+    end: date | None = _end,
+    fmt: Literal["json", "xlsx"] = Query("json", alias="format"),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any] | StreamingResponse:
+    """«Люди» → «За період»: every person × stage of the range («У-3»)."""
+    first, last = _period(start, end)
+    rows = await productivity.people(db, first, last)
+    if fmt == "xlsx":
+        headers, lines = productivity.sheet_rows(rows)
+        return await excel_service.table_response(
+            "Продуктивність", headers, lines, f"Продуктивність_{first:%d.%m}-{last:%d.%m.%Y}"
+        )
+    return {"status": "success", "data": rows}
+
+
+@router.get(
+    "/people/{worker_id}/productivity", dependencies=[_logs, _period_rate], response_model=None
+)
+async def get_person_productivity(
+    worker_id: int,
+    start: date | None = _start,
+    end: date | None = _end,
+    fmt: Literal["json", "xlsx"] = Query("json", alias="format"),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any] | StreamingResponse:
+    """One person's card across all their trades («У-3b») -- a named person's
+    days, so VIEW_ALL_LOGS like `/worker/{id}`."""
+    first, last = _period(start, end)
+    card = await productivity.person(db, worker_id, first, last)
+    if fmt == "xlsx":
+        headers, lines = productivity.person_sheet_rows(card)
+        return await excel_service.table_response(
+            "Дні",
+            headers,
+            lines,
+            f"Продуктивність_{card['full_name']}_{first:%d.%m}-{last:%d.%m.%Y}",
+        )
+    return {"status": "success", "data": card}
 
 
 @router.get("/reconcile", dependencies=[_view])

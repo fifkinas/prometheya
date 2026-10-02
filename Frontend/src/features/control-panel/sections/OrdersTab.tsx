@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Download, Plus } from 'lucide-react';
 
 import { ordersApi, type Order, type OrderStatus, type StockAnswer } from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
-import { Button, Card, CardHeader, Skeleton } from '@/components/ui';
+import { Button, Card, CardHeader, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
@@ -12,14 +12,9 @@ import { formatFullDate, todayKyivISO } from '@/lib/date';
 import { kyivDayClock } from './production/kyivClock';
 import OrderForm from './orders/OrderForm';
 import OrderPage from './orders/OrderPage';
-import {
-    STATUS_ORDER,
-    STATUS_WORDS,
-    isOverdue,
-    itemsLine,
-    orderTitle,
-    pieces,
-} from './orders/words';
+import { etaSentence } from './orders/etaWords';
+import { OrderProgress } from './orders/OrderProgress';
+import { STATUS_ORDER, STATUS_WORDS, isOverdue, itemsLine, orderTitle } from './orders/words';
 
 /** The server's cap on one list; past it the oldest are not shown. */
 const LIST_LIMIT = 200;
@@ -94,10 +89,25 @@ function OrderRow({ order, today, onOpen }: { order: Order; today: string; onOpe
                             {overdue ? ' — минув' : ''}
                         </span>
                     )}
-                    <span className="tabular-nums">
-                        готово {pieces(order.ready)} з {pieces(order.total)}
-                    </span>
                 </span>
+                {order.status !== 'cancelled' && (
+                    <span className="block max-w-xl">
+                        <OrderProgress
+                            percent={order.percent}
+                            ready={order.ready}
+                            total={order.total}
+                            passed={order.passed}
+                            spoiled={order.spoiled}
+                        />
+                    </span>
+                )}
+                {order.eta && (
+                    <span
+                        className={`text-sm ${order.eta.state === 'unknown' ? 'text-warning' : 'text-ink'}`}
+                    >
+                        {etaSentence(order.eta)}
+                    </span>
+                )}
                 {order.stock && <StockWord order={order} stock={order.stock} />}
                 {change && change.lines.length > 0 && (
                     <span className="text-sm text-ink-muted">
@@ -139,6 +149,15 @@ export default function OrdersTab({ live }: { live: boolean }) {
         enabled: view.kind === 'list',
     });
     useDashboardChannel(orderKeys.all, live, 'orders');
+    const toast = useToast();
+    const exportList = useMutation({
+        mutationFn: () => ordersApi.exportList(status),
+        onError: (error: Error) =>
+            toast.error(
+                error.message || 'Таблицю замовлень не вивантажено — спробуйте ще раз',
+                6000,
+            ),
+    });
 
     if (view.kind === 'new') {
         // The customer of the newest order seen: one firm today, typed once.
@@ -180,10 +199,25 @@ export default function OrdersTab({ live }: { live: boolean }) {
                 title="Замовлення"
                 subtitle="Що замовлено, на коли і скільки вже готово. Кожна зміна приходить у Telegram заводу і тому, хто розміщує."
                 action={
-                    <Button variant="success" size="sm" onClick={() => setView({ kind: 'new' })}>
-                        <Plus size={16} aria-hidden="true" />
-                        Нове замовлення
-                    </Button>
+                    <span className="flex flex-wrap gap-2">
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            isLoading={exportList.isPending}
+                            onClick={() => exportList.mutate()}
+                        >
+                            <Download size={16} aria-hidden="true" />
+                            Завантажити xlsx
+                        </Button>
+                        <Button
+                            variant="success"
+                            size="sm"
+                            onClick={() => setView({ kind: 'new' })}
+                        >
+                            <Plus size={16} aria-hidden="true" />
+                            Нове замовлення
+                        </Button>
+                    </span>
                 }
             />
             <div role="group" aria-label="Стан замовлень" className="mb-3 flex flex-wrap gap-2">

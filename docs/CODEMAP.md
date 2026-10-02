@@ -60,8 +60,9 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Frontend/src/api/foreman.api.ts` — the shift, the roster, the batteries and the defect reasons — `foremanApi`, `CurrentShiftSchema`, `WorkerInfoSchema`
 - `Frontend/src/api/instructions.api.ts` — the instruction base and its attachments — `instructionsApi`, `InstructionSummarySchema`, `InstructionMediaSchema`
 - `Frontend/src/api/notificationPrefs.schema.ts` — what a person may mute and what always reaches them — `NotificationPrefsSchema`, `NotificationModeSchema`
-- `Frontend/src/api/orders.api.ts` — the orders from Dnipro: the list, one order with its stage counts, the files — `ordersApi`, `OrderSchema`, `OrderDetailSchema`
+- `Frontend/src/api/orders.api.ts` — the orders from Dnipro: the list, one order with its stage counts, the bar and the date, the files — `ordersApi`, `OrderSchema`, `OrderDetailSchema`, `OrderEtaSchema`
 - `Frontend/src/api/payments.schema.ts` — the pay day and the worker request, shared by office and phone — `PayDaySchema`, `WorkerRequestSchema`
+- `Frontend/src/api/productivity.api.ts` — productivity over a range, a person × a stage, and one person's card («У-3») — `productivityApi`, `ProductivityPersonSchema`, `PersonProductivitySchema`
 - `Frontend/src/api/production.api.ts` — the QR production contract: stations, bindings, scans, reconciliation — `productionApi`, `UnitStageSchema`, `StationKindSchema`
 - `Frontend/src/api/public.api.ts` — the shop-floor TV, the one surface with no cookie — `publicApi`, `PublicLeaderboardRowSchema`, `ProductionTodaySchema`
 - `Frontend/src/api/queryKeys.ts` — every react-query cache key in one place, so invalidation cannot drift — `authKeys`, `foremanKeys`, `productionKeys`
@@ -145,7 +146,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/merge_settings.py` — the rule a disputed day is settled by, as a row a director may edit — `load_rule`, `set_rule`
 - `Backend/services/norms_service.py` — one person's scanned day and the percent of norm it comes to — `worker_norms`
 - `Backend/services/notification_prefs.py` — what a person has muted, and who is left to notify
-- `Backend/services/order_reads.py` — an order as the screens read it: stage counts from the scan log, revisions in words, what this viewer may do — `list_orders`, `order_detail`, `change_line`, `acts`
+- `Backend/services/order_reads.py` — an order as the screens read it: stage counts from the scan log, the bar and the date by the queue, revisions in words, what this viewer may do, the sheet — `list_orders`, `order_detail`, `change_line`, `acts`, `estimate`, `order_eta`, `sheet_rows`
 - `Backend/services/order_service.py` — the order's writes, the file allowlist read from the bytes, the word to everyone — `place_order`, `update_order`, `cancel_order`, `ship_order`, `add_file`, `sniff`, `check_draft`, `set_shortage`, `announce_stock`, `recheck_short`
 - `Backend/services/order_stock.py` — «У-6», a pure read: the components an order needs from the bill of material against the shelf and the other orders in work — `check`, `answers`, `arrival_orders`, `arrivals`, `notice`, `transition`
 - `Backend/services/payments.py` — which worked days are paid, and settling the ones that are not — `worker_payments`, `month_grid`, `period_grid`
@@ -154,6 +155,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/print_agent_service.py` — the server half of a station's print agent: enrol, dispatch, poll, ack — `dispatch`, `wait_for_jobs`, `probe_agent_printer`
 - `Backend/services/printer_admin_service.py` — the printer cards, the rolls, and which label goes to which machine — `create_printer`, `update_printer`, `assign_label_kind`
 - `Backend/services/printer_service.py` — the print queue, the drain task per printer, and the write to the device — `submit_mobile_print_job`, `send_to_hardware`, `queue_test_print`
+- `Backend/services/productivity.py` — «У-3»: productivity over a range, per person × stage family, and one person's card with the days — `people`, `person`, `sheet_rows`, `person_sheet_rows`
 - `Backend/services/production_reads.py` — the floor read-only: the board, the reconciliation, one person's day, the racks by age, one pack's history, whose defect it is, the tempo — `dashboard`, `rack_ages`, `rack_units`, `unit_timeline`, `defects_made`, `defects_made_by`
 - `Backend/services/production_service.py` — the floor's writes: units, scans, bindings, defects, tables — `create_units`, `record_scan`, `bind_worker`, `tables_for`
 - `Backend/services/radio_service.py` — talking to the music daemon about the station and the volume
@@ -205,6 +207,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/logger.py` — the shared rotating-file and console logger
 - `Backend/core/material_looks.py` — pure: repairing the materials a CAD exporter renders wrong — `apply_looks`, `split_by_layer`
 - `Backend/core/netpolicy.py` — pure: whether a request came from the factory network — `require_factory_lan`
+- `Backend/core/eta.py` — pure: an order's bar by stage weights and its date from each article's standard time and the queue ahead — `weighted_percent`, `passed`, `standard_time`, `estimate_queue`, `working_day_after`
 - `Backend/core/tempo.py` — pure: a day's scans cut into runs, the median between them and the breaks it cuts out — `person_tempo`, `marked_intervals`, `summarise`
 - `Backend/core/norms.py` — pure: percent of norm, over-norm units, the bonus — `percent_of_norm`, `over_norm_units`
 - `Backend/core/notification_kinds.py` — pure: every notification kind, and which may be muted

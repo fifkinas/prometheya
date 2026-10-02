@@ -467,6 +467,12 @@ export const productionKeys = {
      * ranges are two answers rather than one filtered twice.
      */
     printed: (start: string, end: string) => ['production', 'printed', start, end] as const,
+    /** «Люди» → «За період» («У-3»): every person × stage of a range. */
+    productivity: (start: string, end: string) =>
+        ['production', 'productivity', start, end] as const,
+    /** One person's card across all their trades («У-3b»). */
+    personProductivity: (workerId: number, start: string, end: string) =>
+        ['production', 'person-productivity', workerId, start, end] as const,
     /**
      * The bin and the tombstone, both under the `printed` prefix («П-8»).
      *

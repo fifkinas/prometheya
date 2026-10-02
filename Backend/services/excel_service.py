@@ -1,6 +1,7 @@
 import asyncio
 import io
 from datetime import datetime
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -58,6 +59,46 @@ async def create_excel_response(df: pd.DataFrame, base_filename: str) -> Streami
         output,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers=headers,
+    )
+
+
+def _table_buffer(sheet: str, headers: list[str], rows: list[list[Any]]) -> io.BytesIO:
+    """One plain sheet: a bold header row, then the rows as they are.
+
+    Strings stay strings («M2-20c»): a customer's number or a name typed as
+    `=HYPERLINK(...)` arrives in the director's Excel as text, never as a
+    formula, and an address is not made a link.
+    """
+    output = io.BytesIO()
+    workbook = xlsxwriter.Workbook(
+        output,
+        {"in_memory": True, "strings_to_formulas": False, "strings_to_urls": False},
+    )
+    worksheet = workbook.add_worksheet(sheet)
+    head = workbook.add_format({"bold": True, "bottom": 1})
+    _write_header_row(worksheet, 0, headers, head)
+    for r, row in enumerate(rows, start=1):
+        for c, value in enumerate(row):
+            worksheet.write(r, c, value)
+    for c, name in enumerate(headers):
+        widest = max([len(name)] + [len(str(row[c])) for row in rows if row[c] is not None])
+        worksheet.set_column(c, c, min(48, widest + 2))
+    worksheet.freeze_panes(1, 0)
+    workbook.close()
+    output.seek(0)
+    return output
+
+
+async def table_response(
+    sheet: str, headers: list[str], rows: list[list[Any]], base_filename: str
+) -> StreamingResponse:
+    """A one-sheet workbook as a download, named by the day it was taken."""
+    output = await asyncio.to_thread(_table_buffer, sheet, headers, rows)
+    timestamp = datetime.now(KYIV_TZ).strftime("%Y-%m-%d_%H-%M")
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers=content_disposition(f"{base_filename}_{timestamp}.xlsx"),
     )
 
 

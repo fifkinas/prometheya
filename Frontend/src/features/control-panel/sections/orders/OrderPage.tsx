@@ -16,7 +16,6 @@ import {
     Card,
     CardHeader,
     Input,
-    Meter,
     Select,
     Skeleton,
     useConfirm,
@@ -26,7 +25,9 @@ import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 
 import { kyivDayClock } from '../production/kyivClock';
+import ProductivityTable from '../production/ProductivityTable';
 import { amount } from './amount';
+import { EtaBlock, OrderProgress } from './OrderProgress';
 import OrderStockLines from './OrderStockLines';
 import {
     FILE_KIND_WORDS,
@@ -688,17 +689,35 @@ export default function OrderPage({
                     title="Вироби"
                     subtitle="Скільки пакетів цього замовлення на кожному етапі — за скануваннями цеху."
                 />
-                <div className="mb-4">
-                    <Meter
-                        label="Готово (пройшли ВТК)"
-                        value={order.ready}
-                        max={Math.max(order.total, 1)}
-                        valueText={`${pieces(order.ready)} з ${pieces(order.total)}`}
-                        tone="success"
+                <div className="mb-4 flex flex-col gap-4">
+                    <OrderProgress
+                        percent={order.percent}
+                        ready={order.ready}
+                        total={order.total}
+                        passed={order.passed}
+                        spoiled={order.spoiled}
+                        explain
                     />
+                    {order.eta && <EtaBlock eta={order.eta} items={order.items} />}
                 </div>
                 <ItemsTable order={order} />
             </Card>
+
+            {order.people && (
+                <Card padding="lg" className="min-w-0">
+                    <CardHeader
+                        title="Хто робив"
+                        subtitle="Пакети цього замовлення за скануваннями — хто, на якому етапі, з яким темпом."
+                    />
+                    {order.people.length === 0 ? (
+                        <p className="m-0 text-sm text-ink-muted">
+                            Пакети цього замовлення ще ніхто не сканував.
+                        </p>
+                    ) : (
+                        <ProductivityTable rows={order.people} withNorm={false} />
+                    )}
+                </Card>
+            )}
 
             <StockCard order={order} />
 

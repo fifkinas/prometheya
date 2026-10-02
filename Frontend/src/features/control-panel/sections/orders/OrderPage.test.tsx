@@ -81,6 +81,50 @@ describe('OrderPage', () => {
         expect(screen.queryByRole('button', { name: 'Відвантажено' })).not.toBeInTheDocument();
     });
 
+    it('«Хто робив»: the plant reads the people of this order, the partner gets nothing', async () => {
+        renderPage(
+            orderDetail({
+                people: [
+                    {
+                        worker_id: 7,
+                        full_name: 'Коваль Іван',
+                        post_label: 'Зварник',
+                        stages: [
+                            {
+                                stage: 'welded',
+                                packs: 120,
+                                days: 2,
+                                packs_a_day: 60,
+                                tempo: { median_seconds: 252, n: 118 },
+                                norm_days: null,
+                            },
+                            {
+                                stage: 'soldered',
+                                packs: 30,
+                                days: 1,
+                                packs_a_day: 30,
+                                tempo: null,
+                                norm_days: null,
+                            },
+                        ],
+                    },
+                ],
+            }),
+        );
+        expect(await screen.findByRole('heading', { name: 'Хто робив' })).toBeInTheDocument();
+        const row = screen.getByText('Коваль Іван').closest('tr');
+        expect(row).toHaveTextContent('Зварювання');
+        expect(row).toHaveTextContent('4,2');
+        // An order's read carries no norm: a norm is a day's whole work.
+        expect(screen.queryByText('Норм-днів')).not.toBeInTheDocument();
+    });
+
+    it('draws no «Хто робив» for a viewer the server gave none', async () => {
+        renderPage(orderDetail({ people: null }));
+        await screen.findByRole('button', { name: 'Виправити' });
+        expect(screen.queryByText('Хто робив')).not.toBeInTheDocument();
+    });
+
     it('greys «Відвантажено» with the reason beside it', async () => {
         renderPage(
             orderDetail({

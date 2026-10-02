@@ -23,6 +23,7 @@ import FindUnitCard from './FindUnitCard';
 import LabelBinCard from './LabelBinCard';
 import PeopleBoard from './PeopleBoard';
 import PrintedLabelsCard from './PrintedLabelsCard';
+import ProductivityView from './ProductivityView';
 import ReadyTodayCard from './ReadyTodayCard';
 import ReconciliationView from './ReconciliationView';
 import StageWipCard from './StageWipCard';
@@ -77,6 +78,8 @@ function isEmptyDay(d: ProductionDashboard): boolean {
  */
 export default function ProductionPanel({ attDate, canManage, canErase }: ProductionPanelProps) {
     const [storedTab, setTab] = useState('flow');
+    // «Люди»: the day above the tabs, or any range up to 92 days («У-3»).
+    const [peopleSpan, setPeopleSpan] = useState<'day' | 'period'>('day');
 
     const tabs: TabItem[] = [
         { id: 'flow', label: 'Потік' },
@@ -183,16 +186,40 @@ export default function ProductionPanel({ attDate, canManage, canErase }: Produc
             </TabPanel>
 
             <TabPanel id="people" active={tab}>
-                {dashboardBody((d) => (
+                <div role="group" aria-label="За який час" className="mb-4 flex flex-wrap gap-2">
+                    <Button
+                        size="sm"
+                        variant={peopleSpan === 'day' ? 'primary' : 'outline'}
+                        aria-pressed={peopleSpan === 'day'}
+                        onClick={() => setPeopleSpan('day')}
+                    >
+                        За день
+                    </Button>
+                    <Button
+                        size="sm"
+                        variant={peopleSpan === 'period' ? 'primary' : 'outline'}
+                        aria-pressed={peopleSpan === 'period'}
+                        onClick={() => setPeopleSpan('period')}
+                    >
+                        За період
+                    </Button>
+                </div>
+                {peopleSpan === 'period' ? (
                     <Card padding="lg" className="min-w-0">
-                        <PeopleBoard
-                            people={d.people}
-                            unattributed={d.unattributed}
-                            idle={d.idle}
-                            defectsUnattributed={d.defects_unattributed ?? 0}
-                        />
+                        <ProductivityView />
                     </Card>
-                ))}
+                ) : (
+                    dashboardBody((d) => (
+                        <Card padding="lg" className="min-w-0">
+                            <PeopleBoard
+                                people={d.people}
+                                unattributed={d.unattributed}
+                                idle={d.idle}
+                                defectsUnattributed={d.defects_unattributed ?? 0}
+                            />
+                        </Card>
+                    ))
+                )}
             </TabPanel>
 
             <TabPanel id="reconcile" active={tab}>

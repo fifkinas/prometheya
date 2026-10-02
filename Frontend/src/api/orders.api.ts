@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { CatalogMediaSchema } from '@/api/catalog.api';
 import { api } from '@/api/client';
+import { ProductivityPersonSchema, WorkStageSchema } from '@/api/productivity.api';
 import { validate, validateList } from '@/api/validate';
 
 /**
@@ -31,8 +32,60 @@ export const OrderItemSchema = z.object({
     made: z.number().int(),
     /** Through «ВТК». */
     ready: z.number().int(),
+    /** Packs past each stage, cumulative — a ready pack was welded too («У-3»). */
+    passed: z.record(WorkStageSchema, z.number().int()).optional(),
+    /** The row's bar: each stage a quarter, capped at the quantity. */
+    percent: z.number().optional(),
 });
 export type OrderItem = z.infer<typeof OrderItemSchema>;
+
+const StandardTimeSchema = z.object({ minutes: z.number(), measured: z.boolean() }).nullable();
+
+/** Each row's standard minutes per stage — the week's medians («У-3a»). */
+export const ArticleTimesSchema = z.object({
+    battery_id: z.number().int(),
+    stages: z.record(WorkStageSchema, StandardTimeSchema),
+});
+export type ArticleTimes = z.infer<typeof ArticleTimesSchema>;
+
+export const EtaStageSchema = z.object({
+    stage: WorkStageSchema,
+    packs_left: z.number().int(),
+    work_seconds: z.number(),
+    ahead_seconds: z.number(),
+    output_seconds_a_day: z.number(),
+    packs_a_day: z.number().nullable(),
+    days: z.number(),
+});
+export type EtaStage = z.infer<typeof EtaStageSchema>;
+
+/**
+ * When an order will be through «ВТК», by the week's tempo of each article and
+ * the orders ahead of it («У-3a»). Three shapes: every pack done, a stage
+ * nobody has timed yet (no date is said), or the date with its basis.
+ */
+export const OrderEtaSchema = z.discriminatedUnion('state', [
+    z.object({ state: z.literal('done'), articles: z.array(ArticleTimesSchema) }),
+    z.object({
+        state: z.literal('unknown'),
+        unknown_stage: WorkStageSchema,
+        articles: z.array(ArticleTimesSchema),
+        /** The ids of the orders before it in the queue — «№ 11, № 9». */
+        ahead: z.array(z.number().int()),
+    }),
+    z.object({
+        state: z.literal('estimate'),
+        days: z.number(),
+        hours: z.number(),
+        at: z.string(),
+        bottleneck: WorkStageSchema,
+        stages: z.array(EtaStageSchema),
+        articles: z.array(ArticleTimesSchema),
+        /** The ids of the orders before it in the queue — «№ 11, № 9». */
+        ahead: z.array(z.number().int()),
+    }),
+]);
+export type OrderEta = z.infer<typeof OrderEtaSchema>;
 
 export const OrderRevisionSchema = z.object({
     revision: z.number().int(),
@@ -100,6 +153,13 @@ export const OrderSchema = z.object({
     ready: z.number().int(),
     /** The list's line under a corrected order; absent on the order page. */
     last_revision: OrderRevisionSchema.nullable().optional(),
+    /** The bar («У-3»): Σ each pack's stage weight over Σ ordered. */
+    percent: z.number().optional(),
+    passed: z.record(WorkStageSchema, z.number().int()).optional(),
+    /** The packs outside the bar: «брак», «списано», thrown-away labels. */
+    spoiled: z.record(z.string(), z.number().int()).optional(),
+    /** Null once the order is shipped or cancelled. */
+    eta: OrderEtaSchema.nullable().optional(),
 });
 export type Order = z.infer<typeof OrderSchema>;
 
@@ -140,6 +200,8 @@ export const OrderDetailSchema = OrderSchema.extend({
     files: z.array(OrderFileSchema),
     arrivals: z.array(OrderArrivalSchema),
     acts: OrderActsSchema,
+    /** «Хто робив» — the plant's to read; null for the partner. */
+    people: z.array(ProductivityPersonSchema).nullable().optional(),
 });
 export type OrderDetail = z.infer<typeof OrderDetailSchema>;
 
@@ -246,4 +308,8 @@ export const ordersApi = {
         api.download(`${BASE}/${id}/files/${file.id}`, file.filename),
 
     removeFile: (id: number, fileId: number) => api.delete(`${BASE}/${id}/files/${fileId}`),
+
+    /** «Завантажити xlsx»: a line an order × an article, with the bar and the date. */
+    exportList: (status: OrderStatus) =>
+        api.download(`${BASE}/export.xlsx`, 'Замовлення.xlsx', { params: { status } }),
 };

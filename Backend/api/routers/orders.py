@@ -25,6 +25,7 @@ from fastapi import (
     Response,
     UploadFile,
 )
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,7 +35,7 @@ from core.security import RequirePermission
 from core.timeutils import content_disposition
 from database.config import get_db
 from database.models import Worker
-from services import order_reads, order_service
+from services import excel_service, order_reads, order_service
 from services.order_reads import file_view
 from services.ws_manager import manager
 
@@ -109,6 +110,21 @@ async def list_articles(
 ) -> dict:
     """The batteries a new order may name -- the catalogue's list is not his to read."""
     return {"status": "success", "data": await order_reads.articles(db)}
+
+
+@router.get("/export.xlsx", dependencies=[_orders_read])
+async def export_orders(
+    status: Literal["placed", "shipped", "cancelled"] = "placed",
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> StreamingResponse:
+    """«Завантажити xlsx»: one line an order × an article, with the bar and the date («У-3»).
+
+    Declared before `/{order_id}`: that path would otherwise take this one and
+    answer 422 for a number that is not one.
+    """
+    headers, lines = order_reads.sheet_rows(await order_reads.list_orders(db, status))
+    return await excel_service.table_response("Замовлення", headers, lines, "Замовлення")
 
 
 @router.post("/check", dependencies=[_orders_read])
