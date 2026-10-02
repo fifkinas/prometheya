@@ -1,0 +1,104 @@
+# Security checklist — the attack census of 27.09.2026 (M2-20)
+
+What protects this site against each attack class, where in the code that protection
+lives, what is missing, and the roadmap row that closes the gap. The census was four
+read-only passes and a web survey over dev `2b22b5d` on 27.09.2026. The route counts
+were re-read from the live application on 02.10.2026. The owner's Russian write-up
+(sources, the five incidents of 2025–2026) is in his doc «Атаки на vibe-code — проверка
+Prometheya 27.09.2026».
+
+**Keep it live:** when a row below lands, its line here changes in the same commit,
+the way `docs/roadmap.md` does.
+
+**Verdict.** None of the five attacks that broke the vibe-coded apps in the 2025–2026
+reports is present here: a secret in the tree, a route without a right, another
+person's object reached by id, SQL injection or XSS, an invented package. One HIGH gap
+was found (the app's Postgres role, И-8), six MEDIUM and seven LOW.
+
+## The five attack classes of the reports
+
+| Attack | How it is closed here | Gap | Row |
+|---|---|---|---|
+| A secret committed to the tree | `.env` is assembled from GitHub Secrets at deploy (`deploy.yml`, chmod 600); `scripts/check_committed_secrets.py` is a CI gate (`pr.yml:243`) and a pre-commit hook (M2-17-1); the image is scanned for leaked files at build | The Drive refresh token and service-account key from before 05.09.2026 are still in git history | M2-17-2 (owner) |
+| A route without a right | 298 routes; 280 carry a gate dependency (`get_current_user`, `RequirePermission`, `station_gate`, `bind_gate`, `agent_transport_gate`, `authenticated_agent`, `instruction_reader`); the 18 without one are listed below and are public by design | Nothing stops a new route from shipping without a gate | M2-20a |
+| Another person's object by id | Every write to a person goes through `assert_can_manage` (`services/admin_authority.py:151`) and `role_grant_refusal`; cabinet reads take the person from the session, never from the path; view-as has 25+ tests | — | — |
+| SQL injection / XSS | SQLAlchemy binds every value; `tests/test_sql_surface.py` refuses string-built SQL in the app; React escapes by default and `dangerouslySetInnerHTML` is absent; CSP `script-src 'self'`, `frame-ancestors 'none'` (`Frontend/nginx-ssl.conf:34`); person-typed text is escaped in every Telegram HTML message (M2-6) | `test_sql_surface.py` skips `Backend/alembic/`; xlsx exports turn a cell that starts with `=` into a live formula (formula injection) | M2-20l, M2-20c |
+| An invented package (slopsquatting) | Every unfamiliar dependency name was checked on its index (`ast-serialize`, `librt`, `annotated-doc`, `@rolldown/plugin-babel` are real); 60 `==` pins and `package-lock.json`; `pip-audit` and `npm audit` block on dev (`pr.yml:206-210`, `:95-97`) | GitHub Actions are pinned by tag (11 sites, all `actions/*`, GitHub-owned) | M2-20m |
+
+## The owner's eighteen slide items
+
+| # | Item | Closed by | Gap | Severity → row |
+|---|---|---|---|---|
+| 1 | Password guessing — limits and MFA | A rate limit on every sign-in door (`core/ratelimit.py`): login 30 / 10 min per subject + 600 per address, kiosk unlock 10, station sign-in and PIN their own buckets (`api/routers/auth.py`); 3 failed confirmations → 15-min lockout; bcrypt 12 rounds (`core/passwords.py:29`); every password bundle needs a bound Telegram for its second factor (`core/security.py`); own and foreign contacts answer alike (`test_unified_login.py`) | Minimum password length is 4 everywhere (`auth.py:299`, `admin.py:1090`, `admin.py:1242`, `passwordRules.ts`) — meant for the station PIN, applied to management passwords too | LOW → M2-20k |
+| 2 | DDoS — filtering and a CDN | Application limits in Redis; the four public routes at 120 / min (`api/routers/public.py`); everything else sits behind a cookie | No `limit_req` in nginx; no CDN | LOW → M2-20j; CDN not now |
+| 3 | File uploads — type, size, separate storage | Photos: size cap, pixel-count bomb guard, re-encoded to webp (`services/photo_service.py`); models: 6 MB and the glb validator (`services/catalog_media_service.py`, `core/glb.py`); instruction media: the type is derived from the bytes (webp, glb, `ftyp` + ffprobe for video, `services/instruction_service.py`); xlsx import: zip and `xl/workbook.xml` checked, `read_only`, `data_only`, ≤ 2000 rows (`services/battery_import.py`); no SVG accepted; everything stored as bytea, nothing written to disk under a client name; no `FileResponse` / `StaticFiles` built from request input | — | — |
+| 4 | Dependencies — pins and audits | `==` pins, the npm lockfile, `pip-audit` and `npm audit` blocking on dev and advisory on main; Dependabot security PRs on, version PRs off (owner, 15.08.2026) | Actions on tags | LOW → M2-20m |
+| 5 | Supply chain — a swapped package, the lockfile | The lockfile fixes the tree; the image is scanned at deploy (`deploy.yml`); unfamiliar names verified on the index | The station agent updates only by a `bootstrap.sh` re-run — self-update deferred on purpose (С-4) | — |
+| 6 | Prompt injection | The application has no LLM (openai / anthropic / langchain / ollama: 0 files). The exposure is the assistant that writes this code: no secrets in the tree, `main` pushed only by the owner, every dev push through the CI gates | The GitHub token in Git Credential Manager is a broad OAuth token | LOW → M2-20n (owner) |
+| 7 | Dangerous acts only with a confirmation | Irreversible acts sit behind a two-button `danger` confirm: «Очистити журнал» (`DELETE_ACTION_LOGS`, programmer only), label erasure with the `erased_labels` tombstone (П-8), attendance reset with `attendance_resets`, PC reboot (С-4); reversible ones ask nothing | — | — |
+| 8 | A leaked key — revoke and replace | Sessions revoke by `jti` (`core/sessions.py`); a kiosk-password change kills every kiosk cookie; agent keys are sha256-hashed and revoked from the panel (`services/print_agent_service.py`); the Drive token has a rotation runbook (`docs/backups.md`) | M2-17-2 open since 05.09.2026; no runbook for `JWT_SECRET_KEY`, `AUTH_BOT_TOKEN`, `SENTRY_DSN`, the DB password | MEDIUM → M2-17-2 (owner), M2-20g |
+| 9 | Lateral movement | The server never dials a station — the agent polls out; two commands only (`restart_kiosk`, `reboot`) through a polkit rule for `printagent` (С-4); station sshd is key-only; the agent runs with `NoNewPrivileges`, `ProtectSystem=strict`; db, redis and the backend listen on 127.0.0.1 (`docker-compose.yml:22,35,54`) | The plant network is flat (VLANs are in the 100-point network plan, not built); `PasswordAuthentication no` on the server's sshd not yet read | LOW |
+| 10 | Segments and least privilege | Only the API reaches the database (loopback); the bot is its own container; rights by post, rank and permission (`RequirePermission`, `assert_can_manage`); the journal has its own right `VIEW_ACTION_LOGS` since 24.09.2026 | **One Postgres role for the app, the migrations and the backups — the image's superuser** (`POSTGRES_USER`): an SQL injection (none found) would become command execution in the db container | **HIGH → И-8** |
+| 11 | Exfiltration and persistence | The backup is encrypted, uploaded nightly to Drive and restore-checked in CI (`scripts/check_backup_restore.py`); the 02:50–03:45 nightly window is where ransomware would hit the hot database, and the answer is the И-2 standby that pulls its own copy | No alert on a new account or right (item 15); the Drive token's `drive` scope can delete the backups it made — `drive.file` (И-7) does not change that, a second machine that pulls does | MEDIUM → И-2, И-7 |
+| 12 | The four links: test server, secret in config, open network, monitoring | Staging on loopback only (`docker-compose.staging.yml`), the e2e stack only for a run; no secret in the tree, `.env` from GitHub Secrets; outside, only 80/443 and key-only SSH; a minute pulse (`heartbeat.pulse`), `component_down` for db / redis / scheduler, Sentry, `station_offline` (С-2) | The server's open ports (`ss -tlnp`) not read; no external ping (healthchecks.io, И-2) — if the server itself dies nobody hears until morning | MEDIUM |
+| 13 | Defence in layers | TLS + CSP → LAN gates (forwarded-for trusted only from `TRUSTED_PROXY_CIDRS`, the rightmost hop: `core/ratelimit.py`, `core/netpolicy.py`) → cookie httponly / secure / samesite (`core/security.py`) → right + rank → second factor → limits → journal → encrypted backup | Security headers only on `/api/*` through middleware (`main.py:562-572`): SPA responses and the port-80 vhost go without them; no `Permissions-Policy`; `server_tokens` on; source maps shipped to the docroot (`Frontend/vite.config.ts:130`); dotfiles not denied | MEDIUM → M2-20b |
+| 14 | Infrastructure | Images rebuilt on every deploy; db, redis and backend on loopback only; the backup lives off the server, encrypted | Both Dockerfiles run as root (no `USER`); `certbot/certbot` untagged (`docker-compose.yml:257`); no healthchecks or memory limits on production services; no host-OS patch policy | MEDIUM → M2-20i |
+| 15 | Logs without alerts | Telegram for `component_down`, backup failures, failed sign-ins, password changes | No alert on a new rank ≥ 4 account, a grant of `MANAGE_SYSTEM` / `MANAGE_DEVICES` / `DELETE_ACTION_LOGS`, a kiosk-password change (`services/kiosk_service.py` logs only), a `view_as_other` session. Log injection: 7 sites log person-typed text unsanitised (`main.py:159,557`, `api/routers/print_agent.py:197`, printer labels in `printer_admin_service.py` / `printer_service.py`, `self_profile.py`) | MEDIUM → M2-20f; LOW → M2-20d |
+| 16 | A plan before the incident | Restores are proven: the nightly restore check and the CI one (`docs/backups.md`) | No incident plan: `docs/` holds only the audio, https and UPS runbooks; the И-2 standby not built | MEDIUM → M2-20g |
+| 17 | The order: isolate, revoke, restore, notify | Each tool exists alone: isolate = power off the primary (И-2's first step, so the bot never runs twice); revoke = sessions by `jti`, agent keys, the kiosk password, GitHub Secrets → redeploy; restore = the dump restores (`check_backup_restore.py`) | The order and the list of credential holders are not written in one place | MEDIUM → M2-20g |
+| 18 | White hats — only with permission | The full `claude-security` scan runs by the owner's word only; any check on the plant server is read-only, in one SSH session | No external penetration test ordered | — |
+
+## The routes without a gate dependency (02.10.2026, 18 of 298)
+
+Public by design. A route not in this list must carry a gate; M2-20a turns this list
+into a CI test.
+
+| Method | Path | Why it is open |
+|---|---|---|
+| POST | `/api/v1/auth/login` | Sign-in |
+| POST | `/api/v1/auth/identify` | The first step of sign-in |
+| POST | `/api/v1/auth/set-first-password` | The first password, behind the ten-minute login ticket `identify` issued |
+| POST | `/api/v1/auth/kiosk-unlock` | Unlocks a wall tablet with the kiosk password |
+| GET | `/api/v1/auth/check` | Reads the caller's own cookie |
+| POST | `/api/v1/auth/logout` | Ends the caller's own session |
+| WS | `/ws` | The socket; the handshake checks the cookie itself |
+| POST | `/api/v1/foreman/request-auth` | The wall tablet's login QR |
+| GET, POST | `/api/v1/foreman/auth-status/{poll_token}` | The tablet polls its own token |
+| GET | `/api/v1/foreman/check-session` | Reads the caller's own cookie |
+| POST | `/api/v1/foreman/confirm-auth/{confirm_token}` | The Telegram confirmation, behind its token |
+| POST | `/api/v1/foreman/deny-auth/{confirm_token}` | The Telegram refusal, behind its token |
+| GET | `/api/v1/public/leaderboard` | The shop-floor TV, 120 / min |
+| GET | `/api/v1/public/shifts/live` | The shop-floor TV, 120 / min |
+| GET | `/api/v1/public/quality/today` | The shop-floor TV, 120 / min |
+| GET | `/api/v1/public/production-today` | The shop-floor TV, 120 / min |
+| GET | `/` | Liveness |
+| GET | `/health` | Database, Redis and scheduler state for the deploy gate |
+
+## Gaps → rows
+
+| Row | What | Severity | ≈ d | Window |
+|---|---|---|---|---|
+| И-8 | Three Postgres roles instead of the superuser: `app` (DML only) for the API and the bot, `migrate` (schema owner) for alembic at start, `backup` (read only) for `pg_dump`; a second DSN in `.env` — recreates db, backend and bot, ≈ 13 s down | HIGH | 1 | 06:30, its own |
+| M2-20a | `tests/test_route_gates.py`: every route carries a known gate or stands in the allowlist above | MEDIUM | 0.25 | — |
+| M2-20b | nginx: security headers `always` on both vhosts, `Permissions-Policy` with `camera=(self)`, `server_tokens off`, dotfiles → 404, `sourcemap: 'hidden'`; the CSP untouched | MEDIUM | 0.5 | frontend deploy |
+| M2-20c | xlsx: `strings_to_formulas` and `strings_to_urls` off at `excel_service.py:44,130,261` and `director_salary.py:43`; a test reads `=HYPERLINK(…)` back as a string | MEDIUM | 0.5 | — |
+| M2-20d | A logging filter that renders `\r` / `\n` in messages as `\\r` / `\\n` | LOW | 0.25 | — |
+| M2-20e | An `Origin` check on cookie-bearing writes and the `/ws` handshake; CORS methods and headers narrowed (`main.py:641-647`) | LOW | 0.5 | — |
+| M2-20f | `security_admin_change` notification (important, rank ≥ 5, not mutable) on new power: rank ≥ 4 account, sensitive grants, kiosk-password change, `view_as_other`, admin password reset | MEDIUM | 1 | — |
+| M2-20g | `docs/incident-runbook.md` and `docs/secrets-rotation.md` (`BACKUP_ENCRYPTION_KEY` is never rotated without a re-encryption plan) | MEDIUM | 0.5 | — |
+| M2-20i | Containers: non-root `USER` (the backend in group `lp`, the server-room Godex test-printed on the bench first), certbot tag pinned, healthchecks, `mem_limit` | MEDIUM | 0.5 | 06:30, its own |
+| M2-20j | `limit_req` on `/api/`, sized from the access log's peak minute (the plant arrives as one address through the hairpin) | LOW | 0.25 | frontend deploy |
+| M2-20k | Management passwords: minimum 8 at the next change; the station PIN stays 4–6 | LOW | 0.25 | — |
+| M2-20l | `test_sql_surface.py` covers `Backend/alembic/`; `openapi_url=None`, `docs_url=None` in production | LOW | 0.25 | — |
+| M2-20m | `actions/*` stay on tags; any third-party action pinned by SHA (rule in `docs/testing.md`) | LOW | 0.1 | — |
+| M2-20n | Owner: a fine-grained PAT for this repository instead of the OAuth token | LOW | — | owner |
+| M2-17-2 | Owner: rotate the Drive refresh token and the service-account key (`docs/backups.md`) | MEDIUM | — | owner |
+| И-2, И-7 | The standby and the `drive.file` scope — existing rows | MEDIUM | — | И |
+
+## Not yet verified on the plant (read-only, one SSH session)
+
+- `PasswordAuthentication no` in the server's `sshd_config`.
+- The server's listening ports (`ss -tlnp`).
+- The live Postgres roles (`\du`) — confirms or refutes И-8's premise, which comes from
+  `.env.example` and the compose file.
+- Branch protection on `main` in GitHub.
