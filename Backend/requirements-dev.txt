@@ -58,7 +58,7 @@ mypy-extensions==1.1.0
 networkx==3.6.1
 numba==0.67.0
 numpy==2.4.6
-oauthlib==3.3.1
+oauthlib==4.0.0
 onnxruntime==1.29.0
 openpyxl==3.1.5
 packaging==26.3
@@ -80,7 +80,7 @@ pycparser==3.0 ; implementation_name != 'PyPy' and platform_python_implementatio
 pydantic==2.13.4
 pydantic-core==2.46.4
 pygments==2.21.0
-pyjwt==2.13.0
+pyjwt==2.15.0
 pymatting==1.1.15
 pyparsing==3.3.2
 pytelegrambotapi==4.36.0
@@ -112,7 +112,7 @@ typing-inspection==0.4.2
 tzdata==2026.3 ; sys_platform == 'emscripten' or sys_platform == 'win32'
 tzlocal==5.4.4
 uritemplate==4.2.0
-urllib3==2.7.0
+urllib3==2.8.0
 uvicorn==0.52.1
 websockets==17.0.1
 xlsxwriter==3.2.9
