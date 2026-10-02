@@ -9,7 +9,7 @@ import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
 import { stationErrorText } from './stationErrors';
-import { tableCodeFromScan } from './stationHoming';
+import { classifyScan } from './scans';
 import { QUANTITY_INPUT, STEPPER_BUTTON } from './stationStyles';
 import { useWedgeScanner } from './useWedgeScanner';
 
@@ -152,7 +152,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
             // homing hook above reads the same burst, and passing this one
             // on would come back as the server's malformed-serial refusal
             // over a table that is working.
-            if (tableCodeFromScan(serial) !== null) return;
+            if (classifyScan(serial).kind === 'table') return;
             lastSent.current += 1;
             scan.mutate({ serial, seq: lastSent.current });
         },

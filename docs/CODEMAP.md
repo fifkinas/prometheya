@@ -29,7 +29,7 @@ useful fact about it, so it comes first in the clause.
 - `Frontend/src/features/production` — pure labels and row state shared by every production screen — `stageLabels`, `unitRowState`, `printerLine`
 - `Frontend/src/features/profile` — «Мій профіль», which any signed-in person opens about themselves — `MyProfileModal`, `DevicesPanel`, `NotificationsPanel`
 - `Frontend/src/features/staff` — the HR panels inside the control panel: register, archive, print for somebody — `RegisterWorkerPanel`, `ArchivedWorkersPanel`, `PrintPanel`
-- `Frontend/src/features/stations` — the wall PC at one bench: assembly, weld or solder, testing — `StationApp`, `AssemblyStation`, `TestingStation`
+- `Frontend/src/features/stations` — the wall PC at one bench: assembly, weld or solder, testing — `StationApp`, `AssemblyStation`, `TestingStation`; the seated person's cabinet panel `StationCabinet` and the burst classifier `scans.classifyScan` («Т-2a»)
 - `Frontend/src/features/workplace` — the worker's phone screen that binds them to a table and lets them leave it, and what every door to a table shares: the take, the camera, reading a scanned code — `WorkplaceBindScreen`, `useTakeTable`, `QrScanner`, `readTableCode`, `OccupiedDialog`
 
 ## Frontend — everything else under `src/`

@@ -7,7 +7,7 @@ import { Button, Input, StatCard } from '@/components/ui';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
 import { stationErrorText } from './stationErrors';
-import { tableCodeFromScan } from './stationHoming';
+import { classifyScan } from './scans';
 import { useWedgeScanner } from './useWedgeScanner';
 
 type ScanTask = 'welding' | 'soldering';
@@ -100,7 +100,7 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
             // this handler reads the burst first, and passing it on would
             // come back as the server's malformed-serial refusal over a
             // table that is working.
-            if (tableCodeFromScan(serial) !== null) return;
+            if (classifyScan(serial).kind === 'table') return;
             send(serial, 'station');
         },
     });

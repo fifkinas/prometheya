@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { authApi } from '@/api/authService';
 import type { BoundWorker, StationView } from '@/api/production.api';
-import { productionKeys } from '@/api/queryKeys';
+import { authKeys, productionKeys } from '@/api/queryKeys';
 import { Avatar, Button, Input, Modal } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
@@ -90,6 +90,10 @@ export function StationLoginModal({ isOpen, onClose, code, tableLabel }: Station
                 prev ? { ...prev, binding: result.binding } : prev,
             );
             void queryClient.invalidateQueries({ queryKey: productionKeys.station(code) });
+            // The session this login opened in the station's browser is what
+            // turns the cabinet panel's read half into the table's controls
+            // («Т-2a»), so the panel reads it again now rather than in 30 s.
+            void queryClient.invalidateQueries({ queryKey: authKeys.myTable() });
             forget();
             onClose();
         },

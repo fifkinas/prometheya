@@ -72,6 +72,15 @@ export const authKeys = {
      * table from the wall drops the tab within half a minute.
      */
     myTable: () => ['auth', 'my-table'] as const,
+    /**
+     * The same question asked from a station's own browser («Т-2a»). The route
+     * still answers for the cookie's owner; the table and the person the
+     * station draws are in the key only so a cabinet read for somebody who has
+     * left this table is never shown to the next one. Under `myTable`, so
+     * every invalidation of the cabinet's table reaches it too.
+     */
+    myTableAtStation: (code: string, seatedWorkerId: number | null) =>
+        ['auth', 'my-table', code, seatedWorkerId] as const,
     /** Every table as this person may take it, and the hall plan (GET /auth/profile/tables, «П-10»). */
     myTables: () => ['auth', 'my-tables'] as const,
     /**

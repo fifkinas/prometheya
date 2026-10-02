@@ -7,7 +7,7 @@ import { productionKeys } from '@/api/queryKeys';
 import { Button, Modal, StatCard } from '@/components/ui';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
 import { stationErrorText } from './stationErrors';
-import { tableCodeFromScan } from './stationHoming';
+import { classifyScan } from './scans';
 import { CHOICE_BASE, CHOICE_OFF, CHOICE_ON, VERDICT_DEFECT, VERDICT_OK } from './stationStyles';
 import { useWedgeScanner } from './useWedgeScanner';
 
@@ -95,7 +95,7 @@ export default function TestingStation({ code, view }: TestingStationProps) {
             // this handler reads the burst first, and passing it on would
             // come back as the server's malformed-serial refusal over a
             // table that is working.
-            if (tableCodeFromScan(serial) !== null) return;
+            if (classifyScan(serial).kind === 'table') return;
             // The open dialog names the unit it is about; swapping that unit
             // under the tester's hand would file the defect against the wrong
             // one. The scanner still swallows the Enter, so the scan cannot

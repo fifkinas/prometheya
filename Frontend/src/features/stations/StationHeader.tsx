@@ -8,6 +8,8 @@ import { stationKindLabel } from '@/features/production/stageLabels';
 import { StationLoginModal } from '@/features/workplace/StationLoginModal';
 import { useStationChannel } from '@/hooks/useStationChannel';
 
+import { StationCabinet } from './StationCabinet';
+
 interface StationHeaderProps {
     code: string;
     view: StationView;
@@ -39,6 +41,11 @@ export default function StationHeader({ code, view, isError, updatedAt }: Statio
     // «З-5b»: the way in for a person whose phone is in a locker. Offered
     // whoever holds the table — an occupied table is the login's own question.
     const [loginOpen, setLoginOpen] = useState(false);
+    // «Т-2a»: whose cabinet is open. Held as the person's id, not a flag, so a
+    // seat change closes it by itself — the next person never inherits the
+    // previous one's panel.
+    const [cabinetFor, setCabinetFor] = useState<number | null>(null);
+    const cabinetOpen = bound !== null && cabinetFor === bound.worker_id;
 
     return (
         <header className="flex flex-wrap items-center gap-x-8 gap-y-3 border-b border-line pb-3">
@@ -82,6 +89,12 @@ export default function StationHeader({ code, view, isError, updatedAt }: Statio
                 )}
             </div>
 
+            {bound && (
+                <Button size="lg" onClick={() => setCabinetFor(bound.worker_id)}>
+                    Мій кабінет
+                </Button>
+            )}
+
             <Button variant="secondary" size="lg" onClick={() => setLoginOpen(true)}>
                 Увійти паролем
             </Button>
@@ -98,6 +111,15 @@ export default function StationHeader({ code, view, isError, updatedAt }: Statio
                 >
                     {printerLine(view.printer)}
                 </p>
+            )}
+
+            {cabinetOpen && (
+                <StationCabinet
+                    code={code}
+                    view={view}
+                    onClose={() => setCabinetFor(null)}
+                    onAskPin={() => setLoginOpen(true)}
+                />
             )}
 
             <StationLoginModal
