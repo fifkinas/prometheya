@@ -101,6 +101,8 @@ Under the doors is every table the person could pick (`GET /api/v1/auth/profile/
 
 After a take, the tab turns into the table's own «Стіл» (print at assembly, the day's counts elsewhere). «Звільнити стіл» there goes back to «Огляд»; a table taken by somebody else at the wall leaves the person on «Стіл», now showing the doors.
 
+**A seated person opens the cabinet on «Стіл»** («У-0», owner, 02.10.2026: «стіл має ставати такою великою кнопкою»). Until then only the hand-off from the sticker (`?from=table`) did, and a person who opened the cabinet an hour later at the same bench landed on «Огляд». Now the first answer of `GET /auth/profile/table` that names a binding draws «Стіл», however the cabinet was reached; a person at no table opens on «Огляд» as before. The person's own tap on a tab wins from then on — the 30-second poll never moves the strip back (`MobileAuth/components/Dashboard.tsx`).
+
 **Deferred by the owner (26.09.2026):** a claim on a table a day ahead — designed (`workplace_reservations`, a visible «заявлено на {dd.mm}: {ПІБ}», never a lock) and built the day a foreman asks for it.
 
 ## Taking a table without a phone: the table PIN

@@ -369,7 +369,7 @@ The owner's message of 02.10.2026: the Dnipro distributor sends orders and invoi
 
 | # | What | Status | Date |
 |---|---|---|---|
-| У-0 | The cabinet opens on «Стіл» whenever the person is seated (the comment of the hand-off decision reversed with the date); unbound → «Огляд»; the person's own tap wins afterwards | planned | 02.10.2026 |
+| У-0 | The cabinet opens on «Стіл» whenever the person is seated (the comment of the hand-off decision reversed with the date); unbound → «Огляд»; the person's own tap wins afterwards | on dev | 02.10.2026 |
 | У-1 | The partner's post «Менеджер замовлень»: a rank-0 bundle marked `roles.is_external`, one panel section «Замовлення», password + Telegram from the internet; a new right `assign_external_posts` held by the programmer alone, checked at grant, card edits, registration and the bundle-rights edit; absent from every floor list, `/tv` and the roster sheet; the panel polls, no socket leaves the plant | planned | 02.10.2026 |
 | У-2 | The order: number, customer, the customer's number, due date, items, revisions with «було → стало», invoices attached (PDF, images, Office; ≤ 5 MB, ≤ 10 an order, checked by bytes), cancel by the placer, «Відвантажено» by the plant; six Telegram kinds — placed, changed, shipped, cancelled, stock short, stock covered — to the placers, the foremen and the plant | planned | 02.10.2026 |
 | У-3 | The bar per order weighted by stage (холдер · зварено · спаяно · ВТК), the ETA from the week's throughput with the bottleneck stage named («невідомо» until a stage is scanned), the xlsx export, productivity per person and stage for any period | planned | 02.10.2026 |

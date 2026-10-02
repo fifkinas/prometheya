@@ -235,15 +235,31 @@ export function Dashboard({
     }, [params, setParams]);
 
     /*
-     * Where the strip actually is. The hand-off opens «Стіл» at once: until the
-     * server answers, the tab says it is checking, never the doors, and then
-     * it draws the table the person took. A table let go at this tab's own
+     * Whether this person has been seen at a table since the cabinet opened.
+     * Latched rather than read live: it decides the starting tab, and a table
+     * taken by somebody else at the wall must not move the strip on its own.
+     * Set during render (the «state from the previous render» pattern), so the
+     * first answer that names a binding already draws «Стіл».
+     */
+    const seated = Boolean(table.data?.binding);
+    const [seenSeated, setSeenSeated] = useState(false);
+    if (seated && !seenSeated) setSeenSeated(true);
+
+    /*
+     * Where the strip actually is. A person at a table lands on «Стіл» —
+     * through the hand-off from `/w/:code` at once, and otherwise the moment
+     * the server says they hold one (owner, 02.10.2026, «У-0»: the table is
+     * the big button; until then the cabinet opened on «Огляд» unless the
+     * person came straight from the sticker). Until the server
+     * answers a hand-off, the tab says it is checking, never the doors. The
+     * person's own tap wins from then on. A table let go at this tab's own
      * button falls back to «Огляд»; one taken by somebody else at the wall
      * leaves the person on «Стіл», which then says they are at no table and
      * offers the way to another. Following the binding instead would drop the
-     * displaced person on «Огляд» with nothing said.
+     * displaced person on «Огляд» with nothing said. Nobody at a table opens
+     * on «Огляд».
      */
-    const active = tab ?? (handedOver ? 'table' : 'overview');
+    const active = tab ?? (handedOver || seenSeated ? 'table' : 'overview');
 
     return (
         // Phone first, and the desktop gets the same screen rather than a
