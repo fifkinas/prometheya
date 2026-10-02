@@ -28,6 +28,26 @@ class _ContextTagFilter(logging.Filter):
         return True
 
 
+class _LineBreakFilter(logging.Filter):
+    r"""One record, one line («M2-20d», 03.10.2026).
+
+    Messages carry text people typed — a printer's label, an agent's hostname,
+    a name — and a newline inside one would start a line of its own that reads
+    like a record the server never wrote («[ERROR] … пароль скинуто»). The
+    rendered message has its `\r` and `\n` written out as the two characters
+    instead. A traceback is untouched: the formatter renders it from
+    `exc_info` after the message, and its line breaks are the server's own.
+    Attached to the handlers for the same reason as the tag filter above.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        if "\n" in message or "\r" in message:
+            record.msg = message.replace("\r", "\\r").replace("\n", "\\n")
+            record.args = None
+        return True
+
+
 # Format: [2026-05-04 14:30:00] [INFO] [req:1a2b3c4d] - Message
 formatter = logging.Formatter(
     "%(asctime)s [%(levelname)s] [%(ctx)s] - %(message)s", datefmt="%Y-%m-%d %H:%M:%S"
@@ -39,11 +59,13 @@ file_handler = RotatingFileHandler(
 )
 file_handler.setFormatter(formatter)
 file_handler.addFilter(_ContextTagFilter())
+file_handler.addFilter(_LineBreakFilter())
 
 # 2. Console handler (so docker logs works too)
 console_handler = logging.StreamHandler(sys.stdout)
 console_handler.setFormatter(formatter)
 console_handler.addFilter(_ContextTagFilter())
+console_handler.addFilter(_LineBreakFilter())
 
 # Attach the handlers to the logger
 logger.addHandler(file_handler)

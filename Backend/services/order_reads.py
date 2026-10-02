@@ -41,7 +41,7 @@ from database.models import (
 )
 from services import catalog_media_service, order_stock, production_service, productivity
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger(f"prometheya.{__name__}")
 
 # Stages a pack is not «made» in: a discarded label never became a pack, a
 # scrapped one is gone, and one at «Брак» is waiting to be reworked or thrown

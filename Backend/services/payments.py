@@ -54,7 +54,7 @@ from services.worked_days import (
     load_worked_days,
 )
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger(f"prometheya.{__name__}")
 
 # What `payroll_settings` is seeded with, and therefore what the plant reads
 # until somebody types the real numbers into «Оплати». The same pair the export

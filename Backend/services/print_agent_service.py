@@ -47,7 +47,7 @@ from core.printer_registry import PrinterRecord
 from core.redis_client import redis_client
 from database.models import PrintAgent, Printer, StationDevice
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger(f"prometheya.{__name__}")
 
 
 # ==========================================

@@ -58,7 +58,7 @@ from database.models import (
 )
 from services.order_stock import quantity_words
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger(f"prometheya.{__name__}")
 
 ZERO = Decimal(0)
 

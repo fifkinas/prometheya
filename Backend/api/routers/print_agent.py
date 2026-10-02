@@ -39,7 +39,7 @@ from database.models import PrintAgent
 from services import device_inventory, station_commands
 from services import print_agent_service as agents
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger(f"prometheya.{__name__}")
 
 router = APIRouter(prefix="/api/v1/agent", tags=["print-agent"])
 

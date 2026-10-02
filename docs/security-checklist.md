@@ -82,7 +82,7 @@ into a CI test.
 | M2-20a | `tests/test_route_gates.py`: every route carries a known gate or stands in the allowlist above | MEDIUM | 0.25 | — |
 | M2-20b | nginx: security headers `always` on both vhosts, `Permissions-Policy` with `camera=(self)`, `server_tokens off`, dotfiles → 404, `sourcemap: 'hidden'`; the CSP untouched | MEDIUM | 0.5 | frontend deploy |
 | M2-20c | xlsx: `strings_to_formulas` and `strings_to_urls` off at every writer through `excel_service.SAFE_STRINGS` (the generic export, the one-sheet table of «У-3», the shift report, the production report, the salary sheet); `tests/test_excel_formulas.py` reads `=HYPERLINK(…)` back as a string with no `<f>` and no `<hyperlink>` — **on dev 03.10.2026** | MEDIUM | 0.5 | — |
-| M2-20d | A logging filter that renders `\r` / `\n` in messages as `\\r` / `\\n` | LOW | 0.25 | — |
+| M2-20d | A logging filter that renders `\r` / `\n` in messages as `\\r` / `\\n` — `core/logger._LineBreakFilter` on both app handlers; the five `getLogger(__name__)` modules (print agent router and service, order reads, payments, scan write-off) now log under «prometheya»; `tests/test_log_line_breaks.py` — **on dev 03.10.2026** | LOW | 0.25 | — |
 | M2-20e | An `Origin` check on cookie-bearing writes and the `/ws` handshake; CORS methods and headers narrowed (`main.py:641-647`) | LOW | 0.5 | — |
 | M2-20f | `security_admin_change` notification (important, rank ≥ 5, not mutable) on new power: rank ≥ 4 account, sensitive grants, kiosk-password change, `view_as_other`, admin password reset | MEDIUM | 1 | — |
 | M2-20g | `docs/incident-runbook.md` and `docs/secrets-rotation.md` (`BACKUP_ENCRYPTION_KEY` is never rotated without a re-encryption plan) | MEDIUM | 0.5 | — |
