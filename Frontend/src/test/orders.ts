@@ -1,4 +1,11 @@
-import type { Order, OrderArticle, OrderDetail, OrderItem } from '@/api/orders.api';
+import type {
+    Order,
+    OrderArticle,
+    OrderDetail,
+    OrderItem,
+    StockAnswer,
+    StockLine,
+} from '@/api/orders.api';
 
 /** Order fixtures for the «Замовлення» tests («У-2») — the shapes `order_reads.py` answers. */
 
@@ -11,6 +18,32 @@ export function orderItem(overrides: Partial<OrderItem> = {}): OrderItem {
         counts: {},
         made: 0,
         ready: 0,
+        ...overrides,
+    };
+}
+
+export function stockLine(overrides: Partial<StockLine> = {}): StockLine {
+    return {
+        material_id: 3,
+        name: 'Балансувальний провід',
+        unit: 'шт',
+        needed: 3000,
+        written_off: 0,
+        in_stock: 5000,
+        reserved: 0,
+        short: 0,
+        ...overrides,
+    };
+}
+
+/** A green answer by default; pass `status: 'short'` with short lines for the red one. */
+export function stockAnswer(overrides: Partial<StockAnswer> = {}): StockAnswer {
+    return {
+        status: 'ok',
+        lines: [stockLine()],
+        missing: [],
+        short_words: '',
+        sentence: 'Складу вистачає',
         ...overrides,
     };
 }
@@ -31,6 +64,10 @@ export function order(overrides: Partial<Order> = {}): Order {
         cancelled_at: null,
         cancelled_by_name: null,
         cancel_reason: null,
+        stock_status: 'ok',
+        shortage_note: null,
+        shortage_eta: null,
+        stock: stockAnswer(),
         items: [orderItem()],
         total: 1500,
         made: 0,
@@ -52,6 +89,7 @@ export function orderDetail(overrides: Partial<OrderDetail> = {}): OrderDetail {
             },
         ],
         files: [],
+        arrivals: [],
         acts: { may_edit: true, may_cancel: true, may_ship: false, ship_refusal: null },
         ...overrides,
     };

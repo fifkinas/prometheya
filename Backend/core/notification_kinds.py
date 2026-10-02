@@ -435,6 +435,28 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="order_service.announce",
         audience_note="the same three rights, never the person who cancelled it",
     ),
+    # ---- The stock answer of an order («У-6», 02.10.2026): the placers and
+    # whoever books the warehouse. Sent on a change of answer only -- into
+    # short at a placement or a correction, out of it when an arrival covers
+    # the gap -- so a second delivery says nothing.
+    NotificationKind(
+        code="order_stock_short",
+        label_uk="Для замовлення не вистачає комплектуючих",
+        importance=IMPORTANT,
+        offered_to=(Permission.MANAGE_ORDERS, Permission.VIEW_WAREHOUSE),
+        mutable=True,
+        sent_by="order_service.announce_stock",
+        audience_note="MANAGE_ORDERS or VIEW_WAREHOUSE holders, never the person who placed or changed it",
+    ),
+    NotificationKind(
+        code="order_stock_ok",
+        label_uk="Для замовлення тепер вистачає комплектуючих",
+        importance=ROUTINE,
+        offered_to=(Permission.MANAGE_ORDERS, Permission.VIEW_WAREHOUSE),
+        mutable=True,
+        sent_by="order_service.recheck_short",
+        audience_note="the same two rights, never the person who booked the arrival",
+    ),
     # ---- The stations («С-2», 27.09.2026). A transition is a message, never a
     # state: each is sent once per event, and the panel shows the return. The
     # printers go to whoever may attach one; the scanner and the silent PC go

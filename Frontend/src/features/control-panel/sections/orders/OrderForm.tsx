@@ -8,12 +8,14 @@ import {
     type OrderDetail,
     type OrderDraft,
     type OrderFileKind,
+    type StockAnswer,
 } from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
 import { Button, Card, CardHeader, Input, Select, Skeleton } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
 import ArticlePicker from './ArticlePicker';
+import OrderStockLines from './OrderStockLines';
 import { FILE_KIND_WORDS, fileSize, orderTitle, pieces } from './words';
 
 /** The server's own cap, so the eleventh file is refused before it is sent. */
@@ -31,6 +33,12 @@ interface Row {
 interface PendingFile {
     file: File;
     kind: OrderFileKind;
+}
+
+/** A stock answer and the items it was asked about — stale the moment a row changes. */
+interface Checked {
+    key: string;
+    answer: StockAnswer;
 }
 
 const TEXTAREA =
@@ -88,8 +96,20 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
         })),
     });
 
+    const [checked, setChecked] = useState<Checked | null>(null);
+    const itemsKey = JSON.stringify(draft().items);
+    const fresh = checked !== null && checked.key === itemsKey ? checked.answer : null;
+
+    const check = useMutation({
+        mutationFn: async () => {
+            const items = draft().items;
+            return { key: JSON.stringify(items), answer: await ordersApi.checkStock(items) };
+        },
+        onSuccess: setChecked,
+    });
+
     const save = useMutation({
-        mutationFn: async (): Promise<{ id: number; notes: string[] }> => {
+        mutationFn: async (): Promise<{ id: number; notes: string[] } | null> => {
             if (order) {
                 const saved = await ordersApi.correct(order.id, {
                     ...draft(),
@@ -97,7 +117,17 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
                 });
                 return { id: saved.id, notes: [] };
             }
-            const placed = await ordersApi.place(draft());
+            // Nothing is placed on an answer the partner has not seen: without
+            // a check of these very rows the press checks first, and a short
+            // answer stops here so the lines and «Розмістити попри нестачу» show.
+            let answer = fresh;
+            if (answer === null) {
+                const items = draft().items;
+                answer = await ordersApi.checkStock(items);
+                setChecked({ key: JSON.stringify(items), answer });
+                if (answer.status === 'short') return null;
+            }
+            const placed = await ordersApi.place(draft(), answer.status === 'short');
             // The order stands once placed; a file that fails after it is
             // named on the order page, where «Прикріпити файл» repairs it.
             const notes: string[] = [];
@@ -110,11 +140,20 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
             }
             return { id: placed.id, notes };
         },
-        onSuccess: ({ id, notes }) => {
+        onSuccess: (result) => {
+            if (result === null) return;
             void queryClient.invalidateQueries({ queryKey: orderKeys.all });
-            onSaved(id, notes);
+            onSaved(result.id, result.notes);
+        },
+        // The shelf may have changed between the check and the press (the
+        // server refuses a short answer it was not told about): the lines are
+        // read again so the refusal stands beside the numbers that caused it.
+        onError: () => {
+            if (!editing) check.mutate();
         },
     });
+
+    const short = !editing && fresh?.status === 'short';
 
     const addFiles = (picked: FileList | null) => {
         setFileError(null);
@@ -231,6 +270,7 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
                                         />
                                     </div>
                                     <Button
+                                        type="button"
                                         size="sm"
                                         variant="ghost"
                                         onClick={() => setRows(rows.filter((_, i) => i !== index))}
@@ -313,6 +353,7 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
                                             {fileSize(pending.file.size)}
                                         </span>
                                         <Button
+                                            type="button"
                                             size="sm"
                                             variant="ghost"
                                             onClick={() =>
@@ -350,6 +391,7 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
                                 onChange={(e) => addFiles(e.target.files)}
                             />
                             <Button
+                                type="button"
                                 size="sm"
                                 variant="outline"
                                 onClick={() => fileInput.current?.click()}
@@ -365,16 +407,61 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
                     </section>
                 )}
 
+                <section aria-label="Склад" className="flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                        <h4 className="m-0 text-base font-semibold text-ink">Склад</h4>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            isLoading={check.isPending}
+                            disabled={rows.length === 0 || save.isPending}
+                            onClick={() => check.mutate()}
+                        >
+                            {fresh ? 'Перевірити склад ще раз' : 'Перевірити склад'}
+                        </Button>
+                    </div>
+                    {fresh ? (
+                        <OrderStockLines answer={fresh} />
+                    ) : (
+                        <p className="m-0 text-sm text-ink-muted">
+                            {checked
+                                ? 'Вироби змінилися після перевірки — перевірте склад ще раз.'
+                                : editing
+                                  ? 'Скільки комплектуючих потрібно на ці вироби і чи вистачає їх на складі.'
+                                  : 'Скільки комплектуючих потрібно на ці вироби і чи вистачає їх на складі. «Розмістити замовлення» спершу сама перевіряє склад.'}
+                        </p>
+                    )}
+                    {check.isError && (
+                        <p role="alert" className="m-0 text-sm font-semibold text-danger">
+                            {stationErrorText(check.error)}
+                        </p>
+                    )}
+                </section>
+
                 {save.isError && (
                     <p role="alert" className="m-0 text-sm font-semibold text-danger">
                         {stationErrorText(save.error)}
                     </p>
                 )}
                 <div className="flex flex-wrap gap-3">
-                    <Button type="submit" variant="success" isLoading={save.isPending}>
-                        {editing ? 'Зберегти зміни' : 'Розмістити замовлення'}
+                    <Button
+                        type="submit"
+                        variant={short ? 'danger' : 'success'}
+                        isLoading={save.isPending}
+                    >
+                        {editing
+                            ? 'Зберегти зміни'
+                            : short
+                              ? 'Розмістити попри нестачу'
+                              : 'Розмістити замовлення'}
                     </Button>
-                    <Button variant="ghost" onClick={onCancel} disabled={save.isPending}>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={onCancel}
+                        disabled={save.isPending}
+                    >
                         Скасувати
                     </Button>
                 </div>

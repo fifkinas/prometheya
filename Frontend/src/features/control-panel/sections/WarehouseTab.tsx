@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { ArrowDownToLine, ArrowUpFromLine, Pencil } from 'lucide-react';
 import { catalogThumbUrl } from '@/api/catalog.api';
 import { directorApi, type Material } from '@/api/director.api';
+import { orderKeys } from '@/api/queryKeys';
 import { useForemenQuery } from '@/features/staff/api/staffQueries';
 import { Button, useToast } from '@/components/ui';
 import { CatalogThumb } from '@/components/ui/CatalogThumb';
@@ -28,6 +30,8 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
     const [txAmount, setTxAmount] = useState<string>('');
     const [txComment, setTxComment] = useState<string>('');
     const [targetForemanId, setTargetForemanId] = useState<string>('');
+    const [txOrderId, setTxOrderId] = useState<string>('');
+    const queryClient = useQueryClient();
 
     const [editModalOpen, setEditModalOpen] = useState(false);
     const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -49,6 +53,7 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
         setTxAmount('');
         setTxComment(type === 'IN' ? 'Прихід від постачальника' : 'Ручна видача');
         setTargetForemanId('');
+        setTxOrderId('');
         setTxModalOpen(true);
     };
 
@@ -82,9 +87,12 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                 txType,
                 txComment,
                 targetForemanId ? Number(targetForemanId) : undefined,
+                txType === 'IN' && txOrderId ? Number(txOrderId) : undefined,
             );
             setTxModalOpen(false);
             loadData();
+            // A receipt may have turned an order green («У-6»).
+            if (txType === 'IN') void queryClient.invalidateQueries({ queryKey: orderKeys.all });
         } catch (error) {
             // ApiError already unwraps FastAPI's `detail`; the axios-shaped
             // `error.response.data.detail` this used to read never existed here.
@@ -141,6 +149,8 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                 setComment={setTxComment}
                 targetForemanId={targetForemanId}
                 setTargetForemanId={setTargetForemanId}
+                orderId={txOrderId}
+                setOrderId={setTxOrderId}
                 foremenList={foremenList || []}
                 isSubmitting={isSubmitting}
                 onClose={() => setTxModalOpen(false)}

@@ -10,7 +10,8 @@ this file describes what is built and grows with each item.
 | У-M | the migration: the orders' rows, the partner's post | on dev |
 | У-1 | «Менеджер замовлень» — the partner's post and panel | on dev |
 | У-2 | the order: placed, corrected, shipped, cancelled; the files; the word to everyone | on dev |
-| У-3…У-7 | progress bar and ETA, pick by order, norm clock, components, write-off by scan | planned |
+| У-6 | the components: totals from the bill of material, the stock answer, «Довеземо до», arrivals booked to an order | on dev |
+| У-3, У-4, У-5, У-7 | progress bar and ETA, pick by order, norm clock, write-off by scan | planned |
 
 ## The rows
 
@@ -48,7 +49,8 @@ as bytea like `catalog_media` (the nightly dump carries them; the weight is in
 
 | act | who | refused when |
 |---|---|---|
-| place | `MANAGE_ORDERS` | no customer; no item; > 50 items; a duplicate article; a quantity outside 1…100 000; a due date in the past; an article that does not exist |
+| place | `MANAGE_ORDERS` | no customer; no item; > 50 items; a duplicate article; a quantity outside 1…100 000; a due date in the past; an article that does not exist; the shelf is short and `acknowledge_short` is not set (409) |
+| «Довеземо до» | `MANAGE_ORDERS` | the order is not in work; the date is in the past; the note is over 300 |
 | correct | `MANAGE_ORDERS` | shipped or cancelled; a quantity below what is made; removing an article that has made packs; nothing changed |
 | cancel | the placer while nothing is made; `APPROVE_ORDERS` any time | no reason; shipped or cancelled |
 | ship («Відвантажено») | `APPROVE_ORDERS` | any article with `ready < quantity` — the sentence names the article and the count |
@@ -62,6 +64,56 @@ greyed «Відвантажено» says why beside it.
 
 Writes lock the order row (`SELECT … FOR UPDATE`), so two corrections cannot
 both read revision N and both write N + 1.
+
+## Components and the shelf («У-6»)
+
+`services/order_stock.py` — a pure read, no writes, so the form, the list, the
+order page and the warehouse picker all ask the same function.
+
+- **Needed** = Σ quantity × `battery_specs.quantity_per_unit` per material, over
+  `battery_specs.battery_id` (the card's «Комплектуючі»), in the material's own
+  unit — metres of strip are decimals. An article with no spec rows makes the
+  answer `unknown`, and the sentence names it with the way to fill it
+  («Батареї → картка → Комплектуючі»).
+- **Reserved** = what the *other* placed orders still need: their need minus the
+  `AUTO_SPEND` rows that carry their `order_id` (amounts are stored negative).
+  The foreman book's write-offs carry `shift_id` only and belong to no order, so
+  two orders never both count one reel. An order's own page shows reserved
+  without itself.
+- **Short** = max(0, still needed − max(0, in stock − reserved)). Status `short`
+  wins over `unknown`; short lines come first.
+
+The materials are read with `populate_existing`: `warehouse_service` moves stock
+by a bare UPDATE that bypasses the session, and a stale identity map would
+answer the number from before the arrival.
+
+**The latch.** `production_orders.stock_status` / `stock_report` hold the answer
+of the last placement or correction; a change of status sends one notice —
+`order_stock_short` (important) going into short, `order_stock_ok` (routine)
+coming out of it — offered to `MANAGE_ORDERS` and `VIEW_WAREHOUSE`, never the
+actor. The list and the order page always draw the live answer; the stored one
+is only what the notices compare against.
+
+**Placing short.** The form's «Перевірити склад» is `POST /orders/check` (a
+read). «Розмістити замовлення» without a fresh check of the same rows checks
+first and stops on a short answer; the button then reads «Розмістити попри
+нестачу» and only that press sends `acknowledge_short`. The server checks again
+whatever the form showed and refuses a short answer without the flag.
+
+**«Довеземо до».** `PUT /orders/{id}/shortage {note, eta}` — the placer's word
+on the missing parts, journaled, drawn on the order page and in the list row.
+
+**Arrivals.** The warehouse's receipt (`POST /director/transaction`, `IN`) may
+carry `order_id` («До замовлення» in the receipt dialog, listed by `GET
+/director/arrival-orders` with what each order is short of that material). An
+issue with an order, an unknown order or one no longer in work is refused. After
+any receipt the orders stored short are read again (`order_service.recheck_short`,
+rows locked): one that turned green is stored `ok` and said once. The order page
+lists «Надійшло для цього замовлення».
+
+**The caveat, said on the card.** The stock is the «Склад» book: receipts are
+typed by hand and nothing leaves by scan until «У-7» is switched on after an
+inventory count, so the answer is as true as the book.
 
 ## Files
 
@@ -83,7 +135,9 @@ helper sends the file alone, as every other upload on the site does.
 Four notification kinds (`docs/auth.md`, «Сповіщення»): `order_placed`,
 `order_changed`, `order_cancelled` (important) and `order_shipped` (routine),
 offered to `MANAGE_ORDERS`, `SUBMIT_REPORTS` and `MANAGE_PRODUCTION` holders —
-the placers, the foremen and the plant — and never to the actor. Each is
+the placers, the foremen and the plant — and never to the actor. Two more for the
+shelf, `order_stock_short` and `order_stock_ok` («Components and the shelf»
+above), go to `MANAGE_ORDERS` and `VIEW_WAREHOUSE`. Each is
 mutable in «Сповіщення». After every write the plant's panels are told on the
 dashboard socket (`notify_dashboard("orders")`) and the station pickers on the
 `production` topic.
@@ -99,9 +153,16 @@ words. «Нове замовлення» is a page, not a modal: the customer (p
 the newest order), the customer's number, the due date, the articles from
 `GET /orders/articles` grouped by cell maker with a search, the quantities, a
 note, and the files, which are attached right after the order is placed — a file
-that fails then is named on the order page. The order page: the items with a
-count per stage (the spoiled columns only when one is not zero), the acts, the
-files, and the history.
+that fails then is named on the order page; «Склад» under the items checks the
+shelf before anything is placed. The order page: the items with a count per
+stage (the spoiled columns only when one is not zero), the acts, «Склад» (the
+live lines, «Довеземо до», the arrivals), the files, and the history. Each list
+row carries the stock in one line — «не вистачає: …» in red until it is
+covered.
+
+Buttons inside these forms carry `type="button"`: the `Button` primitive sets
+no type, and a bare `<button>` in a form submits it — «Вибрати файл» would
+otherwise have placed the order.
 
 `GET /orders/articles` exists because the catalogue read is `VIEW_ALL_LOGS` and
 the partner holds only `MANAGE_ORDERS`; it answers the active cards with what

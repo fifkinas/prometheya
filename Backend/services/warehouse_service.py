@@ -9,7 +9,7 @@ from sqlalchemy.future import select
 
 from core.errors import InsufficientStockError, NotFoundError, ValidationError
 from core.schemas import BatterySpecCreate, MaterialCreate, MaterialTxCreate
-from database.models import BatterySpec, Material, MaterialTransaction, Worker
+from database.models import BatterySpec, Material, MaterialTransaction, ProductionOrder, Worker
 from services import catalog_media_service
 from services.notification_prefs import filter_chat_ids
 from services.telegram_service import send_warehouse_confirmation
@@ -124,6 +124,22 @@ async def process_transaction(
     if data.amount == 0:
         raise ValidationError("Кількість не може дорівнювати нулю")
 
+    if data.order_id is not None:
+        if data.tx_type != "IN":
+            raise ValidationError("До замовлення можна лише оприбуткувати")
+        status = (
+            await db.execute(
+                select(ProductionOrder.status).where(ProductionOrder.id == data.order_id)
+            )
+        ).scalar_one_or_none()
+        if status is None:
+            raise NotFoundError("Замовлення не знайдено — оновіть список і оберіть його ще раз")
+        if status != "placed":
+            raise ValidationError(
+                f"Замовлення № {data.order_id} вже відвантажено або скасовано — "
+                "оприбуткуйте без замовлення"
+            )
+
     # The sign is decided by the server from the operation type, not by the client.
     # The amount used to be added as-is, so an "issue" with a positive amount INCREASED the stock.
     delta = abs(data.amount) if data.tx_type == "IN" else -abs(data.amount)
@@ -156,7 +172,11 @@ async def process_transaction(
         )
 
     tx = MaterialTransaction(
-        material_id=data.material_id, amount=delta, tx_type=data.tx_type, comment=data.comment
+        material_id=data.material_id,
+        amount=delta,
+        tx_type=data.tx_type,
+        comment=data.comment,
+        order_id=data.order_id,
     )
     db.add(tx)
     try:

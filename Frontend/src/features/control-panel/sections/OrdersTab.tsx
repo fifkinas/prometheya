@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 
-import { ordersApi, type Order, type OrderStatus } from '@/api/orders.api';
+import { ordersApi, type Order, type OrderStatus, type StockAnswer } from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
 import { Button, Card, CardHeader, Skeleton } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
@@ -35,6 +35,34 @@ type View =
     | { kind: 'new' }
     | { kind: 'order'; id: number; notes?: string[] }
     | { kind: 'edit'; id: number };
+
+/**
+ * The stock in one line of the row («У-6»): what is missing in danger until an
+ * arrival covers it, the placer's «довеземо до» beside it.
+ */
+function StockWord({ order, stock }: { order: Order; stock: StockAnswer }) {
+    if (stock.status === 'ok') {
+        return <span className="text-sm text-ink-muted">складу вистачає</span>;
+    }
+    if (stock.status === 'unknown') {
+        return (
+            <span className="text-sm text-warning">
+                склад не перевірено: у картки виробу не заповнено комплектуючі
+            </span>
+        );
+    }
+    return (
+        <span className="text-sm font-semibold text-danger">
+            не вистачає: {stock.short_words}
+            {order.shortage_eta && (
+                <span className="font-normal text-ink-muted">
+                    {' '}
+                    · довеземо до {formatFullDate(order.shortage_eta)}
+                </span>
+            )}
+        </span>
+    );
+}
 
 function OrderRow({ order, today, onOpen }: { order: Order; today: string; onOpen: () => void }) {
     const overdue = isOverdue(order, today);
@@ -70,6 +98,7 @@ function OrderRow({ order, today, onOpen }: { order: Order; today: string; onOpe
                         готово {pieces(order.ready)} з {pieces(order.total)}
                     </span>
                 </span>
+                {order.stock && <StockWord order={order} stock={order.stock} />}
                 {change && change.lines.length > 0 && (
                     <span className="text-sm text-ink-muted">
                         Зміна {change.revision} · {change.changed_by_name} ·{' '}

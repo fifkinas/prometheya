@@ -8,7 +8,7 @@ import OrderPage from './OrderPage';
 import { ApiError } from '@/api/client';
 import { ordersApi, type OrderDetail } from '@/api/orders.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
-import { orderDetail, orderItem } from '@/test/orders';
+import { orderDetail, orderItem, stockAnswer, stockLine } from '@/test/orders';
 
 /**
  * One order («У-2»).
@@ -28,6 +28,7 @@ vi.mock('@/api/orders.api', async (importOriginal) => {
             list: vi.fn(),
             get: vi.fn(),
             articles: vi.fn(),
+            setShortage: vi.fn(),
             place: vi.fn(),
             correct: vi.fn(),
             cancel: vi.fn(),
@@ -68,6 +69,7 @@ describe('OrderPage', () => {
         vi.mocked(ordersApi.cancel).mockReset();
         vi.mocked(ordersApi.removeFile).mockReset();
         vi.mocked(ordersApi.attach).mockReset();
+        vi.mocked(ordersApi.setShortage).mockReset();
     });
 
     it("draws the placer's acts and no shipping", async () => {
@@ -211,5 +213,94 @@ describe('OrderPage', () => {
         const dialog = await screen.findByRole('dialog');
         await user.click(within(dialog).getByRole('button', { name: 'Видалити файл' }));
         await waitFor(() => expect(ordersApi.removeFile).toHaveBeenCalledWith(12, 5));
+    });
+
+    it('«Склад»: the short lines, «Довеземо до» written inline, the arrivals listed', async () => {
+        const user = userEvent.setup();
+        const short = orderDetail({
+            stock_status: 'short',
+            stock: stockAnswer({
+                status: 'short',
+                lines: [stockLine({ in_stock: 2500, short: 500, written_off: 120 })],
+                short_words: 'Балансувальний провід 500 шт',
+                sentence: 'Не вистачає: Балансувальний провід 500 шт',
+            }),
+            arrivals: [
+                {
+                    id: 81,
+                    material: 'Балансувальний провід',
+                    unit: 'шт',
+                    amount: 1000,
+                    comment: 'Нова пошта, ТТН 2045',
+                    at: '2026-10-02T11:20:00+03:00',
+                },
+            ],
+        });
+        vi.mocked(ordersApi.setShortage).mockImplementation((_id, body) => {
+            const saved = orderDetail({
+                ...short,
+                shortage_note: body.note,
+                shortage_eta: body.eta,
+            });
+            vi.mocked(ordersApi.get).mockResolvedValue(saved);
+            return Promise.resolve(saved);
+        });
+        renderPage(short);
+
+        expect(
+            await screen.findByText('Не вистачає: Балансувальний провід 500 шт'),
+        ).toBeInTheDocument();
+        // The order's own write-offs get their column only when there are some.
+        expect(
+            screen.getByRole('columnheader', { name: 'Списано за сканами' }),
+        ).toBeInTheDocument();
+        const arrivals = screen.getByRole('region', { name: 'Надійшло для цього замовлення' });
+        expect(within(arrivals).getByText('Нова пошта, ТТН 2045')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Вказати, коли довеземо' }));
+        await user.type(screen.getByLabelText('Довеземо до'), '2026-10-15');
+        await user.type(screen.getByLabelText('Що і як довеземо'), 'стрічку везе пошта');
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() =>
+            expect(ordersApi.setShortage).toHaveBeenCalledWith(12, {
+                note: 'стрічку везе пошта',
+                eta: '2026-10-15',
+            }),
+        );
+        expect(
+            await screen.findByText('Довеземо до 15.10.2026: стрічку везе пошта'),
+        ).toBeInTheDocument();
+    });
+
+    it('a green order without a word offers no «Довеземо до»', async () => {
+        renderPage(orderDetail());
+        expect(await screen.findByText('Складу вистачає')).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Вказати, коли довеземо' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it("the server's refusal of a past date stands under the field", async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.setShortage).mockRejectedValue(
+            new ApiError(422, { detail: 'Дата довезення не може бути в минулому' }),
+        );
+        renderPage(
+            orderDetail({
+                stock_status: 'short',
+                stock: stockAnswer({
+                    status: 'short',
+                    lines: [stockLine({ short: 10 })],
+                    sentence: 'Не вистачає: Балансувальний провід 10 шт',
+                }),
+            }),
+        );
+        await user.click(await screen.findByRole('button', { name: 'Вказати, коли довеземо' }));
+        await user.type(screen.getByLabelText('Довеземо до'), '2026-09-01');
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Дата довезення не може бути в минулому',
+        );
     });
 });

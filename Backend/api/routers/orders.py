@@ -64,8 +64,23 @@ class OrderDraft(BaseModel):
     items: list[OrderItemDraft] = Field(default_factory=list, max_length=200)
 
 
+class NewOrder(OrderDraft):
+    # «Розмістити попри нестачу»: the partner read the short lines and places
+    # the order anyway; without it a short answer refuses the placement.
+    acknowledge_short: bool = False
+
+
 class OrderCorrection(OrderDraft):
     change_note: str | None = Field(default=None, max_length=1000)
+
+
+class StockDraft(BaseModel):
+    items: list[OrderItemDraft] = Field(default_factory=list, max_length=200)
+
+
+class ShortageDraft(BaseModel):
+    note: str | None = Field(default=None, max_length=1000)
+    eta: date | None = None
 
 
 class CancelDraft(BaseModel):
@@ -96,6 +111,21 @@ async def list_articles(
     return {"status": "success", "data": await order_reads.articles(db)}
 
 
+@router.post("/check", dependencies=[_orders_read])
+async def check_stock(
+    data: StockDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """«Перевірити склад»: the components of the rows as typed against the shelf.
+
+    A read: nothing is placed and nothing is reserved -- the placement checks
+    again, because the shelf may move between the two presses.
+    """
+    answer = await order_service.check_draft(db, [(i.battery_id, i.quantity) for i in data.items])
+    return {"status": "success", "data": answer}
+
+
 @router.get("/{order_id}", dependencies=[_orders_read])
 async def get_order(
     order_id: int,
@@ -111,7 +141,7 @@ async def get_order(
 
 @router.post("", dependencies=[_orders_write])
 async def place_order(
-    data: OrderDraft,
+    data: NewOrder,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(_may_order),
@@ -125,6 +155,7 @@ async def place_order(
         due_date=data.due_date,
         note=data.note,
         items=[(i.battery_id, i.quantity) for i in data.items],
+        acknowledge_short=data.acknowledge_short,
         background_tasks=background_tasks,
     )
     await _told()
@@ -154,6 +185,24 @@ async def correct_order(
         items=[(i.battery_id, i.quantity) for i in data.items],
         change_note=data.change_note,
         background_tasks=background_tasks,
+    )
+    await _told()
+    return {
+        "status": "success",
+        "data": await order_reads.order_detail(db, order.id, current_user),
+    }
+
+
+@router.put("/{order_id}/shortage", dependencies=[_orders_write])
+async def set_shortage(
+    order_id: int,
+    data: ShortageDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """«Довеземо до»: when the missing parts arrive, in the placer's words."""
+    order = await order_service.set_shortage(
+        db, order_id, current_user, note=data.note, eta=data.eta
     )
     await _told()
     return {

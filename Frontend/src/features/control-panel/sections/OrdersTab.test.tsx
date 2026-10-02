@@ -8,7 +8,7 @@ import OrdersTab from './OrdersTab';
 import { ordersApi } from '@/api/orders.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
-import { order, orderDetail, orderItem } from '@/test/orders';
+import { order, orderDetail, orderItem, stockAnswer, stockLine } from '@/test/orders';
 
 /**
  * «Замовлення» («У-2»): the list both sides read.
@@ -89,6 +89,29 @@ describe('OrdersTab', () => {
         expect(screen.getByText('PRO-3S4P-21700-EVE50E × 1 500, 8S4P × 200')).toBeInTheDocument();
         expect(screen.getByText(/термін 15\.01\.2020 — минув/)).toHaveClass('text-danger');
         expect(screen.getByText(/готово 312 з 1/)).toBeInTheDocument();
+    });
+
+    it('says what the order is short of in danger, with «довеземо до» beside it', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([
+            order({
+                stock_status: 'short',
+                shortage_eta: '2026-10-15',
+                stock: stockAnswer({
+                    status: 'short',
+                    lines: [stockLine({ short: 500 })],
+                    short_words: 'Балансувальний провід 500 шт',
+                    sentence: 'Не вистачає: Балансувальний провід 500 шт',
+                }),
+            }),
+            order({ id: 13 }),
+        ]);
+        renderTab();
+
+        expect(await screen.findByText(/не вистачає: Балансувальний провід 500 шт/)).toHaveClass(
+            'text-danger',
+        );
+        expect(screen.getByText(/довеземо до 15\.10\.2026/)).toBeInTheDocument();
+        expect(screen.getByText('складу вистачає')).toBeInTheDocument();
     });
 
     it('shows the last correction in words under the row', async () => {

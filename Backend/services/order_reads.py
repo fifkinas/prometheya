@@ -34,7 +34,7 @@ from database.models import (
     ProductionOrderRevision,
     Worker,
 )
-from services import catalog_media_service
+from services import catalog_media_service, order_stock
 
 # Stages a pack is not «made» in: a discarded label never became a pack, a
 # scrapped one is gone, and one at «Брак» is waiting to be reworked or thrown
@@ -164,6 +164,8 @@ def _order_view(order: ProductionOrder, counts: dict[int, dict[str, int]]) -> di
         "cancelled_by_name": order.cancelled_by_name,
         "cancel_reason": order.cancel_reason,
         "stock_status": order.stock_status,
+        "shortage_note": order.shortage_note,
+        "shortage_eta": _iso(order.shortage_eta),
         "items": items,
         "total": sum(i["quantity"] for i in items),
         "made": sum(i["made"] for i in items),
@@ -208,10 +210,14 @@ async def list_orders(db: AsyncSession, status: str = "placed") -> list[dict[str
     orders = list((await db.execute(query.limit(LIST_LIMIT))).scalars().all())
     counts = await stage_counts(db, [o.id for o in orders])
     revisions = await _last_revisions(db, [o.id for o in orders])
+    # Live, not the stored answer: an arrival turns the row green the moment
+    # it is booked. Orders in work only -- a shipped order needs nothing.
+    stock = await order_stock.answers(db, orders)
     rows = []
     for order in orders:
         row = _order_view(order, counts.get(order.id, {}))
         row["last_revision"] = revisions.get(order.id)
+        row["stock"] = stock.get(order.id)
         rows.append(row)
     return rows
 
@@ -316,6 +322,8 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
     )
     view["revisions"] = [_revision_view(rev) for rev in revisions]
     view["files"] = [file_view(f) for f in files]
+    view["stock"] = (await order_stock.answers(db, [order])).get(order.id)
+    view["arrivals"] = await order_stock.arrivals(db, order.id)
     view["acts"] = acts(order, view, viewer)
     return view
 

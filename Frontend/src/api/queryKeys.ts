@@ -559,4 +559,6 @@ export const orderKeys = {
     list: (status: string) => ['orders', 'list', status] as const,
     one: (id: number) => ['orders', 'one', id] as const,
     articles: () => ['orders', 'articles'] as const,
+    /** The warehouse's «До замовлення» list — under `orders` so an order change refreshes it. */
+    arrivals: () => ['orders', 'arrivals'] as const,
 };

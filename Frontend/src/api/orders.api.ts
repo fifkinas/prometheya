@@ -43,6 +43,35 @@ export const OrderRevisionSchema = z.object({
 });
 export type OrderRevision = z.infer<typeof OrderRevisionSchema>;
 
+/** One component of an order against the shelf («У-6»), in the material's own unit. */
+export const StockLineSchema = z.object({
+    material_id: z.number().int(),
+    name: z.string(),
+    unit: z.string(),
+    needed: z.number(),
+    /** What the scans already took off the shelf for this order («У-7»). */
+    written_off: z.number(),
+    in_stock: z.number(),
+    /** What the other orders in work still need of it. */
+    reserved: z.number(),
+    short: z.number(),
+});
+export type StockLine = z.infer<typeof StockLineSchema>;
+
+/**
+ * Whether the shelf holds what an order needs. `sentence` is the server's one
+ * line — the form, the list and the order page draw it and never reword it.
+ */
+export const StockAnswerSchema = z.object({
+    status: z.enum(['ok', 'short', 'unknown']),
+    lines: z.array(StockLineSchema),
+    /** Articles whose card has no components, so nothing could be checked for them. */
+    missing: z.array(z.string()),
+    short_words: z.string(),
+    sentence: z.string(),
+});
+export type StockAnswer = z.infer<typeof StockAnswerSchema>;
+
 export const OrderSchema = z.object({
     id: z.number().int(),
     order_number: z.string().nullable(),
@@ -58,6 +87,13 @@ export const OrderSchema = z.object({
     cancelled_at: z.string().nullable(),
     cancelled_by_name: z.string().nullable(),
     cancel_reason: z.string().nullable(),
+    /** The answer stored at the last placement or correction — the latch of the two notices. */
+    stock_status: z.enum(['ok', 'short', 'unknown']),
+    /** «Довеземо до»: the placer's word on the missing parts. */
+    shortage_note: z.string().nullable(),
+    shortage_eta: z.string().nullable(),
+    /** The live answer; null once the order is shipped or cancelled. */
+    stock: StockAnswerSchema.nullable(),
     items: z.array(OrderItemSchema),
     total: z.number().int(),
     made: z.number().int(),
@@ -88,9 +124,21 @@ export const OrderActsSchema = z.object({
 });
 export type OrderActs = z.infer<typeof OrderActsSchema>;
 
+/** A delivery the warehouse booked «до замовлення». */
+export const OrderArrivalSchema = z.object({
+    id: z.number().int(),
+    material: z.string(),
+    unit: z.string(),
+    amount: z.number(),
+    comment: z.string().nullable(),
+    at: z.string().nullable(),
+});
+export type OrderArrival = z.infer<typeof OrderArrivalSchema>;
+
 export const OrderDetailSchema = OrderSchema.extend({
     revisions: z.array(OrderRevisionSchema),
     files: z.array(OrderFileSchema),
+    arrivals: z.array(OrderArrivalSchema),
     acts: OrderActsSchema,
 });
 export type OrderDetail = z.infer<typeof OrderDetailSchema>;
@@ -145,9 +193,27 @@ export const ordersApi = {
         return validateList(OrderArticleSchema, res.data ?? [], 'orders/articles');
     },
 
-    place: async (draft: OrderDraft): Promise<OrderDetail> => {
-        const res = await api.post<Envelope>(BASE, draft);
+    /** «Перевірити склад»: a read — nothing is placed and nothing is held. */
+    checkStock: async (items: OrderDraft['items']): Promise<StockAnswer> => {
+        const res = await api.post<Envelope>(`${BASE}/check`, { items });
+        return validate(StockAnswerSchema, res.data, 'orders/check');
+    },
+
+    /** `acknowledge_short` is «Розмістити попри нестачу»; without it a short answer refuses. */
+    place: async (draft: OrderDraft, acknowledgeShort = false): Promise<OrderDetail> => {
+        const res = await api.post<Envelope>(BASE, {
+            ...draft,
+            acknowledge_short: acknowledgeShort,
+        });
         return validate(OrderDetailSchema, res.data, 'orders/place');
+    },
+
+    setShortage: async (
+        id: number,
+        body: { note: string | null; eta: string | null },
+    ): Promise<OrderDetail> => {
+        const res = await api.put<Envelope>(`${BASE}/${id}/shortage`, body);
+        return validate(OrderDetailSchema, res.data, 'orders/shortage');
     },
 
     correct: async (

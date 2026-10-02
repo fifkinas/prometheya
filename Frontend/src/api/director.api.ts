@@ -20,6 +20,16 @@ export type { PayDay, WorkerRequest } from '@/api/payments.schema';
 // schemas below give the components real types and report drift at runtime —
 // see api/validate.ts for why they report instead of throwing.
 
+/** An order in work as the warehouse's «До замовлення» picker reads it («У-6»). */
+export const ArrivalOrderSchema = z.object({
+    id: z.number().int(),
+    customer: z.string(),
+    due_date: z.string().nullable(),
+    /** Material id (as a string key) → what this order is still short of. */
+    short: z.record(z.string(), z.number()),
+});
+export type ArrivalOrder = z.infer<typeof ArrivalOrderSchema>;
+
 export const MaterialSchema = z.object({
     id: z.number(),
     name: z.string(),
@@ -1583,12 +1593,14 @@ export const directorApi = {
             kind,
         }),
 
+    /** `orderId` is «До замовлення» («У-6») — receipts only; the server refuses it on an issue. */
     addTransaction: (
         materialId: number,
         amount: number,
         type: 'IN' | 'OUT',
         comment: string,
         targetForemanId?: number,
+        orderId?: number,
     ) =>
         api.post('/api/v1/director/transaction', {
             material_id: materialId,
@@ -1596,7 +1608,16 @@ export const directorApi = {
             tx_type: type,
             comment,
             target_foreman_id: targetForemanId,
+            order_id: orderId,
         }),
+
+    /** «До замовлення»: the orders in work, and what each is short of by material id. */
+    getArrivalOrders: async (): Promise<ArrivalOrder[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/arrival-orders',
+        );
+        return validateList(ArrivalOrderSchema, res.data ?? [], 'director/arrival-orders');
+    },
 
     getSpecs: async (): Promise<BatterySpec[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/specs');

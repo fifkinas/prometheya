@@ -1400,6 +1400,8 @@ the resolve test is there so the column cannot rot again.
 | `order_changed` | Замовлення змінено | important | `MANAGE_ORDERS`, `SUBMIT_REPORTS`, `MANAGE_PRODUCTION` | yes | `order_service.announce` (the difference in words, `order_reads.change_line`) |
 | `order_shipped` | Замовлення відвантажено | routine | `MANAGE_ORDERS`, `SUBMIT_REPORTS`, `MANAGE_PRODUCTION` | yes | `order_service.announce` |
 | `order_cancelled` | Замовлення скасовано | important | `MANAGE_ORDERS`, `SUBMIT_REPORTS`, `MANAGE_PRODUCTION` | yes | `order_service.announce` (with the reason) |
+| `order_stock_short` | Для замовлення не вистачає комплектуючих | important | `MANAGE_ORDERS`, `VIEW_WAREHOUSE` | yes | `order_service.announce_stock` — on the change into short, at placement or correction (never to the actor) |
+| `order_stock_ok` | Для замовлення тепер вистачає комплектуючих | routine | `MANAGE_ORDERS`, `VIEW_WAREHOUSE` | yes | `order_service.recheck_short` after a receipt, or `announce_stock` on a correction out of short |
 | `printer_appeared` | Новий принтер на ПК столу | routine | `MANAGE_PRINTERS` | yes | `device_inventory.sync_devices` (a Godex attached to no card) |
 | `printer_lost` | Принтер зник з ПК столу | important | `MANAGE_PRINTERS` | yes | `device_inventory.confirm_lost` (attached cards only, after 30 s) |
 | `scanner_lost` | Сканер зник з ПК столу | important | `MANAGE_PRODUCTION` | yes | `device_inventory.confirm_lost` (rows marked «сканер» only, after 30 s) |

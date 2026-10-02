@@ -222,6 +222,9 @@ class MaterialTxCreate(BaseModel):
     tx_type: Literal["IN", "OUT", "AUTO_SPEND"]
     comment: str | None = Field(default=None, max_length=500)
     target_foreman_id: int | None = None
+    # «До замовлення» («У-6»): the order an arrival was brought for. Receipts
+    # only -- the service refuses it on an issue.
+    order_id: int | None = None
 
 
 class BatterySpecCreate(BaseModel):

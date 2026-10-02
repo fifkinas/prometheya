@@ -8,7 +8,7 @@ import { useLogout } from '@/features/auth/hooks/useLogout';
 import { useWarehouseStore } from '@/store/useWarehouseStore';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useForemenQuery } from '@/features/staff/api/staffQueries';
-import { directorKeys } from '@/api/queryKeys';
+import { directorKeys, orderKeys } from '@/api/queryKeys';
 import { bundleLabel } from '@/lib/roles';
 import { EmptyState, FullScreenLoader, useToast } from '@/components/ui';
 import { CatalogThumb } from '@/components/ui/CatalogThumb';
@@ -49,6 +49,7 @@ export default function WarehouseApp() {
     const [amount, setAmount] = useState<string>('');
     const [comment, setComment] = useState<string>('');
     const [targetForemanId, setTargetForemanId] = useState<string>('');
+    const [orderId, setOrderId] = useState<string>('');
 
     const { data: materials, isLoading: isMaterialsLoading } = useQuery<Material[]>({
         queryKey: directorKeys.materials(),
@@ -64,6 +65,7 @@ export default function WarehouseApp() {
         setAmount('');
         setComment('');
         setTargetForemanId('');
+        setOrderId('');
     };
 
     const transactionMutation = useMutation({
@@ -79,10 +81,13 @@ export default function WarehouseApp() {
                 transactionType,
                 comment || (transactionType === 'IN' ? 'Ручне поповнення' : 'Видача в цех'),
                 targetForemanId ? Number(targetForemanId) : undefined,
+                transactionType === 'IN' && orderId ? Number(orderId) : undefined,
             );
         },
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey: directorKeys.materials() });
+            // A receipt may have turned an order green («У-6»).
+            void queryClient.invalidateQueries({ queryKey: orderKeys.all });
             handleCloseModal();
         },
         // The backend crafts the useful half of this message — an insufficient-
@@ -212,6 +217,8 @@ export default function WarehouseApp() {
                 setComment={setComment}
                 targetForemanId={targetForemanId}
                 setTargetForemanId={setTargetForemanId}
+                orderId={orderId}
+                setOrderId={setOrderId}
                 foremenList={foremenList ?? []}
                 isSubmitting={transactionMutation.isPending}
                 onClose={handleCloseModal}

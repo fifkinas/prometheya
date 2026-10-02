@@ -155,6 +155,7 @@ export default function ArticlePicker({
                                                 </span>
                                             ) : (
                                                 <Button
+                                                    type="button"
                                                     size="sm"
                                                     variant="outline"
                                                     onClick={() => onPick(article)}

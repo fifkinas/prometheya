@@ -146,7 +146,8 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/norms_service.py` — one person's scanned day and the percent of norm it comes to — `worker_norms`
 - `Backend/services/notification_prefs.py` — what a person has muted, and who is left to notify
 - `Backend/services/order_reads.py` — an order as the screens read it: stage counts from the scan log, revisions in words, what this viewer may do — `list_orders`, `order_detail`, `change_line`, `acts`
-- `Backend/services/order_service.py` — the order's writes, the file allowlist read from the bytes, the word to everyone — `place_order`, `update_order`, `cancel_order`, `ship_order`, `add_file`, `sniff`
+- `Backend/services/order_service.py` — the order's writes, the file allowlist read from the bytes, the word to everyone — `place_order`, `update_order`, `cancel_order`, `ship_order`, `add_file`, `sniff`, `check_draft`, `set_shortage`, `announce_stock`, `recheck_short`
+- `Backend/services/order_stock.py` — «У-6», a pure read: the components an order needs from the bill of material against the shelf and the other orders in work — `check`, `answers`, `arrival_orders`, `arrivals`, `notice`, `transition`
 - `Backend/services/payments.py` — which worked days are paid, and settling the ones that are not — `worker_payments`, `month_grid`, `period_grid`
 - `Backend/services/photo_service.py` — decoding, cropping and storing a worker's photograph
 - `Backend/services/post_roles.py` — one person's sticker series, read from the post dictionary — `print_role_of`

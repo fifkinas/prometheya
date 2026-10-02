@@ -44,6 +44,7 @@ from database.models import (
     ProductionOrderRevision,
     Worker,
 )
+from services import order_stock
 from services.notification_prefs import filter_chats
 from services.order_reads import (
     article,
@@ -203,14 +204,23 @@ async def place_order(
     due_date: date | None,
     note: str | None,
     items: list[tuple[int, int]],
+    acknowledge_short: bool = False,
     background_tasks: BackgroundTasks,
 ) -> ProductionOrder:
-    """A new order with its rows and revision 0; everybody it concerns is told."""
+    """A new order with its rows and revision 0; everybody it concerns is told.
+
+    The stock is checked again here, whatever the form showed: a short answer
+    places the order only with `acknowledge_short` -- the partner pressed
+    «Розмістити попри нестачу» having read the lines.
+    """
     customer = _customer(customer)
     external = _external_number(external_number)
     note_text = _note(note)
     due = _due(due_date)
     cards = await _checked_items(db, items)
+    stock = await order_stock.check(db, _rows(items, cards))
+    if stock["status"] == order_stock.SHORT and not acknowledge_short:
+        raise ConflictError("Складу не вистачає — підтвердіть розміщення попри нестачу")
 
     now = now_kyiv()
     order = ProductionOrder(
@@ -222,7 +232,8 @@ async def place_order(
         placed_by_id=actor.id,
         placed_by_name=actor.full_name,
         placed_at=now,
-        stock_status="unknown",
+        stock_status=stock["status"],
+        stock_report=order_stock.report(stock),
     )
     order.items = [
         ProductionOrderItem(battery_id=battery_id, quantity=quantity, position=index)
@@ -261,7 +272,18 @@ async def place_order(
     if external:
         lines.append(f"Номер замовника: {html.escape(external)}")
     await announce(db, "order_placed", actor, "\n".join(lines), background_tasks)
+    await announce_stock(db, order, stock, None, actor, background_tasks)
     return order
+
+
+def _rows(items: list[tuple[int, int]], cards: dict[int, BatteryConfig]) -> order_stock.Rows:
+    return [(battery_id, quantity, cards[battery_id].name) for battery_id, quantity in items]
+
+
+async def check_draft(db: AsyncSession, items: list[tuple[int, int]]) -> dict[str, Any]:
+    """«Перевірити склад»: the answer for the rows as typed, nothing written."""
+    cards = await _checked_items(db, items)
+    return await order_stock.check(db, _rows(items, cards))
 
 
 async def update_order(
@@ -369,6 +391,12 @@ async def update_order(
         kept.append(row)
     # delete-orphan on the relationship: a row left out of the list is deleted.
     order.items = kept
+    # The answer follows the quantities: a correction upward can make the
+    # order short, and the warehouse hears it the way it heard the placement.
+    stock_before = order.stock_status
+    stock = await order_stock.check(db, _rows(items, cards), order.id)
+    order.stock_status = stock["status"]
+    order.stock_report = order_stock.report(stock)
 
     revision = (
         await db.execute(
@@ -400,7 +428,100 @@ async def update_order(
     if reason:
         lines.append(f"Пояснення: {html.escape(reason)}")
     await announce(db, "order_changed", actor, "\n".join(lines), background_tasks)
+    await announce_stock(db, order, stock, stock_before, actor, background_tasks)
     return order
+
+
+SHORTAGE_NOTE_MAX = 300
+
+
+async def set_shortage(
+    db: AsyncSession,
+    order_id: int,
+    actor: Worker,
+    *,
+    note: str | None,
+    eta: date | None,
+) -> ProductionOrder:
+    """«Довеземо до {dd.mm}: {note}» -- the placer's word on the missing parts.
+
+    Both empty clears it. The date may not be in the past: a promise already
+    broken is not a promise to write down.
+    """
+    text = _text(note, SHORTAGE_NOTE_MAX, f"Примітка до нестачі — до {SHORTAGE_NOTE_MAX} символів")
+    if eta is not None and eta < today_kyiv():
+        raise ValidationError("Дата довезення не може бути в минулому")
+    order = await _locked_order(db, order_id)
+    _assert_placed(order)
+    order.shortage_note = text or None
+    order.shortage_eta = eta
+    if text or eta:
+        when = f"до {day_words(eta)}" if eta else "без дати"
+        words = f"Довезе {when}" + (f": {text}" if text else "")
+    else:
+        words = "Прибрав примітку про довезення"
+    _journal(db, actor, f"Замовлення {order_title(order)}: {words}")
+    await db.commit()
+    return order
+
+
+async def announce_stock(
+    db: AsyncSession,
+    order: ProductionOrder,
+    answer: dict[str, Any],
+    before: str | None,
+    actor: Worker,
+    background_tasks: BackgroundTasks,
+) -> None:
+    """The stock kind a change of answer sends: into short, or out of it to green."""
+    code = order_stock.transition(before, answer["status"])
+    if code is None:
+        return
+    await announce(
+        db, code, actor, html.escape(order_stock.notice(order, answer)), background_tasks
+    )
+
+
+async def recheck_short(
+    db: AsyncSession, actor: Worker, background_tasks: BackgroundTasks
+) -> list[int]:
+    """After an arrival: every order stored short is read again; a green one is said once.
+
+    Any arrival, not only one booked «до замовлення»: a delivery booked plain
+    covers a shortage just as well, and the order should not stay red because
+    the storekeeper did not pick it in the list. The stored status is the
+    latch -- the second arrival finds the order already green and says nothing.
+    """
+    short_orders = list(
+        (
+            await db.execute(
+                select(ProductionOrder)
+                .where(
+                    ProductionOrder.status == "placed",
+                    ProductionOrder.stock_status == order_stock.SHORT,
+                )
+                .options(order_stock.with_items())
+                .with_for_update(of=ProductionOrder)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not short_orders:
+        return []
+    live = await order_stock.answers(db, short_orders)
+    turned: list[tuple[ProductionOrder, dict[str, Any]]] = []
+    for order in short_orders:
+        answer = live[order.id]
+        if answer["status"] == order_stock.SHORT:
+            continue
+        order.stock_status = answer["status"]
+        order.stock_report = order_stock.report(answer)
+        turned.append((order, answer))
+    await db.commit()
+    for order, answer in turned:
+        await announce_stock(db, order, answer, order_stock.SHORT, actor, background_tasks)
+    return [order.id for order, _ in turned]
 
 
 async def cancel_order(

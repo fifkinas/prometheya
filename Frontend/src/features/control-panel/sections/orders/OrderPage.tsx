@@ -26,6 +26,8 @@ import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 
 import { kyivDayClock } from '../production/kyivClock';
+import { amount } from './amount';
+import OrderStockLines from './OrderStockLines';
 import {
     FILE_KIND_WORDS,
     FLOW_STAGES,
@@ -271,6 +273,178 @@ function Files({ order }: { order: OrderDetail }) {
                 </p>
             )}
         </div>
+    );
+}
+
+/** «Довеземо до 15.10.2026: стрічку везе пошта» — the placer's word on the missing parts. */
+function shortageWords(order: OrderDetail): string | null {
+    const { shortage_note: note, shortage_eta: eta } = order;
+    if (!note && !eta) return null;
+    const when = eta ? `Довеземо до ${formatFullDate(eta)}` : 'Довеземо';
+    return note ? `${when}: ${note}` : when;
+}
+
+/**
+ * «Довеземо до» — written inline by whoever may correct the order, read by
+ * everybody. Offered while the order is short or already carries a word; a
+ * green order with nothing said needs no field.
+ */
+function Shortage({ order }: { order: OrderDetail }) {
+    const queryClient = useQueryClient();
+    const [editing, setEditing] = useState(false);
+    const [note, setNote] = useState(order.shortage_note ?? '');
+    const [eta, setEta] = useState(order.shortage_eta ?? '');
+    const [error, setError] = useState<string | null>(null);
+
+    const save = useMutation({
+        mutationFn: (body: { note: string | null; eta: string | null }) =>
+            ordersApi.setShortage(order.id, body),
+        onSuccess: (detail) => {
+            queryClient.setQueryData(orderKeys.one(detail.id), detail);
+            void queryClient.invalidateQueries({ queryKey: orderKeys.all });
+            setEditing(false);
+        },
+        onError: (e) => setError(stationErrorText(e)),
+    });
+
+    const words = shortageWords(order);
+    const mayEdit = order.acts.may_edit;
+    if (!words && !(mayEdit && order.stock?.status === 'short')) return null;
+
+    const open = () => {
+        setError(null);
+        setNote(order.shortage_note ?? '');
+        setEta(order.shortage_eta ?? '');
+        setEditing(true);
+    };
+
+    if (!editing) {
+        return (
+            <div className="flex flex-wrap items-center gap-3">
+                <p className={`m-0 text-sm ${words ? 'font-semibold text-ink' : 'text-ink-muted'}`}>
+                    {words ?? 'Коли довезуть комплектуючі, яких не вистачає, ще не сказано.'}
+                </p>
+                {mayEdit && (
+                    <Button size="sm" variant="outline" onClick={open}>
+                        {words ? 'Змінити' : 'Вказати, коли довеземо'}
+                    </Button>
+                )}
+            </div>
+        );
+    }
+
+    return (
+        <form
+            className="flex flex-col gap-3"
+            onSubmit={(event) => {
+                event.preventDefault();
+                setError(null);
+                save.mutate({ note: note.trim() || null, eta: eta || null });
+            }}
+        >
+            <div className="flex flex-wrap items-end gap-3">
+                <div className="w-48">
+                    <Input
+                        type="date"
+                        label="Довеземо до"
+                        inputSize="sm"
+                        value={eta}
+                        onChange={(e) => setEta(e.target.value)}
+                    />
+                </div>
+                <div className="min-w-0 flex-1 basis-64">
+                    <Input
+                        label="Що і як довеземо"
+                        inputSize="sm"
+                        value={note}
+                        onChange={(e) => setNote(e.target.value)}
+                        hint="Прочитають завод і склад. До 300 символів."
+                    />
+                </div>
+            </div>
+            <div className="flex flex-wrap gap-3">
+                <Button type="submit" size="sm" variant="success" isLoading={save.isPending}>
+                    Зберегти
+                </Button>
+                {words && (
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={save.isPending}
+                        onClick={() => {
+                            setError(null);
+                            save.mutate({ note: null, eta: null });
+                        }}
+                    >
+                        Прибрати
+                    </Button>
+                )}
+                <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={save.isPending}
+                    onClick={() => setEditing(false)}
+                >
+                    Не змінювати
+                </Button>
+            </div>
+            {error && (
+                <p role="alert" className="m-0 text-sm font-semibold text-danger">
+                    {error}
+                </p>
+            )}
+        </form>
+    );
+}
+
+/** What the warehouse booked «до замовлення», newest first as the server sends it. */
+function Arrivals({ order }: { order: OrderDetail }) {
+    if (order.arrivals.length === 0) return null;
+    return (
+        <section aria-label="Надійшло для цього замовлення" className="flex flex-col gap-2">
+            <h4 className="m-0 text-base font-semibold text-ink">Надійшло для цього замовлення</h4>
+            <ul className="m-0 list-none divide-y divide-line p-0">
+                {order.arrivals.map((arrival) => (
+                    <li
+                        key={arrival.id}
+                        className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-sm"
+                    >
+                        <span className="font-semibold text-ink tabular-nums">
+                            {amount(arrival.amount, arrival.unit)}
+                        </span>
+                        <span className="text-ink">{arrival.material}</span>
+                        <span className="text-xs text-ink-subtle">{kyivDayClock(arrival.at)}</span>
+                        {arrival.comment && (
+                            <span className="basis-full text-ink-muted">{arrival.comment}</span>
+                        )}
+                    </li>
+                ))}
+            </ul>
+        </section>
+    );
+}
+
+/**
+ * «Склад» on the order page («У-6»): the live answer while the order is in
+ * work, the placer's «Довеземо до», and the deliveries booked for it. A
+ * shipped or cancelled order keeps only what arrived.
+ */
+function StockCard({ order }: { order: OrderDetail }) {
+    if (order.stock === null && order.arrivals.length === 0) return null;
+    return (
+        <Card padding="lg" className="min-w-0">
+            <CardHeader
+                title="Склад"
+                subtitle="Комплектуючі на це замовлення — за карткою кожного виробу (Батареї → картка → Комплектуючі)."
+            />
+            <div className="flex flex-col gap-5">
+                {order.stock && <OrderStockLines answer={order.stock} withWrittenOff />}
+                {order.status === 'placed' && <Shortage order={order} />}
+                <Arrivals order={order} />
+            </div>
+        </Card>
     );
 }
 
@@ -525,6 +699,8 @@ export default function OrderPage({
                 </div>
                 <ItemsTable order={order} />
             </Card>
+
+            <StockCard order={order} />
 
             <Card padding="lg" className="min-w-0">
                 <CardHeader title="Файли" subtitle="Накладна першою." />

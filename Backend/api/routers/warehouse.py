@@ -6,7 +6,7 @@ from core.schemas import BatterySpecCreate, MaterialCreate, MaterialTxCreate
 from core.security import Permission, RequirePermission
 from database.config import get_db
 from database.models import Worker
-from services import warehouse_service
+from services import order_service, order_stock, warehouse_service
 from services.ws_manager import manager
 
 router = APIRouter(tags=["Warehouse"])
@@ -59,7 +59,22 @@ async def add_transaction(
     new_stock = await warehouse_service.process_transaction(db, data, background_tasks)
     # Stock levels are visible on the director's dashboard -- let it refresh without waiting.
     await manager.notify_dashboard("warehouse")
+    # An arrival may cover an order's shortage («У-6»): the orders stored short
+    # are read again, and one that turned green is said once.
+    if data.tx_type == "IN" and await order_service.recheck_short(
+        db, current_user, background_tasks
+    ):
+        await manager.notify_dashboard("orders")
     return {"status": "success", "new_stock": new_stock}
+
+
+@router.get("/arrival-orders")
+async def get_arrival_orders(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE)),
+):
+    """«До замовлення»: the orders in work, with what each is short of by material."""
+    return {"status": "success", "data": await order_stock.arrival_orders(db)}
 
 
 @router.get("/specs")

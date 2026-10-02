@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
@@ -7,13 +7,25 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import WarehouseTab from './WarehouseTab';
 import { adminApi, type StaffMember } from '@/api/admin.api';
-import type { Material } from '@/api/director.api';
+import { directorApi, type Material } from '@/api/director.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
 // `selectForemen` is the subject, so it is kept: only the request is faked.
 vi.mock('@/api/admin.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/admin.api')>();
     return { ...actual, adminApi: { ...actual.adminApi, getStaff: vi.fn() } };
+});
+
+vi.mock('@/api/director.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/director.api')>();
+    return {
+        ...actual,
+        directorApi: {
+            ...actual.directorApi,
+            addTransaction: vi.fn(),
+            getArrivalOrders: vi.fn(),
+        },
+    };
 });
 
 // The material editor pulls in the media panel and the kinds dictionary, and
@@ -127,5 +139,61 @@ describe('WarehouseTab issue-to list', () => {
         renderTab([staffMember({ id: 2, system_role: 'sub_admin' })]);
 
         expect(await issueToOptions()).toEqual(['Не обрано (Без підтвердження)']);
+    });
+});
+
+/**
+ * «До замовлення» on a receipt («У-6», 02.10.2026): the orders short of this
+ * very material first, with how much; the pick rides the receipt as its
+ * `order_id`; an issue never offers it.
+ */
+describe('WarehouseTab receipt to an order', () => {
+    beforeEach(() => {
+        vi.mocked(directorApi.getArrivalOrders).mockResolvedValue([
+            { id: 11, customer: 'ТОВ «Дніпро-Енерго»', due_date: '2026-10-10', short: {} },
+            {
+                id: 12,
+                customer: 'ТОВ «Дніпро-Енерго»',
+                due_date: '2026-10-20',
+                short: { '3': 44.4 },
+            },
+        ]);
+        vi.mocked(directorApi.addTransaction).mockResolvedValue({});
+    });
+
+    it('lists the short order first and books the receipt to the one picked', async () => {
+        const user = userEvent.setup();
+        renderTab([]);
+        await user.click(screen.getByRole('button', { name: /Прийом/ }));
+
+        const select = await screen.findByLabelText(/До замовлення/);
+        expect(Array.from(select.querySelectorAll('option')).map((o) => o.textContent)).toEqual([
+            'Без замовлення',
+            '№ 12 · ТОВ «Дніпро-Енерго» — не вистачає 44,4 м',
+            '№ 11 · ТОВ «Дніпро-Енерго»',
+        ]);
+        await user.selectOptions(select, '12');
+        await user.type(screen.getByLabelText('Кількість'), '50');
+        await user.click(screen.getByRole('button', { name: 'Підтвердити' }));
+
+        await waitFor(() =>
+            expect(directorApi.addTransaction).toHaveBeenCalledWith(
+                3,
+                50,
+                'IN',
+                'Прихід від постачальника',
+                undefined,
+                12,
+            ),
+        );
+    });
+
+    it('an issue offers no order and sends none', async () => {
+        const user = userEvent.setup();
+        renderTab([]);
+        await user.click(screen.getByRole('button', { name: /Видача/ }));
+        await screen.findByLabelText(/Кому видаємо/);
+        expect(screen.queryByLabelText(/До замовлення/)).not.toBeInTheDocument();
+        expect(directorApi.getArrivalOrders).not.toHaveBeenCalled();
     });
 });
