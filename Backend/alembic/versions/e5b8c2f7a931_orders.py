@@ -201,6 +201,16 @@ FK_TX_UNIT = "fk_material_transactions_unit"
 IX_TX_ORDER = "ix_material_transactions_order_id"
 IX_TX_UNIT = "ix_material_transactions_unit_id"
 
+# «У-5a», added in place while this file is unshipped: the assembly and the
+# testing norms beside `norm` (soldering) and `norm_weld` (welding), so the
+# norm clock counts down for everybody who scans. NULL is «не задана», the
+# rule `ck_battery_configs_norm_weld` set for welding.
+CONFIGS = "battery_configs"
+STAGE_NORMS = [
+    ("norm_assemble", "ck_battery_configs_norm_assemble", "збирання"),
+    ("norm_test", "ck_battery_configs_norm_test", "ВТК"),
+]
+
 
 def _table_exists(conn, table: str) -> bool:
     return bool(conn.execute(sa.text("SELECT to_regclass(:t) IS NOT NULL"), {"t": table}).scalar())
@@ -326,6 +336,7 @@ def upgrade() -> None:
     _pick_mode(conn)
     _warehouse_settings(conn)
     _transactions(conn)
+    _stage_norms(conn)
 
 
 def _external_flag(conn) -> None:
@@ -826,6 +837,32 @@ def _transactions(conn) -> None:
         )
 
 
+def _stage_norms(conn) -> None:
+    """Two more norms on the card, empty until the director types them."""
+    for column, check, label in STAGE_NORMS:
+        kind = _column_type(conn, CONFIGS, column)
+        if kind is None:
+            op.execute(f"ALTER TABLE {CONFIGS} ADD COLUMN {column} INTEGER")
+        elif kind != "integer":
+            op.execute(
+                f"ALTER TABLE {CONFIGS} ALTER COLUMN {column} TYPE INTEGER USING "
+                f"CASE WHEN trim({column}::text) ~ '^[0-9]{{1,9}}$' "
+                f"THEN trim({column}::text)::integer END"
+            )
+        # A zero or a negative norm is a norm nobody stands behind: «не задана».
+        cleared = _changed(
+            conn,
+            f"UPDATE {CONFIGS} SET {column} = NULL WHERE {column} IS NOT NULL AND {column} <= 0",
+        )
+        if cleared:
+            print(f"[МІГРАЦІЯ] Норм {label}, що не були більші за нуль, знято: {cleared}")
+        _drop_constraint(CONFIGS, check)
+        op.execute(
+            f"ALTER TABLE {CONFIGS} ADD CONSTRAINT {check} CHECK ({column} IS NULL OR {column} > 0)"
+        )
+        print(f"[МІГРАЦІЯ] Норма {label} на картці батареї — порожня, доки її не введуть")
+
+
 # ==============================================================================
 # downgrade
 # ==============================================================================
@@ -833,6 +870,13 @@ def _transactions(conn) -> None:
 
 def downgrade() -> None:
     conn = op.get_bind()
+
+    for column, check, label in STAGE_NORMS:
+        if _column_type(conn, CONFIGS, column) is not None:
+            typed = _count(conn, f"SELECT count(*) FROM {CONFIGS} WHERE {column} IS NOT NULL")
+            print(f"[МІГРАЦІЯ] Норм {label}, введених на картках, буде втрачено: {typed}")
+        _drop_constraint(CONFIGS, check)
+        op.execute(f"ALTER TABLE {CONFIGS} DROP COLUMN IF EXISTS {column}")
 
     for column, fk, index, label in (
         ("order_id", FK_TX_ORDER, IX_TX_ORDER, "замовлень"),

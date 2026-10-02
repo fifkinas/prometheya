@@ -254,6 +254,8 @@ CONSTRAINT_MESSAGES = {
     "і цифр, наприклад «21700» або «SHP320»",
     "ck_battery_configs_revision": "Ревізія — від 01 до 99",
     "ck_battery_configs_norm_weld": "Норма зварювання має бути більшою за нуль або порожньою",
+    "ck_battery_configs_norm_assemble": "Норма збирання має бути більшою за нуль або порожньою",
+    "ck_battery_configs_norm_test": "Норма ВТК має бути більшою за нуль або порожньою",
     "ck_battery_configs_text_no_newlines": "Опис картки не може містити перенос рядка",
     "ck_battery_configs_wire_length": "Довжина силового проводу має бути більшою за нуль "
     "або порожньою",

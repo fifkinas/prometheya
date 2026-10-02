@@ -1941,6 +1941,12 @@ class BatteryConfig(Base):
     # it. NULL means «не задана», and the journal sentence says that rather
     # than printing a number nobody stands behind.
     norm_weld: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The assembly and the testing norms («У-5a», 02.10.2026), by the same
+    # rule: NULL until somebody types a measured figure, so the norm clock of
+    # a holder setter or a tester says «не задано» rather than counting down
+    # from a number nobody stands behind.
+    norm_assemble: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    norm_test: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # The six catalogue fields a director types by hand. They ship empty and
     # stay empty: the workbook they were specified against never arrived
@@ -2090,6 +2096,10 @@ class BatteryConfig(Base):
             name="ck_battery_configs_revision",
         ),
         CheckConstraint("norm_weld IS NULL OR norm_weld > 0", name="ck_battery_configs_norm_weld"),
+        CheckConstraint(
+            "norm_assemble IS NULL OR norm_assemble > 0", name="ck_battery_configs_norm_assemble"
+        ),
+        CheckConstraint("norm_test IS NULL OR norm_test > 0", name="ck_battery_configs_norm_test"),
         # EZPL is a line protocol and every one of these six can reach a label
         # field, so the rule belongs here and not only in the payload model —
         # the same argument as `ck_battery_label_lines_no_newlines`. A NULL

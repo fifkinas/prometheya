@@ -2369,7 +2369,8 @@ INSERT INTO print_agents (id, hostname, registered_by_name) VALUES (9904, 'stati
 # one empty, one past 5 MiB and one homeless. The pick mode as a sentence, the
 # warehouse settings as two rows with the write-off switched on in Ukrainian,
 # and three warehouse arrivals: one booked for an order, one whose order is a
-# word, one whose order and pack are not there.
+# word, one whose order and pack are not there. The assembly norm typed as
+# text on the two cards: « 40 » and a zero («У-5a»).
 # --------------------------------------------------------------------------
 ORDERS_BY_HAND = """
 INSERT INTO battery_configs (id, name, norm, is_active) VALUES
@@ -2449,6 +2450,10 @@ INSERT INTO material_transactions (id, material_id, amount, tx_type, order_id, u
     (9681, 9681, 40.0, 'IN', '9961', NULL),
     (9682, 9681, 10.0, 'IN', 'ORD-1', NULL),
     (9683, 9681, 5.0, 'IN', '55555', 4444444);
+
+ALTER TABLE battery_configs ADD COLUMN norm_assemble TEXT;
+UPDATE battery_configs SET norm_assemble = ' 40 ' WHERE id = 9981;
+UPDATE battery_configs SET norm_assemble = '0' WHERE id = 9982;
 """
 
 # Planted at head so the way down has something to count: a customer and a due
@@ -2459,6 +2464,7 @@ UPDATE production_orders SET customer = 'ТОВ «Дніпро-Акум»', exte
     due_date = '2026-10-20' WHERE id = 9964;
 UPDATE production_settings SET assembly_pick_mode = 'order';
 UPDATE warehouse_settings SET auto_spend_by_scan = true;
+UPDATE battery_configs SET norm_test = 30 WHERE id = 9981;
 INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, specialization,
                      granted_permissions) VALUES
     (9966, 'Партнер Із Дніпра', 'U966',
@@ -7111,6 +7117,21 @@ def verify_orders(conn: psycopg.Connection, log: str) -> None:
     )
     conn.execute("DELETE FROM material_transactions WHERE id = 9689")
 
+    check(
+        one("SELECT norm_assemble FROM battery_configs WHERE id = 9981") == 40
+        and one("SELECT norm_assemble IS NULL FROM battery_configs WHERE id = 9982")
+        and one("SELECT count(*) FROM battery_configs WHERE norm_test IS NOT NULL") == 0
+        and "Норм збирання, що не були більші за нуль, знято: 1" in log
+        and "Норма ВТК на картці батареї — порожня, доки її не введуть" in log,
+        "the assembly norm typed as text is read as a number, the zero is «не задана», "
+        "and the testing norm opens empty (У-5a)",
+    )
+    check(
+        refused(conn, "UPDATE battery_configs SET norm_assemble = 0 WHERE id = 9981")
+        and refused(conn, "UPDATE battery_configs SET norm_test = -1 WHERE id = 9981"),
+        "from here on an assembly or a testing norm is above zero or empty",
+    )
+
 
 def verify_orders_downgrade(conn: psycopg.Connection, log: str | None = None) -> None:
     """Read twice: at BEFORE_ORDERS with the log at hand, and at the bottom."""
@@ -7131,6 +7152,8 @@ def verify_orders_downgrade(conn: psycopg.Connection, log: str | None = None) ->
         and column("material_transactions", "unit_id") == 0
         and column("production_settings", "assembly_pick_mode") == 0
         and column("roles", "is_external") == 0
+        and column("battery_configs", "norm_assemble") == 0
+        and column("battery_configs", "norm_test") == 0
         and one(
             "SELECT count(*) FROM role_permissions WHERE permission_code = 'assign_external_posts'"
         )
@@ -7153,6 +7176,11 @@ def verify_orders_downgrade(conn: psycopg.Connection, log: str | None = None) ->
         "Прив'язок складських рухів до замовлень буде втрачено: 1" in log
         and "Прив'язок складських рухів до виробів буде втрачено: 0" in log,
         "the arrival booked for an order is counted before the link goes",
+    )
+    check(
+        "Норм збирання, введених на картках, буде втрачено: 1" in log
+        and "Норм ВТК, введених на картках, буде втрачено: 1" in log,
+        "the assembly and testing norms typed on the cards are counted before they go",
     )
     check(
         "Списання за сканами було увімкнено — у старій версії склад знову списує книга бригадира"

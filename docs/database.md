@@ -1994,6 +1994,13 @@ stub that nothing wrote.
   booked for an order — and **`unit_id`** (`fk_material_transactions_unit` →
   `battery_units`, SET NULL, partial `ix_material_transactions_unit_id`) — the
   pack a scan wrote a component off for.
+- **`battery_configs.norm_assemble`** and **`norm_test`** (INTEGER NULL,
+  `ck_battery_configs_norm_assemble` / `_norm_test`: NULL or > 0) — the
+  assembly and the testing norms beside `norm` (soldering) and `norm_weld`
+  («У-5a», added to this file in place on 03.10.2026 while it was unshipped).
+  NULL is «не задана»; a hand-typed text column is read as a number, and a zero
+  or a negative figure is cleared and counted. The downgrade counts the norms
+  typed on the cards before it drops them.
 
 **Adoption.** A stub whose states were typed in words: `active` becomes
 `placed`, the words for shipped and cancelled are read as what they mean, and
