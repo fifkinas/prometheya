@@ -39,6 +39,7 @@ from core.errors import DomainError
 from core.log_context import log_context
 from core.logger import logger
 from core.observability import init_sentry
+from core.origin import CORS_ORIGINS, FOREIGN_ORIGIN_DETAIL, UNSAFE_METHODS, foreign_origin
 from core.printer_registry import refresh_printers
 from core.role_registry import refresh_roles
 from core.security import (
@@ -608,6 +609,28 @@ async def integrity_error_handler(request: Request, exc: IntegrityError) -> JSON
 
 
 @app.middleware("http")
+async def refuse_foreign_writes(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    # «M2-20e»: a write made by a page of another site is refused before any
+    # route runs (core/origin.py says why and what passes). Declared first so
+    # it sits innermost: the refusal still gets the headers and the request id
+    # the two middlewares below add.
+    if request.method in UNSAFE_METHODS and foreign_origin(
+        request.headers.get("origin"), request.headers.get("host")
+    ):
+        logger.warning(
+            "[ORIGIN] Відмовлено %s %s: Origin %s, Host %s",
+            request.method,
+            request.url.path,
+            request.headers.get("origin"),
+            request.headers.get("host"),
+        )
+        return JSONResponse(status_code=403, content={"detail": FOREIGN_ORIGIN_DETAIL})
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def security_headers(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
@@ -638,32 +661,6 @@ async def tag_request_logs(
     return response
 
 
-# The list of allowed origins comes from the environment (CORS_ORIGINS, comma-separated).
-# The defaults cover local development only (Vite serves 5173, the built
-# frontend in Docker serves 3000) — production must configure its own list.
-DEFAULT_CORS_ORIGINS = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "http://localhost:3000",
-    "http://192.168.0.109:3000",
-]
-_cors_env = os.getenv("CORS_ORIGINS", "")
-CORS_ORIGINS = [o.strip() for o in _cors_env.split(",") if o.strip()]
-if not CORS_ORIGINS:
-    if os.getenv("APP_ENV", "").lower() == "production":
-        # Fail closed (audit F-8): a forgotten CORS_ORIGINS used to fall back
-        # to the localhost list above, so any site on a developer's machine
-        # could call the factory API with credentials. With no allowed origin
-        # the same-origin SPA keeps working — CORS never applies to it.
-        logger.critical(
-            "[CORS] CORS_ORIGINS порожній у продакшні — сторонні origin заборонено всі "
-            "(fail closed). Задайте CORS_ORIGINS у GitHub Variables."
-        )
-    else:
-        CORS_ORIGINS = DEFAULT_CORS_ORIGINS
-
-logger.info(f"[CORS] Дозволені origin: {', '.join(CORS_ORIGINS) or '(жодного)'}")
-
 # FRONTEND_URL is what every Telegram link points at. Telegram validates
 # inline-button URLs and refuses private hosts (BUTTON_URL_INVALID) — and it
 # refuses the WHOLE message, so «Бригадир зберіг звіт» disappeared together
@@ -691,8 +688,11 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    # Narrowed to what the frontend sends («M2-20e»): its client sets
+    # Content-Type and nothing else, and every other header a browser adds
+    # is safelisted.
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Content-Type"],
 )
 
 app.include_router(auth.router)

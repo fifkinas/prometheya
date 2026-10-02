@@ -284,6 +284,37 @@ allowed for the hairpin case above; `95.46.0.0/16` is not.
 
 Setup order, port forwarding and rollback: `docs/https-runbook.md`.
 
+### A write from another site («M2-20e», 03.10.2026)
+
+CORS decides what a page of another site may *read*; it never stopped one from
+*sending*. A form or a `fetch(…, {mode: "no-cors"})` on any site can POST here,
+and the browser decides by itself which cookies go with it. `SameSite=lax` keeps
+the session cookie off such a POST today; `core/origin.py` is the second layer.
+
+- **Writes.** The `refuse_foreign_writes` middleware (`main.py`) answers 403
+  «Запит прийшов з чужого сайту. Відкрийте сайт заводу за його адресою і повторіть
+  дію.» to a POST, PUT, PATCH or DELETE whose `Origin` is neither this host nor a
+  `CORS_ORIGINS` entry — before any route runs, cookie or not (simpler than asking
+  which cookie a request carries, and nothing legitimate is refused by it). The
+  refusal still carries the security headers and the request id: the middleware
+  is declared first, so it sits innermost.
+- **The socket.** `/ws` closes with 1008 before `accept` on the same rule — a
+  page of another site cannot open the socket with the cookies the browser holds
+  for us (cross-site socket hijacking).
+- **What passes.** A request without `Origin`: the station agent, curl, the test
+  client and the server's own jobs send none, and a browser always sends one on a
+  write from a page. GET is left to CORS. "This host" is compared by **hostname
+  only**: nginx forwards `Host: $host`, which has no port, while a page served on
+  `http://192.168.0.109:3000` puts the port in its `Origin`. The Vite dev server
+  passes through `CORS_ORIGINS` (its proxy rewrites `Host`).
+- **Refused on sight.** `Origin: null` (a sandboxed frame, a file, a redirect
+  across sites) and a missing `Host`.
+
+CORS itself was narrowed in the same change: `allow_methods` to the five the
+frontend uses, `allow_headers` to `Content-Type` — the client sets nothing else,
+and every other header a browser adds is safelisted. The allowed-origin list and
+its fail-closed rule (audit F-8) moved from `main.py` to `core/origin.py` with it.
+
 ## The kiosk password — the second gate, for inside the plant
 
 The LAN policy answers "is this device inside the plant". It cannot answer "is

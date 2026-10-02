@@ -208,6 +208,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/logger.py` — the shared rotating-file and console logger
 - `Backend/core/material_looks.py` — pure: repairing the materials a CAD exporter renders wrong — `apply_looks`, `split_by_layer`
 - `Backend/core/netpolicy.py` — pure: whether a request came from the factory network — `require_factory_lan`
+- `Backend/core/origin.py` — the CORS list and the refusal of a write made by a page of another site — `foreign_origin`, `CORS_ORIGINS`
 - `Backend/core/eta.py` — pure: an order's bar by stage weights and its date from each article's standard time and the queue ahead — `weighted_percent`, `passed`, `standard_time`, `estimate_queue`, `working_day_after`
 - `Backend/core/tempo.py` — pure: a day's scans cut into runs, the median between them and the breaks it cuts out — `person_tempo`, `marked_intervals`, `summarise`
 - `Backend/core/norms.py` — pure: percent of norm, over-norm units, the bonus, the clock to the norm and the day in segments — `percent_of_norm`, `over_norm_units`, `norm_clock`

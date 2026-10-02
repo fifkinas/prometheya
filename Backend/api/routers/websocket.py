@@ -16,6 +16,7 @@ from core.netpolicy import STATION_LOCKED_DETAIL as _STATION_LOCKED
 from core.netpolicy import STATION_OFF_LAN_DETAIL as _STATION_OFF_LAN
 from core.netpolicy import STATION_STALE_COOKIE_DETAIL as _STATION_STALE_COOKIE
 from core.netpolicy import connection_on_factory_lan
+from core.origin import foreign_origin
 from core.ratelimit import client_ip
 from core.schemas import PrintRequest
 from core.security import (
@@ -257,6 +258,15 @@ async def websocket_endpoint(websocket: WebSocket):
     # stable handle for one kiosk's story in the log. No reset: the tag dies
     # with this handler's task.
     log_context.set(f"ws:{secrets.token_hex(4)}")
+
+    # «M2-20e»: a page of another site may not open this socket with the
+    # cookies the browser holds for us (cross-site socket hijacking). A
+    # browser always sends Origin on the handshake; the rule is the HTTP one.
+    origin = websocket.headers.get("origin")
+    if foreign_origin(origin, websocket.headers.get("host")):
+        logger.warning("[WS] Відмовлено: Origin %s, Host %s", origin, websocket.headers.get("host"))
+        await websocket.close(code=1008)
+        return
 
     # «К-N15»: a socket carrying a live view-as cookie is refused outright.
     # The mode is GET-only and a socket is not a GET — it subscribes, it
