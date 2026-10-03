@@ -163,6 +163,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/role_service.py` — the permission bundles themselves, and who may edit one — `create_role`, `update_role`, `list_roles`
 - `Backend/services/scheduler_service.py` — every background job, registered and guarded in one place — `start_scheduler`, `job_guard`
 - `Backend/services/self_attendance.py` — marking one's own day, and who is allowed to — `may_mark_self`
+- `Backend/services/self_mark_repair.py` — closing the drafts «ДФ-1» left behind, run by hand through `scripts/repair_self_marked_drafts.py` — `plan_repair`, `apply_repair`
 - `Backend/services/self_production.py` — what a person may see about their own scanned day — `own_production`
 - `Backend/services/self_profile.py` — what a person may change about their own account — `own_profile`
 - `Backend/services/session_cleanup.py` — the nightly purge of old session rows
