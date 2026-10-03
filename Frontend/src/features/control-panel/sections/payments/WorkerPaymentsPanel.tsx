@@ -11,12 +11,12 @@ import {
     WEEKDAY_LABELS,
     dayMonth,
     hours,
-    money,
     monthLabel,
     monthStart,
     monthWeeks,
     shiftMonth,
 } from '@/features/control-panel/sections/payments/payments.utils';
+import { money, ratePair } from '@/lib/money';
 import { formatFullDate, todayLocalISO } from '@/lib/date';
 
 interface WorkerPaymentsPanelProps {
@@ -182,8 +182,9 @@ export default function WorkerPaymentsPanel({
                 <span>
                     {data.worker.full_name}, з {formatFullDate(dates[0] ?? '')} по{' '}
                     {formatFullDate(dates[dates.length - 1] ?? '')}
-                    {selectedDays.length > 0 && ' (лише обрані дні)'}. Ставки {effectiveHigh} /{' '}
-                    {effectiveLow} ₴ за годину. Суму порахує сервер за посадою кожного дня.
+                    {selectedDays.length > 0 && ' (лише обрані дні)'}. Ставки{' '}
+                    {ratePair(effectiveHigh, effectiveLow)}. Суму порахує сервер за посадою кожного
+                    дня.
                 </span>
             ),
             confirmLabel: 'Оплатити',

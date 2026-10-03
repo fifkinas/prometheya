@@ -72,7 +72,7 @@ describe('the norm clock in words («У-5»)', () => {
 
         expect(clockLines(over, true).details).toEqual([
             'понад норму: 3 шт',
-            'премія ≈ ₴45 — показ, не нарахування',
+            'премія ≈ 45\u00A0₴ — показ, не нарахування',
         ]);
         expect(clockLines(over, false).details).toEqual(['понад норму: 3 шт']);
     });

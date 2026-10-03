@@ -23,6 +23,7 @@ import type {
     BatteryRoleBonusInput,
 } from '@/api/director.api';
 import type { BatteryLabelKind } from '@/api/staff.api';
+import { kopecksFromInput } from '@/lib/money';
 
 /** What the plant weighs batteries in, and what an empty card starts on. */
 export const DEFAULT_UNIT = 'кг';
@@ -122,37 +123,6 @@ export const parseCount = (raw: string): number | null => {
     if (!digits) return null;
     return parseInt(digits, 10);
 };
-
-/** Digits and at most two decimals — hryvnia as the owner writes them, «20,50». */
-export const parseMoney = (raw: string): string => {
-    const [whole = '', ...fraction] = raw
-        .replace(/[^\d.,]/g, '')
-        .replace(/\./g, ',')
-        .split(',');
-    if (!fraction.length) return whole;
-    return `${whole},${fraction.join('').slice(0, 2)}`;
-};
-
-/**
- * «20,50» as the 2050 kopecks the column holds.
- *
- * Whole and fraction added as integers rather than multiplied as a float:
- * `0.07 * 100` is 7.000000000000001 in this language, and a currency that
- * rounds on the way in is how a fortnight's total ends a kopeck away from the
- * sum of its days.
- */
-export const moneyToKopecks = (raw: string): number | null => {
-    const text = parseMoney(raw);
-    if (text === '' || text === ',') return null;
-    const [whole = '', fraction = ''] = text.split(',');
-    return Number(whole || '0') * 100 + Number(fraction.padEnd(2, '0'));
-};
-
-/** 2050 back as «20,50», and 1200 as «12» — kopecks only when there are any. */
-export const kopecksToMoney = (kopecks: number): string =>
-    kopecks % 100 === 0
-        ? String(Math.trunc(kopecks / 100))
-        : `${Math.trunc(kopecks / 100)},${String(kopecks % 100).padStart(2, '0')}`;
 
 /** One typed line, or null — the shape the six description columns read. */
 const orNull = (raw: string): string | null => raw.trim() || null;
@@ -301,7 +271,7 @@ export const toBonusInputs = (rows: BonusRow[]): BatteryRoleBonusInput[] =>
     rows
         .map((row) => ({
             specialization_code: row.specialization_code,
-            bonus_kopecks: moneyToKopecks(row.amount) ?? 0,
+            bonus_kopecks: kopecksFromInput(row.amount) ?? 0,
         }))
         .filter((row) => row.bonus_kopecks > 0);
 

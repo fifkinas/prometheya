@@ -76,6 +76,30 @@ export default defineConfig([
         },
     },
     {
+        // «Ж-1d» (03.10.2026): one money format for the whole site. Three
+        // formatters and six hand-written «…₴» strings had drifted apart
+        // («12 480 ₴», «₴1 500», «1583200₴», «грн/год» beside «₴»); a sum or a
+        // unit is now written only by src/lib/money.ts. Comments are not
+        // literals, so a comment may still quote «12 480 ₴». Tests assert the
+        // rendered text and are exempt.
+        files: ['src/**/*.{ts,tsx}'],
+        ignores: ['src/lib/money.ts', '**/*.test.{ts,tsx}', 'src/test/**'],
+        rules: {
+            'no-restricted-syntax': [
+                'error',
+                ...[
+                    'Literal[value=/₴|грн/]',
+                    'TemplateElement[value.raw=/₴|грн/]',
+                    'JSXText[value=/₴|грн/]',
+                ].map((selector) => ({
+                    selector,
+                    message:
+                        'Money is written by @/lib/money (money, moneyFromKopecks, ratePair, PER_HOUR, PER_UNIT); «₴» and «грн» do not belong in a string literal.',
+                })),
+            ],
+        },
+    },
+    {
         // Tests assert against fixtures they created one line earlier: `!` on a
         // just-queried element, empty stubs for listener interfaces, and any-typed
         // mocks are the working idiom, not a hazard. Production code keeps all

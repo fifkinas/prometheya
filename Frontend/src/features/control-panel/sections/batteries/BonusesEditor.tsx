@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Input } from '@/components/ui';
 import { staffApi } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
-import { parseMoney, type BonusRow } from '@/features/control-panel/sections/batteries/cardDraft';
+import type { BonusRow } from '@/features/control-panel/sections/batteries/cardDraft';
+import { PER_UNIT, moneyInput } from '@/lib/money';
 
 interface BonusesEditorProps {
     rows: BonusRow[];
@@ -73,13 +74,13 @@ export default function BonusesEditor({ rows, onChange }: BonusesEditorProps) {
                     </span>
                     <div className="w-32 shrink-0">
                         <Input
-                            {...(index === 0 ? { label: '₴ за одиницю' } : {})}
-                            aria-label={`Надбавка, ₴ за одиницю: ${post.label}`}
+                            {...(index === 0 ? { label: PER_UNIT } : {})}
+                            aria-label={`Надбавка, ${PER_UNIT}: ${post.label}`}
                             inputSize="sm"
                             type="tel"
                             inputMode="decimal"
                             value={amountOf(post.code)}
-                            onChange={(e) => set(post.code, parseMoney(e.target.value))}
+                            onChange={(e) => set(post.code, moneyInput(e.target.value))}
                         />
                     </div>
                 </div>

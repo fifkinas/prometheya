@@ -41,11 +41,11 @@ import {
     emptyArticleDraft,
     type ArticleDraft,
 } from '@/features/control-panel/sections/batteries/articleDraft';
+import { inputFromKopecks } from '@/lib/money';
 import {
     buildPayload,
     draftFromCard,
     emptyCardDraft,
-    kopecksToMoney,
     parseCount,
     parseLengthCm,
     parseWeight,
@@ -306,7 +306,7 @@ export default function BatteryCardModal({
         bonusDraft ??
         (details?.bonuses ?? []).map((row) => ({
             specialization_code: row.specialization_code,
-            amount: kopecksToMoney(row.bonus_kopecks),
+            amount: inputFromKopecks(row.bonus_kopecks),
         }));
 
     const componentInputs = toComponentInputs(componentRows);

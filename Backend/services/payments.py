@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from core.errors import ConflictError, NotFoundError, ValidationError
+from core.money import hryvnia, rate_pair
 from core.post_groups import POST_GROUP_LABELS
 from core.timeutils import today_kyiv
 from database.models import (
@@ -121,7 +122,7 @@ async def set_rates(db: AsyncSession, rate_high: int, rate_low: int, actor: Work
             admin_name=actor.full_name,
             action_type="Оплати",
             description=(
-                f"Змінено ставки ЗП: {was_high}/{was_low} → {rate_high}/{rate_low} грн за годину"
+                f"Змінено ставки ЗП: {rate_pair(was_high, was_low)} → {rate_pair(rate_high, rate_low)}"
             ),
         )
     )
@@ -446,7 +447,7 @@ async def pay_days(
     )
     settled = (
         f"Оплачено '{worker.full_name}': {len(wanted)} дн. за {period}, "
-        f"{total} ₴ (ставки {rate_high}/{rate_low} ₴/год)"
+        f"{hryvnia(total)} (ставки {rate_pair(rate_high, rate_low)})"
     )
     db.add(
         AdminActionLog(
@@ -506,7 +507,7 @@ async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
     await db.delete(payout)
     voided = (
         f"Скасував виплату №{payout_id} '{worker_name}': "
-        f"{days_count} дн., {total} ₴ — дні повернуто в борг"
+        f"{days_count} дн., {hryvnia(total)} — дні повернуто в борг"
     )
     db.add(
         AdminActionLog(
@@ -524,12 +525,12 @@ async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
     )
     await db.commit()
     logger.info(
-        "[ОПЛАТИ] %s скасував виплату №%s працівнику %s (%s дн., %s ₴)",
+        "[ОПЛАТИ] %s скасував виплату №%s працівнику %s (%s дн., %s)",
         actor.full_name,
         payout_id,
         worker_name,
         days_count,
-        total,
+        hryvnia(total),
     )
     return {"payout_id": payout_id, "days": days_count, "total_amount": total}
 

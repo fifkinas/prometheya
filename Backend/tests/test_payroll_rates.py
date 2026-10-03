@@ -153,8 +153,8 @@ async def test_changing_the_rates_records_both_pairs(db, make_worker):
     assert entry is not None
     # What it was, not only what it is. The screen already answers
     # «скільки зараз»; the journal is read for the other half.
-    assert "180/150" in entry.description
-    assert "190/155" in entry.description
+    # «Ж-1d»: the pair as every screen writes it — hard spaces, one sign.
+    assert "180\u00a0/\u00a0150\u00a0₴/год → 190\u00a0/\u00a0155\u00a0₴/год" in entry.description
 
 
 async def test_saving_the_same_pair_writes_no_journal_line(db, make_worker):

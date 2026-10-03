@@ -3,8 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
     buildPayload,
     emptyCardDraft,
-    kopecksToMoney,
-    moneyToKopecks,
     cmToMm,
     mmToCm,
     parseCount,
@@ -149,22 +147,6 @@ describe('what a person types into a number', () => {
         expect(parseCount('')).toBeNull();
         expect(parseCount('0')).toBeNull();
         expect(parseCount('90')).toBe(90);
-    });
-
-    it('carries hryvnia to kopecks without a float in the way', () => {
-        // `0.07 * 100` is 7.000000000000001 in this language, and a currency
-        // that rounds on the way in is how a fortnight's total ends a kopeck
-        // away from the sum of its days.
-        expect(moneyToKopecks('0,07')).toBe(7);
-        expect(moneyToKopecks('20,50')).toBe(2050);
-        expect(moneyToKopecks('12')).toBe(1200);
-        expect(moneyToKopecks('')).toBeNull();
-    });
-
-    it('shows kopecks back only when there are any', () => {
-        expect(kopecksToMoney(2050)).toBe('20,50');
-        expect(kopecksToMoney(1200)).toBe('12');
-        expect(kopecksToMoney(7)).toBe('0,07');
     });
 });
 

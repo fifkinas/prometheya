@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { directorApi, type SalaryRun } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import { formatMarkClock } from '@/features/control-panel/sections/director.utils';
+import { money, ratePair } from '@/lib/money';
 
 /** «01.08 — 31.08», the way the period is written on the sheet's own title. */
 const period = (run: SalaryRun) => {
@@ -66,12 +67,13 @@ export default function SalaryRunsList() {
                 {runs.map((run) => (
                     <li key={run.id} className="text-sm">
                         <p className="font-semibold text-ink">
-                            {period(run)} — {run.rate_high}₴ / {run.rate_low}₴
+                            {period(run)} — {ratePair(run.rate_high, run.rate_low)}
                         </p>
                         <p className="text-xs text-ink-muted">
                             {stamp(run.generated_at)}
                             {run.generated_by ? `, ${run.generated_by}` : ''} · людей:{' '}
-                            {run.row_count} · годин: {run.total_hours} · сума: {run.total_salary}₴
+                            {run.row_count} · годин: {run.total_hours} · сума:{' '}
+                            {money(run.total_salary)}
                         </p>
                     </li>
                 ))}

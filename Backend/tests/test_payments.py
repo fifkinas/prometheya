@@ -320,6 +320,10 @@ class TestPayingThem:
         )
         assert entry.admin_name == "Оплатник Тест"
         assert "Отримувач Тест" in entry.description
+        # «Ж-1d»: the sum and the rate pair as the screens write them, hard
+        # spaces and one sign for the pair, so the journal line and the
+        # «Оплати» tile beside it read as one number.
+        assert "\u00a0₴ (ставки 200\u00a0/\u00a0160\u00a0₴/год)" in entry.description
         # Never purged: «Оплати» is not on the cosmetic list, and the default
         # for anything unnamed is forever.
         assert entry.keep_forever is True

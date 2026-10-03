@@ -20,10 +20,10 @@ import {
     dateTime,
     dayMonth,
     hours,
-    money,
     monthLabel,
     shiftMonth,
 } from '@/features/control-panel/sections/payments/payments.utils';
+import { money } from '@/lib/money';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 
 /**

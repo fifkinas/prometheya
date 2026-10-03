@@ -5,6 +5,7 @@ import { Wallet } from 'lucide-react';
 import { directorApi } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import { Button, Card, CardHeader, Input, Skeleton, useToast } from '@/components/ui';
+import { PER_HOUR, ratePair } from '@/lib/money';
 
 /**
  * The two hourly rates, edited behind an explicit save/cancel pair.
@@ -46,7 +47,7 @@ export default function SalaryRatesPanel() {
             void queryClient.invalidateQueries({ queryKey: directorKeys.payrollRates() });
             toast.success(
                 result.changed
-                    ? `Ставки: ${result.rate_high} / ${result.rate_low} грн за годину`
+                    ? `Ставки: ${ratePair(result.rate_high, result.rate_low)}`
                     : 'Ставки не змінилися',
             );
         },
@@ -133,7 +134,7 @@ export default function SalaryRatesPanel() {
                             {editRates ? (
                                 <Input
                                     type="number"
-                                    aria-label="Висока ставка, грн/год"
+                                    aria-label={`Висока ставка, ${PER_HOUR}`}
                                     className="w-24 border-accent bg-canvas py-2 text-center text-3xl font-semibold"
                                     value={tempRateHigh}
                                     onChange={(e) => setTempRateHigh(Number(e.target.value))}
@@ -144,7 +145,7 @@ export default function SalaryRatesPanel() {
                                 </span>
                             )}
                             <span className="whitespace-nowrap text-ink-muted font-semibold text-sm pb-1">
-                                грн/год
+                                {PER_HOUR}
                             </span>
                         </div>
                     </div>
@@ -157,7 +158,7 @@ export default function SalaryRatesPanel() {
                             {editRates ? (
                                 <Input
                                     type="number"
-                                    aria-label="Низька ставка, грн/год"
+                                    aria-label={`Низька ставка, ${PER_HOUR}`}
                                     className="w-24 border-info bg-canvas py-2 text-center text-3xl font-semibold"
                                     value={tempRateLow}
                                     onChange={(e) => setTempRateLow(Number(e.target.value))}
@@ -168,7 +169,7 @@ export default function SalaryRatesPanel() {
                                 </span>
                             )}
                             <span className="whitespace-nowrap text-ink-muted font-semibold text-sm pb-1">
-                                грн/год
+                                {PER_HOUR}
                             </span>
                         </div>
                     </div>

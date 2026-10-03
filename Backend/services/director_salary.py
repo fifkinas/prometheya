@@ -16,6 +16,7 @@ import xlsxwriter.utility
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.money import PER_HOUR, hryvnia
 from core.schemas import post_label
 from core.timeutils import now_kyiv
 from database.models import (
@@ -205,8 +206,8 @@ def _report_stamp(
     )
     who = f" — {generated_by.full_name}" if generated_by is not None else ""
     return (
-        f"Ставки: висока {_format_rate(rate_high)} ₴/год, "
-        f"звичайна {_format_rate(rate_low)} ₴/год. {posts} "
+        f"Ставки: висока {hryvnia(rate_high)}/год, "
+        f"звичайна {hryvnia(rate_low)}/год. {posts} "
         f"Сформовано {now_kyiv():%d.%m.%Y %H:%M}{who}"
     )
 
@@ -268,8 +269,8 @@ def _salary_rows(
                 "Працівник": worker_names[w_id],
                 "Спеціалізація": " → ".join(post_labels[(w_id, code)] for code in codes),
                 "Всього год": float(total_hours.quantize(kop, rounding=ROUND_HALF_UP)),
-                "Ставка (грн)": rate_cell,
-                "Зароблено (грн)": float(salary),
+                f"Ставка, {PER_HOUR}": rate_cell,
+                "Зароблено, ₴": float(salary),
                 # Not printed: the post a person ENDS the period on, which is
                 # what the sheet is sorted by. A joined «A -> B» label matches
                 # no row of the posts dictionary, so sorting on the printed

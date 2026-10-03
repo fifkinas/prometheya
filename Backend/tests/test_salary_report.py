@@ -139,7 +139,8 @@ async def test_the_sheet_says_what_it_was_priced_with(db, make_worker):
     )
 
     texts = _sheet_texts(buffer)
-    assert "Ставки: висока 180 ₴/год, звичайна 150 ₴/год." in texts
+    # «Ж-1d»: a hard space before the sign, as every screen writes a sum.
+    assert "Ставки: висока 180\u00a0₴/год, звичайна 150\u00a0₴/год." in texts
     assert "Висока ставка діє для посад:" in texts
     assert "Керівник Кирило" in texts
 

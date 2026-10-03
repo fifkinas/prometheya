@@ -1,9 +1,9 @@
 /**
- * Months and money, for the two screens that show what has been paid.
+ * Months, hours and dates, for the two screens that show what has been paid.
  *
- * Both live here rather than inline because the panel grid and the dossier tab
- * have to agree: a total that reads «12 480 ₴» in one place and «12480» in the
- * other is two numbers as far as anybody comparing them is concerned.
+ * They live here rather than inline because the panel grid and the dossier tab
+ * have to agree. Money itself is written by `@/lib/money` («Ж-1d»), which every
+ * screen with a sum shares.
  */
 
 import { matchesQuery } from '@/lib/batteryMakers';
@@ -49,23 +49,6 @@ export function shiftMonth(iso: string, delta: number): string {
     const [year, month] = iso.split('-').map(Number);
     const day = new Date(year ?? 1970, (month ?? 1) - 1 + delta, 1);
     return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-01`;
-}
-
-/**
- * «12 480 ₴». The space before the sign is a hard one, written as the escape
- * ` ` because eslint bans the character itself in source, so a total
- * never wraps with the hryvnia sign alone on the next line.
- *
- * Two decimals only when there are kopiykas: the plant's rates are whole
- * hryvnias, so «12 480,00 ₴» in every cell of a thirty-column grid is noise
- * that hides the one row that does have a remainder.
- */
-export function money(amount: number): string {
-    const whole = Number.isInteger(amount);
-    return `${amount.toLocaleString('uk-UA', {
-        minimumFractionDigits: whole ? 0 : 2,
-        maximumFractionDigits: 2,
-    })}\u00A0₴`;
 }
 
 /** «8 год» / «7,5 год» — hours as a person writes them, not as a float. */

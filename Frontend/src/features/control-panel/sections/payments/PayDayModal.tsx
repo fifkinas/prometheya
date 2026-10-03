@@ -7,11 +7,8 @@ import { directorKeys } from '@/api/queryKeys';
 import { Button, Input, Modal, Select, useConfirm, useToast } from '@/components/ui';
 import { REASON_LABELS } from '@/features/control-panel/sections/director.utils';
 import { REASON_OPTIONS } from '@/features/control-panel/sections/dossier/attendance.utils';
-import {
-    hours,
-    markedByLine,
-    money,
-} from '@/features/control-panel/sections/payments/payments.utils';
+import { hours, markedByLine } from '@/features/control-panel/sections/payments/payments.utils';
+import { money } from '@/lib/money';
 import { formatFullDate } from '@/lib/date';
 
 interface PayDayModalProps {

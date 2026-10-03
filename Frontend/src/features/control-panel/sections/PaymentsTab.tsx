@@ -29,7 +29,6 @@ import {
     dayMonth,
     filtersActive,
     markedByLine,
-    money,
     monthLabel,
     monthStart,
     periodLabel,
@@ -41,6 +40,7 @@ import {
     type PaymentsFilters,
     type PostFilter,
 } from '@/features/control-panel/sections/payments/payments.utils';
+import { money, ratePair } from '@/lib/money';
 import { todayLocalISO } from '@/lib/date';
 import { EMPLOYMENT_OPTIONS } from '@/lib/employment';
 import { WORKER_STATUS_LABELS, WORKER_STATUS_TONE } from '@/lib/workerStatus';
@@ -192,7 +192,7 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                     now carries the word «Ставки» too. */}
                 <StatCard
                     label="Ставки останнього розрахунку"
-                    value={data ? `${data.rates.rate_high} / ${data.rates.rate_low} ₴` : '—'}
+                    value={data ? ratePair(data.rates.rate_high, data.rates.rate_low) : '—'}
                     hint={data?.rates.source ?? 'Ще не рахували ЗП'}
                 />
             </div>

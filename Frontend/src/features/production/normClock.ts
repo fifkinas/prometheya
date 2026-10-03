@@ -16,6 +16,7 @@
 import { spanText, tempoText } from './tempo';
 import { kyivClock } from '@/features/control-panel/sections/production/kyivClock';
 import type { NormClock } from '@/api/production.api';
+import { moneyFromKopecks } from '@/lib/money';
 
 const TASK_WORDS: Record<NormClock['task'], string> = {
     assembly: 'збирання',
@@ -33,14 +34,6 @@ function leftText(seconds: number): string {
 /** «0,40 норми» — a segment's share of the day, two decimals, the comma the floor writes. */
 export function fractionText(fraction: number): string {
     return `${fraction.toFixed(2).replace('.', ',')} норми`;
-}
-
-/** Hryvnias from kopecks, the plant's way: «₴1 500» or «₴37,50». */
-function money(kopecks: number): string {
-    const whole = Math.floor(kopecks / 100);
-    const rest = kopecks % 100;
-    const grouped = whole.toLocaleString('uk-UA').replace(/\u00a0/g, ' ');
-    return rest ? `₴${grouped},${String(rest).padStart(2, '0')}` : `₴${grouped}`;
 }
 
 export interface ClockLines {
@@ -86,7 +79,9 @@ export function clockLines(clock: NormClock, own: boolean): ClockLines {
         if (own && clock.rate_missing) {
             details.push(`ставку для ${article} не задано`);
         } else if (own && (clock.bonus_kopecks ?? 0) > 0) {
-            details.push(`премія ≈ ${money(clock.bonus_kopecks ?? 0)} — показ, не нарахування`);
+            details.push(
+                `премія ≈ ${moneyFromKopecks(clock.bonus_kopecks ?? 0)} — показ, не нарахування`,
+            );
         }
     }
     return { main, details };

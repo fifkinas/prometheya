@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { directorApi, type PaymentsRow } from '@/api/director.api';
-import { money, monthStart } from '@/features/control-panel/sections/payments/payments.utils';
+import { monthStart } from '@/features/control-panel/sections/payments/payments.utils';
+import { money } from '@/lib/money';
 import { todayLocalISO } from '@/lib/date';
 import PaymentsTab from './PaymentsTab';
 
@@ -84,7 +85,7 @@ describe('the rate editor on «Оплати»', () => {
         renderTab();
 
         await user.click(await screen.findByRole('button', { name: 'Змінити' }));
-        const high = screen.getByLabelText('Висока ставка, грн/год');
+        const high = screen.getByLabelText('Висока ставка, ₴/год');
         await user.clear(high);
         await user.type(high, '130');
         await user.click(screen.getByRole('button', { name: 'Зберегти' }));
@@ -93,7 +94,7 @@ describe('the rate editor on «Оплати»', () => {
         // Invariant 29: the editor closes because the write was accepted, and
         // the figure on screen is the one the server confirmed.
         await waitFor(() =>
-            expect(screen.queryByLabelText('Висока ставка, грн/год')).not.toBeInTheDocument(),
+            expect(screen.queryByLabelText('Висока ставка, ₴/год')).not.toBeInTheDocument(),
         );
     });
 
@@ -102,7 +103,7 @@ describe('the rate editor on «Оплати»', () => {
         renderTab();
 
         await user.click(await screen.findByRole('button', { name: 'Змінити' }));
-        await user.clear(screen.getByLabelText('Низька ставка, грн/год'));
+        await user.clear(screen.getByLabelText('Низька ставка, ₴/год'));
 
         expect(screen.getByRole('button', { name: 'Зберегти' })).toBeDisabled();
         expect(directorApi.savePayrollRates).not.toHaveBeenCalled();
@@ -119,7 +120,7 @@ describe('the rate editor on «Оплати»', () => {
         await user.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent('більшою за нуль');
-        expect(screen.getByLabelText('Висока ставка, грн/год')).toBeInTheDocument();
+        expect(screen.getByLabelText('Висока ставка, ₴/год')).toBeInTheDocument();
     });
 
     it('does not read as the same figure the month above was priced at', async () => {
@@ -129,7 +130,7 @@ describe('the rate editor on «Оплати»', () => {
         // whichever they saw first.
         renderTab();
 
-        expect(await screen.findByText('90 / 70 ₴')).toBeInTheDocument();
+        expect(await screen.findByText('90 / 70 ₴/год')).toBeInTheDocument();
         expect(screen.getByText('Ставки останнього розрахунку')).toBeInTheDocument();
         expect(screen.getByText('розрахунок 01.08.2026–15.08.2026')).toBeInTheDocument();
 

@@ -54,7 +54,7 @@ describe('SalaryRunsList', () => {
         vi.mocked(directorApi.getSalaryRuns).mockResolvedValue([run()]);
         renderList();
 
-        expect(await screen.findByText('01.08 — 31.08 — 180₴ / 150₴')).toBeInTheDocument();
+        expect(await screen.findByText('01.08 — 31.08 — 180 / 150 ₴/год')).toBeInTheDocument();
     });
 
     it('says who made the workbook and when', async () => {
@@ -65,7 +65,7 @@ describe('SalaryRunsList', () => {
 
         expect(await screen.findByText(/26\.08, 14:33, Керівник Костянтин/)).toBeInTheDocument();
         expect(screen.getByText(/людей: 61/)).toBeInTheDocument();
-        expect(screen.getByText(/сума: 1583200₴/)).toBeInTheDocument();
+        expect(screen.getByText(/сума: 1 583 200 ₴/)).toBeInTheDocument();
     });
 
     it('drops the name for a run whose author has since left', async () => {
