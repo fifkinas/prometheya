@@ -61,6 +61,7 @@ from services.label_render import (
     ezpl_items,
     ezpl_text_label,
     label_png,
+    plan_label,
     render_items,
     render_label,
     rows_from_pairs,
@@ -1753,6 +1754,27 @@ TEST_UNIT_SERIAL = "0000000000"
 TEST_UNIT_MARKS = {UNIT_QR_NATIVE: TEST_TEXT_MARK, UNIT_QR_BITMAP: TEST_GRAPHIC_MARK}
 
 
+def _test_layout(
+    printer: PrinterRecord, device_row: LabelRow, mark: str
+) -> tuple[str, list[LabelRow]]:
+    """The diagnostic label's title and rows, cut down to what this roll holds.
+
+    The card's name and «Пристрій: …» fit 58 x 40 and 65 x 20. A 30 x 20 roll
+    holds thirteen characters a line, so neither fits there and every press of
+    «Тестовий друк» on a 30 x 20 card was refused before anything was queued --
+    the station printers and the server's people machine alike, seen on
+    station-1 on 03.10.2026 as sixteen 422s in a row. There the label falls back
+    to the card's code, which is what tells the stack apart, and the method
+    row, which is the answer the test exists for; the device is dropped.
+    """
+    rows = [LabelRow("Спосіб", mark), device_row]
+    try:
+        plan_label(printer.label_uk, rows, printer)
+    except LabelOverflowError:
+        return printer.code, [LabelRow("Спосіб", mark)]
+    return printer.label_uk, rows
+
+
 def _build_test_print(printer: PrinterRecord, device_row: LabelRow) -> bytes:
     """Both diagnostic labels as one job. Runs in a worker thread.
 
@@ -1760,12 +1782,8 @@ def _build_test_print(printer: PrinterRecord, device_row: LabelRow) -> bytes:
     by somebody else's run, and two test labels are only an answer while they
     come off the roll next to each other.
     """
-    spelled = ezpl_text_label(
-        printer.label_uk, [LabelRow("Спосіб", TEST_TEXT_MARK), device_row], printer
-    )
-    drawn = render_label(
-        printer.label_uk, [LabelRow("Спосіб", TEST_GRAPHIC_MARK), device_row], printer
-    )
+    spelled = ezpl_text_label(*_test_layout(printer, device_row, TEST_TEXT_MARK), printer)
+    drawn = render_label(*_test_layout(printer, device_row, TEST_GRAPHIC_MARK), printer)
     return spelled + ezpl_graphic(drawn, printer)
 
 

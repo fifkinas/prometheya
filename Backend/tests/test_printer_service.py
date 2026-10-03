@@ -562,6 +562,37 @@ async def test_a_test_print_refuses_a_device_that_is_not_there():
     assert "udev" in raised.value.detail
 
 
+def test_a_test_print_fits_the_thirty_by_twenty_roll():
+    # Station-1, 03.10.2026: sixteen presses of «Тестовий друк» on `st_1_2`,
+    # sixteen 422s «Текст не вміщається», while a real run off the same card
+    # printed. Thirteen characters a line hold neither the card's name nor
+    # «Пристрій: /dev/godex_assembly»; the code and the method row do.
+    from core.printer_registry import PrinterRecord
+    from services.label_render import LabelRow
+    from services.printer_service import TEST_TEXT_MARK, _build_test_print
+
+    station = PrinterRecord(
+        "st_1_2", "Принтер столу «Місце Збирання 1_0»", "25460779", "MOCK", 30, 20, 2, 12, 4
+    )
+    job = _build_test_print(station, LabelRow("Пристрій", "/dev/godex_assembly"))
+
+    assert b"st_1_2" in job
+    assert TEST_TEXT_MARK.encode("cp1251") in job
+    assert b"/dev/godex_assembly" not in job
+
+
+def test_a_test_print_keeps_the_full_label_where_the_roll_holds_it():
+    from core.printer_registry import PrinterRecord
+    from services.label_render import LabelRow
+    from services.printer_service import _build_test_print
+
+    spec = PrinterRecord("spec", "Великі наклейки", "254607F6", "MOCK", 58, 40, 3, 12, 4)
+    job = _build_test_print(spec, LabelRow("Пристрій", "/dev/godex_spec"))
+
+    assert "Великі наклейки".encode("cp1251") in job
+    assert b"/dev/godex_spec" in job
+
+
 # ---------------------------------------------------------------------------
 # «М-13»: a deadline on the server's own USB write (18.09.2026)
 #
