@@ -89,7 +89,14 @@ from services.admin_posts import RETIRED_POST
 from services.defect_service import get_defect_reasons
 from services.foreman_service import on_the_floor_today
 from services.print_agent_service import agent_and_state, not_ready_detail
-from services.printer_service import PROBE_SERIAL, TRANSPORT_AGENT
+from services.printer_service import (
+    PROBE_SERIAL,
+    PROBE_UNREACHABLE,
+    TRANSPORT_AGENT,
+    TRANSPORT_TCP,
+    network_probe,
+    unreachable_sentence,
+)
 from services.spec_order import sort_workers
 from services.station_pin import STATION_SESSION_LABEL
 from services.workplace_qr import PAGE_SIZE, page_count, render_qr_card, render_qr_sheet
@@ -321,8 +328,8 @@ WORKPLACE_LABEL_LONG = "Назва столу — не довше 80 симво�
 WORKPLACE_NOT_FOUND = "Стіл не знайдено. Оновіть сторінку."
 PRINTER_NOT_FOUND = "Такого принтера немає — оберіть принтер зі списку."
 PRINTER_NOT_AGENT = (
-    "Принтер «{label}» підключений до сервера. Столу призначають лише принтер "
-    "з агентом на його власному ПК."
+    "Принтер «{label}» підключений до сервера по USB. Столу призначають принтер "
+    "з агентом на ПК столу або мережевий принтер."
 )
 TABLE_PRINTS_NOTHING = (
     "Стіл «{label}» не друкує етикеток виробів — власний принтер ставлять столу збирання."
@@ -3125,6 +3132,20 @@ async def printer_state(db: AsyncSession, workplace: Workplace) -> dict[str, Any
                 "detail": NO_LABEL_PRINTER,
                 "last_seen_at": None,
             }
+    if printer.transport == TRANSPORT_TCP:
+        # «Т-3»: the poller's count, never a connection of this read's own --
+        # a phone asks every thirty seconds. Silent for three sweeps is the
+        # sentence that names the cable and the address.
+        unreachable = network_probe(printer)["state"] == PROBE_UNREACHABLE
+        return {
+            "label_uk": printer.label_uk,
+            "own": own,
+            "state": PROBE_UNREACHABLE if unreachable else PRINTER_READY,
+            "detail": unreachable_sentence(printer.label_uk, printer.address)
+            if unreachable
+            else None,
+            "last_seen_at": None,
+        }
     if printer.transport != TRANSPORT_AGENT:
         return {
             "label_uk": printer.label_uk,
@@ -3524,7 +3545,7 @@ async def list_table_printers(db: AsyncSession) -> dict[str, Any]:
         (
             await db.execute(
                 select(Printer)
-                .where(Printer.transport == TRANSPORT_AGENT)
+                .where(Printer.transport.in_((TRANSPORT_AGENT, TRANSPORT_TCP)))
                 .order_by(Printer.label_uk)
             )
         )
@@ -3579,7 +3600,7 @@ async def _point_at_printer(db: AsyncSession, workplace: Workplace, printer_id: 
 
     NULL is a real answer and the default one: the table goes on printing
     wherever `unit_qr` points, which for most of the plant is the machine in the
-    server room. Only an agent printer may be named here -- pointing a table at
+    server room. Only an agent printer or a network one («Т-3») may be named here -- pointing a table at
     one of the server's three USB machines would look like a table printer on
     screen and come out of the server room in fact, which is the one confusion
     this whole batch exists to end.
@@ -3593,7 +3614,7 @@ async def _point_at_printer(db: AsyncSession, workplace: Workplace, printer_id: 
     printer = await db.get(Printer, printer_id)
     if printer is None:
         raise NotFoundError(PRINTER_NOT_FOUND)
-    if printer.transport != "agent":
+    if printer.transport not in (TRANSPORT_AGENT, TRANSPORT_TCP):
         raise ConflictError(PRINTER_NOT_AGENT.format(label=printer.label_uk))
     workplace.printer_id = printer.id
     return f"принтер «{printer.label_uk}»"

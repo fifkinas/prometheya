@@ -24,6 +24,7 @@ So the guards here are about what cannot be undone from the shop floor:
 """
 
 import asyncio
+import ipaddress
 import re
 from datetime import UTC, datetime
 from typing import Protocol
@@ -33,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
+from core.netpolicy import FACTORY_NETWORKS
 from core.printer_registry import BUILTIN_PRINTERS, refresh_printers
 from database.models import AdminActionLog, LabelKind, PrintAgent, Printer, Worker
 from services.print_agent_service import (
@@ -41,7 +43,13 @@ from services.print_agent_service import (
     mint_enrollment_code,
     pc_name,
 )
-from services.printer_service import TRANSPORT_AGENT, probe_printer, scan_attached_printers
+from services.printer_service import (
+    TRANSPORT_AGENT,
+    TRANSPORT_TCP,
+    network_probe,
+    probe_printer,
+    scan_attached_printers,
+)
 
 # Latin lowercase, like a role code and for the same reason: `printer_for_kind`
 # is called with string literals, and the Ukrainian name lives in `label_uk`.
@@ -81,6 +89,7 @@ class PrinterPatch(Protocol):
     label_uk: str | None
     usb_serial: str | None
     device_fallback: str | None
+    address: str | None
     width_mm: int | None
     height_mm: int | None
     gap_mm: int | None
@@ -117,9 +126,11 @@ def _printer_dict(printer: Printer, kinds: list[LabelKind], probe: dict | None =
         "speed": printer.speed,
         "is_active": printer.is_active,
         "graphic_invert": printer.graphic_invert,
-        # «usb» or «agent» -- the panel draws the two differently, because a
-        # station printer has no device this server can be asked about.
+        # «usb», «agent» or «tcp» -- the panel draws them differently, because a
+        # station printer has no device this server can be asked about, and a
+        # network one is found by its address («Т-3»).
         "transport": printer.transport,
+        "address": printer.address,
         # Batch «О», item «О-7»: the state the machine reports about itself,
         # and when it was read. NULL in both means «ніколи не читали», which
         # is a different fact from «unknown» («спитали, мовчить») -- a fresh
@@ -200,6 +211,8 @@ async def list_printers(db: AsyncSession) -> dict:
     probes = [
         agent_state(agents.get(p.agent_id) if p.agent_id is not None else None)
         if p.transport == TRANSPORT_AGENT
+        else network_probe(p)
+        if p.transport == TRANSPORT_TCP
         else await asyncio.to_thread(probe_printer, str(p.usb_serial), str(p.device_fallback))
         for p in printers
     ]
@@ -290,7 +303,9 @@ async def update_printer(db: AsyncSession, code: str, data: PrinterPatch, actor:
         current = getattr(printer, field)
         if isinstance(value, str):
             value = value.strip()
-            if field == "device_fallback" and not value:
+            # A network card has no device at all («Т-3»): its empty field
+            # stays empty instead of turning into the emulation.
+            if field == "device_fallback" and not value and printer.transport != TRANSPORT_TCP:
                 value = "MOCK"
             # An empty serial is the stored truth for a station printer and a
             # mistake for a server one: without it nothing finds the device.
@@ -305,6 +320,15 @@ async def update_printer(db: AsyncSession, code: str, data: PrinterPatch, actor:
             raise ValidationError(
                 "Принтер столу підключений через агент — пристрій обирає ПК столу, не сервер."
             )
+        if field in {"usb_serial", "device_fallback"} and printer.transport == TRANSPORT_TCP:
+            raise ValidationError(NETWORK_HAS_NO_USB)
+        if field == "address":
+            if printer.transport != TRANSPORT_TCP:
+                raise ValidationError(ADDRESS_ONLY_NETWORK)
+            value = check_network_address(value)
+            await _refuse_taken_address(db, value, printer.code)
+        if current == value:
+            continue
         changes.append(f"{field}: {current} -> {value}")
         setattr(printer, field, value)
 
@@ -393,6 +417,104 @@ TABLE_NOT_ASSEMBLY = "Власний принтер ставлять лише с
 TABLE_HAS_PRINTER = "У стола «{label}» уже є принтер «{printer}». Спершу відʼєднайте його."
 NO_SUCH_AGENT = "Такого агента принтера немає."
 AGENT_ALREADY_REVOKED = "Цього агента вже відкликано."
+
+# «Т-3» (03.10.2026): the printer on the network.
+NETWORK_ADDRESS_RULE = (
+    "Адреса принтера має бути IPv4-адресою в мережі заводу ({networks}) — тією, яку "
+    "роутер закріпив за принтером. Її видно на самотесті принтера."
+)
+ADDRESS_TAKEN = "Адресу {address} уже має принтер «{label}»."
+ADDRESS_ONLY_NETWORK = (
+    "Адреса є лише в мережевого принтера — цей підключений по USB або через ПК столу."
+)
+NETWORK_HAS_NO_USB = "Мережевий принтер знаходять за адресою, не за USB — змініть адресу."
+
+
+def _printer_subnets() -> list[ipaddress.IPv4Network]:
+    """The plant's own IPv4 ranges a printer may stand in.
+
+    FACTORY_LAN_CIDRS is the source, minus what no printer is: loopback (the
+    test suite's and the developer's), link-local, and the router's public
+    address the hairpin brings in as a single host. What is left is the floor.
+    """
+    return [
+        net
+        for net in FACTORY_NETWORKS
+        if isinstance(net, ipaddress.IPv4Network)
+        and net.is_private
+        and not net.is_loopback
+        and not net.is_link_local
+    ]
+
+
+def check_network_address(text: str | None) -> str:
+    """An address the server may open a socket to, or the sentence that says why not.
+
+    Decided here and not in a CHECK (the census of 27.09.2026, the SSRF line):
+    a holder of MANAGE_PRINTERS must not be able to point the server's socket
+    at anything but a machine on the plant's own network -- not the server
+    itself, not the router's public side, not the internet.
+    """
+    subnets = _printer_subnets()
+    rule = NETWORK_ADDRESS_RULE.format(networks=", ".join(str(n) for n in subnets) or "—")
+    try:
+        address = ipaddress.IPv4Address((text or "").strip())
+    except ValueError as exc:
+        raise ValidationError(rule) from exc
+    for net in subnets:
+        if address in net and address not in (net.network_address, net.broadcast_address):
+            return str(address)
+    raise ValidationError(rule)
+
+
+async def _refuse_taken_address(db: AsyncSession, address: str, code: str | None = None) -> None:
+    holder = (await db.execute(select(Printer).where(Printer.address == address))).scalars().first()
+    if holder is not None and holder.code != code:
+        raise ConflictError(ADDRESS_TAKEN.format(address=address, label=holder.label_uk))
+
+
+async def create_network_printer(
+    db: AsyncSession, label_uk: str, address: str, roll: str, actor: Worker
+) -> dict:
+    """A Godex on the network, its card and its roll -- «Додати мережевий принтер».
+
+    No discovery on the wire: a Godex answers no broadcast, so the address is
+    typed off the printer's self-test page and fixed on the router. The card
+    says within twenty seconds whether anything answers there (the poller),
+    and «Тестовий друк» proves it on paper. The table is attached the way any
+    table printer is, on «Столи».
+    """
+    geometry = STATION_ROLLS.get(roll)
+    if geometry is None:
+        raise ValidationError(UNKNOWN_ROLL)
+    clean = check_network_address(address)
+    await _refuse_taken_address(db, clean)
+    from services.device_admin import _free_station_code
+
+    code = await _free_station_code(db)
+    label = (label_uk or "").strip() or f"Мережевий принтер {clean}"
+    printer = Printer(
+        code=code,
+        label_uk=label,
+        usb_serial="",
+        device_fallback="",
+        transport=TRANSPORT_TCP,
+        address=clean,
+        is_active=True,
+        graphic_invert=False,
+        **geometry,
+    )
+    db.add(printer)
+    await _log(
+        db,
+        actor,
+        "Створення",
+        f"Додав мережевий принтер «{label}» ({code}), адреса {clean}, рулон {roll}",
+    )
+    await db.commit()
+    await refresh_printers(db)
+    logger.info(f"[ПРИНТЕРИ] {actor.full_name} додав мережевий принтер «{label}» ({clean})")
+    return _printer_dict(printer, [], network_probe(printer))
 
 
 async def _agent_label(db: AsyncSession, agent: PrintAgent) -> str:

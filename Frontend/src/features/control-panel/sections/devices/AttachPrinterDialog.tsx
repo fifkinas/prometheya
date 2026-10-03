@@ -7,20 +7,7 @@ import { productionKeys } from '@/api/queryKeys';
 import { Button, Modal, Select, Skeleton, type SelectOption } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
-import { isPhoneWidth } from './words';
-
-/**
- * The rolls a station printer is made with (printer_admin_service.STATION_ROLLS).
- *
- * Three, not a free pair of millimetres: the roll decides what fits on the
- * label, and the unit sticker was measured on these three. 30 x 20 is first
- * and the default — the roll the owner chose for the unit label on 19.09.2026.
- */
-const ROLL_OPTIONS: SelectOption[] = [
-    { value: '30x20', label: '30 x 20 мм — як бейджі, для етикеток виробу' },
-    { value: '58x40', label: '58 x 40 мм — як «Великі наклейки»' },
-    { value: '65x20', label: '65 x 20 мм — вузький рулон' },
-];
+import { isPhoneWidth, ROLL_OPTIONS } from './words';
 
 interface AttachPrinterDialogProps {
     /** The Godex being attached; the dialog is open while this is set. */

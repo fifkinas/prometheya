@@ -603,6 +603,11 @@ export const PrinterProbeSchema = z.object({
         // «С-2»: the table's PC is configured to emulate. A run is refused
         // with a sentence unless this is a bench.
         'agent_mock',
+        // «Т-3»: a printer on the network. `network` answered the poller's
+        // last sweep; `unreachable` was silent for three in a row. `device`
+        // is `address:9100`.
+        'network',
+        'unreachable',
     ]),
     device: z.string(),
 });
@@ -621,8 +626,13 @@ export const PrinterCardSchema = z.object({
     is_active: z.boolean(),
     /** Whether this machine reads a set bit in a bitmap as white rather than black. */
     graphic_invert: z.boolean(),
-    /** `usb` — on this server. `agent` — on a table's own PC, through its agent. */
-    transport: z.enum(['usb', 'agent']),
+    /**
+     * `usb` — on this server. `agent` — on a table's own PC, through its agent.
+     * `tcp` — on the network, written to by this server on port 9100 («Т-3»).
+     */
+    transport: z.enum(['usb', 'agent', 'tcp']),
+    /** A network printer's IPv4 address; null on every other card. */
+    address: z.string().nullable().optional(),
     is_builtin: z.boolean(),
     /** What prints on it today — named, because these are what must move first. */
     label_kinds: z.array(z.string()),
@@ -710,7 +720,18 @@ export interface PrinterCreatePayload {
 }
 
 /** A partial edit: an omitted field is left as it was. `code` never moves. */
-export type PrinterUpdatePayload = Partial<Omit<PrinterCreatePayload, 'code'>>;
+export type PrinterUpdatePayload = Partial<Omit<PrinterCreatePayload, 'code'>> & {
+    /** A network printer's address («Т-3»); refused on any other card. */
+    address?: string;
+};
+
+/** «Додати мережевий принтер» («Т-3»): what the press sends. */
+export interface NetworkPrinterPayload {
+    /** Empty is allowed: the server names it after the address. */
+    label_uk: string;
+    address: string;
+    roll: string;
+}
 
 export const staffApi = {
     getSpecializations: async (): Promise<SpecializationDirectory> => {
@@ -989,6 +1010,13 @@ export const staffApi = {
 
     createPrinter: (payload: PrinterCreatePayload) =>
         api.post<{ status: string }>('/api/v1/admin/printers', payload),
+
+    /**
+     * A Godex on the network, written to on port 9100 («Т-3»). The server checks
+     * the address against the plant's own ranges and answers with a sentence.
+     */
+    createNetworkPrinter: (payload: NetworkPrinterPayload) =>
+        api.post<{ status: string }>('/api/v1/admin/printers/network', payload),
 
     /** Stop that station printing. Undone by a new code, never by undoing this. */
     revokePrintAgent: (agentId: number) =>

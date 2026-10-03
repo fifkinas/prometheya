@@ -115,6 +115,30 @@ async def _refuse_unless_ready(db: AsyncSession, printer: PrinterRecord) -> None
             raise HTTPException(status_code=503, detail=refusal)
         return
 
+    if printer.transport == printer_service.TRANSPORT_TCP:
+        # «Т-3»: asked over the wire before a serial is minted, for the reason
+        # above -- the queue's own failure would land where nobody at the table
+        # reads it. A printer that answers nothing, or answers «cover open», is
+        # named now.
+        try:
+            condition = await printer_service.query_condition_network(
+                printer.address or "", printer_service.CONDITION_PREWRITE_DEADLINE_SECONDS
+            )
+        except printer_service.PrinterUnreachableError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=printer_service.unreachable_sentence(printer.label_uk, printer.address),
+            ) from exc
+        printer_service.remember_condition(printer.code, condition)
+        if printer_service.refuses(condition):
+            raise HTTPException(
+                status_code=503,
+                detail=printer_service.condition_sentence(
+                    condition, printer.label_uk, transport=printer_service.TRANSPORT_TCP
+                ),
+            )
+        return
+
     probe = await asyncio.to_thread(
         printer_service.probe_printer, printer.usb_serial, printer.device_fallback
     )

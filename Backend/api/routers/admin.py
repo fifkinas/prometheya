@@ -518,6 +518,9 @@ class PrinterEdit(BaseModel):
     # a regex the person cannot act on (owner, 19.09.2026).
     usb_serial: str | None = Field(default=None, max_length=40, pattern=r"^[A-Za-z0-9_-]*$")
     device_fallback: str | None = Field(default=None, max_length=120, pattern=r"^[A-Za-z0-9_/.-]*$")
+    # A network printer's IPv4 address («Т-3»); the service decides which
+    # addresses a card may carry, with a sentence.
+    address: str | None = Field(default=None, max_length=45)
     width_mm: int | None = Field(default=None, ge=10, le=200)
     height_mm: int | None = Field(default=None, ge=10, le=200)
     gap_mm: int | None = Field(default=None, ge=0, le=20)
@@ -525,6 +528,16 @@ class PrinterEdit(BaseModel):
     speed: int | None = Field(default=None, ge=1, le=10)
     is_active: bool | None = None
     graphic_invert: bool | None = None
+
+
+class NetworkPrinterCreate(BaseModel):
+    # «Т-3»: a label, the address off the printer's self-test page, the roll.
+    # The service checks the address against the plant's own ranges.
+    label_uk: str = Field(default="", max_length=60)
+    # No minimum lengths: a short or empty value reaches the service and is
+    # refused with the sentence that names the plant's ranges, not a 422.
+    address: str = Field(max_length=45)
+    roll: str = Field(max_length=8)
 
 
 class LabelKindAssign(BaseModel):
@@ -578,6 +591,25 @@ async def create_printer(
     return {
         "status": "success",
         "data": await printer_admin_service.create_printer(db, data, current_user),
+    }
+
+
+@router.post(
+    "/printers/network",
+    status_code=201,
+    dependencies=[Depends(RateLimit("printer_admin", limit=60, window=600))],
+)
+async def create_network_printer(
+    data: NetworkPrinterCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
+):
+    """«Додати мережевий принтер» («Т-3», 03.10.2026): a Godex on port 9100."""
+    return {
+        "status": "success",
+        "data": await printer_admin_service.create_network_printer(
+            db, data.label_uk, data.address, data.roll, current_user
+        ),
     }
 
 

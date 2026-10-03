@@ -483,7 +483,9 @@ CONSTRAINT_MESSAGES = {
     # room, the PC that owns it, and the record of every print run. Two of
     # these are read by an installer standing at a station rather than by a
     # director at a desk, so they name the file or the button to go to next.
-    "ck_printers_transport": "Спосіб підключення принтера — «usb» або «agent»",
+    "ck_printers_transport": "Спосіб підключення принтера — «usb», «agent» або «tcp»",
+    "ck_printers_tcp_address": "Адреса потрібна мережевому принтеру і лише йому",
+    "uq_printers_address": "Цю адресу вже має інший принтер",
     "uq_print_agents_key_hash": "Такий ключ агента вже зареєстровано",
     "ck_print_agents_key_hash_len": "Ключ агента зберігається як хеш із 64 символів",
     "ck_print_agents_enrolled_pair": (

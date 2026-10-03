@@ -24,6 +24,7 @@ vi.mock('@/api/staff.api', () => ({
         resetKioskPassword: vi.fn(),
         newEnrollmentCode: vi.fn(),
         revokePrintAgent: vi.fn(),
+        createNetworkPrinter: vi.fn(),
     },
 }));
 
@@ -190,6 +191,56 @@ describe('PrintersTab', () => {
         expect(code).toBe('spec');
         expect(patch).not.toHaveProperty('code');
         expect(patch.darkness).toBe(15);
+    });
+
+    it('shows a network printer by its address and sends the address back, never a USB field', async () => {
+        // «Т-3»: a Godex on Ethernet has no serial and no device on this
+        // server; the address is what finds it, and the only thing edited.
+        vi.mocked(staffApi.getPrinters).mockResolvedValue({
+            ...PAYLOAD,
+            printers: [
+                ...PAYLOAD.printers,
+                {
+                    code: 'st_3',
+                    label_uk: 'Принтер столу «Збирання 2»',
+                    usb_serial: '',
+                    device_fallback: '',
+                    width_mm: 30,
+                    height_mm: 20,
+                    gap_mm: 2,
+                    darkness: 12,
+                    speed: 4,
+                    is_active: true,
+                    graphic_invert: false,
+                    transport: 'tcp' as const,
+                    address: '192.168.0.60',
+                    is_builtin: false,
+                    label_kinds: [],
+                    probe: { state: 'network' as const, device: '192.168.0.60:9100' },
+                },
+            ],
+        });
+        renderTab();
+
+        const card = (await screen.findByText('Принтер столу «Збирання 2»')).closest('button');
+        expect(card).not.toBeNull();
+        expect(within(card!).getByText('Адреса 192.168.0.60, порт 9100')).toBeInTheDocument();
+        expect(within(card!).getByText('мережа')).toBeInTheDocument();
+
+        const user = await openCard('Принтер столу «Збирання 2»');
+        const field = screen.getByLabelText('Адреса в мережі');
+        await user.clear(field);
+        await user.type(field, '192.168.0.61');
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => {
+            expect(staffApi.updatePrinter).toHaveBeenCalled();
+        });
+        const [code, patch] = vi.mocked(staffApi.updatePrinter).mock.calls[0]!;
+        expect(code).toBe('st_3');
+        expect(patch).toMatchObject({ address: '192.168.0.61' });
+        expect(patch).not.toHaveProperty('usb_serial');
+        expect(patch).not.toHaveProperty('device_fallback');
     });
 
     it('will not offer to delete a machine that also ships inside the image', async () => {

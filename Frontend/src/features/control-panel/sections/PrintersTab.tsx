@@ -23,6 +23,7 @@ import {
     useToast,
 } from '@/components/ui';
 import { staffKeys } from '@/api/queryKeys';
+import NetworkPrinterDialog from './printers/NetworkPrinterDialog';
 import StationPrintersCard from './printers/StationPrintersCard';
 import { formatFullDate } from '@/lib/date';
 import { FULL_AUTHORITY_RANK, rankOf } from '@/lib/roles';
@@ -103,6 +104,11 @@ const probeText = (probe: PrinterProbe): string => {
         // «С-2»: the 26.09 silence, now a state. A run to it is refused.
         case 'agent_mock':
             return 'Емуляція: ПК столу налаштовано на MOCK — етикетки не друкуються';
+        // «Т-3»: what the poller last found at the card's address.
+        case 'network':
+            return `У мережі: ${probe.device}`;
+        case 'unreachable':
+            return `Не відповідає в мережі: ${probe.device} — перевірте кабель Ethernet і живлення`;
     }
 };
 
@@ -112,7 +118,8 @@ const probeColour = (state: PrinterProbe['state']): string => {
         state === 'missing' ||
         state === 'agent_offline' ||
         state === 'agent_no_device' ||
-        state === 'agent_mock'
+        state === 'agent_mock' ||
+        state === 'unreachable'
     ) {
         return 'text-danger';
     }
@@ -126,6 +133,7 @@ const probeColour = (state: PrinterProbe['state']): string => {
 const TRANSPORT_LABELS: Record<PrinterCard['transport'], string> = {
     usb: 'USB сервера',
     agent: 'агент столу',
+    tcp: 'мережа',
 };
 
 /**
@@ -307,6 +315,11 @@ export default function PrintersTab({
     // What «Знайти новий принтер» answered: null — not asked yet, [] — nothing
     // new on the bus, several — the person picks which serial goes in the field.
     const [discovered, setDiscovered] = useState<DiscoveredPrinter[] | null>(null);
+    // A network card's address («Т-3»), edited beside the draft rather than in
+    // it: the create payload has no address — a network card is added through
+    // its own dialog.
+    const [address, setAddress] = useState('');
+    const [networkOpen, setNetworkOpen] = useState(false);
 
     const { data, isLoading } = useQuery({
         queryKey: staffKeys.printers(),
@@ -332,15 +345,19 @@ export default function PrintersTab({
             // A station printer's device is chosen by the table's own PC, so its
             // two USB fields are not the server's to send back: the card stores
             // an empty serial, and sending it refused the whole save.
-            const viaAgent = printers.find((p) => p.code === editingCode)?.transport === 'agent';
+            // A network printer has no USB fields either; its address is what
+            // finds it, and that is what goes back («Т-3»).
+            const transport = printers.find((p) => p.code === editingCode)?.transport;
             const patch: PrinterUpdatePayload = {
                 label_uk: draft.label_uk,
-                ...(viaAgent
+                ...(transport === 'agent'
                     ? {}
-                    : {
-                          usb_serial: draft.usb_serial,
-                          device_fallback: draft.device_fallback,
-                      }),
+                    : transport === 'tcp'
+                      ? { address: address.trim() }
+                      : {
+                            usb_serial: draft.usb_serial,
+                            device_fallback: draft.device_fallback,
+                        }),
                 width_mm: draft.width_mm,
                 height_mm: draft.height_mm,
                 gap_mm: draft.gap_mm,
@@ -419,6 +436,7 @@ export default function PrintersTab({
 
     const openEdit = (printer: PrinterCard) => {
         setEditingCode(printer.code);
+        setAddress(printer.address ?? '');
         setDraft({
             code: printer.code,
             label_uk: printer.label_uk,
@@ -457,10 +475,15 @@ export default function PrintersTab({
                         {printers.length}
                     </span>
                 </h2>
-                <Button variant="success" size="sm" onClick={() => openNew()}>
-                    <Plus size={16} aria-hidden="true" />
-                    Новий принтер
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" size="sm" onClick={() => setNetworkOpen(true)}>
+                        Додати мережевий принтер
+                    </Button>
+                    <Button variant="success" size="sm" onClick={() => openNew()}>
+                        <Plus size={16} aria-hidden="true" />
+                        Новий принтер
+                    </Button>
+                </div>
             </div>
 
             {isLoading && <Skeleton lines={3} className="h-[130px]" />}
@@ -499,7 +522,9 @@ export default function PrintersTab({
                                     a machine this server has never seen. */}
                                 {printer.transport === 'agent'
                                     ? 'Пристрій обирає ПК столу'
-                                    : `Серійний ${printer.usb_serial} · ${printer.device_fallback}`}
+                                    : printer.transport === 'tcp'
+                                      ? `Адреса ${printer.address ?? '—'}, порт 9100`
+                                      : `Серійний ${printer.usb_serial} · ${printer.device_fallback}`}
                             </span>
                             {printer.probe && (
                                 <span
@@ -513,7 +538,7 @@ export default function PrintersTab({
                                     {printer.is_active ? 'Увімкнений' : 'Вимкнений'}
                                 </Badge>
                                 <Badge
-                                    tone={printer.transport === 'agent' ? 'info' : 'neutral'}
+                                    tone={printer.transport === 'usb' ? 'neutral' : 'info'}
                                     size="sm"
                                 >
                                     {TRANSPORT_LABELS[printer.transport]}
@@ -634,6 +659,19 @@ export default function PrintersTab({
                 />
             )}
 
+            <NetworkPrinterDialog
+                isOpen={networkOpen}
+                onClose={() => setNetworkOpen(false)}
+                onAdded={(label) => {
+                    setNetworkOpen(false);
+                    void refresh();
+                    toast.success(
+                        `Принтер «${label}» додано. Стан на картці з'явиться за 20 секунд; «Тестовий друк» перевірить адресу на папері.`,
+                        8000,
+                    );
+                }}
+            />
+
             <Modal
                 isOpen={modalOpen}
                 onClose={() => setModalOpen(false)}
@@ -665,6 +703,16 @@ export default function PrintersTab({
                             Пристрій і серійний номер обирає ПК столу — тут їх не змінюють. Змінюйте
                             розмір рулону, насиченість і швидкість.
                         </p>
+                    ) : editing?.transport === 'tcp' ? (
+                        <Input
+                            label="Адреса в мережі"
+                            value={address}
+                            inputMode="decimal"
+                            autoComplete="off"
+                            onChange={(e) => setAddress(e.target.value)}
+                            placeholder="192.168.0.60"
+                            hint="Нова адреса — лише якщо принтер отримав її на роутері. Друк піде на неї одразу після «Зберегти»."
+                        />
                     ) : (
                         <Input
                             label="Серійний номер USB"
@@ -723,7 +771,7 @@ export default function PrintersTab({
                         </div>
                     )}
 
-                    {editing?.transport !== 'agent' && (
+                    {editing?.transport !== 'agent' && editing?.transport !== 'tcp' && (
                         <Input
                             label="Пристрій, якщо серійник не знайдено"
                             value={draft.device_fallback}

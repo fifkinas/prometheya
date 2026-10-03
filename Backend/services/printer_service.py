@@ -1,5 +1,6 @@
 # services/printer_service.py
 import asyncio
+import contextlib
 import os
 import select as posix_select
 import time
@@ -140,11 +141,23 @@ def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
 # to the PC the printer is plugged into and waits for it to answer.
 TRANSPORT_USB = "usb"
 TRANSPORT_AGENT = "agent"
+# «Т-3» (03.10.2026): a printer on the network, written to straight from this
+# server on the raw-print port every Godex with Ethernet listens on. It is the
+# printer at a tablet's table -- Android's web view has no WebUSB, so a tablet
+# cannot drive a USB Godex, and nothing stands between the server and paper.
+TRANSPORT_TCP = "tcp"
+TCP_PORT = 9100
+TCP_CONNECT_SECONDS = 3.0
+# Sweeps in a row without a connection before a network printer is called
+# lost: one missed sweep is a Wi-Fi node restarting, a minute is a cable.
+TCP_LOST_AFTER_CHECKS = 3
 
 PROBE_SERIAL = "serial"  # matched by USB serial number — the good case
 PROBE_FALLBACK = "fallback"  # serial not found, but the configured path is a device
 PROBE_MISSING = "missing"  # nothing usable there: no node, or something that is not one
 PROBE_MOCK = "mock"  # emulation — printing succeeds and nothing comes out
+PROBE_NETWORK = "network"  # a network printer that answered its last sweep
+PROBE_UNREACHABLE = "unreachable"  # a network printer silent for TCP_LOST_AFTER_CHECKS sweeps
 
 # «С-2» (27.09.2026): a run to an emulated device is refused, on the server's
 # own USB and on a station PC alike, unless the environment says this is a
@@ -234,6 +247,23 @@ class PrinterConditionError(OSError):
     -- `core/printer_condition.py` writes it, because it is the same sentence on
     the card, on the phone and in the panel.
     """
+
+
+class PrinterUnreachableError(OSError):
+    """A network printer that did not take a connection on its port.
+
+    An OSError so `_drain_printer` and the run's own handlers treat it as every
+    other dead machine. Its own class because the repair is different: a
+    cable or a switched-off printer on the network, not a udev rule.
+    """
+
+
+def unreachable_sentence(label: str, address: str | None) -> str:
+    """What a person reads when a network printer does not answer."""
+    return (
+        f"Принтер «{label}» ({address}) не відповідає на порту {TCP_PORT} — "
+        "перевірте кабель Ethernet і живлення принтера."
+    )
 
 
 # «О-7»: how often a machine in the server room is asked how it is, and how long
@@ -564,6 +594,91 @@ def query_condition(device_path: str, deadline: float) -> str | None:
     return parse_condition(answer)
 
 
+# «Т-3»: the status query a networked Godex takes. `^XSET,IMMEDIATE,1` first,
+# so the `~S,CHECK` after it is answered at once rather than after whatever job
+# the printer is still holding. Taken from the EZPL manual for the UES models,
+# not yet off a machine on this plant's network -- the first network card's
+# «Тестовий друк» is the check. A wrong guess here can only ever read
+# `unknown`, and `unknown` refuses nothing.
+NETWORK_STATUS_COMMAND = b"^XSET,IMMEDIATE,1\r\n" + STATUS_COMMAND
+
+
+async def _open_network(address: str) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    """One connection to the raw-print port, or PrinterUnreachableError."""
+    try:
+        return await asyncio.wait_for(
+            asyncio.open_connection(address, TCP_PORT), TCP_CONNECT_SECONDS
+        )
+    except OSError as exc:  # TimeoutError is an OSError
+        raise PrinterUnreachableError(f"{address}:{TCP_PORT}: {exc!r}") from exc
+
+
+async def _close_network(writer: asyncio.StreamWriter) -> None:
+    writer.close()
+    with contextlib.suppress(OSError):
+        await writer.wait_closed()
+
+
+async def query_condition_network(address: str, deadline: float) -> str | None:
+    """One status read over the network.
+
+    Raises PrinterUnreachableError when nothing takes the connection -- that is
+    the poller's «lost» count and the run's refusal. Once connected it answers
+    like the USB read: silence is None («no change»), a broken exchange is
+    `unknown`, and neither refuses a run.
+    """
+    reader, writer = await _open_network(address)
+    try:
+        writer.write(NETWORK_STATUS_COMMAND)
+        await asyncio.wait_for(writer.drain(), deadline)
+        try:
+            answer = await asyncio.wait_for(reader.read(CONDITION_READ_BYTES), deadline)
+        except TimeoutError:
+            return None
+    except OSError:
+        return CONDITION_UNKNOWN
+    finally:
+        await _close_network(writer)
+    return parse_condition(answer)
+
+
+async def send_to_network(address: str, data: bytes) -> None:
+    """The run in one write, the connection closed after the drain.
+
+    The same deadline as the USB write, and the same StalledWriteError, so a
+    head that will not take bytes reads as one cause whichever cable it is on.
+    """
+    _reader, writer = await _open_network(address)
+    try:
+        writer.write(data)
+        try:
+            await asyncio.wait_for(writer.drain(), WRITE_DEADLINE_SECONDS)
+        except TimeoutError as exc:
+            raise StalledWriteError(
+                f"принтер не приймає дані {WRITE_DEADLINE_SECONDS:.0f} с"
+            ) from exc
+    finally:
+        await _close_network(writer)
+
+
+# Sweeps in a row that found nobody at a network printer's address, by code.
+# In memory like the locks: a restart forgets it, and the next three sweeps
+# say again what is true.
+_network_failures: dict[str, int] = {}
+
+
+def network_probe(printer) -> dict[str, str]:
+    """What the card says about a network printer, from the poller's count.
+
+    Never a connection of its own: the panel lists every card, and a list that
+    waited three seconds per silent printer would be the slowest page in the
+    plant. The poller asks every twenty seconds; this reads what it found.
+    """
+    failures = _network_failures.get(printer.code, 0)
+    state = PROBE_UNREACHABLE if failures >= TCP_LOST_AFTER_CHECKS else PROBE_NETWORK
+    return {"state": state, "device": f"{printer.address}:{TCP_PORT}"}
+
+
 # One lock per printer code, shared by the drain loop and the poller. The
 # process is single (`docker-compose.yml:56`, «NO --workers here, ever»), so an
 # asyncio lock is the whole truth about who is holding a node.
@@ -648,6 +763,39 @@ async def _attempt_print(
         except OSError as exc:
             logger.error(f"[ДРУК] Принтер столу «{printer.label_uk}» не надрукував: {exc}")
             await _notify(websocket, {"type": "print_error", "message": str(exc)})
+            raise
+
+    if printer.transport == TRANSPORT_TCP:
+        # «Т-3»: the USB path's order -- ask, then write -- under the same lock,
+        # over a connection instead of a node. A printer that takes no
+        # connection is refused with its address named, before a byte is sent.
+        try:
+            async with _device_lock(printer.code):
+                condition = await query_condition_network(
+                    printer.address or "", CONDITION_PREWRITE_DEADLINE_SECONDS
+                )
+                remember_condition(printer.code, condition)
+                if refuses(condition):
+                    raise PrinterConditionError(
+                        condition_sentence(condition, printer.label_uk, transport=TRANSPORT_TCP)
+                    )
+                await send_to_network(printer.address or "", ezpl_bytes)
+            _network_failures.pop(printer.code, None)
+            return "success"
+        except OSError as exc:
+            if isinstance(exc, PrinterUnreachableError):
+                message = unreachable_sentence(printer.label_uk, printer.address)
+            elif isinstance(exc, PrinterConditionError):
+                message = str(exc)
+            elif isinstance(exc, StalledWriteError):
+                message = (
+                    f"Принтер «{printer.label_uk}» не приймає дані: перевірте папір, "
+                    f"кришку головки і паузу на принтері."
+                )
+            else:
+                message = unreachable_sentence(printer.label_uk, printer.address)
+            logger.error(f"[ДРУК] Мережевий принтер «{printer.label_uk}» не надрукував: {exc}")
+            await _notify(websocket, {"type": "print_error", "message": message})
             raise
 
     port = get_printer_port_by_serial(printer.usb_serial, printer.device_fallback)
@@ -1686,6 +1834,26 @@ async def queue_test_print(
         refusal = not_ready_detail(printer.label_uk, agent, probe["state"])
         if refusal is not None:
             raise HTTPException(status_code=503, detail=refusal)
+    elif printer.transport == TRANSPORT_TCP:
+        # «Т-3»: asked now, not left to the queue -- the press is the proof the
+        # address on the card is a printer, and the person is looking at the
+        # card while it answers.
+        try:
+            condition = await query_condition_network(
+                printer.address or "", CONDITION_QUERY_DEADLINE_SECONDS
+            )
+        except PrinterUnreachableError as exc:
+            raise HTTPException(
+                status_code=503, detail=unreachable_sentence(printer.label_uk, printer.address)
+            ) from exc
+        remember_condition(printer.code, condition)
+        _network_failures.pop(printer.code, None)
+        if refuses(condition):
+            raise HTTPException(
+                status_code=503,
+                detail=condition_sentence(condition, printer.label_uk, transport=TRANSPORT_TCP),
+            )
+        probe = network_probe(printer)
     else:
         probe = await asyncio.to_thread(probe_printer, printer.usb_serial, printer.device_fallback)
         if probe["state"] == PROBE_MOCK and not emulation_allowed():
@@ -1763,6 +1931,10 @@ async def queue_test_print(
             detail=f"Шлях {probe['device']} існує, але це не пристрій принтера. "
             f"Виправте його в картці принтера.",
         ) from exc
+    except PrinterUnreachableError as exc:
+        raise HTTPException(
+            status_code=503, detail=unreachable_sentence(printer.label_uk, printer.address)
+        ) from exc
     except OSError as exc:
         raise HTTPException(
             status_code=503,
@@ -1791,12 +1963,21 @@ async def _poll_conditions_once() -> None:
     """
     readings: dict[str, tuple[str, datetime]] = dict(_pending_conditions)
     _pending_conditions.clear()
+    lost: list = []
 
     for printer in ordered_printers():
-        if not printer.is_active or printer.transport != TRANSPORT_USB:
+        if not printer.is_active or printer.transport == TRANSPORT_AGENT:
             continue
         lock = _device_lock(printer.code)
         if lock.locked():
+            continue
+        if printer.transport == TRANSPORT_TCP:
+            async with lock:
+                condition, gone = await _sweep_network(printer)
+            if gone:
+                lost.append(printer)
+            if condition is not None:
+                readings[printer.code] = (condition, now_kyiv())
             continue
         async with lock:
             port = get_printer_port_by_serial(printer.usb_serial, printer.device_fallback)
@@ -1809,7 +1990,7 @@ async def _poll_conditions_once() -> None:
         if condition is not None:
             readings[printer.code] = (condition, now_kyiv())
 
-    if not readings:
+    if not readings and not lost:
         return
 
     async with AsyncSessionLocal() as db:
@@ -1820,6 +2001,48 @@ async def _poll_conditions_once() -> None:
                 .values(last_condition=condition, last_condition_at=read_at)
             )
         await db.commit()
+        if lost:
+            await _tell_network_printers_lost(db, lost)
+
+
+async def _sweep_network(printer) -> tuple[str | None, bool]:
+    """One network printer's read: its condition, and whether it is lost now.
+
+    Lost is said once, on the sweep that reaches TCP_LOST_AFTER_CHECKS; the
+    count keeps rising after it so the card stays «не відповідає» and nobody
+    is told twice. A connection resets it, and the next silence counts anew.
+    """
+    try:
+        condition = await query_condition_network(
+            printer.address or "", CONDITION_QUERY_DEADLINE_SECONDS
+        )
+    except PrinterUnreachableError:
+        failures = _network_failures.get(printer.code, 0) + 1
+        _network_failures[printer.code] = failures
+        return CONDITION_UNKNOWN, failures == TCP_LOST_AFTER_CHECKS
+    _network_failures.pop(printer.code, None)
+    return condition, False
+
+
+async def _tell_network_printers_lost(db: AsyncSession, printers: list) -> None:
+    """`printer_lost` for a network printer: the kind «С-2» sends for a USB one."""
+    import html
+
+    from services.device_inventory import Notice, deliver
+
+    notices = [
+        Notice(
+            code="printer_lost",
+            audience=Permission.MANAGE_PRINTERS,
+            text=(
+                f"<b>Принтер «{html.escape(p.label_uk)}» не відповідає в мережі</b>\n"
+                f"Адреса {html.escape(p.address or '')}, порт {TCP_PORT}. "
+                "Перевірте кабель Ethernet і живлення принтера."
+            ),
+        )
+        for p in printers
+    ]
+    await deliver(db, notices)
 
 
 async def condition_poller():

@@ -7,7 +7,7 @@ import type {
     StationDevice,
     StationPc,
 } from '@/api/devices.api';
-import type { BadgeTone } from '@/components/ui';
+import type { BadgeTone, SelectOption } from '@/components/ui';
 
 import { kyivDayClock } from '../production/kyivClock';
 
@@ -191,6 +191,20 @@ export function absenceLine(device: StationDevice): string | null {
 export const absenceMatters = (device: StationDevice): boolean =>
     device.kind === 'printer' || device.kind === 'scanner';
 
+/**
+ * The rolls a table printer is made with (printer_admin_service.STATION_ROLLS).
+ *
+ * Three, not a free pair of millimetres: the roll decides what fits on the
+ * label, and the unit sticker was measured on these three. 30 x 20 is first
+ * and the default — the roll the owner chose for the unit label on 19.09.2026.
+ * Shared by «Прикріпити» and «Додати мережевий принтер» («Т-3»).
+ */
+export const ROLL_OPTIONS: SelectOption[] = [
+    { value: '30x20', label: '30 x 20 мм — як бейджі, для етикеток виробу' },
+    { value: '58x40', label: '58 x 40 мм — як «Великі наклейки»' },
+    { value: '65x20', label: '65 x 20 мм — вузький рулон' },
+];
+
 /** A printer card's probe in one word, and whether it can print now. */
 export function cardState(state: StationCard['state']): { text: string; tone: BadgeTone } {
     switch (state) {
@@ -210,6 +224,10 @@ export function cardState(state: StationCard['state']): { text: string; tone: Ba
             return { text: 'ПК не бачить принтер', tone: 'danger' };
         case 'agent_mock':
             return { text: 'емуляція (MOCK) — етикетки не друкуються', tone: 'danger' };
+        case 'network':
+            return { text: 'у мережі', tone: 'success' };
+        case 'unreachable':
+            return { text: 'не відповідає в мережі', tone: 'danger' };
     }
 }
 
@@ -221,6 +239,8 @@ export function cardRepair(state: StationCard['state']): string | null {
             return 'Перевірте кабель USB і живлення принтера.';
         case 'agent_mock':
             return 'ПК столу налаштовано на MOCK. Підключіть Godex — він з’явиться тут із кнопкою «Прикріпити».';
+        case 'unreachable':
+            return 'Перевірте кабель Ethernet і живлення принтера, і чи не змінилася його адреса на роутері.';
         default:
             return null;
     }

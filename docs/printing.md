@@ -648,3 +648,43 @@ state in one call.
 is `printer_lost` to `MANAGE_PRINTERS` holders, once per disappearance; a USB re-enumeration that
 comes back within a poll says nothing. `docs/stations.md` «Every device on the site («С»)» has the
 scanners, the monitors and the silent PC.
+
+## The printer on the network («Т-3»)
+
+A table whose screen is a tablet has no PC to hang a USB Godex on, and Android's web view has
+no WebUSB, so its printer is on the network and this server writes to it directly: transport
+`tcp`, the card's `address`, port 9100 (`printer_service.TCP_PORT`). The plant's five USB
+printers are untouched; new printers for tablet tables are ordered with Ethernet (the G500
+UES), plugged into the network, and their address is fixed on the router by a DHCP
+reservation — the printer prints its MAC and IP on its self-test page.
+
+- **The card.** «Принтери» → «Додати мережевий принтер»: a name, the address, the roll. The
+  code is `st_<n>` (the smallest free n — a printer is not named after a table). The address
+  must be an IPv4 on the plant's own floor — inside a private, non-loopback
+  `FACTORY_LAN_CIDRS` range, not its network or broadcast address; anything else is refused
+  with «Адреса принтера має бути IPv4-адресою в мережі заводу (…)», and an address another
+  card holds with «Адресу … уже має принтер «…»». A network card has no USB serial and no
+  device; its address is edited on the card.
+- **The table.** A network printer belongs to a table, not to a PC: «Столи» → the table → the
+  printer, the same pointer (`workplaces.printer_id`) an agent printer uses.
+- **One run.** The USB path's order over a connection: under the printer's lock, ask the state
+  (`^XSET,IMMEDIATE,1` then `~S,CHECK`), refuse on «paper or cover» with the sentence that
+  ends in «Друк» ще раз, then the run in one write, the connection closed after the drain.
+  Nothing answering on the port is refused before a byte is sent: «Принтер «…» (адреса) не
+  відповідає на порту 9100 — перевірте кабель Ethernet і живлення принтера.»
+- **«Тестовий друк»** asks the state over the wire at the press, so the person reads at once
+  whether the address on the card is a printer at all.
+- **The poller.** Every twenty seconds the state is asked of every network card too; three
+  sweeps in a row with nothing answering (`TCP_LOST_AFTER_CHECKS`) turn the card to «не
+  відповідає» and send `printer_lost` once to the holders of `MANAGE_PRINTERS`; an answer
+  resets the count. The count lives in memory: a restart forgets it, and the next three
+  sweeps say again what is true. The card and the table tab read the count — they never open
+  a connection of their own.
+- **Before a unit run** the assembly page asks over the wire too, before a serial is minted:
+  a run to a silent or a cover-open network printer is refused at the table.
+
+Not built yet, and said so: `printer_appeared` is not sent for a network printer (its card
+is typed, and shows its state within twenty seconds); `^XGET,CONFIG` is not read back into
+the card; and the status command is the EZPL manual's for the UES models, not yet read off a
+machine on this network — a wrong guess there can only read `unknown`, which refuses
+nothing. The first network card's «Тестовий друк» is the check.

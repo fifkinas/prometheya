@@ -140,6 +140,9 @@ export const PrinterStateSchema = z.enum([
     // «С-2»: the table's PC is configured to emulate; a run is refused with
     // the server's sentence in `detail`, except on a bench.
     'agent_mock',
+    // «Т-3»: a network printer silent for three sweeps of the poller; `detail`
+    // names its address and the cable.
+    'unreachable',
 ]);
 export type PrinterState = z.infer<typeof PrinterStateSchema>;
 

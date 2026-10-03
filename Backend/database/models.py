@@ -2780,6 +2780,15 @@ class Printer(Base):
         String(8), nullable=False, server_default=sa_text("'usb'")
     )
 
+    # «Т-3» (03.10.2026): `tcp` is a printer on the network that takes its bytes
+    # on port 9100 straight from this server -- the printer at a tablet's table,
+    # because Android's web view has no WebUSB and a tablet cannot drive a USB
+    # Godex. `address` is its IPv4 address and belongs to `tcp` alone
+    # (`ck_printers_tcp_address`); which addresses a card may carry -- the
+    # plant's LAN only -- is decided on the card, because the ranges are a
+    # setting and a CHECK cannot read one.
+    address: Mapped[str | None] = mapped_column(String(45), nullable=True)
+
     # What the machine last said about itself, and when it said it. The bench of
     # 18.09.2026 read `~S,CHECK` over usblp on the plant's own Godex: `00` ready,
     # `04` for a head cover open AND for a roll pulled -- one code for both, so
@@ -2826,7 +2835,11 @@ class Printer(Base):
         CheckConstraint("gap_mm BETWEEN 0 AND 20", name="ck_printers_gap"),
         CheckConstraint("darkness BETWEEN 0 AND 20", name="ck_printers_darkness"),
         CheckConstraint("speed BETWEEN 1 AND 10", name="ck_printers_speed"),
-        CheckConstraint("transport IN ('usb', 'agent')", name="ck_printers_transport"),
+        CheckConstraint("transport IN ('usb', 'agent', 'tcp')", name="ck_printers_transport"),
+        CheckConstraint(
+            "(transport = 'tcp') = (address IS NOT NULL)", name="ck_printers_tcp_address"
+        ),
+        Index("uq_printers_address", "address", unique=True),
         CheckConstraint(
             "agent_id IS NULL OR transport = 'agent'", name="ck_printers_agent_transport"
         ),

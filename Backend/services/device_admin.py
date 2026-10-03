@@ -53,7 +53,7 @@ from services.printer_admin_service import (
     UNKNOWN_ROLL,
     discover_new_printers,
 )
-from services.printer_service import TRANSPORT_AGENT, probe_printer
+from services.printer_service import TRANSPORT_AGENT, TRANSPORT_TCP, network_probe, probe_printer
 
 JOURNAL = "Пристрої"
 
@@ -217,8 +217,12 @@ async def list_devices(db: AsyncSession) -> dict:
     """
     printers = list((await db.execute(select(Printer).order_by(Printer.code))).scalars())
     server_cards = [p for p in printers if p.transport != TRANSPORT_AGENT]
+    # A network card stands with the server's: the server is what writes to it
+    # («Т-3»), and its state is the poller's count, not a /sys entry.
     probes = [
-        await asyncio.to_thread(probe_printer, str(p.usb_serial), str(p.device_fallback))
+        network_probe(p)
+        if p.transport == TRANSPORT_TCP
+        else await asyncio.to_thread(probe_printer, str(p.usb_serial), str(p.device_fallback))
         for p in server_cards
     ]
     server = {
