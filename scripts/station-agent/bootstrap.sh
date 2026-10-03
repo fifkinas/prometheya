@@ -205,7 +205,12 @@ fi
 
 # ------------------------------------------------------------------ 6. start
 say "Starting"
-systemctl enable --now prometheya-print-agent
+# enable + restart, not `enable --now`: --now starts a stopped unit and leaves a
+# running one on the code it loaded at boot, so an update would keep the old
+# agent in memory. Measured on station-1, 03.10.2026: agent.py 1.1 on disk, the
+# process still 1.0 from the boot before the update.
+systemctl enable prometheya-print-agent
+systemctl restart prometheya-print-agent
 sleep 3
 systemctl is-active --quiet prometheya-print-agent \
     || die "the unit is not running -- journalctl -u prometheya-print-agent -n 40"

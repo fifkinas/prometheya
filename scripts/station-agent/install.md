@@ -139,15 +139,24 @@ Copy the new `agent.py` over the old one and `systemctl restart prometheya-print
 «Пристрої» can restart a PC's kiosk screen and reboot the PC («С-4»). The agent asks systemd for it as `printagent`, and the only thing that allows it is `/etc/polkit-1/rules.d/50-prometheya-agent.rules`, which `bootstrap.sh` installs with `polkitd`. polkit picks a new rule file up by itself. Read it back once per PC, before anybody presses the buttons — each line prints what it should without doing anything:
 
 ```bash
-# the rule is there and polkit loaded it
-ls -l /etc/polkit-1/rules.d/50-prometheya-agent.rules
-journalctl -u polkit -n 5 --no-pager
+# the rule is there (rules.d is root:polkitd 0750, so even ls needs sudo)
+sudo ls -l /etc/polkit-1/rules.d/50-prometheya-agent.rules
+sudo journalctl -u polkit -n 5 --no-pager
+# polkit takes --detail only from root, and a question about another user's
+# process only from root, so every line asks as root about the running agent
+P=$(systemctl show -p MainPID --value prometheya-print-agent)
 # allowed: restart the kiosk, reboot
-sudo -u printagent sh -c 'pkcheck --action-id org.freedesktop.systemd1.manage-units --detail unit station-kiosk@1_2.service --detail verb restart --process $$ && echo allowed'
-sudo -u printagent sh -c 'pkcheck --action-id org.freedesktop.login1.reboot --process $$ && echo allowed'
+sudo pkcheck --action-id org.freedesktop.systemd1.manage-units --detail unit station-kiosk@1_2.service --detail verb restart --process $P && echo allowed
+sudo pkcheck --action-id org.freedesktop.login1.reboot --process $P && echo allowed
+sudo pkcheck --action-id org.freedesktop.login1.reboot-multiple-sessions --process $P && echo allowed
 # refused: any other unit, any other verb
-sudo -u printagent sh -c 'pkcheck --action-id org.freedesktop.systemd1.manage-units --detail unit ssh.service --detail verb restart --process $$ || echo refused'
-sudo -u printagent sh -c 'pkcheck --action-id org.freedesktop.systemd1.manage-units --detail unit station-kiosk@1_2.service --detail verb stop --process $$ || echo refused'
+sudo pkcheck --action-id org.freedesktop.systemd1.manage-units --detail unit ssh.service --detail verb restart --process $P || echo refused
+sudo pkcheck --action-id org.freedesktop.systemd1.manage-units --detail unit station-kiosk@1_2.service --detail verb stop --process $P || echo refused
 ```
+
+*Corrected 03.10.2026 on station-1:* the first version of this block ran `pkcheck` as `printagent`
+with `--detail`, and polkit answers every such line «Only trusted callers (e.g. uid 0 or an action
+owner) can use CheckAuthorization() and pass details» whatever the rule says; `ls` without sudo is
+«Permission denied» on the directory.
 
 Put the PC's own kiosk code in place of `1_2` (`systemctl list-units 'station-kiosk*'`). Then from the panel: «Перезапустити екран» with somebody watching the monitor, and «Перезавантажити ПК» last — «Увімкнений» on the PC's row starts again from zero when it is back. A restart the PC refuses comes back on the row in systemd's own words; `Interactive authentication required` means the rule is not loaded.
