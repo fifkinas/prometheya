@@ -52,6 +52,46 @@ A mini-PC running Debian, logged into an unprivileged `station` user by LightDM,
 
 **What `COOKIE_SECURE=true` over plain http looks like on the floor, so it is recognised.** The kiosk cookie carries the `Secure` flag whenever `COOKIE_SECURE=true` (`KIOSK_COOKIE_PARAMS` in `core/security.py`), and a browser does not store a `Secure` cookie that arrives over plain http. The unlock **succeeds** - the password is right and the server answers 200 - and the very next request goes out with no cookie, so the screen returns to «Станцію заблоковано. Введіть пароль планшета.» Every time, on every station, however many times the password is typed correctly, and with nothing on screen to say why. It was found on station-solder-1 on 18.09.2026 in the server's own log, not on the monitor: `docker logs prometheya_frontend | grep <station address>` shows `POST /api/v1/auth/kiosk-unlock` answering 200 and the `GET /api/v1/production/station/<code>` on the next line answering 401. Which value the plant runs is read from the repository's GitHub Variables, not from this file: `deploy.yml` defaults it to `false`, `docs/https-runbook.md` step 4 switches it to `true`. https to the bare IP is not the repair - the certificate names `svarog.net.ua`.
 
+## The table tablet («Т»)
+
+The owner's decision of 27.09.2026: the final table is a tablet, not a PC with a monitor,
+a keyboard and a mouse. An Android tablet in a locked metal box on a mount runs the
+table's own `/station/<code>` page in Fully Kiosk Browser; the person reads it and works
+it with their fingers; the table's wedge scanner types into it over a USB-C hub; a print
+goes from the server to the printer, never through the tablet. The plan's «Batch Т» holds
+the reasoning; what a table needs is here.
+
+- **One class, by specification, not by model.** Nine lines, in the order they matter:
+  a charge limiter in the OS (Samsung's battery protection) — a tablet on mains all day
+  without one swells in its second year; USB-C OTG and charging through a PD hub at once
+  (documented by no maker; the pilot measures it); Android 13+ with a WebView updated from
+  the store; 10.5–11″ at 1920 × 1200 or better; ≥ 400 nits; ≥ 4 GB RAM and ≥ 64 GB; Wi-Fi
+  on 5 GHz; a maker with a service desk in Ukraine and a printed update date; a body that
+  fits an 8–12″ universal box. On 27.09.2026 one model met all nine: Galaxy Tab A11+
+  (SM-X230). Gloves are not a requirement (owner, 27.09.2026: the screen is touched bare).
+- **Why the PC leaves the table.** Android's web view has no WebUSB, so a tablet cannot
+  drive a USB Godex; a printer on a tablet's table is a network printer (`docs/printing.md`
+  once «Т-3» lands), and with that the PC has nothing left to do at the bench. Where a USB
+  Godex stays — the pilot's assembly table — the PC stays beside it as the print host only,
+  with its own kiosk unit switched off so the table has one screen.
+- **What the tablet does not see: its scanner.** A wedge over OTG is a keyboard to Android
+  and invisible to a web page, so a scanner that falls out of the hub raises no message of
+  its own (a PC's agent does — «С»). The signal there is the one «Р-18» already sends: a
+  seat with no scan for the idle threshold.
+- **Sparks, flux, dust.** A tempered-glass protector on every screen from day one (spatter
+  pits the protector, not the screen), the box closing the back, the edges and the port,
+  the box mounted outside the spark cone and away from the welding hand, the weekly wipe
+  with isopropyl alcohol. A polycarbonate lid only where a protector shows pits within a
+  month.
+- **The install and the acceptance** — the device-owner command, Fully's settings and
+  which of them is load-bearing (the web profile that holds the one-year kiosk cookie is
+  never cleared), the box, the unlock, nine acceptance lines and the pilot's two weeks —
+  are `scripts/station-tablet/install.md`.
+- **The pilot, owner 27.09.2026.** One tablet, at assembly. Welding and soldering stay on
+  their mini-PCs, headless: the person binds by phone at the sticker, the wedge on the PC
+  types into a page nobody sees, an accepted scan reaches the phone's «Стіл» within 30 s
+  and a refused one is silent at the bench.
+
 ## Every device on the site («С»)
 
 Batch «С» (designed 27.09.2026; «С-2» is the server half) answers the owner's two asks of 19.09.2026: a new printer finds itself and tells everybody, and every PC, printer, scanner and monitor is on one page, renamed on the site.
@@ -150,6 +190,8 @@ One password unlocks every wall tablet and every station. It lives in the `kiosk
 - the unlock is limited to 10 attempts per 10 minutes **per address**. Each station is its own address, so one round of the floor does not trip it; ten wrong guesses at one PC do («Забагато спроб. Спробуйте пізніше.»).
 
 The unlock route writes every success and every failure to the journal with the PC's address, since one shared password has no owner to name otherwise.
+
+**A table tablet is a station for this rule** («Т»). It is unlocked once, on its touch keyboard, and the cookie survives Fully's restarts and a pulled plug because Fully keeps its web profile. A rotation locks it with the rest; the brigadier's round includes every tablet.
 
 ## When a station refuses
 
@@ -252,7 +294,12 @@ One `workplaces` row per station, made on the control panel: «Огляд» → 
 | Wired scanner XB-D30                              | bought                  | soldering                                                                                                               |
 | Combo scanner (stationary and handheld)           | bought                  | assembly — moved there for «П-1» (20.09.2026); ВТК gets the spare when its PC arrives                                |
 | Handheld scanner                                  | bought                  | welding                                                                                                                 |
-| 3 monitors and mounts                             | to buy                  |                                                                                                                         |
+| 3 monitors and mounts                             | not bought              | the table is a tablet («Т», owner, 27.09.2026) — the rows below                                                         |
+| A tablet for the assembly table (the pilot)       | to buy                  | a used Galaxy Tab A11+ 6/128, SM-X230, ≈ ₴6,000–6,500 on 27.09.2026 (the buyer's checklist: the cycle count, battery protection present, OTG with a keyboard, a tight port, no pits on the glass); new ≈ ₴10,300–11,100 |
+| Its locked metal box and a VESA tilt bracket      | to buy                  | ≈ ₴2,400 for the box (ask about VESA and the lock before paying), the bracket ≈ ₴500 (an estimate)                       |
+| A USB-C PD hub and a 25 W charger                 | to buy                  | Ugreen CM511 ₴845–1,469, Samsung 25 W ₴979 — whether the hub charges and carries the scanner at once is measured on the bench |
+| Three tempered-glass protectors                   | to buy                  | ≈ ₴600 (an estimate); two stay in the brigadier's drawer                                                                   |
+| Fully Kiosk Browser PLUS                          | to buy                  | 8.90 € once, per tablet, bought from the app on that tablet                                                             |
 | 1 spare scanner                                   | to buy                  | set up like the others, kept by the brigadier                                                                           |
 | An Ethernet run per station to its zone node      | to buy                  | a 3 m patch cord per PC; the zone node and its eight-port switch are the network purchase — `docs/network-pilot.md`    |
 | Mesh node per zone, plus two eight-port switches  | to buy                  | the zone islands and the server's own cable; the whole list with prices and shops is `docs/network-pilot.md`            |
@@ -313,7 +360,7 @@ bench is now the first line of the acceptance list in `scripts/station-kiosk/ins
 
 - **The assembly printer itself.** The plan speaks of «the new printer's serial» for the assembly Godex, and neither list says whether that fourth machine is bought.
 - **A fourth mini-PC, for testing.** Answered for the pilot rather than owed: there is none, and the ВТК table waits (above) — since «П-1» it waits for its scanner too, because the combo went to the assembly bench. A screen for assembly is no longer owed either — that table has one of the three PCs, and since «П-1» it has a scanner on it.
-- **A pointer at assembly and testing.** The plan lists «3 monitors + mounts» and does not say touch. Welding and soldering run on the scanner alone, but assembly (the article, the quantity, «Передрукувати») and testing («Готово», «Брак», the reason and the stage) are driven by buttons: a mouse each, or touch monitors for those two tables.
+- **A pointer at assembly and testing.** Answered for assembly by the tablet («Т»): touch. The rest of the line is kept for testing. The plan lists «3 monitors + mounts» and does not say touch. Welding and soldering run on the scanner alone, but assembly (the article, the quantity, «Передрукувати») and testing («Готово», «Брак», the reason and the stage) are driven by buttons: a mouse each, or touch monitors for those two tables.
 - **One USB keyboard for the brigadier**, for the unlock after a reboot, a new instance or a password rotation.
 - **A way for a worker to type digits at every station**, for «Увійти паролем». The table PIN is a payroll number and 4–6 digits typed at the station, by the worker, every day, since the 23:50 close ends every seat. Welding and soldering run on the scanner alone, and a scanner cannot type them, so without a keyboard, a numeric keypad or a touch monitor at those tables the PIN is usable only where the brigadier's keyboard happens to be.
 
