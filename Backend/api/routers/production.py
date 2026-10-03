@@ -25,7 +25,7 @@ from datetime import date
 from typing import Any, Literal
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.netpolicy import (
@@ -40,7 +40,7 @@ from core.ratelimit import RateLimit, client_ip
 from core.security import RequirePermission, get_current_user, kiosk_token_is_valid
 from database.config import get_db
 from database.models import Worker
-from services import canvas_service, order_reads, production_reads
+from services import canvas_service, order_reads, production_reads, station_tablets
 from services import production_service as production
 
 router = APIRouter(prefix="/api/v1/production", tags=["production"])
@@ -101,6 +101,25 @@ async def workplace_scan_subject(request: Request) -> str:
 
 
 _station = Depends(station_gate)
+
+
+async def tablet_beat_subject(request: Request) -> str:
+    """Count a beat against the TABLET that sends it, as a scan counts per table.
+
+    The plant reaches the server through one NAT hairpin, so an address
+    counter would be one counter for every tablet on the floor.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return client_ip(request)
+    device = body.get("device_id") if isinstance(body, dict) else None
+    return f"tablet:{device}" if isinstance(device, str) and device else client_ip(request)
+
+
+# A beat a minute, and one more at every command nudge: sixty in ten minutes
+# is six times what a working page sends.
+_beat_rate = Depends(RateLimit("tablet_beat", limit=60, window=600, key_by=tablet_beat_subject))
 _units_rate = Depends(RateLimit("production_units", limit=60, window=600))
 _scan_rate = Depends(
     RateLimit("production_scan", limit=600, window=600, key_by=workplace_scan_subject)
@@ -272,6 +291,60 @@ class DefectBody(BaseModel):
 @router.get("/station/{code}", dependencies=[_station])
 async def get_station(code: str, db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(await production.station_view(db, code))
+
+
+class TabletBeat(BaseModel):
+    """What a station page knows about the tablet it runs on («Т-2b»).
+
+    Every field but the id may be missing: a page outside Fully Kiosk reads
+    the charge from the browser where it can and the rest not at all.
+    """
+
+    device_id: str = Field(min_length=8, max_length=64)
+    model: str | None = Field(default=None, max_length=200)
+    app: str | None = Field(default=None, max_length=100)
+    battery: int | None = None
+    plugged: bool | None = None
+
+
+class TabletAck(BaseModel):
+    device_id: str = Field(min_length=8, max_length=64)
+    status: Literal["done", "failed"]
+    error: str = Field(default="", max_length=300)
+
+
+@router.post("/station/{code}/tablet", dependencies=[_station, _beat_rate])
+async def tablet_beat(
+    code: str, data: TabletBeat, request: Request, db: AsyncSession = Depends(get_db)
+) -> dict:
+    """The tablet's heartbeat: its row on «Пристрої», and its command if one waits."""
+    return _ok(
+        await station_tablets.record_beat(
+            db,
+            code,
+            device_id=data.device_id,
+            model=data.model,
+            app=data.app,
+            battery=data.battery,
+            plugged=data.plugged,
+            address=client_ip(request),
+        )
+    )
+
+
+@router.post(
+    "/station/{code}/tablet/commands/{command_id}/ack", dependencies=[_station, _beat_rate]
+)
+async def tablet_command_ack(
+    code: str, command_id: str, data: TabletAck, db: AsyncSession = Depends(get_db)
+) -> dict:
+    """The page says what came of a command, before it acts on a reboot."""
+    tablet = await station_tablets.load_by_device(db, data.device_id)
+    if tablet is None or not await station_tablets.answer(
+        db, tablet, command_id, data.status, data.error
+    ):
+        raise HTTPException(status_code=404, detail="Такої команди для цього планшета немає")
+    return _ok(None)
 
 
 @router.get("/station/{code}/orders", dependencies=[_station])

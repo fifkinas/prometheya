@@ -12,6 +12,7 @@ import AddPcForm from './devices/AddPcForm';
 import AttachPrinterDialog from './devices/AttachPrinterDialog';
 import EnrollmentPanel from './devices/EnrollmentPanel';
 import PcGroup from './devices/PcGroup';
+import TabletGroup from './devices/TabletGroup';
 import { usePcActions } from './devices/usePcActions';
 import { cardState, tablesLine } from './devices/words';
 
@@ -178,6 +179,8 @@ export default function DevicesTab() {
                             />
                         ))
                     )}
+
+                    <TabletGroup tablets={data.tablets} />
 
                     {data.cards_without_pc.length > 0 && (
                         <Card padding="md" className="min-w-0">

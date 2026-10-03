@@ -1,0 +1,205 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+
+import { devicesApi, type StationTablet, type TabletCommandKind } from '@/api/devices.api';
+import { staffKeys } from '@/api/queryKeys';
+import { Badge, Button, Card, CardHeader, useConfirm, useToast } from '@/components/ui';
+import { stationErrorText } from '@/features/stations/stationErrors';
+
+import InlineName from './InlineName';
+import { TABLET_COMMAND_WORD, chargeLine, tabletCommandLine, tabletStateLine } from './words';
+
+const COMMAND_TONE = {
+    muted: 'text-sm text-ink-muted',
+    good: 'text-sm text-success',
+    bad: 'text-sm font-semibold text-danger',
+} as const;
+
+/** «стіл «Збирання 1»», the subject of the confirms. */
+function tableOf(tablet: StationTablet): string {
+    return tablet.workplace ? `стіл «${tablet.workplace.label_uk}»` : 'стіл цього планшета';
+}
+
+function commandConfirm(
+    tablet: StationTablet,
+    kind: TabletCommandKind,
+): { title: string; message: string } {
+    const table = tableOf(tablet);
+    if (kind === 'reload_page') {
+        return {
+            title: `Перезапустити сторінку на планшеті «${tablet.name}»?`,
+            message: `Сторінка відкриється заново — ${table} не відповідатиме близько десяти секунд. Хто сидить за столом, той і сидить.`,
+        };
+    }
+    return {
+        title: `Перезавантажити планшет «${tablet.name}»?`,
+        message: `Планшет вимкнеться і ввімкнеться знову — ${table} не скануватиме близько двох хвилин. Без прав Device Owner у Fully Kiosk планшет команду проігнорує і залишиться на зв'язку.`,
+    };
+}
+
+function TabletRow({ tablet }: { tablet: StationTablet }) {
+    const queryClient = useQueryClient();
+    const toast = useToast();
+    const confirm = useConfirm();
+    const refresh = () => void queryClient.invalidateQueries({ queryKey: staffKeys.devices() });
+    const fail = (error: unknown) => toast.error(stationErrorText(error), 8000);
+
+    // No toast on success: the line under the tablet turns to «надіслано»
+    // and then to the page's own answer.
+    const send = useMutation({
+        mutationFn: (kind: TabletCommandKind) => devicesApi.sendTabletCommand(tablet.id, kind),
+        onSuccess: refresh,
+        onError: fail,
+    });
+    const forget = useMutation({
+        mutationFn: () => devicesApi.forgetTablet(tablet.id),
+        onSuccess: refresh,
+        onError: fail,
+    });
+
+    const askCommand = async (kind: TabletCommandKind) => {
+        const yes = await confirm({
+            ...commandConfirm(tablet, kind),
+            confirmLabel: TABLET_COMMAND_WORD[kind],
+            danger: true,
+        });
+        if (yes) send.mutate(kind);
+    };
+
+    const askForget = async () => {
+        const yes = await confirm({
+            title: `Забути планшет «${tablet.name}»?`,
+            message:
+                'Рядок планшета і його назва зникнуть з панелі. Якщо планшет знову відкриє сторінку стола, він з’явиться новим рядком під назвою моделі.',
+            confirmLabel: 'Забути',
+            danger: true,
+        });
+        if (yes) forget.mutate();
+    };
+
+    const online = tablet.state === 'online';
+    const inFully = tablet.app.startsWith('Fully');
+    const waiting = tablet.command?.status === 'sent' || tablet.command?.status === 'fetched';
+    const command = tablet.command ? tabletCommandLine(tablet.command) : null;
+    const charge = chargeLine(tablet);
+    const tech = [tablet.model || 'модель невідома', tablet.app || null, tablet.address]
+        .filter(Boolean)
+        .join(' · ');
+
+    return (
+        <li className="flex flex-wrap items-start justify-between gap-3 py-3">
+            <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1">
+                <span className="flex flex-wrap items-center gap-2">
+                    <InlineName
+                        name={tablet.name}
+                        value={tablet.label_uk}
+                        fieldLabel={`Назва планшета ${tablet.name}`}
+                        onSave={async (label) => {
+                            await devicesApi.renameTablet(tablet.id, label);
+                            refresh();
+                        }}
+                        canEdit
+                    />
+                    <Badge tone={online ? 'success' : 'danger'} size="sm">
+                        {tabletStateLine(tablet)}
+                    </Badge>
+                </span>
+                <span className="text-sm text-ink-muted">
+                    {tablet.workplace
+                        ? `показує стіл «${tablet.workplace.label_uk}»`
+                        : 'стіл, який він показував, видалено'}
+                </span>
+                <span
+                    className={
+                        charge.alarm
+                            ? 'text-sm font-semibold text-danger'
+                            : 'text-sm text-ink-muted'
+                    }
+                >
+                    {charge.text}
+                </span>
+                {charge.alarm && (
+                    <span className="text-sm text-ink-muted">
+                        Перевірте кабель живлення в боксі і зарядний блок.
+                    </span>
+                )}
+                {!online && (
+                    <span className="text-sm text-ink-muted">
+                        Перевірте, чи планшет увімкнений, чи є Wi-Fi і чи відкрита на ньому сторінка
+                        стола.
+                    </span>
+                )}
+                <span className="text-xs text-ink-subtle">{tech}</span>
+                {command && (
+                    <span role="status" className={COMMAND_TONE[command.tone]}>
+                        {command.text}
+                    </span>
+                )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+                {online && (
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={waiting}
+                        isLoading={send.isPending && send.variables === 'reload_page'}
+                        onClick={() => void askCommand('reload_page')}
+                    >
+                        {TABLET_COMMAND_WORD.reload_page}
+                    </Button>
+                )}
+                {online && inFully && (
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={waiting}
+                        isLoading={send.isPending && send.variables === 'reboot_tablet'}
+                        onClick={() => void askCommand('reboot_tablet')}
+                    >
+                        {TABLET_COMMAND_WORD.reboot_tablet}
+                    </Button>
+                )}
+                {!online && (
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        isLoading={forget.isPending}
+                        onClick={() => void askForget()}
+                    >
+                        Забути
+                    </Button>
+                )}
+            </div>
+        </li>
+    );
+}
+
+/**
+ * «Планшети» on «Пристрої» («Т-2b»): every tablet that runs a station page,
+ * as its own beat reported it — the table, the charge, the browser — with the
+ * two acts a page can do for itself.
+ *
+ * A tablet is never added here: it appears the minute a station page opens on
+ * it. The scanner on its hub is not listed — a wedge is a keyboard to the
+ * page and invisible to it; a table whose scans stop is the idle notice's.
+ */
+export default function TabletGroup({ tablets }: { tablets: readonly StationTablet[] }) {
+    return (
+        <Card padding="md" className="min-w-0">
+            <CardHeader
+                title="Планшети столів"
+                subtitle="Планшет з’являється тут сам, щойно на ньому відкривається сторінка стола, і повідомляє про себе щохвилини."
+            />
+            {tablets.length === 0 ? (
+                <p className="m-0 text-sm text-ink-muted">
+                    Жоден планшет ще не відкривав сторінку стола.
+                </p>
+            ) : (
+                <ul className="m-0 list-none divide-y divide-line p-0">
+                    {tablets.map((tablet) => (
+                        <TabletRow key={tablet.id} tablet={tablet} />
+                    ))}
+                </ul>
+            )}
+        </Card>
+    );
+}

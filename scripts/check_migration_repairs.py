@@ -2536,6 +2536,30 @@ INSERT INTO worker_sessions (worker_id, jti, device_label, expires_at) VALUES
     (9971, 't1table000000000000000000000001', 'Стіл 1_1',          now() + interval '1 hour'),
     (9971, 't1table000000000000000000000002', 'Стіл Збирання',     now() + interval '1 hour'),
     (9971, 't1phone000000000000000000000003', 'Chrome на Android', now() + interval '1 hour');
+
+-- «Т-2b»: a tablet table started by hand. One row reads a charge of 140 % and
+-- «not charging since» while it charges; one device was written twice; one
+-- row points at a table that is gone.
+CREATE TABLE station_tablets (
+    id SERIAL PRIMARY KEY,
+    device_id VARCHAR(64) NOT NULL,
+    workplace_id INTEGER,
+    model VARCHAR(80) NOT NULL DEFAULT '',
+    label_uk VARCHAR(80) NOT NULL DEFAULT '',
+    app VARCHAR(40) NOT NULL DEFAULT '',
+    battery SMALLINT,
+    plugged BOOLEAN,
+    unplugged_since TIMESTAMPTZ,
+    address VARCHAR(45),
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    offline_notified_at TIMESTAMPTZ);
+INSERT INTO station_tablets (device_id, model, battery, plugged, unplugged_since, last_seen_at,
+                             workplace_id) VALUES
+    ('t2b_hot0001', 'гарячий', 140,  true,  now(), now(), NULL),
+    ('t2b_twin001', 'старий',  50,   NULL,  NULL,  now() - interval '1 hour', NULL),
+    ('t2b_twin001', 'новий',   51,   NULL,  NULL,  now(), NULL),
+    ('t2b_lost001', 'загублений', 60, true, NULL,  now(), 999999);
 """
 
 # Back at head after the rehearsal: the five cards and the two people leave
@@ -2544,6 +2568,7 @@ INSERT INTO worker_sessions (worker_id, jti, device_label, expires_at) VALUES
 TABLE_TABLETS_CLEARED = """
 DELETE FROM printers WHERE code IN ('t3_blank', 't3_stray', 't3_blind', 't3_caps', 't3_twin');
 DELETE FROM workers WHERE id IN (9971, 9972);
+DELETE FROM station_tablets WHERE device_id LIKE 't2b_%';
 """
 
 
@@ -7454,6 +7479,44 @@ def verify_table_tablets(conn: psycopg.Connection, log: str) -> None:
         and "Сесій стола (PIN) позначено кодом стола: 1" in log,
         "a session labelled with a table's code becomes a table session; a word and a phone do not",
     )
+    tablet = lambda device: conn.execute(  # noqa: E731
+        "SELECT model, battery, unplugged_since IS NULL, workplace_id FROM station_tablets "
+        "WHERE device_id = %s",
+        (device,),
+    ).fetchall()
+
+    print("\n the table tablet")
+    check(
+        tablet("t2b_hot0001") == [("гарячий", None, True, None)]
+        and "заряд поза 0–100 прибрано 1, «не заряджається» на заряджанні прибрано 1" in log,
+        "a charge of 140 % is no charge, and «since» on a charging tablet is no event",
+    )
+    check(
+        tablet("t2b_twin001") == [("новий", 51, True, None)]
+        and "двійників одного планшета прибрано 1" in log,
+        "of two rows for one tablet the one heard last stays",
+    )
+    check(
+        tablet("t2b_lost001") == [("загублений", 60, True, None)]
+        and "посилань на неіснуючий стіл прибрано 1" in log
+        and "Планшетів столів: 3" in log,
+        "a link to a table that is gone is a link to nothing",
+    )
+    check(
+        refused(conn, "UPDATE station_tablets SET battery = 101 WHERE device_id = 't2b_hot0001'")
+        and refused(
+            conn,
+            "UPDATE station_tablets SET unplugged_since = now() WHERE device_id = 't2b_hot0001'",
+        )
+        and refused(conn, "INSERT INTO station_tablets (device_id) VALUES ('t2b_hot0001')")
+        and refused(
+            conn,
+            "UPDATE station_tablets SET workplace_id = 999999 WHERE device_id = 't2b_lost001'",
+        ),
+        "from here on: a charge past 100, «since» on a charging tablet, a device written twice "
+        "and a table that does not exist are refused",
+    )
+
     people = one(
         "SELECT coalesce((SELECT printer_code FROM label_kinds WHERE code = 'people'), "
         "(SELECT code FROM printers WHERE code = 'people'))"
@@ -7486,6 +7549,7 @@ def verify_table_tablets_downgrade(conn: psycopg.Connection, log: str | None = N
     )
     badge_gone = (
         one("SELECT to_regclass('public.worker_badges') IS NULL")
+        and one("SELECT to_regclass('public.station_tablets') IS NULL")
         and one(
             "SELECT count(*) FROM information_schema.columns "
             "WHERE table_name = 'worker_sessions' AND column_name = 'station_code'"
@@ -7495,13 +7559,18 @@ def verify_table_tablets_downgrade(conn: psycopg.Connection, log: str | None = N
     if log is None:
         # At the bottom `transport` itself is gone (it came with d4f8b2c6e910),
         # so the address and its index are all there is left to ask about.
-        check(gone and badge_gone, "the address, its index and the badge are gone at the bottom")
+        check(
+            gone and badge_gone,
+            "the address, its index, the badge and the tablet table are gone at the bottom",
+        )
         return
     check(
         badge_gone
         and one("SELECT count(*) FROM label_kinds WHERE code = 'badge'") == 0
-        and "Бейджів прибрано разом із таблицею: 4" in log,
-        "the badge table, the table session's code and the badge kind are gone, the badges counted",
+        and "Бейджів прибрано разом із таблицею: 4" in log
+        and "Планшетів прибрано разом із таблицею: 3" in log,
+        "the badge and tablet tables, the table session's code and the badge kind are gone, "
+        "the badges and the tablets counted",
     )
     check(
         gone

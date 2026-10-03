@@ -299,8 +299,31 @@ export const StationViewSchema = z.object({
     today: EventCountsSchema.extend({ printed: z.number().int() }),
     last_scan: ScanEventSchema.nullable(),
     printer: TablePrinterSchema.nullable(),
+    /** «Т-2b»: «Пристрої» sent a command to a tablet at this table; beat now. */
+    tablet_command_waiting: z.boolean().default(false),
 });
 export type StationView = z.infer<typeof StationViewSchema>;
+
+/** What a station page knows about the tablet it runs on («Т-2b»). */
+export interface TabletBeatBody {
+    device_id: string;
+    model: string | null;
+    app: string | null;
+    battery: number | null;
+    plugged: boolean | null;
+}
+
+export const TabletCommandSchema = z.object({
+    id: z.string(),
+    kind: z.enum(['reload_page', 'reboot_tablet']),
+});
+export type TabletCommand = z.infer<typeof TabletCommandSchema>;
+
+const TabletBeatResultSchema = z.object({
+    tablet_id: z.number().int(),
+    commands: z.array(TabletCommandSchema),
+});
+export type TabletBeatResult = z.infer<typeof TabletBeatResultSchema>;
 
 /**
  * The digests of an article's photo and model («У-4»). The shape of the
@@ -1303,6 +1326,27 @@ export const productionApi = {
     getStation: async (code: string): Promise<StationView> => {
         const res = await api.get<Envelope>(`${BASE}/station/${encodeURIComponent(code)}`);
         return validate(StationViewSchema, res.data, 'production/station');
+    },
+
+    /** The tablet's heartbeat («Т-2b»): its row on «Пристрої», and a command if one waits. */
+    tabletBeat: async (code: string, body: TabletBeatBody): Promise<TabletBeatResult> => {
+        const res = await api.post<Envelope>(
+            `${BASE}/station/${encodeURIComponent(code)}/tablet`,
+            body,
+        );
+        return validate(TabletBeatResultSchema, res.data, 'production/station/tablet');
+    },
+
+    /** The page's answer to a command, sent before it acts on it. */
+    ackTabletCommand: async (
+        code: string,
+        commandId: string,
+        body: { device_id: string; status: 'done' | 'failed'; error?: string },
+    ): Promise<void> => {
+        await api.post(
+            `${BASE}/station/${encodeURIComponent(code)}/tablet/commands/${encodeURIComponent(commandId)}/ack`,
+            body,
+        );
     },
 
     /** Mint serials and queue one label per unit at the assembly table. */

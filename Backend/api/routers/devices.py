@@ -23,7 +23,7 @@ from core.ratelimit import RateLimit
 from core.security import RequirePermission
 from database.config import get_db
 from database.models import Worker
-from services import device_admin, station_commands
+from services import device_admin, station_commands, station_tablets
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -59,6 +59,17 @@ def _command_subject(request: Request) -> str:
     return "pc:" + str(request.path_params.get("agent_id", ""))
 
 
+class TabletCommandDraft(BaseModel):
+    """«Перезапустити сторінку» or «Перезавантажити планшет» («Т-2b»)."""
+
+    kind: Literal["reload_page", "reboot_tablet"]
+
+
+def _tablet_command_subject(request: Request) -> str:
+    """Per tablet, as the PC's three are per PC."""
+    return "tablet:" + str(request.path_params.get("tablet_id", ""))
+
+
 class AttachDraft(BaseModel):
     """«Прикріпити»: the table and the roll. The serial is the device's own."""
 
@@ -73,6 +84,51 @@ async def list_devices(
 ) -> dict:
     """The server's printers, then every PC with its printers and devices."""
     return {"status": "success", "data": await device_admin.list_devices(db)}
+
+
+@router.put("/devices/tablets/{tablet_id}", dependencies=[_devices_write])
+async def rename_tablet(
+    tablet_id: int,
+    data: PcName,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """The tablet's name on the site; empty shows the model."""
+    return {
+        "status": "success",
+        "data": await station_tablets.rename_tablet(db, tablet_id, data.label_uk, current_user),
+    }
+
+
+@router.post(
+    "/devices/tablets/{tablet_id}/command",
+    dependencies=[
+        _devices_write,
+        Depends(RateLimit("tablet_command", limit=3, window=60, key_by=_tablet_command_subject)),
+    ],
+)
+async def command_tablet(
+    tablet_id: int,
+    data: TabletCommandDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """Reload the station page or reboot the tablet; the page takes it on its next beat."""
+    return {
+        "status": "success",
+        "data": await station_tablets.send(db, tablet_id, data.kind, current_user),
+    }
+
+
+@router.delete("/devices/tablets/{tablet_id}", dependencies=[_devices_write])
+async def forget_tablet(
+    tablet_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """«Забути планшет»: only one that has gone silent."""
+    await station_tablets.forget_tablet(db, tablet_id, current_user)
+    return {"status": "success"}
 
 
 @router.post("/devices/agents", dependencies=[_devices_write])

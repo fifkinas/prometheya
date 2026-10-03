@@ -80,7 +80,13 @@ from database.models import (
     Workplace,
     WorkplaceBinding,
 )
-from services import catalog_media_service, norms_service, scan_write_off, unit_labels
+from services import (
+    catalog_media_service,
+    norms_service,
+    scan_write_off,
+    station_tablets,
+    unit_labels,
+)
 
 # One wording for «this post is out of use», shared with the post dictionary:
 # a foreman narrowing a table to a retired post must read the same sentence
@@ -3028,6 +3034,10 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
             "tested_defect": int(counted.get("tested_defect", 0)),
         },
         "last_scan": last[0] if last else None,
+        # «Т-2b»: a command from «Пристрої» waits for a tablet at this table.
+        # The page refetches this view on every push of its topic and beats
+        # at once when this is true, so the command does not wait a minute.
+        "tablet_command_waiting": station_tablets.command_waiting(workplace.code),
     }
 
 

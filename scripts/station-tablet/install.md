@@ -159,6 +159,14 @@ Each line is done and seen, not assumed.
    the page comes back by itself, still unlocked.
 9. **Restart.** Reboot the tablet: Fully starts by itself on the table's page, still
    unlocked.
+10. **«Пристрої» («Т-2b»).** Within a minute of the page opening, «Пристрої» →
+    «Планшети столів» shows the tablet: the table, the model, «Fully …», the charge with
+    «заряджається». Give it its name there. Pull the charger for two minutes: the line
+    turns to «не заряджається з …»; plug it back. Press «Перезапустити сторінку»: the
+    page reloads within seconds and the line under the tablet reads «виконано».
+    «Перезавантажити планшет» once: the tablet drops off the line for about a minute and
+    comes back — if it does not drop, Device Owner was not given (section 3), and the reboot
+    from the site will never work on this tablet.
 
 ## 8. The two weeks (the pilot, «Т-6»)
 

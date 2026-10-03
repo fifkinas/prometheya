@@ -2629,6 +2629,69 @@ class WorkerBadge(Base):
     )
 
 
+class StationTablet(Base):
+    """A tablet that runs a station page, as its own heartbeat reports it («Т-2b»).
+
+    Batch «Т» (designed 27.09.2026): the table's screen is a tablet in a locked
+    box. The station page posts a beat every minute -- the id it knows itself
+    by, the table, the model, the charge, whether it charges, the browser --
+    and the beat is an upsert on `device_id`, so one row is one tablet for as
+    long as it lives, whichever table it is moved to.
+
+    `device_id` is Fully Kiosk's own id when the page runs in Fully, else one
+    the page made and keeps in its storage -- a cleared browser is a new row,
+    and the old one reads «не на зв'язку» until somebody forgets it.
+    `unplugged_since` is set by the first beat that says «not charging» and
+    cleared by the first that says «charging»: the panel names a tablet
+    «не заряджається» once a second beat has confirmed it, so a cable that is
+    reseated says nothing. `offline_notified_at` makes «не на зв'язку» one
+    message per silence, as `print_agents` has it.
+
+    A tablet does not report its scanner: a wedge over OTG is a keyboard to
+    the page and invisible to it. A table whose scans stop is «Р-18»'s idle
+    notice, not this row's.
+    """
+
+    __tablename__ = "station_tablets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    workplace_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workplaces.id", name="fk_station_tablets_workplace", ondelete="SET NULL"),
+        nullable=True,
+    )
+    model: Mapped[str] = mapped_column(String(80), nullable=False, server_default=sa_text("''"))
+    # The name people give the tablet on «Пристрої»; empty shows the model.
+    label_uk: Mapped[str] = mapped_column(String(80), nullable=False, server_default=sa_text("''"))
+    # The browser the page runs in: «Fully 1.56» or «браузер».
+    app: Mapped[str] = mapped_column(String(40), nullable=False, server_default=sa_text("''"))
+    battery: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    plugged: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    unplugged_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    offline_notified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint("device_id", name="uq_station_tablets_device"),
+        CheckConstraint(
+            "battery IS NULL OR battery BETWEEN 0 AND 100", name="ck_station_tablets_battery"
+        ),
+        CheckConstraint(
+            "unplugged_since IS NULL OR plugged IS FALSE",
+            name="ck_station_tablets_unplugged_pair",
+        ),
+    )
+
+
 # 🔥 ENTITY 5: administrative action log (audit)
 class AdminActionLog(Base):
     __tablename__ = "admin_action_logs"

@@ -141,6 +141,8 @@ const STATION = {
     today: { printed: 30, ...COUNTS },
     last_scan: EVENT,
     printer: TABLE_PRINTER,
+    // «Т-2b»: «Пристрої» left a command for a tablet at this table.
+    tablet_command_waiting: false,
 };
 
 const SCAN_RESULT = {

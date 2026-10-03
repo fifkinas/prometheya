@@ -5,6 +5,10 @@ has not polled for `STATION_OFFLINE_AFTER_SECONDS` is told to whoever runs the
 floor -- once per silence: `offline_notified_at` is stamped here and cleared
 by the PC's next poll, and the return is not a message, the panel shows it.
 
+A table tablet («Т-2b») is watched by the same rule against its last beat, and
+told by the same kind with «планшет» in the sentence: the person who goes to
+look is the same, and so is the mute.
+
 Only inside `STATION_WATCH_HOURS`, Monday to Saturday. A PC switched off at the
 end of the day is not a fault, and the plant has no shift-hours setting to
 read -- `production_service.SHIFT_STARTS_HOUR = 6` is the only number there is,
@@ -20,9 +24,10 @@ from core.logger import logger
 from core.permissions import Permission
 from core.timeutils import KYIV_TZ
 from database.config import AsyncSessionLocal
-from database.models import PrintAgent
+from database.models import PrintAgent, StationTablet, Workplace
 from services.device_inventory import Notice, deliver, tables_of
 from services.print_agent_service import pc_name
+from services.station_tablets import tablet_name
 
 # Five minutes: twelve missed polls. A PC rebooting after an update is back in
 # two; one that is still silent after five is somebody's errand.
@@ -40,12 +45,22 @@ def in_watch_hours(now: datetime) -> bool:
 
 
 async def watch_stations(now: datetime | None = None) -> int:
-    """Tell the floor about every PC that has just gone silent. Returns how many."""
+    """Tell the floor about every PC and tablet that has just gone silent. Returns how many."""
     now = now or datetime.now(UTC)
     if not in_watch_hours(now):
         return 0
     cutoff = now - timedelta(seconds=STATION_OFFLINE_AFTER_SECONDS)
     async with AsyncSessionLocal() as db:
+        tablets = list(
+            (
+                await db.execute(
+                    select(StationTablet).where(
+                        StationTablet.offline_notified_at.is_(None),
+                        StationTablet.last_seen_at < cutoff,
+                    )
+                )
+            ).scalars()
+        )
         silent = list(
             (
                 await db.execute(
@@ -59,7 +74,7 @@ async def watch_stations(now: datetime | None = None) -> int:
                 )
             ).scalars()
         )
-        if not silent:
+        if not silent and not tablets:
             return 0
         notices: list[Notice] = []
         for agent in silent:
@@ -81,10 +96,29 @@ async def watch_stations(now: datetime | None = None) -> int:
                     ),
                 )
             )
+        for tablet in tablets:
+            tablet.offline_notified_at = now
+            table = (
+                await db.get(Workplace, tablet.workplace_id)
+                if tablet.workplace_id is not None
+                else None
+            )
+            table_note = f" (стіл «{html.escape(table.label_uk)}»)" if table is not None else ""
+            seen = tablet.last_seen_at.astimezone(KYIV_TZ).strftime("%H:%M")
+            notices.append(
+                Notice(
+                    code="station_offline",
+                    audience=Permission.MANAGE_PRODUCTION,
+                    text=(
+                        f"<b>Планшет «{html.escape(tablet_name(tablet))}»{table_note} не на "
+                        f"зв'язку з {seen}</b>\nПеревірте живлення і Wi-Fi."
+                    ),
+                )
+            )
         await db.commit()
         await deliver(db, notices)
-    logger.warning("[ПРИСТРОЇ] ПК не на зв'язку: %s", len(silent))
+    logger.warning("[ПРИСТРОЇ] Не на зв'язку: ПК %s, планшетів %s", len(silent), len(tablets))
     from services.ws_manager import manager
 
     await manager.notify_dashboard("devices")
-    return len(silent)
+    return len(silent) + len(tablets)

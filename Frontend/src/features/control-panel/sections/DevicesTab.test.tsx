@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import DevicesTab from './DevicesTab';
-import { devicesApi, type DevicesPage } from '@/api/devices.api';
+import { devicesApi, type DevicesPage, type StationTablet } from '@/api/devices.api';
 import { productionApi } from '@/api/production.api';
 import { staffApi } from '@/api/staff.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
@@ -45,6 +45,9 @@ vi.mock('@/api/devices.api', async (importOriginal) => {
             forgetDevice: vi.fn(),
             attach: vi.fn(),
             sendCommand: vi.fn(),
+            renameTablet: vi.fn(),
+            sendTabletCommand: vi.fn(),
+            forgetTablet: vi.fn(),
         },
     };
 });
@@ -110,6 +113,7 @@ const page = (over: Partial<DevicesPage> = {}): DevicesPage => ({
     server: EMPTY_SERVER,
     pcs: [STATION_1],
     cards_without_pc: [],
+    tablets: [],
     ...over,
 });
 
@@ -123,7 +127,33 @@ beforeEach(() => {
     vi.mocked(devicesApi.forgetDevice).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.forgetPc).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.sendCommand).mockResolvedValue({ status: 'success' });
+    vi.mocked(devicesApi.renameTablet).mockResolvedValue({ status: 'success' });
+    vi.mocked(devicesApi.sendTabletCommand).mockResolvedValue({ status: 'success' });
+    vi.mocked(devicesApi.forgetTablet).mockResolvedValue({ status: 'success' });
 });
+
+/** The assembly tablet of the pilot, in Fully, charging. */
+function tablet(over: Partial<StationTablet> = {}): StationTablet {
+    return {
+        id: 7,
+        device_id: 'a1b2c3d4e5f60718',
+        name: 'SM-X230',
+        label_uk: '',
+        model: 'SM-X230',
+        app: 'Fully 1.56',
+        battery: 82,
+        plugged: true,
+        not_charging: false,
+        unplugged_since: null,
+        address: '192.168.0.140',
+        workplace: { code: '1_1', label_uk: 'Збирання 1' },
+        state: 'online',
+        first_seen_at: '2026-10-03T06:00:00+03:00',
+        last_seen_at: '2026-10-03T09:59:30+03:00',
+        command: null,
+        ...over,
+    };
+}
 
 describe('DevicesTab', () => {
     it('shows the PC, its facts, its card and everything plugged into it', async () => {
@@ -551,5 +581,129 @@ describe('DevicesTab — the two acts from the site', () => {
                 'На ПК «Збирання 1» триває друк: 2 етикетки у черзі. Спробуйте, коли друк закінчиться.',
             ),
         ).toBeInTheDocument();
+    });
+
+    describe('the tablets («Т-2b»)', () => {
+        it('says plainly when no tablet has opened a station page', async () => {
+            renderTab();
+            expect(
+                await screen.findByText('Жоден планшет ще не відкривав сторінку стола.'),
+            ).toBeInTheDocument();
+        });
+
+        it('shows the table, the charge and the browser of a tablet on the line', async () => {
+            vi.mocked(devicesApi.getDevices).mockResolvedValue(page({ tablets: [tablet()] }));
+            renderTab();
+            expect(await screen.findByText('показує стіл «Збирання 1»')).toBeInTheDocument();
+            expect(screen.getByText('заряд 82 %, заряджається')).toBeInTheDocument();
+            expect(screen.getByText('SM-X230 · Fully 1.56 · 192.168.0.140')).toBeInTheDocument();
+            expect(
+                screen.getByRole('button', { name: 'Перезавантажити планшет' }),
+            ).toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: 'Забути' })).not.toBeInTheDocument();
+        });
+
+        it('a tablet that stopped charging is a fault with its errand', async () => {
+            vi.mocked(devicesApi.getDevices).mockResolvedValue(
+                page({
+                    tablets: [
+                        tablet({
+                            battery: 34,
+                            plugged: false,
+                            not_charging: true,
+                            unplugged_since: '2026-10-03T09:12:00+03:00',
+                        }),
+                    ],
+                }),
+            );
+            renderTab();
+            const line = await screen.findByText(/заряд 34 % · не заряджається з/);
+            expect(line).toHaveClass('text-danger');
+            expect(
+                screen.getByText('Перевірте кабель живлення в боксі і зарядний блок.'),
+            ).toBeInTheDocument();
+        });
+
+        it('reloads the page only after a confirm that names the table', async () => {
+            vi.mocked(devicesApi.getDevices).mockResolvedValue(page({ tablets: [tablet()] }));
+            renderTab();
+            const user = userEvent.setup();
+
+            await user.click(await screen.findByRole('button', { name: 'Перезапустити сторінку' }));
+            const dialog = await screen.findByRole('dialog', {
+                name: 'Перезапустити сторінку на планшеті «SM-X230»?',
+            });
+            expect(dialog).toHaveTextContent(
+                'стіл «Збирання 1» не відповідатиме близько десяти секунд',
+            );
+            expect(devicesApi.sendTabletCommand).not.toHaveBeenCalled();
+
+            await user.click(
+                within(dialog).getByRole('button', { name: 'Перезапустити сторінку' }),
+            );
+            await waitFor(() =>
+                expect(devicesApi.sendTabletCommand).toHaveBeenCalledWith(7, 'reload_page'),
+            );
+        });
+
+        it('offers no reboot outside Fully, and only «Забути» to a silent tablet', async () => {
+            vi.mocked(devicesApi.getDevices).mockResolvedValue(
+                page({
+                    tablets: [
+                        tablet({ app: 'браузер' }),
+                        tablet({
+                            id: 8,
+                            device_id: 'f0e1d2c3b4a59687',
+                            name: 'Планшет пайки',
+                            label_uk: 'Планшет пайки',
+                            state: 'offline',
+                            workplace: { code: '3_1', label_uk: 'Паяння 1' },
+                        }),
+                    ],
+                }),
+            );
+            renderTab();
+            const user = userEvent.setup();
+
+            expect(
+                await screen.findByRole('button', { name: 'Перезапустити сторінку' }),
+            ).toBeInTheDocument();
+            expect(
+                screen.queryByRole('button', { name: 'Перезавантажити планшет' }),
+            ).not.toBeInTheDocument();
+            expect(screen.getByText(/не на зв'язку з/)).toBeInTheDocument();
+
+            await user.click(screen.getByRole('button', { name: 'Забути' }));
+            const dialog = await screen.findByRole('dialog', {
+                name: 'Забути планшет «Планшет пайки»?',
+            });
+            await user.click(within(dialog).getByRole('button', { name: 'Забути' }));
+            await waitFor(() => expect(devicesApi.forgetTablet).toHaveBeenCalledWith(8));
+        });
+
+        it('the line under a tablet says what came of the last command', async () => {
+            vi.mocked(devicesApi.getDevices).mockResolvedValue(
+                page({
+                    tablets: [
+                        tablet({
+                            command: {
+                                kind: 'reboot_tablet',
+                                status: 'failed',
+                                sent_at: '2026-10-03T09:58:00+03:00',
+                                sent_by: 'Тест Директор',
+                                answered_at: '2026-10-03T09:58:20+03:00',
+                                error: 'Сторінка відкрита не у Fully Kiosk — перезавантажити планшет звідси неможливо.',
+                            },
+                        }),
+                    ],
+                }),
+            );
+            renderTab();
+            expect(
+                await screen.findByText(
+                    /«Перезавантажити планшет» \(Тест Директор, .*\): планшет відмовив — Сторінка відкрита не у Fully Kiosk/,
+                ),
+            ).toBeInTheDocument();
+        });
     });
 });

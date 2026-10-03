@@ -193,6 +193,9 @@ async def test_a_station_with_a_valid_cookie_reads_its_screen(client, db, monkey
         # The base the table's sticker carries, because `qr.png` sits behind
         # MANAGE_PRODUCTION and a station holds only the kiosk cookie.
         "qr_base_url",
+        # «Т-2b»: «Пристрої» left a command for a tablet at this table, so the
+        # page beats now instead of at the minute.
+        "tablet_command_waiting",
     }
     # «П-1»: the fifth count is the assembly scan — what the wall means by
     # «зібрано» is packs read on filled holders, not labels the mint made.

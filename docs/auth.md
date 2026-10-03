@@ -897,6 +897,15 @@ could add a station printer before «С» keeps it without the page:
 `POST /admin/devices/{id}/attach` («Прикріпити» — a reported Godex becomes a
 table's card). Every write is a journal row under «Пристрої», which the cosmetic
 purge never touches. `tests/test_device_admin.py`.
+The table tablets («Т-2b») ride the same right: `PUT /admin/devices/tablets/{id}`
+(the name), `POST /admin/devices/tablets/{id}/command {kind: reload_page |
+reboot_tablet}` (three a minute per tablet; refused for a silent tablet, a reboot
+outside Fully, and a second press before the first is answered) and
+`DELETE /admin/devices/tablets/{id}` (a silent tablet only). The tablet's own two
+routes are on the station gate — LAN and the kiosk cookie, like every station
+write: `POST /production/station/{code}/tablet` (the beat, limited per device id)
+and `POST /production/station/{code}/tablet/commands/{id}/ack` (404 unless that
+command was given to that device). `tests/test_station_tablets.py`.
 
 **A bundle's own section list — `roles.control_panel_sections` («Р-16»).** The
 two rights above decide which sections a person *may* open; the list decides

@@ -122,6 +122,7 @@ const DEVICE_PAGE: DevicesPage = {
         },
     ],
     cards_without_pc: [],
+    tablets: [],
 };
 
 function renderSearch(

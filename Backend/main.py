@@ -494,6 +494,14 @@ CONSTRAINT_MESSAGES = {
     "uq_worker_badges_token_hash": "Такий бейдж уже існує — видайте ще раз",
     "ck_worker_badges_revoked_reason": "Причина згасання бейджа — lost, reissued або archived",
     "ck_worker_badges_revoked_pair": "Згаслий бейдж має час і причину, чинний — жодного",
+    # «Т-2b»: the table tablet's heartbeat row. The beat is an upsert, so the
+    # unique answers only two pages that made the same id.
+    "uq_station_tablets_device": "Цей планшет уже записано — оновіть сторінку «Пристрої»",
+    "fk_station_tablets_workplace": "Такого стола немає — оновіть сторінку стола",
+    "ck_station_tablets_battery": "Заряд планшета — від 0 до 100 відсотків",
+    "ck_station_tablets_unplugged_pair": (
+        "«Не заряджається з» буває лише в планшета, відключеного від живлення"
+    ),
     "uq_print_agents_key_hash": "Такий ключ агента вже зареєстровано",
     "ck_print_agents_key_hash_len": "Ключ агента зберігається як хеш із 64 символів",
     "ck_print_agents_enrolled_pair": (

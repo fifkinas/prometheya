@@ -6,6 +6,9 @@ import type {
     StationCard,
     StationDevice,
     StationPc,
+    StationTablet,
+    TabletCommandKind,
+    TabletCommandStatus,
 } from '@/api/devices.api';
 import type { BadgeTone, SelectOption } from '@/components/ui';
 
@@ -149,6 +152,78 @@ export function commandLine(command: PcCommand): { text: string; tone: 'muted' |
                 tone: 'bad',
             };
     }
+}
+
+/** The tablet's two acts («Т-2b»), in the buttons' words. */
+export const TABLET_COMMAND_WORD: Record<TabletCommandKind, string> = {
+    reload_page: 'Перезапустити сторінку',
+    reboot_tablet: 'Перезавантажити планшет',
+};
+
+/** The tablet's latest command, said the way a PC's is. */
+export function tabletCommandLine(command: TabletCommandStatus): {
+    text: string;
+    tone: 'muted' | 'good' | 'bad';
+} {
+    const what = `«${TABLET_COMMAND_WORD[command.kind]}»`;
+    const who = `${command.sent_by}, ${kyivDayClock(command.sent_at)}`;
+    switch (command.status) {
+        case 'sent':
+            return {
+                text: `${what} (${who}): надіслано, чекаємо, поки планшет забере команду`,
+                tone: 'muted',
+            };
+        case 'fetched':
+            return {
+                text: `${what} (${who}): планшет забрав команду, чекаємо відповіді`,
+                tone: 'muted',
+            };
+        case 'done':
+            return {
+                text:
+                    command.kind === 'reboot_tablet'
+                        ? `${what} (${who}): передано у Fully ${kyivDayClock(command.answered_at)} — якщо планшет не зникне зі зв'язку на хвилину, у Fully немає прав Device Owner`
+                        : `${what} (${who}): виконано ${kyivDayClock(command.answered_at)}`,
+                tone: 'good',
+            };
+        case 'failed':
+            return {
+                text: `${what} (${who}): планшет відмовив — ${command.error || 'без пояснення'}`,
+                tone: 'bad',
+            };
+        case 'expired':
+            return {
+                text: `${what} (${who}): планшет не забрав команду — перевірте, чи він на зв'язку, і надішліть знову`,
+                tone: 'bad',
+            };
+        case 'lost':
+            return {
+                text: `${what} (${who}): планшет забрав команду і не відповів — подивіться на його екран`,
+                tone: 'bad',
+            };
+    }
+}
+
+/** «заряд 34 %, заряджається» / «… не заряджається з 14:32» / «заряд невідомий». */
+export function chargeLine(tablet: StationTablet): { text: string; alarm: boolean } {
+    const level = tablet.battery === null ? 'заряд невідомий' : `заряд ${tablet.battery} %`;
+    if (tablet.not_charging) {
+        return {
+            text: `${level} · не заряджається з ${kyivDayClock(tablet.unplugged_since)}`,
+            alarm: true,
+        };
+    }
+    if (tablet.plugged === true) return { text: `${level}, заряджається`, alarm: false };
+    if (tablet.plugged === false)
+        return { text: `${level}, кабель щойно від'єднано`, alarm: false };
+    return { text: level, alarm: false };
+}
+
+/** The tablet's state, in the PC's words. */
+export function tabletStateLine(tablet: StationTablet): string {
+    return tablet.state === 'online'
+        ? "на зв'язку"
+        : `не на зв'язку з ${kyivDayClock(tablet.last_seen_at)}`;
 }
 
 /**

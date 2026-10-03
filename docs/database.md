@@ -2122,6 +2122,35 @@ duplicate hash, an unknown reason, a reason without a time), the session codes
 below this revision nothing reads them, and a badge printed again after the
 upgrade is a new code. The count of badges dropped is printed.
 
+### The table tablet («Т-2b», the same file)
+
+- `station_tablets` — one row per tablet that has run a station page: `device_id
+  VARCHAR(64)` (Fully's device id, else one the page made; `uq_station_tablets_device`),
+  `workplace_id` (`fk_station_tablets_workplace`, ON DELETE SET NULL — a deleted table
+  leaves the tablet and its name), `model`, `label_uk` (the name on the site; empty shows
+  the model), `app`, `battery SMALLINT` (`ck_station_tablets_battery`: NULL or 0–100),
+  `plugged BOOLEAN`, `unplugged_since` (`ck_station_tablets_unplugged_pair`: only on a
+  tablet off the cable), `address VARCHAR(45)`, `first_seen_at`, `last_seen_at`,
+  `offline_notified_at` (the watch's «told once per silence»). The beat is one
+  `INSERT … ON CONFLICT (device_id) DO UPDATE`; a command waiting for a tablet is not a
+  row — it lives in the backend's memory beside the PC commands and dies with it on
+  purpose.
+
+**Adoption-shaped.** A table started by hand is repaired before its constraints: a charge
+outside 0–100 becomes NULL, an «off the cable since» on a tablet that is not off the cable
+is removed, of two rows on one device the one seen last stays, and a tablet pointing at a
+table that does not exist points at none. Each count is printed in one line, then «Планшетів
+столів: N».
+
+The harness stage `[45/46]` plants four rows by hand — a tablet at 140 % on the cable with
+an «off the cable since», two rows of one device an hour apart, and one pointing at table
+999999 — and reads the four repairs, «Планшетів столів: 3» and four refusals (a charge of
+101, «off the cable since» on a charging tablet, a second row for one device, a missing
+table). Going down it reads «Планшетів прибрано разом із таблицею: 3» and no table.
+
+**The downgrade** drops the table: below this revision no page beats, and a tablet that
+opens the page after the next upgrade is a new row under its model's name.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

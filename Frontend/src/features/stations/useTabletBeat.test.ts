@@ -1,0 +1,242 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/api/production.api', () => ({
+    productionApi: { tabletBeat: vi.fn(), ackTabletCommand: vi.fn() },
+}));
+
+import { productionApi } from '@/api/production.api';
+
+import {
+    DEVICE_ID_KEY,
+    NOT_IN_FULLY,
+    TABLET_BEAT_MS,
+    modelFromUserAgent,
+    readTablet,
+    runTabletCommand,
+    tabletDeviceId,
+    useTabletBeat,
+} from './useTabletBeat';
+
+/** The pilot's tablet: Chrome's WebView inside Fully on a Galaxy Tab A11+. */
+const TABLET_UA =
+    'Mozilla/5.0 (Linux; Android 14; SM-X230 Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/129.0.6668.100 Safari/537.36';
+/** A station PC: the same page in desktop Chromium. */
+const DESKTOP_UA =
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36';
+const FULLY_ID = 'a1b2c3d4e5f60718';
+
+function setUserAgent(ua: string): void {
+    Object.defineProperty(navigator, 'userAgent', { value: ua, configurable: true });
+}
+
+function setFully(bridge: Record<string, unknown>): void {
+    (window as unknown as { fully?: unknown }).fully = bridge;
+}
+
+function setBrowserBattery(level: number, charging: boolean): void {
+    Object.defineProperty(navigator, 'getBattery', {
+        value: () => Promise.resolve({ level, charging }),
+        configurable: true,
+    });
+}
+
+beforeEach(() => {
+    vi.mocked(productionApi.tabletBeat).mockResolvedValue({ tablet_id: 7, commands: [] });
+    vi.mocked(productionApi.ackTabletCommand).mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+    Reflect.deleteProperty(navigator, 'userAgent');
+    Reflect.deleteProperty(navigator, 'getBattery');
+    Reflect.deleteProperty(window, 'fully');
+    localStorage.clear();
+    vi.useRealTimers();
+    vi.clearAllMocks();
+});
+
+describe('modelFromUserAgent', () => {
+    it('reads the model an Android browser puts in its user agent', () => {
+        expect(modelFromUserAgent(TABLET_UA)).toBe('SM-X230');
+    });
+
+    it('says nothing rather than «K» from a reduced user agent, or anything from a desktop', () => {
+        expect(
+            modelFromUserAgent(
+                'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/129 Safari/537.36',
+            ),
+        ).toBeNull();
+        expect(modelFromUserAgent(DESKTOP_UA)).toBeNull();
+    });
+});
+
+describe('tabletDeviceId', () => {
+    it('takes Fully’s own device id and stores nothing', () => {
+        setFully({ getDeviceId: () => FULLY_ID });
+        expect(tabletDeviceId()).toBe(FULLY_ID);
+        expect(localStorage.getItem(DEVICE_ID_KEY)).toBeNull();
+    });
+
+    it('outside Fully makes one id and keeps it across loads', () => {
+        const first = tabletDeviceId();
+        expect(first).toMatch(/^[0-9a-f]{32}$/);
+        expect(tabletDeviceId()).toBe(first);
+        expect(localStorage.getItem(DEVICE_ID_KEY)).toBe(first);
+    });
+
+    it('does not trust a Fully id that is not one', () => {
+        setFully({ getDeviceId: () => 'x' });
+        expect(tabletDeviceId()).toMatch(/^[0-9a-f]{32}$/);
+    });
+});
+
+describe('readTablet', () => {
+    it('in Fully reads the charge, the cable and the version from Fully', async () => {
+        setUserAgent(TABLET_UA);
+        setFully({
+            getDeviceId: () => FULLY_ID,
+            getBatteryLevel: () => 82.4,
+            isPlugged: () => true,
+            getFullyVersion: () => '1.56',
+        });
+        expect(await readTablet()).toEqual({
+            device_id: FULLY_ID,
+            model: 'SM-X230',
+            app: 'Fully 1.56',
+            battery: 82,
+            plugged: true,
+        });
+    });
+
+    it('in a plain browser reads the browser’s own battery', async () => {
+        setUserAgent(TABLET_UA);
+        setBrowserBattery(0.34, false);
+        expect(await readTablet()).toMatchObject({ app: 'браузер', battery: 34, plugged: false });
+    });
+
+    it('sends a field it cannot read empty, never a guess', async () => {
+        setUserAgent(TABLET_UA);
+        setFully({
+            getDeviceId: () => FULLY_ID,
+            getBatteryLevel: () => {
+                throw new Error('no');
+            },
+        });
+        expect(await readTablet()).toMatchObject({ app: 'Fully', battery: null, plugged: null });
+    });
+});
+
+describe('runTabletCommand', () => {
+    it('answers before it reloads: the reload ends the page', async () => {
+        const order: string[] = [];
+        vi.mocked(productionApi.ackTabletCommand).mockImplementation(() => {
+            order.push('answer');
+            return Promise.resolve();
+        });
+        setFully({ loadStartUrl: () => order.push('reload') });
+
+        await runTabletCommand('1_1', FULLY_ID, { id: 'c1', kind: 'reload_page' });
+
+        expect(productionApi.ackTabletCommand).toHaveBeenCalledWith('1_1', 'c1', {
+            device_id: FULLY_ID,
+            status: 'done',
+        });
+        expect(order).toEqual(['answer', 'reload']);
+    });
+
+    it('answers before it reboots', async () => {
+        const order: string[] = [];
+        vi.mocked(productionApi.ackTabletCommand).mockImplementation(() => {
+            order.push('answer');
+            return Promise.resolve();
+        });
+        setFully({ rebootDevice: () => order.push('reboot') });
+
+        await runTabletCommand('1_1', FULLY_ID, { id: 'c2', kind: 'reboot_tablet' });
+
+        expect(order).toEqual(['answer', 'reboot']);
+    });
+
+    it('refuses a reboot outside Fully with the reason', async () => {
+        await runTabletCommand('1_1', FULLY_ID, { id: 'c3', kind: 'reboot_tablet' });
+        expect(productionApi.ackTabletCommand).toHaveBeenCalledWith('1_1', 'c3', {
+            device_id: FULLY_ID,
+            status: 'failed',
+            error: NOT_IN_FULLY,
+        });
+    });
+
+    it('reloads even when the answer could not be sent', async () => {
+        vi.mocked(productionApi.ackTabletCommand).mockRejectedValue(new Error('offline'));
+        const loadStartUrl = vi.fn();
+        setFully({ loadStartUrl });
+
+        await runTabletCommand('1_1', FULLY_ID, { id: 'c4', kind: 'reload_page' });
+
+        expect(loadStartUrl).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('useTabletBeat', () => {
+    it('never beats from a station PC', async () => {
+        setUserAgent(DESKTOP_UA);
+        renderHook(() => useTabletBeat('1_1', false));
+        await act(async () => {});
+        expect(productionApi.tabletBeat).not.toHaveBeenCalled();
+    });
+
+    it('beats at once on a tablet, then every minute', async () => {
+        vi.useFakeTimers();
+        setUserAgent(TABLET_UA);
+        renderHook(() => useTabletBeat('1_1', false));
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(0);
+        });
+        expect(productionApi.tabletBeat).toHaveBeenCalledTimes(1);
+        expect(productionApi.tabletBeat).toHaveBeenCalledWith(
+            '1_1',
+            expect.objectContaining({ model: 'SM-X230', app: 'браузер' }),
+        );
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(TABLET_BEAT_MS);
+        });
+        expect(productionApi.tabletBeat).toHaveBeenCalledTimes(2);
+    });
+
+    it('acts on a command from the answer once, however often it comes back', async () => {
+        setUserAgent(TABLET_UA);
+        const loadStartUrl = vi.fn();
+        setFully({ getDeviceId: () => FULLY_ID, loadStartUrl });
+        vi.mocked(productionApi.tabletBeat).mockResolvedValue({
+            tablet_id: 7,
+            commands: [{ id: 'c1', kind: 'reload_page' }],
+        });
+
+        const { rerender } = renderHook(({ waiting }) => useTabletBeat('1_1', waiting), {
+            initialProps: { waiting: false },
+        });
+        await waitFor(() => expect(loadStartUrl).toHaveBeenCalledTimes(1));
+        expect(productionApi.ackTabletCommand).toHaveBeenCalledWith('1_1', 'c1', {
+            device_id: FULLY_ID,
+            status: 'done',
+        });
+
+        rerender({ waiting: true });
+        await waitFor(() => expect(productionApi.tabletBeat).toHaveBeenCalledTimes(2));
+        await act(async () => {});
+        expect(loadStartUrl).toHaveBeenCalledTimes(1);
+    });
+
+    it('beats at once when the station view says a command waits', async () => {
+        setUserAgent(TABLET_UA);
+        const { rerender } = renderHook(({ waiting }) => useTabletBeat('1_1', waiting), {
+            initialProps: { waiting: false },
+        });
+        await waitFor(() => expect(productionApi.tabletBeat).toHaveBeenCalledTimes(1));
+
+        rerender({ waiting: true });
+        await waitFor(() => expect(productionApi.tabletBeat).toHaveBeenCalledTimes(2));
+    });
+});

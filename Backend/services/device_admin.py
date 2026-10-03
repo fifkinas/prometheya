@@ -240,7 +240,15 @@ async def list_devices(db: AsyncSession) -> dict:
         "attached_unbound": await discover_new_printers(db),
     }
     pcs, loose = await _station_pcs(db, printers)
-    return {"server": server, "pcs": pcs, "cards_without_pc": loose}
+    # Imported here: station_tablets is a leaf the station view also reads.
+    from services.station_tablets import list_tablets
+
+    return {
+        "server": server,
+        "pcs": pcs,
+        "cards_without_pc": loose,
+        "tablets": await list_tablets(db),
+    }
 
 
 async def list_station_pcs(db: AsyncSession) -> dict:

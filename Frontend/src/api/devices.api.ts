@@ -136,6 +136,38 @@ const ServerPrinterSchema = z.object({
 });
 export type ServerPrinter = z.infer<typeof ServerPrinterSchema>;
 
+export const TabletCommandKindSchema = z.enum(['reload_page', 'reboot_tablet']);
+export type TabletCommandKind = z.infer<typeof TabletCommandKindSchema>;
+
+/** The tablet's latest command («Т-2b»): the PC's states, taken by the page's beat. */
+export const TabletCommandStatusSchema = PcCommandSchema.extend({ kind: TabletCommandKindSchema });
+export type TabletCommandStatus = z.infer<typeof TabletCommandStatusSchema>;
+
+/**
+ * A table tablet as its own beat reported it («Т-2b»). `battery` and `plugged`
+ * are null where the page could not read them (a plain browser without the
+ * battery read); `not_charging` is the server's «said by two beats».
+ */
+export const StationTabletSchema = z.object({
+    id: z.number().int(),
+    device_id: z.string(),
+    name: z.string(),
+    label_uk: z.string(),
+    model: z.string(),
+    app: z.string(),
+    battery: z.number().int().nullable(),
+    plugged: z.boolean().nullable(),
+    not_charging: z.boolean(),
+    unplugged_since: z.string().nullable(),
+    address: z.string().nullable(),
+    workplace: TableRefSchema.nullable(),
+    state: z.enum(['online', 'offline']),
+    first_seen_at: z.string(),
+    last_seen_at: z.string(),
+    command: TabletCommandStatusSchema.nullable(),
+});
+export type StationTablet = z.infer<typeof StationTabletSchema>;
+
 export const DevicesPageSchema = z.object({
     server: z.object({
         printers: z.array(ServerPrinterSchema),
@@ -144,6 +176,7 @@ export const DevicesPageSchema = z.object({
     }),
     pcs: z.array(StationPcSchema),
     cards_without_pc: z.array(LooseCardSchema),
+    tablets: z.array(StationTabletSchema).default([]),
 });
 export type DevicesPage = z.infer<typeof DevicesPageSchema>;
 
@@ -218,6 +251,18 @@ export const devicesApi = {
 
     /** «Забути»: an absent device no card depends on. */
     forgetDevice: (deviceId: number) => api.delete<Envelope>(`/api/v1/admin/devices/${deviceId}`),
+
+    /** The tablet's name on the site; empty shows the model («Т-2b»). */
+    renameTablet: (tabletId: number, label: string) =>
+        api.put<Envelope>(`/api/v1/admin/devices/tablets/${tabletId}`, { label_uk: label }),
+
+    /** «Перезапустити сторінку» / «Перезавантажити планшет»: taken by the page's next beat. */
+    sendTabletCommand: (tabletId: number, kind: TabletCommandKind) =>
+        api.post<Envelope>(`/api/v1/admin/devices/tablets/${tabletId}/command`, { kind }),
+
+    /** «Забути»: a tablet that has gone silent. */
+    forgetTablet: (tabletId: number) =>
+        api.delete<Envelope>(`/api/v1/admin/devices/tablets/${tabletId}`),
 
     /** «Прикріпити»: the reported Godex becomes the table's printer. */
     attach: async (deviceId: number, workplaceId: number, roll: string): Promise<AttachResult> => {

@@ -98,6 +98,49 @@ the reasoning; what a table needs is here.
   types into a page nobody sees, an accepted scan reaches the phone's «Стіл» within 30 s
   and a refused one is silent at the bench.
 
+### The tablet on «Пристрої» («Т-2b»)
+
+A station page that runs on a tablet tells the server about the tablet once a minute
+(`POST /production/station/{code}/tablet`, the station gate; `useTabletBeat`), and the
+tablet becomes a row in «Пристрої» → «Планшети столів» by itself — nobody adds it.
+
+- **Who beats.** A page in Fully Kiosk, or any page in an Android browser. A station PC
+  runs the same page in desktop Chromium and is already on «Пристрої» through its agent,
+  so it never beats — a second row for one machine would be a lie.
+- **What it reports.** The id it is known by (Fully's own device id; outside Fully one
+  made once and kept in the page's storage), the model from the user agent, the app
+  («Fully 1.56» or «браузер»), the charge and whether it is on the cable — from Fully
+  when the page runs there, from the browser's battery read otherwise — and the address
+  the server saw. A field the page cannot read is sent empty and the panel says
+  «невідомо»; nothing is guessed.
+- **«Не заряджається».** A tablet off the cable is a fault only when two beats say so
+  (`TABLET_UNPLUGGED_CONFIRM_SECONDS`, 45 s): a cable pulled and pushed back is nothing.
+  The line turns red with «Перевірте кабель живлення в боксі і зарядний блок.» It is
+  the charge limiter's other half — a tablet that lives on mains and stops charging
+  dies at the bench in the middle of a shift.
+- **Silent.** No beat for `TABLET_ONLINE_WITHIN_SECONDS` (150) reads «не на зв'язку з
+  HH:MM»; in shift hours the watch that tells about a silent PC tells about a silent
+  tablet the same way and only once per silence — `station_offline`, «Планшет «…»
+  (стіл «…») не на зв'язку з HH:MM» — and the next beat clears it.
+- **The two acts.** «Перезапустити сторінку» (the page reloads its start address; any
+  tablet on the line) and «Перезавантажити планшет» (only in Fully, and only with
+  Device Owner — without it Fully ignores the call and the tablet stays on the line,
+  which the confirm and the result line both say; the page cannot tell in advance).
+  Each asks first and names the table that stops. The command rides the answer to the
+  tablet's next beat, not the socket: the socket's pushes are coalesced and keep the
+  last reason only, so a command there could be lost under the next scan. The station
+  view carries `tablet_command_waiting` and the page — which refetches that view on
+  every push of its topic — beats at once, so a command lands in seconds, not at the
+  minute. The page answers before it acts (a reload or a reboot ends it), and the press
+  and the answer are journal rows under «Пристрої».
+- **«Забути»** — only a tablet that is silent; one on the line would reappear at its
+  next beat. A forgotten tablet that opens the page again comes back as a new row under
+  its model's name.
+- **The scanner is still not seen** (above): a wedge over OTG is a keyboard to Android.
+- **Caps.** `TABLETS_MAX` (300) rows at most, counted only when a new device beats — a
+  runaway page cannot fill the table; the beat is limited per device, not per address,
+  because the whole floor shares one address through the router's hairpin.
+
 ## Every device on the site («С»)
 
 Batch «С» (designed 27.09.2026; «С-2» is the server half) answers the owner's two asks of 19.09.2026: a new printer finds itself and tells everybody, and every PC, printer, scanner and monitor is on one page, renamed on the site.

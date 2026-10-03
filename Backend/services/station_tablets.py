@@ -1,0 +1,515 @@
+"""The table tablet: its heartbeat, its row on «Пристрої», its two acts («Т-2b»).
+
+Batch «Т» (designed 27.09.2026): the table's screen is a tablet in a locked box
+running `/station/<code>` in Fully Kiosk. Nothing on the server knew a tablet:
+the page holds the kiosk cookie and a socket, and a tablet that went flat or
+crashed was found by walking to it. Now the page posts a beat every minute
+(`TABLET_BEAT_SECONDS`) and the beat is the tablet's row -- `station_tablets`,
+an upsert on the id the page knows itself by.
+
+**What the beat cannot say.** The scanner: a wedge over OTG is a keyboard to
+the page and invisible to it, so there is no tablet twin of `scanner_lost`; a
+table whose scans stop is «Р-18»'s idle notice. Whether Fully holds Device Owner:
+Fully's JavaScript interface has `rebootDevice()` either way and it does
+nothing without the privilege, so the panel says what was asked and the
+tablet's return (or not) after it is the answer.
+
+**The two acts** -- «Перезапустити сторінку» and «Перезавантажити планшет» --
+ride the beat's answer, not the socket: `notify_topic` coalesces per topic and
+keeps only the last reason, so a command sent as a socket message could be
+overwritten by the next scan's. The box is in process memory, one command per
+tablet, the `station_commands` idiom («С-4») keyed by tablet id; the station
+view carries `tablet_command_waiting` so the page, which refetches that view on
+every push of its topic, beats at once instead of at the end of its minute.
+"""
+
+from __future__ import annotations
+
+import re
+import secrets
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import case, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.errors import ConflictError, NotFoundError, ValidationError
+from core.logger import logger
+from database.models import AdminActionLog, StationTablet, Worker, Workplace
+
+JOURNAL = "Пристрої"
+
+# The page's interval (`useTabletBeat.ts`, TABLET_BEAT_MS). Kept in step by hand.
+TABLET_BEAT_SECONDS = 60
+# Two and a half beats: one missed beat (a Wi-Fi hiccup, the page reloading)
+# is not «не на зв'язку» on the panel; two in a row are.
+TABLET_ONLINE_WITHIN_SECONDS = 150
+# «Не заряджається» once a second beat has said so: the first «not charging»
+# stamps `unplugged_since`, and a beat at least this long after it confirms it.
+# A cable reseated between two beats says nothing.
+TABLET_UNPLUGGED_CONFIRM_SECONDS = 45
+# Every tablet ever heard keeps its row until somebody forgets it; a page that
+# makes a new id on every load (storage blocked) would otherwise grow the
+# table without end. Three hundred is three times the hundred tables of «О-2».
+TABLETS_MAX = 300
+# Fully's device id is hex; the page's own is 32 hex characters. Anything
+# printable and short is accepted -- the id is a key, never shown as HTML.
+DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{8,64}$")
+MODEL_LEN = 80
+APP_LEN = 40
+LABEL_LEN = 80
+
+RELOAD_PAGE = "reload_page"
+REBOOT_TABLET = "reboot_tablet"
+KINDS = (RELOAD_PAGE, REBOOT_TABLET)
+# A beat comes every minute and the page beats at once on the station view's
+# flag: a command nobody fetched in two and a half minutes is a tablet that
+# went quiet after the send.
+FETCH_WITHIN_SECONDS = 150
+# The page answers before it acts; a minute after the fetch without an answer,
+# the answer is not coming.
+ANSWER_WITHIN_SECONDS = 60
+
+STATE_ONLINE = "online"
+STATE_OFFLINE = "offline"
+
+NO_SUCH_TABLE = "Стола «{code}» немає — перевірте адресу сторінки стола."
+BAD_DEVICE_ID = "Сторінка стола назвала себе невідомим ідентифікатором — перезавантажте її."
+TOO_MANY = "Записано вже {n} планшетів — забудьте старі на «Пристрої», щоб записати новий."
+NO_SUCH_TABLET = "Такого планшета немає — оновіть сторінку «Пристрої»."
+UNKNOWN_KIND = "Невідома команда для планшета."
+TABLET_NOT_ONLINE = (
+    "Планшет «{name}» не на зв'язку — команду нікому забрати. Перевірте живлення і Wi-Fi."
+)
+TABLET_NOT_FULLY = (
+    "Планшет «{name}» показує стіл не у Fully Kiosk — перезавантажити його з сайту неможливо. "
+    "Перезапустити сторінку можна."
+)
+TABLET_BUSY = "Попередню команду для планшета «{name}» ще не виконано — зачекайте хвилину."
+FORGET_ONLINE = "Планшет «{name}» на зв'язку — забути можна лише той, що мовчить."
+
+_WHAT = {
+    RELOAD_PAGE: "Перезапустити сторінку",
+    REBOOT_TABLET: "Перезавантажити планшет",
+}
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _aware(moment: datetime) -> datetime:
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def _printable(raw: str | None, limit: int) -> str:
+    text = "".join(ch for ch in (raw or "") if ch.isprintable())
+    return " ".join(text.split())[:limit]
+
+
+def tablet_name(tablet: StationTablet) -> str:
+    """The name people gave it, else the model, else the start of its id."""
+    return tablet.label_uk or tablet.model or f"Планшет {tablet.device_id[:6]}"
+
+
+def tablet_state(tablet: StationTablet, now: datetime | None = None) -> str:
+    now = now or _now()
+    if now - _aware(tablet.last_seen_at) > timedelta(seconds=TABLET_ONLINE_WITHIN_SECONDS):
+        return STATE_OFFLINE
+    return STATE_ONLINE
+
+
+def not_charging(tablet: StationTablet) -> bool:
+    """Unplugged, and said so by two beats -- the panel's «не заряджається»."""
+    if tablet.plugged is not False or tablet.unplugged_since is None:
+        return False
+    confirmed = _aware(tablet.last_seen_at) - _aware(tablet.unplugged_since)
+    return confirmed >= timedelta(seconds=TABLET_UNPLUGGED_CONFIRM_SECONDS)
+
+
+# ==========================================
+# THE COMMAND BOX
+# ==========================================
+
+
+@dataclass
+class _Command:
+    id: str
+    tablet_id: int
+    workplace_code: str
+    kind: str
+    sent_at: datetime
+    sent_by: str
+    fetched_at: datetime | None = None
+    answered_at: datetime | None = None
+    status: str = "sent"  # sent → fetched → done | failed; expired / lost read lazily
+    error: str = ""
+
+
+# tablet id -> its latest command, answered or not.
+_latest: dict[int, _Command] = {}
+# command id -> the tablet it was handed to, for the ack.
+_issued: dict[str, int] = {}
+
+
+def _settle(command: _Command, now: datetime) -> _Command:
+    if command.status == "sent" and now - command.sent_at > timedelta(seconds=FETCH_WITHIN_SECONDS):
+        command.status = "expired"
+        _issued.pop(command.id, None)
+    elif (
+        command.status == "fetched"
+        and command.fetched_at is not None
+        and now - command.fetched_at > timedelta(seconds=ANSWER_WITHIN_SECONDS)
+    ):
+        command.status = "lost"
+        _issued.pop(command.id, None)
+    return command
+
+
+def status_of(tablet_id: int, now: datetime | None = None) -> dict | None:
+    """The tablet's latest command as the panel draws it; None when none was sent."""
+    command = _latest.get(tablet_id)
+    if command is None:
+        return None
+    _settle(command, now or _now())
+    return {
+        "kind": command.kind,
+        "status": command.status,
+        "sent_at": command.sent_at,
+        "sent_by": command.sent_by,
+        "answered_at": command.answered_at,
+        "error": command.error,
+    }
+
+
+def command_waiting(workplace_code: str, now: datetime | None = None) -> bool:
+    """Whether a tablet at this table has a command it has not fetched yet."""
+    now = now or _now()
+    return any(
+        _settle(c, now).status == "sent"
+        for c in list(_latest.values())
+        if c.workplace_code == workplace_code
+    )
+
+
+def _pending(tablet_id: int, now: datetime) -> _Command | None:
+    command = _latest.get(tablet_id)
+    if command is None:
+        return None
+    _settle(command, now)
+    return command if command.status in ("sent", "fetched") else None
+
+
+def take(tablet_id: int) -> list[dict]:
+    """What the beat hands the tablet: its command, once, if one is waiting."""
+    command = _latest.get(tablet_id)
+    if command is None:
+        return []
+    now = _now()
+    _settle(command, now)
+    if command.status != "sent":
+        return []
+    command.status = "fetched"
+    command.fetched_at = now
+    return [{"id": command.id, "kind": command.kind}]
+
+
+def reset() -> None:
+    """For the tests: the box as a fresh process has it."""
+    _latest.clear()
+    _issued.clear()
+
+
+async def _repaint() -> None:
+    from services.ws_manager import manager
+
+    await manager.notify_dashboard("devices")
+
+
+async def _nudge(workplace_code: str) -> None:
+    """Make the page beat now: its view now says a command waits."""
+    if not workplace_code:
+        return
+    from services.ws_manager import manager
+
+    await manager.notify_topic(f"station:{workplace_code}", "tablet_command")
+
+
+async def _workplace_of(db: AsyncSession, tablet: StationTablet) -> Workplace | None:
+    if tablet.workplace_id is None:
+        return None
+    return await db.get(Workplace, tablet.workplace_id)
+
+
+def _where(table: Workplace | None) -> str:
+    return f" (стіл «{table.label_uk}»)" if table is not None else ""
+
+
+async def send(db: AsyncSession, tablet_id: int, kind: str, actor: Worker) -> dict:
+    """Queue one of the two acts for this tablet, or say why not."""
+    if kind not in KINDS:
+        raise ValidationError(UNKNOWN_KIND)
+    tablet = await db.get(StationTablet, tablet_id)
+    if tablet is None:
+        raise NotFoundError(NO_SUCH_TABLET)
+    name = tablet_name(tablet)
+    now = _now()
+    if tablet_state(tablet, now) != STATE_ONLINE:
+        raise ConflictError(TABLET_NOT_ONLINE.format(name=name))
+    if kind == REBOOT_TABLET and not tablet.app.startswith("Fully"):
+        raise ConflictError(TABLET_NOT_FULLY.format(name=name))
+    if _pending(tablet.id, now) is not None:
+        raise ConflictError(TABLET_BUSY.format(name=name))
+
+    table = await _workplace_of(db, tablet)
+    command = _Command(
+        id=secrets.token_urlsafe(12),
+        tablet_id=tablet.id,
+        workplace_code=table.code if table is not None else "",
+        kind=kind,
+        sent_at=now,
+        sent_by=actor.full_name,
+    )
+    previous = _latest.get(tablet.id)
+    if previous is not None:
+        _issued.pop(previous.id, None)
+    _latest[tablet.id] = command
+    _issued[command.id] = tablet.id
+
+    verb = "Перезапустив сторінку на планшеті" if kind == RELOAD_PAGE else "Перезавантажив планшет"
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL,
+            description=f"{verb} «{name}»{_where(table)}",
+        )
+    )
+    await db.commit()
+    logger.info(f"[ПРИСТРОЇ] {actor.full_name}: {_WHAT[kind]} — планшет «{name}»")
+    await _nudge(command.workplace_code)
+    await _repaint()
+    return {"status": "sent", "kind": kind}
+
+
+async def answer(
+    db: AsyncSession, tablet: StationTablet, command_id: str, status: str, error: str
+) -> bool:
+    """The page says what came of it. False when it was never handed this id."""
+    if _issued.get(command_id) != tablet.id:
+        return False
+    _issued.pop(command_id, None)
+    command = _latest.get(tablet.id)
+    if command is None or command.id != command_id:
+        return True
+    command.status = "done" if status == "done" else "failed"
+    command.answered_at = _now()
+    command.error = _printable(error, 300)
+    name = tablet_name(tablet)
+    if command.status == "done":
+        text = (
+            f"Планшет «{name}»: сторінку перезапущено"
+            if command.kind == RELOAD_PAGE
+            else f"Планшет «{name}» передав команду на перезавантаження у Fully"
+        )
+    else:
+        text = (
+            f"Планшет «{name}» не виконав «{_WHAT[command.kind]}»: "
+            f"{command.error or 'без пояснення'}"
+        )
+    db.add(AdminActionLog(admin_name=name, action_type=JOURNAL, description=text))
+    await db.commit()
+    await _repaint()
+    return True
+
+
+# ==========================================
+# THE BEAT
+# ==========================================
+
+
+def _battery(raw: int | None) -> int | None:
+    """A charge the page could not read, or read wrong, is no charge at all."""
+    if raw is None or not 0 <= raw <= 100:
+        return None
+    return raw
+
+
+async def record_beat(
+    db: AsyncSession,
+    code: str,
+    *,
+    device_id: str,
+    model: str | None,
+    app: str | None,
+    battery: int | None,
+    plugged: bool | None,
+    address: str | None,
+) -> dict:
+    """Write the tablet's row and hand it its command. One UPDATE on a quiet beat."""
+    if not DEVICE_ID_RE.match(device_id or ""):
+        raise ValidationError(BAD_DEVICE_ID)
+    table = (await db.execute(select(Workplace).where(Workplace.code == code))).scalar_one_or_none()
+    if table is None:
+        raise NotFoundError(NO_SUCH_TABLE.format(code=code))
+
+    before = (
+        await db.execute(select(StationTablet).where(StationTablet.device_id == device_id))
+    ).scalar_one_or_none()
+    if before is None:
+        count = int((await db.execute(select(func.count(StationTablet.id)))).scalar_one())
+        if count >= TABLETS_MAX:
+            raise ConflictError(TOO_MANY.format(n=count))
+    was = (
+        None
+        if before is None
+        else (tablet_state(before), before.plugged, before.workplace_id, before.battery)
+    )
+
+    now = _now()
+    charge = _battery(battery)
+    insert = pg_insert(StationTablet).values(
+        device_id=device_id,
+        workplace_id=table.id,
+        model=_printable(model, MODEL_LEN),
+        app=_printable(app, APP_LEN),
+        battery=charge,
+        plugged=plugged,
+        unplugged_since=now if plugged is False else None,
+        address=address[:45] if address else None,
+        first_seen_at=now,
+        last_seen_at=now,
+    )
+    stmt = insert.on_conflict_do_update(
+        constraint="uq_station_tablets_device",
+        set_={
+            "workplace_id": insert.excluded.workplace_id,
+            "model": insert.excluded.model,
+            "app": insert.excluded.app,
+            "battery": insert.excluded.battery,
+            "plugged": insert.excluded.plugged,
+            # The first «not charging» is the moment; the next ones keep it.
+            "unplugged_since": case(
+                (
+                    insert.excluded.plugged.is_(False),
+                    func.coalesce(StationTablet.unplugged_since, insert.excluded.unplugged_since),
+                ),
+                else_=None,
+            ),
+            "address": insert.excluded.address,
+            "last_seen_at": insert.excluded.last_seen_at,
+            "offline_notified_at": None,
+        },
+    ).returning(StationTablet.id)
+    tablet_id = int((await db.execute(stmt)).scalar_one())
+    await db.commit()
+
+    if before is None:
+        logger.info(f"[ПРИСТРОЇ] Новий планшет за столом «{table.label_uk}»: {device_id[:12]}")
+    # The panel polls every 30 s; a push is for what changes a line on it.
+    now_state = (STATE_ONLINE, plugged, table.id, charge)
+    if was is None or was[:3] != now_state[:3]:
+        await _repaint()
+    return {"tablet_id": tablet_id, "commands": take(tablet_id)}
+
+
+async def load_by_device(db: AsyncSession, device_id: str) -> StationTablet | None:
+    if not DEVICE_ID_RE.match(device_id or ""):
+        return None
+    return (
+        await db.execute(select(StationTablet).where(StationTablet.device_id == device_id))
+    ).scalar_one_or_none()
+
+
+# ==========================================
+# «ПРИСТРОЇ»
+# ==========================================
+
+
+async def list_tablets(db: AsyncSession) -> list[dict]:
+    """«Планшети» on «Пристрої»: every tablet heard, by table, then by name."""
+    rows = list((await db.execute(select(StationTablet))).scalars())
+    ids = {t.workplace_id for t in rows if t.workplace_id is not None}
+    tables = (
+        {
+            w.id: w
+            for w in (await db.execute(select(Workplace).where(Workplace.id.in_(ids)))).scalars()
+        }
+        if ids
+        else {}
+    )
+    now = _now()
+
+    def order(t: StationTablet) -> tuple:
+        table = tables.get(t.workplace_id) if t.workplace_id is not None else None
+        return (table is None, table.label_uk if table else "", tablet_name(t), t.id)
+
+    return [
+        {
+            "id": t.id,
+            "device_id": t.device_id,
+            "name": tablet_name(t),
+            "label_uk": t.label_uk,
+            "model": t.model,
+            "app": t.app,
+            "battery": t.battery,
+            "plugged": t.plugged,
+            "not_charging": not_charging(t),
+            "unplugged_since": t.unplugged_since,
+            "address": t.address,
+            "workplace": (
+                {"code": tables[t.workplace_id].code, "label_uk": tables[t.workplace_id].label_uk}
+                if t.workplace_id in tables
+                else None
+            ),
+            "state": tablet_state(t, now),
+            "first_seen_at": t.first_seen_at,
+            "last_seen_at": t.last_seen_at,
+            "command": status_of(t.id, now),
+        }
+        for t in sorted(rows, key=order)
+    ]
+
+
+async def _load(db: AsyncSession, tablet_id: int) -> StationTablet:
+    tablet = await db.get(StationTablet, tablet_id)
+    if tablet is None:
+        raise NotFoundError(NO_SUCH_TABLET)
+    return tablet
+
+
+async def rename_tablet(db: AsyncSession, tablet_id: int, label_uk: str, actor: Worker) -> dict:
+    """The tablet's name on the site. Empty gives the model back."""
+    tablet = await _load(db, tablet_id)
+    was = tablet_name(tablet)
+    label = _printable(label_uk, LABEL_LEN)
+    if label != tablet.label_uk:
+        tablet.label_uk = label
+        description = (
+            f"Перейменував планшет «{was}» на «{label}»"
+            if label
+            else f"Прибрав назву планшета «{was}» — показується модель"
+        )
+        db.add(
+            AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL, description=description)
+        )
+        await db.commit()
+        await _repaint()
+    return {"id": tablet.id, "label_uk": tablet.label_uk, "name": tablet_name(tablet)}
+
+
+async def forget_tablet(db: AsyncSession, tablet_id: int, actor: Worker) -> None:
+    """A tablet replaced or reset leaves a silent row; this removes it."""
+    tablet = await _load(db, tablet_id)
+    name = tablet_name(tablet)
+    if tablet_state(tablet) == STATE_ONLINE:
+        raise ConflictError(FORGET_ONLINE.format(name=name))
+    await db.delete(tablet)
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name, action_type=JOURNAL, description=f"Забув планшет «{name}»"
+        )
+    )
+    await db.commit()
+    _latest.pop(tablet_id, None)
+    await _repaint()

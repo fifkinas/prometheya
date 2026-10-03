@@ -22,14 +22,14 @@ useful fact about it, so it comes first in the clause.
 
 - `Frontend/src/features/auth` — sign-in for both worker and management, plus the session hooks every screen reads — `UnifiedLogin`, `useWorkerAuth`, `useManagementSession`
 - `Frontend/src/features/catalog-media` — catalogue photos and the 3D viewer, opened from the control panel — `MediaPanel`, `ModelViewer`, `useModelScene`
-- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Журнал» hangs off here, «Пристрої» and «Замовлення» among them — `ControlPanel`, `GlobalSearch`, `nav`, `DevicesTab`, `OrdersTab`, `StationPrintersCard`, the network-printer card `NetworkPrinterDialog`, the assembly pick-mode switch `PickModeForm`, the write-off-by-scan switch `ScanWriteOffCard`
+- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Журнал» hangs off here, «Пристрої» and «Замовлення» among them — `ControlPanel`, `GlobalSearch`, `nav`, `DevicesTab`, the table tablets' group `TabletGroup` («Т-2b»), `OrdersTab`, `StationPrintersCard`, the network-printer card `NetworkPrinterDialog`, the assembly pick-mode switch `PickModeForm`, the write-off-by-scan switch `ScanWriteOffCard`
 - `Frontend/src/features/foreman` — the foreman's shift, roster and battery queries and mutations, no screens of its own — `foremanQueries`, `foremanMutations`
 - `Frontend/src/features/hall` — «Схема залу», the hall plan: tables where they stand and who sits at them, arranged by whoever manages the floor — `HallPlan`, `HallCanvas`, `hallCodes`
 - `Frontend/src/features/instructions` — the instruction knowledge base as a worker and a station read it — `InstructionsViewer`, `InstructionBody`, `EmbeddedInstructions`
 - `Frontend/src/features/production` — pure labels and row state shared by every production screen — `stageLabels`, `unitRowState`, `printerLine`; «до норми» in words `normClock.clockLines`, `boardCell`, `segmentText` («У-5»)
 - `Frontend/src/features/profile` — «Мій профіль», which any signed-in person opens about themselves — `MyProfileModal`, `DevicesPanel`, `NotificationsPanel`
 - `Frontend/src/features/staff` — the HR panels inside the control panel: register, archive, print for somebody — `RegisterWorkerPanel`, `ArchivedWorkersPanel`, `PrintPanel`
-- `Frontend/src/features/stations` — the wall PC at one bench: assembly, weld or solder, testing — `StationApp`, `AssemblyStation`, `TestingStation`; the seated person's cabinet panel `StationCabinet` and the burst classifier `scans.classifyScan` («Т-2a»); the pick by order and the run card `OrderPicker`, `RunConfirmCard`, `runSubject.checkRows`, the article preview `BatteryPreview`, the article-change watch `scanWatch.useArticleWatch` («У-4»)
+- `Frontend/src/features/stations` — the wall PC at one bench: assembly, weld or solder, testing — `StationApp`, `AssemblyStation`, `TestingStation`; the seated person's cabinet panel `StationCabinet` and the burst classifier `scans.classifyScan` («Т-2a»); the tablet's minute beat and its two acts `useTabletBeat` («Т-2b»); the pick by order and the run card `OrderPicker`, `RunConfirmCard`, `runSubject.checkRows`, the article preview `BatteryPreview`, the article-change watch `scanWatch.useArticleWatch` («У-4»)
 - `Frontend/src/features/workplace` — the worker's phone screen that binds them to a table and lets them leave it, and what every door to a table shares: the take, the camera, reading a scanned code — `WorkplaceBindScreen`, `useTakeTable`, `QrScanner`, `readTableCode`, `OccupiedDialog`
 
 ## Frontend — everything else under `src/`
@@ -171,7 +171,8 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/station_pin.py` — the table password: setting it, and signing in with it
 - `Backend/services/worker_badges.py` — «Т-1»: printing a badge, revoking it, and seating its holder at a table — `issue_badge`, `issue_for_own_people`, `revoke_badge`, `authenticate_badge`, `badge_state`
 - `Backend/services/station_commands.py` — «Перезапустити екран» and «Перезавантажити ПК»: the in-memory box beside the print queue, the refusals, the journal on the press and the answer — `send`, `take`, `answer`, `status_of`
-- `Backend/services/station_watch.py` — the minute pulse's check for a station PC silent in shift hours, told once per silence — `watch_stations`, `in_watch_hours`
+- `Backend/services/station_watch.py` — the minute pulse's check for a station PC or a table tablet silent in shift hours, told once per silence — `watch_stations`, `in_watch_hours`
+- `Backend/services/station_tablets.py` — «Т-2b»: the table tablet's beat, its row on «Пристрої», «не заряджається», and the two acts it does for itself, carried on the beat's answer — `record_beat`, `list_tablets`, `send`, `answer`, `command_waiting`, `forget_tablet`
 - `Backend/services/power_watch.py` — new power said out loud: the minute census of rank ≥ 4 and the watched keys, and the acts told by their writers — `census`, `gains`, `announce`, `audience`
 - `Backend/services/stats_service.py` — a worker's own summary for a day
 - `Backend/services/stealth_expiry.py` — the nightly pass that expires a hide-until date

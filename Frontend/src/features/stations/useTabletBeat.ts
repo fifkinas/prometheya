@@ -1,0 +1,233 @@
+import { useEffect, useRef } from 'react';
+
+import { productionApi, type TabletBeatBody, type TabletCommand } from '@/api/production.api';
+
+/**
+ * The table tablet's heartbeat («Т-2b»): the station page tells the server
+ * what it runs on, once a minute, and takes the command «Пристрої» left for it.
+ *
+ * Only on a tablet. The station PCs run the same page in desktop Chromium and
+ * are already on «Пристрої» through their agent; a beat from them would be a
+ * second row for one machine. A tablet is a page inside Fully Kiosk, or any
+ * Android browser.
+ *
+ * What it reads, in order of trust: Fully Kiosk's JavaScript interface when
+ * the page runs in Fully (its device id, charge, cable, version); the
+ * browser's own battery read otherwise; and the model from the user agent,
+ * which Android browsers fill with it. A field it cannot read is sent empty —
+ * the panel says «невідомо», never a guess.
+ *
+ * The command arrives in the beat's answer, not on the socket: the socket's
+ * pushes are coalesced and keep only the last reason, so a command there could
+ * be overwritten by the next scan. The station view carries
+ * `tablet_command_waiting`, and the page — which refetches that view on every
+ * push of its topic — beats at once when it turns true.
+ */
+
+/** `station_tablets.TABLET_BEAT_SECONDS` on the server, kept in step by hand. */
+export const TABLET_BEAT_MS = 60_000;
+export const DEVICE_ID_KEY = 'prometheya.tablet.device_id';
+const DEVICE_ID_RE = /^[A-Za-z0-9._:-]{8,64}$/;
+
+export const NOT_IN_FULLY =
+    'Сторінка відкрита не у Fully Kiosk — перезавантажити планшет звідси неможливо.';
+
+/** The part of Fully Kiosk's `window.fully` this page uses. Every member may be missing. */
+interface FullyBridge {
+    getDeviceId?: () => string;
+    getBatteryLevel?: () => number;
+    isPlugged?: () => boolean;
+    getFullyVersion?: () => string;
+    loadStartUrl?: () => void;
+    rebootDevice?: () => void;
+}
+
+interface BatteryReading {
+    level: number;
+    charging: boolean;
+}
+
+function fullyBridge(): FullyBridge | null {
+    const candidate = (window as unknown as { fully?: unknown }).fully;
+    return candidate !== null && typeof candidate === 'object' ? candidate : null;
+}
+
+/** A tablet is a page in Fully, or a page in an Android browser. */
+export function runsOnTablet(): boolean {
+    return fullyBridge() !== null || /Android/i.test(navigator.userAgent);
+}
+
+/** «SM-X230» from «Mozilla/5.0 (Linux; Android 14; SM-X230 Build/UP1A…) …». */
+export function modelFromUserAgent(userAgent: string): string | null {
+    const match = /Android [\d.]+; ([^;)]+)/.exec(userAgent);
+    if (!match) return null;
+    const model = (match[1] ?? '').replace(/\s+Build\/.*$/, '').trim();
+    // Chrome's reduced user agent says «K» instead of the model.
+    return model && model !== 'K' ? model : null;
+}
+
+function call<T>(read: (() => T) | undefined): T | null {
+    if (typeof read !== 'function') return null;
+    try {
+        return read();
+    } catch {
+        return null;
+    }
+}
+
+function freshId(): string {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * The id the tablet is known by: Fully's own when the page runs in Fully,
+ * else one made here and kept in the page's storage. Storage that throws
+ * (a locked-down profile) gives a fresh id each load — a new row on the
+ * panel, which «Забути» clears.
+ */
+export function tabletDeviceId(): string {
+    const fullyId = call(fullyBridge()?.getDeviceId);
+    if (typeof fullyId === 'string' && DEVICE_ID_RE.test(fullyId)) return fullyId;
+    try {
+        const kept = localStorage.getItem(DEVICE_ID_KEY);
+        if (kept && DEVICE_ID_RE.test(kept)) return kept;
+        const made = freshId();
+        localStorage.setItem(DEVICE_ID_KEY, made);
+        return made;
+    } catch {
+        return freshId();
+    }
+}
+
+async function browserBattery(): Promise<BatteryReading | null> {
+    const getBattery = (navigator as unknown as { getBattery?: () => Promise<BatteryReading> })
+        .getBattery;
+    if (typeof getBattery !== 'function') return null;
+    try {
+        return await getBattery.call(navigator);
+    } catch {
+        return null;
+    }
+}
+
+export async function readTablet(): Promise<TabletBeatBody> {
+    const fully = fullyBridge();
+    let battery: number | null = null;
+    let plugged: boolean | null = null;
+    const fullyLevel = call(fully?.getBatteryLevel);
+    if (typeof fullyLevel === 'number') {
+        battery = Math.round(fullyLevel);
+        const cable = call(fully?.isPlugged);
+        plugged = typeof cable === 'boolean' ? cable : null;
+    } else {
+        const reading = await browserBattery();
+        if (reading) {
+            battery = Math.round(reading.level * 100);
+            plugged = reading.charging;
+        }
+    }
+    const version = call(fully?.getFullyVersion);
+    return {
+        device_id: tabletDeviceId(),
+        model: modelFromUserAgent(navigator.userAgent),
+        app: fully
+            ? `Fully${typeof version === 'string' && version ? ` ${version}` : ''}`
+            : 'браузер',
+        battery,
+        plugged,
+    };
+}
+
+/**
+ * Answer first, then act: a reboot or a reload ends this page, and an answer
+ * sent after it would never leave. A failed answer does not stop the act —
+ * the panel then reads «відповіді не було», and the tablet's return says the rest.
+ */
+export async function runTabletCommand(
+    code: string,
+    deviceId: string,
+    command: TabletCommand,
+): Promise<void> {
+    const fully = fullyBridge();
+    const answer = async (status: 'done' | 'failed', error?: string) => {
+        try {
+            await productionApi.ackTabletCommand(code, command.id, {
+                device_id: deviceId,
+                status,
+                ...(error ? { error } : {}),
+            });
+        } catch {
+            // Logged by the client; the act below does not wait on it.
+        }
+    };
+    if (command.kind === 'reload_page') {
+        await answer('done');
+        if (typeof fully?.loadStartUrl === 'function') fully.loadStartUrl();
+        else window.location.reload();
+        return;
+    }
+    if (typeof fully?.rebootDevice !== 'function') {
+        await answer('failed', NOT_IN_FULLY);
+        return;
+    }
+    await answer('done');
+    fully.rebootDevice();
+}
+
+export function useTabletBeat(code: string, commandWaiting: boolean): void {
+    const beatNow = useRef<(() => Promise<void>) | null>(null);
+
+    useEffect(() => {
+        if (!runsOnTablet()) return;
+        let stopped = false;
+        let inFlight = false;
+        // A beat asked for while one is on the wire runs right after it: the
+        // one on the wire left before the command was sent and does not bring it.
+        let again = false;
+        // A command is acted on once even if a slow answer and the next beat
+        // were ever to cross.
+        const handled = new Set<string>();
+
+        const beat = async () => {
+            if (stopped) return;
+            if (inFlight) {
+                again = true;
+                return;
+            }
+            inFlight = true;
+            try {
+                const body = await readTablet();
+                const answer = await productionApi.tabletBeat(code, body);
+                for (const command of answer.commands) {
+                    if (handled.has(command.id)) continue;
+                    handled.add(command.id);
+                    await runTabletCommand(code, body.device_id, command);
+                }
+            } catch {
+                // The next beat tries again; a tablet that stays silent is
+                // what «Пристрої» and the watch are for.
+            } finally {
+                inFlight = false;
+                if (again && !stopped) {
+                    again = false;
+                    void beat();
+                }
+            }
+        };
+
+        beatNow.current = beat;
+        void beat();
+        const timer = setInterval(() => void beat(), TABLET_BEAT_MS);
+        return () => {
+            stopped = true;
+            clearInterval(timer);
+            beatNow.current = null;
+        };
+    }, [code]);
+
+    useEffect(() => {
+        if (commandWaiting) void beatNow.current?.();
+    }, [commandWaiting]);
+}

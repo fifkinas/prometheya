@@ -53,6 +53,7 @@ export function makeStationView(
         // A welding table has no printer line at all («М-5»): only assembly
         // prints unit labels. An assembly case passes its own through `over`.
         printer: null,
+        tablet_command_waiting: false,
         ...over,
     };
 }
