@@ -527,6 +527,36 @@ jobs:
           fi
           echo "✅ Секретів в образі немає"
 
+      # «M2-20i» (03.10.2026): the backend and the bot run as uid 1000, and the
+      # logs folder on this server was made by root while the containers were
+      # root. uid 1000 cannot append to a root-owned app.log, and this runner --
+      # the same uid -- cannot chown it without sudo. It can rename it: a
+      # directory moves within its own parent on write permission to that
+      # parent, which the checkout gives. The old folder stays beside the new
+      # one untouched (Backend/.dockerignore keeps it out of the image). Runs
+      # once; after that the folder is the runner's and this says so. If it
+      # ever fails, core/logger.py logs to stdout and the plant starts anyway.
+      #
+      # Before the swap, after the build: a build that fails moves nothing.
+      - name: 📁 The logs folder belongs to the process user
+        run: |
+          logs=./Backend/logs
+          uid=$(id -u)
+          if [ "$uid" != "1000" ]; then
+            echo "⚠️  Раннер працює як uid $uid, а бекенд — як uid 1000: Backend/logs не чіпаємо."
+            echo "    Логи йтимуть лише в docker logs, доки теку не віддано uid 1000."
+          elif [ -d "$logs" ] && [ -z "$(find "$logs" ! -uid 1000 -print -quit)" ]; then
+            echo "ℹ️  Backend/logs уже належить uid 1000"
+          else
+            if [ -d "$logs" ]; then
+              aside="./Backend/logs-root-$(date +%Y%m%d-%H%M%S)"
+              mv "$logs" "$aside"
+              echo "ℹ️  Старі логи (власник root) лишились у $aside"
+            fi
+            mkdir -p "$logs"
+            echo "✅ Backend/logs створено для uid 1000"
+          fi
+
       - name: 🔄 Swap to the new images
         run: |
           echo "================================================="

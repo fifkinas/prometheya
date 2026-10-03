@@ -19,14 +19,14 @@ python -m pytest -k "ownership"           # by name
 
 ## Inside the backend container
 
-`docker compose exec backend pytest` does NOT work on its own: `.dockerignore` keeps `tests/`, `pytest.ini` and `requirements-dev.txt` out of the image deliberately, so pytest itself is not installed either. Copy them in first:
+`docker compose exec backend pytest` does NOT work on its own: `.dockerignore` keeps `tests/`, `pytest.ini` and `requirements-dev.txt` out of the image deliberately, so pytest itself is not installed either. Copy them in first. Since «M2-20i» (03.10.2026) the container runs as uid 1000, so installing and running the suite inside it takes `-u 0`; reading a script copied in (the two checks below) works as that user:
 
 ```bash
 docker compose cp Backend/tests backend:/app/
 docker compose cp Backend/pytest.ini backend:/app/
 docker compose cp Backend/requirements-dev.txt backend:/app/
-docker compose exec -T backend pip install -q -r /app/requirements-dev.txt
-docker compose exec -T backend python -m pytest -q
+docker compose exec -T -u 0 backend pip install -q -r /app/requirements-dev.txt
+docker compose exec -T -u 0 backend python -m pytest -q
 ```
 
 **The backend image bakes the code in**, so after editing anything under `Backend/`, rebuild before running tests against the container — `docker-compose restart backend` runs the *old* code:

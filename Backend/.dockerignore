@@ -50,6 +50,10 @@ htmlcov/
 # --- Logs (a separate volume in the container) ---
 logs/
 *.log
+# The root-owned logs the plant wrote before «M2-20i», moved aside by the
+# deploy. `*.log` alone would miss their rotated copies (app.log.1 …), and the
+# logs carry names and phone numbers.
+logs-root-*/
 
 # --- Local databases ---
 *.db

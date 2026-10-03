@@ -75,19 +75,60 @@ RUN pip install --no-cache-dir -r requirements.txt
 # the system keeps working. Baked in, the cut-out is offline: a worker's
 # photograph never leaves the building and neither does a request about it.
 #
-# U2NET_HOME is set rather than left to default to ~/.u2net so the path does
-# not move if this image ever stops running as root.
+# U2NET_HOME is set rather than left to default to ~/.u2net so the path did not
+# move when the image stopped running as root (below): the weights stay where
+# root downloaded them, and the process only reads them.
 #
 # `u2net_human_seg` and not the general `u2net`: it is trained on people, and
 # the subject here is always a person against a workshop wall.
+#
+# The chmod is in the same layer on purpose. The download lands as root with
+# mode 0600, and the process is not root (below): on the bench of 03.10.2026
+# the model failed to load with errno 13, and the upload carried on WITHOUT the
+# cut-out -- «зберігаємо як є», a warning in the log and nothing on screen. A
+# chmod in a later layer would copy the 176 MB file into the image a second time.
 ENV U2NET_HOME=/opt/u2net
-RUN python -c "from rembg import new_session; new_session('u2net_human_seg')"
+RUN python -c "from rembg import new_session; new_session('u2net_human_seg')" \
+    && chmod -R a+rX "${U2NET_HOME}"
 
-# Then the backend source
+# The process user («M2-20i», 03.10.2026). As root, anything that reached this
+# process was root on the host too: /dev is mounted (read-only, yet the
+# printers are written through it), and an RCE in the API would have run as
+# the machine's owner.
+#
+# uid 1000 is not a free choice. It is the plant's own login, whose PipeWire
+# socket the announcements play through, and the socket's directory
+# /run/user/1000/pulse is 0700 -- no other uid reaches it (docs/audio-runbook.md).
+# Group `lp` is gid 7 here and on the plant's Ubuntu alike: the printer nodes
+# are crw-rw-rw- by the udev rule today, and the group keeps them writable if a
+# node is ever created with the kernel's default 0660 instead.
+#
+# Created after the two heavy layers above, so a change here does not
+# re-download the weights or reinstall the dependencies.
+ARG APP_UID=1000
+ARG APP_GID=1000
+RUN groupadd --gid "${APP_GID}" app \
+    && useradd --uid "${APP_UID}" --gid "${APP_GID}" --groups lp \
+       --create-home --shell /usr/sbin/nologin app
+ENV HOME=/home/app
+
+# numba (pymatting, under rembg) writes its compiled functions beside the
+# package source unless told otherwise, and site-packages belong to root. The
+# cache is a speed-up and was lost with every recreated container before too.
+ENV NUMBA_CACHE_DIR=/tmp/numba-cache
+
+# Then the backend source -- owned by root and only readable by the process,
+# which therefore cannot rewrite its own code.
 COPY . .
 
 # The migration script has to be executable (git does not keep +x on Windows).
-RUN chmod +x /app/prestart.sh
+# logs/ is excluded from the build context (.dockerignore) and arrives as a
+# volume; the directory exists in the image so a container started without the
+# volume still has somewhere to write.
+RUN chmod +x /app/prestart.sh \
+    && install -d -o app -g app /app/logs
+
+USER app
 
 # The port FastAPI listens on
 EXPOSE 8000

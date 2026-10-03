@@ -62,6 +62,7 @@ factory.db
 # ==========================================
 *.log
 logs/
+logs-root-*/
 
 # ==========================================
 # Test and linter caches (pytest, mypy, ruff)

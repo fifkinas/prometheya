@@ -22,16 +22,40 @@ The deploy job runs on the self-hosted runner **at the factory**, and its order 
 1. **tag** the running images as `<repo>:previous`;
 2. **build** the new ones — the old containers are still serving the shop floor;
 3. **check the new image for baked-in secrets** — before anything runs it;
-4. **swap** (`docker compose up -d --remove-orphans`, which recreates only what changed);
-5. **gate on `/health`**, and on failure retag `:previous` back to `:latest`, bring the previous containers up, and say so in Telegram.
+4. **hand `Backend/logs` to uid 1000** -- once, then a no-op (below, «M2-20i»);
+5. **swap** (`docker compose up -d --remove-orphans`, which recreates only what changed);
+6. **gate on `/health`**, and on failure retag `:previous` back to `:latest`, bring the previous containers up, and say so in Telegram.
 
 Three things about this are load-bearing and easy to undo by accident:
 
-- **Never `docker compose down` here.** That is what this replaced. It stopped every container, Postgres included, and only then began to build — so a slow build meant the plant stared at a dead site for however long it took (~3.5 minutes on a good day), and a failed one left nothing to go back to. `db` and `redis` are never named and never recreated.
+- **Never `docker compose down` here.** That is what this replaced. It stopped every container, Postgres included, and only then began to build — so a slow build meant the plant stared at a dead site for however long it took (~3.5 minutes on a good day), and a failed one left nothing to go back to. `db` and `redis` are never named and are recreated only when their own configuration changes -- «M2-20i» did, once.
 - **The rollback point is a tag, not an image id.** A rehearsal of the id version failed at the one moment it mattered — `No such image: sha256:…` — because an image that has lost its tag is garbage and Docker's housekeeping may collect it between the build and the rollback. `docker image prune -f` at the end of a successful deploy leaves `:previous` alone, so exactly one version back is always on disk.
 - **The gate asks `/health`, not `/`.** `GET /` answers `{"status":"online"}` without touching anything, so the old gate counted a deploy successful against a dead database. `/health` asks Postgres, Redis and the scheduler, each with its own three-second deadline, and answers 503 naming whichever is missing. See `docs/monitoring.md`.
 
 Changing any of these? Rehearse it against a deliberately broken build first, the way this one was: the site must keep answering through the build, the bad image must fail the gate, the rollback must restore health, and `db` and `redis` must come out with the container ids they went in with.
+
+## The containers run as uid 1000 («M2-20i»)
+
+Since «M2-20i» (on dev 03.10.2026, the window owner-gated) the backend image -- and the bot, which is the same image -- runs as `app`, uid 1000 in group `lp` (gid 7), not as root. The frontend is unchanged: nginx's own split (a root master that binds 80/443 and reads the TLS key, workers as `nginx`) waits on the owner's choice.
+
+- **Why 1000.** It is the plant's own login. The announcements reach the speakers through the host's PipeWire socket, and its directory `/run/user/1000/pulse` is mode 0700 -- no other uid gets in (read 03.10.2026). A host whose audio session runs as another uid builds the image with `--build-arg APP_UID=<uid>`; see `docs/audio-runbook.md`.
+- **The printers.** The plant's `/dev/usb/lp*` read `crw-rw-rw- root:lp` (03.10.2026), writable by any uid through the read-only `/dev` mount; the `lp` group keeps them writable if a node is ever created 0660.
+- **What the image does for it.** The rembg weights are made world-readable in the layer that downloads them -- the bench caught them 0600: the model failed to load with errno 13 and the upload went on without the cut-out, a warning in the log and nothing on screen. `NUMBA_CACHE_DIR=/tmp/numba-cache`, `HOME=/home/app`, `/app/logs` owned by the app; the code itself is root's and read-only to the process.
+- **The logs folder.** On the plant `Backend/logs` was made by root. The deploy step «📁 The logs folder belongs to the process user» renames it to `Backend/logs-root-<stamp>` (a directory renamed inside its own parent needs no sudo) and creates a fresh one, once; `Backend/.dockerignore` keeps the old one out of the image. If the folder is ever unwritable anyway, `core/logger.py` logs to stdout only and says so on stderr -- the plant starts either way. Locally on Windows the bind-mounted folder reads root 0755, so a local backend logs to `docker logs` only.
+- **Health and memory.** db (`pg_isready`), redis (`ping`) and backend (`/health`) carry healthchecks: `docker ps` shows them, nothing restarts on them. `mem_limit`: db 1g, redis 256m, backend 3g, bot 512m -- several times the plant's peaks (cgroup `memory.peak`, 03.10.2026: 218, 13, 269 and 108 MiB) and the bench's cut-out (1.55 GiB for two 4000 x 3000 photos). The ceiling guards the host and never squeezes: an out-of-memory kill restarts the container.
+- **certbot** is pinned to `v5.7.0@sha256:34ee91…`, the image the plant already runs; `latest` had moved on by September.
+- **Exec into the container** runs as uid 1000 too. Scripts copied in with `docker compose cp` and run from there work as before; `pip install` and pytest inside take `-u 0`.
+
+### The window (its own 06:30, Monday–Thursday)
+
+This deploy is the one that recreates `db` and `redis`: a healthcheck and a memory limit are configuration, so compose recreates them once -- Postgres stops cleanly (`stop_grace_period: 60s`) and is back within seconds.
+
+1. Push `main` as usual. The deploy moves the logs folder aside, swaps, and gates on `/health`.
+2. «Принтери» → the people printer → «Тестовий друк»: paper must come out.
+3. The speakers: `docker compose exec backend pactl info` answers `Server Name: …` (as uid 1000, through the 0700 socket directory).
+4. A photo on a test card: the background is gone. The first cut-out after a start takes about a minute and a half while numba compiles, as it did as root.
+5. `docker ps` shows db, redis and backend `healthy`; `docker exec prometheya_backend id` reads `uid=1000(app) … 7(lp)`.
+6. If 2, 3 or 4 fails: `docker tag prometheya-backend:previous prometheya-backend:latest && docker tag prometheya-bot:previous prometheya-bot:latest && docker compose up -d --no-deps --force-recreate backend bot`. The previous image runs as root and writes the new logs folder as well.
 
 ## Node version
 

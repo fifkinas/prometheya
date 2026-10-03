@@ -295,6 +295,11 @@ echo "PULSE_SOCKET_DIR=/run/user/1000/pulse" >> .env
 docker compose up -d backend bot
 ```
 
+Since «M2-20i» (03.10.2026) the backend and the bot run as uid 1000 as well, and the socket's
+directory is 0700: the path alone is not enough on a host whose session runs as another uid --
+build the image with that uid too (`--build-arg APP_UID=<uid>`, `Backend/Dockerfile`). The cookie,
+when one is used, is mounted at `/run/pulse-cookie`: uid 1000 cannot enter `/root`.
+
 Then check from inside the container:
 
 ```bash

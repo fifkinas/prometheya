@@ -5,9 +5,8 @@ from pathlib import Path
 
 from core.log_context import log_context
 
-# Create the log directory inside Backend if it does not exist
+# The log directory inside Backend; in the container it is the logs volume.
 LOGS_DIR = Path("logs")
-LOGS_DIR.mkdir(exist_ok=True)
 
 # Configure the logger
 logger = logging.getLogger("prometheya")
@@ -53,20 +52,41 @@ formatter = logging.Formatter(
     "%(asctime)s [%(levelname)s] [%(ctx)s] - %(message)s", datefmt="%Y-%m-%d %H:%M:%S"
 )
 
-# 1. File handler (at most 5 files of 5 MB each)
-file_handler = RotatingFileHandler(
-    LOGS_DIR / "app.log", maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf-8"
-)
-file_handler.setFormatter(formatter)
-file_handler.addFilter(_ContextTagFilter())
-file_handler.addFilter(_LineBreakFilter())
+
+def file_handler_for(logs_dir: Path) -> RotatingFileHandler | None:
+    """The app.log handler (at most 5 files of 5 MB each), or None.
+
+    None when the file cannot be opened, and the reason goes to stderr. This
+    runs at import, so an exception here was the whole backend refusing to
+    start -- and since «M2-20i» (03.10.2026) the process is uid 1000, while the
+    plant's logs folder was created by root. A log file is worth a line in
+    `docker logs`, never a dead plant: the console handler below still carries
+    every record.
+    """
+    try:
+        logs_dir.mkdir(exist_ok=True)
+        return RotatingFileHandler(
+            logs_dir / "app.log", maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf-8"
+        )
+    except OSError as exc:
+        # Not through a logger: this is the logger, and it is not built yet.
+        sys.stderr.write(
+            f"Log file {logs_dir / 'app.log'} is not writable ({exc}); "
+            "logging to stdout only. Give the folder to uid 1000.\n"
+        )
+        return None
+
+
+# 1. File handler
+file_handler = file_handler_for(LOGS_DIR)
 
 # 2. Console handler (so docker logs works too)
 console_handler = logging.StreamHandler(sys.stdout)
-console_handler.setFormatter(formatter)
-console_handler.addFilter(_ContextTagFilter())
-console_handler.addFilter(_LineBreakFilter())
 
-# Attach the handlers to the logger
-logger.addHandler(file_handler)
-logger.addHandler(console_handler)
+for handler in (file_handler, console_handler):
+    if handler is None:
+        continue
+    handler.setFormatter(formatter)
+    handler.addFilter(_ContextTagFilter())
+    handler.addFilter(_LineBreakFilter())
+    logger.addHandler(handler)
