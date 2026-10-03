@@ -1,0 +1,144 @@
+# Rotating a secret — what breaks and in which order
+
+Written 03.10.2026 («M2-20g»). One section per credential the plant holds. Each says where the
+value lives, what stops working the moment it turns, and the order that keeps the gap shortest.
+No value is written here or anywhere else in the repository, ever.
+
+The incident plan that calls these steps is `docs/incident-runbook.md`.
+
+## Where the values live
+
+Every server-side secret is a **GitHub Secret** of this repository (Settings → Secrets and
+variables → Actions). The deploy job (`.github/workflows/deploy.yml`, the `prod` self-hosted
+runner on the plant server) writes them into `Backend/.env` with mode 600 at every run, and
+`GDRIVE_TOKEN_JSON` into `Backend/secrets/token.json`. So a rotation is always three moves:
+change the value at its source, paste it into the GitHub Secret, re-run the deploy («Actions →
+Deploy → Run workflow» — the workflow has `workflow_dispatch` — or any push to `main`).
+
+Two rules follow from that shape:
+
+- **GitHub will not give a secret back.** A value that exists only in GitHub Secrets is lost the
+  day it is needed for anything else. Keep the ones marked *keep a copy* below in the password
+  manager as well.
+- **Any change to `.env` recreates `db`, `backend` and `bot`**, because the three share one
+  `env_file`. The database is down about 13 s. Never during 17:20–18:20 (draft reminder, the 17:40
+  export, the 18:10 backup) or 02:50–03:45 (the nightly cleanups) Kyiv.
+
+## `JWT_SECRET_KEY` — signs every cookie
+
+- **Where:** GitHub Secret → `.env`. At least 32 characters; the backend refuses to start without
+  it (`core/security.py:44-53`). Generate with
+  `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+- **What breaks when it turns:** every token it signed fails on its signature at the next request.
+  That is every worker and management session (`create_access_token`), **every wall tablet's and
+  every station's kiosk cookie** (`create_kiosk_token`, a year long), every station-PIN seat
+  session and every «перегляд очима» token (`create_view_as_token`). The stored kiosk password
+  itself survives (its fingerprint lives in the database, not in the key), so each tablet and
+  station asks for the same password again.
+- **Order:**
+  1. Pick a quiet hour (a Sunday, or after the 18:10 backup on a working day) and have the kiosk
+     password at hand plus somebody to walk past every tablet and station PC.
+  2. Generate the value, paste it into the GitHub Secret, re-run the deploy.
+  3. Sign in again from your own phone; then unlock each wall tablet and station with the kiosk
+     password. A station with no monitor (the headless pilot PCs) needs one carried over for the
+     unlock — `docs/stations.md`, «The wall PC and the kiosk unit».
+- **When to rotate:** the value was seen outside GitHub Secrets and the server (a log, a
+  screenshot, a chat), or the server is under suspicion. Not on a calendar.
+
+## `AUTH_BOT_TOKEN` — the Telegram bot
+
+- **Where:** GitHub Secret → `.env`; read by the bot service (`auth_bot.py:40`), by the backend's
+  sender (`services/telegram_service.py:21`) and by the deploy's own failure notice
+  (`deploy.yml`, `TG_TOKEN`).
+- **What a leaked token gives away:** the bot is a polling bot, and whoever holds the token can
+  call `getUpdates` in its place — including the messages in which people link their account (the
+  payroll number and the password). **A leaked bot token is rotated at once, not in a window.**
+- **What breaks when it turns:** BotFather's `/revoke` kills the old token the same second and
+  hands out the new one. From then until the deploy finishes there is no Telegram at all: no
+  second factor for the password posts (management cannot sign in), no notification of any kind.
+- **Order:**
+  1. Open the GitHub Secret page first, so the paste is one move.
+  2. In Telegram, the account that owns the bot: `@BotFather` → `/revoke` → the bot → copy the new
+     token.
+  3. Paste it into `AUTH_BOT_TOKEN`, re-run the deploy. The gap is the deploy's length,
+     ≈ 5–10 minutes.
+  4. Send yourself a sign-in to see the second factor arrive.
+- Never run the `bot` service anywhere else while the plant's is up: two pollers on one token
+  fight over every update.
+
+## The database password — `POSTGRES_PASSWORD` and `DATABASE_URL`
+
+- **Where:** two GitHub Secrets → `.env`. `DATABASE_URL` carries the same password inside the URL.
+  Generate with `python -c "import secrets; print(secrets.token_hex(24))"` — letters and digits
+  only, so nothing needs URL-encoding.
+- **The trap:** `POSTGRES_PASSWORD` is read by the Postgres image **only when the data volume is
+  created**. On the plant's volume, changing the secret changes nothing in the database: the role
+  keeps its old password, the backend comes up with the new `DATABASE_URL` and cannot connect, the
+  health gate fails — and the rollback image reads the same new `.env`, so it cannot connect
+  either. Changing the secrets first takes the plant down.
+- **Order — the database first, the secrets second:**
+  1. In the quiet hour, on the server, change the role's password inside the running database,
+     typed at the prompt so the value never lands in the shell history:
+     `docker exec -it prometheya_postgres psql -U <POSTGRES_USER> -d <POSTGRES_DB>`, then
+     `\password <POSTGRES_USER>`.
+     Connections already open keep working; new ones need the new password.
+  2. At once, update **both** `POSTGRES_PASSWORD` and `DATABASE_URL`, then re-run the deploy:
+     `db`, `backend` and `bot` are recreated with the new value.
+  3. Confirm: the site answers, and «Огляд» shows today's data. The 18:10 or 04:00 backup that
+     follows is the second proof — it Telegrams the director on success.
+- И-8 (three roles in place of the image's superuser) changes this section when it is built:
+  three passwords, rotated the same way, one at a time.
+
+## `BACKUP_ENCRYPTION_KEY` — the key of every dump
+
+**`BACKUP_ENCRYPTION_KEY` is never rotated without a re-encryption plan.** Every dump on Drive —
+thirty days of them, two a day — is sealed with it, and a dump sealed with a key nobody holds is
+gone: there is no recovery path, by design (`docs/backups.md`). Changing the secret makes every
+existing copy unopenable while the nightly restore check keeps reporting success, because it only
+ever opens the dump it has just made.
+
+- **Where:** GitHub Secret → `.env`, **and a copy in the password manager** — the only one that
+  matters on the day of a restore. Never in the Drive account that holds the backups.
+- **If it leaked:** the dumps are readable only by somebody who holds both the key and the Drive
+  folder. Rotate the Drive credential first (below) — that closes the folder. Re-encrypting is then
+  its own piece of work, decided by the owner: a script that downloads every dump, decrypts it with
+  the old key, encrypts it with the new one, uploads and verifies it, and only then deletes the
+  old file — and the key changes after the last dump is re-sealed. Nothing of that is built.
+
+## `GDRIVE_TOKEN_JSON` — the Drive credential
+
+The full procedure, with its order and its rollback, is `docs/backups.md`, «Rotating the Google
+Drive credentials»: mint the new token first, deploy, prove it with a real backup, revoke the old
+grant last. The open rotation of the token that reached git history is M2-17-2 (owner).
+
+## The optional services
+
+| Secret | What it is | What breaks when it turns | Order |
+|---|---|---|---|
+| `ELEVENLABS_API_KEY` | the voice of new announcements (`services/audio_pipeline.py:99`) | nothing audible: announcements already voiced are files; a new one made in the gap is voiced by the free fallback | new key in the ElevenLabs dashboard → GitHub Secret → deploy → delete the old key |
+| `SENTRY_DSN` | the error-report address (`core/observability.py:22`) | errors in the gap go unreported; a leaked DSN lets somebody fill the project with noise, nothing more | new client key in the Sentry project → secret → deploy → disable the old key |
+| `HEARTBEAT_URL` | the outside watchdog's ping address (`services/heartbeat.py:101`) | the watchdog sees silence until the deploy ends; a leaked URL lets somebody ping it and hide an outage | a new check (or a regenerated ping URL) at the watchdog → secret → deploy → delete the old check |
+
+`OWNER_TG_CHAT_ID`, `FRONTEND_URL` and the three folder ids are addresses, not credentials: they
+are not rotated.
+
+## Credentials that are not GitHub Secrets
+
+- **The kiosk password** — the database; changed on «Принтери» → «Пароль планшетів» (routes
+  `/admin/kiosk-password/change` and `/reset`). Every tablet and station asks for the new one at
+  the next request, and the change is told to the journal's readers at rank 5 and above
+  («M2-20f»).
+- **A station PC's agent key** — hashed in `print_agents`; «Відкликати» and «Новий код» on
+  «Пристрої» (or «Принтери → Принтери столів»). The PC prints nothing until it is enrolled again
+  with the new code (`scripts/station-agent/install.md`).
+- **One person's sessions** — «Скинути пароль» on the person's card (rank 6) ends every session the
+  person has and is told to rank 5 and above; archiving ends them as well. A person ends their own
+  other sessions in «Мої сесії».
+- **The SSH key `~/.ssh/id_ed25519_prometheya_srv`** — the owner's workstation; its public half
+  sits in `~svob/.ssh/authorized_keys` on the server and on each station PC. Rotation: make a new
+  key, append its public half on every machine over the old key, sign in with the new one on each,
+  then delete the old line on each. If the workstation itself is lost, the old line is removed
+  first, from the server's own keyboard — `docs/incident-runbook.md`, «A laptop with the key».
+- **The `svob` password, the Wi-Fi passphrases** — the owner's, typed by him, never written.
+- **The GitHub credential on the owner's workstation** — a push to `main` is a deploy, so this is a
+  key to the plant. Narrowing it to a token for this repository alone is M2-20n (owner).

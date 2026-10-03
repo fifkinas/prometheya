@@ -74,6 +74,8 @@ The deep rules live in `docs/`; each records defects that actually shipped. Read
 | Frontend styling, state, API layer, dashboards, PWA | `docs/frontend.md` |
 | CI, tsconfigs, Node version, `deploy.yml`, Dockerfiles, secrets | `docs/ci.md` |
 | Health checks, the deploy swap and rollback, the outside watchdog, UPS | `docs/monitoring.md` |
+| Rotating a secret: what breaks and in which order | `docs/secrets-rotation.md` |
+| A compromised server, a lost key or phone, ransomware — the incident order | `docs/incident-runbook.md` |
 | Test fixtures, concurrency tests, structural checks | `docs/testing.md` |
 
 ## Architecture map
