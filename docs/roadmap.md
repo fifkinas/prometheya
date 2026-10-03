@@ -35,7 +35,7 @@ docs/language-policy.md).
 | Ж-0 | Permissions `manage_orders` / `approve_orders` + seed | deployed | 05.09.2026 |
 | Ж-1b | System roles = org chart: «Керівник» → «Директор», new bundle `shift_lead` «Керівник зміни» (rank 5) with the shift supervisor moved onto it, posts «Директор»/«Керівник зміни» in the dictionary, legacy management list removed | deployed | 05.09.2026 |
 | Ж-1 | Battery constructor: article compose/parse, cells + components directories, config fields, bonus rates | deployed | 14.09.2026 |
-| Ж-1c | Currency code in payroll settings + per-user «показувати копійки» toggle — deferred by the owner to ship with З-7 | planned | |
+| Ж-1c | Currency code in payroll settings + per-user «показувати копійки» toggle — deferred by the owner to ship with З-7. **Withdrawn 03.10.2026 by the owner:** the payments formatter already drops «,00» when a sum is whole, and the plant has one currency; replaced by one money format for the whole site (the sign after the number, a hard space, grouped digits — today «Оплати», «Норма» and the salary runs each write it differently), frontend only, no migration; the design is owed on Fable | withdrawn | 03.10.2026 |
 | Ж-2a | Backend for photos/3D: `catalog_media`, the upload validator with its eleven refusals, layer stamping, the material repair — see the note below | deployed | 14.09.2026 |
 | Ж-2b | The viewer on the card: lazy three.js chunk, layer switches, automatic thumbnail | deployed | 14.09.2026 |
 | Ж-3 | Generic xlsx importer with dry-run diff report, three bench-fact columns on the card | deployed | 14.09.2026 |
