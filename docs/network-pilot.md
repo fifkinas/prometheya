@@ -182,8 +182,37 @@ dnsmasq` and the five checks again.
 back to automatic; then `sudo systemctl disable --now dnsmasq`. The files may stay; `sudo apt
 purge dnsmasq` removes the package.
 
-**When the gateway arrives** (wave 2 of the doc «Сеть по волнам: шлюз и цена каждой»), the record
-moves to it and this service is disabled the same way.
+**When the gateway arrives** (wave 3 of the doc «Сеть по волнам: шлюз и цена каждой» — moved there
+from wave 2 on 03.10.2026), the record moves to it and this service is disabled the same way. Until
+then the plant's own router carries the network: an **Archer AX53 EU/1.0** holds the DHCP
+reservations, and its four LAN ports take one TL-SG108 for the wired devices of wave 2 (the server,
+the three Deco nodes on wired backhaul, the printer, the TV, the standby PC). The RB5009 earns its
+place at wave 3 — about two hundred addresses, VLANs for the floor, the office and the cameras, a
+second provider.
+
+## Remote access from home — WireGuard on the AX53
+
+The router's own WireGuard server («Додатково → VPN Сервер → WireGuard», switched on by the owner on
+03.10.2026) is the way in from outside, so a `main` push can be checked on the plant without being
+there. The server side: tunnel address `10.5.5.1/32`, UDP port 51820, DNS off, keepalive 25 s.
+**«Оновити ключ» is never pressed** — it replaces the server key and every client config stops working.
+
+- One client per device, named for it (`laptop`); the router fills the address (`10.5.5.2/32`).
+- «Клієнтський доступ» = «Лише домашня мережа», and the client's «Дозволені IP (клієнт)» =
+  `192.168.0.0/24, 10.5.5.0/24` — a split tunnel; `0.0.0.0/0` would send all of the laptop's traffic
+  through the plant's provider.
+- The exported `.conf` holds the client's private key: it lives on that laptop only — never in a chat,
+  this repository, Drive or a ticket. A lost laptop is one client deleted on the router.
+- The tunnel network is **not** added to `FACTORY_LAN_CIDRS`: through the tunnel the site still treats
+  the owner as outside the plant (no binding, no station gate), which is what remote access is for.
+- SSH from the tunnel: if the server's `ufw` limits port 22 to the LAN, one rule —
+  `sudo ufw allow from 10.5.5.0/24 to any port 22 proto tcp`.
+- PPTP and OpenVPN stay off; the router's remote management from the WAN stays off; WPS off.
+
+Check from outside the plant (home or a phone hotspot — never the plant Wi-Fi): the WireGuard window
+shows bytes received, then `ping 192.168.0.109` and `ssh -i ~/.ssh/id_ed25519_prometheya_srv
+svob@192.168.0.109`. Rollback: untick «WireGuard: Увімкнуто» and save; nothing else on the network
+changes. At wave 3 the tunnel moves to the RB5009.
 
 ## Purchase list
 
