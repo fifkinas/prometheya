@@ -256,7 +256,9 @@ that outright, and the failure looks like a button that does nothing.
    - «Розклад оголошень»: the seventeen times from the old `schedule.json` are
      already there, **switched off and unvoiced**, with draft wording. For
      each: correct the text, «Озвучити», ▶ to hear it at your desk, «У цех» to
-     hear it where it lands, then switch it on.
+     hear it where it lands, then switch it on. (The plant has run sixteen
+     since the cutover of 29.08.2026; «sixteen» elsewhere in this file is that
+     count.)
 
 5. **Only once the new schedule has been heard working**, retire the old
    announcer:

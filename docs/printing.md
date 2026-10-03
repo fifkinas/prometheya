@@ -653,8 +653,9 @@ scanners, the monitors and the silent PC.
 
 A table whose screen is a tablet has no PC to hang a USB Godex on, and Android's web view has
 no WebUSB, so its printer is on the network and this server writes to it directly: transport
-`tcp`, the card's `address`, port 9100 (`printer_service.TCP_PORT`). The plant's five USB
-printers are untouched; new printers for tablet tables are ordered with Ethernet (the G500
+`tcp`, the card's `address`, port 9100 (`printer_service.TCP_PORT`). The plant's USB printers
+are untouched — the three in the server room on `usb` («people» 30 × 20, which also prints the
+badge; «batteries» 65 × 20; «spec» 58 × 40) and any Godex on a table's PC on `agent`; new printers for tablet tables are ordered with Ethernet (the G500
 UES), plugged into the network, and their address is fixed on the router by a DHCP
 reservation — the printer prints its MAC and IP on its self-test page.
 
@@ -667,6 +668,12 @@ reservation — the printer prints its MAC and IP on its self-test page.
   device; its address is edited on the card.
 - **The table.** A network printer belongs to a table, not to a PC: «Столи» → the table → the
   printer, the same pointer (`workplaces.printer_id`) an agent printer uses.
+- **A pair of benches, one printer («Ф-6», 03.10.2026).** Assembly is the only stage that
+  prints at a bench, so the hall's printers stand there: one G500 UES on a shelf between a pair
+  of assembly benches, both tables pointed at the one card. `workplaces.printer_id` carries no
+  unique, and the printer's lock takes the two tables' runs one after the other
+  (`test_two_assembly_tables_share_one_network_printer`). Fourteen assembly benches → seven
+  printers; the server room keeps its three.
 - **One run.** The USB path's order over a connection: under the printer's lock, ask the state
   (`^XSET,IMMEDIATE,1` then `~S,CHECK`), refuse on «paper or cover» with the sentence that
   ends in «Друк» ще раз, then the run in one write, the connection closed after the drain.

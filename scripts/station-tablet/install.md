@@ -167,6 +167,12 @@ Each line is done and seen, not assumed.
     «Перезавантажити планшет» once: the tablet drops off the line for about a minute and
     comes back — if it does not drop, Device Owner was not given (section 3), and the reboot
     from the site will never work on this tablet.
+11. **The badge («Т-1»).** Print the assembler's badge from the dossier, or with
+    «Надрукувати бейдж» on the foreman's phone, and put it in its lanyard card. Hold it to the
+    scanner's stand: the header names the person and «Мій кабінет» opens by itself, the
+    «Стіл» tab inside it. Close the panel and hold the badge again: it reopens with no
+    dialog. A badge printed before the last «Видати новий бейдж» answers «Бейдж не діє.
+    Новий видає бригадир або відділ кадрів.» — that is the old one, and it goes in the bin.
 
 ## 8. The two weeks (the pilot, «Т-6»)
 

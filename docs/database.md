@@ -2091,7 +2091,7 @@ paper in silence. The count is printed.
 ### The badge and the table session («Т-1», the same file)
 
 - `worker_badges` — one row per badge ever printed: `worker_id` (CASCADE),
-  `token_hash CHAR(64)` (the sha256 of the code; unique), `issued_at`,
+  `token_hash VARCHAR(64)` (the sha256 of the code; unique), `issued_at`,
   `issued_by_name`, `revoked_at`, `revoked_reason` CHECK IN (`lost`,
   `reissued`, `archived`). `uq_worker_badges_open` — one badge in force per
   person (partial on `revoked_at IS NULL`, «У цієї людини вже є чинний бейдж»);

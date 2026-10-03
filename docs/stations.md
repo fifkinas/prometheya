@@ -25,6 +25,14 @@ The pilot has three scanners and three tables that scan. A scanner is never shar
 | Handheld                          | welding               | bought     |
 | Spare, configured like the others | kept by the brigadier | **to buy** |
 
+**The standard for the hall («Ф-5», 03.10.2026).** A new bench gets the wired XB-D30 on a stand
+(«One bench, eight parts» below); the combo at assembly and the welding handheld stay where they are.
+One per bench that scans — assembly 14, welding 24, soldering 32, ВТК 2 — and a tenth again as
+spares in the server room: about eighty for the hall. Through a tablet the scanner hangs on the PD
+hub; whether that hub charges the tablet and carries the scanner at once is the pilot's first number,
+and the Bluetooth twin of the same class is the fallback for a tablet whose hub cannot. The one
+exception to «no prefix» is the ВТК defect scanner of «Ф-4», the day it is bought (prefix `D`).
+
 The plan leaves the handheld to «welding _or_ the runner, not both». It goes to **welding** for the pilot: nothing in the product has a runner's screen yet — the API accepts `source: "handheld"`, but no page sends it — and without it welding is the one scanning table with no scanner at all.
 
 **How a scanner must be set up.** USB keyboard (HID) mode, no prefix, an Enter (CR) suffix, QR enabled. The page reads it at document level (`features/stations/useWedgeScanner.ts`): keys less than 120 ms apart that end in Enter, at least six characters, are a scan; the same serial again within 1.5 s is the trigger held too long and is dropped. A key aimed at a text field is a person typing and is left to the field. The payload of a `unit_qr` is the bare ten digits (`docs/printing.md`, «Unit QR label»), so what arrives must be exactly ten digits and an Enter — the acceptance test is a printed label, read by each of the three models at bench distance.
@@ -85,18 +93,80 @@ the reasoning; what a table needs is here.
   month.
 - **The install and the acceptance** — the device-owner command, Fully's settings and
   which of them is load-bearing (the web profile that holds the one-year kiosk cookie is
-  never cleared), the box, the unlock, nine acceptance lines and the pilot's two weeks —
+  never cleared), the box, the unlock, eleven acceptance lines (the badge the last) and the
+  pilot's two weeks —
   are `scripts/station-tablet/install.md`.
 - **Where the three mini-PCs go («Т-5»).** A PC cannot lend its cores to the server — compute does
   not pool across boxes — so the owner's «join them to the server for power» is answered no. They keep three real jobs: one
   is the warm standby «И-2» needs and nobody has bought (the nightly restore into a stopped stack),
   one stays the print host for a USB Godex at a table until its printer is a network one (agent 1.1,
-  «Пристрої» knows it), and one is the spare — and the ВТК bench's PC, since «П-4»'s two-scanner
-  bench is a PC job until it is redesigned. The monitors are not bought.
+  «Пристрої» knows it), and one is the spare. The ВТК bench is no longer one of their jobs: «Ф-4» (03.10.2026)
+  makes it a tablet on an arm with one scanner on a stand and the touch verdict, and «П-4»'s
+  two-scanner bench waits for the day the tester's count passes about 200 packs a day. The
+  monitors are not bought.
 - **The pilot, owner 27.09.2026.** One tablet, at assembly. Welding and soldering stay on
   their mini-PCs, headless: the person binds by phone at the sticker, the wedge on the PC
   types into a page nobody sees, an accepted scan reaches the phone's «Стіл» within 30 s
   and a refused one is silent at the bench.
+
+### One bench, eight parts («Ф-2»)
+
+The owner's question of 03.10.2026 — what stands on one workplace — answered once for every bench
+that scans (assembly, welding, soldering, ВТК). The page «Архітектура цеху Прометеї»
+(https://claude.ai/artifact/VRhPwM8LFR6vkduwsSRoBR) draws it from the front and from above, numbered as here.
+
+1. **The tablet** in the locked metal box behind the 0.33 mm tempered-glass protector (the
+   specification above).
+2. **The mount.** A fixed VESA tilt bracket at the far edge of the bench: the screen above the hand
+   line, tilted 20–30° to the seated eye, on the side away from the working hand, at least 50 cm from
+   the electrode or the iron. A gas-spring arm only at shared points — the foremen's desks, ВТК, the
+   warehouse — where the screen moves between people, or between the instrument and the pack.
+3. **The scanner on a stand** at the rack-side corner of the bench, in presentation mode where the
+   model has one, its coiled cable into the box's base. The gesture is «зробив → провів під сканером →
+   на стелаж», one motion in the direction the pack is going anyway; the badge card is held to the
+   same stand.
+4. **The hub and the charger** inside the box's base: one mains cable out of the back of the box,
+   nothing on the bench top.
+5. **The table's sticker** (`/w/<code>`, laminated, 100 × 100) on the bench's front edge — the phone
+   door stays; while nobody holds the table the tablet draws the same QR.
+6. **The rack** — the bench's other end rather than a part of it. A rack is named by the zone that
+   takes from it, which is the stage it waits for: «Стелаж зварки» holds assembled packs («чекає на
+   зварювання»), «Стелаж пайки» welded ones («чекає на паяння»).
+7. **The printer shelf** — assembly only («Ф-6»): a G500 UES between a pair of benches, on its own
+   Ethernet drop and mains (`docs/printing.md`, «The printer on the network»).
+8. **The care line** on the box: the weekly isopropyl wipe, the protector swapped when pitted, three
+   spare protectors per tablet kept in the server room.
+
+The badge travels as a laminated card in a lanyard holder, vertical, 54 × 86 mm, with the 30 × 20
+sticker inside: the hand holds it up to the stand without touching the tablet, and the card survives
+a shift at a welding bench. Nothing else stands on a bench — no monitor, keyboard, mouse or PC. Where
+nothing is scanned (preparation, the tunnel, packing, the feeders) there is no tablet and no scanner
+until a stage is scanned there.
+
+### The hall as the book has it («Ф-3»)
+
+The layout is the owner's workbook as «Заповнити з книги залу» seeds it («The hall plan» below):
+hall 1, top to bottom, **Пайка 32 → Зварка 24 → Збирання 14**, the welding racks along the
+assembly / welding border and the soldering racks along the welding / soldering border; hall 2, the
+preparation benches (Балансир 4, Стрічка 4) at the top, the tunnel (2) in the middle, «Стелаж 1–8»
+under it, Упаковка 12 at the bottom. A pack walks **up hall 1 and down hall 2**: components →
+preparation → assembly → welding → soldering → ВТК → tunnel → racks → packing → the door.
+
+What the book lacks was proposed on 03.10.2026 and is drawn on the page as «пропозиція» until the
+owner draws it on «Схема залу» — none of it is code, «Створити стіл» exists:
+
+- **A ВТК zone `t` of two benches** (`t1_1`, `t1_2`) at the top of hall 2, between preparation and
+  the tunnel: at the exit of soldering and before shrink-wrap. Sized later as `ceil(packs a day ×
+  seconds a test / (8 × 3600))` once the medians of «П-6» give the seconds; two is the pilot's guess
+  (one bench measures, one keeps the defect shelf).
+- **The shared points.** A foreman's desk at the assembly / welding border of hall 1, one at the top
+  of hall 1 (soldering), one in hall 2; the warehouse beside the preparation benches; the TV on hall
+  1's long wall, where the three zones see it. The server room's place is in no document — it stands
+  where it stands.
+- **The network.** Six Wi-Fi nodes and about twenty Ethernet drops (`docs/network-100.md`, the
+  «Ф-3» count).
+- **The codes.** The pilot's three rows are renamed to hall codes by create-and-retire after the
+  pilot («О-3»); every other bench takes its code from its zone the day it is created from the plan.
 
 ### The tablet on «Пристрої» («Т-2b»)
 
@@ -228,10 +298,14 @@ a tablet without a keyboard needs.
 - **The free-table line** reads «Стіл вільний — відскануйте свій бейдж або QR
   стола телефоном».
 - **Who prints badges.** HR from the dossier («Бейдж для входу за столом»:
-  «Видати бейдж», «Видати новий бейдж», «Бейдж загублено»), and — through
-  the API today, with no button on the phone yet — a foreman or a senior for
-  their own people. The sticker comes off the machine the `badge` label kind
-  points at (the people roll).
+  «Видати бейдж», «Видати новий бейдж», «Бейдж загублено»), and a foreman or a
+  senior for their own people from the phone: «Надрукувати бейдж: {ПІБ}» under
+  «Друк за працівника» in the cabinet (since 03.10.2026, `19331ed`), behind a
+  confirm that says the badge in hand stops working. The sticker comes off the
+  machine the `badge` label kind points at — the people roll in the server room —
+  and goes into a lanyard card («One bench, eight parts»). The day a foreman
+  wants badges at the floor, the kind is re-pointed on «Принтери та формати»;
+  no code.
 
 ## The cabinet on the table's screen («Т-2a»)
 

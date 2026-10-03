@@ -161,7 +161,9 @@ who prefer it. The owner's K2 tablet-with-camera is the other answer to the same
 secret of its own — a token that exists on the paper and as a hash in `worker_badges`, never the
 payroll number — so a scanned badge is the З-5b seat with the person's session and no typing; a lost
 badge dies when a new one is printed; another person's badge is a seat change with the sitting person
-named first; the phone path stays. Nothing of it is built yet.
+named first; the phone path stays. Built on dev 03.10.2026 (`a8d3f1c6e529`, «Т-1»; the code is 25
+random digits rather than a token with letters — `core/badges.py` says why), nothing on the plant
+until the `main` push.
 
 ---
 

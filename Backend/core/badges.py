@@ -21,8 +21,8 @@ nowhere else.
   the 30 x 20 roll leaves room for the name under it with the full quiet zone.
 
 Twenty-five random digits are 83 bits -- unguessable through a route that
-answers ten tries per ten minutes, and past an offline search of a stolen
-hash table. A unit serial is exactly ten digits, so a badge is never read as a
+answers thirty tries per ten minutes per address (`station_badge`), and past
+an offline search of a stolen hash table. A unit serial is exactly ten digits, so a badge is never read as a
 pack and a pack never as a badge: the length is the classifier.
 
 sha256 rather than bcrypt: a password is a short human secret and needs the

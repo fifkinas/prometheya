@@ -385,6 +385,32 @@ async def test_a_table_can_be_pointed_at_a_network_printer(db, make_worker, plan
 
 
 @pytest.mark.asyncio
+async def test_two_assembly_tables_share_one_network_printer(db, make_worker, plant_lan):
+    """«Ф-6» (03.10.2026): one G500 UES on a shelf between a pair of assembly
+    benches. `workplaces.printer_id` carries no unique, and pointing the second
+    table at the card the first one holds is the same act as pointing the first."""
+    director = await make_worker(role="super_admin")
+    card = await printer_admin_service.create_network_printer(
+        db, "Принтер пари 1", "192.168.0.60", "30x20", director
+    )
+    row = (await db.execute(select(Printer).where(Printer.code == card["code"]))).scalar_one()
+    left = Workplace(code="f6_a", station_kind="assembly", label_uk="Збирання Ф-6 ліворуч")
+    right = Workplace(code="f6_b", station_kind="assembly", label_uk="Збирання Ф-6 праворуч")
+    db.add_all([left, right])
+    await db.flush()
+
+    for table in (left, right):
+        view = await production_service.update_workplace(
+            db, director, table.id, {"printer_id": row.id}
+        )
+        assert (view["printer_id"], view["printer_label"]) == (row.id, "Принтер пари 1")
+
+    for table in (left, right):
+        state = await production_service.printer_state(db, table)
+        assert (state["own"], state["state"]) == (True, "ok")
+
+
+@pytest.mark.asyncio
 async def test_the_table_tab_names_a_silent_network_printer(db, make_worker, plant_lan):
     director = await make_worker(role="super_admin")
     card = await printer_admin_service.create_network_printer(

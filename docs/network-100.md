@@ -19,6 +19,16 @@ stands there. Where that test fails, a USB-C hub with Ethernet and PD at the tab
 and that bench gets its drop back. The port counts and the cable formula below were written for a
 drop per table and are an upper bound now.
 
+**Counted 03.10.2026 from the hall book («Ф-3»): six nodes and about twenty drops.** Hall 1 takes
+three nodes (soldering — 32 tablets and 32 phones; welding — 24 and 24; assembly — 14 and 14 with the
+foremen), hall 2 two (preparation, ВТК, the tunnel, packing and the warehouse — about 25 clients), and
+the main node stands in the server room; «about seven» above stays as the upper bound. The drops: one
+per network printer (the seven G500 UES on the assembly shelves, «Ф-6»; the server room's three stay
+on the server's USB), one per node (six), the server, the PCs that stay (the «И-2» standby), the TV —
+about twenty with spares, against the hundred and more below. The core switch carries them alone; the
+zone switches fall away unless the welding Wi-Fi fails, and then the welding zone gets its 24 drops
+and one zone switch. Where the welding node stands is the pilot's ping test.
+
 ## Topology
 
 ```
