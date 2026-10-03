@@ -65,7 +65,8 @@ ISP -- TP-Link (router, DHCP, reservations; its own Wi-Fi switched OFF once the 
 ## The six rules that make it work
 
 1. The main Deco is **wired** to the TP-Link and set to **AP mode**. The TP-Link keeps DHCP, the
-   reservations, the 80/443 forwards and the future split DNS — the gateway decision of batch М
+   reservations and the 80/443 forwards; the split DNS runs on the server itself until the
+   gateway exists (below, «Split DNS on the server») — the gateway decision of batch М
    (`docs/stations.md`, week-0 step 4) is untouched by this document.
 2. A satellite is placed where the app shows a good link to its previous node. A zone that cannot
    see the main node gets a hop, not a longer cable.
@@ -94,6 +95,95 @@ ISP -- TP-Link (router, DHCP, reservations; its own Wi-Fi switched OFF once the 
 
 What each test measured is written back into this file the same evening. An unmeasured number is
 not recorded here.
+
+## Split DNS on the server
+
+Decided 03.10.2026 (the owner's pick of three, plan row A3). The TP-Link cannot hold a local
+record and the Deco in AP mode serves no DNS, so until the gateway of `docs/network-100.md` is
+bought, `dnsmasq` on the server answers `svarog.net.ua → 192.168.0.109` and forwards every other
+name to the router and to 1.1.1.1. It costs nothing and is undone in one command.
+
+**Why it is needed.** Without it a phone, a tablet or a station inside the plant resolves the
+public address and goes out through the router's hairpin NAT, which replaces its address with the
+WAN address. Measured on 03.10.2026: of 626 frontend access-log lines in 24 hours, **421 came from
+`95.46.73.84` and none from a `192.168.0.x` address** — the whole floor reaches the server as one
+client. The per-address limits (`production_bind`, `station_badge`, `label_print`) then count the
+plant as one person, and the factory-LAN gate passes only because `FACTORY_LAN_CIDRS` lists that
+WAN address — which also passes anything else that can reach it.
+
+**What the server looked like before** (read-only, 03.10.2026): Linux Mint 22.3; `dnsmasq-base`
+2.90 installed (`network-manager` and `ubuntu-fan` depend on it), no `dnsmasq` service; port 53 held only by
+`systemd-resolved` on `127.0.0.53` and `127.0.0.54`; `ufw` active; `/etc/dnsmasq.d/ubuntu-fan`
+present with `bind-interfaces`; `/sbin/resolvconf` is `resolvectl`; the server's address on
+`wlp1s0` (Wi-Fi), `eno1` down.
+
+**The two files**, both in `scripts/host/`, each explaining its own lines:
+- `dnsmasq-prometheya.conf` → `/etc/dnsmasq.d/prometheya.conf`: listens on `192.168.0.109`
+  only, `bind-interfaces` (the fan file sets it, and dnsmasq refuses `bind-dynamic` beside it),
+  upstreams `192.168.0.1` and `1.1.1.1`, `no-hosts`, the one `address=` record.
+- `dnsmasq-prometheya-unit.conf` → `/etc/systemd/system/dnsmasq.service.d/prometheya.conf`:
+  `Restart=on-failure` every 5 s, because with `bind-interfaces` dnsmasq exits with code 2 when
+  the Wi-Fi address is not up yet after a power loss; and `DNSMASQ_EXCEPT=lo`, which stops the
+  package from registering `127.0.0.1` as the host's own resolver.
+
+Rehearsed in an `ubuntu:24.04` container with the package the server would install
+(`dnsmasq 2.91-0ubuntu0.24.04.1`), the fan file and the package's own start helper: the syntax
+check passes; started before the address exists it exits 2; started after it listens on
+`192.168.0.109:53` (UDP and TCP) and nothing else; `svarog.net.ua` and `www.svarog.net.ua` answer
+the server's address, AAAA answers empty (NOERROR), other names are forwarded, a PTR for a
+`192.168.0.x` address answers NXDOMAIN, and the resolvconf step is skipped.
+
+**The steps.** The two files are copied to the server's `/tmp` over SSH (no password). The owner
+then types, on the server — the order matters: the files go in first, so the package's own first
+start already uses them:
+
+```
+sudo install -D -m 0644 /tmp/dnsmasq-prometheya.conf /etc/dnsmasq.d/prometheya.conf
+sudo install -D -m 0644 /tmp/dnsmasq-prometheya-unit.conf /etc/systemd/system/dnsmasq.service.d/prometheya.conf
+sudo systemctl daemon-reload
+sudo ufw allow from 192.168.0.0/24 to any port 53 comment 'plant DNS'
+sudo apt install -y dnsmasq
+```
+
+`apt` starts and enables the service. Then, still on the server:
+
+| Check | Passes when |
+|---|---|
+| `systemctl is-active dnsmasq` | `active` |
+| `dig +short @192.168.0.109 svarog.net.ua` | `192.168.0.109` |
+| `dig +short @192.168.0.109 google.com` | an address |
+| `getent hosts github.com` | an address — the host's own DNS is untouched |
+| from another PC on the LAN: `nslookup svarog.net.ua 192.168.0.109` | `192.168.0.109` — this is the check of the `ufw` rule |
+
+Then on the TP-Link: **DHCP Server → Primary DNS `192.168.0.109`, Secondary DNS `192.168.0.1`**,
+saved. A device takes the new DNS at its next lease renewal; switching its Wi-Fi off and on (or
+rebooting a station) applies it now. On a station: `getent hosts svarog.net.ua` → `192.168.0.109`.
+
+**The week that follows.** The Secondary DNS is the router, which answers the public address; a
+device that asks it goes through the hairpin again and still works, because `95.46.73.84/32` stays
+in `FACTORY_LAN_CIDRS` for this week. An Android phone whose Private DNS is set to a provider's
+hostname asks neither and always takes the hairpin; the automatic setting is fine. The share is read from the
+log every day, the same command as the measurement above:
+
+```
+docker logs prometheya_frontend --since 24h 2>/dev/null | awk '{print $1}' | grep -c '^95\.46\.73\.84$'
+docker logs prometheya_frontend --since 24h 2>/dev/null | awk '{print $1}' | grep -c '^192\.168\.0\.'
+```
+
+When the first number has fallen to the stray few for a week of working days, `95.46.73.84/32`
+leaves the GitHub Variable `FACTORY_LAN_CIDRS` in an ordinary 06:30 window — an `.env` change
+recreates db, backend and bot (≈ 13 s of database downtime). The per-address limits can then be
+lowered back (`docs/auth.md`).
+
+**When the server moves to `eno1`** (rule 4): after the address moves, `sudo systemctl restart
+dnsmasq` and the five checks again.
+
+**Rollback**, in this order so no device is left asking a stopped server: the TP-Link's DNS fields
+back to automatic; then `sudo systemctl disable --now dnsmasq`. The files may stay; `sudo apt
+purge dnsmasq` removes the package.
+
+**When the gateway arrives** (wave 2 of the doc «Сеть по волнам: шлюз и цена каждой»), the record
+moves to it and this service is disabled the same way.
 
 ## Purchase list
 

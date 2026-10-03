@@ -648,7 +648,8 @@ a fresh code, the new hash overwriting the old — so the printer keeps its card
 and the tables keep pointing at it; the history lives in the «Принтери» journal
 rows. Every enrol, revoke and code mint is an `AdminActionLog` line.
 
-**What the batch demands of the plant.** Split DNS on the router (so the public
+**What the batch demands of the plant.** Split DNS (on the server, decided 03.10.2026,
+`docs/network-pilot.md`; so the public
 name resolves to `192.168.0.109` inside the plant and the plant's own
 certificate covers every LAN client) and then `COOKIE_SECURE=true`, after which
 the wall tablets and the stations move to the https name in the same hour — a
