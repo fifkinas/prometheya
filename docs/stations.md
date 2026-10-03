@@ -87,6 +87,12 @@ the reasoning; what a table needs is here.
   which of them is load-bearing (the web profile that holds the one-year kiosk cookie is
   never cleared), the box, the unlock, nine acceptance lines and the pilot's two weeks —
   are `scripts/station-tablet/install.md`.
+- **Where the three mini-PCs go («Т-5»).** A PC cannot lend its cores to the server — compute does
+  not pool across boxes — so the owner's «join them to the server for power» is answered no. They keep three real jobs: one
+  is the warm standby «И-2» needs and nobody has bought (the nightly restore into a stopped stack),
+  one stays the print host for a USB Godex at a table until its printer is a network one (agent 1.1,
+  «Пристрої» knows it), and one is the spare — and the ВТК bench's PC, since «П-4»'s two-scanner
+  bench is a PC job until it is redesigned. The monitors are not bought.
 - **The pilot, owner 27.09.2026.** One tablet, at assembly. Welding and soldering stay on
   their mini-PCs, headless: the person binds by phone at the sticker, the wedge on the PC
   types into a page nobody sees, an accepted scan reaches the phone's «Стіл» within 30 s
@@ -290,7 +296,7 @@ One `workplaces` row per station, made on the control panel: «Огляд» → 
 
 | Item                                              | Status                  | Note                                                                                                                    |
 | ------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| 3 mini-PCs                                        | bought                  | assembly, welding, soldering (owner, 17.09.2026)                                                                        |
+| 3 mini-PCs                                        | bought                  | assembly, welding, soldering (owner, 17.09.2026). Once the tables are tablets («Т-5»): one becomes the И-2 warm standby, one stays the print host for a USB Godex at a table until that table's printer is on the network, one is the spare (and the ВТК bench's PC until that bench is redesigned) |
 | Wired scanner XB-D30                              | bought                  | soldering                                                                                                               |
 | Combo scanner (stationary and handheld)           | bought                  | assembly — moved there for «П-1» (20.09.2026); ВТК gets the spare when its PC arrives                                |
 | Handheld scanner                                  | bought                  | welding                                                                                                                 |

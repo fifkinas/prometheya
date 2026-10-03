@@ -8,6 +8,17 @@ buys survives into this one.
 Nothing here is ordered yet. Three laser measurements and one supply answer are owed first, and
 they are named at the end.
 
+**Amended 03.10.2026 by «Т» (the table is a tablet, owner 27.09.2026): one drop per printer and one
+per Wi-Fi node — the table itself is on Wi-Fi.** A table tablet has no PC and needs no cable; what
+still needs a cable is a network printer (a Godex G500 UES on its own drop, `docs/printing.md`) and
+every Deco node on Ethernet backhaul. The node rule below — a node is full at roughly 30 clients in a
+peak shift — then counts the tablets with the phones: a hundred tablets and a hundred phones is about
+seven nodes (an estimate, read from the mesh app once tablets stand, never assumed). Whether a
+welding zone needs a node of its own is the pilot's ping test on a welding bench, owed until a tablet
+stands there. Where that test fails, a USB-C hub with Ethernet and PD at the tablet is the fallback,
+and that bench gets its drop back. The port counts and the cable formula below were written for a
+drop per table and are an upper bound now.
+
 ## Topology
 
 ```
