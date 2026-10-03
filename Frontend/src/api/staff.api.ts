@@ -733,6 +733,19 @@ export interface NetworkPrinterPayload {
     roll: string;
 }
 
+/**
+ * A badge printed from the phone («Т-1»): whether one is now in force, when and
+ * by whom, and the printer it came out of — never the code, which exists on
+ * the sticker and as a hash.
+ */
+const PhoneBadgeSchema = z.object({
+    issued: z.boolean(),
+    issued_at: z.string().nullable(),
+    issued_by_name: z.string().nullable(),
+    printer: z.string().optional(),
+});
+export type PhoneBadge = z.infer<typeof PhoneBadgeSchema>;
+
 export const staffApi = {
     getSpecializations: async (): Promise<SpecializationDirectory> => {
         const data = await api.get<unknown>('/api/v1/admin/specializations');
@@ -968,6 +981,19 @@ export const staffApi = {
             allow_duplicate_name: payload.allow_duplicate_name ?? false,
         });
         return validate(CreateWorkerResponseSchema, data, 'admin/workers').worker;
+    },
+
+    /**
+     * A badge for one of one's own people, from the phone («Т-1»). Answers once
+     * the sticker has left the printer; the badge that person had stops working
+     * in the same step.
+     */
+    printBadge: async (workerId: number): Promise<PhoneBadge> => {
+        const res = await api.post<{ status: string; data: unknown }>(
+            `/api/v1/print/badge/${workerId}`,
+            {},
+        );
+        return validate(PhoneBadgeSchema, res.data, 'print/badge');
     },
 
     // `targetWorkerCode: null` means "print for myself" — the backend falls

@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CabinetPrintTargets } from './CabinetPrintTargets';
 import { adminApi } from '@/api/admin.api';
-import { ToastProvider } from '@/components/ui';
+import { staffApi } from '@/api/staff.api';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
 /**
  * «Посада» on the cabinet's person list — the senior's half of «Р-15».
@@ -25,6 +26,10 @@ import { ToastProvider } from '@/components/ui';
 
 vi.mock('@/api/admin.api', () => ({
     adminApi: { updateWorkerProfile: vi.fn() },
+}));
+
+vi.mock('@/api/staff.api', () => ({
+    staffApi: { printBadge: vi.fn() },
 }));
 
 const roster = vi.hoisted(() => ({
@@ -69,12 +74,14 @@ function renderTargets(over: { assignablePosts?: { code: string; label_uk: strin
     const view = render(
         <QueryClientProvider client={queryClient}>
             <ToastProvider>
-                <CabinetPrintTargets
-                    foremanCode="042"
-                    assignablePosts={over.assignablePosts ?? POSTS}
-                    isPrinting={false}
-                    onPrint={onPrint}
-                />
+                <ConfirmProvider>
+                    <CabinetPrintTargets
+                        foremanCode="042"
+                        assignablePosts={over.assignablePosts ?? POSTS}
+                        isPrinting={false}
+                        onPrint={onPrint}
+                    />
+                </ConfirmProvider>
             </ToastProvider>
         </QueryClientProvider>,
     );
@@ -171,5 +178,92 @@ describe('CabinetPrintTargets — «Посада»', () => {
         await user.selectOptions(screen.getByLabelText('Посада'), 'welder');
 
         expect(adminApi.updateWorkerProfile).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * «Надрукувати бейдж» — the phone's half of «Т-1». The route existed and no
+ * screen called it, so a foreman with a crew and no dossier open had no way to
+ * hand a new man his badge. Held here: nothing prints before the person is
+ * picked and the confirm is answered, the confirm says that the badge in hand
+ * stops working, the outcome names the printer, and a refusal stays.
+ */
+describe('CabinetPrintTargets — «Надрукувати бейдж»', () => {
+    beforeEach(() => {
+        vi.mocked(staffApi.printBadge).mockReset();
+    });
+
+    it('waits for a person', () => {
+        renderTargets();
+        expect(screen.getByRole('button', { name: 'Надрукувати бейдж' })).toBeDisabled();
+    });
+
+    it('prints only after a confirm that says the old badge dies, and names the printer', async () => {
+        vi.mocked(staffApi.printBadge).mockResolvedValue({
+            issued: true,
+            issued_at: '2026-10-03T07:10:00+03:00',
+            issued_by_name: 'Бригадир Тест',
+            printer: 'Принтер людей',
+        });
+        const user = userEvent.setup();
+        renderTargets();
+
+        await user.click(screen.getByRole('button', { name: /Мороз Петро/ }));
+        await user.click(screen.getByRole('button', { name: 'Надрукувати бейдж: Мороз Петро' }));
+
+        const dialog = await screen.findByRole('dialog', {
+            name: 'Надрукувати бейдж для Мороз Петро?',
+        });
+        expect(dialog).toHaveTextContent('перестане діяти, щойно новий надрукується');
+        expect(staffApi.printBadge).not.toHaveBeenCalled();
+
+        await user.click(within(dialog).getByRole('button', { name: 'Надрукувати бейдж' }));
+
+        await waitFor(() => expect(staffApi.printBadge).toHaveBeenCalledWith(9));
+        expect(
+            await screen.findByText(
+                'Бейдж для Мороз Петро надруковано на «Принтер людей». Попередній більше не діє.',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('prints nothing when the confirm is declined', async () => {
+        const user = userEvent.setup();
+        renderTargets();
+
+        await user.click(screen.getByRole('button', { name: /Мороз Петро/ }));
+        await user.click(screen.getByRole('button', { name: 'Надрукувати бейдж: Мороз Петро' }));
+        const dialog = await screen.findByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'Скасувати' }));
+
+        expect(staffApi.printBadge).not.toHaveBeenCalled();
+    });
+
+    it('keeps the refusal under the button, and drops it on the next pick', async () => {
+        vi.mocked(staffApi.printBadge).mockRejectedValue(
+            new Error('Принтер «Принтер людей» не відповідає — перевірте кабель і живлення.'),
+        );
+        const user = userEvent.setup();
+        renderTargets();
+
+        await user.click(screen.getByRole('button', { name: /Мороз Петро/ }));
+        await user.click(screen.getByRole('button', { name: 'Надрукувати бейдж: Мороз Петро' }));
+        await user.click(
+            within(await screen.findByRole('dialog')).getByRole('button', {
+                name: 'Надрукувати бейдж',
+            }),
+        );
+
+        const refusal = await screen.findByText(
+            'Принтер «Принтер людей» не відповідає — перевірте кабель і живлення.',
+        );
+        expect(refusal).toHaveClass('text-danger');
+
+        await user.click(screen.getByRole('button', { name: /Шевчук Андрій/ }));
+        expect(
+            screen.queryByText(
+                'Принтер «Принтер людей» не відповідає — перевірте кабель і живлення.',
+            ),
+        ).not.toBeInTheDocument();
     });
 });

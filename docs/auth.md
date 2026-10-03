@@ -571,7 +571,9 @@ holds. Printing a new one revokes the old in the same transaction
   and the print bucket: oneself, or one's own people through the same gate a
   label run for somebody else reads (`printer_service.assert_may_print_for` —
   the right, then the trade roster), then the rank ladder. A person no roster
-  holds (hidden, archived, not started) is the 404 a wrong id is.
+  holds (hidden, archived, not started) is the 404 a wrong id is. The
+  cabinet's «Друк за працівника» calls it — «Надрукувати бейдж» under the
+  person picked, behind a confirm that says the badge in hand stops working.
 - Archiving revokes the badge in force (`archived`, `admin_archive`).
 
 **A table session reads no money and edits nothing of the account.** A session

@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Printer } from 'lucide-react';
 
-import { Button, Card, Input, Select } from '@/components/ui';
+import { Button, Card, Input, Select, useConfirm } from '@/components/ui';
 import { adminApi } from '@/api/admin.api';
+import { staffApi } from '@/api/staff.api';
 import type { AssignablePost } from '@/api/foreman.api';
 import { foremanKeys } from '@/api/queryKeys';
 import type { PrintRole } from '@/api/staff.api';
@@ -11,6 +12,7 @@ import { getRoleLabel } from '@/lib/roles';
 import PrintTargetList from '@/features/staff/PrintTargetList';
 import { ROLES, clampAmount, printRoleOf, roleHint } from '@/features/staff/printTargets';
 import { useWorkersQuery } from '@/features/foreman/api/foremanQueries';
+import { stationErrorText } from '@/features/stations/stationErrors';
 import type { PrintForTarget } from '@/MobileAuth/hooks/useMobilePrint';
 import type { WorkerInfo } from '@/types';
 
@@ -57,6 +59,7 @@ export function CabinetPrintTargets({
 }: PrintForOthers) {
     const workersQuery = useWorkersQuery(foremanCode);
     const queryClient = useQueryClient();
+    const confirm = useConfirm();
 
     const [targetCode, setTargetCode] = useState('');
     const [role, setRole] = useState<PrintRole>('solderer');
@@ -79,6 +82,13 @@ export function CabinetPrintTargets({
     const hintedRole = printRoleOf(picked);
     const mayAssignPosts = assignablePosts.length > 0;
     const pickedPost = picked?.specialization ?? '';
+
+    // The badge's outcome stays under its button until the next pick: a
+    // sticker came out of a printer somewhere, and the person holding the
+    // phone has to know which one to walk to.
+    const badgeMutation = useMutation({
+        mutationFn: ({ id }: { id: number; name: string }) => staffApi.printBadge(id),
+    });
 
     const postMutation = useMutation({
         mutationFn: ({ id, code }: { id: number; code: string; name: string; label: string }) =>
@@ -104,6 +114,7 @@ export function CabinetPrintTargets({
         setPostCode(assignablePosts.some((p) => p.code === post) ? post : '');
         setPostNotice(null);
         postMutation.reset();
+        badgeMutation.reset();
     };
 
     const choosePost = (code: string) => {
@@ -117,6 +128,25 @@ export function CabinetPrintTargets({
             name: picked.full_name,
             label: assignablePosts.find((p) => p.code === code)?.label_uk ?? code,
         });
+    };
+
+    /**
+     * «Надрукувати бейдж» — asks first, because what it ends cannot be had
+     * back: the badge the person carries stops working the moment the new one
+     * prints, and the phone does not know whether they carry one.
+     */
+    const printBadge = async () => {
+        if (!picked) {
+            setTargetError('Оберіть працівника');
+            return;
+        }
+        const ok = await confirm({
+            title: `Надрукувати бейдж для ${picked.full_name}?`,
+            message:
+                'Наклейка з QR вийде з принтера наклейок для людей. Бейдж, який ця людина має зараз, перестане діяти, щойно новий надрукується.',
+            confirmLabel: 'Надрукувати бейдж',
+        });
+        if (ok) badgeMutation.mutate({ id: picked.id, name: picked.full_name });
     };
 
     const submit = () => {
@@ -238,6 +268,42 @@ export function CabinetPrintTargets({
                     <Printer size={18} aria-hidden="true" />
                     {isPrinting ? 'Друкуємо…' : 'Друкувати'}
                 </Button>
+
+                <div className="flex flex-col gap-2 border-t border-line pt-4">
+                    <p className="m-0 text-sm text-ink-muted">
+                        Бейдж — наклейка з QR, якою людина сідає за стіл сканером, без телефона й
+                        без PIN.
+                    </p>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        disabled={!picked}
+                        isLoading={badgeMutation.isPending}
+                        onClick={() => void printBadge()}
+                    >
+                        {picked ? `Надрукувати бейдж: ${picked.full_name}` : 'Надрукувати бейдж'}
+                    </Button>
+                    {/* Always mounted: a live region inserted with its text is
+                        routinely not announced. */}
+                    <p
+                        aria-live="polite"
+                        className={
+                            badgeMutation.isError
+                                ? 'm-0 text-sm font-semibold text-danger'
+                                : 'm-0 text-sm text-ink'
+                        }
+                    >
+                        {badgeMutation.isError
+                            ? stationErrorText(badgeMutation.error)
+                            : badgeMutation.isSuccess
+                              ? `Бейдж для ${badgeMutation.variables.name} надруковано${
+                                    badgeMutation.data.printer
+                                        ? ` на «${badgeMutation.data.printer}»`
+                                        : ''
+                                }. Попередній більше не діє.`
+                              : ''}
+                    </p>
+                </div>
             </section>
         </Card>
     );
