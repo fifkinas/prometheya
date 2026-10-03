@@ -29,6 +29,11 @@ FROM nginx:stable-alpine
 # The Vite build goes into nginx's document root
 COPY --from=build-stage /app/dist /usr/share/nginx/html
 
+# The source maps stay behind («M2-20b», 03.10.2026): they are for the Sentry
+# upload at build time, and a map in the docroot hands anybody the source.
+# The service worker never precaches them (vite.config.ts, globPatterns).
+RUN find /usr/share/nginx/html -name '*.map' -delete
+
 # Our own config, so client-side routing works (React Router)
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 

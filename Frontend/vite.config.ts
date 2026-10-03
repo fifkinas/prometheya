@@ -27,6 +27,10 @@ export default defineConfig({
             registerType: 'prompt',
             injectRegister: 'auto',
             workbox: {
+                // «M2-20b»: the service worker gets no map of its own; the
+                // Dockerfile deletes every map, and a sw.js pointing at one
+                // would only point at a 404.
+                sourcemap: false,
                 globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json}'],
                 // three.js is 622 KB raw / 156 KB gzipped and is asked for
                 // only by somebody who opened a 3D model. Precaching it would
@@ -127,7 +131,10 @@ export default defineConfig({
     },
 
     build: {
-        sourcemap: true,
+        // «M2-20b»: 'hidden' writes the maps for the Sentry upload and leaves
+        // the sourceMappingURL comment out of the bundle; the Dockerfile then
+        // deletes the files, so no map reaches the docroot.
+        sourcemap: 'hidden',
         chunkSizeWarningLimit: 1000,
         rollupOptions: {
             output: {

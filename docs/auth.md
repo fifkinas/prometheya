@@ -242,6 +242,34 @@ Every number is roughly twenty-five times a measured peak — a ceiling on absur
 
 uvicorn is started with `--ws-max-size 262144` in both `Backend/Dockerfile` and `docker-compose.yml`. It is set higher than `WS_MAX_MESSAGE_BYTES` on purpose: anything between the two is refused by the endpoint, where the reason reaches the log, rather than dropped inside the protocol layer. The application cap is what actually holds — it survives the process being started some other way, by a local `uvicorn --reload`, by the tests, or by a future gunicorn worker.
 
+### The flood guard in nginx («M2-20j», 03.10.2026)
+
+The limits above are per route and live in Redis; in front of them `nginx-ssl.conf`
+now holds one coarse guard per address on `/api/` (the zone `api_per_address`,
+30 requests a second, a burst of 300, refusal 429) — for the one thing the per-route
+limits do not answer, a single source flooding every route at once. Only the 443
+server has it: the plain-http LAN path is the plant's own and stays unguarded, and
+`/ws` has its ceilings above.
+
+**It ships in dry run** (`limit_req_dry_run on`): nginx writes «limiting requests,
+dry run» to its error log for what it would refuse, and refuses nothing. Inside the
+plant every phone arrives through the hairpin as the router's one WAN address (see
+the netpolicy section below), so the guard must be sized above the whole floor's
+busiest minute, and nobody has read that minute yet — 30 a second is a guess. To
+read it, on the server, after a working week:
+
+```bash
+docker logs --since 168h prometheya_frontend 2>/dev/null \
+  | awk '$7 ~ /^\/api\// {print $1, substr($4, 2, 17)}' | sort | uniq -c | sort -rn | head
+```
+
+Each line is an address and a minute; the top count divided by 60 is the busiest
+second-average, and the dry-run warnings (`docker logs prometheya_frontend 2>&1 | grep
+"dry run"`) say whether the guard would have refused anybody. Arm it when the top
+line from the plant's address sits well below 30 × 60 and the warnings name no
+address of the plant: delete the `limit_req_dry_run on;` line, and nothing else.
+Split DNS («М-10») takes the floor off the hairpin; after it the rate can come down.
+
 ## The factory-LAN policy (netpolicy)
 
 `core/netpolicy.py`. With svarog.net.ua on the internet, WHO may connect from
@@ -314,6 +342,28 @@ CORS itself was narrowed in the same change: `allow_methods` to the five the
 frontend uses, `allow_headers` to `Content-Type` — the client sets nothing else,
 and every other header a browser adds is safelisted. The allowed-origin list and
 its fail-closed rule (audit F-8) moved from `main.py` to `core/origin.py` with it.
+
+### The headers every answer carries («M2-20b», 03.10.2026)
+
+nginx is the one source of the baseline headers, on both servers and on every
+answer — the built files, nginx's own error pages, and the proxied API alike:
+`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy:
+strict-origin-when-cross-origin`, and `Permissions-Policy: camera=(self),
+microphone=(), geolocation=(), payment=()` — the camera stays open to this origin
+because the cabinet's table scanner («П-10») and the table tablet («Т») read QR
+codes with it. Until this change only the backend's answers carried the first
+three; the static files and the error pages carried none. The backend's copies are
+hidden at the proxy (`proxy_hide_header`) so no answer carries a header twice, and
+`main.py`'s `security_headers` stays for a call made straight to `:8000`. HSTS and
+the CSP stay on the 443 server only, and the CSP is untouched.
+
+Also in the same change: `server_tokens off` (the `Server` header and the error
+pages say «nginx» without a version); a path segment that starts with a dot
+answers 404 on both content servers (the ACME challenge's block is `^~`, so the
+certificate keeps renewing); and no source map reaches the docroot —
+`vite.config.ts` builds them `hidden` for the Sentry upload and the Dockerfile
+deletes them from the image. `tests/test_nginx_hardening.py` pins all of it,
+including the CSP string word for word.
 
 ## The kiosk password — the second gate, for inside the plant
 
