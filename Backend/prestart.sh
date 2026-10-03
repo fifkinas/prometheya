@@ -21,6 +21,11 @@
 # =============================================================
 set -e
 
+# Everything here -- the wait, the stamp decision, alembic -- connects as the
+# schema owner («И-8»): MIGRATION_DATABASE_URL when it is set, DATABASE_URL
+# otherwise. After the «И-8» window DATABASE_URL is the app's role, which can
+# change no table, so a stamp or a migration through it would be refused.
+
 echo "[PRESTART] Checking the state of the database..."
 
 BASELINE_REV="c5e4c87f84ab"
@@ -30,7 +35,7 @@ python - <<'PY'
 import os, time, sys
 from sqlalchemy import create_engine, text
 
-url = os.environ["DATABASE_URL"]
+url = os.environ.get("MIGRATION_DATABASE_URL") or os.environ["DATABASE_URL"]
 # Alembic and this check both use the synchronous driver.
 sync_url = url.replace("+asyncpg", "+psycopg")
 
@@ -56,7 +61,9 @@ from pathlib import Path
 
 from sqlalchemy import create_engine, inspect, text
 
-url = os.environ["DATABASE_URL"].replace("+asyncpg", "+psycopg")
+url = (os.environ.get("MIGRATION_DATABASE_URL") or os.environ["DATABASE_URL"]).replace(
+    "+asyncpg", "+psycopg"
+)
 engine = create_engine(url)
 tables = set(inspect(engine).get_table_names())
 

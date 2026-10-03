@@ -236,6 +236,12 @@ jobs:
       - name: 💾 The backup restores
         run: python scripts/check_backup_restore.py
 
+      # «И-8»: the three database roles (scripts/db_roles.sql) hold -- the app
+      # changes no table, alembic runs as the schema owner, the backup reads
+      # everything and restores as itself. Here with the pinned client above.
+      - name: 🔐 Database roles hold
+        run: python scripts/check_db_roles.py
+
   # The deploy runs ONLY if both checks passed.
   deploy:
     name: 🏭 Build & Deploy
@@ -258,6 +264,20 @@ jobs:
           echo "POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}" >> ./Backend/.env
           echo "POSTGRES_DB=${{ secrets.POSTGRES_DB }}" >> ./Backend/.env
           echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> ./Backend/.env
+
+          # «И-8» (scripts/db_roles.sql): alembic connects as the schema owner and
+          # pg_dump as the read-only backup role, while DATABASE_URL becomes the
+          # app's role. Written only once the secret exists: a new line in .env
+          # recreates db, backend and bot (≈ 13 s with no database), and that
+          # restart belongs to the «И-8» window, not to whichever push comes first.
+          # Unset, the backend uses DATABASE_URL for both, as before.
+          if [ -n "${{ secrets.MIGRATION_DATABASE_URL }}" ]; then
+            echo "MIGRATION_DATABASE_URL=${{ secrets.MIGRATION_DATABASE_URL }}" >> ./Backend/.env
+          fi
+          if [ -n "${{ secrets.BACKUP_DATABASE_URL }}" ]; then
+            echo "BACKUP_DATABASE_URL=${{ secrets.BACKUP_DATABASE_URL }}" >> ./Backend/.env
+          fi
+
           echo "AUTH_BOT_TOKEN=${{ secrets.AUTH_BOT_TOKEN }}" >> ./Backend/.env
           echo "GOOGLE_DRIVE_FOLDER_ID=${{ secrets.GOOGLE_DRIVE_FOLDER_ID }}" >> ./Backend/.env
           echo "FRONTEND_URL=${{ secrets.FRONTEND_URL }}" >> ./Backend/.env

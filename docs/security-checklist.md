@@ -81,7 +81,7 @@ developer's machine only, and production turns them off (M2-20l, `main.schema_pa
 
 | Row | What | Severity | ≈ d | Window |
 |---|---|---|---|---|
-| И-8 | Three Postgres roles instead of the superuser: `app` (DML only) for the API and the bot, `migrate` (schema owner) for alembic at start, `backup` (read only) for `pg_dump`; a second DSN in `.env` — recreates db, backend and bot, ≈ 13 s down | HIGH | 1 | 06:30, its own |
+| И-8 | Three Postgres roles instead of the superuser: `prometheya_app` (DML only) for the API and the bot, `prometheya_migrate` (schema owner) for alembic at start, `prometheya_backup` (reads everything, `CREATEDB` for its own restore check) for `pg_dump` — `scripts/db_roles.sql`, two optional URLs (`MIGRATION_DATABASE_URL`, `BACKUP_DATABASE_URL`) that fall back to `DATABASE_URL`, `scripts/check_db_roles.py` in CI; the window recreates db, backend and bot, ≈ 13 s down (`docs/database.md`, «Database roles (И-8)») — **on dev 03.10.2026**, the window owner-gated | HIGH | 1 | 06:30, its own |
 | M2-20a | `tests/test_route_gates.py`: every route carries a known gate or stands in the allowlist above — **on dev 03.10.2026** | MEDIUM | 0.25 | — |
 | M2-20b | nginx: security headers `always` on both vhosts, `Permissions-Policy` with `camera=(self)`, `server_tokens off`, dotfiles → 404, `sourcemap: 'hidden'`; the CSP untouched — **on dev 03.10.2026** | MEDIUM | 0.5 | frontend deploy |
 | M2-20c | xlsx: `strings_to_formulas` and `strings_to_urls` off at every writer through `excel_service.SAFE_STRINGS` (the generic export, the one-sheet table of «У-3», the shift report, the production report, the salary sheet); `tests/test_excel_formulas.py` reads `=HYPERLINK(…)` back as a string with no `<f>` and no `<hyperlink>` — **on dev 03.10.2026** | MEDIUM | 0.5 | — |
@@ -102,6 +102,8 @@ developer's machine only, and production turns them off (M2-20l, `main.schema_pa
 
 - `PasswordAuthentication no` in the server's `sshd_config`.
 - The server's listening ports (`ss -tlnp`).
-- The live Postgres roles (`\du`) — confirms or refutes И-8's premise, which comes from
-  `.env.example` and the compose file.
+- ~~The live Postgres roles (`\du`)~~ — **read 03.10.2026, the premise holds:** `admin` is a
+  superuser and owns all 348 objects in `public`; the only other login is `stas_readonly`, a
+  reporting role fed SELECT on every new table by a default-privileges rule of `admin`'s, which
+  `db_roles.sql` copies onto the new schema owner.
 - Branch protection on `main` in GitHub.

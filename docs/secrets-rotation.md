@@ -86,8 +86,14 @@ Two rules follow from that shape:
      `db`, `backend` and `bot` are recreated with the new value.
   3. Confirm: the site answers, and «Огляд» shows today's data. The 18:10 or 04:00 backup that
      follows is the second proof — it Telegrams the director on success.
-- И-8 (three roles in place of the image's superuser) changes this section when it is built:
-  three passwords, rotated the same way, one at a time.
+- **After the И-8 window there are three more passwords** — `prometheya_app` (inside
+  `DATABASE_URL`), `prometheya_migrate` (`MIGRATION_DATABASE_URL`) and `prometheya_backup`
+  (`BACKUP_DATABASE_URL`); `docs/database.md`, «Database roles (И-8)». Each is rotated the same
+  way, **one at a time**: `\password <role>` at the prompt, then at once that role's secret, then
+  the deploy, then the proof — the site for the app, the health gate for migrate (alembic runs
+  at every start), the next backup's Telegram for backup. Two at once and a failure cannot say
+  which one broke. The superuser's own pair (`POSTGRES_USER` / `POSTGRES_PASSWORD`) stays in
+  `.env` and is rotated as above; after the window nothing in the backend connects with it.
 
 ## `BACKUP_ENCRYPTION_KEY` — the key of every dump
 

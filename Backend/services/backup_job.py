@@ -336,11 +336,24 @@ async def _notify_backup_success(dump_size: int, link: str, verify_note: str, re
         await notify_chats(chat_ids, msg)
 
 
+def backup_database_url() -> str | None:
+    """
+    The URL the dump connects with: BACKUP_DATABASE_URL, else DATABASE_URL.
+
+    After the «И-8» window DATABASE_URL is the app's role and BACKUP_DATABASE_URL
+    is `prometheya_backup` (scripts/db_roles.sql): it reads every table and
+    writes none here, and holds CREATEDB for the restore check's throwaway
+    database. Empty counts as unset -- deploy.yml writes the line only once the
+    secret exists, but a hand-edited .env may carry `BACKUP_DATABASE_URL=`.
+    """
+    return os.getenv("BACKUP_DATABASE_URL") or os.getenv("DATABASE_URL")
+
+
 async def auto_backup_database():
     """Automatic PostgreSQL backup at 04:00"""
     logger.info("[BACKUP] Запуск автоматичного резервного копіювання БД...")
     try:
-        db_url = os.getenv("DATABASE_URL")
+        db_url = backup_database_url()
         if not db_url:
             logger.error("[BACKUP] DATABASE_URL не знайдено, бекап скасовано!")
             return

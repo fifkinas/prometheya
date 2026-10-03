@@ -17,8 +17,11 @@ from database.config import Base
 
 config = context.config
 
-# 3. The security-critical part: take the URL from Docker / .env
-db_url = os.getenv("DATABASE_URL")
+# 3. The security-critical part: take the URL from Docker / .env.
+# MIGRATION_DATABASE_URL is the schema owner («И-8», scripts/db_roles.sql); the
+# app's own DATABASE_URL may change no table. Unset or empty -- every database
+# before the «И-8» window, CI, a developer's machine -- the one URL does both.
+db_url = os.getenv("MIGRATION_DATABASE_URL") or os.getenv("DATABASE_URL")
 if db_url:
     config.set_main_option("sqlalchemy.url", db_url)
 

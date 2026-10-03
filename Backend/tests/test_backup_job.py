@@ -158,3 +158,44 @@ async def test_happy_path_orders_the_steps_and_tells_the_admins(pipeline, db, ma
     # Nothing of the backup may linger in /tmp after the job.
     leftovers = list(Path("/tmp").glob("prometheya_db_backup_*"))
     assert leftovers == []
+
+
+async def test_the_dump_connects_as_the_backup_role_once_it_is_set(pipeline, monkeypatch):
+    # «И-8»: after the window DATABASE_URL is the app's role, which must not be
+    # the one reading every table for the dump; BACKUP_DATABASE_URL names the
+    # read-only backup role, and the password travels in PGPASSWORD only.
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql+psycopg://prometheya_app:app0@db:5432/factory_db"
+    )
+    monkeypatch.setenv(
+        "BACKUP_DATABASE_URL", "postgresql+psycopg://prometheya_backup:bk0@db:5432/factory_db"
+    )
+    seen = {}
+
+    async def recording_run(args, env):
+        if args[0] == "pg_dump":
+            seen["user"] = args[args.index("-U") + 1]
+            seen["password"] = env.get("PGPASSWORD")
+            seen["argv"] = " ".join(args)
+            Path(args[args.index("-f") + 1]).write_bytes(b"-- dump --\n" * 200)
+        return 0, "", ""
+
+    monkeypatch.setattr(backup_job, "_run", recording_run)
+
+    await backup_job.auto_backup_database()
+
+    assert seen["user"] == "prometheya_backup"
+    assert seen["password"] == "bk0"
+    assert "bk0" not in seen["argv"], "the password never goes on the command line"
+
+
+async def test_an_empty_backup_url_falls_back_to_the_app_url(monkeypatch):
+    # deploy.yml writes the line only once the secret exists, but a hand-edited
+    # .env may carry `BACKUP_DATABASE_URL=`; empty must read as unset, or the
+    # nightly dump would run with no URL at all.
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://admin:x@db:5432/factory_db")
+    monkeypatch.setenv("BACKUP_DATABASE_URL", "")
+    assert backup_job.backup_database_url() == "postgresql+psycopg://admin:x@db:5432/factory_db"
+
+    monkeypatch.delenv("BACKUP_DATABASE_URL")
+    assert backup_job.backup_database_url() == "postgresql+psycopg://admin:x@db:5432/factory_db"

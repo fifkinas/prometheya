@@ -13,7 +13,7 @@ Use `tsc -b`, never bare `tsc --noEmit`. `Frontend/tsconfig.json` is a solution 
 `.github/workflows/deploy.yml` runs two jobs before `deploy`, which `needs` both:
 
 - `quality-control` — `tsc -b --force`, eslint at `--max-warnings=0`, the comment language guard (`scripts/check_comment_language.py`), vitest, production build.
-- `backend-tests` — postgres + redis service containers, `alembic upgrade head` from empty, pytest, `scripts/check_migration_repairs.py` (migrating a deliberately damaged database), and `scripts/check_backup_restore.py` (restoring the nightly backup, which needs a Postgres client whose major matches the service container's).
+- `backend-tests` — postgres + redis service containers, `alembic upgrade head` from empty, pytest, `scripts/check_migration_repairs.py` (migrating a deliberately damaged database), `scripts/check_backup_restore.py` (restoring the nightly backup, which needs a Postgres client whose major matches the service container's), and `scripts/check_db_roles.py` (И-8: the three database roles of `scripts/db_roles.sql` — the app changes no table, the head migration runs as the schema owner, the backup reads everything and restores as itself; `docs/database.md`, «Database roles (И-8)»). `pr.yml`'s backend job runs the same role check after the migration-repair one.
 
 ## Deploying without taking the plant down
 

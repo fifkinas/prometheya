@@ -187,6 +187,13 @@ jobs:
       - name: 🗃️ Migrations survive a damaged database
         run: python scripts/check_migration_repairs.py
 
+      # «И-8»: the three database roles (scripts/db_roles.sql) — the app writes
+      # rows and changes no table, alembic runs as the schema owner, the backup
+      # reads everything. A new migration that creates an object the app cannot
+      # reach, or a function owned by the wrong role, fails here.
+      - name: 🔐 Database roles hold
+        run: python scripts/check_db_roles.py
+
       # Blocking here, advisory in deploy.yml, and the split is deliberate.
       #
       # This job runs on every push to `dev`, which is how this repository is

@@ -33,6 +33,48 @@ docker compose exec -T -w /app backend python check_migration_repairs.py
 
 Known false positive: `alembic check` always wants to drop `ix_workers_full_name_lower` — a functional index on `lower(full_name)`, created with raw SQL in migration `ac819c646915` because a model cannot declare it in a form autogenerate recognises. Everything else it reports is real.
 
+## Database roles (И-8)
+
+**Until the И-8 window the plant runs everything as one role.** Read on the plant on 03.10.2026: `admin` — the role the postgres image created from `POSTGRES_USER` — is a superuser, owns all 348 objects in `public`, and is what the API, the bot, alembic and the backup's `pg_dump` connect as. No SQL injection is known (`tests/test_sql_surface.py`), but on that connection one would be a shell on the db container: `COPY … TO PROGRAM` runs a command as the postgres user. `scripts/db_roles.sql` splits the one role into three:
+
+| role | connects | variable | may | may not |
+|---|---|---|---|---|
+| `prometheya_migrate` | alembic in `prestart.sh`, at every container start | `MIGRATION_DATABASE_URL` | own and change the schema in `public` | be a superuser, create roles or databases |
+| `prometheya_app` | the API and the bot | `DATABASE_URL` | SELECT, INSERT, UPDATE, DELETE on every table; the sequences; EXECUTE; temporary tables | CREATE, ALTER, DROP, TRUNCATE, `COPY … TO PROGRAM`, move `alembic_version` |
+| `prometheya_backup` | the 18:10 and 04:00 `pg_dump` and its restore check | `BACKUP_DATABASE_URL` | read every table (`pg_read_all_data`); create and drop its own throwaway database (`CREATEDB`) | write anything in the plant's database |
+
+What stays: the superuser `admin` (the db entrypoint and a person at `psql` need it; nothing in the backend connects as it once the three URLs are set), and `stas_readonly`, a reporting role that reads every table. The script leaves `stas_readonly` alone and copies the superuser's rule that hands it SELECT on every new table onto `prometheya_migrate` — without that it would stop seeing each table a later migration adds.
+
+**How the code chooses.** `alembic/env.py` and both heredocs of `prestart.sh` read `MIGRATION_DATABASE_URL`; `services/backup_job.py` reads `BACKUP_DATABASE_URL` (`backup_database_url()`); everything else reads `DATABASE_URL`. Empty counts as unset, and unset falls back to `DATABASE_URL` — so every database before the window, CI and a developer's machine run on the one URL as before. `deploy.yml` writes the two lines into `.env` only once their secrets exist: the code reaches the plant with no restart and no change, and the window is what changes it.
+
+**The script.** Pure SQL, idempotent, one transaction under `lock_timeout = '10s'`. It creates the three roles (LOGIN, no password — a role without one cannot sign in yet) and restates their attributes; revokes CREATE on `public` from PUBLIC; walks `pg_class`, `pg_type` and `pg_proc` and hands every object to `prometheya_migrate` (REASSIGN OWNED refuses the bootstrap superuser, which owns the catalogs); grants the app its rows, plus default privileges for whatever a later migration creates; copies the superuser's own default-privileges rules; and checks that the app reads every table — a mismatch raises and the whole file rolls back. Every count prints as `[РОЛІ] …`. A second run moves nothing and prints zeros.
+
+**The check.** `scripts/check_db_roles.py` runs in CI after the migration-repair check, in `pr.yml` and in `deploy.yml`. On a scratch database at head, it runs the file twice, then checks six things: the attributes and owners; the app's refusals (CREATE, ALTER, DROP, TRUNCATE, CREATE SCHEMA, `COPY TO PROGRAM`, the revision marker); the head migration down and up **as `prometheya_migrate`**, with the tables it re-creates owned by that role and reachable by the app and by a stand-in for the reporting role through the default privileges; the backup role's reads and refusals; and the backup job's own `pg_dump` → CREATE DATABASE → `psql -f` as the backup role. It never signs in as the roles — `SET ROLE` and `PGOPTIONS=-c role=…` from the superuser's connection — and sets no password. It refuses to run under `APP_ENV=production`.
+
+**What this means for every later migration:** CI replays the head migration as a non-superuser, so a migration that needs superuser rights (`CREATE EXTENSION` of an untrusted extension, `ALTER … OWNER`, anything in `pg_catalog`) fails the PR instead of the plant's 06:30 start. If one is ever needed, the superuser runs that statement by hand before the deploy.
+
+To run it locally against any Postgres whose `DATABASE_URL` names a superuser (it creates and drops only its two scratch databases and the roles it made itself):
+
+```bash
+docker compose cp scripts/check_db_roles.py backend:/app/
+docker compose cp scripts/db_roles.sql backend:/app/
+MSYS_NO_PATHCONV=1 docker compose exec -T -w /app backend python check_db_roles.py
+```
+
+### The window (its own 06:30, Monday–Thursday)
+
+About fifteen minutes; the database is down ≈ 13 s at step 6. The owner types every password and every secret — none of them passes through chat, the repository or a log.
+
+1. **Read first**, at `psql` as the superuser: `\du` (still `admin` and `stas_readonly`?) and `\l prometheya_restore_check`. The backup's throwaway database must not exist: a leftover owned by `admin` cannot be dropped by the backup role, and the next restore check would fail. If it is there: `DROP DATABASE prometheya_restore_check;`.
+2. **A dump** into `~/predeploy_dumps`, as before every migration window.
+3. **Run the file** — nothing changes for the running app, because `admin` stays a superuser. Copy `scripts/db_roles.sql` to the server, then `docker exec -i prometheya_postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' < db_roles.sql`. It prints the counts. `lock timeout` means a long request held a table: run it again.
+4. **Three passwords**, hex only (`python -c "import secrets; print(secrets.token_hex(24))"`, or the password manager's letters-and-digits) — alembic's config parser reads `%` as interpolation, and hex needs no URL-encoding. Typed at the prompt, never on a command line: `docker exec -it prometheya_postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`, then `\password prometheya_app`, `\password prometheya_migrate`, `\password prometheya_backup`.
+5. **GitHub Secrets:** a new `MIGRATION_DATABASE_URL` = `postgresql+psycopg://prometheya_migrate:<password>@db:5432/<POSTGRES_DB>`, a new `BACKUP_DATABASE_URL` the same with `prometheya_backup`, and `DATABASE_URL` changed to `prometheya_app`. `POSTGRES_USER` and `POSTGRES_PASSWORD` stay as they are — the superuser keeps its own.
+6. **Re-run the last deploy.** The `.env` changes, so `db`, `backend` and `bot` are recreated.
+7. **Verify:** the deploy's health gate passes (alembic in `prestart.sh` connected as `prometheya_migrate`); the site answers and a mark saves; `select usename, count(*) from pg_stat_activity group by 1` shows `prometheya_app` and no `admin` but your own `psql`; the next backup's Telegram «БЕКАП СИСТЕМИ УСПІШНИЙ» carries the restore proof.
+
+**Rollback is the secrets, never the database:** `DATABASE_URL` back to the `admin` URL, the two new secrets deleted, the deploy re-run. The roles and the new owner stay where they are and stop mattering — a superuser passes every check whatever owns the table.
+
 ## Transaction ownership
 
 **Routers never commit.** A service function owns exactly one transaction — it commits, and on failure rolls back and re-raises. A route therefore reads as authorization + service call + dashboard notification, and a partial commit cannot hide inside handler code. `api/routers/foreman.py` was the last holdout (4 commits) until Phase C moved them into `foreman_service`.
