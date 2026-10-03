@@ -82,9 +82,9 @@ class AuthRequest(BaseModel):
 
 class ChangePinRequest(BaseModel):
     current_pin: str
-    # Minimum 4 characters: the tablet PIN stays four digits, but the field also accepts
-    # a longer password for people signing in from a computer.
-    new_pin: str = Field(min_length=4, max_length=72)
+    # The length floor is the service's (`core.passwords.password_too_short`,
+    # «M2-20k»: eight at the next change), so the refusal is a sentence.
+    new_pin: str = Field(min_length=1, max_length=72)
 
 
 class ComplainRequest(BaseModel):

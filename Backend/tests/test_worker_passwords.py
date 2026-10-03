@@ -340,21 +340,24 @@ class TestThroughTheRoutes:
         fresh = (await db.execute(select(Worker).where(Worker.id == manager.id))).scalar_one()
         assert verify_secret("новий-пароль", fresh.password_hash)
 
-    async def test_a_new_password_shorter_than_the_floor_is_refused_before_the_service(
-        self, client, make_worker, auth_cookie
+    async def test_a_new_password_under_eight_is_refused_with_the_sentence(
+        self, client, db, make_worker, auth_cookie
     ):
-        """Four characters, the same floor `ChangePinRequest` holds. Pydantic
-        answers this one, so nothing reaches the row."""
+        """Eight characters («M2-20k»), the floor every password set or changed
+        meets; the service answers it with a sentence, and nothing reaches the row."""
         director = await make_worker("super_admin")
         manager = await make_worker("hr", password_hash=hash_secret("старий-пароль"))
 
         res = await client.post(
             f"/api/v1/admin/worker/{manager.id}/change-password",
             headers=auth_cookie(director),
-            json={"current_password": "старий-пароль", "new_password": "123"},
+            json={"current_password": "старий-пароль", "new_password": "1234567"},
         )
 
-        assert res.status_code == 422, res.text
+        assert res.status_code == 400, res.text
+        assert res.json()["detail"] == "Пароль має містити щонайменше 8 символів."
+        await db.refresh(manager)
+        assert verify_secret("старий-пароль", manager.password_hash)
 
     async def test_a_reset_answers_success_and_empties_the_columns(
         self, client, db, make_worker, auth_cookie

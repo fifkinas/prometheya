@@ -2,6 +2,7 @@ import { useState, type SyntheticEvent } from 'react';
 import { KeyRound } from 'lucide-react';
 
 import { Button, Input, Modal } from '@/components/ui';
+import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/features/profile/passwordRules';
 
 interface DossierPasswordFormProps {
     fullName: string;
@@ -37,8 +38,8 @@ export default function DossierPasswordForm({
 
     const submit = (e: SyntheticEvent) => {
         e.preventDefault();
-        if (next.length < 4) {
-            setError('Новий пароль має бути щонайменше 4 символи');
+        if (next.length < MIN_PASSWORD_LENGTH) {
+            setError(PASSWORD_TOO_SHORT);
             return;
         }
         if (next !== repeat) {

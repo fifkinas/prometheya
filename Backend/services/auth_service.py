@@ -11,7 +11,7 @@ from sqlalchemy import func, or_, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from core.passwords import hash_secret
+from core.passwords import hash_secret, password_too_short
 from core.permissions import Permission
 from core.redis_client import redis_client
 from core.role_registry import password_2fa_roles, role_label
@@ -236,6 +236,11 @@ async def set_first_password(
     factor and the message that goes to every MANAGE_SYSTEM holder as it
     happens, and the person themselves is told the hour is running.
     """
+    # Before the ticket is spent: a password one character short must cost
+    # the person a retype, not a second trip through «Увійти».
+    if too_short := password_too_short(password):
+        raise HTTPException(status_code=400, detail=too_short)
+
     code = await spend_login_ticket(ticket)
     if not code:
         raise HTTPException(

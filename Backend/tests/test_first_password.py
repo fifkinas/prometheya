@@ -254,9 +254,21 @@ class TestWhatItRefuses:
         promoted = await make_worker("hr", phone=_phone())
         ticket = await _ticket_for(client, promoted)
 
-        refused = await _set(client, ticket, "123")
+        refused = await _set(client, ticket, "1234567")
 
-        assert refused.status_code == 422, refused.text
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["detail"] == "Пароль має містити щонайменше 8 символів."
+
+    async def test_a_short_password_leaves_the_ticket_unspent(self, client, db, make_worker):
+        """«M2-20k»: the length is read before the ticket is spent, so a retype
+        is enough -- the person does not go back through «Увійти»."""
+        promoted = await make_worker("hr", phone=_phone())
+        ticket = await _ticket_for(client, promoted)
+
+        await _set(client, ticket, "коротко")
+        res = await _set(client, ticket, "мій-власний-пароль")
+
+        assert res.status_code == 200, res.text
 
 
 class TestTheWindow:

@@ -293,10 +293,10 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
 
 class FirstPasswordRequest(BaseModel):
     ticket: str = Field(min_length=1, max_length=200)
-    # The same floor as «Змінити пароль» in the personal cabinet: four
-    # characters, because the people who sign in from a tablet keep using a
-    # PIN and a stricter rule here would be a rule only new managers meet.
-    password: str = Field(min_length=4, max_length=72)
+    # The length floor is the service's (`core.passwords.password_too_short`,
+    # «M2-20k»): it answers with a sentence the screen can show, where a
+    # Field floor would answer with a 422 nobody reads.
+    password: str = Field(min_length=1, max_length=72)
 
 
 @router.post(

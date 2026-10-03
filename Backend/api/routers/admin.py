@@ -1087,7 +1087,8 @@ async def update_worker_role(
 
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=72)
-    new_password: str = Field(min_length=4, max_length=72)
+    # The floor is the service's (`core.passwords.password_too_short`, «M2-20k»).
+    new_password: str = Field(min_length=1, max_length=72)
 
 
 @router.post(

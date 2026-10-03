@@ -101,7 +101,7 @@ export default function PasswordCard() {
                     label="Новий пароль"
                     type="password"
                     autoComplete="new-password"
-                    hint={`Щонайменше ${MIN_PASSWORD_LENGTH} символи. Нікому не називайте його.`}
+                    hint={`Щонайменше ${MIN_PASSWORD_LENGTH} символів. Нікому не називайте його.`}
                     value={next}
                     maxLength={MAX_PASSWORD_LENGTH}
                     onChange={(e) => setNext(e.target.value)}

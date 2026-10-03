@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core.logger import logger
-from core.passwords import hash_secret, verify_and_upgrade_secret
+from core.passwords import hash_secret, password_too_short, verify_and_upgrade_secret
 from core.redis_client import redis_client
 from core.role_registry import (
     FULL_AUTHORITY_RANK,
@@ -300,6 +300,8 @@ async def change_worker_password(
 
     if new_password == current_password:
         raise HTTPException(status_code=400, detail="Новий пароль має відрізнятися від поточного")
+    if too_short := password_too_short(new_password):
+        raise HTTPException(status_code=400, detail=too_short)
 
     worker.password_hash = hash_secret(new_password)
     worker.pin_code = None

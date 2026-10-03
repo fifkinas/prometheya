@@ -18,7 +18,7 @@ from sqlalchemy.orm import aliased
 
 from core.errors import AttendanceLockedError, ShiftStateError
 from core.logger import logger
-from core.passwords import hash_secret, verify_and_upgrade_secret
+from core.passwords import hash_secret, password_too_short, verify_and_upgrade_secret
 from core.permissions import Permission
 from core.redis_client import redis_client, redis_get_str
 from core.role_registry import (
@@ -1861,6 +1861,8 @@ async def change_own_pin(
 
     if new_pin == current_pin:
         raise HTTPException(status_code=400, detail="Новий пароль має відрізнятися від поточного")
+    if too_short := password_too_short(new_pin):
+        raise HTTPException(status_code=400, detail=too_short)
 
     current_user.password_hash = hash_secret(new_pin)
     current_user.pin_code = None

@@ -35,6 +35,23 @@ MAX_SECRET_BYTES = 72
 # Length of a hex-encoded SHA-256. It is how legacy values are recognised.
 _SHA256_HEX_LEN = 64
 
+# The floor of a password somebody chooses («M2-20k», 03.10.2026). Every
+# account that has a password at all is a password + Telegram bundle, so this
+# is the management floor: a lost phone (which answers the second factor)
+# plus four characters was one guess away from the account. Eight at the next
+# set or change — first password, own change, a manager's change — and no
+# forced reset: a shorter password already set keeps signing in, because the
+# login path never reads this number. The station PIN (4-6 digits, typed at a
+# table and forgotten in a minute) and the kiosk password are not passwords of
+# a person and keep their own rules.
+MIN_PASSWORD_LENGTH = 8
+PASSWORD_TOO_SHORT = f"Пароль має містити щонайменше {MIN_PASSWORD_LENGTH} символів."
+
+
+def password_too_short(plain: str) -> str | None:
+    """The sentence a new password is refused with, or None when it is long enough."""
+    return PASSWORD_TOO_SHORT if len(plain) < MIN_PASSWORD_LENGTH else None
+
 
 def hash_secret(plain: str) -> str:
     """Returns the bcrypt hash of a password as a string ($2b$12$...)."""

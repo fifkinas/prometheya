@@ -219,6 +219,23 @@ describe('UnifiedLogin first password', () => {
         expect(authApi.setFirstPassword).not.toHaveBeenCalled();
     });
 
+    it('refuses a first password under eight characters with the server’s sentence', async () => {
+        const user = userEvent.setup();
+        answersPromoted(false);
+        renderLogin();
+        await identify(user);
+
+        await screen.findByText('Вас підвищено');
+        await user.type(screen.getByLabelText('Новий пароль'), '1234567');
+        await user.type(screen.getByLabelText('Повторіть пароль'), '1234567');
+        await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
+
+        expect(
+            await screen.findByText('Пароль має містити щонайменше 8 символів.'),
+        ).toBeInTheDocument();
+        expect(authApi.setFirstPassword).not.toHaveBeenCalled();
+    });
+
     it('says nothing about a director having to issue anything', async () => {
         const user = userEvent.setup();
         answersPromoted(false);

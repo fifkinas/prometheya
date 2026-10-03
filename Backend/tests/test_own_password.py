@@ -188,6 +188,29 @@ async def test_the_same_password_again_is_refused(client, make_worker, sign_in):
     assert "відрізнятися" in res.json()["detail"]
 
 
+async def test_a_four_character_password_still_works_and_cannot_be_chosen_again(
+    client, db, make_worker, sign_in
+):
+    """«M2-20k»: eight at the next change, no forced reset. The old four
+    characters still prove the account -- the change form verifies them -- and
+    are refused as the new password with the sentence; eight pass."""
+    boss = await make_worker("super_admin", password_hash=hash_secret("4821"))
+    _, headers = await sign_in(boss)
+
+    short = await client.post(
+        ROUTE, json={"current_pin": "4821", "new_pin": "1234567"}, headers=headers
+    )
+    assert short.status_code == 400, short.text
+    assert short.json()["detail"] == "Пароль має містити щонайменше 8 символів."
+    await db.refresh(boss)
+    assert verify_secret("4821", boss.password_hash)
+
+    long_enough = await client.post(
+        ROUTE, json={"current_pin": "4821", "new_pin": "12345678"}, headers=headers
+    )
+    assert long_enough.status_code == 200, long_enough.text
+
+
 # ---------------------------------------------------------------------------
 # Whether the card is drawn at all
 # ---------------------------------------------------------------------------

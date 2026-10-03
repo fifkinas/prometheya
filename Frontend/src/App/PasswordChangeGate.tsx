@@ -119,7 +119,7 @@ export function PasswordChangeGate() {
                     label="Новий пароль"
                     type="password"
                     autoComplete="new-password"
-                    hint={`Щонайменше ${MIN_PASSWORD_LENGTH} символи. Нікому не називайте його.`}
+                    hint={`Щонайменше ${MIN_PASSWORD_LENGTH} символів. Нікому не називайте його.`}
                     value={newPin}
                     maxLength={MAX_PASSWORD_LENGTH}
                     onChange={(e) => setNewPin(e.target.value)}

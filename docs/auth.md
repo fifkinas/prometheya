@@ -203,6 +203,17 @@ Both `MANAGE_SYSTEM`, both in `services/admin_roles.py`, and the difference betw
 
 Two things the route now does that it did not while only a curtain used it. **It ends every other device** — `revoke_others` for the rows, so «Пристрої» says what happened, plus the `token_version` bump, which is the only thing that reaches a cookie minted before that list existed; a password is usually replaced because somebody might know the old one, and four phones left signed in on it answer nothing. The device asking is kept and re-minted in the same response, for the reason `POST /auth/sessions/others` states about the same pair: changing a password must never sign somebody out of the screen they changed it on. **And it writes a «Паролі» line** under the person's own name, naming how many devices went — every other password act in the plant leaves one, and this one was silent, so the journal read as though passwords only ever moved by management's hand.
 
+**Eight characters at the next set or change** («M2-20k», 03.10.2026). Every account that has a
+password is a password + Telegram bundle, so a lost phone (which answers the second factor) plus a
+four-character password was one guess from the account. The floor is `MIN_PASSWORD_LENGTH = 8` in
+`core/passwords.py`, and `password_too_short` answers it with one sentence —
+«Пароль має містити щонайменше 8 символів.» — at the three doors that set a password somebody chose: the first password
+(read before the ticket is spent, so a retype costs no second trip through «Увійти»), the own change
+above, and a manager's change of somebody else's. The request models keep only `min_length=1`, so the
+refusal is that sentence and not a 422. **No forced reset:** the login path never reads the number, so
+a shorter password already set keeps signing in until its holder changes it. The station PIN (4–6
+digits, «З-5b») and the kiosk password keep their own rules — neither is a person's password.
+
 **`must_change_password` and `PasswordChangeGate` stay** even though nothing sets them any more. Temporary passwords issued before 28.08.2026 are still out there on accounts that have not signed in since, and those people must still be made to replace them. `change_own_pin` clears the flag, as do both new routes; the column rides `/foreman/check-session`, which every panel reads on mount, so the frontend gate needs no route of its own.
 
 **Requirement unchanged: no Telegram, no account.** `get_current_user` (`core/security.py`) 403s any `password_2fa_roles()` holder without `tg_chat_id`, and `process_auth_request` refuses to start a login. `test_a_manager_without_telegram_is_refused_at_every_door` and `test_telegram_is_still_demanded_once_a_password_exists` fail if either ever softens.

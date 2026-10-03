@@ -8,8 +8,15 @@
  * two copies of a length floor drift the first time one of them is corrected.
  */
 
-/** The backend's own floor: four characters, so a tablet PIN still fits. */
-export const MIN_PASSWORD_LENGTH = 4;
+/**
+ * The backend's own floor (`core/passwords.py`, «M2-20k», 03.10.2026): eight
+ * characters at the next set or change. A password already set keeps
+ * signing in whatever its length — only a new one meets this.
+ */
+export const MIN_PASSWORD_LENGTH = 8;
+
+/** The server's own sentence, word for word, so the two never disagree. */
+export const PASSWORD_TOO_SHORT = `Пароль має містити щонайменше ${MIN_PASSWORD_LENGTH} символів.`;
 
 /** bcrypt's input limit, the same cap `/foreman/change-pin` enforces. */
 export const MAX_PASSWORD_LENGTH = 72;
@@ -28,9 +35,7 @@ export function passwordFormError(
     current: string,
     sameAsLabel: string,
 ): string | null {
-    if (next.length < MIN_PASSWORD_LENGTH) {
-        return `Новий пароль має містити щонайменше ${MIN_PASSWORD_LENGTH} символи.`;
-    }
+    if (next.length < MIN_PASSWORD_LENGTH) return PASSWORD_TOO_SHORT;
     if (next !== repeat) return 'Паролі не збігаються.';
     if (next === current) return `Новий пароль має відрізнятися від ${sameAsLabel}.`;
     return null;

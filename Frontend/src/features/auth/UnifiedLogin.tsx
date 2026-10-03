@@ -6,6 +6,7 @@ import { authApi } from '@/api/authService';
 import type { IdentifyResult } from '@/api/authService';
 import ForemanLogin from '@/TabletApp/components/ForemanLogin';
 import { TELEGRAM_BOT_URL, botStartLink } from '@/features/auth/telegram';
+import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/features/profile/passwordRules';
 import { Button, Card, Input, useToast } from '@/components/ui';
 
 /**
@@ -331,8 +332,8 @@ function FirstPasswordScreen({
 
     const submit = async (e: SyntheticEvent) => {
         e.preventDefault();
-        if (password.length < 4) {
-            setError('Пароль має бути щонайменше 4 символи');
+        if (password.length < MIN_PASSWORD_LENGTH) {
+            setError(PASSWORD_TOO_SHORT);
             return;
         }
         if (password !== repeat) {

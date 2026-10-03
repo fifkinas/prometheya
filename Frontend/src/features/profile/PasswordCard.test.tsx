@@ -82,9 +82,11 @@ describe('changing your own password', () => {
         const user = userEvent.setup();
         renderCard();
 
-        await fill(user, 'три', 'три');
+        await fill(user, '1234567', '1234567');
 
-        expect(await screen.findByRole('alert')).toHaveTextContent('щонайменше 4 символи');
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Пароль має містити щонайменше 8 символів.',
+        );
         expect(foremanApi.changePin).not.toHaveBeenCalled();
     });
 
