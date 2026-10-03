@@ -930,7 +930,12 @@ async def _end_station_sessions(db: AsyncSession, seats: Iterable[tuple[int | No
             update(WorkerSession)
             .where(
                 WorkerSession.worker_id == worker_id,
-                WorkerSession.device_label == STATION_SESSION_LABEL.format(code=code),
+                # The column since «Т-1» (a badge opens the same session); the
+                # label for a row written before the column existed.
+                or_(
+                    WorkerSession.station_code == code,
+                    WorkerSession.device_label == STATION_SESSION_LABEL.format(code=code),
+                ),
                 WorkerSession.revoked_at.is_(None),
             )
             .values(revoked_at=now, revoked_reason=STATION_SESSION_ENDED)
@@ -2929,11 +2934,6 @@ async def _close_bindings(
 # =============================================================================
 
 
-# The clock's money fields: a wall is a shared screen, and money opens on the
-# person's own phone only (Т-1's rule, the cabinet's premium line).
-_CLOCK_MONEY = frozenset({"bonus_kopecks", "rate_missing"})
-
-
 async def _seat_clock(db: AsyncSession, binding: WorkplaceBinding | None) -> dict[str, Any] | None:
     """«До норми» for whoever sits at the table («У-5», 02.10.2026), or None.
 
@@ -2946,7 +2946,7 @@ async def _seat_clock(db: AsyncSession, binding: WorkplaceBinding | None) -> dic
     clock = norm_day["clock"]
     if clock is None:
         return None
-    return {key: value for key, value in clock.items() if key not in _CLOCK_MONEY}
+    return norms_service.clock_without_money(clock)
 
 
 async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:

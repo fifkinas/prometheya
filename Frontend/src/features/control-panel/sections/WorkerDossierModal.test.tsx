@@ -32,6 +32,7 @@ vi.mock('@/api/admin.api', () => ({
         deleteWorkerPhoto: vi.fn(),
         // The table-PIN block, drawn for a reader with canEditContacts.
         getWorkerStationPin: vi.fn(),
+        getWorkerBadge: vi.fn(),
         setWorkerStationPin: vi.fn(),
     },
 }));
@@ -250,6 +251,12 @@ beforeEach(() => {
     vi.mocked(adminApi.getWorkerStationPin).mockResolvedValue({
         is_set: false,
         set_at: null,
+        editable: true,
+    });
+    vi.mocked(adminApi.getWorkerBadge).mockResolvedValue({
+        issued: false,
+        issued_at: null,
+        issued_by_name: null,
         editable: true,
     });
 });

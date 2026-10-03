@@ -1,4 +1,4 @@
-"""The table is a tablet: the printer on the network
+"""The table is a tablet: the printer on the network, the badge
 
 Revision ID: a8d3f1c6e529
 Revises: e5b8c2f7a931
@@ -8,7 +8,7 @@ Batch «Т» (designed 27.09.2026), migration «Т-M». The plan gives it four
 parts -- the badge, the table session, the tablet heartbeat and the network
 printer -- in one file and one window. This revision carries the part built
 first, «Т-3»; the others are added to this file in place while it is
-unshipped, the «Р-M1» precedent.
+unshipped, the «Р-M1» precedent. «Т-1», the badge, joined it on 03.10.2026.
 
 The network printer («Т-3»):
 
@@ -33,10 +33,26 @@ Adoption-shaped: an `address` column started by hand as text, with blanks and
 an address typed onto a USB card, is trimmed, cut to 45 characters, emptied
 where it means nothing, and printed, before the constraint.
 
+The badge («Т-1»):
+
+  * `worker_badges` -- one row per badge ever issued: the sha256 of the code
+    on the sticker, who issued it, when it stopped working and why
+    (`lost`, `reissued`, `archived`). `uq_worker_badges_open` keeps one badge
+    in force per person; `ck_worker_badges_revoked_pair` keeps the time and
+    the reason together.
+  * `worker_sessions.station_code` -- the table a session was opened at by a
+    PIN or a badge. Backfilled from the label «Стіл {code}» the PIN route has
+    written since «З-5b», so the sessions opened before the deploy are table
+    sessions too; a label whose tail is not a table code is left NULL.
+  * The `badge` label kind, on the machine that prints the people sticker
+    (the 30 x 20 roll), or the `people` card when no kind names one.
+
 **The downgrade is honest.** A network printer has no shape below this
 revision, so each one becomes a USB card on `MOCK` -- the row, its label kinds
 and its table survive, and the print path refuses a run to it with the MOCK
-sentence instead of losing paper in silence. The count is printed.
+sentence instead of losing paper in silence. The count is printed. The badges
+go with their table: below this revision nothing reads them, and a badge
+printed again after the upgrade is a new code.
 
 Every value is spelled out rather than imported from `core.*`
 (`f1b3c5e7a802:61-63`).
@@ -63,6 +79,19 @@ ADDRESS_LEN = 45
 TRANSPORT_USB = "usb"
 TRANSPORT_AGENT = "agent"
 TRANSPORT_TCP = "tcp"
+
+BADGES = "worker_badges"
+CK_BADGE_REASON = "ck_worker_badges_revoked_reason"
+CK_BADGE_PAIR = "ck_worker_badges_revoked_pair"
+UQ_BADGE_HASH = "uq_worker_badges_token_hash"
+UQ_BADGE_OPEN = "uq_worker_badges_open"
+SESSIONS = "worker_sessions"
+STATION_CODE_LEN = 16
+# What `station_pin.STATION_SESSION_LABEL` writes, spelled out here.
+STATION_LABEL_PREFIX = "Стіл "
+BADGE_KIND = "badge"
+BADGE_KIND_LABEL = "Бейдж працівника"
+PEOPLE = "people"
 
 
 def _column_type(conn, table: str, column: str) -> str | None:
@@ -156,6 +185,109 @@ def upgrade() -> None:
     networked = _count(conn, f"SELECT count(*) FROM {PRINTERS} WHERE transport = '{TRANSPORT_TCP}'")
     print(f"[МІГРАЦІЯ] Мережевих принтерів (порт 9100): {networked}")
 
+    _upgrade_badges(conn)
+
+
+def _upgrade_badges(conn) -> None:
+    """The badge («Т-1»): its table, the table session, its label kind."""
+    op.execute(
+        f"CREATE TABLE IF NOT EXISTS {BADGES} ("
+        "id SERIAL PRIMARY KEY, "
+        "worker_id INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE, "
+        "token_hash VARCHAR(64) NOT NULL, "
+        "issued_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+        "issued_by_name VARCHAR(120) NOT NULL DEFAULT '', "
+        "revoked_at TIMESTAMPTZ, "
+        "revoked_reason VARCHAR(16))"
+    )
+    # A table started by hand: a reason without a time gets the issue time, a
+    # revoked badge with no reason (or a word the CHECK does not know) is read
+    # as lost, and of two badges in force for one person the newest stays --
+    # the older is the one a reissue would have revoked. The time comes first:
+    # a badge revoked by hand with a word of its own («stolen») and no time is
+    # revoked once it has one, and only then does its word meet the repair.
+    untimed = _changed(
+        conn,
+        f"UPDATE {BADGES} SET revoked_at = issued_at "
+        "WHERE revoked_at IS NULL AND revoked_reason IS NOT NULL",
+    )
+    unexplained = _changed(
+        conn,
+        f"UPDATE {BADGES} SET revoked_reason = 'lost' "
+        "WHERE revoked_at IS NOT NULL AND (revoked_reason IS NULL "
+        "OR revoked_reason NOT IN ('lost', 'reissued', 'archived'))",
+    )
+    doubled = _changed(
+        conn,
+        f"UPDATE {BADGES} b SET revoked_at = now(), revoked_reason = 'reissued' "
+        f"WHERE b.revoked_at IS NULL AND EXISTS (SELECT 1 FROM {BADGES} n "
+        "WHERE n.worker_id = b.worker_id AND n.revoked_at IS NULL AND n.id > b.id)",
+    )
+    print(
+        f"[МІГРАЦІЯ] worker_badges: причин дописано {unexplained}, часу дописано {untimed}, "
+        f"зайвих чинних бейджів погашено {doubled}"
+    )
+    op.execute(f"ALTER TABLE {BADGES} DROP CONSTRAINT IF EXISTS {CK_BADGE_REASON}")
+    op.execute(
+        f"ALTER TABLE {BADGES} ADD CONSTRAINT {CK_BADGE_REASON} CHECK (revoked_reason IS NULL "
+        "OR revoked_reason IN ('lost', 'reissued', 'archived'))"
+    )
+    op.execute(f"ALTER TABLE {BADGES} DROP CONSTRAINT IF EXISTS {CK_BADGE_PAIR}")
+    op.execute(
+        f"ALTER TABLE {BADGES} ADD CONSTRAINT {CK_BADGE_PAIR} "
+        "CHECK ((revoked_at IS NULL) = (revoked_reason IS NULL))"
+    )
+    op.execute(f"ALTER TABLE {BADGES} DROP CONSTRAINT IF EXISTS {UQ_BADGE_HASH}")
+    op.execute(f"ALTER TABLE {BADGES} ADD CONSTRAINT {UQ_BADGE_HASH} UNIQUE (token_hash)")
+    op.execute(f"DROP INDEX IF EXISTS {UQ_BADGE_OPEN}")
+    op.execute(
+        f"CREATE UNIQUE INDEX {UQ_BADGE_OPEN} ON {BADGES} (worker_id) WHERE revoked_at IS NULL"
+    )
+    in_force = _count(conn, f"SELECT count(*) FROM {BADGES} WHERE revoked_at IS NULL")
+    print(f"[МІГРАЦІЯ] Чинних бейджів: {in_force}")
+
+    if _column_type(conn, SESSIONS, "station_code") is None:
+        op.execute(f"ALTER TABLE {SESSIONS} ADD COLUMN station_code VARCHAR({STATION_CODE_LEN})")
+    # The table code is the label's tail; a tail that is not one (too long, or
+    # a character a code never carries) names no table and stays NULL.
+    tabled = conn.execute(
+        sa.text(
+            f"UPDATE {SESSIONS} SET station_code = substr(device_label, :start) "
+            "WHERE station_code IS NULL AND left(device_label, :width) = :prefix "
+            "AND substr(device_label, :start) ~ '^[0-9a-z_]{1,16}$'"
+        ),
+        {
+            "start": len(STATION_LABEL_PREFIX) + 1,
+            "width": len(STATION_LABEL_PREFIX),
+            "prefix": STATION_LABEL_PREFIX,
+        },
+    ).rowcount
+    print(f"[МІГРАЦІЯ] Сесій стола (PIN) позначено кодом стола: {tabled or 0}")
+
+    printer = conn.execute(
+        sa.text(
+            "SELECT coalesce((SELECT printer_code FROM label_kinds WHERE code = :people), "
+            "(SELECT code FROM printers WHERE code = :people))"
+        ),
+        {"people": PEOPLE},
+    ).scalar()
+    if printer is None:
+        print(
+            f"[МІГРАЦІЯ] Принтера для «{BADGE_KIND_LABEL}» немає — бейдж друкуватиметься "
+            "за вбудованою картою, щойно принтер з'явиться"
+        )
+        return
+    added = conn.execute(
+        sa.text(
+            "INSERT INTO label_kinds (code, label_uk, printer_code, position) "
+            "VALUES (:code, :label, :printer, "
+            "(SELECT coalesce(max(position), 0) + 1 FROM label_kinds)) "
+            "ON CONFLICT (code) DO NOTHING"
+        ),
+        {"code": BADGE_KIND, "label": BADGE_KIND_LABEL, "printer": printer},
+    ).rowcount
+    print(f"[МІГРАЦІЯ] Тип наклейки «{BADGE_KIND_LABEL}» → «{printer}»: додано {added or 0}")
+
 
 # ==============================================================================
 # downgrade
@@ -164,6 +296,13 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     conn = op.get_bind()
+
+    conn.execute(sa.text("DELETE FROM label_kinds WHERE code = :code"), {"code": BADGE_KIND})
+    op.execute(f"ALTER TABLE {SESSIONS} DROP COLUMN IF EXISTS station_code")
+    if _count(conn, f"SELECT count(*) FROM pg_tables WHERE tablename = '{BADGES}'"):
+        badges = _count(conn, f"SELECT count(*) FROM {BADGES}")
+        print(f"[МІГРАЦІЯ] Бейджів прибрано разом із таблицею: {badges}")
+    op.execute(f"DROP TABLE IF EXISTS {BADGES}")
 
     op.execute(f"DROP INDEX IF EXISTS {UQ_ADDRESS}")
     op.execute(f"ALTER TABLE {PRINTERS} DROP CONSTRAINT IF EXISTS {CK_TCP_ADDRESS}")

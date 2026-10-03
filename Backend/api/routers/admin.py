@@ -54,6 +54,7 @@ from services import (
     role_service,
     station_pin,
     trainee_promotions,
+    worker_badges,
     worker_journal,
 )
 from services.admin_authority import assert_can_manage, can_manage
@@ -1231,6 +1232,74 @@ async def set_worker_station_pin(
     assert_can_manage(current_user, target)
     state = await station_pin.set_pin(db, target, body.pin, actor=current_user)
     return {"status": "success", "data": {**state, "editable": True}}
+
+
+@router.get("/worker/{worker_id}/badge")
+async def get_worker_badge(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """The dossier's «Бейдж»: whether one is in force, since when, from whom («Т-1»).
+
+    Never the code: it exists on paper and as a hash. `editable` is the rank
+    ladder answered in advance, as on the table PIN's card.
+    """
+    target = await station_pin.load_target(db, worker_id)
+    badge = await worker_badges.open_badge(db, target.id)
+    return {
+        "status": "success",
+        "data": {
+            **worker_badges.badge_state(badge),
+            "editable": can_manage(current_user, target) and target.archived_at is None,
+        },
+    }
+
+
+@router.post(
+    "/worker/{worker_id}/badge",
+    dependencies=[Depends(RateLimit("worker_badge", limit=20, window=600))],
+)
+async def issue_worker_badge(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """Print a badge for this person; a badge already in force stops working («Т-1»).
+
+    The same right and the same ladder as the table PIN: the office hands a
+    person their way into a table. The request waits for the printer the
+    `badge` label kind points at, and nothing is written unless the sticker
+    came out.
+    """
+    target = await station_pin.load_target(db, worker_id)
+    assert_can_manage(current_user, target)
+    state = await worker_badges.issue_badge(db, target, current_user)
+    return {"status": "success", "data": {**state, "editable": True}}
+
+
+@router.delete(
+    "/worker/{worker_id}/badge",
+    dependencies=[Depends(RateLimit("worker_badge", limit=20, window=600))],
+)
+async def revoke_worker_badge(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """«Бейдж загублено»: the badge in force stops working, no new one is printed («Т-1»).
+
+    A person who has none is answered with the state as it is -- nothing to
+    switch off is not an error.
+    """
+    target = await station_pin.load_target(db, worker_id)
+    assert_can_manage(current_user, target)
+    await worker_badges.revoke_badge(db, target, current_user, worker_badges.REASON_LOST)
+    await db.commit()
+    return {
+        "status": "success",
+        "data": {**worker_badges.badge_state(None), "editable": target.archived_at is None},
+    }
 
 
 @router.post(

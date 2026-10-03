@@ -486,6 +486,14 @@ CONSTRAINT_MESSAGES = {
     "ck_printers_transport": "Спосіб підключення принтера — «usb», «agent» або «tcp»",
     "ck_printers_tcp_address": "Адреса потрібна мережевому принтеру і лише йому",
     "uq_printers_address": "Цю адресу вже має інший принтер",
+    # «Т-1»: the badge. The service revokes the old badge before it writes the
+    # new one, so the partial unique answers only two presses at once.
+    "uq_worker_badges_open": (
+        "У цієї людини вже є чинний бейдж — новий щойно видали. Оновіть картку."
+    ),
+    "uq_worker_badges_token_hash": "Такий бейдж уже існує — видайте ще раз",
+    "ck_worker_badges_revoked_reason": "Причина згасання бейджа — lost, reissued або archived",
+    "ck_worker_badges_revoked_pair": "Згаслий бейдж має час і причину, чинний — жодного",
     "uq_print_agents_key_hash": "Такий ключ агента вже зареєстровано",
     "ck_print_agents_key_hash_len": "Ключ агента зберігається як хеш із 64 символів",
     "ck_print_agents_enrolled_pair": (

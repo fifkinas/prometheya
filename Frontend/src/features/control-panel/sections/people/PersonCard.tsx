@@ -20,6 +20,7 @@ import DossierPasswordForm from '@/features/control-panel/sections/dossier/Dossi
 import DossierRights, {
     RIGHTS_TAB_REFUSAL,
 } from '@/features/control-panel/sections/dossier/DossierRights';
+import DossierBadge from '@/features/control-panel/sections/dossier/DossierBadge';
 import DossierStationPin from '@/features/control-panel/sections/dossier/DossierStationPin';
 import DossierViewAs from '@/features/control-panel/sections/dossier/DossierViewAs';
 import DossierVisibility from '@/features/control-panel/sections/dossier/DossierVisibility';
@@ -333,6 +334,9 @@ export default function PersonCard({
 
                     {canEditContacts && <DossierContacts {...d.contacts} />}
                     {canEditContacts && <DossierStationPin workerId={d.worker.id} />}
+                    {canEditContacts && (
+                        <DossierBadge workerId={d.worker.id} fullName={d.worker.full_name} />
+                    )}
                     {/* «К-N15»: draws itself only for a holder of `view_as_other`. */}
                     <DossierViewAs
                         workerId={d.worker.id}

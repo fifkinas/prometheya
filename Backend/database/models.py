@@ -2562,6 +2562,12 @@ class WorkerSession(Base):
     # Who ended it, in words the person can read: «Ви», «Керівник Петренко»,
     # «Автоматично (зміна ролі)». NULL while the session is live.
     revoked_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # The table this device was opened at, when a table PIN or a badge opened
+    # it («Т-1», a8d3f1c6e529); NULL for a phone or a desk. A station's screen
+    # is shared, so a session opened there never shows money: the pay reads
+    # refuse it (`refuse_table_session`). It also names the seat whose end
+    # revokes the session, which until now was read off `device_label`.
+    station_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     worker = relationship("Worker")
 
@@ -2570,6 +2576,56 @@ class WorkerSession(Base):
         Index("ix_worker_sessions_worker_id", "worker_id", "last_seen_at"),
         # And every authenticated request is a lookup by the claim.
         Index("ix_worker_sessions_jti", "jti"),
+    )
+
+
+class WorkerBadge(Base):
+    """A person's badge: the QR that seats them at a table and opens their cabinet («Т-1»).
+
+    The code on the sticker exists on paper and here as a sha256, nowhere
+    else (`core/badges.py`). One badge is in force per person -- the partial
+    unique below -- and a new one revokes the old in the same transaction, so a
+    lost badge is dead the moment its replacement prints. A row is never
+    deleted: a revoked badge is the record that one was issued, to whom, by
+    whom and when it stopped working.
+    """
+
+    __tablename__ = "worker_badges"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    worker_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="CASCADE"), nullable=False
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    issued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # A copy of the name, not a foreign key: the person who issued it may be
+    # archived long before the badge is.
+    issued_by_name: Mapped[str] = mapped_column(
+        String(120), nullable=False, server_default=sa_text("''")
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # `reissued` -- a new badge printed; `lost` -- switched off without a new
+    # one; `archived` -- the person left.
+    revoked_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "revoked_reason IS NULL OR revoked_reason IN ('lost', 'reissued', 'archived')",
+            name="ck_worker_badges_revoked_reason",
+        ),
+        CheckConstraint(
+            "(revoked_at IS NULL) = (revoked_reason IS NULL)",
+            name="ck_worker_badges_revoked_pair",
+        ),
+        UniqueConstraint("token_hash", name="uq_worker_badges_token_hash"),
+        Index(
+            "uq_worker_badges_open",
+            "worker_id",
+            unique=True,
+            postgresql_where=sa_text("revoked_at IS NULL"),
+        ),
     )
 
 

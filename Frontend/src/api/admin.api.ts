@@ -429,6 +429,21 @@ export const WorkerStationPinSchema = z.object({
 });
 export type WorkerStationPin = z.infer<typeof WorkerStationPinSchema>;
 
+/**
+ * One person's badge as the dossier sees it («Т-1»): whether one is in force,
+ * since when and from whom — never the code, which exists on paper and as a
+ * hash — and whether this reader may print a new one or switch it off.
+ * `printer` names the machine the sticker came out of, on an issue only.
+ */
+export const WorkerBadgeSchema = z.object({
+    issued: z.boolean(),
+    issued_at: z.string().nullable(),
+    issued_by_name: z.string().nullable(),
+    editable: z.boolean(),
+    printer: z.string().optional(),
+});
+export type WorkerBadge = z.infer<typeof WorkerBadgeSchema>;
+
 export const adminApi = {
     getStaff: async (): Promise<StaffMember[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/admin/leaderboard');
@@ -594,6 +609,34 @@ export const adminApi = {
             { pin },
         );
         return validate(WorkerStationPinSchema, res.data, 'admin/worker/station-pin PUT');
+    },
+
+    /** Whether this person has a badge in force, and whether the reader may change it. */
+    getWorkerBadge: async (workerId: number): Promise<WorkerBadge> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/admin/worker/${workerId}/badge`,
+        );
+        return validate(WorkerBadgeSchema, res.data, 'admin/worker/badge');
+    },
+
+    /**
+     * Print a badge; one already in force stops working. Answers once the
+     * sticker has left the printer — nothing is written if it did not.
+     */
+    issueWorkerBadge: async (workerId: number): Promise<WorkerBadge> => {
+        const res = await api.post<{ status: string; data: unknown }>(
+            `/api/v1/admin/worker/${workerId}/badge`,
+            {},
+        );
+        return validate(WorkerBadgeSchema, res.data, 'admin/worker/badge POST');
+    },
+
+    /** «Бейдж загублено»: the badge in force stops working, nothing is printed. */
+    revokeWorkerBadge: async (workerId: number): Promise<WorkerBadge> => {
+        const res = await api.delete<{ status: string; data: unknown }>(
+            `/api/v1/admin/worker/${workerId}/badge`,
+        );
+        return validate(WorkerBadgeSchema, res.data, 'admin/worker/badge DELETE');
     },
 
     /**

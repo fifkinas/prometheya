@@ -520,6 +520,76 @@ who, whose, set/changed/cleared — and never the digits.
   calls `assert_can_manage`, so HR sets a line worker's PIN and not a
   director's. Bucket `worker_station_pin` (60/600).
 
+## The badge — taking a table with one scan («Т-1», 03.10.2026)
+
+The table PIN asks for two fields on a keyboard the table tablet («Т») does not
+have. The badge is the same seat and the same session with nothing typed: a
+sticker with a QR that the station's own scanner reads. The code, the stored
+hash and the layout are `core/badges.py` and `docs/printing.md`, «The badge
+sticker»; the rows are `docs/database.md`, «The badge and the table session».
+
+**What the QR carries.** Twenty-five random digits (`BADGE_DIGITS`, 83 bits),
+not the plan's `PMB.<token>`: a wedge scanner types through the keyboard
+layout, and a Ukrainian layout turns letters into Cyrillic while digits arrive
+whole on every layout. A unit serial is exactly ten digits, so the length alone
+tells a badge from a pack. The code exists on the sticker and, as a sha256, in
+`worker_badges.token_hash` — never in an answer, a journal line or a log. sha256
+rather than bcrypt: this is 83 bits of randomness, not a human secret, and the
+scan must answer in milliseconds.
+
+**`POST /api/v1/auth/station-badge`** `{code, workplace_code, displace?,
+expected_occupant_id?}`:
+
+- Behind the STATION gate and `RateLimit("station_badge", 30, 600)` per
+  address. There is no per-badge counter: with 83 bits there is nothing to
+  count per code, and a counter keyed on what the scanner typed would be a
+  counter an attacker chooses.
+- An unknown code, a revoked badge and an archived person get one sentence:
+  «Бейдж не діє. Новий видає бригадир або відділ кадрів.» (`worker_badges`).
+- Then exactly what the PIN route does after its check: `bind_worker`,
+  `occupied` as an answer with the person named, `displace` with the
+  occupant's id, the «Стіл {code}» session of 12 hours with
+  `worker_sessions.station_code` set, ended with the seat
+  (`_end_station_sessions`), and a password-and-Telegram post seated but not
+  signed in. The person's journal gets «Увійшов бейджем на столі «{label}»».
+- The station drops a badge burst from its work screen (`isStationGesture`)
+  and hands it to the header (`useBadgeSeat`), which opens the cabinet for
+  the seated person; the same badge at a table it already holds only reopens
+  the cabinet.
+
+**Issuing.** A badge prints as the `badge` label kind; nothing is written unless
+the sticker left the printer (`print_and_wait`), so no badge exists that nobody
+holds. Printing a new one revokes the old in the same transaction
+(`reissued`), so a lost badge is dead the moment its replacement prints.
+
+- `GET/POST/DELETE /api/v1/admin/worker/{id}/badge` — the dossier, behind
+  `register_workers`; GET answers `editable` from `can_manage` (and not for an
+  archived card), POST and DELETE call `assert_can_manage`. DELETE is «Бейдж
+  загублено»: the badge stops working and nothing is printed (`lost`).
+  Bucket `worker_badge` (20/600).
+- `POST /api/v1/print/badge/{worker_id}` — the phone, behind `print_labels`
+  and the print bucket: oneself, or one's own people through the same gate a
+  label run for somebody else reads (`printer_service.assert_may_print_for` —
+  the right, then the trade roster), then the rank ladder. A person no roster
+  holds (hidden, archived, not started) is the 404 a wrong id is.
+- Archiving revokes the badge in force (`archived`, `admin_archive`).
+
+**A table session reads no money and edits nothing of the account.** A session
+with `station_code` — opened by the PIN or the badge — sits in a shared
+browser. `core.security.is_table_session` reads it off the session row, and:
+
+- `GET /profile/pay`, `GET/POST /profile/requests` answer 403 «Виплати
+  відкриваються лише на вашому телефоні.» (`refuse_table_session`);
+- `GET/PATCH /profile` and `PUT /station-pin` answer 403 «Профіль і контакти
+  відкриваються лише на вашому телефоні.» (`refuse_table_session_profile`) —
+  the PIN because a badge picked up off the floor must not buy its finder a
+  PIN that outlives the badge's revocation;
+- `GET /profile/production` stays open (the cabinet's numbers) without the
+  premium: the norm clock's money keys are dropped (`norms_service.
+  clock_without_money`, the station header's own rule).
+
+The phone's session carries no `station_code` and reads all of it.
+
 ## The print agent — a credential held by a machine («М»)
 
 Until 17.09.2026 this system knew two kinds of caller: a person (a worker's QR

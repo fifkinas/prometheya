@@ -109,7 +109,7 @@ describe('StationApp', () => {
         expect(unlock).toHaveBeenCalledWith('correct-horse');
         expect(await screen.findByRole('heading', { name: 'Зварювання 1' })).toBeInTheDocument();
         expect(
-            screen.getByText('Стіл вільний — відскануйте QR стола телефоном'),
+            screen.getByText('Стіл вільний — відскануйте свій бейдж або QR стола телефоном'),
         ).toBeInTheDocument();
         expect(getStation).toHaveBeenCalledWith('weld_1');
     });

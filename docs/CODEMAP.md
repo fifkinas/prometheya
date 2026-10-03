@@ -169,6 +169,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/shift_cleanup.py` — the nightly retention pass over exported shifts
 - `Backend/services/spec_order.py` — the canonical order of people: post, then surname, then id
 - `Backend/services/station_pin.py` — the table password: setting it, and signing in with it
+- `Backend/services/worker_badges.py` — «Т-1»: printing a badge, revoking it, and seating its holder at a table — `issue_badge`, `issue_for_own_people`, `revoke_badge`, `authenticate_badge`, `badge_state`
 - `Backend/services/station_commands.py` — «Перезапустити екран» and «Перезавантажити ПК»: the in-memory box beside the print queue, the refusals, the journal on the press and the answer — `send`, `take`, `answer`, `status_of`
 - `Backend/services/station_watch.py` — the minute pulse's check for a station PC silent in shift hours, told once per silence — `watch_stations`, `in_watch_hours`
 - `Backend/services/power_watch.py` — new power said out loud: the minute census of rank ≥ 4 and the watched keys, and the acts told by their writers — `census`, `gains`, `announce`, `audience`
@@ -197,6 +198,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/backup_crypto.py` — pure: authenticated encryption for the nightly dump
 - `Backend/core/battery_article.py` — pure: composing and parsing an article name — `compose`, `parse`, `title_fits`
 - `Backend/core/battery_layers.py` — pure: which of the seven layers each mesh node belongs to — `classify`
+- `Backend/core/badges.py` — pure: the badge's code — twenty-five random digits, reading a scan, the stored hash — `new_badge_code`, `badge_code_from_scan`, `badge_hash`
 - `Backend/core/boxes.py` — pure: splitting an order into box-label runs
 - `Backend/core/crud.py` — the shared print-log writes and worker lookups — `create_print_log`
 - `Backend/core/defects.py` — pure: the defect stages, validating what a station sends, and which scan made a defect — `producer_stage`

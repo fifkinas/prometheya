@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -13,7 +13,7 @@ import { makeQueryClient, makeStationView } from './stationFixtures';
 // The socket is useStationChannel's own test's business; here it never opens.
 vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: () => false }));
 vi.mock('@/api/authService', () => ({
-    authApi: { stationLogin: vi.fn(), getMyTable: vi.fn() },
+    authApi: { stationLogin: vi.fn(), stationBadge: vi.fn(), getMyTable: vi.fn() },
 }));
 
 function renderHeader(view: StationView) {
@@ -46,6 +46,27 @@ function seatedView(worker_id: number, full_name: string): StationView {
             },
         },
     );
+}
+
+const BADGE = '4821930475610293847561029';
+
+async function scan(text: string): Promise<void> {
+    for (const character of text) fireEvent.keyDown(document, { key: character });
+    await act(async () => {
+        fireEvent.keyDown(document, { key: 'Enter' });
+        await Promise.resolve();
+    });
+}
+
+function boundAnswer(worker_id: number, full_name: string) {
+    const seated = seatedView(worker_id, full_name);
+    return {
+        result: 'bound' as const,
+        binding: seated.binding,
+        workplace: seated.workplace,
+        occupant: null,
+        moved_from: null,
+    };
 }
 
 /** «З-5b»: the way in for a person whose phone is in a locker. */
@@ -167,5 +188,84 @@ describe('StationHeader «до норми» («У-5»)', () => {
 
         rerenderWith(makeStationView());
         expect(screen.queryByText(/До норми/)).toBeNull();
+    });
+});
+
+/** «Т-1»: a badge on the table's own scanner. */
+describe('StationHeader badge', () => {
+    it('names the badge on a free table', () => {
+        renderHeader(makeStationView());
+
+        expect(
+            screen.getByText('Стіл вільний — відскануйте свій бейдж або QR стола телефоном'),
+        ).toBeInTheDocument();
+    });
+
+    it('seats the person and opens their cabinet', async () => {
+        vi.mocked(authApi.getMyTable).mockImplementation(() =>
+            Promise.reject(new ApiError(401, null)),
+        );
+        vi.mocked(authApi.stationBadge).mockResolvedValue(boundAnswer(51, 'Коваленко Олег'));
+        const { rerenderWith } = renderHeader(makeStationView());
+
+        await scan(BADGE);
+
+        expect(authApi.stationBadge).toHaveBeenCalledWith({
+            code: BADGE,
+            workplace_code: 'weld_1',
+        });
+        // The station query is what draws the seat; the cabinet is keyed by it.
+        rerenderWith(seatedView(51, 'Коваленко Олег'));
+        expect(await screen.findByRole('complementary', { name: 'Мій кабінет' })).toHaveTextContent(
+            'Коваленко Олег',
+        );
+    });
+
+    it('names whoever holds the table before taking it, then sends their id', async () => {
+        const user = userEvent.setup();
+        const holder = seatedView(52, 'Шевченко Ірина').binding;
+        vi.mocked(authApi.stationBadge)
+            .mockResolvedValueOnce({
+                ...boundAnswer(52, 'Шевченко Ірина'),
+                result: 'occupied',
+                binding: null,
+                occupant: holder,
+            })
+            .mockResolvedValueOnce(boundAnswer(51, 'Коваленко Олег'));
+        renderHeader(seatedView(52, 'Шевченко Ірина'));
+
+        await scan(BADGE);
+
+        expect(await screen.findByText('Стіл «Зварювання 1» зайнятий')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Пересісти сюди' }));
+
+        expect(authApi.stationBadge).toHaveBeenLastCalledWith({
+            code: BADGE,
+            workplace_code: 'weld_1',
+            displace: true,
+            expected_occupant_id: 52,
+        });
+    });
+
+    it('shows the server’s sentence for a badge that does not work', async () => {
+        vi.mocked(authApi.stationBadge).mockRejectedValue(
+            new ApiError(403, { detail: 'Бейдж не діє. Новий видає бригадир або відділ кадрів.' }),
+        );
+        renderHeader(makeStationView());
+
+        await scan(BADGE);
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Бейдж не діє. Новий видає бригадир або відділ кадрів.',
+        );
+    });
+
+    it('leaves a unit serial and a table sticker alone', async () => {
+        vi.mocked(authApi.stationBadge).mockClear();
+        renderHeader(makeStationView());
+
+        await scan('0000000018');
+
+        expect(authApi.stationBadge).not.toHaveBeenCalled();
     });
 });

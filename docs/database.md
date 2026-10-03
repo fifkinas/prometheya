@@ -2088,6 +2088,40 @@ becomes a USB card on `MOCK` with an empty serial — the row, its label kinds a
 survive, and the print path refuses a run to it with the MOCK sentence instead of losing
 paper in silence. The count is printed.
 
+### The badge and the table session («Т-1», the same file)
+
+- `worker_badges` — one row per badge ever printed: `worker_id` (CASCADE),
+  `token_hash CHAR(64)` (the sha256 of the code; unique), `issued_at`,
+  `issued_by_name`, `revoked_at`, `revoked_reason` CHECK IN (`lost`,
+  `reissued`, `archived`). `uq_worker_badges_open` — one badge in force per
+  person (partial on `revoked_at IS NULL`, «У цієї людини вже є чинний бейдж»);
+  `ck_worker_badges_revoked_pair` — a time and a reason together or neither.
+- `worker_sessions.station_code VARCHAR(16) NULL` — the table a session was
+  opened at by the PIN or the badge; the reads that refuse a shared screen
+  (`docs/auth.md`) look at it. Backfilled from the «Стіл {code}» label the PIN
+  route has written since «З-5b»; a label whose tail is not a table code stays
+  NULL. Count printed.
+- The `badge` label kind, pointed at the printer the `people` kind names, else
+  the `people` card; «немає» printed when neither exists.
+
+**Adoption-shaped.** A table started by hand with two badges in force for one
+person keeps the newest and revokes the others as `reissued`; a revoked badge
+with no time gets one, and one with no reason or an unknown word is read as
+`lost` — in that order, the time first, so the reason's repair never meets a
+row the pair CHECK would still refuse. Each count is printed.
+
+The harness stage `[45/46]` plants the badge half too: two badges in force for
+«Бейдж Двічі», two revoked badges of «Бейдж Загублений» (one with no reason, one
+with a reason and no time), and three sessions — two «Стіл …» labels and a
+phone. It reads the repairs, the four refusals (a second badge in force, a
+duplicate hash, an unknown reason, a reason without a time), the session codes
+`1_1` / NULL / NULL and the badge kind's printer; going down it reads «Бейджів
+прибрано разом із таблицею: 4» and no `station_code` column.
+
+**The downgrade** drops the table and the column and removes the `badge` kind:
+below this revision nothing reads them, and a badge printed again after the
+upgrade is a new code. The count of badges dropped is printed.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

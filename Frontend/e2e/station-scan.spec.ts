@@ -26,7 +26,9 @@ test('a wedge scan at welding is credited to the bound worker, a repeat is refus
     await unlockStation(page, weld.code, seed.kiosk_password);
     const header = page.locator('header');
     await expect(header).toContainText(weld.label);
-    await expect(header).toContainText('Стіл вільний — відскануйте QR стола телефоном');
+    await expect(header).toContainText(
+        'Стіл вільний — відскануйте свій бейдж або QR стола телефоном',
+    );
 
     // The welder takes the table from his own phone, at the table's QR.
     const welderPhone = await phone(browser, welder.cookie);

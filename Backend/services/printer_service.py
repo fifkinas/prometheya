@@ -924,6 +924,36 @@ async def _assert_on_roster(db: AsyncSession, current_user: Worker, target: Work
         )
 
 
+NO_PRINT_FOR_OTHERS = (
+    "Друк за іншого працівника: у вас немає права «Друкує етикетки за інших». "
+    "Попросіть директора додати його вашій посаді."
+)
+NO_TRADE_FOR_OTHERS = (
+    "Друк за іншого працівника: ваша посада не прив'язана до жодної ділянки, "
+    "а без права «Бачить явку і виробіток усіх» друк за інших можливий лише "
+    "для своєї ділянки. Попросіть директора додати це право вашій посаді."
+)
+
+
+async def assert_may_print_for(db: AsyncSession, current_user: Worker, target: Worker) -> None:
+    """The print-for-others gate for a person already loaded («Т-1», the badge).
+
+    The rule `submit_mobile_print_job` applies to a payroll number typed into
+    the print form, for a card the screen already holds: oneself always; else
+    PRINT_FOR_OTHERS, a post with a trade or the whole-plant read, and on a
+    trade the roster `may_print_for` draws.
+    """
+    if target.id == current_user.id:
+        return
+    if Permission.PRINT_FOR_OTHERS not in permissions_for(current_user):
+        raise HTTPException(status_code=403, detail=NO_PRINT_FOR_OTHERS)
+    reach = reach_of(current_user)
+    if reach.kind == "no_trade":
+        raise HTTPException(status_code=403, detail=NO_TRADE_FOR_OTHERS)
+    if reach.kind == "trade":
+        await _assert_on_roster(db, current_user, target)
+
+
 async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worker) -> str:
     """
     Queues label printing for a worker and returns their name.
@@ -966,13 +996,7 @@ async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worke
         # The right first and the lookup second: a caller who may print for
         # nobody else learns nothing about which payroll numbers exist.
         if Permission.PRINT_FOR_OTHERS not in allowed:
-            raise HTTPException(
-                status_code=403,
-                detail=(
-                    "Друк за іншого працівника: у вас немає права «Друкує етикетки за інших». "
-                    "Попросіть директора додати його вашій посаді."
-                ),
-            )
+            raise HTTPException(status_code=403, detail=NO_PRINT_FOR_OTHERS)
         reach = reach_of(current_user)
         if reach.kind == "no_trade":
             # A post with no trade is refused outright, before any lookup: there
@@ -982,14 +1006,7 @@ async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worke
             # names the missing read right as the way to the whole plant
             # (review of N4, 11.09.2026). Nobody loses anything by it: without
             # VIEW_ALL_LOGS nobody printed for anyone the day before.
-            raise HTTPException(
-                status_code=403,
-                detail=(
-                    "Друк за іншого працівника: ваша посада не прив'язана до жодної ділянки, "
-                    "а без права «Бачить явку і виробіток усіх» друк за інших можливий лише "
-                    "для своєї ділянки. Попросіть директора додати це право вашій посаді."
-                ),
-            )
+            raise HTTPException(status_code=403, detail=NO_TRADE_FOR_OTHERS)
         if reach.kind == "trade":
             await _assert_target_on_roster(db, current_user, target_code)
         # `plant` falls through with no on_the_floor_today filter of its own,
@@ -1786,36 +1803,15 @@ def _build_unit_qr_test_print(printer: PrinterRecord, mode: str, date_text: str)
     return ezpl_items(labels, printer, trailer=False)
 
 
-async def queue_test_print(
-    db: AsyncSession, printer_code: str, unit_qr_mode: str | None = None
-) -> dict:
-    """One label, at one machine, with the answer in the HTTP response.
+async def refuse_unless_ready(db: AsyncSession, printer: PrinterRecord) -> dict[str, str]:
+    """Refuse, before anything is queued, a machine that would leave the run with no paper.
 
-    The button behind «Тестовий друк». Everything else in this module answers
-    over the tablet's websocket, which is right for a worker at a wall tablet
-    and useless for a director asking «is this printer alive» — so this job
-    carries a future the drain task resolves, and the caller waits on it.
-
-    Goes through the queue rather than writing to the device directly: the
-    per-printer worker exists because two runs interleaved on one head produce
-    two half-labels, and a diagnostic that can ruin a roll is not one.
-
-    `unit_qr_mode` («З-0», 11.09.2026) swaps the text/bitmap pair for the unit
-    label in that mode — `native` or `bitmap` — on this machine, laid out for
-    its roll, carrying `TEST_UNIT_SERIAL`: one label for `bitmap`, one per
-    candidate data mode for `native` (`_build_unit_qr_test_print`). One press
-    per mode on the printer day, nothing written to the database; which label
-    comes off the roll readable, and scans, is the verdict docs/printing.md
-    records.
+    The checks «Тестовий друк» has always made, kept in one place since «Т-1»
+    (03.10.2026) prints the badge through them too: a switched-off card, a
+    station PC that is not ready, a network printer that does not answer or
+    has its cover open, a USB card on the emulation or on a missing node.
+    Returns the probe, which the diagnostic label prints.
     """
-    if unit_qr_mode is not None and unit_qr_mode not in UNIT_QR_MODES:
-        # The route types the parameter, so reaching this is a caller bug.
-        raise ValueError(f"unknown unit QR mode: {unit_qr_mode!r}")
-    try:
-        printer = printer_for(printer_code)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Такого принтера немає") from exc
-
     if not printer.is_active:
         raise HTTPException(
             status_code=409,
@@ -1866,43 +1862,28 @@ async def queue_test_print(
                 detail=f"Пристрій {probe['device']} не існує на сервері. "
                 f"Перевірте правило udev для серійного номера {printer.usb_serial}.",
             )
+    return probe
 
-    # Two labels, not one, and this is the whole point of the button today.
-    #
-    # The first is built the way every real job is now built — `AD` commands,
-    # the same envelope the two working machines have taken for years. The
-    # second is the bitmap that came out blank on 21.08.2026, in that same
-    # envelope. One press, two labels: whichever of them carries readable text
-    # says what this machine understands, and that answer decides whether the
-    # drawn label ever comes back or whether `ezpl_graphic` and
-    # `printers.graphic_invert` go in the next batch.
-    #
-    # The label says where it came from too, so a stack off three machines can
-    # still be told apart after the fact.
-    device_row = LabelRow("Пристрій", probe["device"])
-    title = f"Тест: {printer.label_uk}"
-    if unit_qr_mode is not None:
-        # Addressed by `printer_code` like the pair below, not by the unit_qr
-        # kind: the printer day asks what THIS machine does with a QR, which
-        # includes the batteries machine the kind does not point at yet.
-        try:
-            ezpl_bytes = await asyncio.to_thread(
-                _build_unit_qr_test_print, printer, unit_qr_mode, f"{today_kyiv():%d.%m.%Y}"
-            )
-        except LabelOverflowError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        title = f"Тест QR ({unit_qr_mode}): {printer.label_uk}"
-    else:
-        try:
-            ezpl_bytes = await asyncio.to_thread(_build_test_print, printer, device_row)
-        except LabelOverflowError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+async def print_and_wait(
+    printer: PrinterRecord,
+    ezpl_bytes: bytes,
+    title: str,
+    label_kind: str,
+    probe: dict[str, str],
+) -> None:
+    """Queue one finished job at `printer` and hold the request until the machine took it.
+
+    The answer «Тестовий друк» gives in its HTTP response, shared since «Т-1»
+    (03.10.2026): a badge is written to the database only once its sticker
+    has left the queue, so a failure here leaves the old badge in force.
+    Every way the machine can fail is one sentence that names it.
+    """
     result: asyncio.Future = asyncio.get_running_loop().create_future()
     await print_queue.put(
         {
             "printer_code": printer.code,
-            "label_kind": "test",
+            "label_kind": label_kind,
             "ezpl": ezpl_bytes,
             "title": title,
             "result": result,
@@ -1940,6 +1921,72 @@ async def queue_test_print(
             status_code=503,
             detail=f"Принтер «{printer.label_uk}» не відповідає: {exc}",
         ) from exc
+
+
+async def queue_test_print(
+    db: AsyncSession, printer_code: str, unit_qr_mode: str | None = None
+) -> dict:
+    """One label, at one machine, with the answer in the HTTP response.
+
+    The button behind «Тестовий друк». Everything else in this module answers
+    over the tablet's websocket, which is right for a worker at a wall tablet
+    and useless for a director asking «is this printer alive» — so this job
+    carries a future the drain task resolves, and the caller waits on it.
+
+    Goes through the queue rather than writing to the device directly: the
+    per-printer worker exists because two runs interleaved on one head produce
+    two half-labels, and a diagnostic that can ruin a roll is not one.
+
+    `unit_qr_mode` («З-0», 11.09.2026) swaps the text/bitmap pair for the unit
+    label in that mode — `native` or `bitmap` — on this machine, laid out for
+    its roll, carrying `TEST_UNIT_SERIAL`: one label for `bitmap`, one per
+    candidate data mode for `native` (`_build_unit_qr_test_print`). One press
+    per mode on the printer day, nothing written to the database; which label
+    comes off the roll readable, and scans, is the verdict docs/printing.md
+    records.
+    """
+    if unit_qr_mode is not None and unit_qr_mode not in UNIT_QR_MODES:
+        # The route types the parameter, so reaching this is a caller bug.
+        raise ValueError(f"unknown unit QR mode: {unit_qr_mode!r}")
+    try:
+        printer = printer_for(printer_code)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Такого принтера немає") from exc
+
+    probe = await refuse_unless_ready(db, printer)
+
+    # Two labels, not one, and this is the whole point of the button today.
+    #
+    # The first is built the way every real job is now built — `AD` commands,
+    # the same envelope the two working machines have taken for years. The
+    # second is the bitmap that came out blank on 21.08.2026, in that same
+    # envelope. One press, two labels: whichever of them carries readable text
+    # says what this machine understands, and that answer decides whether the
+    # drawn label ever comes back or whether `ezpl_graphic` and
+    # `printers.graphic_invert` go in the next batch.
+    #
+    # The label says where it came from too, so a stack off three machines can
+    # still be told apart after the fact.
+    device_row = LabelRow("Пристрій", probe["device"])
+    title = f"Тест: {printer.label_uk}"
+    if unit_qr_mode is not None:
+        # Addressed by `printer_code` like the pair below, not by the unit_qr
+        # kind: the printer day asks what THIS machine does with a QR, which
+        # includes the batteries machine the kind does not point at yet.
+        try:
+            ezpl_bytes = await asyncio.to_thread(
+                _build_unit_qr_test_print, printer, unit_qr_mode, f"{today_kyiv():%d.%m.%Y}"
+            )
+        except LabelOverflowError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        title = f"Тест QR ({unit_qr_mode}): {printer.label_uk}"
+    else:
+        try:
+            ezpl_bytes = await asyncio.to_thread(_build_test_print, printer, device_row)
+        except LabelOverflowError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    await print_and_wait(printer, ezpl_bytes, title, "test", probe)
 
     logger.info(f"[ДРУК] Тестова наклейка «{printer.label_uk}» -> {probe['device']}")
     return {"state": probe["state"], "device": probe["device"]}

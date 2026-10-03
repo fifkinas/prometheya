@@ -7,9 +7,11 @@ import { clockLines } from '@/features/production/normClock';
 import { printerLine } from '@/features/production/printerLine';
 import { stationKindLabel } from '@/features/production/stageLabels';
 import { StationLoginModal } from '@/features/workplace/StationLoginModal';
+import { StationOccupiedModal } from '@/features/workplace/StationOccupiedModal';
 import { useStationChannel } from '@/hooks/useStationChannel';
 
 import { StationCabinet } from './StationCabinet';
+import { useBadgeSeat } from './useBadgeSeat';
 
 interface StationHeaderProps {
     code: string;
@@ -47,6 +49,9 @@ export default function StationHeader({ code, view, isError, updatedAt }: Statio
     // previous one's panel.
     const [cabinetFor, setCabinetFor] = useState<number | null>(null);
     const cabinetOpen = bound !== null && cabinetFor === bound.worker_id;
+    // «Т-1»: a badge on this table's scanner seats its person and opens
+    // their cabinet; the same badge again only reopens it.
+    const badge = useBadgeSeat({ code, onSeated: setCabinetFor });
 
     return (
         <header className="flex flex-wrap items-center gap-x-8 gap-y-3 border-b border-line pb-3">
@@ -92,7 +97,7 @@ export default function StationHeader({ code, view, isError, updatedAt }: Statio
                     </>
                 ) : (
                     <p className="text-2xl font-semibold text-warning">
-                        Стіл вільний — відскануйте QR стола телефоном
+                        Стіл вільний — відскануйте свій бейдж або QR стола телефоном
                     </p>
                 )}
             </div>
@@ -121,12 +126,30 @@ export default function StationHeader({ code, view, isError, updatedAt }: Statio
                 </p>
             )}
 
+            {badge.notice && (
+                <p role="alert" className="basis-full text-lg font-semibold text-danger">
+                    {badge.notice}
+                </p>
+            )}
+
             {cabinetOpen && (
                 <StationCabinet
                     code={code}
                     view={view}
                     onClose={() => setCabinetFor(null)}
                     onAskPin={() => setLoginOpen(true)}
+                />
+            )}
+
+            {badge.occupant && (
+                <StationOccupiedModal
+                    isOpen
+                    tableLabel={view.workplace.label_uk}
+                    occupant={badge.occupant}
+                    occupantChanged={badge.occupantChanged}
+                    pending={badge.pending}
+                    onCancel={badge.cancel}
+                    onDisplace={badge.displace}
                 />
             )}
 

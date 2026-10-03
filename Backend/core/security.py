@@ -1121,6 +1121,9 @@ async def get_current_user(
     # must carry the SAME `sid` through, or every role change would leave a
     # phantom device in the list and the real one dead.
     request.state.session_id = session_id
+    # «Т-1»: the table a PIN or a badge opened this device at, or None. Read
+    # by `refuse_table_session`, which keeps money off a shared screen.
+    request.state.station_code = device.station_code if device is not None else None
 
     # «Дивитися сайт очима іншого» («К-N15»), and deliberately the last thing
     # this dependency does. By here the REAL user has passed the archive check,
@@ -1161,6 +1164,44 @@ def session_id_of(request: Request) -> str | None:
     calling the function directly) must get None rather than AttributeError.
     """
     return getattr(request.state, "session_id", None)
+
+
+# «Т-1» (owner, 27.09.2026): «деньги — только на своём телефоне».
+TABLE_SESSION_NO_PAY = "Виплати відкриваються лише на вашому телефоні."
+TABLE_SESSION_NO_PROFILE = "Профіль і контакти відкриваються лише на вашому телефоні."
+
+
+def is_table_session(request: Request) -> bool:
+    """Whether this request's session was opened at a table by a PIN or a badge («Т-1»).
+
+    Read after `get_current_user` has run: it is what puts the session's
+    `station_code` on the request.
+    """
+    return bool(getattr(request.state, "station_code", None))
+
+
+async def refuse_table_session(
+    request: Request, current_user: Worker = Depends(get_current_user)
+) -> Worker:
+    """`get_current_user`, refused on a device a table PIN or a badge opened («Т-1»).
+
+    A table's screen is shared: the person who badged in at 07:00 may have
+    walked off, and whoever stands there next reads what is open. So the reads
+    that show hryvnias take their user through this, and a table session is
+    answered with one sentence that names where the money is.
+    """
+    if is_table_session(request):
+        raise HTTPException(status_code=403, detail=TABLE_SESSION_NO_PAY)
+    return current_user
+
+
+async def refuse_table_session_profile(
+    request: Request, current_user: Worker = Depends(get_current_user)
+) -> Worker:
+    """The same door for the profile: a phone number and an e-mail stay off a shared screen."""
+    if is_table_session(request):
+        raise HTTPException(status_code=403, detail=TABLE_SESSION_NO_PROFILE)
+    return current_user
 
 
 class RequirePermission:

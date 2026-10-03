@@ -191,7 +191,7 @@ def may_hold_station_cookie(worker: Worker) -> bool:
 async def open_station_session(
     db: AsyncSession, worker: Worker, request: Request, workplace_code: str
 ) -> str:
-    """The `worker_sessions` row a PIN login opens, labelled with its table.
+    """The `worker_sessions` row a PIN or a badge opens, labelled with its table.
 
     `open_session` names a device from its user agent, and every station is the
     same Chromium on the same Linux: «Chrome на Linux» five times in a list
@@ -201,6 +201,9 @@ async def open_station_session(
     jti = await open_session(db, worker, request, STATION_SESSION_LIFETIME)
     row = (await db.execute(select(WorkerSession).where(WorkerSession.jti == jti))).scalar_one()
     row.device_label = STATION_SESSION_LABEL.format(code=workplace_code)
+    # «Т-1»: the table, as data rather than inside a label -- the pay reads
+    # refuse a session that carries one, and the badge opens the same kind.
+    row.station_code = workplace_code
     return jti
 
 

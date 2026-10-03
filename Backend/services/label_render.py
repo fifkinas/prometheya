@@ -927,3 +927,76 @@ def unit_qr_items(
             EZPL_FONT, left + side + gap, top + (side - CELL_H * mult) // 2, mult, serial, True
         ),
     ]
+
+
+# ==========================================
+# THE BADGE («Т-1», 03.10.2026)
+# ==========================================
+# A person's own sticker: the QR of their badge code and the name under it,
+# on the 30 x 20 roll the plant buys. Scanned at a table, it seats the person
+# and opens their cabinet there (`services/worker_badges.py`). The code is
+# the credential, so nothing else that names the account is printed: no
+# payroll number, no post.
+
+
+def badge_name(full_name: str, chars: int) -> str:
+    """The name under a badge's symbol, in at most `chars` characters.
+
+    «Шевченко Тарас Петрович» reads «Шевченко Т.П.», then «Шевченко Т.» when
+    that is too long, then the surname alone, cut. The name is how somebody
+    tells their badge from a colleague's on the desk -- a courtesy, never the
+    identity; the symbol is that.
+    """
+    parts = ezpl_field(full_name).split()
+    if not parts or chars <= 0:
+        return ""
+    surname, rest = parts[0], parts[1:]
+    initials = "".join(f"{part[0]}." for part in rest)
+    for candidate in (f"{surname} {initials}", f"{surname} {initials[:2]}", surname):
+        candidate = candidate.strip()
+        if len(candidate) <= chars:
+            return candidate
+    return surname[:chars]
+
+
+def badge_items(
+    code: str, full_name: str, printer: PrinterRecord, mode: str | None = None
+) -> list[LabelItem]:
+    """One badge, laid out for the roll in whichever machine the `badge` kind points at.
+
+    The symbol centred, the name centred under it, the block centred on the
+    label with the quiet zone clear above the symbol and below the name. The
+    module size is the largest that fits, never below the 0.5 mm floor a wedge
+    scanner reads (`QR_MIN_MUL`); on the 30 x 20 roll that is 0.5 mm, a 10.5 mm
+    symbol. `mode` follows the unit label's `UNIT_QR_RENDER`, so the printer
+    verdict of «З-0» decides both.
+    """
+    if not code.isascii() or not code.isdigit():
+        raise ValueError("a badge code is digits only")
+    chosen = unit_qr_mode() if mode is None else mode
+    if chosen not in UNIT_QR_MODES:
+        raise ValueError(f"unknown unit QR mode: {chosen!r}")
+    bitmap = chosen == UNIT_QR_BITMAP
+
+    label_w = printer.width_mm * DOTS_PER_MM
+    label_h = printer.height_mm * DOTS_PER_MM
+    modules = len(qr_matrix(code))
+    for mul in range(QR_MAX_MUL, QR_MIN_MUL - 1, -1):
+        side = modules * mul
+        quiet = QR_QUIET_MODULES * mul
+        if side + 2 * quiet <= label_w and side + quiet + CELL_H + 2 * quiet <= label_h:
+            break
+    else:
+        raise LabelOverflowError(
+            "Наклейка занадто мала для бейджа. Перевірте розміри в картці принтера."
+        )
+
+    margin = MARGIN_MM * DOTS_PER_MM
+    name = badge_name(full_name, (label_w - 2 * margin) // CELL_W)
+    top = (label_h - (side + quiet + CELL_H)) // 2
+    items: list[LabelItem] = [QrItem((label_w - side) // 2, top, mul, code, bitmap)]
+    if name:
+        items.append(
+            TextItem(EZPL_FONT, (label_w - len(name) * CELL_W) // 2, top + side + quiet, 1, name)
+        )
+    return items

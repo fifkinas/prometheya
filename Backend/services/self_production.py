@@ -62,14 +62,17 @@ ARTICLE_FIELDS = ("battery_name", "count", "norm", "percent")
 TASK_FIELDS = ("task", "percent", "without_norm", "over_norm_units")
 
 
-def _norm_view(norm_day: norms_service.NormDay) -> dict[str, Any]:
+def _norm_view(norm_day: norms_service.NormDay, at_table: bool) -> dict[str, Any]:
     percent, without_norm = norms_service.day_percent(norm_day)
+    clock = norm_day["clock"]
+    if clock is not None and at_table:
+        clock = norms_service.clock_without_money(clock)
     return {
         "percent": percent,
         "without_norm": without_norm,
         "source": norm_day["source"],
         # «У-5»: «до норми ≈ 1 год 05 хв — ≈ о 16:40», the day in segments.
-        "clock": norm_day["clock"],
+        "clock": clock,
         "tasks": [
             {
                 **{field: task[field] for field in TASK_FIELDS},  # type: ignore[literal-required]
@@ -112,7 +115,9 @@ async def _latest_card(db: AsyncSession, events: list[dict[str, Any]]) -> dict[s
     }
 
 
-async def own_production(db: AsyncSession, worker: Worker, day: date) -> dict[str, Any]:
+async def own_production(
+    db: AsyncSession, worker: Worker, day: date, at_table: bool = False
+) -> dict[str, Any]:
     """One person's own scanned day — and, beside it, the paper their own labels became.
 
     `counts` is what the scanners recorded for them, `assembled` among them
@@ -130,6 +135,9 @@ async def own_production(db: AsyncSession, worker: Worker, day: date) -> dict[st
 
     Neither book carries a norm or a premium for the labels: printing is not a
     paid figure until the owner says it is.
+
+    `at_table` is a session opened at a table by the PIN or the badge («Т-1»):
+    the clock comes without its premium, as the station's wall reads it.
     """
     day_view = await production_reads.worker_day(db, worker.id, day)
     assert day_view is not None  # noqa: S101 — the caller's own card, just read by the session
@@ -139,7 +147,9 @@ async def own_production(db: AsyncSession, worker: Worker, day: date) -> dict[st
         "printed_by_battery": day_view["printed_by_battery"],
         "labels": day_view["labels"],
         "events": [{field: event[field] for field in EVENT_FIELDS} for event in day_view["events"]],
-        "norm": _norm_view(await norms_service.worker_norms(db, worker.id, day, now_kyiv())),
+        "norm": _norm_view(
+            await norms_service.worker_norms(db, worker.id, day, now_kyiv()), at_table
+        ),
         # «П-5»: the defects this person MADE that were found on the day — not
         # the ones they found, which `counts.tested_defect` already carries.
         "defects_made": await production_reads.defects_made_by(

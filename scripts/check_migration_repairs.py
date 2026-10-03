@@ -2509,12 +2509,41 @@ INSERT INTO printers
      30, 20, 2, 12, 5),
     ('t3_twin',  'Т-3 двійник',              '', '', 'tcp',  '192.168.0.71',
      30, 20, 2, 12, 5);
+
+-- «Т-1»: a badge table started by hand. 9971 holds two badges in force; 9972
+-- has one revoked with no reason and one given a word of its own and no time.
+INSERT INTO workers (id, full_name, unique_code, system_role) VALUES
+    (9971, 'Бейдж Двічі',      'T971', 'worker'),
+    (9972, 'Бейдж Загублений', 'T972', 'worker');
+CREATE TABLE worker_badges (
+    id SERIAL PRIMARY KEY,
+    worker_id INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    token_hash VARCHAR(64) NOT NULL,
+    issued_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    issued_by_name VARCHAR(120) NOT NULL DEFAULT '',
+    revoked_at TIMESTAMPTZ,
+    revoked_reason VARCHAR(16));
+INSERT INTO worker_badges (worker_id, token_hash, issued_at, revoked_at, revoked_reason) VALUES
+    (9971, repeat('a', 64), TIMESTAMPTZ '2026-10-01 08:00+03', NULL, NULL),
+    (9971, repeat('b', 64), TIMESTAMPTZ '2026-10-02 08:00+03', NULL, NULL),
+    (9972, repeat('c', 64), TIMESTAMPTZ '2026-10-01 08:00+03',
+     TIMESTAMPTZ '2026-10-02 09:00+03', NULL),
+    (9972, repeat('d', 64), TIMESTAMPTZ '2026-10-01 08:00+03', NULL, 'stolen');
+
+-- Table sessions З-5b opened before the column: one names a table, one a word
+-- that is no code, one is a phone.
+INSERT INTO worker_sessions (worker_id, jti, device_label, expires_at) VALUES
+    (9971, 't1table000000000000000000000001', 'Стіл 1_1',          now() + interval '1 hour'),
+    (9971, 't1table000000000000000000000002', 'Стіл Збирання',     now() + interval '1 hour'),
+    (9971, 't1phone000000000000000000000003', 'Chrome на Android', now() + interval '1 hour');
 """
 
-# Back at head after the rehearsal: the five cards leave, so nothing older
-# meets a printer it never had a word for.
+# Back at head after the rehearsal: the five cards and the two people leave
+# (their badges and sessions with them), so nothing older meets a row it never
+# had a word for.
 TABLE_TABLETS_CLEARED = """
 DELETE FROM printers WHERE code IN ('t3_blank', 't3_stray', 't3_blind', 't3_caps', 't3_twin');
+DELETE FROM workers WHERE id IN (9971, 9972);
 """
 
 
@@ -3846,8 +3875,8 @@ def main() -> int:
         # The table tablets, today the printer on the network («Т-M», «Т-3»).
         print(
             f"[45/46] alembic downgrade {BEFORE_TABLE_TABLETS}, then an address column "
-            "started by hand as text and five network and USB cards typed around it "
-            "-- then upgrade head"
+            "started by hand as text and five network and USB cards typed around it, a "
+            "badge table started by hand and three PIN sessions -- then upgrade head"
         )
         result = subprocess.run(
             ["alembic", "downgrade", BEFORE_TABLE_TABLETS],
@@ -7377,12 +7406,76 @@ def verify_table_tablets(conn: psycopg.Connection, log: str) -> None:
         "USB card and two cards on one address are refused",
     )
 
+    badge = lambda token: conn.execute(  # noqa: E731
+        "SELECT revoked_reason, revoked_at IS NULL FROM worker_badges WHERE token_hash = %s",
+        (token * 64,),
+    ).fetchone()
+    session = lambda jti: conn.execute(  # noqa: E731
+        "SELECT station_code FROM worker_sessions WHERE jti = %s", (jti,)
+    ).fetchone()[0]
+
+    print("\n the badge")
+    check(
+        tuple(badge("a")) == ("reissued", False)
+        and tuple(badge("b")) == (None, True)
+        and "зайвих чинних бейджів погашено 1" in log,
+        "of two badges in force for one person the newest stays, the older is reissued",
+    )
+    check(
+        tuple(badge("c")) == ("lost", False)
+        and tuple(badge("d")) == ("lost", False)
+        and "причин дописано 2, часу дописано 1" in log,
+        "a badge revoked without a word is lost, and a word of its own gets a time first",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO worker_badges (worker_id, token_hash) VALUES (9971, repeat('e', 64))",
+        )
+        and refused(
+            conn,
+            "INSERT INTO worker_badges (worker_id, token_hash, revoked_at, revoked_reason) "
+            "VALUES (9972, repeat('b', 64), now(), 'lost')",
+        )
+        and refused(
+            conn,
+            "UPDATE worker_badges SET revoked_reason = 'stolen' WHERE token_hash = repeat('c', 64)",
+        )
+        and refused(
+            conn, "UPDATE worker_badges SET revoked_at = NULL WHERE token_hash = repeat('c', 64)"
+        ),
+        "from here on: a second badge in force, a code twice, an unknown reason and a reason "
+        "without a time are refused",
+    )
+    check(
+        session("t1table000000000000000000000001") == "1_1"
+        and session("t1table000000000000000000000002") is None
+        and session("t1phone000000000000000000000003") is None
+        and "Сесій стола (PIN) позначено кодом стола: 1" in log,
+        "a session labelled with a table's code becomes a table session; a word and a phone do not",
+    )
+    people = one(
+        "SELECT coalesce((SELECT printer_code FROM label_kinds WHERE code = 'people'), "
+        "(SELECT code FROM printers WHERE code = 'people'))"
+    )
+    if people is None:
+        check(
+            "Принтера для «Бейдж працівника» немає" in log
+            and one("SELECT count(*) FROM label_kinds WHERE code = 'badge'") == 0,
+            "with no people printer the badge kind waits for one and says so",
+        )
+    else:
+        check(
+            one("SELECT printer_code FROM label_kinds WHERE code = 'badge'") == people,
+            "the badge kind prints where the people sticker prints",
+        )
+
 
 def verify_table_tablets_downgrade(conn: psycopg.Connection, log: str | None = None) -> None:
     """Read twice: at BEFORE_TABLE_TABLETS with the log at hand, and at the bottom."""
     one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
 
-    print("\n the network printer taken back down")
+    print("\n the network printer and the badge taken back down")
     gone = (
         one(
             "SELECT count(*) FROM information_schema.columns "
@@ -7391,11 +7484,25 @@ def verify_table_tablets_downgrade(conn: psycopg.Connection, log: str | None = N
         == 0
         and one("SELECT to_regclass('public.uq_printers_address') IS NULL")
     )
+    badge_gone = (
+        one("SELECT to_regclass('public.worker_badges') IS NULL")
+        and one(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_name = 'worker_sessions' AND column_name = 'station_code'"
+        )
+        == 0
+    )
     if log is None:
         # At the bottom `transport` itself is gone (it came with d4f8b2c6e910),
         # so the address and its index are all there is left to ask about.
-        check(gone, "the address and its index are gone at the bottom too")
+        check(gone and badge_gone, "the address, its index and the badge are gone at the bottom")
         return
+    check(
+        badge_gone
+        and one("SELECT count(*) FROM label_kinds WHERE code = 'badge'") == 0
+        and "Бейджів прибрано разом із таблицею: 4" in log,
+        "the badge table, the table session's code and the badge kind are gone, the badges counted",
+    )
     check(
         gone
         and one("SELECT count(*) FROM printers WHERE transport NOT IN ('usb', 'agent')") == 0,

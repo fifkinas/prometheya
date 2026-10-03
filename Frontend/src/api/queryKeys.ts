@@ -232,6 +232,7 @@ export const staffKeys = {
     workerRights: (workerId: number) => ['staff', 'worker-rights', workerId] as const,
     /** One person's table PIN state (GET /admin/worker/:id/station-pin), per worker like the rights. */
     workerStationPin: (workerId: number) => ['staff', 'worker-station-pin', workerId] as const,
+    workerBadge: (workerId: number) => ['staff', 'worker-badge', workerId] as const,
     /** «Права посади»: one post's own bundle (GET /admin/specializations/:id/permissions). */
     postRights: (specId: number) => ['staff', 'post-rights', specId] as const,
     /**

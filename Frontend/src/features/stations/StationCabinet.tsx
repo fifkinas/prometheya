@@ -57,10 +57,10 @@ interface StationCabinetProps {
  * — by the phone at the sticker or by the PIN — is named here with the table's
  * count. The phone's «Стіл» tab (release, the own print run, today's scans)
  * mounts only when THIS browser holds that person's own session for THIS
- * table: the 12-hour «Стіл {code}» session the PIN opens, which the badge of
- * «Т-1» will open later in the same slot. A person seated by phone holds no
- * session here, so the screen never acts as somebody who did not touch it —
- * they type the PIN once, or keep using the phone, as before.
+ * table: the 12-hour «Стіл {code}» session the PIN or the badge («Т-1») opens.
+ * A person seated by phone holds no session here, so the screen never acts as
+ * somebody who did not touch it — they scan their badge, type the PIN once, or
+ * keep using the phone, as before.
  *
  * A side panel, not a dialog: the scan surface stays live and visible beside
  * it. A burst while the cabinet is open still records the pack and flashes its
@@ -139,8 +139,8 @@ export function StationCabinet({ code, view, onClose, onAskPin }: StationCabinet
             <div className="flex flex-col gap-4">
                 {line && <p className="text-xl text-ink">{line}</p>}
                 <p className="text-lg text-ink">
-                    Щоб звільнити стіл або друкувати свої етикетки з цього екрана, введіть табельний
-                    номер і PIN стола. Вхід діє, поки ви за цим столом.
+                    Щоб звільнити стіл або друкувати свої етикетки з цього екрана, відскануйте свій
+                    бейдж або введіть табельний номер і PIN стола. Вхід діє, поки ви за цим столом.
                 </p>
                 <Button size="lg" onClick={onAskPin}>
                     Ввести PIN

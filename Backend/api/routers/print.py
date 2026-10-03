@@ -10,7 +10,7 @@ from core.ratelimit import RateLimit
 from core.security import Permission, RequirePermission
 from database.config import get_db
 from database.models import Worker
-from services import printer_service
+from services import printer_service, worker_badges
 
 router = APIRouter(prefix="/api/v1/print", tags=["print"])
 
@@ -191,6 +191,22 @@ async def create_mobile_print_job(
 ):
     target_name = await printer_service.submit_mobile_print_job(db, request, current_user)
     return {"status": "success", "message": f"Відправлено на принтер для {target_name}!"}
+
+
+@router.post("/badge/{worker_id}", dependencies=[_print_rate])
+async def create_badge(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.PRINT_LABELS)),
+):
+    """Print a badge from the phone, for oneself or one's own people («Т-1»).
+
+    The print-for-others gate and the rank ladder are in
+    `worker_badges.issue_for_own_people`; the answer is the badge's state and
+    the printer it came out of, never the code.
+    """
+    state = await worker_badges.issue_for_own_people(db, current_user, worker_id)
+    return {"status": "success", "data": state}
 
 
 @router.post("/battery", dependencies=[_print_rate])

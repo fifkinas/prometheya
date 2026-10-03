@@ -7,7 +7,7 @@ Batch «З» (11.09.2026) puts a PC with a monitor and a barcode scanner at each
 - **A page, `/station/<code>`** (`features/stations/StationApp.tsx`), one per table. `<code>` is the table's `workplaces.code`. It is an unattended route (`App/unattendedRoutes.ts`): no session gate, no password-change curtain, no «Сесію завершено» redirect — nobody is standing there to answer one.
 - **Its only credential is the kiosk cookie**, the same `kiosk_token` the wall tablets hold, set by the tablet's own `POST /api/v1/auth/kiosk-unlock` and good for a year (`KIOSK_SESSION_EXPIRE_MINUTES`, 525 600). A 401 from `GET /station/<code>` is the lock, and the page puts the tablet's unlock card (`KioskUnlockScreen`) under the gate's own sentence. Nothing about the lock is stored in the browser: only the server knows whether the cookie is still good. The table PIN login (`POST /api/v1/auth/station-login`, «Taking a table without a phone» below) sits behind the same gate and the same cookie.
 - **Every station route passes the STATION gate** (`api/routers/production.py`, `station_gate`): the request comes from the factory LAN (`connection_on_factory_lan`) **and** carries a valid kiosk cookie. Both are asked on every request, so a rotated password stops a station at its next poll, not at its next reboot. The three sentences live in `core/netpolicy.py` (`STATION_*`); the WebSocket's `station:<code>` topic asks the same question at its handshake and imports the same constants.
-- **The work is credited to whoever holds the table at that moment.** A worker binds themselves by scanning the table's laminated QR with their own phone (`/w/<code>`, below) or, with no phone, by typing a payroll number and the table PIN at the station (below). A scan at a free table is still recorded, credited to nobody, and the station says «Стіл не закріплений — виробіток нікому не зараховано. Відскануйте QR зі столу своїм телефоном.» The header says the same thing all the time the table is free, in the warning colour: «Стіл вільний — відскануйте QR стола телефоном». At **23:50** the scheduler releases every open binding (`close_open_bindings`, release reason `shift_end`), so a worker who went home bound is not credited tomorrow morning for whoever scans at their table before they bind again.
+- **The work is credited to whoever holds the table at that moment.** A worker binds themselves by scanning the table's laminated QR with their own phone (`/w/<code>`, below), by scanning their badge on the station's own scanner («Т-1», below) or, with no phone and no badge, by typing a payroll number and the table PIN at the station (below). A scan at a free table is still recorded, credited to nobody, and the station says «Стіл не закріплений — виробіток нікому не зараховано. Відскануйте QR зі столу своїм телефоном.» The header says the same thing all the time the table is free, in the warning colour: «Стіл вільний — відскануйте свій бейдж або QR стола телефоном». At **23:50** the scheduler releases every open binding (`close_open_bindings`, release reason `shift_end`), so a worker who went home bound is not credited tomorrow morning for whoever scans at their table before they bind again.
 - **Four kinds of table** (`workplaces.station_kind`):
   - `assembly` — picks the article and the number of labels (1–200), mints the serials and prints one `unit_qr` label per pack; then, once a label is on a filled holder, a scan at this table is what makes that pack «зібрано» («П-1», 20.09.2026). Until that scan the serial exists and nothing is built, so the bench needs a scanner like every other scanning table.
   - `welding`, `soldering` — a scan records the stage. The order is enforced: soldering refuses a pack that was not welded, and both refuse a serial nobody scanned at the assembly bench — «Цей номер ще не зібрано: етикетку надруковано, але на столі збирання її не сканували.»
@@ -163,15 +163,42 @@ The phone at the table's QR stays the ordinary way. A person whose phone is in a
 - **A post that signs in with a password and Telegram is seated, not signed in**, `senior` included. The table is theirs and their scans are credited, but the station gets no session of theirs: a PIN is a weaker credential than the pair their own account asks for.
 - **Everyone else leaves a device on the station, and it ends with the seat.** A `bound` answer also puts that person's own 12-hour session into the station's browser, listed among their devices as «Стіл {code}». It is revoked with «Автоматично (стіл звільнено)» the moment the seat ends: «Звільнити стіл» on the phone, somebody else taking the table (by phone or by PIN), the person taking another table, or the 23:50 close (`production_service._end_station_sessions`; why is in `docs/auth.md`).
 
+## Taking a table with a badge («Т-1»)
+
+A badge is a sticker with a QR the station's own scanner reads (`docs/auth.md`,
+«The badge»). It does what the table PIN does, with nothing typed, which is what
+a tablet without a keyboard needs.
+
+- **The scan.** A burst of exactly twenty-five digits is a badge
+  (`classifyScan`, `features/stations/scans.ts`); the work screen drops it
+  (`isStationGesture`), and the header's hook (`useBadgeSeat`) sends it to
+  `POST /auth/station-badge`. Nothing is recorded as a pack.
+- **A free table** is taken, the header shows the name and «Мій кабінет»
+  opens for that person by itself. The same badge at the table it already
+  holds reopens the cabinet. Another person's badge at an occupied table opens
+  the same «Стіл «{label}» зайнятий» step as the PIN (`StationOccupiedModal`,
+  shared), «Пересісти сюди» sends the badge again with the occupant's id, and
+  the step forgets the badge after 60 seconds untouched.
+- **A badge that does not work** — lost, replaced, an archived person's, or
+  not a badge of this plant — is one sentence under the header for ten
+  seconds: «Бейдж не діє. Новий видає бригадир або відділ кадрів.»
+- **The free-table line** reads «Стіл вільний — відскануйте свій бейдж або QR
+  стола телефоном».
+- **Who prints badges.** HR from the dossier («Бейдж для входу за столом»:
+  «Видати бейдж», «Видати новий бейдж», «Бейдж загублено»), and — through
+  the API today, with no button on the phone yet — a foreman or a senior for
+  their own people. The sticker comes off the machine the `badge` label kind
+  points at (the people roll).
+
 ## The cabinet on the table's screen («Т-2a»)
 
 The pilot's assembly tablet runs `/station/<code>` itself, so the seated person's own controls have to be on that screen and not only on their phone (option C of the comparison of 02.10.2026, plan «Batch Т»). **The seat opens the reads, the key opens the writes.**
 
 - **«Мій кабінет»** stands in the station header while somebody holds the table (`features/stations/StationHeader.tsx`). It opens a side panel, not a dialog (`features/stations/StationCabinet.tsx`): the scan surface stays live and visible beside it, and a burst while the panel is open still records the pack and flashes its result line.
-- **What the panel shows depends on this browser, not on the seat.** It asks `GET /auth/profile/table` with whatever worker session the station's browser holds. When that session holds THIS table — the 12-hour «Стіл {code}» session the table PIN opens — the panel mounts the phone's «Стіл» tab (`MobileAuth/components/TableTab.tsx`): release, the person's own print run, today's scans. Otherwise (a 401, or a session for another table) it shows the read half: the name, the post, the table's count today, and «Введіть PIN…» with «Ввести PIN», which opens the PIN modal above. A person seated by phone therefore types the PIN once to manage the table from the screen, or keeps using the phone — the screen never acts as somebody who did not touch it. The badge of «Т-1» later opens the same session in the same slot; nothing in the panel changes.
+- **What the panel shows depends on this browser, not on the seat.** It asks `GET /auth/profile/table` with whatever worker session the station's browser holds. When that session holds THIS table — the 12-hour «Стіл {code}» session the table PIN or the badge opens — the panel mounts the phone's «Стіл» tab (`MobileAuth/components/TableTab.tsx`): release, the person's own print run, today's scans. Otherwise (a 401, or a session for another table) it shows the read half: the name, the post, the table's count today, and «Введіть PIN…» with «Ввести PIN», which opens the PIN modal above. A person seated by phone therefore types the PIN once to manage the table from the screen, or keeps using the phone — the screen never acts as somebody who did not touch it. The badge («Т-1», above) opens the same session in the same slot and opens the panel by itself.
 - `/api/v1/auth/` is already outside the client's dead-session rule (`api/client.ts`, `PUBLIC_401_PREFIXES`), so a station with no worker session asking the question is not sent to the login screen.
 - **It closes itself.** Three minutes without a touch (`TABLET_IDLE_SECONDS = 180`; pointer and wheel events only — a scanner burst is keys and keeps nothing open) close the panel; the seat stays. A seat change closes it at once: the panel is held for one person's id, so the next person never inherits it.
-- **A scan is classified once** (`features/stations/scans.ts`, `classifyScan`): ten digits are a unit, a table sticker is the PC-move gesture of «О-4» and is left to the homing hook, anything else goes to the server, whose refusal names the repair. The badge (`PMB.` + a token) joins as a fourth answer.
+- **A scan is classified once** (`features/stations/scans.ts`, `classifyScan`): ten digits are a unit, a table sticker is the PC-move gesture of «О-4» and is left to the homing hook, twenty-five digits are a badge and are left to the header's seat hook («Т-1»), anything else goes to the server, whose refusal names the repair.
 
 ## The pick by order and the card after a scan («У-4», «У-4a»)
 

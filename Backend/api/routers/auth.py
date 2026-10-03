@@ -34,10 +34,13 @@ from core.security import (
     create_kiosk_token,
     create_session_token,
     get_current_user,
+    is_table_session,
     kiosk_device_id,
     kiosk_password_matches,
     payroll_number,
     permissions_for,
+    refuse_table_session,
+    refuse_table_session_profile,
     resolved_session_id,
     session_expire_minutes,
     session_id_of,
@@ -66,6 +69,8 @@ from services import (
     self_profile,
     station_pin,
     ui_settings,
+    worker_badges,
+    worker_journal,
     worker_requests,
 )
 from services.auth_service import (
@@ -488,6 +493,65 @@ async def station_login(
     return {"status": "success", "data": result}
 
 
+class StationBadgeRequest(BaseModel):
+    # The scanned text as the wedge typed it; the service decides whether it
+    # is a badge at all, and every miss is the one sentence.
+    code: str = ""
+    workplace_code: str
+    displace: bool = False
+    expected_occupant_id: int | None = None
+
+
+@router.post(
+    "/station-badge",
+    dependencies=[
+        Depends(station_gate),
+        # A seat change is a scan, not a guess: 83 random bits leave nothing to
+        # count per badge, so the one counter is per address, wide enough for a
+        # table that changes hands at every break.
+        Depends(RateLimit("station_badge", limit=30, window=600)),
+    ],
+)
+async def station_badge(
+    data: StationBadgeRequest,
+    response: Response,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Take a table by scanning one's badge at it («Т-1», 03.10.2026).
+
+    The table PIN's route without the typing: the same gate, the same
+    `bind_worker` (free → taken, occupied → `occupied` with who, `displace`
+    with the occupant the screen showed → taken), and on `bound` the same
+    twelve-hour «Стіл {code}» session -- or none, for a post that signs in
+    with a password and Telegram. A revoked, unknown or archived badge is the
+    one sentence, `worker_badges.BADGE_REFUSED`.
+    """
+    worker = await worker_badges.authenticate_badge(db, data.code)
+    result = await production_service.bind_worker(
+        db, worker, data.workplace_code, data.displace, data.expected_occupant_id
+    )
+    if result["result"] != "bound":
+        return {"status": "success", "data": result}
+    workplace = result["workplace"]
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=worker.full_name,
+        action_type="other",
+        details=f"Увійшов бейджем на столі «{workplace.get('label_uk') or workplace['code']}»",
+    )
+    if station_pin.may_hold_station_cookie(worker):
+        lifetime = station_pin.STATION_SESSION_LIFETIME
+        device = await station_pin.open_station_session(db, worker, request, workplace["code"])
+        await db.commit()
+        token = create_session_token(worker, expires_delta=lifetime, session_id=device)
+        response.set_cookie(value=token, max_age=int(lifetime.total_seconds()), **COOKIE_PARAMS)
+    else:
+        await db.commit()
+    return {"status": "success", "data": result}
+
+
 class StationPinRequest(BaseModel):
     # None clears the PIN. A string is checked by the service, which refuses
     # in Ukrainian what pydantic would refuse in English.
@@ -509,7 +573,7 @@ async def my_station_pin(current_user: Worker = Depends(get_current_user)):
 async def set_my_station_pin(
     data: StationPinRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(get_current_user),
+    current_user: Worker = Depends(refuse_table_session_profile),
 ):
     """Set or clear one's own table PIN («Мій профіль» → «Налаштування»).
 
@@ -517,6 +581,10 @@ async def set_my_station_pin(
     two contacts: it is the caller's own account. No permission, and the old
     PIN is not asked for -- somebody who forgot it must be able to set a new
     one from the phone they are already signed in on.
+
+    Never from a table session («Т-1»): that session is a badge or a PIN at a
+    shared screen, and a badge picked up off the floor must not buy the
+    finder a PIN of their own that outlives the badge's revocation.
     """
     state = await station_pin.set_pin(db, current_user, data.pin, actor=current_user)
     return {"status": "success", "data": state}
@@ -797,15 +865,19 @@ class ProfileEdit(BaseModel):
 
 
 @router.get("/profile", dependencies=[Depends(RateLimit("my_profile", limit=240, window=600))])
-async def my_profile(current_user: Worker = Depends(get_current_user)):
-    """Name, payroll number, post, phone, email -- and which of those are yours."""
+async def my_profile(current_user: Worker = Depends(refuse_table_session_profile)):
+    """Name, payroll number, post, phone, email -- and which of those are yours.
+
+    Refused on a session a table PIN or a badge opened («Т-1»): the contacts
+    stay off a shared screen.
+    """
     return {"status": "success", "profile": self_profile.own_profile(current_user)}
 
 
 @router.patch("/profile", dependencies=[Depends(RateLimit("my_profile", limit=240, window=600))])
 async def edit_my_profile(
     data: ProfileEdit,
-    current_user: Worker = Depends(get_current_user),
+    current_user: Worker = Depends(refuse_table_session_profile),
     db: AsyncSession = Depends(get_db),
 ):
     """Change your own phone or email. Nothing else is on this route."""
@@ -944,6 +1016,7 @@ async def my_tables(
     dependencies=[Depends(RateLimit("my_production", limit=240, window=600))],
 )
 async def my_production(
+    request: Request,
     day: date | None = Query(None, alias="date"),
     current_user: Worker = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -956,8 +1029,14 @@ async def my_production(
     printing put on the roll that day, how many of them a bench has since
     read, how many went in the bin. Neither book carries a norm -- assembly
     has none, and paper was never output.
+
+    On a session a table PIN or a badge opened («Т-1») the norm clock comes
+    without its premium: the tablet's cabinet reads this, and a shared screen
+    shows no hryvnia.
     """
-    data = await self_production.own_production(db, current_user, day or today_kyiv())
+    data = await self_production.own_production(
+        db, current_user, day or today_kyiv(), at_table=is_table_session(request)
+    )
     return {"status": "success", "data": data}
 
 
@@ -1043,7 +1122,7 @@ class WorkerRequestCreate(BaseModel):
 @router.get("/profile/pay", dependencies=[Depends(RateLimit("my_pay", limit=240, window=600))])
 async def my_pay(
     month: date | None = None,
-    current_user: Worker = Depends(get_current_user),
+    current_user: Worker = Depends(refuse_table_session),
     db: AsyncSession = Depends(get_db),
 ):
     """Your own «Оплата» tab: the month's days, the totals, the whole debt.
@@ -1051,7 +1130,8 @@ async def my_pay(
     The same `worker_payments` the office reads, minus the plant-wide rate
     pair: the phone draws days and sums, and a number the screen never draws
     has no business in its payload (the M-6 lesson). Your own day amounts are
-    yours to see — that is the tab.
+    yours to see — that is the tab — on your own phone: a session a table PIN
+    or a badge opened is refused («Т-1»).
     """
     data = await payments.worker_payments(db, current_user.id, month or today_kyiv())
     data.pop("rates", None)
@@ -1063,10 +1143,13 @@ async def my_pay(
     dependencies=[Depends(RateLimit("my_requests", limit=240, window=600))],
 )
 async def my_requests(
-    current_user: Worker = Depends(get_current_user),
+    current_user: Worker = Depends(refuse_table_session),
     db: AsyncSession = Depends(get_db),
 ):
-    """Your own asks, newest first, each with the office's answer on it."""
+    """Your own asks, newest first, each with the office's answer on it.
+
+    A payout and a raise are money: refused on a table session («Т-1»).
+    """
     return {
         "status": "success",
         "requests": await worker_requests.own_requests(db, current_user),
@@ -1085,7 +1168,7 @@ async def my_requests(
 )
 async def make_request(
     data: WorkerRequestCreate,
-    current_user: Worker = Depends(get_current_user),
+    current_user: Worker = Depends(refuse_table_session),
     db: AsyncSession = Depends(get_db),
 ):
     """Ask the office: a payout, a raise, or that a day is wrong.

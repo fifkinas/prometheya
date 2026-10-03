@@ -32,7 +32,7 @@ from database.models import (
     TraineePromotion,
     Worker,
 )
-from services import payments, worker_journal
+from services import payments, worker_badges, worker_journal
 from services.admin_authority import assert_can_manage, has_full_authority
 from services.employment_dates import not_yet_started
 from services.photo_service import photo_versions
@@ -147,6 +147,11 @@ async def archive(
     # the set already holds for a person's own departure, and that is what this
     # is.
     await release_for_worker(db, worker.id, reason="left")
+    # «Т-1»: the badge dies with the access. `authenticate_badge` already
+    # refuses an archived person, so this is the record, not the lock: the
+    # dossier then reads «бейджа немає» and a return from the archive starts
+    # with a new badge, never the one the person walked out with.
+    await worker_badges.revoke_badge(db, worker, None, worker_badges.REASON_ARCHIVED)
 
     closed = await _close_open_promotion(db, worker, actor)
 

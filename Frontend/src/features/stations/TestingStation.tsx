@@ -8,7 +8,7 @@ import { Button, Modal, StatCard } from '@/components/ui';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
-import { classifyScan } from './scans';
+import { isStationGesture } from './scans';
 import { CHOICE_BASE, CHOICE_OFF, CHOICE_ON, VERDICT_DEFECT, VERDICT_OK } from './stationStyles';
 import { useWedgeScanner } from './useWedgeScanner';
 
@@ -94,12 +94,12 @@ export default function TestingStation({ code, view }: TestingStationProps) {
     useWedgeScanner({
         enabled: true,
         onScan: (serial) => {
-            // A table sticker is the station's own business («О-4»): a
-            // child subscribes to the document before its parent does, so
-            // this handler reads the burst first, and passing it on would
-            // come back as the server's malformed-serial refusal over a
-            // table that is working.
-            if (classifyScan(serial).kind === 'table') return;
+            // A table sticker («О-4») and a badge («Т-1») are the station's
+            // own business: a child subscribes to the document before its
+            // parent does, so this handler reads the burst first, and
+            // passing it on would come back as the server's malformed-serial
+            // refusal over a table that is working.
+            if (isStationGesture(serial)) return;
             // The open dialog names the unit it is about; swapping that unit
             // under the tester's hand would file the defect against the wrong
             // one. The scanner still swallows the Enter, so the scan cannot

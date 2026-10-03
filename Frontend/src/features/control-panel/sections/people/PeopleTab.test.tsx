@@ -31,6 +31,7 @@ vi.mock('@/api/admin.api', () => ({
         getWorkerJournal: vi.fn(),
         // The card's table-PIN block.
         getWorkerStationPin: vi.fn(),
+        getWorkerBadge: vi.fn(),
         setWorkerStationPin: vi.fn(),
         // The count beside the fourth sub-tab («К-N16b»). The tab strip asks
         // for it, so it is read even when nobody opens that section.
@@ -174,6 +175,12 @@ beforeEach(() => {
     vi.mocked(adminApi.getWorkerStationPin).mockResolvedValue({
         is_set: false,
         set_at: null,
+        editable: true,
+    });
+    vi.mocked(adminApi.getWorkerBadge).mockResolvedValue({
+        issued: false,
+        issued_at: null,
+        issued_by_name: null,
         editable: true,
     });
 });

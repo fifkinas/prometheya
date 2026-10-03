@@ -4,10 +4,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { authApi } from '@/api/authService';
 import type { BoundWorker, StationView } from '@/api/production.api';
 import { authKeys, productionKeys } from '@/api/queryKeys';
-import { Avatar, Button, Input, Modal } from '@/components/ui';
+import { Button, Input, Modal } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
-import { OCCUPIED_COPY } from './occupiedCopy';
+import { StationOccupiedModal } from './StationOccupiedModal';
 
 /**
  * How long the modal may sit with anything typed, or on the occupied step,
@@ -42,8 +42,8 @@ interface StationLoginModalProps {
  * wrong PIN and an archived person it is one sentence on purpose, and the
  * screen must not add a hint the server withheld.
  *
- * Initials only in the occupied step, never the photograph: the photo route
- * answers a signed-in worker, and a station holds the kiosk cookie alone.
+ * The occupied step is `StationOccupiedModal`, which the badge («Т-1»)
+ * shares.
  */
 export function StationLoginModal({ isOpen, onClose, code, tableLabel }: StationLoginModalProps) {
     const queryClient = useQueryClient();
@@ -141,56 +141,15 @@ export function StationLoginModal({ isOpen, onClose, code, tableLabel }: Station
 
     if (occupant) {
         return (
-            <Modal
+            <StationOccupiedModal
                 isOpen={isOpen}
-                onClose={cancel}
-                dismissible={!login.isPending}
-                title={OCCUPIED_COPY.title(tableLabel)}
-                footer={
-                    <>
-                        <Button
-                            variant="secondary"
-                            size="lg"
-                            onClick={cancel}
-                            disabled={login.isPending}
-                        >
-                            Скасувати
-                        </Button>
-                        <Button
-                            size="lg"
-                            onClick={() => login.mutate(occupant.worker_id)}
-                            isLoading={login.isPending}
-                        >
-                            {OCCUPIED_COPY.displace}
-                        </Button>
-                    </>
-                }
-            >
-                {occupantChanged && (
-                    // Above the name, so it is read before the new face.
-                    <p
-                        role="alert"
-                        className="mb-4 rounded-md border border-warning/40 bg-warning/15 p-3 text-sm font-semibold text-warning"
-                    >
-                        {OCCUPIED_COPY.occupantChanged}
-                    </p>
-                )}
-                <div className="flex items-center gap-4">
-                    <Avatar name={occupant.full_name} size="lg" />
-                    <div className="min-w-0">
-                        <p className="text-lg font-semibold text-ink">{occupant.full_name}</p>
-                        {occupant.post_label && (
-                            <p className="text-sm text-ink-muted">{occupant.post_label}</p>
-                        )}
-                        <p className="text-sm text-ink-muted">
-                            {OCCUPIED_COPY.since(occupant.bound_at)}
-                        </p>
-                    </div>
-                </div>
-                <p className="mt-5 text-base leading-relaxed text-ink-muted">
-                    {OCCUPIED_COPY.consequence}
-                </p>
-            </Modal>
+                tableLabel={tableLabel}
+                occupant={occupant}
+                occupantChanged={occupantChanged}
+                pending={login.isPending}
+                onCancel={cancel}
+                onDisplace={() => login.mutate(occupant.worker_id)}
+            />
         );
     }
 

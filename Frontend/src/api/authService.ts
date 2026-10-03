@@ -462,6 +462,15 @@ export interface StationLoginPayload {
     expected_occupant_id?: number;
 }
 
+/** A scanned badge at a station («Т-1»): the code as the wedge typed it. */
+export interface StationBadgePayload {
+    code: string;
+    workplace_code: string;
+    /** Sent only after the person was shown who holds the table, with that person's id. */
+    displace?: boolean;
+    expected_occupant_id?: number;
+}
+
 export const authApi = {
     checkSession: async (sessionId: string | null): Promise<AuthResponse> => {
         // Encoded even though today's session ids are uuid-safe: this value
@@ -763,6 +772,17 @@ export const authApi = {
     stationLogin: async (payload: StationLoginPayload): Promise<BindResult> => {
         const data = await api.post<unknown>('/api/v1/auth/station-login', payload);
         return validate(StationLoginEnvelope, data, 'auth/station-login').data;
+    },
+
+    /**
+     * A badge scanned at a station («Т-1»): the same seat and the same
+     * 12-hour table session as the PIN, minus the typing. `occupied` is an
+     * answer, as for the PIN; every miss — unknown, lost, archived — is one
+     * refusal sentence from the server.
+     */
+    stationBadge: async (payload: StationBadgePayload): Promise<BindResult> => {
+        const data = await api.post<unknown>('/api/v1/auth/station-badge', payload);
+        return validate(StationLoginEnvelope, data, 'auth/station-badge').data;
     },
 
     /** Whether this account has a table PIN, and since when. */

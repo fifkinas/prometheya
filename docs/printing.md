@@ -688,3 +688,30 @@ is typed, and shows its state within twenty seconds); `^XGET,CONFIG` is not read
 the card; and the status command is the EZPL manual's for the UES models, not yet read off a
 machine on this network — a wrong guess there can only read `unknown`, which refuses
 nothing. The first network card's «Тестовий друк» is the check.
+
+## The badge sticker («Т-1»)
+
+A badge is the `badge` label kind (`core/printer_registry.BADGE_KIND`) on the
+machine that prints the people sticker — the 30 × 20 roll. The migration points
+the kind at whatever `people` points at (`docs/database.md`).
+
+- **The layout** (`label_render.badge_items`): the QR centred, the name
+  centred under it in font D, the block centred on the label with the full
+  quiet zone above the symbol and below the name. The module is the largest
+  that fits, never below the 0.5 mm floor a wedge scanner reads
+  (`QR_MIN_MUL`); on 30 × 20 that is a 10.5 mm version-1 symbol (twenty-five
+  digits fit version 1 at error correction M). A name too long for the line is
+  shortened to the surname and initials, then cut (`badge_name`). A roll too
+  small for the symbol is refused before anything prints: «Наклейка занадто
+  мала для бейджа. Перевірте розміри в картці принтера.»
+- **Digits, numeric mode.** The QR is the same numeric mode as the unit label
+  (`UNIT_QR_RENDER` decides native or bitmap for both), so the printer verdict
+  of «З-0» covers the badge, and a Ukrainian keyboard layout cannot mangle what
+  the scanner types.
+- **Nothing but the name.** No payroll number, no post: the sticker is a key,
+  and what identifies the account is the code, which is never printed in
+  words.
+- **Printed, then written.** The issue waits for the sticker to leave the queue
+  (`print_and_wait`); a printer that refuses or fails leaves no badge row, so
+  no code exists that nobody holds. The run is journalled as «Бейдж: {ПІБ}» in
+  the print log, without the code.

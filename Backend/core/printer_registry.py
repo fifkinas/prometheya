@@ -141,6 +141,7 @@ BUILTIN_PRINTERS: dict[str, PrinterRecord] = {
 # out of `label_runs` («П-0») — and a read module may not import the print one,
 # so it lives here, in the module both already depend on.
 UNIT_QR_KIND = "unit_qr"
+BADGE_KIND = "badge"
 
 BUILTIN_LABEL_KINDS: dict[str, LabelKindRecord] = {
     "people": LabelKindRecord("people", "Етикетки працівників", "people", 1),
@@ -154,6 +155,10 @@ BUILTIN_LABEL_KINDS: dict[str, LabelKindRecord] = {
     # roll off whichever card the kind resolves to. The «З-1» migration seeds the
     # identical row; the two have to agree, the file is only the floor.
     UNIT_QR_KIND: LabelKindRecord(UNIT_QR_KIND, "Етикетка виробу", "spec", 5),
+    # A person's badge («Т-1», 03.10.2026): the QR that seats them at a table.
+    # On the people roll, 30 x 20, the one the plant already buys; a8d3f1c6e529
+    # seeds the row on whichever machine prints the people sticker.
+    BADGE_KIND: LabelKindRecord(BADGE_KIND, "Бейдж працівника", "people", 6),
 }
 
 _printers: dict[str, PrinterRecord] = dict(BUILTIN_PRINTERS)

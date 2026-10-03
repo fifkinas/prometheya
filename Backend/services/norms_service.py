@@ -273,6 +273,16 @@ def _task_block(
     }
 
 
+# The clock's money fields. A wall and a table tablet are shared screens, and
+# money opens on the person's own phone only («Т-1», the cabinet's premium line).
+CLOCK_MONEY_KEYS = frozenset({"bonus_kopecks", "rate_missing"})
+
+
+def clock_without_money(clock: dict[str, Any]) -> dict[str, Any]:
+    """The clock a shared screen may draw: the time and the units, no hryvnia."""
+    return {key: value for key, value in clock.items() if key not in CLOCK_MONEY_KEYS}
+
+
 def _clock_view(
     clock: NormClock | None,
     block: NormTask | None,
