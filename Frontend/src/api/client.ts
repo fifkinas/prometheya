@@ -1,7 +1,8 @@
 import { log } from '@/lib/log';
 
 // STAGE 6: take the base URL from the environment (http://localhost:8000 locally, the server IP in production)
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
+// Exported for `upload.ts`, the one transport that cannot be a fetch.
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 
 // `headers` is narrowed to a plain record: HeadersInit also admits arrays,
 // and spreading an array into an object yields numeric indices, not headers.
@@ -188,6 +189,16 @@ function isSessionDeath(endpoint: string, status: number): boolean {
     if (status !== 401) return false;
     const path = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
     return !PUBLIC_401_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+/**
+ * The same notice for a transport that does not go through `fetchClient` —
+ * the XMLHttpRequest upload in `upload.ts`, which exists only because fetch
+ * reports no upload progress. Without it a 401 there would leave the panel
+ * believing it was still signed in.
+ */
+export function noticeSessionDeath(endpoint: string, status: number): void {
+    if (isSessionDeath(endpoint, status)) sessionExpiredHandler?.();
 }
 
 async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Promise<T> {

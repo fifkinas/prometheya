@@ -1,9 +1,12 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { PendingJob, PendingState } from '@/api/catalog.api';
 import { ApiError } from '@/api/client';
+import { UploadCancelledError, type UploadProgress } from '@/api/upload';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
 import { MediaPanel } from './MediaPanel';
@@ -17,6 +20,10 @@ vi.mock('@/api/catalog.api', async () => {
             uploadModel: vi.fn(),
             uploadModelThumb: vi.fn(),
             deleteMedia: vi.fn(),
+            getPending: vi.fn(),
+            uploadPending: vi.fn(),
+            confirmPending: vi.fn(),
+            deletePending: vi.fn(),
         },
     };
 });
@@ -70,24 +77,62 @@ const THUMB_STORED = {
     data: { kind: 'model3d', v: 'bbb', thumb_v: 'ccc', byte_size: 4612768, report: {} },
 };
 
+/** Nothing queued, the worker alive, no model on the floor yet. */
+const NOTHING_WAITS: PendingState = { job: null, worker_alive: true, live: null };
+
 function show(props: Partial<React.ComponentProps<typeof MediaPanel>> = {}) {
     const onChanged = vi.fn();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-        <ToastProvider>
-            <ConfirmProvider>
-                <MediaPanel
-                    ownerKind="battery"
-                    ownerId={12}
-                    label="PRO-6S3P-21700-50S-01"
-                    media={NO_MEDIA}
-                    canManage
-                    onChanged={onChanged}
-                    {...props}
-                />
-            </ConfirmProvider>
-        </ToastProvider>,
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <ConfirmProvider>
+                    <MediaPanel
+                        ownerKind="battery"
+                        ownerId={12}
+                        label="PRO-6S3P-21700-50S-01"
+                        media={NO_MEDIA}
+                        canManage
+                        onChanged={onChanged}
+                        {...props}
+                    />
+                </ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>,
     );
     return { onChanged };
+}
+
+/** A queued job as the route answers it; each test overrides what it is about. */
+function aJob(overrides: Partial<PendingJob>): PendingJob {
+    return {
+        id: 41,
+        status: 'queued',
+        original_name: 'export.glb',
+        size_in: 145_808_700,
+        created_at: '2026-10-03T09:00:00Z',
+        started_at: null,
+        finished_at: null,
+        attempts: 0,
+        report: null,
+        uploaded_by_name: 'Програміст Д.',
+        size_out: null,
+        sha256: null,
+        v: null,
+        layers: null,
+        ...overrides,
+    };
+}
+
+function waiting(job: PendingJob, rest: Partial<PendingState> = {}): PendingState {
+    return { ...NOTHING_WAITS, job, ...rest };
+}
+
+/** A file the panel must route by size — the size is all the panel reads. */
+function aBigModel(bytes = 7 * 1024 * 1024): File {
+    const file = new File(['glTF'], 'export.glb', { type: 'model/gltf-binary' });
+    Object.defineProperty(file, 'size', { value: bytes });
+    return file;
 }
 
 /** A .glb the picker will hand over. Its bytes are never read by the panel. */
@@ -95,6 +140,7 @@ const aModel = () => new File(['glTF'], 'pack.glb', { type: 'model/gltf-binary' 
 
 beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(catalogApi.getPending).mockResolvedValue(NOTHING_WAITS);
 });
 
 describe('MediaPanel', () => {
@@ -215,5 +261,269 @@ describe('MediaPanel', () => {
         await screen.findByTestId('viewer');
 
         expect(catalogApi.uploadModelThumb).not.toHaveBeenCalled();
+    });
+});
+
+describe('MediaPanel — the server queue («Р-25»)', () => {
+    it('never reads the queue for somebody who may only look', () => {
+        // The routes answer 403 to them; a request that can only fail is not made.
+        show({ canManage: false });
+        expect(catalogApi.getPending).not.toHaveBeenCalled();
+    });
+
+    it('says the floor has no model yet when nothing waits', async () => {
+        show();
+        expect(await screen.findByText('На столах: моделі ще немає')).toBeInTheDocument();
+    });
+
+    it('names the live model, who uploaded it and who confirmed it', async () => {
+        vi.mocked(catalogApi.getPending).mockResolvedValue({
+            ...NOTHING_WAITS,
+            live: {
+                sha256: 'a'.repeat(64),
+                byte_size: 4_605_292,
+                uploaded_by_name: 'Програміст Д.',
+                updated_at: '2026-10-03T09:00:00Z',
+                confirmed_at: '2026-10-03T09:30:00Z',
+                confirmed_by_name: 'Директор О.',
+            },
+        });
+        show();
+
+        expect(
+            await screen.findByText(
+                'На столах зараз: 4,4 МБ від 03.10.2026, завантажив Програміст Д., підтвердив Директор О. о 12:30',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('gives a failed read its own line and a way to read again', async () => {
+        vi.mocked(catalogApi.getPending).mockRejectedValue(new Error('Немає мережі'));
+        show();
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Стан черги не прочитано: Немає мережі',
+        );
+        expect(screen.getByRole('button', { name: 'Прочитати ще раз' })).toBeInTheDocument();
+    });
+
+    it('says the worker is not answering while a job waits for it', async () => {
+        vi.mocked(catalogApi.getPending).mockResolvedValue(
+            waiting(aJob({ status: 'queued' }), { worker_alive: false }),
+        );
+        show();
+
+        expect(await screen.findByText(/У черзі з .+: export\.glb, 139,1 МБ/)).toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent(
+            "Обробник моделей не на зв'язку — завдання чекає; скажіть програмісту",
+        );
+    });
+
+    it('asks before cancelling a queued job, because the file must be sent again', async () => {
+        vi.mocked(catalogApi.getPending).mockResolvedValue(waiting(aJob({ status: 'queued' })));
+        vi.mocked(catalogApi.deletePending).mockResolvedValue({});
+        show();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Скасувати стиснення' }));
+        expect(await screen.findByText('Скасувати стиснення?')).toBeInTheDocument();
+        expect(catalogApi.deletePending).not.toHaveBeenCalled();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Видалити' }));
+        await waitFor(() => expect(catalogApi.deletePending).toHaveBeenCalledWith('battery', 12));
+    });
+
+    it('names the pass the worker is on', async () => {
+        vi.mocked(catalogApi.getPending).mockResolvedValue(
+            waiting(
+                aJob({
+                    status: 'processing',
+                    started_at: new Date(Date.now() - 5 * 60_000 - 1_000).toISOString(),
+                    attempts: 1,
+                    report: { progress: { step: 3, of: 7, name: 'prune', label: 'зайве' } },
+                }),
+            ),
+        );
+        show();
+
+        expect(
+            await screen.findByText('Стискається: крок 3 з 7 — зайве, 5 хв'),
+        ).toBeInTheDocument();
+    });
+
+    const READY = aJob({
+        status: 'ready',
+        started_at: '2026-10-03T09:01:00Z',
+        finished_at: '2026-10-03T09:04:00Z',
+        attempts: 1,
+        report: { mesh_nodes: 245, triangles: 271_088 },
+        size_out: 4_605_292,
+        sha256: 'b'.repeat(64),
+        v: 'bbbbbbbbbbbbbbbb',
+    });
+
+    it('reports only what the worker measured on a ready job', async () => {
+        vi.mocked(catalogApi.getPending).mockResolvedValue(waiting(READY));
+        show();
+
+        expect(
+            await screen.findByText('Готово: 139,1 → 4,4 МБ, 245 деталей, 271 088 трикутників'),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'export.glb · завантажив Програміст Д.. На столах її не видно, доки ви не підтвердите.',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('previews the pending file and never turns it into the card picture', async () => {
+        // A snapshot of the pending model would become the LIVE model's
+        // picture — the floor would see a model nobody confirmed.
+        vi.mocked(catalogApi.getPending).mockResolvedValue(waiting(READY));
+        show();
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Переглянути оброблену модель' }),
+        );
+
+        expect(await screen.findByTestId('viewer')).toHaveTextContent(
+            '/api/v1/catalog/battery/12/model3d/pending/file?v=bbbbbbbbbbbbbbbb',
+        );
+        expect(catalogApi.uploadModelThumb).not.toHaveBeenCalled();
+    });
+
+    it('puts the model on the card on «Підтвердити» and refreshes the card', async () => {
+        vi.mocked(catalogApi.getPending).mockResolvedValue(waiting(READY));
+        vi.mocked(catalogApi.confirmPending).mockResolvedValue(ACCEPTED);
+        const { onChanged } = show();
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Підтвердити — показувати на столах' }),
+        );
+
+        await waitFor(() => expect(catalogApi.confirmPending).toHaveBeenCalledWith('battery', 12));
+        await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    });
+
+    it('asks before throwing away a compressed model', async () => {
+        vi.mocked(catalogApi.getPending).mockResolvedValue(waiting(READY));
+        show();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Видалити' }));
+
+        expect(await screen.findByText('Видалити оброблену модель?')).toBeInTheDocument();
+        expect(screen.getByText('Повторне завантаження займе кілька хвилин.')).toBeInTheDocument();
+        expect(catalogApi.deletePending).not.toHaveBeenCalled();
+    });
+
+    it('shows the refusal of a failed job and removes it without a question', async () => {
+        // Nothing of value is lost by deleting a failure, so nothing is asked.
+        const refusal =
+            "Серверу не вистачило пам'яті (3 ГБ) на кроці «текстури 512» — експортуйте без зайвих текстур або стисніть на своєму ПК (scripts/model-pipeline)";
+        vi.mocked(catalogApi.getPending).mockResolvedValue(
+            waiting(
+                aJob({
+                    status: 'failed',
+                    finished_at: '2026-10-03T09:04:00Z',
+                    report: { refusal },
+                }),
+            ),
+        );
+        vi.mocked(catalogApi.deletePending).mockResolvedValue({});
+        show();
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(`Не вдалося: ${refusal}`);
+        await userEvent.click(screen.getByRole('button', { name: 'Видалити' }));
+
+        await waitFor(() => expect(catalogApi.deletePending).toHaveBeenCalledWith('battery', 12));
+        expect(screen.queryByText('Видалити оброблену модель?')).toBeNull();
+    });
+
+    it('keeps a file of 6 MB or less on the old door', async () => {
+        vi.mocked(catalogApi.uploadModel).mockResolvedValueOnce(ACCEPTED);
+        show();
+
+        await userEvent.upload(
+            screen.getByLabelText('3D-модель картки каталогу'),
+            aBigModel(6 * 1024 * 1024),
+        );
+
+        await waitFor(() => expect(catalogApi.uploadModel).toHaveBeenCalled());
+        expect(catalogApi.uploadPending).not.toHaveBeenCalled();
+    });
+
+    it('sends a bigger file to the queue with a bar, then shows the queued job', async () => {
+        let report: ((progress: UploadProgress) => void) | undefined;
+        let finish: ((state: PendingState) => void) | undefined;
+        vi.mocked(catalogApi.uploadPending).mockImplementation(
+            (_kind, _id, _file, options) =>
+                new Promise<PendingState>((resolve) => {
+                    report = options?.onProgress;
+                    finish = resolve;
+                }),
+        );
+        show();
+        await screen.findByText('На столах: моделі ще немає');
+
+        const file = aBigModel();
+        await userEvent.upload(screen.getByLabelText('3D-модель картки каталогу'), file);
+
+        expect(catalogApi.uploadModel).not.toHaveBeenCalled();
+        expect(catalogApi.uploadPending).toHaveBeenCalledWith(
+            'battery',
+            12,
+            file,
+            expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        );
+        expect(
+            screen.getByText(
+                'export.glb: 7,0 МБ — модель стиснеться на сервері (кілька хвилин), потім ви її підтвердите',
+            ),
+        ).toBeInTheDocument();
+
+        report?.({ sent: 1024 * 1024, total: 7 * 1024 * 1024 });
+        expect(await screen.findByText('Надсилання: 1,0 з 7,0 МБ')).toBeInTheDocument();
+        expect(screen.getByRole('progressbar', { name: 'Надсилання моделі' })).toHaveAttribute(
+            'aria-valuenow',
+            '14',
+        );
+
+        vi.mocked(catalogApi.getPending).mockResolvedValue(waiting(aJob({ status: 'queued' })));
+        finish?.(waiting(aJob({ status: 'queued' })));
+
+        expect(await screen.findByText(/У черзі з .+: export\.glb/)).toBeInTheDocument();
+        expect(screen.queryByRole('progressbar')).toBeNull();
+    });
+
+    it('stops the transfer on «Скасувати надсилання» and says nothing about it', async () => {
+        vi.mocked(catalogApi.uploadPending).mockImplementation(
+            (_kind, _id, _file, options) =>
+                new Promise<PendingState>((_resolve, reject) => {
+                    options?.signal?.addEventListener('abort', () =>
+                        reject(new UploadCancelledError()),
+                    );
+                }),
+        );
+        show();
+        await screen.findByText('На столах: моделі ще немає');
+
+        await userEvent.upload(screen.getByLabelText('3D-модель картки каталогу'), aBigModel());
+        await userEvent.click(screen.getByRole('button', { name: 'Скасувати надсилання' }));
+
+        await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());
+        expect(screen.queryByText('Надсилання скасовано')).toBeNull();
+    });
+
+    it('toasts the server sentence when the queue refuses the file', async () => {
+        const sentence =
+            'Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb — не .gltf з папкою і не .obj';
+        vi.mocked(catalogApi.uploadPending).mockRejectedValue(
+            new ApiError(422, { detail: sentence }),
+        );
+        show();
+        await screen.findByText('На столах: моделі ще немає');
+
+        await userEvent.upload(screen.getByLabelText('3D-модель картки каталогу'), aBigModel());
+
+        expect(await screen.findByText(sentence)).toBeInTheDocument();
     });
 });

@@ -3,21 +3,39 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     catalogApi,
     catalogMediaUrl,
+    catalogPendingUrl,
     catalogThumbUrl,
+    looksLikeGlb,
     MAX_MODEL_BYTES,
+    MAX_MODEL_UPLOAD_BYTES,
     MODEL_TOO_LARGE,
+    modelUploadTooLarge,
+    NOT_A_GLB,
 } from './catalog.api';
 import { ApiError } from './client';
+import { MODEL_UPLOAD_DEADLINE_MS } from './upload';
 
 vi.mock('./client', async () => {
     const actual = await vi.importActual<typeof import('./client')>('./client');
     return {
         ...actual,
-        api: { ...actual.api, upload: vi.fn(), delete: vi.fn() },
+        api: {
+            ...actual.api,
+            upload: vi.fn(),
+            delete: vi.fn(),
+            get: vi.fn(),
+            post: vi.fn(),
+        },
     };
 });
 
+vi.mock('./upload', async () => {
+    const actual = await vi.importActual<typeof import('./upload')>('./upload');
+    return { ...actual, xhrUpload: vi.fn() };
+});
+
 const { api } = await import('./client');
+const { xhrUpload } = await import('./upload');
 const upload = vi.mocked(api.upload);
 
 const ACCEPTED = {
@@ -175,5 +193,94 @@ describe('the other three writes', () => {
     it('deletes one kind at a time', () => {
         void catalogApi.deleteMedia('cell', 9, 'photo');
         expect(api.delete).toHaveBeenCalledWith('/api/v1/catalog/cell/9/photo');
+    });
+});
+
+/** The twelve bytes of a binary glTF header: «glTF», version, total length. */
+function glbHeader(version = 2): Uint8Array<ArrayBuffer> {
+    return new Uint8Array([0x67, 0x6c, 0x54, 0x46, version, 0, 0, 0, 12, 0, 0, 0]);
+}
+
+const NOTHING_WAITS = { job: null, worker_alive: true, live: null };
+
+describe('the big door («Р-25»)', () => {
+    it('knows a binary glTF 2.0 header from anything else', async () => {
+        expect(await looksLikeGlb(new Blob([glbHeader()]))).toBe(true);
+        expect(await looksLikeGlb(new Blob([glbHeader(1)]))).toBe(false);
+        expect(await looksLikeGlb(new Blob(['{"asset":{"version":"2.0"}}']))).toBe(false);
+        expect(await looksLikeGlb(new Blob(['glTF']))).toBe(false);
+    });
+
+    it('refuses a file over 500 MB with the server sentence and sends nothing', async () => {
+        const tooBig = new File([glbHeader()], 'export.glb');
+        Object.defineProperty(tooBig, 'size', { value: MAX_MODEL_UPLOAD_BYTES + 1 });
+
+        const refusal = await catalogApi
+            .uploadPending('battery', 12, tooBig)
+            .catch((error: unknown) => error);
+
+        expect(refusal).toBeInstanceOf(ApiError);
+        expect((refusal as ApiError).status).toBe(413);
+        expect((refusal as ApiError).message).toBe(modelUploadTooLarge(MAX_MODEL_UPLOAD_BYTES + 1));
+        expect((refusal as ApiError).message).toBe(
+            'Файл 500,0 МБ — більше за 500 МБ. Експортуйте модель без зайвих вузлів або стисніть на ПК (scripts/model-pipeline).',
+        );
+        expect(xhrUpload).not.toHaveBeenCalled();
+    });
+
+    it('refuses a file that is not binary glTF before a byte leaves', async () => {
+        // A .gltf renamed to .glb would otherwise ride the Wi-Fi for minutes
+        // only to be refused by the header check at the far end.
+        const renamed = new File(['{"asset":{"version":"2.0"}}'], 'export.glb');
+
+        const refusal = await catalogApi
+            .uploadPending('battery', 12, renamed)
+            .catch((error: unknown) => error);
+
+        expect((refusal as ApiError).status).toBe(422);
+        expect((refusal as ApiError).message).toBe(NOT_A_GLB);
+        expect(xhrUpload).not.toHaveBeenCalled();
+    });
+
+    it('sends the raw body as a PUT that names the file', async () => {
+        vi.mocked(xhrUpload).mockResolvedValueOnce({ status: 'ok', data: NOTHING_WAITS });
+        const file = new File([glbHeader()], 'пак 6S3P.glb');
+        const signal = new AbortController().signal;
+
+        const state = await catalogApi.uploadPending('battery', 12, file, { signal });
+
+        expect(xhrUpload).toHaveBeenCalledWith(
+            '/api/v1/catalog/battery/12/model3d/pending?name=%D0%BF%D0%B0%D0%BA%206S3P.glb',
+            file,
+            expect.objectContaining({
+                method: 'PUT',
+                contentType: 'model/gltf-binary',
+                signal,
+                timeoutMs: MODEL_UPLOAD_DEADLINE_MS,
+            }),
+        );
+        expect(state).toEqual(NOTHING_WAITS);
+    });
+
+    it('reads the pending state off the envelope', async () => {
+        vi.mocked(api.get).mockResolvedValueOnce({ status: 'ok', data: NOTHING_WAITS });
+
+        await expect(catalogApi.getPending('cell', 3)).resolves.toEqual(NOTHING_WAITS);
+        expect(api.get).toHaveBeenCalledWith('/api/v1/catalog/cell/3/model3d/pending');
+    });
+
+    it('confirms and deletes on the job routes, never on the live file', () => {
+        vi.mocked(api.post).mockResolvedValueOnce(ACCEPTED);
+        void catalogApi.confirmPending('battery', 12);
+        void catalogApi.deletePending('battery', 12);
+
+        expect(api.post).toHaveBeenCalledWith('/api/v1/catalog/battery/12/model3d/pending/confirm');
+        expect(api.delete).toHaveBeenCalledWith('/api/v1/catalog/battery/12/model3d/pending');
+    });
+
+    it('previews a ready job on its own route, behind its digest', () => {
+        expect(catalogPendingUrl('material', 4, 'abc')).toBe(
+            '/api/v1/catalog/material/4/model3d/pending/file?v=abc',
+        );
     });
 });

@@ -21,7 +21,7 @@ Each folder is a screen or a slice of one. The role who sees it is the most
 useful fact about it, so it comes first in the clause.
 
 - `Frontend/src/features/auth` — sign-in for both worker and management, plus the session hooks every screen reads — `UnifiedLogin`, `useWorkerAuth`, `useManagementSession`
-- `Frontend/src/features/catalog-media` — catalogue photos and the 3D viewer, opened from the control panel — `MediaPanel`, `ModelViewer`, `useModelScene`
+- `Frontend/src/features/catalog-media` — catalogue photos and the 3D viewer, opened from the control panel — `MediaPanel`, `ModelViewer`, `useModelScene`; the server queue for a model over 6 MB («Р-25») `ModelQueueBlock`, `useModelQueue`
 - `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Журнал» hangs off here, «Пристрої» and «Замовлення» among them — `ControlPanel`, `GlobalSearch`, `nav`, `DevicesTab`, the table tablets' group `TabletGroup` («Т-2b»), `OrdersTab`, `StationPrintersCard`, the network-printer card `NetworkPrinterDialog`, the assembly pick-mode switch `PickModeForm`, the write-off-by-scan switch `ScanWriteOffCard`
 - `Frontend/src/features/foreman` — the foreman's shift, roster and battery queries and mutations, no screens of its own — `foremanQueries`, `foremanMutations`
 - `Frontend/src/features/hall` — «Схема залу», the hall plan: tables where they stand and who sits at them, arranged by whoever manages the floor — `HallPlan`, `HallCanvas`, `hallCodes`
@@ -69,6 +69,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Frontend/src/api/staff.api.ts` — registering people and printing labels for them — `staffApi`, `SpecializationSchema`, `ManagedSpecializationSchema`
 - `Frontend/src/api/stats.api.ts` — the worker's own counters on the cabinet's first screen — `statsApi`, `WorkerStatsSchema`, `WorkSummarySchema`
 - `Frontend/src/api/uiSettings.schema.ts` — the per-account screen preferences the server keeps — `UiSettingsSchema`
+- `Frontend/src/api/upload.ts` — the one upload that reports progress: `XMLHttpRequest`, because `fetch` has none («Р-25») — `xhrUpload`, `UploadCancelledError`, `MODEL_UPLOAD_DEADLINE_MS`
 - `Frontend/src/api/validate.ts` — report-only runtime validation of every response, and it strips unknown keys — `validate`, `validateList`
 - `Frontend/src/api/viewAs.api.ts` — the read-only «очима іншого» mode — `viewAsApi`, `ViewAsSchema`
 - `Frontend/src/api/workerPhotos.api.ts` — builds a photo URL and fetches nothing — `workerPhotoUrl`, `workerPhotoSourceUrl`, `WorkerPhotoSize`

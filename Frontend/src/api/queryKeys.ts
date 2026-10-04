@@ -575,3 +575,15 @@ export const orderKeys = {
     /** The warehouse's «До замовлення» list — under `orders` so an order change refreshes it. */
     arrivals: () => ['orders', 'arrivals'] as const,
 };
+
+/**
+ * A catalogue card's queued 3D model («Р-25», 04.10.2026).
+ *
+ * One key per card: the panel polls it while the worker compresses, and the
+ * upload, the confirm and the delete each write or invalidate exactly it.
+ */
+export const catalogKeys = {
+    all: ['catalog'] as const,
+    pending: (ownerKind: string, ownerId: number) =>
+        ['catalog', 'pending', ownerKind, ownerId] as const,
+};

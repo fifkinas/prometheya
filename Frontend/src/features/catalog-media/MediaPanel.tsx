@@ -3,6 +3,7 @@ import React, { lazy, Suspense, useCallback, useRef, useState } from 'react';
 import {
     catalogApi,
     catalogMediaUrl,
+    MAX_MODEL_BYTES,
     MODEL_ACCEPT,
     PHOTO_ACCEPT,
     type CatalogLayer,
@@ -13,6 +14,9 @@ import {
 import { ApiError } from '../../api/client';
 import { Button, Collapsible, useConfirm, useToast } from '../../components/ui';
 import { CatalogThumb } from '../../components/ui/CatalogThumb';
+
+import { ModelQueueBlock } from './ModelQueue';
+import { useModelQueue } from './useModelQueue';
 
 // three.js is about 160 KB gzipped and none of it is needed to edit a label
 // line, so it arrives when somebody asks to look at the model and not before.
@@ -107,6 +111,10 @@ export function MediaPanel({
     const [report, setReport] = useState<UploadReport | null>(null);
     const [layers, setLayers] = useState<CatalogLayer[] | null>(null);
     const [viewing, setViewing] = useState(false);
+    // A file over 6 MB goes to the server's queue («Р-25»); the panel shows its
+    // transfer, its state, and what the floor still sees meanwhile.
+    const queue = useModelQueue(ownerKind, ownerId, canManage);
+    const modelBusy = busy !== null || queue.uploading !== null;
 
     const photoSrc = catalogMediaUrl(ownerKind, ownerId, 'photo', media?.photo, 'thumb');
     const modelSrc = catalogMediaUrl(ownerKind, ownerId, 'model3d', media?.model3d_thumb, 'thumb');
@@ -160,6 +168,16 @@ export function MediaPanel({
         } finally {
             setBusy(null);
         }
+    };
+
+    /**
+     * The model slot's two doors (owner, 03.10.2026): a ready file up to 6 MB
+     * goes up as it always has and is on the card at once; anything bigger is
+     * compressed by the server and waits for «Підтвердити».
+     */
+    const pickModel = (file: File) => {
+        if (file.size <= MAX_MODEL_BYTES) void send('model3d', file);
+        else queue.start(file);
     };
 
     const remove = async (kind: 'photo' | 'model3d') => {
@@ -240,7 +258,7 @@ export function MediaPanel({
                                 <Button
                                     variant="secondary"
                                     size="sm"
-                                    disabled={busy !== null}
+                                    disabled={modelBusy}
                                     onClick={() => modelInput.current?.click()}
                                 >
                                     {media?.model3d ? 'Замінити модель' : 'Завантажити модель'}
@@ -249,7 +267,7 @@ export function MediaPanel({
                                     <Button
                                         variant="ghost"
                                         size="sm"
-                                        disabled={busy !== null}
+                                        disabled={modelBusy}
                                         onClick={() => void remove('model3d')}
                                     >
                                         Видалити модель
@@ -300,11 +318,25 @@ export function MediaPanel({
                 )}
 
                 {canManage && (
+                    <ModelQueueBlock
+                        ownerKind={ownerKind}
+                        ownerId={ownerId}
+                        queue={queue}
+                        onChanged={onChanged}
+                    />
+                )}
+
+                {canManage && (
                     <Collapsible
                         title="Як підготувати модель"
                         storageKey="catalog_media_pipeline_help"
                     >
                         <div className="flex flex-col gap-2 text-xs text-ink-muted">
+                            <p>
+                                Файл до 500 МБ можна завантажити й без цих кроків: сервер виконає ті
+                                самі проходи, покаже результат, і на столах модель з'явиться після
+                                «Підтвердити». Файл до 6 МБ стає на картку одразу.
+                            </p>
                             <p>
                                 Експортуйте лише зібраний пакет у .glb з вбудованими текстурами,
                                 потім проженіть його через шість кроків:
@@ -353,7 +385,7 @@ export function MediaPanel({
                 onChange={(event) => {
                     const file = event.target.files?.[0];
                     event.target.value = '';
-                    if (file) void send('model3d', file);
+                    if (file) pickModel(file);
                 }}
             />
         </div>

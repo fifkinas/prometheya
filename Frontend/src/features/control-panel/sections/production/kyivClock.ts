@@ -44,3 +44,17 @@ export function kyivDayClock(iso: string | null | undefined): string {
     const at = parse(iso);
     return at ? `${DAY.format(at)} о ${TIME.format(at)}` : iso;
 }
+
+const DATE = new Intl.DateTimeFormat('uk-UA', {
+    timeZone: 'Europe/Kyiv',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+});
+
+/** «04.10.2026» — the Kyiv date with the year, for a fact that may be months old. */
+export function kyivDate(iso: string | null | undefined): string {
+    if (!iso) return '—';
+    const at = parse(iso);
+    return at ? DATE.format(at) : iso;
+}

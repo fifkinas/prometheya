@@ -15,7 +15,8 @@
 
 import { z } from 'zod';
 
-import { api, MAX_UPLOAD_BYTES } from './client';
+import { api, ApiError, MAX_UPLOAD_BYTES } from './client';
+import { MODEL_UPLOAD_DEADLINE_MS, type UploadProgress, xhrUpload } from './upload';
 
 /** Which catalogue the card belongs to. Matches the route's own path segment. */
 export type CatalogOwnerKind = 'battery' | 'cell' | 'material';
@@ -101,6 +102,130 @@ export const PHOTO_TOO_LARGE = 'Файл завеликий — оберіть �
 /** What the file picker offers for each kind, so two screens cannot disagree. */
 export const PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp';
 export const MODEL_ACCEPT = '.glb,model/gltf-binary';
+
+/**
+ * The big door's ceiling — a raw export the server compresses itself («Р-25»).
+ *
+ * Copied from `MAX_MODEL_UPLOAD_BYTES` in `Backend/services/model_jobs.py` for
+ * the same reason `MAX_MODEL_BYTES` is: the browser refuses before it sends a
+ * byte, and both sides describe the same file in the same words.
+ */
+export const MAX_MODEL_UPLOAD_BYTES = 500 * 1024 * 1024;
+
+/** «145,8» — the server's `_megabytes`: MiB to one decimal, a comma. */
+export function megabytes(byteCount: number): string {
+    return (byteCount / (1024 * 1024)).toFixed(1).replace('.', ',');
+}
+
+/** The server's `upload_too_large_refusal`, word for word. */
+export function modelUploadTooLarge(byteCount: number): string {
+    return (
+        `Файл ${megabytes(byteCount)} МБ — більше за 500 МБ. Експортуйте модель без зайвих ` +
+        'вузлів або стисніть на ПК (scripts/model-pipeline).'
+    );
+}
+
+/** The server's `NOT_A_GLB_REFUSAL`, so a file refused here reads as it would there. */
+export const NOT_A_GLB =
+    'Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb — не .gltf з папкою і не .obj';
+
+/**
+ * Whether the first twelve bytes are a binary glTF 2.0 header — the magic
+ * `glTF` and a little-endian version 2.
+ *
+ * Read before a 500 MB upload starts, so a `.gltf` renamed to `.glb` or an
+ * `.obj` is refused in a second rather than after ten minutes on the Wi-Fi.
+ * The server checks the same header again; this is only the early word.
+ */
+export async function looksLikeGlb(file: Blob): Promise<boolean> {
+    if (file.size < 12) return false;
+    const head = new DataView(await file.slice(0, 12).arrayBuffer());
+    // 0x46546C67 is «glTF» read as a little-endian uint32.
+    return head.getUint32(0, true) === 0x46546c67 && head.getUint32(4, true) === 2;
+}
+
+/** The step the worker is on, written before each of the seven passes. */
+export const JobProgressSchema = z.object({
+    step: z.number(),
+    of: z.number(),
+    name: z.string(),
+    label: z.string(),
+});
+
+/**
+ * The worker's notes on a job — the progress while it runs, the measurements
+ * when it is ready, the refusal sentence when it failed. Every field is
+ * optional because each state writes a different subset.
+ */
+export const JobReportSchema = z.object({
+    progress: JobProgressSchema.optional(),
+    steps: z.array(z.object({ name: z.string(), seconds: z.number() })).optional(),
+    refusal: z.string().optional(),
+    triangles: z.number().optional(),
+    mesh_nodes: z.number().optional(),
+    size_in: z.number().optional(),
+    size_out: z.number().optional(),
+    seconds: z.number().optional(),
+    tool: z.string().optional(),
+});
+
+export type JobReport = z.infer<typeof JobReportSchema>;
+
+export const PendingJobSchema = z.object({
+    id: z.number(),
+    status: z.enum(['queued', 'processing', 'ready', 'failed']),
+    original_name: z.string(),
+    size_in: z.number(),
+    created_at: z.string().nullable(),
+    started_at: z.string().nullable(),
+    finished_at: z.string().nullable(),
+    attempts: z.number(),
+    report: JobReportSchema.nullable(),
+    uploaded_by_name: z.string(),
+    size_out: z.number().nullable(),
+    sha256: z.string().nullable(),
+    v: z.string().nullable(),
+    layers: z.array(CatalogLayerSchema).nullable(),
+});
+
+export type PendingJob = z.infer<typeof PendingJobSchema>;
+
+/** What the floor sees now — the confirmed model, or the one the 6 MB door stored. */
+export const PendingLiveSchema = z.object({
+    sha256: z.string(),
+    byte_size: z.number(),
+    uploaded_by_name: z.string(),
+    updated_at: z.string().nullable(),
+    confirmed_at: z.string().nullable(),
+    confirmed_by_name: z.string().nullable(),
+});
+
+export type PendingLive = z.infer<typeof PendingLiveSchema>;
+
+export const PendingStateSchema = z.object({
+    job: PendingJobSchema.nullable(),
+    worker_alive: z.boolean(),
+    live: PendingLiveSchema.nullable(),
+});
+
+export type PendingState = z.infer<typeof PendingStateSchema>;
+
+const PendingResultSchema = z.object({ status: z.string(), data: PendingStateSchema });
+
+/**
+ * The compressed file of a `ready` job, for the preview.
+ *
+ * Its own route rather than `catalogMediaUrl`: a pending model is never in
+ * `catalog_media`, so the floor's reader cannot reach it. The digest makes
+ * the answer immutable exactly as the live file's is.
+ */
+export function catalogPendingUrl(
+    ownerKind: CatalogOwnerKind,
+    ownerId: number,
+    version: string,
+): string {
+    return `/api/v1/catalog/${ownerKind}/${ownerId}/model3d/pending/file?v=${version}`;
+}
 
 /**
  * The `<img src>` or the loader URL for one card's file, or undefined.
@@ -203,4 +328,55 @@ export const catalogApi = {
 
     deleteMedia: (ownerKind: CatalogOwnerKind, ownerId: number, kind: CatalogMediaKind) =>
         api.delete<unknown>(`${base(ownerKind, ownerId)}/${kind}`),
+
+    /** The card's queued model, whether the worker answers, and what the floor sees. */
+    getPending: (ownerKind: CatalogOwnerKind, ownerId: number) =>
+        api
+            .get<unknown>(`${base(ownerKind, ownerId)}/model3d/pending`)
+            .then((data) => PendingResultSchema.parse(data).data),
+
+    /**
+     * Send an export of up to 500 MB to the queue — the big door.
+     *
+     * The two refusals the server would give at the cap and at the header are
+     * given here first, before a byte leaves: the size by `file.size`, the
+     * format by the first twelve bytes. The body is raw (no multipart), so the
+     * server streams it straight to its spool.
+     */
+    uploadPending: async (
+        ownerKind: CatalogOwnerKind,
+        ownerId: number,
+        file: File,
+        options: { onProgress?: (progress: UploadProgress) => void; signal?: AbortSignal } = {},
+    ) => {
+        if (file.size > MAX_MODEL_UPLOAD_BYTES) {
+            throw new ApiError(413, { detail: modelUploadTooLarge(file.size) });
+        }
+        if (!(await looksLikeGlb(file))) {
+            throw new ApiError(422, { detail: NOT_A_GLB });
+        }
+        const data = await xhrUpload<unknown>(
+            `${base(ownerKind, ownerId)}/model3d/pending?name=${encodeURIComponent(file.name)}`,
+            file,
+            {
+                method: 'PUT',
+                contentType: 'model/gltf-binary',
+                onProgress: options.onProgress,
+                signal: options.signal,
+                timeoutMs: MODEL_UPLOAD_DEADLINE_MS,
+                tooLarge: modelUploadTooLarge(file.size),
+            },
+        );
+        return PendingResultSchema.parse(data).data;
+    },
+
+    /** Put the ready job on the card — from now on the floor sees it. */
+    confirmPending: (ownerKind: CatalogOwnerKind, ownerId: number) =>
+        api
+            .post<unknown>(`${base(ownerKind, ownerId)}/model3d/pending/confirm`)
+            .then((data) => UploadResultSchema.parse(data)),
+
+    /** Drop the job in any state, with its spool files. */
+    deletePending: (ownerKind: CatalogOwnerKind, ownerId: number) =>
+        api.delete<unknown>(`${base(ownerKind, ownerId)}/model3d/pending`),
 };
