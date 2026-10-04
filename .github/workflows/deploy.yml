@@ -468,7 +468,10 @@ jobs:
           # prefix is the compose project name, which is the directory this
           # checkout happens to sit in, and hardcoding it would break the
           # rollback silently on the one day it is needed.
-          for svc in backend frontend bot; do
+          #
+          # model_worker («Р-25») has no image before its first deploy, so it
+          # takes the «перший деплой» branch exactly once.
+          for svc in backend frontend bot model_worker; do
             NAME=$(echo "$svc" | tr a-z A-Z)
             id=$(docker compose images -q "$svc" 2>/dev/null | head -1)
             repo=""
@@ -630,11 +633,20 @@ jobs:
           # --no-deps so the rollback cannot drag db and redis down with it:
           # they were never part of what broke, and stopping them is the very
           # thing this whole rewrite exists to avoid.
-          for pair in "backend:$PREVIOUS_BACKEND" "frontend:$PREVIOUS_FRONTEND" "bot:$PREVIOUS_BOT"; do
+          for pair in "backend:$PREVIOUS_BACKEND" "frontend:$PREVIOUS_FRONTEND" "bot:$PREVIOUS_BOT" "model_worker:$PREVIOUS_MODEL_WORKER"; do
             repo="${pair#*:}"
             [ -n "$repo" ] && docker tag "${repo}:previous" "${repo}:latest"
           done
           docker compose up -d --no-deps --force-recreate backend frontend bot
+          # The model worker goes back with the others when it has a version to
+          # go back to. On the deploy that introduced it there is none: the
+          # previous backend has no route that queues a job, so the worker is
+          # stopped rather than left polling a schema the rollback is leaving.
+          if [ -n "$PREVIOUS_MODEL_WORKER" ]; then
+            docker compose up -d --no-deps --force-recreate model_worker
+          else
+            docker compose stop model_worker || true
+          fi
 
           back=false
           for i in $(seq 1 30); do

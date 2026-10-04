@@ -633,15 +633,17 @@ async def run_forever() -> None:
     logger.info("[МОДЕЛІ] Обробник 3D-моделей запущено (gltf-transform %s)", CLI_VERSION)
     heartbeat = asyncio.create_task(_beat_forever())
     try:
-        await requeue_orphans()
-        await sweep_spool()
-        last_sweep = time.monotonic()
+        # None = the start-up pass (orphans, sweep) has not succeeded yet. It
+        # sits inside the retry: compose starts this container beside the
+        # backend, not after its migrations, so the first query may meet a
+        # database without the jobs table.
+        last_sweep: float | None = None
         while True:
-            if time.monotonic() - last_sweep >= SWEEP_SECONDS:
-                await requeue_orphans()
-                await sweep_spool()
-                last_sweep = time.monotonic()
             try:
+                if last_sweep is None or time.monotonic() - last_sweep >= SWEEP_SECONDS:
+                    await requeue_orphans()
+                    await sweep_spool()
+                    last_sweep = time.monotonic()
                 worked = await run_one()
             except Exception:
                 # A database blip must not end the process: the next poll retries.

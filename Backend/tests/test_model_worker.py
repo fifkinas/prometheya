@@ -13,6 +13,7 @@ handed the test's session, so every write lands in the transaction the test
 rolls back. The spool is a temporary folder for the same reason.
 """
 
+import asyncio
 import contextlib
 import json
 import os
@@ -590,6 +591,50 @@ async def test_the_sweep_counts_from_now(worker_db, spool):
     tomorrow = datetime.now(UTC) + timedelta(hours=model_worker.FAILED_SPOOL_KEEP_HOURS + 1)
     assert await model_worker.sweep_spool(now=tomorrow) == 1
     assert not path.exists()
+
+
+# --- the loop -----------------------------------------------------------------------------------
+
+
+class _Stop(BaseException):
+    """Escapes the loop's `except Exception` so the test can end it."""
+
+
+async def test_a_start_before_the_migration_is_retried_not_fatal(monkeypatch):
+    """Compose starts the worker beside the backend, not after its migrations
+    (docker-compose.yml), so the start-up pass may meet no jobs table."""
+    calls = {"requeue": 0, "run_one": 0}
+
+    async def requeue() -> int:
+        calls["requeue"] += 1
+        if calls["requeue"] == 1:
+            raise RuntimeError('relation "catalog_media_jobs" does not exist')
+        return 0
+
+    async def sweep() -> int:
+        return 0
+
+    async def run_one() -> bool:
+        calls["run_one"] += 1
+        if calls["run_one"] == 2:
+            raise _Stop
+        return False
+
+    async def idle() -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(model_worker, "init_sentry", lambda: None)
+    monkeypatch.setattr(model_worker, "_beat_forever", idle)
+    monkeypatch.setattr(model_worker, "requeue_orphans", requeue)
+    monkeypatch.setattr(model_worker, "sweep_spool", sweep)
+    monkeypatch.setattr(model_worker, "run_one", run_one)
+    monkeypatch.setattr(model_worker, "POLL_SECONDS", 0)
+
+    with pytest.raises(_Stop):
+        await model_worker.run_forever()
+
+    # The failed start-up pass ran again on the next tick before any job was taken.
+    assert calls == {"requeue": 2, "run_one": 2}
 
 
 # --- the heartbeat ----------------------------------------------------------------------------

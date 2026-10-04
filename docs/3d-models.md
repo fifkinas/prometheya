@@ -33,7 +33,7 @@ scripts/model-pipeline/prepare.sh  6S3P_50S_STR.glb 6s3p.glb
 scripts\model-pipeline\prepare.cmd 6S3P_50S_STR.glb 6s3p.glb
 ```
 
-Seven passes, in this order, through `npx -y @gltf-transform/cli@4.5.0`, which installs nothing permanently:
+Seven passes, in this order, through `npx -y @gltf-transform/cli@4.5.0`, which installs nothing permanently. The server runs the same seven, pinned to the same version — «The server pipeline» below:
 
 ```
 metalrough -> dedup -> prune -> resize --width 512 --height 512 -> webp --quality 80 -> weld -> quantize
@@ -92,6 +92,42 @@ The sentence in the first column is what the director reads, word for word. `…
 | «Сцена в … разів ширша за блок комірок — поруч експортовано розкладку. Експортуйте лише зібраний пакет» | The scene's longest edge over the cell block's, against 4. The owner's first export measured 13; a legitimate pack whose power leads run off to one side is about 2. | Delete the flat preparation layout and export the pack alone — the Blender path at the top of this document. |
 
 `python scripts/check_model.py` prints exactly these sentences, so a file can be argued with before a director ever sees it.
+
+## The server pipeline («Р-25»)
+
+Since 04.10.2026 a model does not have to pass through a PC first. The card's «Медіа» panel has two doors, and which one a file takes is decided by its size alone:
+
+- **Up to 6 MiB** — the door it always was: `POST /api/v1/catalog/{battery|cell|material}/{id}/model3d`, the validator above, stored at once, on the tables the same minute. Nothing about it changed; the 6 MB row of «Every refusal» is its sentence.
+- **Over 6 MiB, up to 500 MiB** — `PUT …/{id}/model3d/pending` with the raw `.glb` as the body. No multipart, so no temporary copy lands before the route sees a byte; the body streams into the spool, through nginx with request buffering off (`Frontend/nginx-ssl.conf`, location 2b). The floor keeps seeing the confirmed model until somebody presses «Підтвердити — показувати на столах»; a card with no model yet shows none until then.
+
+**What the big door refuses at upload, not five minutes later.** Before a job is queued, the API reads the file's 12-byte header and its JSON chunk — never the binary (`core/glb.read_glb_json`, the chunk capped at 32 MiB) — and asks the four questions of «Every refusal» the seven passes cannot change the answer to: external URIs, required extensions, triangles, mesh nodes; and, for a battery, the classifier's unknown parts. The sentences are the table's, answered in seconds. The texture rule needs the decoded images, so it is the worker's. Refused at the door as well: a body past 500 MiB (by `Content-Length` before the first byte, and counted while it streams), a spool already holding 8 GiB, a fourth upload inside ten minutes from one person. A second upload to a card that already has a job replaces it — the uploader who sends again has fixed something.
+
+**The worker.** `model_worker` is the bot's twin: the backend image, its own compose service, `python -m services.model_worker`. The image carries node 24 and `@gltf-transform/cli@4.5.0`, installed at build in a stage of their own (`Backend/Dockerfile`) — the version `prepare.sh` pins, named once in `core/model_passes.CLI_VERSION`. Nothing is downloaded on the plant, and `gltf-transform --version` in the build fails the image if the copied binary or its sharp module cannot load. Every five seconds it claims the oldest queued job (`FOR UPDATE SKIP LOCKED`), runs the seven passes of «The pipeline» as seven subprocesses under `nice -n 10` — the argv is `core/model_passes.PASSES`, and `tests/test_model_passes.py` holds it equal to `prepare.sh` word for word — then the server's own validator on the result, with the stored cap raised from 6 to 16 MiB (the owner's answer of 03.10.2026), and keeps the gzip in the job row.
+
+| State | The panel says | What moves it on |
+|---|---|---|
+| queued | «У черзі з HH:MM: файл, N МБ», and «Обробник моделей не на зв'язку — завдання чекає; скажіть програмісту» while the worker's heartbeat is missing | the worker's claim |
+| processing | «Стискається: крок N з 7 — label, M хв», the label one of «матеріали», «дублікати», «зайве», «текстури 512», «WebP», «вершини», «квантування» | the seventh pass and the validator |
+| ready | «Готово: in → out МБ, N деталей, K трикутників», the preview, «Підтвердити — показувати на столах» | «Підтвердити» moves the result into `catalog_media` and deletes the job; «Видалити» drops it |
+| failed | «Не вдалося:» and the sentence | «Видалити», or another upload, which replaces it |
+
+The preview reads the job's own bytes and never takes the card's snapshot: a picture of a model nobody confirmed must not become the thumbnail of the one the floor sees. The kiosk never reaches a pending model — the four routes sit behind the write right, and the reader the stations use reads `catalog_media`, where nothing pending is ever stored.
+
+**The worker's sentences**, beside the validator's own:
+
+| The refusal | When |
+|---|---|
+| «Серверу не вистачило пам'яті (3 ГБ) на кроці «…» — експортуйте без зайвих текстур або стисніть на своєму ПК (scripts/model-pipeline)» | the cgroup killed a pass (exit 137) |
+| «Обробка перевищила … хв на кроці «…» — модель завелика для сервера; стисніть на ПК» | one pass past 15 minutes, or the job past 45 |
+| «Інструмент стиснення відмовив на кроці «…»: …» | any other non-zero exit, quoting the tool's last stderr line |
+| «Після стиснення … МБ — більше за 16 МБ; спростіть експорт (менше деталей або текстур) або стисніть на ПК» | the compressed result past the stored cap |
+| «Обробка двічі перервалася — модель завелика для сервера; стисніть на ПК» | the job was interrupted twice — the worker restarted under it, which is what a memory kill of the whole process looks like |
+
+The uploader is told once per outcome in Telegram (`model_processed`, never muted — a direct word about one's own act). Without a linked chat, the panel is the channel.
+
+**The spool.** `/var/spool/prometheya/models`, the `model_spool` named volume, mounted in `backend` (which writes the upload) and `model_worker` (which reads it). The Dockerfile creates the directory owned by the process user, so the volume belongs to it from its first mount. During the passes two files of one job exist at a time, the previous one deleted. The input is deleted on `ready` — the result is in the row — and kept 24 hours on `failed`, at `<job id>.in.glb`, so a refusal can be argued with: `docker cp prometheya_model_worker:/var/spool/prometheya/models/<id>.in.glb .`, then `prepare.sh` on it. An hourly sweep deletes files no queued or processing job names once they are older than that. Not in the backup: the spool is transient (`docs/backups.md`).
+
+**What keeps a bad file from hurting the plant.** The parser is sharp and libvips on a file a person chose, so the container is capped on every axis: a read-only root with `/tmp` on tmpfs and the spool the one place it writes, every capability dropped, no new privileges, 256 processes, two of the four cores (the API and Postgres keep the other two), 3 GB of memory. A job orphaned by a restart goes back to the queue at start and once an hour; the second interruption fails it, so a model that kills the loop cannot kill it forever. The heartbeat is a Redis key refreshed every 30 seconds with a 90-second life; the plant's health report names the worker only while a job has waited in the queue for more than two minutes — a plant with an empty queue never hears about a worker that is not running — and `/health`, the deploy gate, does not wait for it. Compose starts the worker beside the backend rather than after its health check, so the deploy's rollback step still runs when a new backend is unhealthy; until the backend's migrations have made the jobs table, the worker's query fails, is logged and is retried every five seconds.
 
 ## When the model renders blank
 
@@ -347,5 +383,6 @@ This section is here so that the numbers above are not read as more than they ar
 - **Every render figure comes from headless Chromium on a developer desktop.** The 45.3 MiB VRAM figure, the 66.09 dB comparison and the judgement that this opens on a phone were all taken there. Nothing in this document was measured on a wall tablet or on a shop-floor phone.
 - **The plant Wi-Fi has not been measured for this.** 1,972,050 bytes over the wire is a fact about the file, not about how long a director waits for it beside the line. Nobody has timed a first load from the floor.
 - **`KHR_mesh_quantization` on the actual tablet GPUs is unmeasured.** three.js reads it and the extension is a node transform rather than a decoder, which is the argument for keeping it — but that is an argument, not a measurement. A GPU that handles quantised attributes badly would show as geometry that is subtly wrong, with no error anywhere.
+- **The worker's memory on a real export is unmeasured.** 3 GB is a guess of three to five times the file, against the ≈ 4.9 GiB the plant server had free beside the API on 03.10.2026. The first job on the plant — the owner's 145 MB export — is where it is read: `docker stats prometheya_model_worker` through the seven passes, the peak written here with the date, and `mem_limit` in `docker-compose.yml` set from it.
 
-The first deploy is when to measure all three: open one battery card on a wall tablet and one on a phone from the floor, time the first load, and look at the pack against the picture this document describes.
+The first deploy is when to measure all four: open one battery card on a wall tablet and one on a phone from the floor, time the first load, and look at the pack against the picture this document describes.

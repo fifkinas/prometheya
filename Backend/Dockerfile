@@ -1,3 +1,20 @@
+# The 3D-model compression tool («Р-25»), built in a stage of its own and
+# copied into the Python image below. The worker (`services/model_worker.py`)
+# runs the same seven `gltf-transform` passes as scripts/model-pipeline/prepare.sh,
+# pinned to the same version (`core/model_passes.CLI_VERSION`), so a model the
+# server compresses is the model the owner's PC would have made.
+#
+# Installed here, at build, and never at run time: no `npx`, no registry and no
+# download on the plant. sharp (the resize and WebP passes) brings its own
+# prebuilt libvips for linux-x64 glibc, so nothing else is needed beside node.
+#
+# Node 24 on trixie, not the 20 on bookworm the design named (04.10.2026): 20
+# reached end of life on 30.04.2026, and the Python image below is Debian trixie
+# (glibc 2.41) -- the binary and its native modules are copied across, so the
+# two stages share one Debian release. The CLI asks for node >= 20.
+FROM node:24-trixie-slim AS gltf
+RUN npm install --global --no-audit --no-fund @gltf-transform/cli@4.5.0
+
 # The official slim Python image
 FROM python:3.11-slim
 
@@ -91,6 +108,20 @@ ENV U2NET_HOME=/opt/u2net
 RUN python -c "from rembg import new_session; new_session('u2net_human_seg')" \
     && chmod -R a+rX "${U2NET_HOME}"
 
+# node and the pinned gltf-transform from the stage at the top («Р-25»), ≈ 200 MB
+# on the image and nothing at run time. Only `model_worker` ever calls it; the
+# API and the bot share the image and never start it. After the two heavy layers
+# above, so a new CLI version does not re-download the weights.
+#
+# The bin link is made here rather than copied: it is a relative symlink into
+# node_modules in the stage, and `--version` below is what proves the copy runs
+# -- a node binary or a sharp module that cannot load fails the build, not the
+# first upload on the plant.
+COPY --from=gltf /usr/local/bin/node /usr/local/bin/node
+COPY --from=gltf /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /usr/local/lib/node_modules/@gltf-transform/cli/bin/cli.js /usr/local/bin/gltf-transform \
+    && gltf-transform --version
+
 # The process user («M2-20i», 03.10.2026). As root, anything that reached this
 # process was root on the host too: /dev is mounted (read-only, yet the
 # printers are written through it), and an RCE in the API would have run as
@@ -125,8 +156,14 @@ COPY . .
 # logs/ is excluded from the build context (.dockerignore) and arrives as a
 # volume; the directory exists in the image so a container started without the
 # volume still has somewhere to write.
+#
+# The model spool («Р-25») is created here, owned by the process user, because
+# a named volume mounted over an existing directory starts with that
+# directory's owner: the `model_spool` volume then belongs to `app` from its
+# first mount, with no root-owned directory and no deploy step to chown it.
 RUN chmod +x /app/prestart.sh \
-    && install -d -o app -g app /app/logs
+    && install -d -o app -g app /app/logs \
+    && install -d -o app -g app /var/spool/prometheya/models
 
 USER app
 

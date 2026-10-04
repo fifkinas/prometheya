@@ -163,6 +163,11 @@ services:
       # which uid 1000 cannot enter.
       - ${PULSE_SOCKET_DIR:-/run/user/1000/pulse}:/run/pulse:ro
       - ${PULSE_COOKIE_FILE:-/dev/null}:/run/pulse-cookie:ro
+      # Where `PUT …/model3d/pending` streams an export of up to 500 MB
+      # («Р-25»); `model_worker` reads the same volume. Transient: a file lives
+      # here until its job is compressed, a failed one for a day more, and the
+      # nightly dump does not carry it (docs/backups.md).
+      - model_spool:/var/spool/prometheya/models
     environment:
       # Where to write when the serial probe finds nothing. Read ONCE, by the
       # migration that seeds `printers.device_fallback` (f5c1e8a3b0d7); after
@@ -263,6 +268,60 @@ services:
       - REDIS_URL=redis://redis:6379/0
     networks:
       - prometeya-network
+
+  # The 3D-model compressor («Р-25», docs/3d-models.md): the bot's twin on the
+  # same image, running the seven gltf-transform passes over an upload the
+  # backend spooled, then the server's own validator. One job at a time.
+  model_worker:
+    build:
+      context: ./Backend
+      dockerfile: Dockerfile
+    container_name: prometheya_model_worker
+    # Start order only, not `condition: service_healthy`. With a health
+    # condition, `docker compose up -d` in the deploy's swap step fails the
+    # moment the new backend is unhealthy, and the step that rolls back is
+    # skipped with it. The backend applies the migrations; until the jobs
+    # table exists the loop's query fails, is logged, and is retried every
+    # POLL_SECONDS (services/model_worker.run_forever).
+    depends_on:
+      - backend
+    restart: unless-stopped
+    # Not the image's entrypoint: prestart.sh runs alembic, and only the
+    # backend does that.
+    entrypoint: ["python"]
+    command: ["-m", "services.model_worker"]
+    env_file:
+      - ./Backend/.env
+    environment:
+      # Same reason as on `backend` and `bot`: the heartbeat key the panel
+      # reads as «обробник на зв'язку» lives in this Redis, not on localhost.
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - model_spool:/var/spool/prometheya/models
+    # The file it parses is one a person chose, and the parser is sharp and
+    # libvips, so the container is capped on every axis. The root filesystem
+    # is read-only: the spool volume is the one place it writes, /tmp the
+    # other. No /app/logs mount -- the logger falls back to the console, which
+    # `docker logs prometheya_model_worker` reads.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    # Two of the server's four cores, so the API and Postgres keep the other
+    # two while a model compresses for minutes.
+    cpus: 2.0
+    # The owner's 145 MB export needs a peak nobody has measured yet (a guess
+    # is 3-5x the file); the plant has ≈ 4.9 GiB free beside the API. A job
+    # past this is killed by the cgroup and fails with the memory sentence.
+    # The first plant run reads the real peak off `docker stats` into
+    # docs/3d-models.md.
+    mem_limit: 3g
+    networks:
+      - prometeya-network
   # -----------------------------------------------------
   # Frontend service
   # -----------------------------------------------------
@@ -324,3 +383,4 @@ volumes:
   pgdata:
   certbot-etc:
   certbot-web:
+  model_spool:

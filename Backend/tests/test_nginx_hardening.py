@@ -3,8 +3,8 @@
 The two configs are read as text from the checkout: the backend image does not
 carry the frontend, so in the container these tests skip. The CSP string is
 pinned word for word — it is never widened by an edit that was about something
-else. The flood guard is pinned to both API locations of the TLS server, because
-the upload location is a regex that inherits nothing from `/api/`.
+else. The flood guard is pinned to every API location of the TLS server, because
+the upload locations are regexes that inherit nothing from `/api/`.
 """
 
 import re
@@ -138,7 +138,7 @@ def test_the_flood_guard_covers_both_api_locations():
         )
         if "/api/" in opener
     ]
-    assert len(api) == 2, "the /api/ prefix and the upload regex"
+    assert len(api) == 3, "the /api/ prefix and the two upload regexes (instructions, «Р-25»)"
     for body in api:
         assert "limit_req zone=api_per_address" in body
     assert "limit_req_status 429;" in _own_lines(server)

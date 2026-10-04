@@ -16,6 +16,9 @@
 # deliberate: the chain below is a measurement, and a CLI that resolved to
 # whatever is newest would quietly stop being the thing that was measured.
 #
+# The server runs the same seven passes, pinned to the same CLI version
+# (core/model_passes.CLI_VERSION; docs/3d-models.md «The server pipeline»).
+#
 # WHAT MUST NEVER BE PUT IN THIS CHAIN
 #
 #   `optimize`   — the one-command shortcut. Measured: 113 MB against the
