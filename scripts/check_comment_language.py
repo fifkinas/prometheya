@@ -62,6 +62,7 @@ INFRA_FILES = [
     "docker-compose.yml",
     "docker-compose.staging.yml",
     "docker-compose.e2e.yml",
+    "docker-compose.standby.yml",
     "deploy.sh",
     ".github/workflows/deploy.yml",
     "Backend/.gitignore",
@@ -89,10 +90,17 @@ INFRA_FILES = [
     "Frontend/postcss.config.js",
     ".github/workflows/pr.yml",
     ".pre-commit-config.yaml",
+    # The warm standby («И-2b»): its log lines are Ukrainian, its comments are not.
+    "scripts/standby/serve.sh",
+    "scripts/standby/lib.sh",
+    "scripts/standby/pull.sh",
+    "scripts/standby/rehearse.sh",
+    "scripts/standby/failover.sh",
+    "scripts/standby/standby.conf.example",
 ]
 # Which scanner each one needs: `#` comments for shell/YAML/Dockerfile/ini, and
 # the C-style ones for the tsconfigs, which are JSON-with-comments.
-HASH_SYNTAX = {".sh", ".yml", ".yaml", ".ini", ".conf", ""}
+HASH_SYNTAX = {".sh", ".yml", ".yaml", ".ini", ".conf", ".example", ""}
 
 CYRILLIC = re.compile(r"[Ѐ-ӿ]")
 # Quoted spans are exempt -- that is how a comment names a Ukrainian UI string.

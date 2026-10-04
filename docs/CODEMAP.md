@@ -251,3 +251,13 @@ it can be tested as arithmetic and called from anywhere without a session.
 Copied to a table's PC alone; standard library only; never imported by the server.
 
 - `Backend/station_agent/agent.py` — the table PC's side: reports the PC and every USB device and display on it, prints the jobs by serial, runs the two acts the site may ask — `Inventory`, `Station.poll_once`, `Station.command`, `Device.write`
+
+## The warm standby (`scripts/standby/`)
+
+Bash on the second box and one file on the primary («И-2b»); `install.md` and `install-primary.md` set them up. Pinned by `Backend/tests/test_standby_scripts.py`.
+
+- `scripts/standby/serve.sh` — the primary's side, named by one `authorized_keys` line: five read-only verbs, everything else refused — `dump`, `counts`, `bundle`, `image-ids`, `images`
+- `scripts/standby/lib.sh` — what the three standby scripts share: the steps and their failure line, the lock, the seal, the restore, the roles, the row check, Telegram and the ping — `begin`, `fail`, `take_lock`, `seal`, `restore_copy`, `apply_roles`, `check_counts`, `prune_copies`
+- `scripts/standby/pull.sh` — the hourly and nightly copy: images when they changed, the bundle, the sealed dump, the counts, retention
+- `scripts/standby/rehearse.sh` — the nightly proof: the newest copy restored and the stack started in quarantine, `/health` read, the report sent
+- `scripts/standby/failover.sh` — the standby becomes the plant: refuses while the primary answers, restores, takes the address, starts the whole stack

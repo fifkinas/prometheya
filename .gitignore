@@ -14,3 +14,12 @@ node_modules/
 # `core/logger.py` opens its rotating file at Path("logs") -- relative to the
 # working directory, which inside the container is /app and here is the root.
 /logs/
+
+# The warm standby («И-2b») keeps its settings, copies, bundle and stack beside
+# its scripts on the standby box -- or here, if someone runs it from the checkout.
+/scripts/standby/standby.conf
+/scripts/standby/pulls/
+/scripts/standby/state/
+/scripts/standby/log/
+/scripts/standby/run/
+/scripts/standby/stack/

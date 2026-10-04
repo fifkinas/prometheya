@@ -1,0 +1,41 @@
+# standby.conf -- this box's settings («И-2b»). Copied from standby.conf.example
+# beside the scripts (~/standby/standby.conf) and filled in once (install.md).
+# Sourced by bash: KEY="value", no spaces around `=`.
+
+# Where the copies, the bundle, the stack and the logs live. The scripts' own
+# folder by default.
+#STANDBY_HOME="$HOME/standby"
+
+# The primary, as the restricted key reaches it: user@address. Empty = this
+# machine answers the verbs itself -- the dev-machine rehearsal, never a real
+# standby.
+PRIMARY_SSH="svob@192.168.0.109"
+PRIMARY_KEY="$HOME/.ssh/id_ed25519_standby"
+
+# The address failover.sh takes over, and the network around it.
+PRIMARY_ADDRESS="192.168.0.109"
+PRIMARY_PREFIX="24"
+GATEWAY="192.168.0.1"
+# Empty = the interface of the default route.
+PRIMARY_IFACE=""
+
+# Retention: hourly copies for three days (a weekend nobody looked), the 04:30
+# copy for thirty (Drive's BACKUP_KEEP_DAYS). The newest copy is never deleted.
+KEEP_HOURLY_DAYS=3
+KEEP_NIGHTLY_DAYS=30
+
+# The rehearsal's row check: the restored total within 1 % of the primary's.
+COUNT_TOLERANCE=0.01
+# A pull refuses to start below this much free disk.
+MIN_FREE_MB=2048
+# How long the stack may take to come up healthy (the backend's own
+# start_period is 120 s; a weak box needs more).
+HEALTH_WAIT_SECONDS=300
+
+# healthchecks.io, the second check «standby-rehearsal» (period 1 day, grace
+# 3 h): its ping URL. Empty = no ping.
+STANDBY_PING_URL=""
+# Telegram chat ids for the daily line and the failures, separated by spaces
+# (the owner's and the director's; docs/monitoring.md explains how to read
+# one). Empty = nothing sent, a log line instead.
+STANDBY_CHAT_IDS=""

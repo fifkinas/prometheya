@@ -28,6 +28,9 @@ scripts/station-agent/prometheya-agent text eol=lf
 *.service text eol=lf
 *.rules text eol=lf
 *.toml text eol=lf
+# The standby's config is sourced by bash on the second box and copied there by
+# scp out of a checkout (scripts/standby/install.md): a CR would end every value.
+scripts/standby/standby.conf.example text eol=lf
 agent.toml.example text eol=lf
 
 # .nvmrc is read by actions/setup-node and by nvm; .npmrc is copied into the
