@@ -110,7 +110,10 @@ being true, because none of them fail visibly:
   here, ever"). A staging backend would run the 17:40 export and the 04:00
   backup a second time, reading a stale copy of the database and writing to the
   real Google Drive and the real Telegram chat. Nothing errors; the export just
-  runs twice and the second one wins.
+  runs twice and the second one wins. The warm standby (`scripts/standby/`) does
+  start a backend every night, and may only because of `QUARANTINE=1`
+  (`docker-compose.standby.yml`: no scheduler, no Telegram, no Drive, no
+  heartbeat); staging has no such override and still may not.
 - **A second bot is invariant 12.** Two pollers on one Telegram token steal each
   other's updates, and the plant's logins begin failing at random.
 - **The stack is its own compose project** (`name: prometheya-staging`).

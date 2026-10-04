@@ -254,7 +254,7 @@ Copied to a table's PC alone; standard library only; never imported by the serve
 
 ## The warm standby (`scripts/standby/`)
 
-Bash on the second box and one file on the primary («И-2b»); `install.md` and `install-primary.md` set them up. Pinned by `Backend/tests/test_standby_scripts.py`.
+Bash on the second box and one file on the primary («И-2b»); `install.md` and `install-primary.md` set them up. Pinned by `Backend/tests/test_standby_scripts.py`. The owner's page for the day it is needed is `docs/failover-runbook.md` (Ukrainian); the design is `docs/backups.md`, «The second machine (И-2)».
 
 - `scripts/standby/serve.sh` — the primary's side, named by one `authorized_keys` line: five read-only verbs, everything else refused — `dump`, `counts`, `bundle`, `image-ids`, `images`
 - `scripts/standby/lib.sh` — what the three standby scripts share: the steps and their failure line, the lock, the seal, the restore, the roles, the row check, Telegram and the ping — `begin`, `fail`, `take_lock`, `seal`, `restore_copy`, `apply_roles`, `check_counts`, `prune_copies`

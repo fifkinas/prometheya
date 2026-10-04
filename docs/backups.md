@@ -50,6 +50,20 @@ docker compose cp scripts/check_backup_restore.py backend:/app/
 docker compose exec -T -w /app backend python check_backup_restore.py
 ```
 
+## The second machine (И-2)
+
+**Three copies, three places.** The live database on the primary's disk; the standby's pulls on the second box in the server room (`scripts/standby/`); the nightly `.sql.enc` on Drive. The Drive chain above is untouched — it stays the off-site copy. The standby exists because the server keeps none of its own backups (`backup_job.py` deletes both files in its `finally`) and the Drive token that uploads them can also delete them: a threat that reaches the token reaches every copy. The standby holds no Drive token and pulls nothing from Drive.
+
+**The pull.** The standby pulls; the primary holds nothing that reaches the standby. One SSH key on the standby runs `serve.sh` on the primary and nothing else (`scripts/standby/install-primary.md`): `dump` is `pg_dump` over the db container's own socket with `PG_DUMP_FLAGS` — a test keeps the two equal — as `prometheya_backup` once И-8 has created it and as the superuser until then; `counts` is the job's per-table row count, read right after the dump. The dump crosses the wire inside SSH and is sealed on arrival with `core/backup_crypto` and the same `BACKUP_ENCRYPTION_KEY`, read from the pulled `Backend/.env`, so every copy at rest on either box is `.sql.enc` and opens exactly as a Drive copy does («Restore» above). Hourly at :30 from 06:30 to 20:30 and once at 04:30 (`--nightly`): the copy is at most an hour old in working hours and eight hours overnight, against fourteen for the Drive chain. A failed pull is one Telegram line to `STANDBY_CHAT_IDS`, once per outage, and one line when it recovers.
+
+**Retention.** Hourly copies are kept three days (a weekend nobody looked), nightly ones thirty (Drive's `BACKUP_KEEP_DAYS`); the newest copy is never deleted, whatever its age. A copy weighs about the nightly dump, so at the 200 MB warning above the pulls take about 15 GB — the reason the box needs a real disk and a 15 GB thin client is not it.
+
+**The rehearsal, every night at 04:35.** The newest copy is restored into the standby's own Postgres with `ON_ERROR_STOP=1`, `scripts/db_roles.sql` and the passwords from the pulled `.env` are applied, the restored row counts are compared with the counts taken at the dump (the table list equal, the total within 1 %), and the stack starts for real — db, redis, backend and frontend — under `QUARANTINE=1`, so it sends nothing anywhere; `/health` must answer with `"scheduler": "quarantine"`. Then it stops, and the report goes to Telegram and to a healthchecks.io check of its own (`docs/monitoring.md`, «Дія 4»). On the dev machine the whole chain took 7 s to pull and 54 s to rehearse (66 tables, 409 rows, difference 0); the images, which cross the wire only after a deploy changed them, were 1 072 MB.
+
+**What it does not cover yet.** The rehearsal runs the compose files and images the primary sent. A root on the primary can therefore put a bind mount of the standby's home into `docker-compose.yml` and the next 04:35 rehearsal runs it — the copies are out of the primary's reach only while the primary is honest. Until a check of what the stack may mount and run exists, the first step of a suspected compromise is to stop the standby's cron (`docs/failover-runbook.md`, case 2). The model spool (`model_spool`) is not pulled, as it is not dumped.
+
+Failover from these copies is `docs/failover-runbook.md`; the box and its install are `scripts/standby/install.md`.
+
 ## Rotating the Google Drive credentials
 
 `Backend/token.json` and `Backend/credentials.json` were committed to this repository in five

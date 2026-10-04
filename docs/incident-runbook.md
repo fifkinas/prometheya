@@ -127,14 +127,33 @@ purpose: the night jobs run 02:50–03:45, nobody is in the hall, and the last c
 2. **The Drive token is on that box**, and with its scope it can delete the backups it made. From
    another device, at once: myaccount.google.com → Security → Third-party access → remove the
    backup app's access. Then open the backup folder and the Drive trash and count the
-   `prometheya_db_backup_<date>.sql.enc` files. A file deleted through the API can skip the trash;
-   that gap is what И-2's second machine closes, and until И-2 exists the dumps live in one place.
+   `prometheya_db_backup_<date>.sql.enc` files. A file deleted through the API can skip the trash.
+   The standby's copies (`~/standby/pulls` on `prometheya-standby`) are out of that token's
+   reach: the standby holds no Drive token, and the server holds nothing that reaches the standby.
+3. **The standby's cron, paused** — on the standby: `crontab -l > ~/crontab.backup && crontab -r`.
+   With the server unplugged its pulls only fail, but the 04:35 rehearsal starts the stack from the
+   compose files and images the server last sent, and a server that was taken may have written
+   them (`docs/backups.md`, «The second machine (И-2)»). The copies already pulled stay.
 
 **Revoke** — scenario A's list, every credential, because every one of them was on the box.
 
-**Restore.**
-1. A clean machine: one of the mini-PCs (Т-5 names one as the standby) or a new box — Linux,
-   Docker, `git clone`, check out the commit `main` deployed.
+**Restore — with the standby.** `docs/failover-runbook.md`, case 2, is the whole procedure: the
+server powered off, then on the standby `sudo ~/standby/failover.sh --copy <stamp>` with a copy
+from before the attack (`ls ~/standby/pulls`; without `--copy` the newest), then the morning list
+of that page. The one command restores the copy, sets the roles and their passwords, takes
+`192.168.0.109`, starts split DNS and the whole stack, bot included. Two things on this path:
+- the box starts with the server's own `.env`, pulled with the copy — the old secrets «Revoke»
+  rotates. The new values reach it by its first deploy: the runner registered on it with the label
+  `prod` (the morning list), the new values in GitHub Secrets, the deploy re-run. Until that deploy
+  the old JWT secret, kiosk password and bot token are in force on the new box. A bot token
+  revoked at BotFather before the failover is in no `.env` the box has; its bot cannot start, and
+  `failover.sh` waits for the whole stack at «старт заводу»;
+- `BACKUP_ENCRYPTION_KEY` stays the old one: every copy on the standby and on Drive is sealed
+  with it.
+
+**Restore — if the standby is gone too.**
+1. A clean machine: a spare mini-PC or a new box — Linux, Docker, `git clone`, check out the
+   commit `main` deployed.
 2. `.env` from the new values of the rotation; `BACKUP_ENCRYPTION_KEY` from the password manager —
    it is the one secret that must **not** be new (`docs/secrets-rotation.md`).
 3. The newest dump from before the attack, opened as `docs/backups.md`, «Restore», says —
@@ -146,7 +165,11 @@ purpose: the night jobs run 02:50–03:45, nobody is in the hall, and the last c
    port forwards back on; the certificate re-issued (`docs/https-runbook.md`); the runner
    registered with the label `prod`; a deploy to prove the chain.
 
-**What is lost.** The dumps run at 04:00 and 18:10. An attack at 03:00 loses what was written after
+**What is lost.** With the standby: what was written after the copy the failover restores. It
+pulls hourly at :30 from 06:30 to 20:30 and once at 04:30, so in working hours at most an hour is
+lost, and an attack at 03:00 loses the night's writes after 20:30 — the 04:30 pull fails against
+an unplugged server, and a copy pulled after the attack began is passed over with `--copy`.
+Without it, the Drive dumps at 04:00 and 18:10: an attack at 03:00 loses what was written after
 18:10 — the evening's scans and edits; the day's attendance left at 17:40 as the export on Drive.
 The worst hour is just before 18:10: up to fourteen hours since the 04:00 copy.
 
@@ -173,9 +196,19 @@ A restore that has never been rehearsed is a hope. What exists today:
   (`docs/backups.md`, «The job verifies its own backup»);
 - CI runs `scripts/check_backup_restore.py` — dump, encrypt, decrypt, restore, compare;
 - a real dump rehearsed on a second database: `scripts/staging_migrate.py --from-dump`
-  (`docs/staging.md`), the dump deleted after use.
+  (`docs/staging.md`), the dump deleted after use;
+- the standby, every night at 04:35: the newest pulled copy restored into its own Postgres and the
+  stack started in quarantine, reported to Telegram and to its own healthchecks.io check
+  (`docs/backups.md`, «The second machine (И-2)»; `docs/monitoring.md`, «Дія 4»).
 
-What does not exist yet: a restore onto a **second machine** that could take the plant over —
-И-2's warm standby. Until it is built, scenario D's restore is done for the first time on the day it
-is needed. Recommended once a quarter: scenario D's steps 1–3 on a spare mini-PC with the newest
-dump, timed, the dump deleted after.
+The drill itself is a **real failover**, once a quarter, on a Sunday with the hall idle and the
+owner on site: the server powered off by its button, `sudo ~/standby/failover.sh` on the standby,
+the site answering from it — from a phone on mobile data and from a tablet in the hall — then the
+way back (`docs/failover-runbook.md`, case 5 and «Навчання»). The time of each step comes from
+`~/standby/log/failover-<date>.log` and is written below, one line per drill: the date, the copy
+restored, the minutes from the command to `/health` 200, the way back, what broke.
+
+The standby exists from the day the first drill passes. Until then scenario D's restore is the
+five steps under «if the standby is gone too», done for the first time on the day it is needed.
+
+Drills: none yet — the first after the box is installed (`scripts/standby/install.md`).
