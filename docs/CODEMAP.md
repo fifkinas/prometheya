@@ -232,6 +232,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/print_roles.py` — pure: which sticker series a post suggests — `print_role_for`, `production_role_for`
 - `Backend/core/printer_condition.py` — pure: a printer status code turned into a Ukrainian sentence
 - `Backend/core/printer_registry.py` — the printers and label kinds as data, with the image's floor under them — `refresh_printers`, `printer_for_kind`
+- `Backend/core/quarantine.py` — «И-2a»: `QUARANTINE=1`, a backend that reads and answers and sends nothing (the standby, a laptop with the plant's `.env`) — `is_quarantined`, `refuse_in_quarantine`, `QuarantineRefusalError`, `QUARANTINE_BANNER`
 - `Backend/core/ratelimit.py` — the rate buckets, keyed by address or by whatever a route names — `RateLimit`, `client_ip`
 - `Backend/core/redis_client.py` — the shared Redis client
 - `Backend/core/role_registry.py` — the permission bundles as data, with the builtin set as the floor — `refresh_roles`, `BUILTIN_ROLES`

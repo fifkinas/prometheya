@@ -15,6 +15,7 @@ import os
 from typing import TYPE_CHECKING
 
 from core.logger import logger
+from core.quarantine import is_quarantined
 
 if TYPE_CHECKING:
     from sentry_sdk.types import Event, Hint
@@ -52,6 +53,11 @@ def _scrub(event: "Event", _hint: "Hint") -> "Event | None":
 def init_sentry() -> bool:
     if not SENTRY_DSN:
         logger.info("[SENTRY] SENTRY_DSN не задано — моніторинг помилок вимкнено.")
+        return False
+    if is_quarantined():
+        # «И-2a»: a standby's or a laptop's errors are not the plant's, and
+        # would land in the plant's project as if they were.
+        logger.info("[SENTRY] QUARANTINE=1 — моніторинг помилок вимкнено.")
         return False
 
     try:
@@ -94,7 +100,7 @@ def report(exc: BaseException, **context: object) -> None:
     so the context is added by hand. If Sentry is off we simply do nothing --
     the log line was already written at the call site.
     """
-    if not SENTRY_DSN:
+    if not SENTRY_DSN or is_quarantined():
         return
     try:
         import sentry_sdk

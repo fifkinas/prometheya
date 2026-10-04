@@ -22,6 +22,7 @@ from core.logger import logger
 from core.observability import report
 from core.output import consolidate_output, defect_rate
 from core.permissions import Permission
+from core.quarantine import is_quarantined
 from core.schemas import post_label
 from core.timesheet import consolidate_attendance, records_disagree
 from core.timeutils import EPOCH, as_aware, today_kyiv
@@ -310,7 +311,14 @@ async def _send_print_copy(output_buffer, file_name):
 
     Failures are logged and swallowed: a dead office printer must not stop
     the Drive upload or the Telegram notification.
+
+    Not sent under `QUARANTINE=1` («И-2a»): the standby stands on the plant's
+    LAN, and the default address is the office machine itself -- a stale
+    report on paper on the director's desk is the export sent twice.
     """
+    if is_quarantined():
+        logger.warning(f"[КАРАНТИН] Паперову копію «{file_name}» не надіслано: QUARANTINE=1")
+        return
     try:
         windows_agent_url = f"{PRINT_AGENT_URL}/print_excel"
         output_buffer.seek(0)

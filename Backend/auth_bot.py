@@ -4,6 +4,7 @@ import html
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -19,6 +20,7 @@ sys.path.append(str(Path(__file__).resolve().parent))
 from core.logger import logger
 from core.passwords import burn_verification_time, verify_and_upgrade_secret
 from core.permissions import Permission
+from core.quarantine import QUARANTINE_BANNER, is_quarantined
 from core.redis_client import redis_client, redis_get_str
 from core.role_registry import ensure_roles_fresh, password_2fa_roles, role_label
 from core.schemas import post_label
@@ -969,7 +971,29 @@ async def set_commands():
     )
 
 
-if __name__ == "__main__":
+def _stay_dormant() -> None:
+    """Hold the process without touching Telegram, for as long as it lives.
+
+    Not an exit: the compose service restarts whatever exits, so an exit would
+    be a restart loop writing the same CRITICAL line every second.
+    """
+    while True:
+        time.sleep(3600)
+
+
+def run() -> None:
+    if is_quarantined():
+        # «И-2a» (core/quarantine.py): a second poller on the plant's token
+        # steals the plant's own updates, and its logins start failing at
+        # random. The standby never starts this service; this is the floor
+        # under a laptop that starts everything with the plant's `.env`.
+        logger.critical(f"[BOT] {QUARANTINE_BANNER} — бот не опитує Telegram.")
+        _stay_dormant()
+        return
     logger.info("[BOT] Асинхронний бот запущений...")
     asyncio.run(set_commands())
     asyncio.run(bot.polling(non_stop=True, request_timeout=20))
+
+
+if __name__ == "__main__":
+    run()

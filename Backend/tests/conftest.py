@@ -158,6 +158,19 @@ def no_outbound_telegram(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_ambient_quarantine(monkeypatch):
+    """The suite decides the quarantine flag itself («И-2a»).
+
+    `QUARANTINE=1` is read at every call (core/quarantine.py), so a machine that
+    runs the suite with it set -- a laptop holding the plant's `.env`, which is
+    exactly where the flag belongs -- would turn every `/health` test into a
+    «quarantine» answer and every Telegram test into a refusal, for a reason
+    that has nothing to do with the code. test_quarantine.py sets it per test.
+    """
+    monkeypatch.delenv("QUARANTINE", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def no_kiosk_password(monkeypatch):
     """
     Every test starts with the kiosk password unset — the fail-open state.

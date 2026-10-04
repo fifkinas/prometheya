@@ -9,6 +9,7 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 
 from core.logger import logger
+from core.quarantine import refuse_in_quarantine
 
 
 class DriveUpload(NamedTuple):
@@ -44,7 +45,13 @@ TOKEN_FILE = SECRETS_DIR / "token.json"
 def upload_excel_to_drive(
     file_buffer: io.BytesIO, file_name: str, folder_id: str, max_retries: int = 3
 ) -> DriveUpload:
-    """Uploads a file straight from memory into a specific Google Drive folder (with retries)"""
+    """Uploads a file straight from memory into a specific Google Drive folder (with retries)
+
+    Refused under `QUARANTINE=1` («И-2a»), as is every other call in this
+    module: the standby holds the plant's token, and the plant's folder is
+    where a stale report would land beside the real one.
+    """
+    refuse_in_quarantine(f"Drive: завантаження «{file_name}»")
     if not folder_id:
         logger.error("[GDRIVE] Не вказано ID папки!")
         return NO_UPLOAD
@@ -121,6 +128,7 @@ def mark_file_superseded(file_id: str, file_name: str) -> bool:
     stopping for -- the new file is already uploaded, which is the part that
     matters.
     """
+    refuse_in_quarantine(f"Drive: позначення «{file_name}» застарілим")
     if not file_id:
         return False
 
@@ -161,7 +169,11 @@ def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7
         do not end up with no backups at all.
 
     Returns the number of files deleted.
+
+    The quarantine refusal stands before the `try` on purpose: inside it, the
+    broad `except` below would turn the refusal into «0 deleted».
     """
+    refuse_in_quarantine("Drive: перелік і видалення старих бекапів")
     if not folder_id or not TOKEN_FILE.exists():
         return 0
 
@@ -215,6 +227,7 @@ def upload_backup_to_drive(
     file_buffer: BinaryIO, file_name: str, folder_id: str, max_retries: int = 3
 ) -> str | None:
     """Uploads a database dump to Google Drive (with retries)"""
+    refuse_in_quarantine(f"Drive: завантаження бекапу «{file_name}»")
     if not folder_id:
         logger.error("[GDRIVE] Не вказано ID папки для бекапу!")
         return None

@@ -41,6 +41,7 @@ from core.logger import logger
 from core.observability import init_sentry
 from core.origin import CORS_ORIGINS, FOREIGN_ORIGIN_DETAIL, UNSAFE_METHODS, foreign_origin
 from core.printer_registry import refresh_printers
+from core.quarantine import QUARANTINE_BANNER, is_quarantined
 from core.role_registry import refresh_roles
 from core.security import (
     kiosk_password_is_set,
@@ -129,12 +130,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             logger.warning("[СИСТЕМА] Столи минулої зміни не звільнено: %s", exc)
 
     printer_task = asyncio.create_task(print_worker())
-    # Batch «О», item «О-7»: what the Godex says about itself, read every
-    # twenty seconds. Its own task and not a scheduler job, because it has
-    # to share the per-printer device locks with the drain tasks above --
-    # a second opener of a usblp node gets EBUSY, not a queue.
-    condition_task = asyncio.create_task(condition_poller())
-    start_scheduler()
+    condition_task: asyncio.Task[None] | None = None
+    if is_quarantined():
+        # «И-2a»: the warm standby's nightly start, or a laptop holding the
+        # plant's `.env`. Neither may run the export, the backup or the slots,
+        # nor open the floor's printers (core/quarantine.py) -- and neither
+        # may come up quietly, so this is said at CRITICAL on every start.
+        logger.critical(QUARANTINE_BANNER)
+    else:
+        # Batch «О», item «О-7»: what the Godex says about itself, read every
+        # twenty seconds. Its own task and not a scheduler job, because it has
+        # to share the per-printer device locks with the drain tasks above --
+        # a second opener of a usblp node gets EBUSY, not a queue.
+        condition_task = asyncio.create_task(condition_poller())
+        start_scheduler()
 
     yield
 
@@ -142,11 +151,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if scheduler.running:
         scheduler.shutdown(wait=False)
     printer_task.cancel()
-    condition_task.cancel()
+    if condition_task is not None:
+        condition_task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await printer_task
-    with contextlib.suppress(asyncio.CancelledError):
-        await condition_task
+    if condition_task is not None:
+        with contextlib.suppress(asyncio.CancelledError):
+            await condition_task
     # A coalesced topic push may still be waiting out its 2 s window; cancel it
     # here rather than let the loop destroy a pending task on the way out.
     await manager.close_topics()
@@ -799,14 +810,24 @@ async def health() -> Response:
     `routes` is the deploy's second check -- every router came up. It read
     `/openapi.json` until «M2-20l» (03.10.2026) turned the schema pages off in
     production; a count says nothing a stranger can use, the map did.
+
+    Under `QUARANTINE=1` («И-2a») the scheduler is off on purpose, so it is
+    reported as «quarantine» and does not count: the standby's nightly
+    rehearsal asks this route whether the restored stack answers, and a stack
+    that cannot start its scheduler by design is healthy by design. The word
+    stays in the body so nobody mistakes such a box for the plant.
     """
     checks = await health_snapshot()
+    rendered = {name: "ok" if passed else "fail" for name, passed in checks.items()}
+    if is_quarantined():
+        checks.pop("scheduler", None)
+        rendered["scheduler"] = "quarantine"
     healthy = all(checks.values())
     return JSONResponse(
         status_code=200 if healthy else 503,
         content={
             "status": "ok" if healthy else "fail",
-            "checks": {name: "ok" if passed else "fail" for name, passed in checks.items()},
+            "checks": rendered,
             "routes": api_route_count(),
         },
     )

@@ -32,6 +32,7 @@ import httpx
 
 from core import http
 from core.logger import logger
+from core.quarantine import is_quarantined
 from services.health_service import health_snapshot
 from services.telegram_service import management_chat_ids, notify_chats
 
@@ -102,6 +103,11 @@ async def report_component_changes(checks: dict[str, bool]) -> None:
 
 
 async def send_heartbeat(checks: dict[str, bool]) -> None:
+    if is_quarantined():
+        # «И-2a»: the standby carries the plant's own URL. A ping from it
+        # would tell the watchdog the plant is alive on the night it is not.
+        # Silently, for the same reason as an unset URL below.
+        return
     url = os.getenv("HEARTBEAT_URL", "").strip()
     if not url:
         # Silently. This runs every minute, and a log line each time would bury

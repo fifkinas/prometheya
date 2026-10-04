@@ -14,6 +14,7 @@ from sqlalchemy.future import select
 
 from core import http
 from core.logger import logger
+from core.quarantine import is_quarantined
 from database.config import AsyncSessionLocal
 from database.models import Worker
 
@@ -126,7 +127,17 @@ async def send_message(
     to send the same body twice.
 
     Returns True if the message went out.
+
+    Under `QUARANTINE=1` («И-2a», core/quarantine.py) nothing goes out: the
+    standby and a laptop with the plant's `.env` hold the real token and the
+    real chat ids. The line says to whom and what, so a rehearsal's log shows
+    what the plant would have been told.
     """
+    if is_quarantined():
+        logger.warning(
+            "[КАРАНТИН] [%s] Telegram не надіслано (чат %s): %s", context, chat_id, text[:60]
+        )
+        return False
     if not chat_id or not BOT_TOKEN:
         return False
 

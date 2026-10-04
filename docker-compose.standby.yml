@@ -1,0 +1,38 @@
+# The warm standby's override («И-2a»; docs/backups.md, «The second machine»).
+#
+# Used ONLY by the standby's nightly rehearsal, on top of the base file:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.standby.yml \
+#     up -d db redis backend frontend
+#
+# Never by the deploy, and never by a failover -- a failover starts the base
+# file alone, bot included, because from that minute this box IS the plant.
+#
+# The backend runs under QUARANTINE=1 (Backend/core/quarantine.py): no
+# scheduler, no Telegram, no Drive, no watchdog ping, no Sentry. The blanks
+# below are the second wall: with the URLs, the token and the folder ids empty,
+# nothing could leave even through a hole in the flag.
+#
+# Pinned by Backend/tests/test_standby_stack.py.
+
+services:
+  backend:
+    environment:
+      - QUARANTINE=1
+      - HEARTBEAT_URL=
+      - SENTRY_DSN=
+      - AUTH_BOT_TOKEN=
+      - GOOGLE_DRIVE_FOLDER_ID=
+      - GDRIVE_WORKLOG_FOLDER_ID=
+      - GDRIVE_BACKUP_FOLDER_ID=
+
+  # The three services a rehearsal never starts. A profile nobody names keeps
+  # them out of a plain `up -d` as well, so a command typed without the
+  # service list cannot bring up a second bot on the plant's token, a second
+  # compressor, or a renewal against the plant's certificate.
+  bot:
+    profiles: ["primary-only"]
+  model_worker:
+    profiles: ["primary-only"]
+  certbot:
+    profiles: ["primary-only"]
