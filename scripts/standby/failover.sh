@@ -36,6 +36,12 @@ while [ $# -gt 0 ]; do
 done
 
 address_answers() {
+    # A re-run after the network step finds the address on this box: that is
+    # this script's own earlier half, not the primary, and refusing it would
+    # leave a stopped failover with no way to finish it.
+    if ip -4 -o addr show 2>/dev/null | grep -F " $PRIMARY_ADDRESS/" >/dev/null; then
+        return 1
+    fi
     ping -c 2 -W 1 "$PRIMARY_ADDRESS" >/dev/null 2>&1
 }
 

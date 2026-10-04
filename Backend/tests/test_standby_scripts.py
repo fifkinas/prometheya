@@ -104,6 +104,11 @@ exit "${FAKE_PING_RC:-1}"
 FAKE_LOGGER = """#!/bin/bash
 printf 'logger %s\\n' "$*" >> "$FAKE_CALLS"
 """
+FAKE_IP = """#!/bin/bash
+if [ "${FAKE_HOLDS_PRIMARY:-0}" = 1 ]; then
+    echo "2: eno1    inet 192.168.0.109/24 brd 192.168.0.255 scope global eno1"
+fi
+"""
 
 
 class Box:
@@ -116,7 +121,12 @@ class Box:
         self.bin.mkdir()
         self.calls = tmp_path / "calls.log"
         self.calls.write_text("")
-        for name, body in (("docker", FAKE_DOCKER), ("ping", FAKE_PING), ("logger", FAKE_LOGGER)):
+        for name, body in (
+            ("docker", FAKE_DOCKER),
+            ("ping", FAKE_PING),
+            ("logger", FAKE_LOGGER),
+            ("ip", FAKE_IP),
+        ):
             stub = self.bin / name
             stub.write_bytes(body.encode())
             stub.chmod(0o755)
@@ -422,6 +432,16 @@ def test_failover_needs_root_once_the_primary_is_silent(box: Box):
     assert done.returncode == 2
     assert "потрібні права root" in done.out
     assert box.docker_calls() == []
+
+
+@needs_bash
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="the test runs as root")
+def test_a_failover_rerun_after_taking_the_address_is_not_refused(box: Box):
+    """The address on this box is the stopped run's own half, not the primary answering."""
+    done = box.run("failover.sh", FAKE_PING_RC="0", FAKE_HOLDS_PRIMARY="1")
+    assert "відповідає" not in done.out
+    assert "потрібні права root" in done.out
+    assert "ping " not in box.calls.read_text()
 
 
 @needs_bash
