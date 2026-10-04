@@ -12,6 +12,8 @@ inside a container to say so.
 """
 
 import contextlib
+import uuid
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -19,7 +21,8 @@ import pytest_asyncio
 
 from core import http
 from core.redis_client import redis_client
-from services import health_service, heartbeat
+from database.models import BatteryCell, CatalogMediaJob
+from services import health_service, heartbeat, model_jobs, power_watch, station_watch
 
 pytestmark = pytest.mark.db
 
@@ -236,3 +239,142 @@ async def test_one_look_drives_both_halves(monkeypatch, watchdog, sent):
     assert watchdog.urls == []
     assert len(sent) == 1
     assert "планувальник" in sent[0]
+
+
+# --- the model worker («Р-25») ----------------------------------------------
+
+
+class _Handle:
+    """`async with AsyncSessionLocal() as db`, handing back the test's session."""
+
+    def __init__(self, session):
+        self._session = session
+
+    async def __aenter__(self):
+        return self._session
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+@pytest_asyncio.fixture
+async def queue(db, monkeypatch):
+    """The worker check reads the test's session; no worker has said it is alive."""
+    monkeypatch.setattr(model_jobs, "AsyncSessionLocal", lambda: _Handle(db))
+    await redis_client.delete(model_jobs.WORKER_ALIVE_KEY)
+    yield db
+    await redis_client.delete(model_jobs.WORKER_ALIVE_KEY)
+
+
+@pytest.fixture
+def quiet_watches(monkeypatch):
+    """The station and power watches ride the same pulse and are not under test here."""
+
+    async def nothing() -> None:
+        return None
+
+    monkeypatch.setattr(station_watch, "watch_stations", nothing)
+    monkeypatch.setattr(power_watch, "watch_power", nothing)
+
+
+@pytest.fixture
+def plant_up(monkeypatch, quiet_watches):
+    async def all_well() -> dict[str, bool]:
+        return dict(ALL_WELL)
+
+    monkeypatch.setattr(heartbeat, "health_snapshot", all_well)
+
+
+async def a_job(db, *, status: str = "queued", waited_minutes: int = 0) -> CatalogMediaJob:
+    cell = BatteryCell(code=f"H{uuid.uuid4().hex[:6].upper()}", form_factor="21700")
+    db.add(cell)
+    await db.flush()
+    started = {"started_at": datetime.now(UTC)} if status == "processing" else {}
+    job = CatalogMediaJob(
+        cell_id=cell.id,
+        status=status,
+        size_in=1024,
+        original_name="pack.glb",
+        created_at=datetime.now(UTC) - timedelta(minutes=waited_minutes),
+        **started,
+    )
+    db.add(job)
+    await db.flush()
+    return job
+
+
+async def test_an_empty_queue_never_asks_about_the_worker(queue):
+    assert await model_jobs.worker_check() is None
+
+
+async def test_a_job_queued_a_moment_ago_is_not_waiting_yet(queue):
+    await a_job(queue)
+
+    assert await model_jobs.worker_check() is None
+
+
+async def test_a_job_being_compressed_is_not_waiting(queue):
+    await a_job(queue, status="processing", waited_minutes=10)
+
+    assert await model_jobs.worker_check() is None
+
+
+async def test_a_job_left_in_the_queue_with_no_worker_is_said_out_loud(queue, plant_up, sent):
+    """
+    The case the component exists for: the upload went through, the uploader
+    read «кілька хвилин», and nothing is running that will ever pick it up.
+    """
+    await a_job(queue, waited_minutes=3)
+
+    assert await model_jobs.worker_check() is False
+    await heartbeat.pulse()
+
+    assert len(sent) == 1
+    assert "обробник 3D-моделей" in sent[0]
+
+
+async def test_a_live_worker_with_a_queue_ahead_of_it_is_quiet(queue, plant_up, sent):
+    await a_job(queue, waited_minutes=3)
+    await redis_client.set(model_jobs.WORKER_ALIVE_KEY, "1", ex=90)
+
+    await heartbeat.pulse()
+
+    assert sent == []
+
+
+async def test_the_worker_is_not_asked_while_redis_is_down(monkeypatch, quiet_watches, sent):
+    """Its key lives in Redis: the outage is already on the list, once."""
+    asked: list[bool] = []
+
+    async def redis_gone() -> dict[str, bool]:
+        return dict(REDIS_GONE)
+
+    async def worker_check() -> bool:
+        asked.append(True)
+        return False
+
+    monkeypatch.setattr(heartbeat, "health_snapshot", redis_gone)
+    monkeypatch.setattr(model_jobs, "worker_check", worker_check)
+
+    await heartbeat.pulse()
+
+    assert asked == []
+    assert len(sent) == 1
+    assert "обробник" not in sent[0]
+
+
+async def test_a_failing_worker_check_does_not_stop_the_pulse(
+    monkeypatch, watchdog, plant_up, sent
+):
+    """The worker never decides whether the watchdog hears that the plant is up."""
+    monkeypatch.setenv("HEARTBEAT_URL", WATCHDOG_URL)
+
+    async def broken() -> bool:
+        raise RuntimeError("the queue could not be read")
+
+    monkeypatch.setattr(model_jobs, "worker_check", broken)
+
+    await heartbeat.pulse()
+
+    assert watchdog.urls == [WATCHDOG_URL]
+    assert sent == []

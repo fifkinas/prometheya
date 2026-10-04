@@ -78,7 +78,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/api/routers/admin.py` — the admin panel's writes: people, posts, roles, printers, photos — `create_worker`, `list_printers`, `get_worker_journal`
 - `Backend/api/routers/audio.py` — the radio, the announcement slots and the plant-wide audio settings — `radio_status`, `add_slot`, `get_settings`
 - `Backend/api/routers/auth.py` — signing in, the session, and everything a person may do about themselves — `login_worker`, `station_login`, `my_profile`, `my_tables`
-- `Backend/api/routers/catalog_media.py` — the photo or 3D model on a catalogue card — `get_catalog_media`, `upload_catalog_media`, `delete_catalog_media`
+- `Backend/api/routers/catalog_media.py` — the photo or 3D model on a catalogue card, and the big model's pending door — `get_catalog_media`, `upload_catalog_media`, `delete_catalog_media`, `upload_pending_model`, `confirm_pending_model`
 - `Backend/api/routers/devices.py` — «Пристрої»: every station PC and what hangs on it, the renames, «Додати ПК» and «Прикріпити» — `list_devices`, `create_pc`, `attach_printer`
 - `Backend/api/routers/director.py` — the director's panel: analytics, quality, payroll, the battery catalogue, worker requests — `get_live_shifts_status`, `export_salary_report`, `list_batteries`
 - `Backend/api/routers/foreman.py` — the foreman's own door: the session, the crew, the shift — `request_foreman_auth`, `get_foreman_workers`, `close_shift`
@@ -144,6 +144,8 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/kiosk_service.py` — the shared tablet password: read it, change it, reset it — `change_kiosk_password`, `reset_kiosk_password`
 - `Backend/services/label_render.py` — a label as printer commands, and the same label as a picture — `plan_label`, `ezpl_items`, `render_items`
 - `Backend/services/merge_settings.py` — the rule a disputed day is settled by, as a row a director may edit — `load_rule`, `set_rule`
+- `Backend/services/model_jobs.py` — «Р-25»: a model export up to 500 MB streamed to the spool, checked by its JSON alone, queued, then confirmed onto the card or discarded — `receive_upload`, `pending_state`, `confirm`, `discard`, `worker_check`
+- `Backend/services/model_worker.py` — «Р-25»: the second process on the backend image that claims a queued model, runs the seven passes, validates the result and tells the uploader — `claim_next`, `process`, `requeue_orphans`, `sweep_spool`, `run_forever`
 - `Backend/services/norms_service.py` — one person's scanned day and the percent of norm it comes to, and the clock to the norm — `worker_norms`, `day_norms`
 - `Backend/services/notification_prefs.py` — what a person has muted, and who is left to notify
 - `Backend/services/order_reads.py` — an order as the screens read it: stage counts from the scan log, the bar and the date by the queue, revisions in words, what this viewer may do, the sheet — `list_orders`, `order_detail`, `change_line`, `acts`, `estimate`, `order_eta`, `sheet_rows`
@@ -206,12 +208,14 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/defects.py` — pure: the defect stages, validating what a station sends, and which scan made a defect — `producer_stage`
 - `Backend/core/devices.py` — pure: what a PC's device list may become, the key a device is recognised by, and the kind the kernel's words allow — `clean_devices`, `device_key`, `classify`, `inventory_hash`
 - `Backend/core/errors.py` — pure: the domain exceptions, translated to HTTP in one place — `NotFoundError`, `ConflictError`, `ForbiddenError`
-- `Backend/core/glb.py` — pure: reading and writing binary glTF with the standard library
+- `Backend/core/glb.py` — pure: reading and writing binary glTF with the standard library, and the JSON chunk alone off a file on disk — `read_glb`, `read_glb_json`, `write_glb`
 - `Backend/core/http.py` — the one outbound HTTP client the whole backend shares
 - `Backend/core/journal_policy.py` — pure: which journal entries are cosmetic enough to purge
 - `Backend/core/log_context.py` — pure: the correlation tag carried through one request or job
 - `Backend/core/logger.py` — the shared rotating-file and console logger
 - `Backend/core/material_looks.py` — pure: repairing the materials a CAD exporter renders wrong — `apply_looks`, `split_by_layer`
+- `Backend/core/model_passes.py` — pure: the server's seven compression passes, copied from `scripts/model-pipeline/prepare.sh` with its pinned tool and its ban list — `PASSES`, `BANNED`, `STEP_LABELS_UK`
+- `Backend/core/money.py` — pure: «Ж-1d», a sum written the way the site writes it, «4 320 ₴», for the sentences the server composes — `hryvnia`, `rate_pair`
 - `Backend/core/netpolicy.py` — pure: whether a request came from the factory network — `require_factory_lan`
 - `Backend/core/origin.py` — the CORS list and the refusal of a write made by a page of another site — `foreign_origin`, `CORS_ORIGINS`
 - `Backend/core/eta.py` — pure: an order's bar by stage weights and its date from each article's standard time and the queue ahead — `weighted_percent`, `passed`, `standard_time`, `estimate_queue`, `working_day_after`

@@ -576,6 +576,20 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="stealth_expiry.expire_stealth",
         audience_note="MANAGE_SYSTEM holders, the hidden one included",
     ),
+    # «Р-25», 03.10.2026: the server compressed (or refused) an export the
+    # person uploaded and is waiting on. The answer to one's own act, so it is
+    # the `post_deletion_decided` shape: never-mutable, to that person alone.
+    # An uploader without a bot chat gets nothing here; the panel's pending
+    # block is the channel then.
+    NotificationKind(
+        code="model_processed",
+        label_uk="3D-модель оброблено",
+        importance=IMPORTANT,
+        offered_to=None,
+        mutable=False,
+        sent_by="model_worker._tell_the_uploader",
+        audience_note="the person who uploaded, and nobody else",
+    ),
 )
 
 KINDS_BY_CODE: dict[str, NotificationKind] = {k.code: k for k in NOTIFICATION_KINDS}

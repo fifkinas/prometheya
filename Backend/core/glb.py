@@ -47,7 +47,7 @@ import json
 import struct
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, BinaryIO
 
 from PIL import Image, UnidentifiedImageError
 
@@ -159,6 +159,66 @@ def read_glb(raw: bytes) -> Glb:
     if gltf is None:
         raise GlbError("GLB carries no chunks at all")
     return Glb(gltf=gltf, bin=binary)
+
+
+class GlbJsonTooLargeError(GlbError):
+    """The JSON chunk declares more bytes than the caller will read («Р-25»).
+
+    Its own class because the caller answers it with its own sentence — the
+    size, not «this is not a .glb» — and it carries the declared length so that
+    sentence can name it.
+    """
+
+    def __init__(self, declared: int, limit: int) -> None:
+        super().__init__(f"JSON chunk declares {declared} bytes, the limit is {limit}")
+        self.declared = declared
+        self.limit = limit
+
+
+def read_glb_json(fileobj: BinaryIO, *, max_json_bytes: int) -> dict[str, Any]:
+    """The JSON chunk of a GLB on disk, without reading a byte of its BIN chunk.
+
+    The big upload door of «Р-25» takes a file of up to 500 MB, and four of the
+    refusals a model faces — external files, blocked extensions, triangles,
+    mesh nodes — are answered by the JSON alone, and are answered the same way
+    before the seven passes as after them (none of the passes changes a node
+    count, a triangle count or a URI). So the route reads 12 + 8 + the JSON
+    chunk's bytes and refuses at upload time what would otherwise be refused
+    after twenty minutes of compression.
+
+    The checks `read_glb` makes on a whole file are made here on the header:
+    the magic, the version, the declared length against the file's length (a
+    truncated upload), and a first chunk that is JSON and fits in the file. A
+    JSON chunk past `max_json_bytes` raises `GlbJsonTooLargeError` BEFORE it is read,
+    because the length is the one number a hostile file can make enormous.
+    """
+    fileobj.seek(0, io.SEEK_END)
+    size = fileobj.tell()
+    fileobj.seek(0)
+
+    header = fileobj.read(12)
+    if len(header) < 12:
+        raise GlbError(f"not a GLB: {len(header)} bytes, the header alone is 12")
+    magic, version, declared = struct.unpack("<III", header)
+    if magic != GLB_MAGIC:
+        raise GlbError(f"not a GLB: magic is 0x{magic:08X}, expected 0x{GLB_MAGIC:08X}")
+    if version != 2:
+        raise GlbError(f"unsupported glTF container version {version}, only 2 is read")
+    if declared != size:
+        raise GlbError(f"GLB declares {declared} bytes, the file holds {size}")
+
+    chunk_header = fileobj.read(8)
+    if len(chunk_header) < 8:
+        raise GlbError("GLB carries no chunks at all")
+    chunk_length, chunk_type = struct.unpack("<II", chunk_header)
+    if chunk_type != CHUNK_JSON:
+        raise GlbError(f"first chunk is type 0x{chunk_type:08X}, a GLB must open with JSON")
+    if 20 + chunk_length > size:
+        raise GlbError(f"chunk at byte 12 claims {chunk_length} bytes, only {size - 20} remain")
+    if chunk_length > max_json_bytes:
+        raise GlbJsonTooLargeError(chunk_length, max_json_bytes)
+
+    return _decode_json(fileobj.read(chunk_length))
 
 
 def write_glb(glb: Glb) -> bytes:

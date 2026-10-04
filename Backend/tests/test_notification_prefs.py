@@ -38,7 +38,7 @@ import pytest
 import pytest_asyncio
 from fastapi import BackgroundTasks
 
-from core.notification_kinds import IMPORTANT, NOTIFICATION_KINDS
+from core.notification_kinds import IMPORTANT, NOTIFICATION_KINDS, kind
 from database.models import WorkerNotificationPrefs, WorkerRequest
 from services import notification_prefs
 
@@ -59,6 +59,9 @@ NEVER_SILENCED = (
     # Owner, 12.09.2026. It carries the day's only off-Drive copy of the
     # timesheet, and the evening it matters is the evening nobody expects it.
     "export_failed",
+    # «Р-25», 03.10.2026: the answer to one's own upload — «оброблено» or the
+    # refusal — after minutes of waiting on it.
+    "model_processed",
 )
 
 
@@ -173,6 +176,16 @@ def test_every_kind_that_cannot_be_muted_is_an_important_one():
     for entry in NOTIFICATION_KINDS:
         if not entry.mutable:
             assert entry.importance == IMPORTANT, entry.code
+
+
+def test_the_model_answer_is_offered_to_nobody_and_reaches_the_uploader():
+    """«Р-25»: the `post_deletion_decided` shape. Offered to no right, so it is
+    no switch on anybody's tab; sent straight to the person who uploaded."""
+    entry = kind("model_processed")
+
+    assert entry is not None
+    assert (entry.importance, entry.offered_to, entry.mutable) == (IMPORTANT, None, False)
+    assert entry.sent_by == "model_worker._tell_the_uploader"
 
 
 def test_every_sent_by_name_resolves_to_a_real_function():

@@ -1570,6 +1570,7 @@ the resolve test is there so the column cannot rot again.
 | `post_added` | Нова посада у довіднику | routine | `MANAGE_POSTS` | yes | `admin_posts.create_specialization` |
 | `post_deletion_requested` | Запит на видалення посади | important | `MANAGE_POSTS` (sent to rank ≥ 5 only) | yes | `post_requests._tell_the_deciders` |
 | `post_deletion_decided` | Рішення щодо вашого запиту про посаду | important | — | **no** | `post_requests._tell_the_asker` |
+| `model_processed` | 3D-модель оброблено | important | — | **no** | `model_worker._tell_the_uploader` (the uploader alone; nothing without a bot chat — the panel is the channel) |
 | `worker_starts_today` | Сьогодні виходять на роботу | routine | `REGISTER_WORKERS` | yes | `employment_dates.unarchive_started` |
 | `order_placed` | Нове замовлення | important | `MANAGE_ORDERS`, `SUBMIT_REPORTS`, `MANAGE_PRODUCTION` | yes | `order_service.announce` (never to the actor) |
 | `order_changed` | Замовлення змінено | important | `MANAGE_ORDERS`, `SUBMIT_REPORTS`, `MANAGE_PRODUCTION` | yes | `order_service.announce` (the difference in words, `order_reads.change_line`) |

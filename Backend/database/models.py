@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy import (
     CHAR,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Computed,
@@ -2421,18 +2422,15 @@ class CatalogMedia(Base):
     # The name and not the id, the shape every tombstone in this schema uses:
     # who put a picture on a card outlives their account.
     uploaded_by_name: Mapped[str] = mapped_column(String, nullable=False)
-    # Where the file stands («Р-25», 20.09.2026): a large model is compressed
-    # by a worker (`queued`, `processing`), shown to its uploader (`ready`, or
-    # `failed` with the refusal in `report`) and served to the plant only once
-    # he presses «Підтвердити». The 6 MB path writes `confirmed` directly --
-    # its uploader has read the report before anybody else sees the file --
-    # and every row stored before the column existed was marked the same way.
-    status: Mapped[str] = mapped_column(
-        String(12), nullable=False, server_default=sa_text("'confirmed'")
-    )
-    # The pipeline's «Підтвердити», as a moment and a name. NULL on a row the
-    # 6 MB path wrote: it was confirmed by being uploaded, and a second date
-    # nobody pressed a button at would be invented.
+    # Every row here is what the floor sees. A large model waiting to be
+    # compressed or confirmed is a row of `catalog_media_jobs` instead («Р-25»,
+    # redesigned 03.10.2026): the `status` column that stood here from
+    # c3f8b1d6e295 on anticipated a second row per card and held «confirmed»
+    # on every row the plant had, so it was dropped by the jobs migration.
+    # The «Підтвердити» of `POST …/model3d/pending/confirm`, as a moment and a
+    # name -- a director may confirm what the programmer uploaded. NULL on a
+    # row the 6 MB path wrote: it was confirmed by being uploaded, and a second
+    # date nobody pressed a button at would be invented.
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     confirmed_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -2483,18 +2481,115 @@ class CatalogMedia(Base):
         UniqueConstraint("battery_id", "kind", name="uq_catalog_media_battery_kind"),
         UniqueConstraint("cell_id", "kind", name="uq_catalog_media_cell_kind"),
         UniqueConstraint("material_id", "kind", name="uq_catalog_media_material_kind"),
+        # A confirmation is a moment AND a name: half a stamp says nobody knows
+        # who pressed the button.
         CheckConstraint(
-            "status IN ('queued', 'processing', 'ready', 'failed', 'confirmed')",
-            name="ck_catalog_media_status",
-        ),
-        # A confirmation is a moment AND a name, and it belongs to a confirmed
-        # row only: half a stamp says nobody knows who pressed the button, and
-        # a stamp on a failed job says somebody confirmed a refusal.
-        CheckConstraint(
-            "(confirmed_at IS NULL) = (confirmed_by_name IS NULL) "
-            "AND (confirmed_at IS NULL OR status = 'confirmed')",
+            "(confirmed_at IS NULL) = (confirmed_by_name IS NULL)",
             name="ck_catalog_media_confirmed",
         ),
+    )
+
+
+# 🔥 ENTITY 4f: a large 3D model on its way to a card («Р-25»)
+class CatalogMediaJob(Base):
+    """One uploaded export, compressed by `services.model_worker` and confirmed by a person.
+
+    A table of its own and not a second `catalog_media` row, so the promise
+    the owner was given on 03.10.2026 -- the floor keeps the old model until
+    somebody presses «Підтвердити» -- is the schema's and not a `WHERE` in six
+    readers: nothing pending is in the table the tables and the kiosk read.
+    The upload itself (up to 500 MB) never lands here; it is a file in the
+    `model_spool` volume named by this row's id, and only the compressed
+    result -- megabytes -- is stored, in the same shape `catalog_media` keeps.
+    """
+
+    __tablename__ = "catalog_media_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    # The three owners of `catalog_media`, with the same CASCADE: a card
+    # deleted while its model compresses takes the job with it.
+    battery_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("battery_configs.id", name="fk_catalog_media_jobs_battery", ondelete="CASCADE"),
+        nullable=True,
+    )
+    cell_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("battery_cells.id", name="fk_catalog_media_jobs_cell", ondelete="CASCADE"),
+        nullable=True,
+    )
+    material_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("materials.id", name="fk_catalog_media_jobs_material", ondelete="CASCADE"),
+        nullable=True,
+    )
+    # queued → processing → ready | failed. «done» is not a state: a confirmed
+    # job is deleted in the transaction that writes `catalog_media`.
+    status: Mapped[str] = mapped_column(
+        String(10), nullable=False, server_default=sa_text("'queued'")
+    )
+    # The bytes the uploader sent, printed back to him («… МБ у черзі») and
+    # into the report beside the size the passes left.
+    size_in: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    original_name: Mapped[str] = mapped_column(
+        String(160), nullable=False, server_default=sa_text("''")
+    )
+    # The id is what the Telegram word needs; the name is the tombstone.
+    uploaded_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_catalog_media_jobs_uploader", ondelete="SET NULL"),
+        nullable=True,
+    )
+    uploaded_by_name: Mapped[str] = mapped_column(
+        String(120), nullable=False, server_default=sa_text("''")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # How many times a worker claimed it. A model that kills the worker twice
+    # is failed rather than claimed a third time (`MAX_ATTEMPTS`).
+    attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=sa_text("0"))
+    # The progress while it runs, then `prepare_model`'s measurements, the
+    # sizes, the tool and the seconds -- or the refusal sentence.
+    report: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # The result, NULL until `ready`: what `catalog_media` will hold once
+    # somebody confirms it.
+    content: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    byte_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    layers: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    frame_box: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "num_nonnulls(battery_id, cell_id, material_id) = 1",
+            name="ck_catalog_media_jobs_one_owner",
+        ),
+        CheckConstraint(
+            "status IN ('queued', 'processing', 'ready', 'failed')",
+            name="ck_catalog_media_jobs_status",
+        ),
+        CheckConstraint("size_in > 0", name="ck_catalog_media_jobs_size_in"),
+        # A ready job carries its result whole, and no other job carries any
+        # of it: a confirm reads these three together.
+        CheckConstraint(
+            "(status = 'ready') = (content IS NOT NULL) "
+            "AND (content IS NULL) = (sha256 IS NULL) "
+            "AND (content IS NULL) = (byte_size IS NULL)",
+            name="ck_catalog_media_jobs_result",
+        ),
+        CheckConstraint(
+            "(status IN ('ready', 'failed')) = (finished_at IS NOT NULL)",
+            name="ck_catalog_media_jobs_finished",
+        ),
+        # One job per card, PLAIN uniques for the reason `catalog_media` gives
+        # (NULLs are distinct; the schema-contract test sees a constraint). The
+        # upload route replaces the old job; these are the backstop for a race.
+        UniqueConstraint("battery_id", name="uq_catalog_media_jobs_battery"),
+        UniqueConstraint("cell_id", name="uq_catalog_media_jobs_cell"),
+        UniqueConstraint("material_id", name="uq_catalog_media_jobs_material"),
     )
 
 

@@ -846,7 +846,7 @@ before it goes back on — the six have been under it since `e8b3d5f2a7c4` and `
 one statement after it is created — and the migration says so rather than leaving a reader to
 wonder why a repair-then-constrain migration has no repair. A recreate is exactly the operation
 that can silently come back covering the wrong set of columns, so `check_migration_repairs.py`
-stage `[34/46]` writes a newline into `weld_strip` at head and asserts the refusal.
+stage `[34/47]` writes a newline into `weld_strip` at head and asserts the refusal.
 
 What the plant's database prints: three columns added and no value invented. Every card comes out
 of this migration exactly as it went in.
@@ -894,7 +894,7 @@ somebody's day. Workers and workplaces are SET NULL on events and units: a perso
 deleted, or a table taken off the floor, leaves the scan standing with nobody attributed.
 
 **Repair-then-constrain, for a floor somebody started by hand** (invariant 10). The five tables are
-new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/46]`
+new, but the plan was readable before the deploy, and `check_migration_repairs.py` stage `[20/47]`
 builds the shapes a psql session would have left:
 
 - `production_settings`: every row but `id = 1` is deleted (named in the log) before the singleton
@@ -917,7 +917,7 @@ builds the shapes a psql session would have left:
 - **One shape is refused, not repaired:** a pack whose `battery_id` is NULL or names no card. The
   card cannot be guessed and the pack cannot be dropped, so the migration stops with every such
   pack named, nothing applied, and the fix left to a person (point it at its card, or delete a
-  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/46]`.
+  row that is no pack). The harness rehearses the refusal and the deploy after it in `[21/47]`.
 - Each adopted table gets the `id` the rest relies on: a primary key on `id` (a NULL or repeated
   id renumbered past the highest first, counted in the log) and a sequence default set past the
   ids typed in by hand, so the application's first INSERT cannot land on one.
@@ -973,7 +973,7 @@ deleted takes its files with it.
 
 **Repair-then-constrain, for an instructions table somebody started by hand** (invariant 10).
 `instruction_media` is created plainly, because its rows are files the upload route decoded.
-`instructions` is adopted, and `check_migration_repairs.py` stage `[22/46]` plants a table with no
+`instructions` is adopted, and `check_migration_repairs.py` stage `[22/47]` plants a table with no
 key, TEXT columns and no `is_published`:
 
 - the `id` is made whole as in `a3f7d1c5e982`, and missing columns are added with their defaults.
@@ -1008,7 +1008,7 @@ hash would promise a PIN nobody can use, and a hash with no date would be a PIN 
 
 **Repair-then-constrain, for two columns somebody added by hand** (invariant 10). Two nullable
 columns are the easiest thing in the plan to add from psql, so both are adopted, and
-`check_migration_repairs.py` stage `[23/46]` plants them as TEXT and a naive TIMESTAMP with four rows:
+`check_migration_repairs.py` stage `[23/47]` plants them as TEXT and a naive TIMESTAMP with four rows:
 
 - a hash that is not a bcrypt string is cleared first. The login checks nothing else, so it never
   worked, and a hand-made value is most likely the digits themselves, which must not stay in the
@@ -1022,7 +1022,7 @@ columns are the easiest thing in the plan to add from psql, so both are adopted,
 - only then the CHECK.
 
 The downgrade drops the CHECK and both columns, and every PIN with them; the people stay
-(`[46/46]` checks both). The `worker_sessions` rows a PIN opened are ordinary sessions and expire on
+(`[47/47]` checks both). The `worker_sessions` rows a PIN opened are ordinary sessions and expire on
 their own. How the digits are used — the login, the rank ladder on the dossier's set, the journal —
 is `docs/auth.md`, «The table PIN».
 
@@ -1048,9 +1048,9 @@ screen that showed it would promise a pause the export never applies.
   before its start**; a valid longer range typed by hand is left alone rather than overwritten;
 - only then the CHECK.
 
-`check_migration_repairs.py` stage `[24/46]` plants the column as TEXT holding «08.09.2026» against a
+`check_migration_repairs.py` stage `[24/47]` plants the column as TEXT holding «08.09.2026» against a
 start of 10.09.2026 and asserts the end becomes the start; the other cases are in
-`tests/test_k_schema.py`. The downgrade drops the CHECK and the column (`[46/46]`); a pause running
+`tests/test_k_schema.py`. The downgrade drops the CHECK and the column (`[47/47]`); a pause running
 at that moment shrinks to its first day, which `skip_upload_date` still holds.
 
 ## How long the plant remembers (`retention_settings`, `a4c6e8f1d257`)
@@ -1079,11 +1079,11 @@ so changing one was a deploy. Four move into one row, `id = 1` pinned by
   CHECK; each column added where missing and a non-integer one read as a number where it is one; an
   empty window takes the seed and an out-of-range one is clamped into its bounds, each named in the
   log with the value it had; then NOT NULL, the defaults, the five CHECKs and row 1 if absent.
-  `check_migration_repairs.py` stage `[25/46]` plants a second row, a TEXT column, an empty window,
+  `check_migration_repairs.py` stage `[25/47]` plants a second row, a TEXT column, an empty window,
   10 days and 5000 days; `tests/test_k_schema.py` runs the repair itself over the same shapes.
 - The singleton line is new copy: «Налаштування зберігання даних зберігаються одним рядком».
 
-The downgrade drops the table (`[46/46]`): one release back every window is a constant again, and
+The downgrade drops the table (`[47/47]`): one release back every window is a constant again, and
 those constants are what the row was seeded from. Since «К-N5» shipped (12.09.2026) the four
 cleanups read the row at run time through `services/retention_settings.windows` and fall back to
 those same constants when there is no row at all — so a database one release behind, or one built
@@ -1103,9 +1103,9 @@ or the default, is both lists shown.
   non-boolean one read as a boolean where it is one (true/false, t/f, 1/0, «так»/«ні») and emptied
   where it is not; an empty switch becomes TRUE — «nobody said», not «hide this list» — while a
   deliberate FALSE stays; then NOT NULL and the default. `check_migration_repairs.py` stage
-  `[26/46]` plants a TEXT column holding «ні» and an unreadable word, and a NULL beside a deliberate
-  false, on the two settings rows stage `[9/46]` left behind.
-- The downgrade drops both columns (`[46/46]`); the tint preference beside them stays.
+  `[26/47]` plants a TEXT column holding «ні» and an unreadable word, and a NULL beside a deliberate
+  false, on the two settings rows stage `[9/47]` left behind.
+- The downgrade drops both columns (`[47/47]`); the tint preference beside them stays.
 
 ## One announcement read slower than the rest (`announcement_slots.tempo`, `c7e9b1d3f479`)
 
@@ -1129,9 +1129,9 @@ nullable per-slot override of a plant-wide knob rather than a value copied down 
   outside 60–110 is clamped into the range rather than emptied, the way `d7a3f9c2e815` clamped a
   hand-typed 150 on the global knob — the direction was somebody's decision and only the distance
   is the rule's — and each clamp is named in the deploy log with the value it had; then the CHECK.
-  `check_migration_repairs.py` stage `[27/46]` plants the column as TEXT holding 150, «повільно»,
+  `check_migration_repairs.py` stage `[27/47]` plants the column as TEXT holding 150, «повільно»,
   30 and 90 across four slots; `tests/test_k_schema.py` runs the repair itself over the same shapes.
-- The downgrade drops the CHECK and the column (`[46/46]`); one release back every announcement is
+- The downgrade drops the CHECK and the column (`[47/47]`); one release back every announcement is
   read at the plant-wide tempo again, which is what all of them were read at before.
 
 ## Why somebody left, and how a trial ended (`workers.archive_reason`, `trainee_promotions.outcome`, `d8f1a3c5e580`)
@@ -1173,14 +1173,14 @@ downgrade is rehearsed rather than assumed.
   row that still cannot satisfy the rewritten rule — no name on it, or promoted with no post — is
   **reopened**, so the question goes back onto the tablet, or deleted where that person already has
   an open question, because the partial unique index allows exactly one.
-  `check_migration_repairs.py` stage `[28/46]` plants both columns as TEXT with the words above;
+  `check_migration_repairs.py` stage `[28/47]` plants both columns as TEXT with the words above;
   the reopen path cannot be planted there (the old constraint still stands one revision below and
   would refuse the row), so it is `tests/test_k_schema.py` that runs it — and the downgrade that
   runs it for real.
 - **The downgrade** puts `c4d8b1f7a293`'s rule back word for word, which it can only do after
   reopening the failed trials: below this revision a closed row must name a post and a failed one
   names none. That is the honest way down — one release back the plant has no word for a failed
-  trial, so the question is open again while the person stays archived. Stage `[46/46]` plants a
+  trial, so the question is open again while the person stays archived. Stage `[47/47]` plants a
   failed trial beside a person who already has an open question, so the delete-instead-of-reopen
   branch is rehearsed too.
 
@@ -1254,8 +1254,8 @@ read, because that is a rule about what a kind IS rather than about the shape of
   unreadable one becomes `'all'`, which is what that account was already getting, with a log line
   naming it; `muted_kinds` arrives as a list however it was written — a real array, a
   comma-separated string, or nothing at all, which becomes the empty list. `check_migration_repairs.py`
-  stage `[29/46]` plants all five shapes; `tests/test_k_schema.py` runs the repair itself.
-- **The downgrade** drops the table, and with it every mute (`[46/46]`): one release back everybody
+  stage `[29/47]` plants all five shapes; `tests/test_k_schema.py` runs the repair itself.
+- **The downgrade** drops the table, and with it every mute (`[47/47]`): one release back everybody
   hears everything they are eligible for again, which is where this plant was before today. That is
   louder, never quieter — nothing about a rollback may silence a message somebody needs.
 
@@ -1297,10 +1297,10 @@ route is not built yet guards nothing and hands out nothing, which is the order
   the key away is never blocked. A row seeded lower would be one nobody could use, and the two
   bounds `view_as_service` re-asks at use time (the actor still at rank 6, the target holding no
   right the actor lacks) are written up in `docs/auth.md`.
-- `check_migration_repairs.py` stage `[30/46]` plants the three shapes the seed must leave exactly
+- `check_migration_repairs.py` stage `[30/47]` plants the three shapes the seed must leave exactly
   as found — the right already ticked onto a bundle of the director's own, one person granted it by
   hand and one refused it — and checks the deploy log counted **2** builtin bundles reached;
-  `[46/46]` proves all three lose the code on the way back down;
+  `[47/47]` proves all three lose the code on the way back down;
   `tests/test_k_schema.py` holds the migration's strings against the enum, runs the arm twice for
   the conflict path, and runs it against rows somebody has un-builtined.
 
@@ -1367,7 +1367,7 @@ rights are stripped only when nobody live still wears the base, and only «Бр�
 two flags stay, because this file never stored what they were; and a right the post held before the
 deploy that «Бригадир» also holds cannot be told from a copied one and goes with them.
 
-`check_migration_repairs.py` stage `[32/46]` is the rehearsal: it runs this migration's own
+`check_migration_repairs.py` stage `[32/47]` is the rehearsal: it runs this migration's own
 downgrade first (`main()` reaches `head` twice before the stage, so the fixture cannot assume rank
 0), plants a base a director left at rank 2 with `export_salary` ticked onto it and five people
 around it, upgrades, reads every count, then takes it down over a base whose one remaining wearer
@@ -1452,8 +1452,8 @@ loosens the shape, **then** `_repair_agents` runs, **then** the defaults are fil
 `SET NOT NULL`s and CHECKs go on. A `SET NOT NULL` on `printer_id` before the repair would fail on
 exactly the rows the repair exists to delete.
 
-`check_migration_repairs.py` stage `[35/46]` is the rehearsal, and it sits **before** the final
-downgrade stage rather than after it: `[46/46]` ends below this revision, so a stage numbered after
+`check_migration_repairs.py` stage `[35/47]` is the rehearsal, and it sits **before** the final
+downgrade stage rather than after it: `[47/47]` ends below this revision, so a stage numbered after
 it would be reading a database that no longer has these tables. It takes the site down to
 `c7e3a1d9b620`, plants four printers of its own (one carrying `transport = 'lan'`), a keyless
 all-TEXT `print_agents` with the five shapes above, and two tables — one pointing at a printer that
@@ -1503,7 +1503,7 @@ time, or a time with no state — is cleared too, because half of that fact is n
 `source` nobody can read becomes `panel`, the value that claims the least: somebody pressed a button
 somewhere in the office.
 
-`check_migration_repairs.py` stage `[36/46]` is the rehearsal, and it sits **before** the final
+`check_migration_repairs.py` stage `[36/47]` is the rehearsal, and it sits **before** the final
 downgrade stage rather than after it. In that final block `verify_printer_condition_downgrade` runs
 second, under `verify_table_access_downgrade` — newest link first.
 
@@ -1528,7 +1528,7 @@ Batch «О», item «О-4». A table is open to everybody, and a foreman narrows
 
 **`ck_workplace_bindings_reason` gains `retired`.** Switching a table off while somebody is bound to it now releases that binding itself, and none of the four existing reasons is true of it: `left` is the worker's own «Звільнити стіл», `moved` is his next table, `displaced` is another worker, `shift_end` is the nightly job. A table retired under a person is the panel's act, and the release says so. The migration repairs any reason it cannot read to `left` first, naming the binding and the word in the log, then drops and recreates the CHECK over all five.
 
-`check_migration_repairs.py` stage `[37/46]` is the rehearsal, and it sits **before** the final downgrade stage rather than after it: `[46/46]` ends below this revision. It takes the site down to `f2c6a4e8b1d3` and plants the three shapes worth rehearsing — a column somebody added by hand against a plan he had read, carrying a default and a NOT NULL this release does not want; an empty list where `NULL` is the only spelling; and a release reason typed in while the old CHECK was off — then upgrades and reads every count, every restriction the log names, and both refusals. `verify_table_access_downgrade` runs first in the final block.
+`check_migration_repairs.py` stage `[37/47]` is the rehearsal, and it sits **before** the final downgrade stage rather than after it: `[47/47]` ends below this revision. It takes the site down to `f2c6a4e8b1d3` and plants the three shapes worth rehearsing — a column somebody added by hand against a plan he had read, carrying a default and a NOT NULL this release does not want; an empty list where `NULL` is the only spelling; and a release reason typed in while the old CHECK was off — then upgrades and reads every count, every restriction the log names, and both refusals. `verify_table_access_downgrade` runs first in the final block.
 
 **The downgrade is a rehearsal step, not a rollback plan**, and it says so twice over. It prints every restriction before it drops it, because the column is the only place that list lives and there is no journal row to rebuild it from: after a rollback and a redeploy every table is open again, and whoever narrowed a bench narrows it a second time, from that log. And it re-reads every `retired` release as `left`, because the old CHECK admits nothing else — the distinction between «the table was switched off under me» and «I stood up» is what the rollback costs.
 
@@ -1617,12 +1617,12 @@ unchanged. The migration prints
 `[МІГРАЦІЯ] Вбудованих наборів, що отримали «erase_labels»: 2`; on a plant whose
 bundles were edited by hand the number is what to read.
 
-`scripts/check_migration_repairs.py` covers this revision at stage `[38/46]`,
+`scripts/check_migration_repairs.py` covers this revision at stage `[38/47]`,
 placed before the final downgrade stage the way «М-3» placed its own: the stage
 plants the shapes a hand would leave — assembled rows with no events, a
 duplicate assembly scan on one pass, a half-written discard — upgrades, asserts
 the counts and the refusals, then downgrades and asserts the losses it declared.
-The stage sits before `[46/46]` because that last stage ends at the cascade
+The stage sits before `[47/47]` because that last stage ends at the cascade
 bottom, and a stage numbered after it would run against a database downgraded
 past its own revision.
 
@@ -1718,8 +1718,8 @@ group that has none («У групі «…» немає типової поса�
 списку»); beside a post, the post must be one of that group's; a bare post is
 still accepted from a tablet that has not reloaded since the deploy.
 
-`scripts/check_migration_repairs.py` stage `[39/46]` is the rehearsal, and it
-sits **before** the final downgrade stage rather than after it: `[46/46]` ends
+`scripts/check_migration_repairs.py` stage `[39/47]` is the rehearsal, and it
+sits **before** the final downgrade stage rather than after it: `[47/47]` ends
 below this revision, and a stage numbered after it would run against a database
 downgraded past its own. It takes the site down to `e4c9a7b2f150`, adds the
 three columns by hand — two of them carrying a default this release does not
@@ -1774,14 +1774,17 @@ here depends on anything else here.
   `ck_catalog_media_status`: `queued`, `processing`, `ready`, `failed`,
   `confirmed`) with **`confirmed_at`** and **`confirmed_by_name`**
   (`ck_catalog_media_confirmed`: the two together, and only on a confirmed row).
-  The schema half of the model pipeline of «Р-25», which lands later. Every row
+  The schema half of the model pipeline of «Р-25» as first drafted. Every row
   already stored is `confirmed` — the plant has been serving each of them — and
   its stamp pair stays NULL: it was confirmed by being uploaded, and a second
-  date nobody pressed a button at would be invented.
+  date nobody pressed a button at would be invented. **`status` and
+  `ck_catalog_media_status` are dropped again by `b7e3d9a2c614`** (below, «The
+  model queue»): «Р-25» as designed keeps a pending model in a table of its own,
+  so the column only ever said one word. The stamp pair stays.
 
-`scripts/check_migration_repairs.py` stage `[40/46]` is the rehearsal, and it
+`scripts/check_migration_repairs.py` stage `[40/47]` is the rehearsal, and it
 sits **before** the final downgrade stage for the reason every stage since
-`[35/46]` gives. It takes the site down to `a7d2e9c4b163`, adds the five columns
+`[35/47]` gives. It takes the site down to `a7d2e9c4b163`, adds the five columns
 by hand — the sticker column with a default this release does not want — and
 plants a seating by an id nobody holds, a threshold of ten minutes, a sticker
 size nobody has heard of, a file with an unreadable state and half a stamp, and
@@ -1828,8 +1831,8 @@ so no two of them settle one day two ways. A database without the row reads the
 default rule, which is the seed. A director's locked mark still stands above the
 rule, as it did above the minimum.
 
-`scripts/check_migration_repairs.py` stage `[41/46]` is the rehearsal, before the
-final downgrade stage for the reason every stage since `[35/46]` gives. It first
+`scripts/check_migration_repairs.py` stage `[41/47]` is the rehearsal, before the
+final downgrade stage for the reason every stage since `[35/47]` gives. It first
 reads the seeded row a fresh chain leaves, then takes the site down to
 `c3f8b1d6e295` and plants a table started by hand: TEXT columns, a second row, an
 hours rule typed as a Ukrainian word and an order of three that names
@@ -1894,7 +1897,7 @@ empty plan) gives the 56 soldering and welding benches `workplaces` rows,
 has a row without touching it, and leaves the other 36 tables on paper until
 somebody presses «Створити стіл». A plan that is not empty is refused.
 
-`scripts/check_migration_repairs.py` stage `[42/46]` is the rehearsal, before the
+`scripts/check_migration_repairs.py` stage `[42/47]` is the rehearsal, before the
 final downgrade stage. It first reads the empty hall a fresh chain leaves, then
 takes the site down to `d9a4c7e2f318` and plants a table started by hand: the
 hall twice (an object that is not a list at version 0, and a real drawing at
@@ -1957,14 +1960,14 @@ its date settled, a printer card on a device that is not a printer cut, the
 older of one device written twice removed, and of two devices claiming one card
 the first keeps it. Only then the constraints.
 
-`scripts/check_migration_repairs.py` stage `[43/46]` is the rehearsal, before the
+`scripts/check_migration_repairs.py` stage `[43/47]` is the rehearsal, before the
 final downgrade stage: it takes the site down to `b8e4f1a6c357`, plants five
 printers, three agents and an eight-row device table in every shape above, then
 upgrades and reads each count, every printer code the log names, the refusals,
 the cascade and the seed; then it names a PC on the site, hangs a second printer
 on it and enrols a PC with none, goes down again and reads the four lines that
 count what is lost. `verify_station_devices_downgrade` runs in the final block,
-after `verify_orders_downgrade`. Stage `[35/46]` now reads `d4f8b2c6e910`'s own rules at that revision
+after `verify_orders_downgrade`. Stage `[35/47]` now reads `d4f8b2c6e910`'s own rules at that revision
 before going on to head, because the link it pins is gone from `c6e2a9d4f871` on.
 
 **The downgrade is honest.** It counts the device rows before the table goes,
@@ -2067,7 +2070,7 @@ lowest row as row 1, and a write-off switched on in it is switched off and said
 so. A warehouse movement whose order or pack is a word or is not there is
 unlinked, counted. Only then the constraints.
 
-`scripts/check_migration_repairs.py` stage `[44/46]` is the rehearsal, before the
+`scripts/check_migration_repairs.py` stage `[44/47]` is the rehearsal, before the
 final downgrade stage: it takes the site down to `c6e2a9d4f871`, plants five
 orders in words beside the base seed's, the partner's flag as text, the post
 typed in and retired, the three order tables, the pick mode and the warehouse
@@ -2118,7 +2121,7 @@ network card with no address is read as the emulation (`usb` + `MOCK`); an addre
 or agent card is removed; of two network cards on one address the oldest keeps it and the
 others become the emulation. Every repair is counted before the constraints.
 
-`scripts/check_migration_repairs.py` stage `[45/46]` is the rehearsal, before the final
+`scripts/check_migration_repairs.py` stage `[45/47]` is the rehearsal, before the final
 downgrade stage: it takes the site down to `e5b8c2f7a931`, drops the transport CHECK by hand,
 adds the column as text and plants five cards — a blank address, an address on a USB card, a
 network card with none, one spelled ` TCP` with a padded address, and a second card on that
@@ -2154,7 +2157,7 @@ with no time gets one, and one with no reason or an unknown word is read as
 `lost` — in that order, the time first, so the reason's repair never meets a
 row the pair CHECK would still refuse. Each count is printed.
 
-The harness stage `[45/46]` plants the badge half too: two badges in force for
+The harness stage `[45/47]` plants the badge half too: two badges in force for
 «Бейдж Двічі», two revoked badges of «Бейдж Загублений» (one with no reason, one
 with a reason and no time), and three sessions — two «Стіл …» labels and a
 phone. It reads the repairs, the four refusals (a second badge in force, a
@@ -2186,7 +2189,7 @@ is removed, of two rows on one device the one seen last stays, and a tablet poin
 table that does not exist points at none. Each count is printed in one line, then «Планшетів
 столів: N».
 
-The harness stage `[45/46]` plants four rows by hand — a tablet at 140 % on the cable with
+The harness stage `[45/47]` plants four rows by hand — a tablet at 140 % on the cable with
 an «off the cable since», two rows of one device an hour apart, and one pointing at table
 999999 — and reads the four repairs, «Планшетів столів: 3» and four refusals (a charge of
 101, «off the cable since» on a charging tablet, a second row for one device, a missing
@@ -2194,6 +2197,66 @@ table). Going down it reads «Планшетів прибрано разом і�
 
 **The downgrade** drops the table: below this revision no page beats, and a tablet that
 opens the page after the next upgrade is a new row under its model's name.
+
+## The model queue (`catalog_media_jobs`, `b7e3d9a2c614`)
+
+«Р-25», designed 03.10.2026: an export up to 500 MB is uploaded from the card, compressed on
+the server by `services/model_worker.py` with the seven passes of
+`scripts/model-pipeline/prepare.sh`, and reaches the floor only when a person presses
+«Підтвердити». The owner's answer of the same evening — the floor keeps the old model while a
+new one waits — is kept by the shape: the pending model is a row of its own table, and
+`catalog_media` holds only what the floor reads, so no reader of it (the kiosk's included) can
+meet a model nobody confirmed.
+
+- `catalog_media_jobs` — one row per pending model: `battery_id` / `cell_id` / `material_id`
+  (the three owners of `catalog_media`, each `fk_catalog_media_jobs_{battery,cell,material}`
+  ON DELETE CASCADE, `ck_catalog_media_jobs_one_owner`: exactly one), `status VARCHAR(10)`
+  NOT NULL (`ck_catalog_media_jobs_status`: `queued`, `processing`, `ready`, `failed`),
+  `size_in BIGINT` (`ck_catalog_media_jobs_size_in` > 0 — the bytes that were sent),
+  `original_name`, `uploaded_by_id` (`fk_catalog_media_jobs_uploader`, ON DELETE SET NULL)
+  with `uploaded_by_name` (the name survives the person), `created_at`, `started_at`,
+  `finished_at`, `attempts`, `report JSONB`, and — once `ready` — the compressed result in
+  the shape `catalog_media` keeps: `content`, `byte_size`, `sha256`, `layers`, `frame_box`.
+- `ck_catalog_media_jobs_result`: a ready job has the whole result and no other job has any of
+  it. `ck_catalog_media_jobs_finished`: a finished time on `ready` and `failed`, none on a job
+  still waiting or running.
+- `uq_catalog_media_jobs_{battery,cell,material}` — one job per card, PLAIN uniques on the
+  owner column alone (NULLs are distinct), for the reason `catalog_media` gives: a partial
+  index is invisible to the schema-contract test. The upload route replaces an older job
+  itself; the unique is the backstop for two uploads at once.
+- `catalog_media.status` and `ck_catalog_media_status` are dropped; `ck_catalog_media_confirmed`
+  becomes the pair alone.
+
+**A loud stop, not a repair.** A `catalog_media` row whose status is not `confirmed` cannot
+exist by the code; if one does, somebody is mid-way through a flow this revision removes. The
+upgrade prints «Файлів каталогу не в стані «confirmed»: N» and refuses, rather than deciding
+whether that file becomes visible to the floor.
+
+**Adoption-shaped.** A jobs table started by hand is repaired before its constraints, in this
+order: a job with no card or with two removed; an empty upload removed; of two jobs on one card
+the newest kept (by `created_at`, then `id`); a word the CHECK does not know, no state at all,
+or a `ready` job missing any part of its result becomes `failed`, and the column is set NOT
+NULL (a CHECK lets a NULL through); a result on a job that is not ready cleared; a finished
+time written on a finished job that lacks one (`coalesce(started_at, created_at)`) and removed
+from a job still running; a job on a card that does not exist removed; an uploader nobody is
+unlinked, the name kept. One line counts every repair, then «Завдань на стиснення моделей: N».
+
+`scripts/check_migration_repairs.py` stage `[46/47]` is the rehearsal, before the final
+downgrade stage: it takes the site down to `a8d3f1c6e529` and puts the photo of card 9790
+back to `queued` — the upgrade must refuse with the count and leave the database at the old
+revision with no queue. Then the photo is confirmed and a table started by hand goes in with
+eleven jobs in the shapes above (two of them on cell 9771 and material 9772 of the catalogue
+stage); the upgrade reads each count, card 9790's live model still in `catalog_media` beside
+its ready job, eleven refusals and the two deletes (a card takes its job, a person leaves the
+job and the name). Going down it reads «Завдань на стиснення видалено: 5», `status` back as
+`confirmed` on every file and both old CHECKs biting. Stage `[40/47]` now upgrades only to
+`c3f8b1d6e295` before it reads its own rows, because one of them is the `failed` file this
+revision would refuse; the final upgrade passes because `c3f8b1d6e295` runs again over a
+column it re-adds as `confirmed`. `verify_model_jobs_downgrade` runs first in the final block.
+
+**The downgrade is honest.** A job has no shape below this revision: the jobs are deleted with
+their table and counted (an upload in the queue is sent again after the upgrade). `status`
+comes back as `confirmed` on every row, which is what every row is, with both CHECKs.
 
 ## Indexes and performance
 

@@ -52,7 +52,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
@@ -86,6 +86,15 @@ from services import photo_service
 MAX_MODEL_BYTES = 6 * 1024 * 1024
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
+# What the server-side pipeline of «Р-25» may store after its seven passes —
+# the owner's answer of 03.10.2026 («Хранить до 16 МБ»). The 6 MiB above stays
+# the instant door's cap and the line between «instant» and «queued»; a 500 MB
+# export that lands at 9 MB after twenty minutes of compression is kept rather
+# than refused for three megabytes. The render guards that matter on a phone —
+# triangles, mesh nodes, texture side — are unchanged, and 16 MiB gzips to
+# 6–8 MB that each device downloads once behind the digest.
+MAX_STORED_MODEL_BYTES = 16 * 1024 * 1024
+
 # 500 000 and not 300 000, and the reason is a refusal that would have been
 # wrong: an 8S4P pack — the next article the owner intends to put on a card —
 # is about 400 000 triangles, so a 300 000 ceiling would turn away the owner's
@@ -106,6 +115,13 @@ MAX_TEXTURE_SIDE = 512
 
 OWNER_KINDS = ("battery", "cell", "material")
 MEDIA_KINDS = ("photo", "model3d")
+
+# One sentence for every way a file fails to be a binary glTF 2.0 — the header,
+# a broken index, the big door's JSON-only read («Р-25»): the repair is the same
+# re-export whichever check caught it.
+NOT_A_GLB_REFUSAL = (
+    "Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb — не .gltf з папкою і не .obj"
+)
 
 # The longest edge a stored photograph keeps. A phone writes 4000 px; a card in
 # the panel is never shown wider than a laptop screen, and 1600 is the same
@@ -255,6 +271,21 @@ def too_large_refusal(byte_count: int) -> str:
     )
 
 
+def stored_too_large_refusal(byte_count: int) -> str:
+    """The server pipeline's own ceiling, said where it applies («Р-25»).
+
+    A second sentence and not the first one with another number: the person
+    reading it uploaded through the big door and already ran the pipeline — on
+    the server — so «пропустіть через конвеєр» would send them to do twice what
+    was just done. What is left to them is the export itself, or the PC.
+    """
+    return (
+        f"Після стиснення {_megabytes(byte_count)} МБ — більше за "
+        f"{MAX_STORED_MODEL_BYTES // (1024 * 1024)} МБ; спростіть експорт "
+        "(менше деталей або текстур) або стисніть на ПК"
+    )
+
+
 # --- the model pipeline ---------------------------------------------------
 
 
@@ -374,20 +405,24 @@ def _refuse_container(raw: bytes) -> Glb:
     try:
         return read_glb(raw)
     except GlbError as exc:
-        raise ValidationError(
-            "Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb — не .gltf з папкою і не .obj"
-        ) from exc
+        raise ValidationError(NOT_A_GLB_REFUSAL) from exc
 
 
-def _refuse_by_measurement(glb: Glb) -> dict[str, Any]:
-    """Refusals 3 to 8 — the ones every model faces, battery or not.
+def _refuse_by_structure(gltf: dict[str, Any]) -> dict[str, Any]:
+    """The refusals the JSON chunk alone can answer, before any pass runs.
 
-    Returns what was measured, which is stored beside the file. The question
-    «ця модель була в нормі у вересні» has an answer only if the numbers that
-    accepted the file were kept beside it.
+    Split out of `_refuse_by_measurement` for the server pipeline («Р-25»): the
+    big door reads only the JSON chunk of a 500 MB export (`read_glb_json`) and
+    asks these four questions at upload time, so a file that will be refused
+    anyway is refused in a second rather than after twenty minutes of
+    compression. None of the seven passes changes an external URI, a required
+    compressor, a triangle count or a mesh-node count — `prune` drops unused
+    properties, `dedup` merges accessors, `weld` merges vertices — so the answer
+    on the input is the answer the full check would give on the output.
+
+    Spec/gloss is deliberately NOT asked here: `metalrough` is the first pass
+    and converts it, so the big door must accept what the instant door refuses.
     """
-    gltf = glb.gltf
-
     external = external_uris(gltf)
     if external:
         raise ValidationError(
@@ -411,22 +446,6 @@ def _refuse_by_measurement(glb: Glb) -> dict[str, Any]:
             "Вимкніть стиснення Draco, meshopt і KTX2 при експорті"
         )
 
-    if SPEC_GLOSS_EXTENSION in required or SPEC_GLOSS_EXTENSION in used:
-        raise ValidationError(
-            f"Модель ще використовує {SPEC_GLOSS_EXTENSION} — увесь метал буде матовим. "
-            "Виконайте gltf-transform metalrough"
-        )
-
-    sizes = image_sizes(glb)
-    oversized, largest = _texture_report(sizes)
-    if oversized and largest is not None:
-        raise ValidationError(
-            f"Текстури більші за {MAX_TEXTURE_SIDE}×{MAX_TEXTURE_SIDE}: {oversized} шт., "
-            f"найбільша {largest[0]}×{largest[1]}. "
-            f"Виконайте gltf-transform resize --width {MAX_TEXTURE_SIDE} "
-            f"--height {MAX_TEXTURE_SIDE}"
-        )
-
     mesh_nodes = mesh_node_indices(gltf)
     triangles = _count_triangles(gltf, mesh_nodes)
     if triangles > MAX_TRIANGLES:
@@ -445,10 +464,92 @@ def _refuse_by_measurement(glb: Glb) -> dict[str, Any]:
     return {
         "triangles": triangles,
         "mesh_nodes": len(mesh_nodes),
-        "images": len(sizes),
-        "max_texture": list(largest) if largest is not None else None,
         "extensions": sorted(set(used) | set(required)),
     }
+
+
+def _refuse_by_measurement(glb: Glb) -> dict[str, Any]:
+    """Refusals 3 to 8 — the ones every model faces, battery or not.
+
+    The structural four first (`_refuse_by_structure`), then the two that need
+    more than the JSON: spec/gloss, which the server's `metalrough` repairs and
+    the instant door does not, and the texture side, which needs the image
+    bytes. Since 04.10.2026 a file that trips spec/gloss AND a count reads the
+    count — the order changed with the split, and either sentence is true.
+
+    Returns what was measured, which is stored beside the file. The question
+    «ця модель була в нормі у вересні» has an answer only if the numbers that
+    accepted the file were kept beside it.
+    """
+    gltf = glb.gltf
+    structure = _refuse_by_structure(gltf)
+
+    required = _strings(gltf, "extensionsRequired")
+    used = _strings(gltf, "extensionsUsed")
+    if SPEC_GLOSS_EXTENSION in required or SPEC_GLOSS_EXTENSION in used:
+        raise ValidationError(
+            f"Модель ще використовує {SPEC_GLOSS_EXTENSION} — увесь метал буде матовим. "
+            "Виконайте gltf-transform metalrough"
+        )
+
+    sizes = image_sizes(glb)
+    oversized, largest = _texture_report(sizes)
+    if oversized and largest is not None:
+        raise ValidationError(
+            f"Текстури більші за {MAX_TEXTURE_SIDE}×{MAX_TEXTURE_SIDE}: {oversized} шт., "
+            f"найбільша {largest[0]}×{largest[1]}. "
+            f"Виконайте gltf-transform resize --width {MAX_TEXTURE_SIDE} "
+            f"--height {MAX_TEXTURE_SIDE}"
+        )
+
+    return {
+        "triangles": structure["triangles"],
+        "mesh_nodes": structure["mesh_nodes"],
+        "images": len(sizes),
+        "max_texture": list(largest) if largest is not None else None,
+        "extensions": structure["extensions"],
+    }
+
+
+def _refuse_by_names(gltf: dict[str, Any], classification: battery_layers.Classification) -> None:
+    """Refusals 9 and 10 — a flattened export, and a part no rule names.
+
+    JSON only, so the big door («Р-25») asks them of a 500 MB export at upload
+    time through `precheck_export`; the scene ratio after them needs the
+    vertex boxes and stays with the full check on the compressed output.
+    """
+    if not _has_a_named_group(gltf):
+        raise ValidationError(
+            "У файлі немає жодної названої групи — експорт «розплющений». "
+            "Не використовуйте explode або flatten"
+        )
+
+    if classification.unresolved:
+        raise ValidationError(
+            f"Не вдалося визначити групу для {len(classification.unresolved)} деталей: "
+            f"{_names(classification.unresolved)}. "
+            "Назвіть їх у CAD одним із відомих імен або надішліть файл програмісту"
+        )
+
+
+def precheck_export(gltf: dict[str, Any], *, owner_kind: str) -> dict[str, Any]:
+    """What the big door can refuse from the JSON chunk alone («Р-25»).
+
+    The structural four, then for a battery the two naming refusals — the
+    sentences the instant door says, so a director learns one set of rules.
+    None of the seven passes renames a node or adds a part, so a file refused
+    here would be refused after compression too; a file accepted here still
+    faces `prepare_model` on the worker's output, which is the authority.
+
+    Returns the measured counts for the job's report.
+    """
+    try:
+        structure = _refuse_by_structure(gltf)
+        if owner_kind == "battery":
+            _refuse_by_names(gltf, battery_layers.classify(gltf))
+    except GlbError as exc:
+        raise ValidationError(NOT_A_GLB_REFUSAL) from exc
+    return structure
 
 
 def _refuse_a_scene_that_is_not_a_pack(
@@ -462,18 +563,7 @@ def _refuse_a_scene_that_is_not_a_pack(
     wider, because the flat preparation layout for the nickel strips was
     exported lying beside the assembled pack.
     """
-    if not _has_a_named_group(glb.gltf):
-        raise ValidationError(
-            "У файлі немає жодної названої групи — експорт «розплющений». "
-            "Не використовуйте explode або flatten"
-        )
-
-    if classification.unresolved:
-        raise ValidationError(
-            f"Не вдалося визначити групу для {len(classification.unresolved)} деталей: "
-            f"{_names(classification.unresolved)}. "
-            "Назвіть їх у CAD одним із відомих імен або надішліть файл програмісту"
-        )
+    _refuse_by_names(glb.gltf, classification)
 
     boxes = _mesh_boxes(glb, mesh_node_indices(glb.gltf))
     scene_box = box_union(boxes.values())
@@ -548,7 +638,7 @@ def _stamp_root(
         extras["frame_box"] = frame_box
 
 
-def prepare_model(raw: bytes, *, owner_kind: str) -> PreparedModel:
+def prepare_model(raw: bytes, *, owner_kind: str, limit: int = MAX_MODEL_BYTES) -> PreparedModel:
     """Measure, refuse, stamp, compress. Synchronous and slow — call it in a thread.
 
     The size check is here as well as in the router, and they answer with
@@ -557,11 +647,18 @@ def prepare_model(raw: bytes, *, owner_kind: str) -> PreparedModel:
     caller — the CI model-budget gate, and whatever imports a catalogue next.
     Both say the same sentence, because a director must not learn two different
     limits from two paths into the same table.
+
+    `limit` is the model worker's door («Р-25»): it passes
+    `MAX_STORED_MODEL_BYTES` for the output of its seven passes and gets the
+    sentence that fits a file the server already compressed. Every other caller
+    keeps the 6 MiB and today's sentence.
     """
     if owner_kind not in OWNER_KINDS:
         raise ValueError(f"unknown owner kind {owner_kind!r}")
-    if len(raw) > MAX_MODEL_BYTES:
-        raise ValidationError(too_large_refusal(len(raw)))
+    if len(raw) > limit:
+        if limit == MAX_MODEL_BYTES:
+            raise ValidationError(too_large_refusal(len(raw)))
+        raise ValidationError(stored_too_large_refusal(len(raw)))
 
     glb = _refuse_container(raw)
     try:
@@ -602,9 +699,7 @@ def prepare_model(raw: bytes, *, owner_kind: str) -> PreparedModel:
         # walked — an index past the end of an array, a matrix that is not
         # sixteen numbers. Same sentence as a bad header, because the repair is
         # the same one and a 500 would tell the director nothing.
-        raise ValidationError(
-            "Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb — не .gltf з папкою і не .obj"
-        ) from exc
+        raise ValidationError(NOT_A_GLB_REFUSAL) from exc
 
     report["materials_corrected"] = corrected
     report["layers_resolved_by_material"] = (
@@ -800,6 +895,12 @@ def _values(kind: str, prepared: PreparedModel | PreparedPhoto) -> dict[str, Any
             # own root `extras`, which IS a bare array.
             "layers": {"layers": prepared.layers} if prepared.layers is not None else None,
             "frame_box": prepared.frame_box,
+            # Cleared on every write; `store(confirmed_by_name=…)` sets the pair.
+            # A file put on a card through the instant door was confirmed by
+            # being uploaded, and the stamp of the model it replaced would
+            # otherwise outlive that model («Р-25»).
+            "confirmed_at": None,
+            "confirmed_by_name": None,
         }
     return {
         "kind": kind,
@@ -814,6 +915,8 @@ def _values(kind: str, prepared: PreparedModel | PreparedPhoto) -> dict[str, Any
         "report": prepared.report,
         "layers": None,
         "frame_box": None,
+        "confirmed_at": None,
+        "confirmed_by_name": None,
     }
 
 
@@ -825,6 +928,9 @@ async def store(
     kind: str,
     prepared: PreparedModel | PreparedPhoto,
     actor_name: str,
+    confirmed_by_name: str | None = None,
+    owner_name: str | None = None,
+    journal: str | None = None,
 ) -> CatalogMedia:
     """Put a file on a card, replacing whatever was there. Returns the stored row.
 
@@ -832,23 +938,38 @@ async def store(
     (invariant 8, the shape `save_worker_photo` uses): two directors on one card
     would otherwise race between the read and the write, and the loser would get
     an IntegrityError where a replaced file was meant.
+
+    The three keywords are the confirm of a queued model («Р-25»): it writes
+    the job's result with `actor_name` = who uploaded it and
+    `confirmed_by_name` = who pressed «Підтвердити», under its own journal line
+    and in the same transaction that deletes the job. `owner_name` spares a
+    second lookup when the caller has already read it.
     """
     if kind not in MEDIA_KINDS:
         raise ValueError(f"unknown media kind {kind!r}")
-    owner_name = await _require_owner(db, owner_kind, owner_id)
+    if owner_name is None:
+        owner_name = await _require_owner(db, owner_kind, owner_id)
 
     values = _values(kind, prepared)
     values[_owner_column(owner_kind).key] = owner_id
     values["uploaded_by_name"] = actor_name
+    # The pair is written on every store, so a file the 6 MB path puts over a
+    # confirmed model does not keep a «підтвердив …» nobody pressed for it.
+    confirmed = confirmed_by_name is not None
+    values["confirmed_at"] = func.now() if confirmed else None
+    values["confirmed_by_name"] = confirmed_by_name
 
     # Everything except the owner, the kind and who first uploaded it: the
     # original uploader is a tombstone and a replacement is not a new file's
-    # birth. `updated_at` moves on its own — the column carries `onupdate`.
-    replaced = {
-        column: value
-        for column, value in values.items()
-        if column not in ("kind", "uploaded_by_name", _owner_column(owner_kind).key)
-    }
+    # birth. A confirm is the exception: the panel reads the uploader and the
+    # confirmer as one stamp, «завантажив {хто}, підтвердив {хто}», so the
+    # uploader is the one behind this file and not whoever put the first model
+    # on the card. `updated_at` moves
+    # on its own — the column carries `onupdate`.
+    kept = {"kind", _owner_column(owner_kind).key}
+    if not confirmed:
+        kept.add("uploaded_by_name")
+    replaced = {column: value for column, value in values.items() if column not in kept}
     stmt = (
         pg_insert(CatalogMedia)
         .values(**values)
@@ -867,7 +988,9 @@ async def store(
     )
     db.add(
         AdminActionLog(
-            admin_name=actor_name,
+            # The confirm is the confirmer's act; the upload behind it was
+            # journaled under the uploader's name when it was queued.
+            admin_name=confirmed_by_name or actor_name,
             # «Каталог» and deliberately not «Фото»: core/journal_policy.py
             # purges «Фото» after thirty days because a roster portrait is
             # personal data with a retention rule, while a catalogue change is
@@ -875,7 +998,8 @@ async def store(
             # value outside KEEP_FOREVER_SQL's exclusion list, it needs no
             # migration to be kept.
             action_type="Каталог",
-            description=(
+            description=journal
+            or (
                 f"Оновлено {_KIND_WORD[kind]} для "
                 f"{_OWNER_GENITIVE[owner_kind]} «{owner_name}» ({size})"
             ),

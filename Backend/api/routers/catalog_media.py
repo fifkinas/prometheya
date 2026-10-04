@@ -34,15 +34,18 @@ import asyncio
 import gzip
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import ClientDisconnect
 
+from api.routers.auth import cookie_worker_subject
 from api.routers.instructions import Reader, instruction_reader
+from core.logger import logger
 from core.ratelimit import RateLimit
 from core.security import Permission, get_current_user, permissions_for
 from database.config import get_db
 from database.models import CatalogMedia, Worker
-from services import catalog_media_service
+from services import catalog_media_service, model_jobs
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["catalog"])
 
@@ -87,6 +90,13 @@ async def _read_capped(file: UploadFile, limit: int) -> tuple[bytes, int]:
 
 
 async def _bytes_for(request: Request, row: CatalogMedia) -> Response:
+    """The card's stored file — see `_serve`."""
+    return await _serve(
+        request, row.content, encoding=row.content_encoding, media_type=row.content_type
+    )
+
+
+async def _serve(request: Request, content: bytes, *, encoding: str, media_type: str) -> Response:
     """The stored file, compressed or not, depending on what the browser accepts.
 
     A model is stored gzipped and handed over exactly as it lies whenever the
@@ -101,16 +111,38 @@ async def _bytes_for(request: Request, row: CatalogMedia) -> Response:
     it asked for gzip, and the file would arrive as noise.
     """
     headers = {"Cache-Control": _CACHE_CONTROL, "Vary": "Accept-Encoding"}
-    body = row.content
-    if row.content_encoding == "gzip":
+    body = content
+    if encoding == "gzip":
         if "gzip" in request.headers.get("accept-encoding", "").lower():
             headers["Content-Encoding"] = "gzip"
         else:
-            body = await asyncio.to_thread(gzip.decompress, row.content)
+            body = await asyncio.to_thread(gzip.decompress, content)
     # The media type is stated exactly, and it has to be: every answer this
     # server sends carries `X-Content-Type-Options: nosniff` (main.py), so a
     # browser told the wrong type will not guess its way back to the right one.
-    return Response(content=body, media_type=row.content_type, headers=headers)
+    return Response(content=body, media_type=media_type, headers=headers)
+
+
+def _stored_view(row: CatalogMedia) -> dict[str, Any]:
+    """What the panel learns after a file lands on a card — an upload or a confirm."""
+    return {
+        "kind": row.kind,
+        # The cache key the panel appends as `?v=`. Sixteen hex characters
+        # of the digest of the DECOMPRESSED file, so re-gzipping an
+        # unchanged model does not read as a replacement.
+        "v": row.sha256[:16],
+        "thumb_v": row.thumb_sha256[:16] if row.thumb_sha256 else None,
+        "byte_size": row.byte_size,
+        "report": row.report,
+        # The manifest, so the panel can list «Комірки 21700 — 162» the
+        # moment the upload is accepted. It is also inside the stored file
+        # as root extras, which is where the viewer reads it from; the two
+        # are the same list, written once by the classifier. Unwrapped from
+        # the object the jsonb column holds it in, so the answer carries the
+        # bare array the file does. Null for a photograph, and for a model
+        # on a cell or a material, where the layer rules do not run.
+        "layers": (row.layers or {}).get("layers"),
+    }
 
 
 @router.get("/{owner_kind}/{owner_id}/{kind}")
@@ -216,27 +248,7 @@ async def upload_catalog_media(
         prepared=prepared,
         actor_name=current_user.full_name,
     )
-    return {
-        "status": "success",
-        "data": {
-            "kind": row.kind,
-            # The cache key the panel appends as `?v=`. Sixteen hex characters
-            # of the digest of the DECOMPRESSED file, so re-gzipping an
-            # unchanged model does not read as a replacement.
-            "v": row.sha256[:16],
-            "thumb_v": row.thumb_sha256[:16] if row.thumb_sha256 else None,
-            "byte_size": row.byte_size,
-            "report": row.report,
-            # The manifest, so the panel can list «Комірки 21700 — 162» the
-            # moment the upload is accepted. It is also inside the stored file
-            # as root extras, which is where the viewer reads it from; the two
-            # are the same list, written once by the classifier. Unwrapped from
-            # the object the jsonb column holds it in, so the answer carries the
-            # bare array the file does. Null for a photograph, and for a model
-            # on a cell or a material, where the layer rules do not run.
-            "layers": (row.layers or {}).get("layers"),
-        },
-    }
+    return {"status": "success", "data": _stored_view(row)}
 
 
 @router.put(
@@ -294,3 +306,182 @@ async def delete_catalog_media(
         actor_name=current_user.full_name,
     )
     return {"status": "success"}
+
+
+# --- the big door («Р-25») ----------------------------------------------------
+#
+# A model past the instant door's 6 MiB is not refused any more: it is streamed
+# into the spool, checked from its JSON chunk, and queued for
+# `services.model_worker`, and the floor keeps the old model until somebody
+# presses «Підтвердити». Four routes on `model3d/pending`, every one behind the
+# write right — the kiosk reader never reaches a pending model, by the gate and
+# by the table (`catalog_media_jobs` is not what `catalog_media_reader` reads).
+
+
+@router.put(
+    "/{owner_kind}/{owner_id}/model3d/pending",
+    status_code=202,
+    dependencies=[
+        Depends(
+            RateLimit("model_pending_upload", limit=3, window=600, key_by=cookie_worker_subject)
+        )
+    ],
+)
+async def upload_pending_model(
+    request: Request,
+    owner_kind: OwnerKind,
+    owner_id: int,
+    name: str = Query("", max_length=255),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Queue an export up to 500 MB for compression on the server.
+
+    The body is the raw `.glb` (`Content-Type: model/gltf-binary`), never
+    multipart: a multipart part is spooled by Starlette into the container's
+    `/tmp` before the handler sees a byte, and 500 MB would then be written
+    twice. `?name=` carries the file name the person picked, printed back to
+    them in the queue and in the Telegram line.
+
+    Three uploads per ten minutes per person: each one is minutes of two cores
+    on the plant server, and a fourth inside ten minutes is a script or a
+    mistake. Counted per payroll number, not per address — the whole plant
+    leaves through one.
+
+    The order of refusals is the order of cost: the declared size (413, nothing
+    read), the spool's room (507), the streamed count (413, the part deleted),
+    an empty body, then the JSON-only checks in a thread (422, the part
+    deleted). The database transaction of the owner check is committed before
+    the body is read, so a quarter of an hour of upload holds no connection.
+    """
+    _assert_may_write(current_user, owner_kind)
+    await model_jobs.require_owner(db, owner_kind, owner_id)
+    # A commit, not a rollback, closes the transaction before the body is
+    # read. A rollback expires every instance the session holds whatever
+    # `expire_on_commit` says, `current_user` included, and `receive_upload`
+    # reading `actor.id` after a quarter of an hour of upload would then try
+    # to lazy-load it and die with MissingGreenlet; a commit with
+    # `expire_on_commit=False` (database/config.py) expires nothing, keeps
+    # whatever `get_current_user` wrote, and releases the connection all the same.
+    await db.commit()
+
+    declared_header = request.headers.get("content-length", "")
+    declared = int(declared_header) if declared_header.isdigit() else 0
+    if declared > model_jobs.MAX_MODEL_UPLOAD_BYTES:
+        raise model_jobs.UploadTooLargeError(model_jobs.upload_too_large_refusal(declared))
+    await model_jobs.assert_spool_has_room(declared)
+
+    try:
+        part, size = await model_jobs.spool_upload(
+            request.stream(), limit=model_jobs.MAX_MODEL_UPLOAD_BYTES
+        )
+    except ClientDisconnect as exc:
+        # The person closed the tab or lost the Wi-Fi; the part is already gone.
+        logger.info(f"[МОДЕЛІ] Завантаження перервано клієнтом: {owner_kind} {owner_id}")
+        raise HTTPException(status_code=400, detail="Завантаження перервано") from exc
+
+    try:
+        if size == 0:
+            raise HTTPException(status_code=422, detail=model_jobs.EMPTY_FILE)
+        measured = await asyncio.to_thread(model_jobs.precheck, part, owner_kind=owner_kind)
+        await model_jobs.receive_upload(
+            db,
+            owner_kind=owner_kind,
+            owner_id=owner_id,
+            part=part,
+            size=size,
+            original_name=model_jobs.clean_name(name),
+            measured=measured,
+            actor=current_user,
+        )
+    except BaseException:
+        # Refused, raced, or the commit failed: the part goes. After a
+        # successful rename it is no longer there and this is a no-op.
+        await asyncio.to_thread(part.unlink, missing_ok=True)
+        raise
+
+    state = await model_jobs.pending_state(db, owner_kind=owner_kind, owner_id=owner_id)
+    return {"status": "success", "data": state}
+
+
+@router.get("/{owner_kind}/{owner_id}/model3d/pending")
+async def get_pending_model(
+    owner_kind: OwnerKind,
+    owner_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The card's queued model, whether the worker answers, and what the floor sees now.
+
+    Polled by the panel every five seconds while a job is queued or running,
+    so it carries no rate limit and reads no bytes.
+    """
+    _assert_may_write(current_user, owner_kind)
+    state = await model_jobs.pending_state(db, owner_kind=owner_kind, owner_id=owner_id)
+    return {"status": "success", "data": state}
+
+
+@router.get("/{owner_kind}/{owner_id}/model3d/pending/file")
+async def get_pending_model_file(
+    request: Request,
+    owner_kind: OwnerKind,
+    owner_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(get_current_user),
+) -> Response:
+    """The compressed result of a ready job, for the preview before «Підтвердити».
+
+    The same month-long `immutable` answer as the live file: the panel asks
+    for it with `?v=` set to the job's own digest, so a re-upload that ends in
+    different bytes is a different URL.
+    """
+    _assert_may_write(current_user, owner_kind)
+    job = await model_jobs.load_ready(db, owner_kind=owner_kind, owner_id=owner_id)
+    return await _serve(
+        request,
+        job.content or b"",
+        encoding="gzip",
+        media_type=catalog_media_service.MODEL_CONTENT_TYPE,
+    )
+
+
+@router.post(
+    "/{owner_kind}/{owner_id}/model3d/pending/confirm",
+    dependencies=[Depends(RateLimit("catalog_media", limit=60, window=600))],
+)
+async def confirm_pending_model(
+    owner_kind: OwnerKind,
+    owner_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Put the ready result on the card — from this moment the tables show it.
+
+    Whoever holds the write right may confirm, not only the uploader: a
+    director reviewing the programmer's upload should not have to ask him to
+    press the button.
+    """
+    _assert_may_write(current_user, owner_kind)
+    row = await model_jobs.confirm(
+        db, owner_kind=owner_kind, owner_id=owner_id, actor_name=current_user.full_name
+    )
+    return {"status": "success", "data": _stored_view(row)}
+
+
+@router.delete("/{owner_kind}/{owner_id}/model3d/pending", status_code=204)
+async def delete_pending_model(
+    owner_kind: OwnerKind,
+    owner_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(get_current_user),
+) -> Response:
+    """Drop the card's job in whatever state it is in, with its spool files.
+
+    A job the worker is running is orphaned rather than stopped: the worker's
+    last UPDATE then names no row, and it throws its output away.
+    """
+    _assert_may_write(current_user, owner_kind)
+    await model_jobs.discard(
+        db, owner_kind=owner_kind, owner_id=owner_id, actor_name=current_user.full_name
+    )
+    return Response(status_code=204)

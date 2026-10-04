@@ -45,6 +45,10 @@ COMPONENT_NAMES = {
     "database": "база даних",
     "redis": "Redis — сесії входу та захист від підбору пароля",
     "scheduler": "планувальник — експорт о 17:40 і нічні копії",
+    # «Р-25». Watched only while a model has waited in the queue for two
+    # minutes (`model_jobs.worker_check`): a plant with nothing to compress
+    # never hears about a worker that is not running.
+    "model_worker": "обробник 3D-моделей — стискає завантажені експорти",
 }
 
 # What was wrong last time this ran. `None` means «this process has not looked
@@ -137,7 +141,22 @@ async def pulse() -> None:
     different answers in the same breath.
     """
     checks = await health_snapshot()
-    await report_component_changes(checks)
+    # The model worker joins the alarm and never the ping: the watchdog and
+    # `/health` answer «is the plant up», and a worker nobody needs right now
+    # must not decide that. Asked only when Postgres and Redis both answer —
+    # its key lives in Redis, and a Redis outage is already on the list.
+    watched = dict(checks)
+    if checks.get("database") and checks.get("redis"):
+        from services.model_jobs import worker_check
+
+        try:
+            alive = await worker_check()
+        except Exception:
+            logger.exception("[МОДЕЛІ] Перевірка обробника моделей не вдалася")
+            alive = None
+        if alive is not None:
+            watched["model_worker"] = alive
+    await report_component_changes(watched)
     await send_heartbeat(checks)
     if checks.get("database"):
         # «С-2»: the station PC that went silent in shift hours. After the

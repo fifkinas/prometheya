@@ -552,14 +552,33 @@ CONSTRAINT_MESSAGES = {
         "У цій групі вже є посада за замовчуванням — спершу зніміть позначку з неї"
     ),
     # Batch «Р», items «Р-18», «Р-19» and «Р-25»: the idle threshold, a card's
-    # sticker size and a catalogue file's state. The threshold is typed into a
-    # number field, so its sentence gives both bounds; the other three are
+    # sticker size and who confirmed a catalogue file. The threshold is typed
+    # into a number field, so its sentence gives both bounds; the other two are
     # floors under code that only ever writes the known literals.
     "ck_production_settings_idle_after": "Поріг простою — від 30 хвилин до 8 годин",
     "ck_battery_configs_preferred_label_kind": "Невідомий розмір наклейки батареї",
-    "ck_catalog_media_status": "Невідомий стан файлу каталогу",
-    "ck_catalog_media_confirmed": (
-        "Підтвердження файлу записують разом — час і ім'я, і лише для підтвердженого файлу"
+    "ck_catalog_media_confirmed": "Підтвердження файлу записують разом — час і ім'я",
+    # «Р-25» (designed 03.10.2026): a large model on its way to a card. The
+    # upload route replaces a card's old job, so the three uniques answer only
+    # a race; the CHECKs are floors under the worker and the routes.
+    "ck_catalog_media_jobs_one_owner": (
+        "Завдання належить одній картці: батареї, елементу або матеріалу"
+    ),
+    "ck_catalog_media_jobs_status": "Стан завдання — queued, processing, ready або failed",
+    "ck_catalog_media_jobs_size_in": "Файл порожній — завантаження обірвалося, спробуйте ще раз",
+    "ck_catalog_media_jobs_result": "Готове завдання має результат, інші — ні",
+    "ck_catalog_media_jobs_finished": "Час завершення має лише готове або невдале завдання",
+    "uq_catalog_media_jobs_battery": (
+        "Для цієї картки вже є модель у черзі або на підтвердженні — "
+        "спершу підтвердіть або видаліть її"
+    ),
+    "uq_catalog_media_jobs_cell": (
+        "Для цієї картки вже є модель у черзі або на підтвердженні — "
+        "спершу підтвердіть або видаліть її"
+    ),
+    "uq_catalog_media_jobs_material": (
+        "Для цієї картки вже є модель у черзі або на підтвердженні — "
+        "спершу підтвердіть або видаліть її"
     ),
     # Batch «Р», item «Р-22»: how a day two foremen marked differently is
     # settled. The card offers only the two rules and a reorderable list of the
