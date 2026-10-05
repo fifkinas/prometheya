@@ -630,6 +630,9 @@ def test_the_repositorys_own_compose_files_pass(tmp_path: Path, quarantine: bool
     assert DOCKER is not None
     stack = tmp_path / "stack" / "prometheya"
     (stack / "Backend").mkdir(parents=True)
+    # Every bundle carries Backend/.env, and an older compose refuses an
+    # env_file that is missing even under --no-env-resolution (CI's does).
+    (stack / "Backend" / ".env").write_text("", encoding="utf-8")
     shutil.copy(ROOT / "docker-compose.yml", stack / "docker-compose.yml")
     files = ["-f", str(stack / "docker-compose.yml")]
     if quarantine:
