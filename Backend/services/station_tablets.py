@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from database.models import AdminActionLog, StationTablet, Worker, Workplace
+from services import pilot_meter
 
 JOURNAL = "Пристрої"
 
@@ -345,8 +346,14 @@ async def record_beat(
     battery: int | None,
     plugged: bool | None,
     address: str | None,
+    bursts: object = None,
 ) -> dict:
-    """Write the tablet's row and hand it its command. One UPDATE on a quiet beat."""
+    """Write the tablet's row and hand it its command. One UPDATE on a quiet beat.
+
+    `bursts` is what the page's wedge meter heard since the last beat; it goes
+    to the pilot's measure (`pilot_meter`) after the row is committed, so a
+    Redis hiccup never costs the tablet its row.
+    """
     if not DEVICE_ID_RE.match(device_id or ""):
         raise ValidationError(BAD_DEVICE_ID)
     table = (await db.execute(select(Workplace).where(Workplace.code == code))).scalar_one_or_none()
@@ -403,6 +410,13 @@ async def record_beat(
     ).returning(StationTablet.id)
     tablet_id = int((await db.execute(stmt)).scalar_one())
     await db.commit()
+    await pilot_meter.record(
+        tablet_id,
+        battery=charge,
+        plugged=plugged,
+        bursts=pilot_meter.clean_bursts(bursts, now),
+        now=now,
+    )
 
     if before is None:
         logger.info(f"[ПРИСТРОЇ] Новий планшет за столом «{table.label_uk}»: {device_id[:12]}")
@@ -439,6 +453,7 @@ async def list_tablets(db: AsyncSession) -> list[dict]:
         else {}
     )
     now = _now()
+    pilot = await pilot_meter.read([t.id for t in rows], now)
 
     def order(t: StationTablet) -> tuple:
         table = tables.get(t.workplace_id) if t.workplace_id is not None else None
@@ -466,6 +481,7 @@ async def list_tablets(db: AsyncSession) -> list[dict]:
             "first_seen_at": t.first_seen_at,
             "last_seen_at": t.last_seen_at,
             "command": status_of(t.id, now),
+            "pilot": pilot.get(t.id),
         }
         for t in sorted(rows, key=order)
     ]
@@ -512,4 +528,5 @@ async def forget_tablet(db: AsyncSession, tablet_id: int, actor: Worker) -> None
     )
     await db.commit()
     _latest.pop(tablet_id, None)
+    await pilot_meter.forget(tablet_id)
     await _repaint()

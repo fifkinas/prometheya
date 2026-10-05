@@ -151,6 +151,7 @@ function tablet(over: Partial<StationTablet> = {}): StationTablet {
         first_seen_at: '2026-10-03T06:00:00+03:00',
         last_seen_at: '2026-10-03T09:59:30+03:00',
         command: null,
+        pilot: null,
         ...over,
     };
 }
@@ -679,6 +680,88 @@ describe('DevicesTab — the two acts from the site', () => {
             });
             await user.click(within(dialog).getByRole('button', { name: 'Забути' }));
             await waitFor(() => expect(devicesApi.forgetTablet).toHaveBeenCalledWith(8));
+        });
+
+        it('draws the pilot’s three numbers for today («СК-3»)', async () => {
+            vi.mocked(devicesApi.getDevices).mockResolvedValue(
+                page({
+                    tablets: [
+                        tablet({
+                            pilot: {
+                                available: true,
+                                beats: {
+                                    received: 477,
+                                    missed: 3,
+                                    first_at: '2026-10-03T05:00:00Z',
+                                    last_at: '2026-10-03T13:00:00Z',
+                                    first_battery: 100,
+                                    first_battery_at: '2026-10-03T05:00:00Z',
+                                    last_battery: 87,
+                                    last_battery_at: '2026-10-03T13:00:00Z',
+                                    min_battery: 85,
+                                },
+                                bursts: {
+                                    count: 142,
+                                    good: 140,
+                                    recent: 10,
+                                    recent_good: 10,
+                                    slowest_gap_ms: 64,
+                                    not_whole: 1,
+                                },
+                            },
+                        }),
+                    ],
+                }),
+            );
+            renderTab();
+            const block = await screen.findByRole('region', {
+                name: 'Замір пілоту за сьогодні: SM-X230',
+            });
+            expect(block).toHaveTextContent(
+                'Останні 10 сканів цілі й швидші за 120 мс: так · сьогодні 140 з 142 · найповільніша пауза 64 мс · не впізнано кодів: 1',
+            );
+            expect(block).toHaveTextContent('Заряд: 100 % о 08:00 → 87 % о 16:00 · найменше 85 %');
+            expect(block).toHaveTextContent(
+                "Зв'язок: пропущено 3 з 480 щохвилинних сигналів з 08:00",
+            );
+        });
+
+        it('a failed measure is red, and a dead store says so instead of zeros', async () => {
+            vi.mocked(devicesApi.getDevices).mockResolvedValue(
+                page({
+                    tablets: [
+                        tablet({
+                            pilot: {
+                                available: true,
+                                beats: null,
+                                bursts: {
+                                    count: 12,
+                                    good: 11,
+                                    recent: 10,
+                                    recent_good: 9,
+                                    slowest_gap_ms: 210,
+                                    not_whole: 0,
+                                },
+                            },
+                        }),
+                        tablet({
+                            id: 8,
+                            device_id: 'f0e1d2c3b4a59687',
+                            name: 'Планшет пайки',
+                            pilot: { available: false },
+                        }),
+                    ],
+                }),
+            );
+            renderTab();
+            const verdict = await screen.findByText(
+                /Останні 10 сканів цілі й швидші за 120 мс: ні — 9 з 10/,
+            );
+            expect(verdict).toHaveClass('text-danger');
+            expect(
+                screen.getByText('Сигналів від планшета сьогодні ще не було.'),
+            ).toBeInTheDocument();
+            expect(screen.getByText(/Замір пілоту недоступний/)).toBeInTheDocument();
         });
 
         it('the line under a tablet says what came of the last command', async () => {

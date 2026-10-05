@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 
 import { productionApi, type TabletBeatBody, type TabletCommand } from '@/api/production.api';
 
+import { putBackBursts, startWedgeMeter, takeBursts } from './wedgeMeter';
+
 /**
  * The table tablet's heartbeat («Т-2b»): the station page tells the server
  * what it runs on, once a minute, and takes the command «Пристрої» left for it.
@@ -22,6 +24,10 @@ import { productionApi, type TabletBeatBody, type TabletCommand } from '@/api/pr
  * be overwritten by the next scan. The station view carries
  * `tablet_command_waiting`, and the page — which refetches that view on every
  * push of its topic — beats at once when it turns true.
+ *
+ * The beat also carries what the scanner typed since the previous one
+ * (`wedgeMeter.ts`, «СК-3»): the pilot's measure of the wedge through Android.
+ * A beat that does not reach the server hands those bursts back to the next.
  */
 
 /** `station_tablets.TABLET_BEAT_SECONDS` on the server, kept in step by hand. */
@@ -181,6 +187,7 @@ export function useTabletBeat(code: string, commandWaiting: boolean): void {
 
     useEffect(() => {
         if (!runsOnTablet()) return;
+        const stopMeter = startWedgeMeter();
         let stopped = false;
         let inFlight = false;
         // A beat asked for while one is on the wire runs right after it: the
@@ -197,9 +204,12 @@ export function useTabletBeat(code: string, commandWaiting: boolean): void {
                 return;
             }
             inFlight = true;
+            const bursts = takeBursts();
+            let delivered = false;
             try {
-                const body = await readTablet();
+                const body = { ...(await readTablet()), bursts };
                 const answer = await productionApi.tabletBeat(code, body);
+                delivered = true;
                 for (const command of answer.commands) {
                     if (handled.has(command.id)) continue;
                     handled.add(command.id);
@@ -209,6 +219,7 @@ export function useTabletBeat(code: string, commandWaiting: boolean): void {
                 // The next beat tries again; a tablet that stays silent is
                 // what «Пристрої» and the watch are for.
             } finally {
+                if (!delivered) putBackBursts(bursts);
                 inFlight = false;
                 if (again && !stopped) {
                     again = false;
@@ -224,6 +235,7 @@ export function useTabletBeat(code: string, commandWaiting: boolean): void {
             stopped = true;
             clearInterval(timer);
             beatNow.current = null;
+            stopMeter();
         };
     }, [code]);
 

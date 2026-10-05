@@ -311,6 +311,13 @@ export interface TabletBeatBody {
     app: string | null;
     battery: number | null;
     plugged: boolean | null;
+    /** «СК-3»: the bursts the page's wedge meter heard since the last beat. */
+    bursts?: {
+        len: number;
+        max_gap_ms: number;
+        at: number;
+        shape: 'serial' | 'badge' | 'table' | 'other';
+    }[];
 }
 
 export const TabletCommandSchema = z.object({

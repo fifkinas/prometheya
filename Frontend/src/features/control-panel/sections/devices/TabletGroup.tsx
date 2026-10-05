@@ -6,7 +6,13 @@ import { Badge, Button, Card, CardHeader, useConfirm, useToast } from '@/compone
 import { stationErrorText } from '@/features/stations/stationErrors';
 
 import InlineName from './InlineName';
-import { TABLET_COMMAND_WORD, chargeLine, tabletCommandLine, tabletStateLine } from './words';
+import {
+    TABLET_COMMAND_WORD,
+    chargeLine,
+    pilotLines,
+    tabletCommandLine,
+    tabletStateLine,
+} from './words';
 
 const COMMAND_TONE = {
     muted: 'text-sm text-ink-muted',
@@ -81,6 +87,7 @@ function TabletRow({ tablet }: { tablet: StationTablet }) {
     const waiting = tablet.command?.status === 'sent' || tablet.command?.status === 'fetched';
     const command = tablet.command ? tabletCommandLine(tablet.command) : null;
     const charge = chargeLine(tablet);
+    const pilot = pilotLines(tablet.pilot);
     const tech = [tablet.model || 'модель невідома', tablet.app || null, tablet.address]
         .filter(Boolean)
         .join(' · ');
@@ -121,6 +128,28 @@ function TabletRow({ tablet }: { tablet: StationTablet }) {
                     <span className="text-sm text-ink-muted">
                         Перевірте кабель живлення в боксі і зарядний блок.
                     </span>
+                )}
+                {pilot.length > 0 && (
+                    <section
+                        aria-label={`Замір пілоту за сьогодні: ${tablet.name}`}
+                        className="mt-1 flex flex-col gap-0.5 border-t border-line pt-2"
+                    >
+                        <span className="text-xs font-semibold text-ink-subtle">
+                            Замір пілоту — сьогодні
+                        </span>
+                        {pilot.map((line) => (
+                            <span
+                                key={line.text}
+                                className={
+                                    line.alarm
+                                        ? 'text-sm font-semibold text-danger'
+                                        : 'text-sm text-ink-muted'
+                                }
+                            >
+                                {line.text}
+                            </span>
+                        ))}
+                    </section>
                 )}
                 {!online && (
                     <span className="text-sm text-ink-muted">

@@ -144,6 +144,41 @@ export const TabletCommandStatusSchema = PcCommandSchema.extend({ kind: TabletCo
 export type TabletCommandStatus = z.infer<typeof TabletCommandStatusSchema>;
 
 /**
+ * The pilot's measure of one tablet today («СК-3»), read by the server off the
+ * tablet's own beats (`services/pilot_meter.py`). `available: false` when Redis
+ * could not say — the panel then says so instead of showing zeros.
+ */
+export const TabletPilotSchema = z.discriminatedUnion('available', [
+    z.object({ available: z.literal(false) }),
+    z.object({
+        available: z.literal(true),
+        /** Null when no beat came today. */
+        beats: z
+            .object({
+                received: z.number().int(),
+                missed: z.number().int(),
+                first_at: z.string(),
+                last_at: z.string(),
+                first_battery: z.number().int().nullable(),
+                first_battery_at: z.string().nullable(),
+                last_battery: z.number().int().nullable(),
+                last_battery_at: z.string().nullable(),
+                min_battery: z.number().int().nullable(),
+            })
+            .nullable(),
+        bursts: z.object({
+            count: z.number().int(),
+            good: z.number().int(),
+            recent: z.number().int(),
+            recent_good: z.number().int(),
+            slowest_gap_ms: z.number().int().nullable(),
+            not_whole: z.number().int(),
+        }),
+    }),
+]);
+export type TabletPilot = z.infer<typeof TabletPilotSchema>;
+
+/**
  * A table tablet as its own beat reported it («Т-2b»). `battery` and `plugged`
  * are null where the page could not read them (a plain browser without the
  * battery read); `not_charging` is the server's «said by two beats».
@@ -165,6 +200,7 @@ export const StationTabletSchema = z.object({
     first_seen_at: z.string(),
     last_seen_at: z.string(),
     command: TabletCommandStatusSchema.nullable(),
+    pilot: TabletPilotSchema.nullable().default(null),
 });
 export type StationTablet = z.infer<typeof StationTabletSchema>;
 

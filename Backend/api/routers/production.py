@@ -305,6 +305,10 @@ class TabletBeat(BaseModel):
     app: str | None = Field(default=None, max_length=100)
     battery: int | None = None
     plugged: bool | None = None
+    # The wedge meter's bursts since the last beat («СК-3»). Entries are read
+    # loosely by `pilot_meter.clean_bursts` — a malformed one is dropped, never
+    # the beat; the ceiling is ten times what the page ever queues.
+    bursts: list[Any] = Field(default_factory=list, max_length=600)
 
 
 class TabletAck(BaseModel):
@@ -328,6 +332,7 @@ async def tablet_beat(
             battery=data.battery,
             plugged=data.plugged,
             address=client_ip(request),
+            bursts=data.bursts,
         )
     )
 

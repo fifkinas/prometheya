@@ -34,6 +34,14 @@ function setFully(bridge: Record<string, unknown>): void {
     (window as unknown as { fully?: unknown }).fully = bridge;
 }
 
+/** A wedge scanner's burst, typed at once and ended by Enter. */
+function typeBurst(text: string): void {
+    const press = (key: string) =>
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    for (const key of text) press(key);
+    press('Enter');
+}
+
 function setBrowserBattery(level: number, charging: boolean): void {
     Object.defineProperty(navigator, 'getBattery', {
         value: () => Promise.resolve({ level, charging }),
@@ -227,6 +235,57 @@ describe('useTabletBeat', () => {
         await waitFor(() => expect(productionApi.tabletBeat).toHaveBeenCalledTimes(2));
         await act(async () => {});
         expect(loadStartUrl).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends what the scanner typed with the next beat («СК-3»)', async () => {
+        vi.useFakeTimers();
+        setUserAgent(TABLET_UA);
+        renderHook(() => useTabletBeat('1_1', false));
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(0);
+        });
+        expect(productionApi.tabletBeat).toHaveBeenLastCalledWith(
+            '1_1',
+            expect.objectContaining({ bursts: [] }),
+        );
+
+        typeBurst('0000000017');
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(TABLET_BEAT_MS);
+        });
+        expect(productionApi.tabletBeat).toHaveBeenLastCalledWith(
+            '1_1',
+            expect.objectContaining({
+                bursts: [expect.objectContaining({ len: 10, shape: 'serial' })],
+            }),
+        );
+    });
+
+    it('hands the bursts of a beat that failed to the next one', async () => {
+        vi.useFakeTimers();
+        setUserAgent(TABLET_UA);
+        vi.mocked(productionApi.tabletBeat)
+            .mockResolvedValueOnce({ tablet_id: 7, commands: [] })
+            .mockRejectedValueOnce(new Error('offline'));
+        renderHook(() => useTabletBeat('1_1', false));
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(0);
+        });
+
+        typeBurst('0000000017');
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(TABLET_BEAT_MS);
+        });
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(TABLET_BEAT_MS);
+        });
+        expect(productionApi.tabletBeat).toHaveBeenCalledTimes(3);
+        expect(productionApi.tabletBeat).toHaveBeenLastCalledWith(
+            '1_1',
+            expect.objectContaining({
+                bursts: [expect.objectContaining({ len: 10, shape: 'serial' })],
+            }),
+        );
     });
 
     it('beats at once when the station view says a command waits', async () => {

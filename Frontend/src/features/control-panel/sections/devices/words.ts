@@ -9,10 +9,12 @@ import type {
     StationTablet,
     TabletCommandKind,
     TabletCommandStatus,
+    TabletPilot,
 } from '@/api/devices.api';
 import type { BadgeTone, SelectOption } from '@/components/ui';
+import { plural } from '@/lib/plural';
 
-import { kyivDayClock } from '../production/kyivClock';
+import { kyivClock, kyivDayClock } from '../production/kyivClock';
 
 /**
  * The words «Пристрої» and «Принтери столів» both say («С-3», 27.09.2026).
@@ -217,6 +219,81 @@ export function chargeLine(tablet: StationTablet): { text: string; alarm: boolea
     if (tablet.plugged === false)
         return { text: `${level}, кабель щойно від'єднано`, alarm: false };
     return { text: level, alarm: false };
+}
+
+/** `pilot_meter.RECENT_BURSTS`: the pilot's acceptance reads the last ten scans. */
+export const PILOT_RECENT = 10;
+
+export interface PilotLine {
+    text: string;
+    alarm: boolean;
+}
+
+type PilotDay = Extract<TabletPilot, { available: true }>;
+
+function scannerLine(bursts: PilotDay['bursts']): PilotLine {
+    if (bursts.count === 0) return { text: 'Сканер: сьогодні ще жодного скану.', alarm: false };
+    const tail = [
+        bursts.slowest_gap_ms === null ? null : `найповільніша пауза ${bursts.slowest_gap_ms} мс`,
+        bursts.not_whole > 0 ? `не впізнано кодів: ${bursts.not_whole}` : null,
+    ]
+        .filter(Boolean)
+        .map((part) => ` · ${part}`)
+        .join('');
+    const alarm = bursts.recent_good < bursts.recent;
+    if (bursts.recent < PILOT_RECENT) {
+        return {
+            text: `Сканер: ${bursts.count} ${plural(bursts.count, 'скан', 'скани', 'сканів')} сьогодні — для заміру потрібно ${PILOT_RECENT}; цілих і швидших за 120 мс: ${bursts.good}${tail}`,
+            alarm,
+        };
+    }
+    const verdict = alarm ? `ні — ${bursts.recent_good} з ${PILOT_RECENT}` : 'так';
+    return {
+        text: `Останні ${PILOT_RECENT} сканів цілі й швидші за 120 мс: ${verdict} · сьогодні ${bursts.good} з ${bursts.count}${tail}`,
+        alarm,
+    };
+}
+
+function chargeTodayLine(beats: NonNullable<PilotDay['beats']>): PilotLine {
+    if (beats.first_battery === null || beats.last_battery === null) {
+        return { text: 'Заряд: планшет не повідомляє рівень.', alarm: false };
+    }
+    const low = beats.min_battery === null ? '' : ` · найменше ${beats.min_battery} %`;
+    return {
+        text: `Заряд: ${beats.first_battery} % о ${kyivClock(beats.first_battery_at)} → ${beats.last_battery} % о ${kyivClock(beats.last_battery_at)}${low}`,
+        alarm: false,
+    };
+}
+
+function linkLine(beats: NonNullable<PilotDay['beats']>): PilotLine {
+    const expected = beats.received + beats.missed;
+    return {
+        text: `Зв'язок: пропущено ${beats.missed} з ${expected} ${plural(expected, 'щохвилинного сигналу', 'щохвилинних сигналів', 'щохвилинних сигналів')} з ${kyivClock(beats.first_at)}`,
+        alarm: false,
+    };
+}
+
+/**
+ * The pilot's three numbers for one tablet, today («СК-3»): the scanner
+ * through Android («Т-6»'s second number), the charge under load (the first),
+ * the network (the sixth). Every line says what it measured; a measure with
+ * nothing behind it says that, never a zero.
+ */
+export function pilotLines(pilot: TabletPilot | null): PilotLine[] {
+    if (pilot === null) return [];
+    if (!pilot.available) {
+        return [
+            {
+                text: 'Замір пілоту недоступний — сервер не зміг його прочитати. Оновіть сторінку за хвилину; якщо не допоможе, скажіть програмісту.',
+                alarm: false,
+            },
+        ];
+    }
+    const scanner = scannerLine(pilot.bursts);
+    if (pilot.beats === null) {
+        return [scanner, { text: 'Сигналів від планшета сьогодні ще не було.', alarm: false }];
+    }
+    return [scanner, chargeTodayLine(pilot.beats), linkLine(pilot.beats)];
 }
 
 /** The tablet's state, in the PC's words. */

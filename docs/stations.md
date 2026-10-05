@@ -206,10 +206,47 @@ tablet becomes a row in «Пристрої» → «Планшети столів
 - **«Забути»** — only a tablet that is silent; one on the line would reappear at its
   next beat. A forgotten tablet that opens the page again comes back as a new row under
   its model's name.
-- **The scanner is still not seen** (above): a wedge over OTG is a keyboard to Android.
+- **The scanner is still not seen** (above): a wedge over OTG is a keyboard to Android;
+  what it types is timed by the pilot's meter below.
 - **Caps.** `TABLETS_MAX` (300) rows at most, counted only when a new device beats — a
   runaway page cannot fill the table; the beat is limited per device, not per address,
   because the whole floor shares one address through the router's hairpin.
+
+### The pilot's measure («СК-3»)
+
+The pilot of «Т-6» passes or fails on six numbers, and three of them are about the tablet
+itself: the charge at the end of a shift with the scanner on the hub (1), whether the
+scanner's codes arrive whole and under 120 ms through Android (2), and how often the tablet
+drops off the network (6). They come off the server, not off somebody's notes: «Пристрої»
+shows «Замір пілоту — сьогодні» under every tablet.
+
+- **What is measured.** The page that beats also runs a meter (`wedgeMeter.ts`): one
+  listener on the document, started only where the page beats. A burst runs from its first
+  key to Enter and starts over after a second of silence (`WEDGE_IDLE_MS`); for each the
+  meter keeps the length, the longest pause between two keys (the pause before Enter
+  included), the moment and the shape — a serial, a badge, a table sticker, or none of
+  those (`classifyScan`). The text never leaves the page. The bursts ride the next beat; a
+  beat that fails hands them to the one after.
+- **Why a meter and not the scan hook.** The hook drops a burst with a pause over
+  `WEDGE_GAP_MS` without a word — and a dropped burst is exactly what number 2 asks about;
+  three hooks on one page (homing, the badge seat, the station's own kind) would count one
+  burst three times; and a PC does not beat. So the meter hears every burst, delivered or
+  not, once. *Deviation from the design of 05.10.2026, which put `{len, max_gap_ms, at}` on
+  the scan body too: the scan body is untouched.*
+- **Where it lives.** Redis, two sorted sets a tablet (`pilot:beats:{id}`,
+  `pilot:bursts:{id}`), trimmed to a day and written after the beat's row is committed, so
+  Redis down costs the measure and never the beat. The panel reads today since Kyiv
+  midnight; with Redis down it says «Замір пілоту недоступний» instead of zeros. «Забути»
+  deletes the measure with the row.
+- **The three lines.** «Останні 10 сканів цілі й швидші за 120 мс: так» (or «ні — 9 з 10»,
+  red) with the day's count, the slowest pause and the bursts of no known shape; under ten
+  scans it says how many there are and that ten are needed. «Заряд: 100 % о 08:00 → 87 % о
+  16:00 · найменше 85 %» from the first beat that reported a charge to the last. «Зв'язок:
+  пропущено 3 з 480 щохвилинних сигналів з 08:00» — a silence between two beats counts the
+  beats that should have come inside it (`pilot_meter.missed_in`).
+- **Good** is a shape the plant prints (serial, badge, table) with every pause under 120 ms
+  — the hook's own rule. A wedge that types a 150 ms pause reads «ні» here and produced
+  nothing on the station page.
 
 ## Every device on the site («С»)
 
