@@ -308,11 +308,15 @@ rest («списано 1 з 4 шт — на складі 1»); the scan answer c
 warehouse book being wrong is the news.
 
 **The book steps aside.** While the switch is on, `_charge_shift_for_output`
-charges nothing and writes one journal line per submit («Списання за сканами
-увімкнено — книга бригадира склад не списує (зміна #N)»). The path is kept so the
-switch goes back. **Switching it off mid-day** charges that day's shifts in full
-when they are submitted — the packs the scans already took are taken again; the
-card says so beside the switch.
+charges nothing and writes one journal line per submit that carries output
+(«Списання за сканами увімкнено — книга бригадира склад не списує (зміна #N)»).
+The path is kept so the switch goes back. **Switching it off mid-day** leaves the
+packs assembled after it written off by nobody: the book charges only the output
+a submit carries, and no client sends any — the panel's close sends
+`work_logs: []` (output goes in through `POST /shift/{id}/log` as it happens,
+which charges nothing), so in practice the book never touches the shelf and the
+journal line is never written. The card says so beside the switch (corrected
+05.10.2026; until then it said the day's shifts would be charged in full).
 
 **«Списано за сканами»** (`GET /director/scan-write-offs`, `VIEW_WAREHOUSE`): per
 Kyiv day, newest first, the packs and what they took — «03.10: 148 шт → Стрічка

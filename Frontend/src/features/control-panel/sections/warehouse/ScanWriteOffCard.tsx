@@ -7,11 +7,16 @@ import { Switch } from '@/components/ui';
 /**
  * «Списання за скануванням» on «Склад» («У-7», plan «Batch У», 02.10.2026).
  *
- * The switch moves the write-off from the foreman's book to the assembly scan,
- * so the sentence beside it is the condition for turning it on — a count of
- * the shelf first — and, once on, what turning it off costs that day. No
- * confirm dialog: the act is undone by the same switch, and the words are
- * where the decision is made.
+ * The switch makes the assembly scan write off the stock, so the sentence
+ * beside it is the condition for turning it on — a count of the shelf first —
+ * and, once on, what turning it off costs that day. No confirm dialog: the act
+ * is undone by the same switch, and the words are where the decision is made.
+ *
+ * What turning it off costs is nothing taken at all (05.10.2026): the foreman's
+ * book charges only the output a submit carries, and the panel's close sends
+ * `work_logs: []` — output goes in through `POST /shift/{id}/log`, which
+ * charges nothing. The sentence said the book would charge the day in full;
+ * that path exists in the code and no client reaches it.
  *
  * While it is off a warning line says when in the day to turn it on (owner's
  * order, 05.10.2026): the scan writes off only the packs scanned after the
@@ -27,7 +32,7 @@ const OFF_WORDS =
 const TIMING_WORDS =
     'Вмикайте до першого скану дня: паки, зібрані до перемикання, скан уже не спише.';
 const ON_WORDS =
-    'Кожен пак на збиранні списує свої комплектуючі в момент сканування; книга бригадира склад не списує. Якщо вимкнути посеред дня, зміни, здані після цього, спишуть склад повністю — і ті паки, що вже списали скани.';
+    'Кожен пак на збиранні списує свої комплектуючі в момент сканування. Якщо вимкнути посеред дня, паки, зібрані після цього, не спише ніхто: книга бригадира зараз склад не списує.';
 
 function dayWords(iso: string): string {
     const [, month, day] = iso.split('-');

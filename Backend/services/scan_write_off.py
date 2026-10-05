@@ -1,20 +1,22 @@
 """The write-off by scan («У-7», plan «Batch У», 02.10.2026).
 
-The foreman's book has always spent the stock: a shift's submitted output is
-multiplied by each article's bill of material and taken off the shelf
-(`foreman_service._charge_shift_for_output`). That book is a person's account
-of the day, written at its end, so the warehouse follows the floor by hours
-and by whatever the report got wrong. With `warehouse_settings.auto_spend_by_scan`
-on, the `assembled` scan does it instead: the pack exists the moment it is
-scanned at assembly, and its components are committed to it then.
+The foreman's book has a writer that spends the stock: a shift's submitted
+output is multiplied by each article's bill of material and taken off the shelf
+(`foreman_service._charge_shift_for_output`). It runs only on a submit that
+carries output, and no client sends any — the panel's close sends
+`work_logs: []` and output goes in through `POST /shift/{id}/log`, which charges
+nothing — so in practice the shelf moves by hand only (read 05.10.2026). With
+`warehouse_settings.auto_spend_by_scan` on, the `assembled` scan writes it off:
+the pack exists the moment it is scanned at assembly, and its components are
+committed to it then.
 
 Four rules decide the shape:
 
 - **The two writers never run together.** While the switch is on, the book's
   writer returns early and says so in the journal; while it is off, nothing
   here runs. The book's path is kept, not deleted, so the switch goes back.
-  Switching it off mid-day charges that day's shifts in full when they are
-  submitted — the packs the scans already took are taken again. The card on
+  Switching it off mid-day leaves the packs assembled after it written off by
+  nobody, because the book's writer is never reached (above). The card on
   «Склад» says so beside the switch.
 - **A pack writes off once.** Any `AUTO_SPEND` row already carrying the unit's
   id ends it: a rework writes no second `assembled` event, and a repeat that

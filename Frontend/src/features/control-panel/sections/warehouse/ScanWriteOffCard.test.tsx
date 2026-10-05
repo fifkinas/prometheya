@@ -53,7 +53,11 @@ describe('ScanWriteOffCard — the write-off by scan («У-7»)', () => {
         await userEvent.click(toggle);
 
         await waitFor(() => expect(directorApi.putWarehouseSettings).toHaveBeenCalledWith(true));
-        expect(await screen.findByText(/книга бригадира склад не списує/)).toBeInTheDocument();
+        expect(
+            await screen.findByText(
+                'Кожен пак на збиранні списує свої комплектуючі в момент сканування. Якщо вимкнути посеред дня, паки, зібрані після цього, не спише ніхто: книга бригадира зараз склад не списує.',
+            ),
+        ).toBeInTheDocument();
         expect(toggle).toBeChecked();
     });
 
