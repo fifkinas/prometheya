@@ -34,6 +34,12 @@ interface TableTabProps {
     table: MyTable;
     /** The table was let go — the cabinet refetches and goes back to «Огляд». */
     onReleased: () => void;
+    /**
+     * Mounted inside «Мій кабінет» on the table's own screen («Т-2a»), not on
+     * the phone. Only the orders-only card reads it: «на планшеті столу» would
+     * point the person at the screen already in front of them.
+     */
+    atStation?: boolean;
 }
 
 /**
@@ -51,11 +57,16 @@ interface TableTabProps {
  * the table's own PC, and when it does not, the sentence says which cable to
  * check rather than leaving a person waiting at a printer in the server room.
  */
-export function TableTab({ table, onReleased }: TableTabProps) {
+export function TableTab({ table, onReleased, atStation = false }: TableTabProps) {
     const queryClient = useQueryClient();
     const binding = table.binding;
     const workplace = binding?.workplace ?? null;
     const isAssembly = workplace?.station_kind === 'assembly';
+    // «Лише за замовленням» (E1 (c), 05.10.2026): `create_units` refuses a run
+    // without an order and this form sends none, so it would only ever answer
+    // the refusal after the tap. The run is picked by order on the table's
+    // tablet instead, and the card says so before anybody taps.
+    const ordersOnly = isAssembly && table.orders_only;
 
     const [pickedId, setPickedId] = useState('');
     const [quantityText, setQuantityText] = useState('1');
@@ -66,7 +77,7 @@ export function TableTab({ table, onReleased }: TableTabProps) {
     const batteries = useQuery({
         queryKey: productionKeys.batteries(),
         queryFn: () => productionApi.getMyTableBatteries(),
-        enabled: isAssembly,
+        enabled: isAssembly && !ordersOnly,
         staleTime: 60_000,
     });
 
@@ -220,78 +231,100 @@ export function TableTab({ table, onReleased }: TableTabProps) {
 
             {isAssembly ? (
                 <>
-                    <Card padding="md" className="flex flex-col gap-4">
-                        <div className="flex flex-col gap-1">
-                            <span className="overline">Що збираємо</span>
+                    {ordersOnly ? (
+                        <Card padding="md" className="flex flex-col gap-2">
+                            <span className="overline">Друк етикеток</span>
                             <p className="text-lg font-semibold text-ink">
-                                {current ? current.name : 'Поточний виріб не вибрано'}
+                                {atStation
+                                    ? 'Друк — лише за замовленням'
+                                    : 'Друк за замовленням — на планшеті столу'}
                             </p>
-                        </div>
-
-                        {batteries.isPending ? (
-                            <p className="text-sm text-ink-muted">Завантаження списку батарей…</p>
-                        ) : batteries.isError ? (
-                            <p role="alert" className="text-sm font-semibold text-danger">
-                                {stationErrorText(batteries.error)}
+                            <p className="text-sm text-ink-muted">
+                                {atStation
+                                    ? 'Цех друкує лише за замовленням. Закрийте кабінет і виберіть замовлення й виріб на вкладці «За замовленням».'
+                                    : 'Цех друкує лише за замовленням: замовлення й виріб вибирають на екрані стола збирання, на вкладці «За замовленням».'}
                             </p>
-                        ) : (
-                            <BatteryPicker
-                                batteries={batteries.data}
-                                selectedId={selectedId}
-                                onSelect={setPickedId}
-                                heading="Батарея"
-                            />
-                        )}
+                        </Card>
+                    ) : (
+                        <Card padding="md" className="flex flex-col gap-4">
+                            <div className="flex flex-col gap-1">
+                                <span className="overline">Що збираємо</span>
+                                <p className="text-lg font-semibold text-ink">
+                                    {current ? current.name : 'Поточний виріб не вибрано'}
+                                </p>
+                            </div>
 
-                        <label className="flex flex-col gap-2" htmlFor="my-table-quantity">
-                            <span className="overline">Кількість етикеток</span>
-                            <input
-                                id="my-table-quantity"
-                                inputMode="numeric"
-                                autoComplete="off"
-                                className="w-28 rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-center text-lg font-semibold tnum text-ink outline-none transition-colors focus:border-accent"
-                                value={quantityText}
-                                aria-invalid={tooMany || undefined}
-                                aria-describedby={tooMany ? 'my-table-quantity-error' : undefined}
-                                onChange={(e) =>
-                                    setQuantityText(e.target.value.replace(/\D/g, '').slice(0, 3))
-                                }
-                            />
-                        </label>
-                        {tooMany && (
-                            <p
-                                id="my-table-quantity-error"
-                                role="alert"
-                                className="text-sm font-semibold text-danger"
-                            >
-                                {`Не більше ${MAX_UNITS} етикеток за раз.`}
-                            </p>
-                        )}
+                            {batteries.isPending ? (
+                                <p className="text-sm text-ink-muted">
+                                    Завантаження списку батарей…
+                                </p>
+                            ) : batteries.isError ? (
+                                <p role="alert" className="text-sm font-semibold text-danger">
+                                    {stationErrorText(batteries.error)}
+                                </p>
+                            ) : (
+                                <BatteryPicker
+                                    batteries={batteries.data}
+                                    selectedId={selectedId}
+                                    onSelect={setPickedId}
+                                    heading="Батарея"
+                                />
+                            )}
 
-                        {/* Disabled while it is in flight: paper is irreversible,
+                            <label className="flex flex-col gap-2" htmlFor="my-table-quantity">
+                                <span className="overline">Кількість етикеток</span>
+                                <input
+                                    id="my-table-quantity"
+                                    inputMode="numeric"
+                                    autoComplete="off"
+                                    className="w-28 rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-center text-lg font-semibold tnum text-ink outline-none transition-colors focus:border-accent"
+                                    value={quantityText}
+                                    aria-invalid={tooMany || undefined}
+                                    aria-describedby={
+                                        tooMany ? 'my-table-quantity-error' : undefined
+                                    }
+                                    onChange={(e) =>
+                                        setQuantityText(
+                                            e.target.value.replace(/\D/g, '').slice(0, 3),
+                                        )
+                                    }
+                                />
+                            </label>
+                            {tooMany && (
+                                <p
+                                    id="my-table-quantity-error"
+                                    role="alert"
+                                    className="text-sm font-semibold text-danger"
+                                >
+                                    {`Не більше ${MAX_UNITS} етикеток за раз.`}
+                                </p>
+                            )}
+
+                            {/* Disabled while it is in flight: paper is irreversible,
                             and the plant numbers its labels. */}
-                        <Button
-                            size="xl"
-                            disabled={selectedId === '' || !quantityValid}
-                            isLoading={create.isPending}
-                            onClick={() =>
-                                create.mutate({ batteryId: Number(selectedId), quantity })
-                            }
-                        >
-                            {quantityValid
-                                ? `Друкувати ${quantity} ${labelsWord(quantity)}`
-                                : 'Друкувати етикетки'}
-                        </Button>
+                            <Button
+                                size="xl"
+                                disabled={selectedId === '' || !quantityValid}
+                                isLoading={create.isPending}
+                                onClick={() =>
+                                    create.mutate({ batteryId: Number(selectedId), quantity })
+                                }
+                            >
+                                {quantityValid
+                                    ? `Друкувати ${quantity} ${labelsWord(quantity)}`
+                                    : 'Друкувати етикетки'}
+                            </Button>
 
-                        {/* In place, under the button that caused it — not a
+                            {/* In place, under the button that caused it — not a
                             toast: the refusals here name a cable, a roll or a
                             table, and a person has to be able to read one twice. */}
-                        {create.isError && (
-                            <p role="alert" className="text-sm font-semibold text-danger">
-                                {stationErrorText(create.error)}
-                            </p>
-                        )}
-                    </Card>
+                            {create.isError && (
+                                <p role="alert" className="text-sm font-semibold text-danger">
+                                    {stationErrorText(create.error)}
+                                </p>
+                            )}
+                        </Card>
+                    )}
 
                     {batch && (
                         <Card padding="md" className="flex flex-col gap-3">

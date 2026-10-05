@@ -115,6 +115,7 @@ export function StationCabinet({ code, view, onClose, onAskPin }: StationCabinet
         body = (
             <TableTab
                 table={table.data}
+                atStation
                 onReleased={() => {
                     void queryClient.invalidateQueries({
                         queryKey: productionKeys.station(code),

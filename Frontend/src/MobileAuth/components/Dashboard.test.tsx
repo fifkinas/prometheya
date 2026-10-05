@@ -419,9 +419,15 @@ describe('Dashboard while a table is held', () => {
             norm: 12,
             norm_weld: null,
         },
+        orders_only: false,
     };
 
-    const FREE: MyTable = { binding: null, printer: null, current_battery: null };
+    const FREE: MyTable = {
+        binding: null,
+        printer: null,
+        current_battery: null,
+        orders_only: false,
+    };
     // Seated, the tab is named by the table («У-0b»).
     const SEATED = 'Стіл · Складання 1';
 

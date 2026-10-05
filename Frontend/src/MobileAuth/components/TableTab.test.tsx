@@ -96,6 +96,7 @@ function table(over: Partial<MyTable> = {}): MyTable {
         },
         printer: ONLINE,
         current_battery: CURRENT,
+        orders_only: false,
         ...over,
     };
 }
@@ -342,6 +343,34 @@ describe('TableTab', () => {
         expect(screen.queryByText('0000000042')).toBeNull();
         expect(screen.queryByRole('button', { name: /Друкувати/ })).toBeNull();
         expect(productionApi.getMyTableBatteries).not.toHaveBeenCalled();
+    });
+
+    it('sends the run to the table tablet when the plant prints only for an order', async () => {
+        renderTab(table({ orders_only: true }));
+
+        // The form would only ever earn «Друк лише за замовленням» after the
+        // tap: the phone's run carries no order. So the card says where the
+        // run is picked, and no list of batteries is asked for.
+        expect(
+            await screen.findByText('Друк за замовленням — на планшеті столу'),
+        ).toBeInTheDocument();
+        expect(screen.getByText(/на вкладці «За замовленням»/)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Друкувати/ })).toBeNull();
+        expect(screen.queryByLabelText('Кількість етикеток')).toBeNull();
+        expect(productionApi.getMyTableBatteries).not.toHaveBeenCalled();
+    });
+
+    it('on the table screen itself, points under the cabinet instead of at a tablet', async () => {
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+            <QueryClientProvider client={queryClient}>
+                <TableTab table={table({ orders_only: true })} onReleased={vi.fn()} atStation />
+            </QueryClientProvider>,
+        );
+
+        expect(await screen.findByText('Друк — лише за замовленням')).toBeInTheDocument();
+        expect(screen.getByText(/Закрийте кабінет/)).toBeInTheDocument();
+        expect(screen.queryByText(/на планшеті столу/)).toBeNull();
     });
 
     it('says which table the person was moved off, and keeps saying it', async () => {

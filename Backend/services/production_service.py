@@ -3224,17 +3224,25 @@ async def my_table(db: AsyncSession, worker: Worker) -> dict[str, Any]:
     Not a refusal when the person holds no table: the cabinet asks this on
     every load, and «you hold no table» is an ordinary answer that simply
     leaves the tab out. The refusals live on the buttons.
+
+    `orders_only` is true at an assembly table while `assembly_pick_mode` is
+    `order` (owner, 05.10.2026, «E1 (c)»): the phone picks no order, so its run
+    would only meet `ORDERS_ONLY`, and the tab says where the run is printed
+    instead of offering a button that is refused.
     """
     binding = await _open_binding_of(db, worker.id)
     if binding is None:
-        return {"binding": None, "printer": None, "current_battery": None}
+        return {"binding": None, "printer": None, "current_battery": None, "orders_only": False}
 
     workplace = await db.get(Workplace, binding.workplace_id)
     if workplace is None:  # pragma: no cover - the FK is CASCADE
-        return {"binding": None, "printer": None, "current_battery": None}
+        return {"binding": None, "printer": None, "current_battery": None, "orders_only": False}
 
-    battery = await current_battery(db) if workplace.station_kind == "assembly" else None
+    is_assembly = workplace.station_kind == "assembly"
+    battery = await current_battery(db) if is_assembly else None
+    orders_only = is_assembly and (await ensure_settings(db)).assembly_pick_mode == "order"
     return {
+        "orders_only": orders_only,
         "binding": {
             "workplace": workplace_dict(workplace),
             # The same line the wall draws («О-4»), in labels rather than

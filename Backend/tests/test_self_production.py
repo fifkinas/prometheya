@@ -91,7 +91,12 @@ async def test_a_person_at_no_table_is_told_so_and_not_refused(client, make_work
     resp = await client.get(TABLE, headers=auth_cookie(worker))
 
     assert resp.status_code == 200, resp.text
-    assert resp.json()["data"] == {"binding": None, "printer": None, "current_battery": None}
+    assert resp.json()["data"] == {
+        "binding": None,
+        "printer": None,
+        "current_battery": None,
+        "orders_only": False,
+    }
 
 
 async def test_the_tab_names_the_table_its_printer_and_the_current_pack(
@@ -131,6 +136,40 @@ async def test_a_table_that_does_not_assemble_shows_no_printer_line(
     assert data["binding"]["workplace"]["code"] == table.code
     assert data["printer"] is None
     assert data["current_battery"] is None
+
+
+@pytest.fixture
+async def pick_mode(db):
+    """The settings row is the plant's one row: put it back whatever a test does."""
+    before = (await production.ensure_settings(db)).assembly_pick_mode
+    yield
+    settings = await production.ensure_settings(db)
+    settings.assembly_pick_mode = before
+    await db.commit()
+
+
+async def test_orders_only_tells_the_assembler_the_phone_cannot_print_the_run(
+    client, db, make_worker, auth_cookie, pick_mode
+):
+    """In «order» mode `create_units` refuses a run without an order, and the
+    phone's run form sends none — the tab must know before the button
+    (E1 (c), 05.10.2026). Only an assembly table prints a run, so a welder's
+    tab never carries the flag, and in «both» mode nobody's does."""
+    lead = await make_worker("shift_lead")
+    assembler = await make_worker("worker", specialization="assembler")
+    welder = await make_worker("worker", specialization="welder")
+    await bind(db, assembler, await make_workplace(db))
+    await bind(db, welder, await make_workplace(db, "welding"))
+
+    both = await client.get(TABLE, headers=auth_cookie(assembler))
+    assert both.json()["data"]["orders_only"] is False
+
+    await production.set_pick_mode(db, "order", lead)
+
+    assembly = await client.get(TABLE, headers=auth_cookie(assembler))
+    welding = await client.get(TABLE, headers=auth_cookie(welder))
+    assert assembly.json()["data"]["orders_only"] is True
+    assert welding.json()["data"]["orders_only"] is False
 
 
 async def test_the_move_that_seated_the_person_here_is_named(client, db, make_worker, auth_cookie):

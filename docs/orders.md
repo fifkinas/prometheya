@@ -199,7 +199,12 @@ and `order`, switched on «Огляд → Виробництво → Столи�
 за замовленням», `PUT /production/pick-mode`, `MANAGE_PRODUCTION`). In `order`
 mode a run without an order is refused on the station and on the phone's «Стіл»
 alike («Друк лише за замовленням: виберіть замовлення…»); the switch is the
-owner's word and is never flipped by a deploy.
+owner's word and is never flipped by a deploy. The phone does not wait for that
+refusal: `GET /auth/profile/table` carries `orders_only` (true at an assembly
+table in `order` mode), and the «Стіл» tab then shows «Друк за замовленням — на
+планшеті столу» instead of the run form, because the phone's run never carries
+an order; inside «Мій кабінет» on the table's own screen the same card says to
+close the cabinet and use «За замовленням» (E1 (c), 05.10.2026).
 
 **The station's orders.** `GET /production/station/{code}/orders` (the station
 gate) — `{mode, orders}`: the placed orders, due first, each with its stock

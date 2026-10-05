@@ -57,6 +57,7 @@ function myTableAt(code: string): MyTable {
         },
         printer: null,
         current_battery: null,
+        orders_only: false,
     };
 }
 

@@ -254,6 +254,13 @@ export const MyTableSchema = z.object({
         .nullable(),
     printer: TablePrinterSchema.nullable(),
     current_battery: CurrentBatterySchema.nullable(),
+    /**
+     * The plant prints only for an order and this is an assembly table
+     * (E1 (c), 05.10.2026): the run is picked on the table's tablet, so the
+     * phone's run form gives way to the sentence that says where. Defaults to
+     * false so an answer cached before the field existed still parses.
+     */
+    orders_only: z.boolean().default(false),
 });
 export type MyTable = z.infer<typeof MyTableSchema>;
 
