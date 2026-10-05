@@ -7,9 +7,12 @@
 #
 # In order: the images when the primary's differ from this box's (minutes and
 # gigabytes, after a deploy); the bundle -- what compose needs to start the
-# stack; the dump, sealed on arrival with the plant's own backup key; the row
-# counts at the moment of the dump; the retention pass. A copy exists only
-# when both its .sql.enc and its .counts are in place.
+# stack -- listed by check_bundle.py and both its compose renders read by
+# check_compose.py («И-2d»), so a file the standby would refuse to run fails
+# this pull, at the hour it changed, and not the 04:35 rehearsal; the dump,
+# sealed on arrival with the plant's own backup key; the row counts at the
+# moment of the dump; the retention pass. A copy exists only when its
+# .sql.enc, its .counts and its .bundle.tar are all in place.
 #
 # A failure is one Telegram line, once: the next failures are logged and kept
 # quiet until a pull succeeds again, which is said once too.
@@ -54,6 +57,7 @@ quiet_after_first() {
         date '+%d.%m %H:%M' > "$FAILING_FLAG"
     fi
     rm -f "$PULLS"/*.part
+    rm -rf "$RUN/check"
 }
 CLEANUP_HOOK=quiet_after_first
 
@@ -73,7 +77,7 @@ primary image-ids > "$STATE/image-ids.new"
 need_load=0
 while read -r name id; do
     if [ -z "$name" ] || [ "$id" = missing ]; then continue; fi
-    if [ "$(docker image inspect --format '{{.Id}}' "$name" 2>/dev/null || true)" != "$id" ]; then
+    if [ "$(docker image inspect --format '{{.Id}}' -- "$name" 2>/dev/null || true)" != "$id" ]; then
         need_load=1
     fi
 done < "$STATE/image-ids.new"
@@ -82,7 +86,7 @@ if [ "$need_load" = 1 ]; then
     primary images | docker load > /dev/null
     while read -r name id; do
         if [ -z "$name" ] || [ "$id" = missing ]; then continue; fi
-        if [ "$(docker image inspect --format '{{.Id}}' "$name" 2>/dev/null || true)" != "$id" ]; then
+        if [ "$(docker image inspect --format '{{.Id}}' -- "$name" 2>/dev/null || true)" != "$id" ]; then
             fail "після завантаження образ $name не той, що на основному"
         fi
     done < "$STATE/image-ids.new"
@@ -93,16 +97,11 @@ mv "$STATE/image-ids.new" "$STATE/image-ids"
 done_step
 
 begin "налаштування стека"
-primary bundle > "$BUNDLE.part"
-tar -tf "$BUNDLE.part" > "$RUN/bundle.list"
-for member in ./docker-compose.yml ./Backend/.env ./STANDBY_PROJECT ./scripts/db_roles.sql; do
-    if ! grep -qxF "$member" "$RUN/bundle.list"; then
-        fail "у пакеті з основного немає $member"
-    fi
-done
-mv "$BUNDLE.part" "$BUNDLE"
-chmod 600 "$BUNDLE"
+BUNDLE="$PULLS/$STAMP.bundle.tar.part"
+fetch_bundle
+judge_bundle
 load_bundle_facts
+judge_pulled_stack
 done_step
 
 begin "дамп бази"
@@ -114,9 +113,12 @@ primary counts | tr -d '\r' > "$PULLS/$STAMP.counts.part"
 if [ ! -s "$PULLS/$STAMP.counts.part" ]; then
     fail "основний не назвав жодної таблиці"
 fi
-mv "$PULLS/$STAMP.sql.enc.part" "$PULLS/$STAMP.sql.enc"
+# The .sql.enc last: newest_copy looks for it first, so the copy appears whole.
+mv "$PULLS/$STAMP.bundle.tar.part" "$PULLS/$STAMP.bundle.tar"
 mv "$PULLS/$STAMP.counts.part" "$PULLS/$STAMP.counts"
-chmod 600 "$PULLS/$STAMP.sql.enc" "$PULLS/$STAMP.counts"
+mv "$PULLS/$STAMP.sql.enc.part" "$PULLS/$STAMP.sql.enc"
+BUNDLE="$PULLS/$STAMP.bundle.tar"
+chmod 600 "$PULLS/$STAMP.sql.enc" "$PULLS/$STAMP.counts" "$BUNDLE"
 done_step
 
 begin "прибирання"

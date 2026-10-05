@@ -17,8 +17,10 @@
 #   counts     rows per public table, one "table|count" line each, read right
 #              after the dump so the standby can check its restore against it
 #   bundle     a tar of what compose needs to start the stack and nothing of
-#              what it builds: both compose files, both .env files, the Drive
+#              what it builds: docker-compose.yml, both .env files, the Drive
 #              keys, db_roles.sql, the project's name, the certificate volume
+#              (the rehearsal's override is the standby's own -- «И-2d»; the
+#              standby's check_bundle.py refuses any other member)
 #   image-ids  "image id" per image the stack runs, so images cross the wire
 #              only when they changed
 #   images     docker save of those images to stdout
@@ -148,8 +150,6 @@ do_bundle() {
     # -p keeps each file's mode: Backend/.env and the Drive token stay as
     # closed on the standby as they are here.
     cp -p "$dir/docker-compose.yml" "$work/"
-    # Absent until «И-2a» is deployed; the rehearsal refuses to start without it.
-    if [ -f "$dir/docker-compose.standby.yml" ]; then cp -p "$dir/docker-compose.standby.yml" "$work/"; fi
     # The repo-root .env: the audio socket's paths for compose, nothing secret.
     if [ -f "$dir/.env" ]; then cp -p "$dir/.env" "$work/.env"; fi
     cp -p "$dir/Backend/.env" "$work/Backend/.env"

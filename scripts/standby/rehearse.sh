@@ -9,6 +9,9 @@
 # counted against the primary's count at the dump, and then the stack starts
 # for real -- db, redis, backend, frontend -- with docker-compose.standby.yml
 # over the base file, so the backend runs under QUARANTINE=1 and sends nothing.
+# The copy is restored with its own stamp's bundle, and nothing in it starts
+# before check_bundle.py has listed it and check_compose.py has read the
+# render; the override is this box's own file in ~/standby («И-2d»).
 # /health must answer 200 and say «quarantine»; anything else stops the stack
 # at once. Then everything goes down; the restored database stays in the
 # volume, so between nights this box holds a copy at most a day old and
@@ -57,13 +60,13 @@ stack_down() {
 CLEANUP_HOOK=stack_down
 
 begin "вибір копії"
-if [ ! -f "$BUNDLE" ]; then fail "ще не було жодного pull"; fi
 if [ -n "$WANTED" ]; then
     if ! COPY="$(copy_named "$WANTED")"; then fail "копії «$WANTED» немає або вона неповна"; fi
 else
     COPY="$(newest_copy)"
-    if [ -z "$COPY" ]; then fail "у $PULLS немає жодної повної копії"; fi
+    if [ -z "$COPY" ]; then fail "ще не було жодного повного pull: у $PULLS немає копії з .sql.enc, .counts і .bundle.tar"; fi
 fi
+use_copy "$COPY"
 LATEST="$(newest_copy)"
 log "  копія $(basename "$COPY" .sql.enc)"
 done_step
@@ -72,20 +75,18 @@ begin "розпакування"
 load_bundle_facts
 assert_stack_is_ours
 unpack_bundle
-if [ ! -f "$STACK/docker-compose.standby.yml" ]; then
-    fail "основний не має docker-compose.standby.yml — спершу треба викласти «И-2a» на завод"
-fi
 done_step
 
 begin "образи і карантин"
+# The file on disk, as it will start: QUARANTINE, the six blanks, the
+# primary-only profile, and no host access anywhere («И-2d»). First, before a
+# single image of the primary's runs.
+judge_stack "$STACK" quarantine
 check_images db redis backend frontend
 # The backend image must know QUARANTINE: an image built before «И-2a» would
 # start its scheduler here and send the plant's export from this box.
 if ! docker run --rm --network none --entrypoint python "$BACKEND_IMAGE" -c "import core.quarantine" >/dev/null 2>&1; then
     fail "образ бекенда не знає QUARANTINE — спершу треба викласти «И-2a» на завод"
-fi
-if ! compose_standby config backend | grep -E "QUARANTINE: ['\"]?1['\"]?$" >/dev/null; then
-    fail "docker-compose.standby.yml не вмикає QUARANTINE=1 для бекенда"
 fi
 done_step
 
@@ -114,12 +115,9 @@ log "  таблиць $COUNT_TABLES, рядків $COUNT_ROWS, різниця з
 done_step
 
 begin "старт стека в карантині"
-# No audio on the standby: the socket the plant's .env names does not exist
-# here, and a backend in quarantine announces nothing.
-mkdir -p "$RUN/no-audio"
-PULSE_SOCKET_DIR="$(hp "$RUN/no-audio")"
-export PULSE_SOCKET_DIR
-export PULSE_COOKIE_FILE=/dev/null
+# No audio in a rehearsal: a backend in quarantine announces nothing. The same
+# values the judge rendered with.
+choose_sound quarantine
 STACK_UP=1
 stack_started=$SECONDS
 compose_standby up -d --no-build --wait --wait-timeout "$HEALTH_WAIT_SECONDS" db redis backend frontend

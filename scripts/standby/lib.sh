@@ -17,6 +17,13 @@
 # Nothing here reaches the primary except `primary`, which runs serve.sh's
 # verbs over the one restricted key -- or serve.sh itself when PRIMARY_SSH is
 # empty, which is how the whole chain is rehearsed on the dev machine.
+#
+# What the primary sends is not trusted to be the plant's («И-2d»): a root on
+# the primary writes the bundle and the compose file in it. So the bundle is
+# listed by check_bundle.py before a byte is unpacked, and every compose file
+# is rendered and read by check_compose.py before anything in it starts --
+# both run by this box's own python, never by an image the primary built. The
+# rehearsal's override is this box's own file beside these scripts.
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -62,6 +69,12 @@ MIN_FREE_MB=2048
 HEALTH_WAIT_SECONDS=300
 STANDBY_PING_URL=""
 STANDBY_CHAT_IDS=""
+# The two judges run on the host's python: the backend image is the primary's.
+PYTHON="$(command -v python3 || command -v python || true)"
+# The override the rehearsal starts under: this box's, installed with the
+# scripts, never the primary's to write. (The dev rehearsal points it at the
+# repository's own file.)
+STANDBY_OVERRIDE="$HERE/docker-compose.standby.yml"
 # shellcheck source=/dev/null
 . "$STANDBY_CONF"
 
@@ -70,14 +83,22 @@ STATE="$STANDBY_HOME/state"
 LOGS="$STANDBY_HOME/log"
 RUN="$STANDBY_HOME/run"
 STACKS="$STANDBY_HOME/stack"
-BUNDLE="$STATE/bundle.tar"
 LOCK="$RUN/lock"
 PROMOTED="$RUN/PROMOTED"
+# The bundle of the copy in hand: pulls/<stamp>.bundle.tar beside the copy's
+# .sql.enc and .counts («И-2d»), so an older copy restores with the compose
+# file, the .env and the certificate of its own hour. Set by use_copy, and by
+# pull.sh to the bundle it is fetching.
+BUNDLE=""
+# A bundle is kilobytes and one certificate volume; check_bundle.py holds the
+# same number (a test keeps the two equal).
+BUNDLE_MAX_MB=64
 
 mkdir -p "$PULLS" "$STATE" "$LOGS" "$RUN" "$STACKS"
-# The copies, the bundle (.env, the Drive token, the TLS key) and the stack
-# that unpacks it are the plant's secrets: nobody else on the box reads them.
-chmod 700 "$PULLS" "$STATE" "$STACKS" 2>/dev/null || true
+# The copies, the bundles (.env, the Drive token, the TLS key), the stack that
+# unpacks them and the run directory the judges unpack into are the plant's
+# secrets: nobody else on the box reads them.
+chmod 700 "$PULLS" "$STATE" "$STACKS" "$RUN" 2>/dev/null || true
 
 LOG_FILE="$LOGS/$SCRIPT-$(date +%Y-%m-%d).log"
 RUN_LOG="$RUN/$SCRIPT.run.log"
@@ -156,16 +177,21 @@ fail() {
     exit 1
 }
 
+# The last line the failing command wrote to the step's stderr. cut counts
+# bytes, and a Ukrainian letter is two: the cap is generous, and iconv -c drops
+# a letter the cut split in half, which Telegram would refuse.
+last_err() {
+    grep -v '^[[:space:]]*$' "$STEP_ERR" 2>/dev/null | tail -n 1 | cut -b1-1000 \
+        | iconv -c -f UTF-8 -t UTF-8 2>/dev/null || true
+}
+
 on_error() {
     local code=$?
     # A subshell (a command substitution, a pipeline member) only passes the
     # status up; the parent's own trap reports it once.
     if [ "$BASHPID" != "$$" ]; then exit "$code"; fi
     local reason
-    # cut counts bytes, and a Ukrainian letter is two: the cap is generous, and
-    # iconv -c drops a letter the cut split in half, which Telegram would refuse.
-    reason="$(grep -v '^[[:space:]]*$' "$STEP_ERR" 2>/dev/null | tail -n 1 | cut -b1-1000 \
-        | iconv -c -f UTF-8 -t UTF-8 2>/dev/null || true)"
+    reason="$(last_err)"
     if [ -z "$reason" ]; then reason="команда завершилася з кодом $code"; fi
     fail "$reason"
 }
@@ -220,16 +246,18 @@ env_value() {
         }'
 }
 
-# The same from the pulled bundle's Backend/.env, without unpacking it.
+# The same from a bundle's Backend/.env, without unpacking it: the copy in
+# hand's, or the one named second.
 bundle_env() {
-    tar -xOf "$BUNDLE" ./Backend/.env | env_value "$1"
+    tar -xOf "${2:-$BUNDLE}" ./Backend/.env | env_value "$1"
 }
 
 bundle_project() {
     local project
     project="$(tar -xOf "$BUNDLE" ./STANDBY_PROJECT | tr -d '\r\n')"
+    # compose's own rule; a leading «-» would also read as a flag to docker.
     case "$project" in
-        ''|*[!a-z0-9_-]*) echo "назва проєкту в пакеті «$project» не схожа на назву compose" >&2; return 1 ;;
+        ''|[!a-z0-9]*|*[!a-z0-9_-]*) echo "назва проєкту в пакеті «$project» не схожа на назву compose" >&2; return 1 ;;
     esac
     printf '%s\n' "$project"
 }
@@ -267,11 +295,18 @@ load_bundle_facts() {
     SEAL_KEY="$(bundle_env BACKUP_ENCRYPTION_KEY)"
 }
 
-# A complete copy is a .sql.enc with its .counts beside it.
+# A complete copy is three files of one stamp: the .sql.enc, its .counts and
+# its .bundle.tar.
+copy_bundle() { printf '%s\n' "${1%.sql.enc}.bundle.tar"; }
+
+copy_complete() {
+    [ -f "$1" ] && [ -f "${1%.sql.enc}.counts" ] && [ -f "${1%.sql.enc}.bundle.tar" ]
+}
+
 newest_copy() {
     local file newest=""
     for file in "$PULLS"/*.sql.enc; do
-        if [ -f "$file" ] && [ -f "${file%.sql.enc}.counts" ]; then newest="$file"; fi
+        if copy_complete "$file"; then newest="$file"; fi
     done
     printf '%s\n' "$newest"
 }
@@ -279,9 +314,138 @@ newest_copy() {
 copy_named() {
     local file
     for file in "$PULLS/$1".sql.enc "$PULLS/$1"-nightly.sql.enc; do
-        if [ -f "$file" ] && [ -f "${file%.sql.enc}.counts" ]; then printf '%s\n' "$file"; return 0; fi
+        if copy_complete "$file"; then printf '%s\n' "$file"; return 0; fi
     done
     return 1
+}
+
+# COPY chosen: its bundle is the one everything after reads.
+use_copy() {
+    COPY="$1"
+    BUNDLE="$(copy_bundle "$COPY")"
+}
+
+# What tell reads the bot token from: the copy in hand's bundle, else the
+# newest complete copy's -- never a bundle still being fetched and judged.
+token_bundle() {
+    local newest
+    case "$BUNDLE" in
+        *.part) ;;
+        ?*) if [ -f "$BUNDLE" ]; then printf '%s\n' "$BUNDLE"; return 0; fi ;;
+    esac
+    newest="$(newest_copy)"
+    if [ -n "$newest" ]; then copy_bundle "$newest"; fi
+}
+
+# --- What the primary sent, judged before it runs («И-2d») ---------------------
+
+judge_python() {
+    if [ -z "$PYTHON" ]; then
+        echo "на резервному немає python3 — встановіть пакет python3 (install.md)" >&2
+        return 1
+    fi
+}
+
+# The bundle into $BUNDLE, never more than the cap and one byte: a stream past
+# the cap is cut here (the primary then dies of SIGPIPE) and refused by
+# check_bundle.py by its size, so only a failure under the cap is the pipe's.
+fetch_bundle() {
+    local status=0 size
+    primary bundle | head -c $((BUNDLE_MAX_MB * 1048576 + 1)) > "$BUNDLE" || status=$?
+    chmod 600 "$BUNDLE"
+    size="$(stat -c %s "$BUNDLE")"
+    if [ "$status" != 0 ] && [ "$size" -le $((BUNDLE_MAX_MB * 1048576)) ]; then
+        return "$status"
+    fi
+}
+
+# check_bundle.py over $BUNDLE. Every refusal goes to the log; the first is the
+# reason the Telegram line names.
+judge_bundle() {
+    local status=0 verdict="$RUN/bundle.verdict"
+    judge_python
+    "$PYTHON" "$(hp "$HERE/check_bundle.py")" "$(hp "$BUNDLE")" > "$verdict" || status=$?
+    case "$status" in
+        0) rm -f "$verdict" ;;
+        1)
+            cat "$verdict" >&2
+            printf '%s; serve.sh такого не пакує. Якщо це після оновлення скриптів — оновіть ~/standby на обох серверах (install.md)\n' \
+                "$(head -n 1 "$verdict")" >&2
+            return 1
+            ;;
+        *) return "$status" ;;
+    esac
+}
+
+# The sound the stack mounts, set here and never taken from the pulled .env,
+# whose PULSE_* would otherwise name two bind sources of the primary's choice
+# (the shell's value wins over .env in compose's render and in `up` alike). No
+# cookie on the standby, ever; the box owner's own pulse socket for the plant
+# (base, when one is running), else an empty directory.
+choose_sound() {
+    local mode="$1" uid
+    mkdir -p "$RUN/no-audio"
+    PULSE_SOCKET_DIR="$(hp "$RUN/no-audio")"
+    PULSE_COOKIE_FILE=/dev/null
+    if [ "$mode" = base ]; then
+        uid="$(stat -c %u "$STANDBY_HOME")"
+        if [ -S "/run/user/$uid/pulse/native" ]; then PULSE_SOCKET_DIR="/run/user/$uid/pulse"; fi
+    fi
+    export PULSE_SOCKET_DIR PULSE_COOKIE_FILE
+}
+
+# The compose files in DIR rendered as `up` would run them and read by
+# check_compose.py: MODE base -- the plant's own file (the failover), or
+# quarantine -- with this box's override (the rehearsal). The render holds the
+# .env's interpolated values, so it lives in $RUN only while it is read.
+judge_stack() {
+    local dir="$1" mode="$2" status=0 verdict="$RUN/compose.verdict"
+    local -a files flags
+    judge_python
+    choose_sound "$mode"
+    files=(-f "$(hp "$dir/docker-compose.yml")")
+    flags=()
+    if [ "$mode" = quarantine ]; then
+        if [ ! -f "$STANDBY_OVERRIDE" ]; then
+            echo "на резервному немає ~/standby/docker-compose.standby.yml — скопіюйте його разом зі скриптами (install.md)" >&2
+            return 1
+        fi
+        files+=(-f "$(hp "$STANDBY_OVERRIDE")")
+        flags=(--quarantine)
+    fi
+    docker compose -p "$PROJECT" --project-directory "$(hp "$dir")" "${files[@]}" \
+        --profile '*' config --format json --no-env-resolution > "$RUN/compose.json"
+    "$PYTHON" "$(hp "$HERE/check_compose.py")" --stack "$(hp "$dir")" \
+        --allow-source "$PULSE_SOCKET_DIR" --allow-source "$PULSE_COOKIE_FILE" \
+        ${flags[@]+"${flags[@]}"} < "$RUN/compose.json" > "$verdict" || status=$?
+    rm -f "$RUN/compose.json"
+    case "$status" in
+        0)
+            rm -f "$verdict"
+            log "  compose ($mode): перевірено"
+            ;;
+        1)
+            cat "$verdict" >&2
+            printf '%s; так завод не запускають. Якщо це після деплою — оновіть ~/standby на резервному (install.md)\n' \
+                "$(head -n 1 "$verdict")" >&2
+            return 1
+            ;;
+        *) return "$status" ;;
+    esac
+}
+
+# pull.sh, the moment the bundle lands: both renders the standby will ever
+# start, read from a scratch unpack. The copy is not written when either is
+# refused.
+judge_pulled_stack() {
+    local check="$RUN/check"
+    rm -rf "$check"
+    mkdir -p "$check"
+    chmod 700 "$check"
+    tar -x --no-same-owner --no-same-permissions -C "$check" -f "$BUNDLE"
+    judge_stack "$check" base
+    judge_stack "$check" quarantine
+    rm -rf "$check"
 }
 
 # "2026-10-04_0430-nightly" → "04.10 04:30"
@@ -297,7 +461,7 @@ compose() {
 }
 compose_base() { compose -f "$(hp "$STACK/docker-compose.yml")" "$@"; }
 compose_standby() {
-    compose -f "$(hp "$STACK/docker-compose.yml")" -f "$(hp "$STACK/docker-compose.standby.yml")" "$@"
+    compose -f "$(hp "$STACK/docker-compose.yml")" -f "$(hp "$STANDBY_OVERRIDE")" "$@"
 }
 
 # Refuses when containers of this project run from any other directory: the
@@ -317,14 +481,16 @@ assert_stack_is_ours() {
         --format '{{.Label "com.docker.compose.project.working_dir"}}' | sort -u)
 }
 
+# Into a fresh directory every time: the last run's stack holds whatever its
+# containers wrote into their bind mounts, a symlink included. The bundle is
+# listed by check_bundle.py first; owners and modes from the archive are not
+# kept, so even root's unpack makes files of root's own umask.
 unpack_bundle() {
+    judge_bundle
+    rm -rf "$STACK"
     mkdir -p "$STACK"
     chmod 700 "$STACK"
-    tar -x -C "$STACK" -f "$BUNDLE"
-    if [ ! -f "$STACK/docker-compose.yml" ] || [ ! -f "$STACK/Backend/.env" ]; then
-        echo "у пакеті немає docker-compose.yml або Backend/.env" >&2
-        return 1
-    fi
+    tar -x --no-same-owner --no-same-permissions -C "$STACK" -f "$BUNDLE"
     # Made here, by the box's own user (uid 1000, the backend's uid), before
     # compose would make it as root and leave the backend unable to write its
     # log -- the trap deploy.yml's «M2-20i» step repairs on the plant.
@@ -461,16 +627,18 @@ health_body() {
     curl -fsS --max-time 5 http://127.0.0.1:8000/health
 }
 
-# Telegram, with the token from the pulled .env. curl reads its settings from
-# stdin, so the token never stands on a command line. No chat ids -- nothing
-# sent, one log line.
+# Telegram, with the token from the pulled .env (token_bundle). curl reads its
+# settings from stdin, so the token never stands on a command line. No chat
+# ids -- nothing sent, one log line.
 tell() {
-    local text="$1" token chat escaped
+    local text="$1" token chat escaped token_from
     if [ -z "$STANDBY_CHAT_IDS" ]; then
         log "  Telegram: STANDBY_CHAT_IDS порожній — не надіслано"
         return 0
     fi
-    token="$(bundle_env AUTH_BOT_TOKEN 2>/dev/null || true)"
+    token_from="$(token_bundle 2>/dev/null || true)"
+    token=""
+    if [ -n "$token_from" ]; then token="$(bundle_env AUTH_BOT_TOKEN "$token_from" 2>/dev/null || true)"; fi
     if [ -z "$token" ]; then
         log "  Telegram: у пакеті немає AUTH_BOT_TOKEN — не надіслано"
         return 0
@@ -509,10 +677,16 @@ prune_copies() {
             *)         if [[ "$stamp" < "$cut_hourly" ]]; then rm -f "$file"; removed=$((removed + 1)); fi ;;
         esac
     done
+    # A copy's .counts and .bundle.tar go with its .sql.enc.
     for file in "$PULLS"/*.counts; do
         if [ -f "$file" ] && [ ! -f "${file%.counts}.sql.enc" ]; then rm -f "$file"; fi
     done
+    for file in "$PULLS"/*.bundle.tar; do
+        if [ -f "$file" ] && [ ! -f "${file%.bundle.tar}.sql.enc" ]; then rm -f "$file"; fi
+    done
     rm -f "$PULLS"/*.part
+    # The one bundle of «И-2b», before every copy carried its own.
+    rm -f "$STATE/bundle.tar"
     find "$LOGS" -name '*.log' -mtime +60 -delete 2>/dev/null || true
     log "  видалено старих копій: $removed"
 }

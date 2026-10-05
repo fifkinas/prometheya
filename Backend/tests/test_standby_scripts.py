@@ -8,27 +8,40 @@ never run. What they pin is the part that decides safety without docker:
     and the verb comes from SSH_ORIGINAL_COMMAND whenever that is set;
   * its pg_dump flags are the nightly backup's, so a standby copy restores as
     a Drive copy does, and its row-count statement is the one lib.sh compares;
-  * the retention pass keeps the right copies and never the newest one away;
+  * the retention pass keeps the right copies -- three files each -- and never
+    the newest one away;
   * failover.sh refuses while the primary answers a ping, and without root;
-  * a box that has become the primary runs no pull and no rehearsal.
+  * a box that has become the primary runs no pull and no rehearsal;
+  * what the primary sends is judged before it runs («И-2d»): a bundle
+    check_bundle.py refuses fails the pull before a copy is written and the
+    rehearsal before a byte is unpacked, a compose render check_compose.py
+    refuses stops the rehearsal before an image of the primary's runs, and
+    --copy restores a copy with its own stamp's bundle.
 
 docker, ping and logger are replaced by stubs on PATH that record their
-arguments. The scripts are not in the backend image, so inside the container
-these skip; CI runs them from the checkout.
+arguments; the fake docker answers `compose config --format json` with the file
+FAKE_COMPOSE_JSON names, and the two judges run for real on this interpreter.
+The scripts are not in the backend image, so inside the container these skip;
+CI runs them from the checkout.
 """
 
+import importlib.util
+import io
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import pytest
 
 from services import backup_job
 
-STANDBY = Path(__file__).resolve().parents[2] / "scripts" / "standby"
+ROOT = Path(__file__).resolve().parents[2]
+STANDBY = ROOT / "scripts" / "standby"
 
 pytestmark = pytest.mark.skipif(
     not (STANDBY / "serve.sh").is_file(), reason="scripts/standby is not in this checkout"
@@ -84,6 +97,8 @@ if [ -n "${FAKE_DOCKER_FAIL:-}" ] && [ "$1" = "$FAKE_DOCKER_FAIL" ]; then
     exit 1
 fi
 case "$*" in
+    *"config --format json"*) cat "${FAKE_COMPOSE_JSON:-/dev/null}" ;;
+    *"run --rm -i --network none --read-only"*) cat ;;
     *working_dir*) echo "${FAKE_PROJECT_DIR:-}" ;;
     *com.docker.compose.project*) echo prometheya ;;
     *"config --images"*) printf 'img-b\\nimg-a\\nimg-a\\ncertbot/certbot@sha256:0\\n' ;;
@@ -131,10 +146,19 @@ class Box:
             stub.write_bytes(body.encode())
             stub.chmod(0o755)
         self.conf = tmp_path / "standby.conf"
+        # The judges on this interpreter; the rehearsal under the repository's
+        # own override, as the dev rehearsal runs it.
         self.conf.write_text(
             f'STANDBY_HOME="{_bash_path(self.home)}"\n'
             'PRIMARY_SSH=""\nSTANDBY_CHAT_IDS=""\nSTANDBY_PING_URL=""\nMIN_FREE_MB=0\n'
+            f'PYTHON="{_bash_path(Path(sys.executable))}"\n'
+            f'STANDBY_OVERRIDE="{_bash_path(ROOT / "docker-compose.standby.yml")}"\n'
         )
+
+    def set(self, name: str, value: str) -> None:
+        """One more line of standby.conf, over what is there."""
+        with self.conf.open("a", encoding="utf-8") as conf:
+            conf.write(f'{name}="{value}"\n')
 
     @property
     def pulls(self) -> Path:
@@ -153,7 +177,7 @@ class Box:
             [BASH, _bash_path(STANDBY / script), *args],
             capture_output=True,
             env=environ,
-            timeout=60,
+            timeout=120,
         )
         done.out = done.stdout.decode("utf-8", "replace")  # type: ignore[attr-defined]
         done.err = done.stderr.decode("utf-8", "replace")  # type: ignore[attr-defined]
@@ -201,6 +225,16 @@ def test_every_script_stops_on_the_first_failure():
         text = (STANDBY / name).read_text(encoding="utf-8")
         assert "\nset -Eeuo pipefail\n" in text, name
     assert "\nset -euo pipefail\n" in (STANDBY / "serve.sh").read_text(encoding="utf-8")
+
+
+def test_the_override_is_the_standbys_own_and_never_bundled():
+    """«И-2d»: the law of the rehearsal is not the primary's to write."""
+    lib = (STANDBY / "lib.sh").read_text(encoding="utf-8")
+    assert _sh_string(lib, "STANDBY_OVERRIDE") == "$HERE/docker-compose.standby.yml"
+    serve = (STANDBY / "serve.sh").read_text(encoding="utf-8")
+    body = re.search(r"^do_bundle\(\) \{\n(.*?)^\}", serve, re.MULTILINE | re.DOTALL)
+    assert body, "do_bundle() is not in serve.sh"
+    assert "standby.yml" not in body.group(1)
 
 
 # --- serve.sh: the five verbs and nothing else --------------------------------
@@ -293,11 +327,15 @@ def test_images_saves_the_running_tag_of_what_exists(box: Box, tmp_path: Path):
 # --- pull.sh: the retention pass -----------------------------------------------
 
 
+COPY_SUFFIXES = (".sql.enc", ".counts", ".bundle.tar")
+
+
 def _copies(pulls: Path, *stamps: str) -> None:
     pulls.mkdir(parents=True, exist_ok=True)
     for stamp in stamps:
         (pulls / f"{stamp}.sql.enc").write_bytes(b"x")
         (pulls / f"{stamp}.counts").write_text("alpha|1\n")
+        (pulls / f"{stamp}.bundle.tar").write_bytes(b"x")
 
 
 @needs_bash
@@ -311,7 +349,12 @@ def test_prune_keeps_three_days_of_hourly_and_thirty_of_nightly(box: Box):
         "2026-10-04_1130",  # the newest: kept
     )
     (box.pulls / "2026-09-15_0930.counts").write_text("orphan\n")
+    (box.pulls / "2026-09-16_0930.bundle.tar").write_bytes(b"orphan")
     (box.pulls / "2026-10-04_1230.sql.enc.part").write_bytes(b"half")
+    (box.pulls / "2026-10-04_1230.bundle.tar.part").write_bytes(b"half")
+    # The one bundle of «И-2b», before every copy carried its own.
+    (box.home / "state").mkdir()
+    (box.home / "state" / "bundle.tar").write_bytes(b"old")
 
     done = box.run("pull.sh", "--prune-only", STANDBY_NOW="2026-10-04 12:00")
     assert done.returncode == 0, done.out + done.err
@@ -319,8 +362,9 @@ def test_prune_keeps_three_days_of_hourly_and_thirty_of_nightly(box: Box):
     assert sorted(p.name for p in box.pulls.iterdir()) == sorted(
         f"{stamp}{suffix}"
         for stamp in ("2026-09-20_0430-nightly", "2026-10-02_1430", "2026-10-04_1130")
-        for suffix in (".sql.enc", ".counts")
+        for suffix in COPY_SUFFIXES
     )
+    assert not (box.home / "state" / "bundle.tar").exists()
     assert "видалено старих копій: 2" in done.out
     assert box.docker_calls() == []
     assert not (box.home / "run" / "lock").exists()
@@ -332,10 +376,23 @@ def test_prune_never_deletes_the_newest_copy(box: Box):
     _copies(box.pulls, "2026-08-01_1030", "2026-08-02_0430-nightly", "2026-08-03_1430")
     done = box.run("pull.sh", "--prune-only", STANDBY_NOW="2026-12-01 12:00")
     assert done.returncode == 0, done.out + done.err
-    assert sorted(p.name for p in box.pulls.iterdir()) == [
-        "2026-08-03_1430.counts",
-        "2026-08-03_1430.sql.enc",
-    ]
+    assert sorted(p.name for p in box.pulls.iterdir()) == sorted(
+        f"2026-08-03_1430{suffix}" for suffix in COPY_SUFFIXES
+    )
+
+
+@needs_bash
+def test_a_copy_without_its_bundle_is_not_the_newest(box: Box):
+    """«И-2d»: a dump without the compose it was taken with is not a copy to restore."""
+    _copies(box.pulls, "2026-10-03_1030")
+    (box.pulls / "2026-10-04_1130.sql.enc").write_bytes(b"x")
+    (box.pulls / "2026-10-04_1130.counts").write_text("alpha|1\n")
+    done = box.run("pull.sh", "--prune-only", STANDBY_NOW="2026-12-01 12:00")
+    assert done.returncode == 0, done.out + done.err
+    # The complete one is the newest and stays; the incomplete one ages out.
+    assert sorted(p.name for p in box.pulls.iterdir()) == sorted(
+        f"2026-10-03_1030{suffix}" for suffix in COPY_SUFFIXES
+    )
 
 
 @needs_bash
@@ -397,6 +454,200 @@ def test_a_missing_conf_is_named(box: Box, tmp_path: Path):
     assert done.returncode == 2
     assert "standby.conf.example" in done.err
     assert box.docker_calls() == []
+
+
+# --- what the primary sends, judged before it runs («И-2d») ----------------------
+
+BUNDLE_ENV = "BACKUP_ENCRYPTION_KEY=test-key\nPOSTGRES_USER=admin\nPOSTGRES_DB=prometheya\n"
+
+
+def _quarantine_blanks() -> tuple[str, ...]:
+    spec = importlib.util.spec_from_file_location("check_compose", STANDBY / "check_compose.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return tuple(module.QUARANTINE_BLANKS)
+
+
+def _compose_json(path: Path, **backend: object) -> str:
+    """A render both modes pass: the backend in quarantine, plus whatever `backend` adds."""
+    environment = {"QUARANTINE": "1", **dict.fromkeys(_quarantine_blanks(), "")}
+    service = {"image": "prometheya-backend", "environment": environment, **backend}
+    path.write_text(json.dumps({"services": {"backend": service}}), encoding="utf-8")
+    return _bash_path(path)
+
+
+def _bundle(path: Path, project: str = "prometheya", symlink: str | None = None) -> None:
+    """A bundle as serve.sh writes one; `symlink` adds that member as a link to /etc/passwd."""
+    files = {
+        "./Backend/.env": BUNDLE_ENV.encode(),
+        "./docker-compose.yml": b"services: {}\n",
+        "./scripts/db_roles.sql": b"-- roles\n",
+        "./STANDBY_PROJECT": f"{project}\n".encode(),
+    }
+    with tarfile.open(path, "w", format=tarfile.GNU_FORMAT) as archive:
+        for name in (".", "./Backend", "./Backend/secrets", "./scripts"):
+            directory = tarfile.TarInfo(name)
+            directory.type = tarfile.DIRTYPE
+            directory.mode = 0o700
+            archive.addfile(directory)
+        for name, data in files.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            member.mode = 0o600
+            archive.addfile(member, io.BytesIO(data))
+        if symlink:
+            link = tarfile.TarInfo(symlink)
+            link.type = tarfile.SYMTYPE
+            link.linkname = "/etc/passwd"
+            archive.addfile(link)
+
+
+def _copy(pulls: Path, stamp: str, project: str = "prometheya", symlink: str | None = None) -> None:
+    pulls.mkdir(parents=True, exist_ok=True)
+    (pulls / f"{stamp}.sql.enc").write_bytes(b"x")
+    (pulls / f"{stamp}.counts").write_text("alpha|1\n")
+    _bundle(pulls / f"{stamp}.bundle.tar", project, symlink)
+
+
+def _primary(tmp_path: Path, *secrets: str) -> str:
+    """The primary's checkout as serve.sh's `bundle` reads it."""
+    root = tmp_path / "primary"
+    (root / "Backend" / "secrets").mkdir(parents=True)
+    (root / "scripts").mkdir()
+    (root / "docker-compose.yml").write_text("services: {}\n")
+    (root / "Backend" / ".env").write_text(BUNDLE_ENV)
+    (root / "scripts" / "db_roles.sql").write_text("-- roles\n")
+    for name in ("token.json", *secrets):
+        (root / "Backend" / "secrets" / name).write_text("{}\n")
+    return _bash_path(root)
+
+
+@needs_bash
+def test_a_full_pull_writes_three_files_of_one_stamp(box: Box, tmp_path: Path):
+    done = box.run(
+        "pull.sh",
+        FAKE_PROJECT_DIR=_primary(tmp_path),
+        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json"),
+    )
+    assert done.returncode == 0, done.out + done.err
+    names = sorted(p.name for p in box.pulls.iterdir())
+    stamps = {name.split(".", 1)[0] for name in names}
+    assert len(stamps) == 1, names
+    (stamp,) = stamps
+    assert names == sorted(f"{stamp}{suffix}" for suffix in COPY_SUFFIXES)
+    with tarfile.open(box.pulls / f"{stamp}.bundle.tar") as archive:
+        members = archive.getnames()
+    assert "./Backend/secrets/token.json" in members and "./STANDBY_PROJECT" in members
+    assert not any("standby" in name.lower() for name in members if name != "./STANDBY_PROJECT")
+    # Both renders read: the base file, then the base file under this box's override.
+    renders = [c for c in box.docker_calls() if "config --format json" in c]
+    assert len(renders) == 2
+    assert "docker-compose.standby.yml" not in renders[0]
+    assert "docker-compose.standby.yml" in renders[1]
+    assert not (box.home / "run" / "check").exists()
+    assert not (box.home / "run" / "compose.json").exists()
+    assert not (box.home / "state" / "bundle.tar").exists()
+
+
+@needs_bash
+def test_a_pull_refuses_a_bundle_member_off_the_list_before_the_dump(box: Box, tmp_path: Path):
+    done = box.run(
+        "pull.sh",
+        FAKE_PROJECT_DIR=_primary(tmp_path, "notes.txt"),
+        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json"),
+    )
+    assert done.returncode == 1
+    assert (
+        "ПОМИЛКА на кроці «налаштування стека»: пакет з основного:"
+        " ./Backend/secrets/notes.txt — такого файла пакет не містить"
+    ) in done.out
+    assert list(box.pulls.iterdir()) == []
+    assert not any(" pg_dump " in c for c in box.docker_calls())
+    assert (box.home / "state" / "pull-failing").is_file()
+
+
+@needs_bash
+def test_a_pull_refuses_a_compose_the_standby_would_not_run(box: Box, tmp_path: Path):
+    """The alarm comes at the hour the file changed, and the copies before it stand."""
+    _copies(box.pulls, "2026-10-04_1130")
+    done = box.run(
+        "pull.sh",
+        FAKE_PROJECT_DIR=_primary(tmp_path),
+        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json", privileged=True),
+    )
+    assert done.returncode == 1
+    assert (
+        "ПОМИЛКА на кроці «налаштування стека»: docker-compose.yml основного: backend — privileged"
+    ) in done.out
+    assert sorted(p.name for p in box.pulls.iterdir()) == sorted(
+        f"2026-10-04_1130{suffix}" for suffix in COPY_SUFFIXES
+    )
+    assert not (box.home / "run" / "check").exists()
+    assert not any(" pg_dump " in c for c in box.docker_calls())
+
+
+@needs_bash
+def test_a_rehearsal_unpacks_nothing_from_a_bundle_with_a_symlink(box: Box):
+    _copy(box.pulls, "2026-10-04_1130", symlink="./Backend/secrets/token.json")
+    done = box.run("rehearse.sh", "--copy", "2026-10-04_1130")
+    assert done.returncode == 1
+    assert (
+        "ПОМИЛКА на кроці «розпакування»: пакет з основного:"
+        " ./Backend/secrets/token.json — символьне посилання"
+    ) in done.out
+    assert not (box.home / "stack" / "prometheya").exists()
+    assert not any(c.startswith("docker compose ") for c in box.docker_calls())
+
+
+@needs_bash
+def test_a_rehearsal_starts_no_image_of_a_compose_the_check_refuses(box: Box, tmp_path: Path):
+    _copy(box.pulls, "2026-10-04_1130")
+    done = box.run(
+        "rehearse.sh",
+        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json", privileged=True),
+    )
+    assert done.returncode == 1
+    assert (
+        "ПОМИЛКА на кроці «образи і карантин»: docker-compose.yml основного: backend — privileged"
+    ) in done.out
+    calls = box.docker_calls()
+    assert any("config --format json" in c and "docker-compose.standby.yml" in c for c in calls)
+    assert not any("image inspect" in c or " up " in c or c.startswith("docker run") for c in calls)
+
+
+@needs_bash
+def test_a_named_copy_is_restored_with_its_own_stamps_bundle(box: Box, tmp_path: Path):
+    """A primary that poisons its compose at 20:00 leaves every copy before 20:00 whole."""
+    _copy(box.pulls, "2026-10-03_1030", project="older")
+    _copy(box.pulls, "2026-10-04_1130")
+    done = box.run(
+        "rehearse.sh",
+        "--copy",
+        "2026-10-03_1030",
+        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json"),
+    )
+    composes = [c for c in box.docker_calls() if c.startswith("docker compose ")]
+    assert composes, done.out + done.err
+    assert all(c.startswith("docker compose -p older ") for c in composes), composes
+    assert (box.home / "stack" / "older" / "STANDBY_PROJECT").is_file()
+    assert not (box.home / "stack" / "prometheya").exists()
+
+
+@needs_bash
+def test_a_rehearsal_without_the_boxs_own_override_says_where_it_goes(box: Box, tmp_path: Path):
+    _copy(box.pulls, "2026-10-04_1130")
+    box.set("STANDBY_OVERRIDE", _bash_path(box.home / "absent.yml"))
+    done = box.run(
+        "rehearse.sh",
+        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json"),
+    )
+    assert done.returncode == 1
+    assert (
+        "ПОМИЛКА на кроці «образи і карантин»: на резервному немає"
+        " ~/standby/docker-compose.standby.yml — скопіюйте його разом зі скриптами (install.md)"
+    ) in done.out
+    assert not any("config --format json" in c for c in box.docker_calls())
 
 
 # --- a box that became the primary -----------------------------------------------

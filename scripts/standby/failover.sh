@@ -82,13 +82,14 @@ if ! take_lock 1800; then
 fi
 
 begin "вибір копії"
-if [ ! -f "$BUNDLE" ]; then fail "на цьому сервері ще не було жодного pull — відновлювати нічого"; fi
 if [ -n "$WANTED" ]; then
     if ! COPY="$(copy_named "$WANTED")"; then fail "копії «$WANTED» немає або вона неповна"; fi
 else
     COPY="$(newest_copy)"
-    if [ -z "$COPY" ]; then fail "у $PULLS немає жодної повної копії"; fi
+    if [ -z "$COPY" ]; then fail "на цьому сервері ще не було жодного повного pull — відновлювати нічого"; fi
 fi
+# The copy's own bundle: its compose file, .env and certificate («И-2d»).
+use_copy "$COPY"
 log "  копія $(basename "$COPY" .sql.enc)"
 done_step
 
