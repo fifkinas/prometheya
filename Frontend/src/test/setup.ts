@@ -67,6 +67,14 @@ if (typeof window !== 'undefined') {
         Element.prototype.scrollIntoView = () => {};
     }
 
+    // jsdom has no media pipeline: `play()` answers «Not implemented» on the
+    // console and returns nothing. Every station plays a tone on every scan
+    // («СК-1»), so every station test would print that line; the stub answers
+    // as a browser that allowed playback does. A test that needs to see the
+    // calls stubs `Audio` itself (VoicePicker, scanSound).
+    HTMLMediaElement.prototype.play = () => Promise.resolve();
+    HTMLMediaElement.prototype.pause = () => {};
+
     // Modal moves focus inward through requestAnimationFrame; jsdom provides it
     // but guarantees no frame, so we call back immediately and keep the tests
     // independent of timing.

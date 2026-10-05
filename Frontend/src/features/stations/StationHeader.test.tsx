@@ -8,7 +8,11 @@ import { ApiError } from '@/api/client';
 import type { StationView } from '@/api/production.api';
 
 import StationHeader from './StationHeader';
+import { playScanSound } from './scanSound';
 import { makeQueryClient, makeStationView } from './stationFixtures';
+
+// The tone itself is scanSound's own test's business; here it is counted.
+vi.mock('./scanSound', () => ({ playScanSound: vi.fn() }));
 
 // The socket is useStationChannel's own test's business; here it never opens.
 vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: () => false }));
@@ -206,6 +210,7 @@ describe('StationHeader badge', () => {
             Promise.reject(new ApiError(401, null)),
         );
         vi.mocked(authApi.stationBadge).mockResolvedValue(boundAnswer(51, 'Коваленко Олег'));
+        vi.mocked(playScanSound).mockClear();
         const { rerenderWith } = renderHeader(makeStationView());
 
         await scan(BADGE);
@@ -214,6 +219,8 @@ describe('StationHeader badge', () => {
             code: BADGE,
             workplace_code: 'weld_1',
         });
+        // «СК-1»: the seat is heard, as an accepted scan is.
+        expect(vi.mocked(playScanSound).mock.calls).toEqual([['accepted']]);
         // The station query is what draws the seat; the cabinet is keyed by it.
         rerenderWith(seatedView(51, 'Коваленко Олег'));
         expect(await screen.findByRole('complementary', { name: 'Мій кабінет' })).toHaveTextContent(
@@ -232,11 +239,14 @@ describe('StationHeader badge', () => {
                 occupant: holder,
             })
             .mockResolvedValueOnce(boundAnswer(51, 'Коваленко Олег'));
+        vi.mocked(playScanSound).mockClear();
         renderHeader(seatedView(52, 'Шевченко Ірина'));
 
         await scan(BADGE);
 
         expect(await screen.findByText('Стіл «Зварювання 1» зайнятий')).toBeInTheDocument();
+        // The occupied answer is a question, not a verdict: no tone yet.
+        expect(playScanSound).not.toHaveBeenCalled();
         await user.click(screen.getByRole('button', { name: 'Пересісти сюди' }));
 
         expect(authApi.stationBadge).toHaveBeenLastCalledWith({
@@ -251,6 +261,7 @@ describe('StationHeader badge', () => {
         vi.mocked(authApi.stationBadge).mockRejectedValue(
             new ApiError(403, { detail: 'Бейдж не діє. Новий видає бригадир або відділ кадрів.' }),
         );
+        vi.mocked(playScanSound).mockClear();
         renderHeader(makeStationView());
 
         await scan(BADGE);
@@ -258,6 +269,7 @@ describe('StationHeader badge', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent(
             'Бейдж не діє. Новий видає бригадир або відділ кадрів.',
         );
+        expect(vi.mocked(playScanSound).mock.calls).toEqual([['refused']]);
     });
 
     it('leaves a unit serial and a table sticker alone', async () => {

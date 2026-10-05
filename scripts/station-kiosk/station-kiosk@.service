@@ -59,7 +59,12 @@ StateDirectoryMode=0700
 # (measured on station-solder-1, 18.09.2026 - docs/stations.md). The
 # hairpinned WAN address passes the factory-LAN gate because the plant's
 # FACTORY_LAN_CIDRS names it as a single host.
-ExecStart=/usr/bin/chromium --kiosk --user-data-dir=/var/lib/station-kiosk/%i --noerrdialogs --disable-session-crashed-bubble --password-store=basic https://svarog.net.ua/station/%i
+# --autoplay-policy=no-user-gesture-required: the station page plays one of
+# two tones on every answer («СК-1», 05.10.2026). Chromium lets a page play
+# sound only after a gesture; the scanner's key presses already count as one,
+# so the flag is the guarantee rather than the mechanism - the tone does not
+# hang on which event a later Chromium counts, in a kiosk nobody touches.
+ExecStart=/usr/bin/chromium --kiosk --user-data-dir=/var/lib/station-kiosk/%i --noerrdialogs --disable-session-crashed-bubble --password-store=basic --autoplay-policy=no-user-gesture-required https://svarog.net.ua/station/%i
 Restart=always
 RestartSec=5
 

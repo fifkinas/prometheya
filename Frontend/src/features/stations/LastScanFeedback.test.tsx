@@ -1,9 +1,12 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { BatteryCard } from '@/api/production.api';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
+import { playScanSound } from './scanSound';
 import { makeScanResult } from './stationFixtures';
+
+vi.mock('./scanSound', () => ({ playScanSound: vi.fn() }));
 
 // three.js has no WebGL in jsdom; the viewer's own tests are its business.
 vi.mock('@/features/catalog-media/ModelViewer', () => ({
@@ -187,5 +190,70 @@ describe("LastScanFeedback — the scanner's own word («СК-6»)", () => {
 
         expect(screen.queryByText(SLOW)).not.toBeInTheDocument();
         expect(screen.queryByText(/Код закороткий/)).not.toBeInTheDocument();
+    });
+});
+
+describe('LastScanFeedback — every answer is heard («СК-1»)', () => {
+    const sound = vi.mocked(playScanSound);
+
+    beforeEach(() => sound.mockClear());
+
+    it('plays the accepting tone on a recorded scan, credited or not', () => {
+        const { rerender } = render(
+            <LastScanFeedback feedback={accepted('welded', CARD)} lastScan={null} />,
+        );
+        expect(sound.mock.calls).toEqual([['accepted']]);
+
+        rerender(
+            <LastScanFeedback
+                feedback={{
+                    kind: 'result',
+                    result: { ...makeScanResult('0000000025', 'welded'), credited: null },
+                    at: 2,
+                }}
+                lastScan={null}
+            />,
+        );
+        expect(sound.mock.calls).toEqual([['accepted'], ['accepted']]);
+    });
+
+    it('plays the refusing tone on a refusal, and again on the same refusal twice', () => {
+        const { rerender } = render(
+            <LastScanFeedback
+                feedback={{ kind: 'refusal', serial: '123', message: 'Не той номер', at: 1 }}
+                lastScan={null}
+            />,
+        );
+        rerender(
+            <LastScanFeedback
+                feedback={{ kind: 'refusal', serial: '123', message: 'Не той номер', at: 2 }}
+                lastScan={null}
+            />,
+        );
+
+        expect(sound.mock.calls).toEqual([['refused'], ['refused']]);
+    });
+
+    it('plays the refusing tone on a short burst and nothing of its own on a slow one', () => {
+        const feedback = accepted('welded', CARD);
+        const { rerender } = render(
+            <LastScanFeedback feedback={feedback} lastScan={null} notice={{ kind: 'slow' }} />,
+        );
+        expect(sound.mock.calls).toEqual([['accepted']]);
+
+        rerender(
+            <LastScanFeedback
+                feedback={feedback}
+                lastScan={null}
+                notice={{ kind: 'short', length: 4 }}
+            />,
+        );
+        expect(sound.mock.calls).toEqual([['accepted'], ['refused']]);
+    });
+
+    it('stays silent on a reload, where the table only shows its last event', () => {
+        render(<LastScanFeedback feedback={null} lastScan={makeScanResult('0000000017').event} />);
+
+        expect(sound).not.toHaveBeenCalled();
     });
 });

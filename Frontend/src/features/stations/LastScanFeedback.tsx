@@ -5,6 +5,7 @@ import { Card } from '@/components/ui';
 import { plural } from '@/lib/plural';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import BatteryPreview from './BatteryPreview';
+import { playScanSound } from './scanSound';
 import { FEEDBACK_SERIAL, TONE_TEXT, type FeedbackTone } from './stationStyles';
 import type { ScannerNotice } from './useWedgeScanner';
 
@@ -134,6 +135,12 @@ function shortText(length: number): string {
  * before; a burst with a pause over 120 ms is accepted and named slow under
  * the server's sentence, because the pack went through and the cable or the
  * hub is what needs a look. Either stays until the next scan.
+ *
+ * Since «СК-1» (05.10.2026) every answer is also heard: the accepting tone on
+ * a recorded scan — credited or not, the pack went through — and the refusing
+ * one on a refusal and on a short burst, so a person whose eyes are on the
+ * pack knows without turning to the screen. A slow burst plays nothing of its
+ * own: it arrives with the scan's answer, which already has its tone.
  */
 export default function LastScanFeedback({
     feedback,
@@ -147,6 +154,16 @@ export default function LastScanFeedback({
         const timer = setTimeout(() => setFadedAt(feedback.at), HOLD_MS);
         return () => clearTimeout(timer);
     }, [feedback]);
+
+    // Each answer and each burst is a new object, so the same refusal twice in
+    // a row is heard twice — as it is shown twice.
+    useEffect(() => {
+        if (feedback) playScanSound(feedback.kind === 'result' ? 'accepted' : 'refused');
+    }, [feedback]);
+
+    useEffect(() => {
+        if (notice?.kind === 'short') playScanSound('refused');
+    }, [notice]);
 
     const shown = shownOf(feedback, lastScan);
     const held = feedback !== null && fadedAt !== feedback.at;

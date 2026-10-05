@@ -94,7 +94,7 @@ little between versions; the names below are the setting's own).
 | JavaScript interface | on, for `https://svarog.net.ua` only | the station page will read the battery and the charger through it («Т-2b»); no other origin may call it |
 | Motion detection | off | the front camera records nothing and wakes nothing |
 | Camera / microphone access for web pages | denied | the station page asks for neither — the scanner is the door |
-| Autoplay of media | off | nothing on the page plays sound |
+| Autoplay of media | on | the station page plays a tone on every answer — accepted, refused («СК-1»); without it the first tones of a page wait for a touch |
 | Orientation | landscape, locked | the cabinet panel sits beside the scan surface at 11″ landscape |
 
 **Then save the settings into the repository, once.** After the first tablet passes

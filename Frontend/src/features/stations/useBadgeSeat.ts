@@ -7,6 +7,7 @@ import { authKeys, productionKeys } from '@/api/queryKeys';
 import { STATION_LOGIN_IDLE_MS } from '@/features/workplace/StationLoginModal';
 
 import { classifyScan } from './scans';
+import { playScanSound } from './scanSound';
 import { stationErrorText } from './stationErrors';
 import { useWedgeScanner } from './useWedgeScanner';
 
@@ -86,6 +87,8 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
             }),
         onMutate: () => setNotice(null),
         onSuccess: (result, { displaceFor }) => {
+            // The occupied answer is a question on the screen, not a verdict,
+            // so it plays nothing; the tone comes with the seat or the refusal.
             if (result.result === 'occupied' && result.occupant) {
                 setOccupantChanged(
                     displaceFor !== null && result.occupant.worker_id !== displaceFor,
@@ -101,9 +104,11 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
             // half into the table's controls, so the panel reads it now.
             void queryClient.invalidateQueries({ queryKey: authKeys.myTable() });
             forget();
+            playScanSound('accepted');
             if (result.binding) onSeatedRef.current(result.binding.worker_id);
         },
         onError: (refusal) => {
+            playScanSound('refused');
             forget();
             noticeId.current += 1;
             setNotice({ text: stationErrorText(refusal), id: noticeId.current });
