@@ -3,9 +3,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { devicesApi, type StationCard } from '@/api/devices.api';
 import { productionKeys, staffKeys } from '@/api/queryKeys';
-import { staffApi, type EnrollmentCode } from '@/api/staff.api';
+import { staffApi, type EnrollmentCode, type UnitQrMode } from '@/api/staff.api';
 import { useConfirm, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
+
+import { testPrintSent } from '../printers/testPrintWords';
 
 /** What a PC's actions need to know about it — both screens' PC rows carry it. */
 export interface PcForActions {
@@ -70,10 +72,11 @@ export function usePcActions() {
     // Slow on purpose: the answer is whether a label came out, which a queue
     // receipt does not give.
     const testPrint = useMutation({
-        mutationFn: (printerCode: string) => staffApi.testPrint(printerCode),
-        onSuccess: (result) => {
+        mutationFn: ({ code, mode }: { code: string; mode: UnitQrMode | undefined }) =>
+            staffApi.testPrint(code, mode),
+        onSuccess: (result, { mode }) => {
             refresh();
-            toast.success(`Тестову наклейку відправлено на ${result.device}`, 6000);
+            toast.success(testPrintSent(mode, result.device), 6000);
         },
         onError: fail,
     });

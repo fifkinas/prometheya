@@ -9,6 +9,7 @@ import {
     type PrinterCreatePayload,
     type PrinterProbe,
     type PrinterUpdatePayload,
+    type UnitQrMode,
 } from '@/api/staff.api';
 import {
     Badge,
@@ -25,6 +26,8 @@ import {
 import { staffKeys } from '@/api/queryKeys';
 import NetworkPrinterDialog from './printers/NetworkPrinterDialog';
 import StationPrintersCard from './printers/StationPrintersCard';
+import TestPrintControl from './printers/TestPrintControl';
+import { testPrintSent } from './printers/testPrintWords';
 import { formatFullDate } from '@/lib/date';
 import { FULL_AUTHORITY_RANK, rankOf } from '@/lib/roles';
 
@@ -387,13 +390,14 @@ export default function PrintersTab({
     // reporting the queue, because «Готово» that means «queued» is exactly the
     // answer that made three dead printers look healthy.
     const testMutation = useMutation({
-        mutationFn: (code: string) => staffApi.testPrint(code),
-        onSuccess: (res) => {
+        mutationFn: ({ code, mode }: { code: string; mode: UnitQrMode | undefined }) =>
+            staffApi.testPrint(code, mode),
+        onSuccess: (res, { mode }) => {
             void refresh();
             toast.success(
                 res.state === 'mock'
                     ? 'Емуляція: завдання пройшло, але наклейка не друкувалася'
-                    : `Наклейку відправлено на ${res.device}`,
+                    : testPrintSent(mode, res.device),
                 6000,
             );
         },
@@ -874,13 +878,11 @@ export default function PrintersTab({
                             Зберегти
                         </Button>
                         {editing && (
-                            <Button
+                            <TestPrintControl
                                 variant="outline"
-                                onClick={() => testMutation.mutate(editing.code)}
-                                isLoading={testMutation.isPending}
-                            >
-                                Тестовий друк
-                            </Button>
+                                testing={testMutation.isPending}
+                                onTest={(mode) => testMutation.mutate({ code: editing.code, mode })}
+                            />
                         )}
                         {editing && !editing.is_builtin && (
                             <Button

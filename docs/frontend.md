@@ -836,7 +836,9 @@ Godex on its USB that no card describes, pointed at «Принтери»), then 
 `devices/PcGroup` per PC: the name renamed in place (`devices/InlineName` — Enter
 saves, Escape puts the old name back, the server's sentence stays under the
 field), the state badge, the facts the PC reported as labelled pairs
-(`devices/PcFacts`), the printer cards with «Тестовий друк», and the devices.
+(`devices/PcFacts`), the printer cards with «Тестовий друк» (`printers/TestPrintControl`
+— the list «Що надрукує тест» beside it sends `unit_qr_mode` for the printer day, «З-0»;
+the server-room card on «Принтери» uses the same control), and the devices.
 A device row is its kind as a word in a fixed column («принтер», «сканер»,
 «клавіатура або сканер», «монітор», «пристрій»), its name, the ids and the
 serial or the port, the absence («відсутній з …», red only for a printer or a

@@ -1,6 +1,8 @@
 import type { PcState, StationCard } from '@/api/devices.api';
-import { Badge, Button } from '@/components/ui';
+import type { UnitQrMode } from '@/api/staff.api';
+import { Badge } from '@/components/ui';
 
+import TestPrintControl from '../printers/TestPrintControl';
 import { cardRepair, cardState, tablesLine } from './words';
 
 /**
@@ -20,7 +22,7 @@ export default function PrinterCardRow({
     card: StationCard;
     pcState: PcState;
     testing: boolean;
-    onTest: (code: string) => void;
+    onTest: (code: string, mode: UnitQrMode | undefined) => void;
 }) {
     const state = cardState(card.state);
     const repair = cardRepair(card.state);
@@ -50,14 +52,7 @@ export default function PrinterCardRow({
                 {repair && <span className="text-sm text-ink-muted">{repair}</span>}
             </div>
             {testable && (
-                <Button
-                    variant="secondary"
-                    size="sm"
-                    isLoading={testing}
-                    onClick={() => onTest(card.code)}
-                >
-                    Тестовий друк
-                </Button>
+                <TestPrintControl testing={testing} onTest={(mode) => onTest(card.code, mode)} />
             )}
         </li>
     );

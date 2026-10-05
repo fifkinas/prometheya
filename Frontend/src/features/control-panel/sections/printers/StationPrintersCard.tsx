@@ -106,9 +106,9 @@ function PcPrinters({
                             pcState={pc.state}
                             testing={
                                 actions.testPrint.isPending &&
-                                actions.testPrint.variables === card.code
+                                actions.testPrint.variables.code === card.code
                             }
-                            onTest={(code) => actions.testPrint.mutate(code)}
+                            onTest={(code, mode) => actions.testPrint.mutate({ code, mode })}
                         />
                     ))}
                 </ul>

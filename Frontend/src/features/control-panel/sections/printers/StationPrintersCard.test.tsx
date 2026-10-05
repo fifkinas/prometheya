@@ -85,6 +85,37 @@ describe('StationPrintersCard', () => {
         expect(screen.getByRole('button', { name: 'Тестовий друк' })).toBeInTheDocument();
     });
 
+    // «З-0»: the verdict is per machine, so the table's own Godex is asked the
+    // same question as the server room's, through its card.
+    it("asks the table's Godex for the unit QR as a bitmap when that is the pick", async () => {
+        renderCard();
+        const user = userEvent.setup();
+
+        await user.selectOptions(await screen.findByLabelText('Що надрукує тест'), 'bitmap');
+        await user.click(screen.getByRole('button', { name: 'Тестовий друк' }));
+
+        await waitFor(() => {
+            expect(staffApi.testPrint).toHaveBeenCalledWith('st_1', 'bitmap');
+        });
+        expect(
+            await screen.findByText('Тест QR растром (1 етикетка) відправлено на /dev/usb/lp0'),
+        ).toBeInTheDocument();
+    });
+
+    it('a plain press still prints the plain test', async () => {
+        renderCard();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Тестовий друк' }));
+
+        await waitFor(() => {
+            expect(staffApi.testPrint).toHaveBeenCalledWith('st_1', undefined);
+        });
+        expect(
+            await screen.findByText('Тестову наклейку відправлено на /dev/usb/lp0'),
+        ).toBeInTheDocument();
+    });
+
     it('a Godex the PC reported is one press from printing — the table and the roll, nothing typed', async () => {
         vi.mocked(devicesApi.getStationPrinters).mockResolvedValue(
             page(stationPcPrinters({ printers: [], new_printers: [stationDevice({ id: 9 })] })),

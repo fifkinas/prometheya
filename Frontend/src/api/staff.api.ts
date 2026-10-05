@@ -613,6 +613,13 @@ export const PrinterProbeSchema = z.object({
 });
 export type PrinterProbe = z.infer<typeof PrinterProbeSchema>;
 
+/**
+ * The two ways «Тестовий друк» can draw the unit QR instead of the
+ * text/bitmap pair («З-0»): the printer's own QR command, or a bitmap.
+ * Mirrors `UNIT_QR_MODES` in `label_render.py`; the route types the parameter.
+ */
+export type UnitQrMode = 'native' | 'bitmap';
+
 export const PrinterCardSchema = z.object({
     code: z.string(),
     label_uk: z.string(),
@@ -1082,9 +1089,9 @@ export const staffApi = {
      * answering «поставлено в чергу», because «did anything come out» is the
      * whole question and a queue receipt does not answer it.
      */
-    testPrint: (code: string) =>
+    testPrint: (code: string, unitQrMode?: UnitQrMode) =>
         api.post<{ status: string; state: PrinterProbe['state']; device: string }>(
-            `/api/v1/admin/printers/${code}/test`,
+            `/api/v1/admin/printers/${code}/test${unitQrMode ? `?unit_qr_mode=${unitQrMode}` : ''}`,
             {},
         ),
 

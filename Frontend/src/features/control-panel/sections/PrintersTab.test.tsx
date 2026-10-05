@@ -331,8 +331,31 @@ describe('PrintersTab', () => {
         await user.click(screen.getByRole('button', { name: 'Тестовий друк' }));
 
         await waitFor(() => {
-            expect(staffApi.testPrint).toHaveBeenCalledWith('people');
+            expect(staffApi.testPrint).toHaveBeenCalledWith('people', undefined);
         });
+    });
+
+    // «З-0»: the printer day asks the machine for the unit QR in one mode, and
+    // the panel now sends the mode instead of somebody typing a curl.
+    it('prints the unit QR in the mode the person picked, and says which test went out', async () => {
+        vi.mocked(staffApi.testPrint).mockResolvedValue({
+            status: 'success',
+            state: 'serial',
+            device: '/dev/usb/lp0',
+        });
+        renderTab();
+        const user = await openCard('Наклейки працівників');
+
+        await user.selectOptions(screen.getByLabelText('Що надрукує тест'), 'native');
+        expect(screen.getByText(/режими 1, 3 і 5/)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Тестовий друк' }));
+
+        await waitFor(() => {
+            expect(staffApi.testPrint).toHaveBeenCalledWith('people', 'native');
+        });
+        expect(
+            await screen.findByText('Тест QR текстом (3 етикетки) відправлено на /dev/usb/lp0'),
+        ).toBeInTheDocument();
     });
 
     it('says the label did not print when the machine is only emulating', async () => {
