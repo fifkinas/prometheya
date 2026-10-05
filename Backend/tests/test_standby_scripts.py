@@ -16,10 +16,16 @@ never run. What they pin is the part that decides safety without docker:
     check_bundle.py refuses fails the pull before a copy is written and the
     rehearsal before a byte is unpacked, a compose render check_compose.py
     refuses stops the rehearsal before an image of the primary's runs, and
-    --copy restores a copy with its own stamp's bundle.
+    --copy restores a copy with its own stamp's bundle;
+  * a whole failover judges the copy's compose file before anything of it
+    starts, waits for db, redis, backend and frontend and starts the rest
+    after them, never stops on a bot that cannot start, and under --break-in
+    starts with a new JWT secret, no bot token, no Drive token, no bot and no
+    Telegram («И-2d»).
 
 docker, ping and logger are replaced by stubs on PATH that record their
-arguments; the fake docker answers `compose config --format json` with the file
+arguments (a failover adds id, curl, netplan, install, systemctl and sleep);
+the fake docker answers `compose config --format json` with the file
 FAKE_COMPOSE_JSON names, and the two judges run for real on this interpreter.
 The scripts are not in the backend image, so inside the container these skip;
 CI runs them from the checkout.
@@ -102,12 +108,16 @@ case "$*" in
     *working_dir*) echo "${FAKE_PROJECT_DIR:-}" ;;
     *com.docker.compose.project*) echo prometheya ;;
     *"config --images"*) printf 'img-b\\nimg-a\\nimg-a\\ncertbot/certbot@sha256:0\\n' ;;
+    *"config --services"*) printf 'db\\nredis\\nbackend\\nfrontend\\nbot\\nmodel_worker\\ncertbot\\n' ;;
+    *"ps --all --format"*)
+        printf 'bot %s\\nmodel_worker running\\ncertbot running\\n' "${FAKE_BOT_STATE:-running}" ;;
     *"image inspect"*img-a*) echo sha256:aaa ;;
-    *"image inspect"*img-b*) echo; exit 1 ;;
+    *"image inspect"*img-b*) if [ "${FAKE_ALL_IMAGES:-0}" = 1 ]; then echo sha256:bbb; else echo; exit 1; fi ;;
     *"printenv POSTGRES_USER"*) echo admin ;;
     *"printenv POSTGRES_DB"*) echo prometheya ;;
     *pg_roles*) if [ "${FAKE_HAS_BACKUP_ROLE:-0}" = 1 ]; then echo 1; fi ;;
     *pg_dump*) echo "-- dump" ;;
+    *"exec -i"*psql*) cat > /dev/null; printf 'alpha|1\\nbeta|2\\n' ;;
     *psql*) printf 'alpha|1\\nbeta|2\\n' ;;
 esac
 exit 0
@@ -124,6 +134,21 @@ if [ "${FAKE_HOLDS_PRIMARY:-0}" = 1 ]; then
     echo "2: eno1    inet 192.168.0.109/24 brd 192.168.0.255 scope global eno1"
 fi
 """
+# The failover's own world (Box.as_root): root, the network tools that would
+# change this machine, and the backend answering /health on 127.0.0.1.
+FAKE_ID = """#!/bin/bash
+if [ "$1" = "-u" ]; then echo 0; else exec /usr/bin/id "$@"; fi
+"""
+FAKE_RECORDER = """#!/bin/bash
+printf '%s %s\\n' "$(basename "$0")" "$*" >> "$FAKE_CALLS"
+"""
+FAKE_CURL = """#!/bin/bash
+printf 'curl %s\\n' "$*" >> "$FAKE_CALLS"
+case "$*" in
+    *"--config -"*) cat > /dev/null ;;
+    *"/health"*) echo '{"status":"ok","scheduler":"running"}' ;;
+esac
+"""
 
 
 class Box:
@@ -136,15 +161,18 @@ class Box:
         self.bin.mkdir()
         self.calls = tmp_path / "calls.log"
         self.calls.write_text("")
-        for name, body in (
+        self._stubs(
             ("docker", FAKE_DOCKER),
             ("ping", FAKE_PING),
             ("logger", FAKE_LOGGER),
             ("ip", FAKE_IP),
-        ):
-            stub = self.bin / name
-            stub.write_bytes(body.encode())
-            stub.chmod(0o755)
+        )
+        # Git Bash puts /mingw64/bin and /usr/bin before the PATH it was given,
+        # so a stub named like a coreutils binary (id, sleep, install) or curl
+        # would lose to the real one: every bash the scripts start reads this
+        # file first and puts the stubs back in front.
+        self.bash_env = tmp_path / "stubs-first.sh"
+        self.bash_env.write_text(f'PATH="{_bash_path(self.bin)}:$PATH"\n')
         self.conf = tmp_path / "standby.conf"
         # The judges on this interpreter; the rehearsal under the repository's
         # own override, as the dev rehearsal runs it.
@@ -155,10 +183,25 @@ class Box:
             f'STANDBY_OVERRIDE="{_bash_path(ROOT / "docker-compose.standby.yml")}"\n'
         )
 
+    def _stubs(self, *stubs: tuple[str, str]) -> None:
+        for name, body in stubs:
+            stub = self.bin / name
+            stub.write_bytes(body.encode())
+            stub.chmod(0o755)
+
     def set(self, name: str, value: str) -> None:
         """One more line of standby.conf, over what is there."""
         with self.conf.open("a", encoding="utf-8") as conf:
             conf.write(f'{name}="{value}"\n')
+
+    def as_root(self) -> None:
+        """The failover's box: root, the network stubbed, the primary's address on eno1."""
+        self._stubs(
+            ("id", FAKE_ID),
+            ("curl", FAKE_CURL),
+            *((name, FAKE_RECORDER) for name in ("netplan", "install", "systemctl", "sleep")),
+        )
+        self.set("PRIMARY_IFACE", "eno1")
 
     @property
     def pulls(self) -> Path:
@@ -169,6 +212,7 @@ class Box:
             k: v for k, v in os.environ.items() if k not in ("SSH_ORIGINAL_COMMAND", "SSH_CLIENT")
         }
         environ["PATH"] = str(self.bin) + os.pathsep + os.environ.get("PATH", "")
+        environ["BASH_ENV"] = _bash_path(self.bash_env)
         environ["STANDBY_CONF"] = _bash_path(self.conf)
         environ["FAKE_CALLS"] = _bash_path(self.calls)
         environ.update(env)
@@ -176,6 +220,7 @@ class Box:
         done = subprocess.run(  # noqa: S603 — our own script under a bash found above
             [BASH, _bash_path(STANDBY / script), *args],
             capture_output=True,
+            stdin=subprocess.DEVNULL,
             env=environ,
             timeout=120,
         )
@@ -185,6 +230,12 @@ class Box:
 
     def docker_calls(self) -> list[str]:
         return [line for line in self.calls.read_text().splitlines() if line.startswith("docker ")]
+
+    def log(self, script: str) -> str:
+        """The script's dated log: what a failover writes after its terminal is gone."""
+        logs = sorted((self.home / "log").glob(f"{script}-*.log"))
+        assert logs, f"no log of {script}"
+        return logs[-1].read_text(encoding="utf-8")
 
 
 @pytest.fixture
@@ -477,13 +528,20 @@ def _compose_json(path: Path, **backend: object) -> str:
     return _bash_path(path)
 
 
-def _bundle(path: Path, project: str = "prometheya", symlink: str | None = None) -> None:
+def _bundle(
+    path: Path,
+    project: str = "prometheya",
+    symlink: str | None = None,
+    env: str = BUNDLE_ENV,
+    secrets: tuple[str, ...] = (),
+) -> None:
     """A bundle as serve.sh writes one; `symlink` adds that member as a link to /etc/passwd."""
     files = {
-        "./Backend/.env": BUNDLE_ENV.encode(),
+        "./Backend/.env": env.encode(),
         "./docker-compose.yml": b"services: {}\n",
         "./scripts/db_roles.sql": b"-- roles\n",
         "./STANDBY_PROJECT": f"{project}\n".encode(),
+        **{f"./Backend/secrets/{name}": b"{}\n" for name in secrets},
     }
     with tarfile.open(path, "w", format=tarfile.GNU_FORMAT) as archive:
         for name in (".", "./Backend", "./Backend/secrets", "./scripts"):
@@ -503,11 +561,19 @@ def _bundle(path: Path, project: str = "prometheya", symlink: str | None = None)
             archive.addfile(link)
 
 
-def _copy(pulls: Path, stamp: str, project: str = "prometheya", symlink: str | None = None) -> None:
+def _copy(
+    pulls: Path,
+    stamp: str,
+    project: str = "prometheya",
+    symlink: str | None = None,
+    env: str = BUNDLE_ENV,
+    secrets: tuple[str, ...] = (),
+) -> None:
     pulls.mkdir(parents=True, exist_ok=True)
     (pulls / f"{stamp}.sql.enc").write_bytes(b"x")
-    (pulls / f"{stamp}.counts").write_text("alpha|1\n")
-    _bundle(pulls / f"{stamp}.bundle.tar", project, symlink)
+    # The two tables the fake psql answers with, so a restore's count agrees.
+    (pulls / f"{stamp}.counts").write_text("alpha|1\nbeta|2\n")
+    _bundle(pulls / f"{stamp}.bundle.tar", project, symlink, env, secrets)
 
 
 def _primary(tmp_path: Path, *secrets: str) -> str:
@@ -701,3 +767,121 @@ def test_failover_refuses_an_unknown_argument_before_anything(box: Box):
     assert done.returncode == 2
     assert "невідомий аргумент" in done.out
     assert "ping " not in box.calls.read_text()
+
+
+@needs_bash
+def test_break_in_and_planned_are_refused_together(box: Box):
+    done = box.run("failover.sh", "--planned", "--break-in", FAKE_PING_RC="1")
+    assert done.returncode == 2
+    assert "--planned і --break-in разом не буває" in done.out
+    assert box.docker_calls() == []
+
+
+# --- failover.sh to the end: the copy's compose judged, the core first («И-2d») ---
+
+STAMP = "2026-10-04_1130"
+BOT_TOKEN_LINE = "AUTH_BOT_TOKEN=123456:primary-bot-token\n"
+OLD_SECRET = "the-primarys-own-jwt-secret-of-forty-characters"
+
+
+def _failover(
+    box: Box, tmp_path: Path, *args: str, compose: str | None = None, **env: str
+) -> subprocess.CompletedProcess:
+    """A whole failover on a box that already holds the primary's address (the ping skipped)."""
+    box.as_root()
+    return box.run(
+        "failover.sh",
+        *args,
+        FAKE_PING_RC="1",
+        FAKE_HOLDS_PRIMARY="1",
+        FAKE_ALL_IMAGES="1",
+        FAKE_COMPOSE_JSON=compose or _compose_json(tmp_path / "compose.json"),
+        **env,
+    )
+
+
+def _ups(box: Box) -> list[str]:
+    return [c for c in box.docker_calls() if " up " in c]
+
+
+@needs_bash
+def test_a_failover_waits_for_the_core_and_starts_the_rest_after(box: Box, tmp_path: Path):
+    _copy(box.pulls, STAMP, env=BUNDLE_ENV + BOT_TOKEN_LINE)
+    box.set("STANDBY_CHAT_IDS", "111")
+    done = _failover(box, tmp_path)
+    log = box.log("failover")
+    assert done.returncode == 0, done.out + done.err + log
+    calls = box.docker_calls()
+    # The copy's own file judged as the plant runs it, before anything of it starts.
+    renders = [i for i, c in enumerate(calls) if "config --format json" in c]
+    ups = [i for i, c in enumerate(calls) if " up " in c]
+    assert renders and ups and renders[0] < ups[0]
+    assert not any("docker-compose.standby.yml" in c for c in calls)
+    core, rest = _ups(box)[-2:]
+    assert core.endswith("up -d --no-build --wait --wait-timeout 300 db redis backend frontend")
+    assert rest.endswith("up -d --no-build bot model_worker certbot")
+    assert "--wait" not in rest
+    assert "бот: працює" in log and "обробник 3D-моделей: працює" in log
+    assert (box.home / "run" / "PROMOTED").is_file()
+    # An ordinary failover reports through the pulled bot token.
+    assert any(
+        line.startswith("curl ") and "--config -" in line
+        for line in box.calls.read_text().splitlines()
+    )
+
+
+@needs_bash
+def test_a_bot_that_cannot_start_never_stops_the_switch(box: Box, tmp_path: Path):
+    """A token revoked at BotFather before the failover: the plant is up, the bot is named."""
+    _copy(box.pulls, STAMP)
+    done = _failover(box, tmp_path, FAKE_BOT_STATE="restarting")
+    log = box.log("failover")
+    assert done.returncode == 0, done.out + done.err + log
+    assert (
+        "бот: перезапускається — токен відкликано? Новий токен — у GitHub Secrets,"
+        " далі деплой на цей сервер"
+    ) in log
+    assert (box.home / "run" / "PROMOTED").is_file()
+
+
+@needs_bash
+def test_a_failover_starts_nothing_of_a_compose_the_check_refuses(box: Box, tmp_path: Path):
+    _copy(box.pulls, STAMP)
+    done = _failover(
+        box, tmp_path, compose=_compose_json(tmp_path / "compose.json", privileged=True)
+    )
+    assert done.returncode == 1
+    assert (
+        "ПОМИЛКА на кроці «compose і образи»: docker-compose.yml основного: backend — privileged"
+    ) in done.out
+    calls = box.docker_calls()
+    assert not any(" up " in c or c.startswith("docker run") or "image inspect" in c for c in calls)
+    assert not (box.home / "run" / "PROMOTED").exists()
+
+
+@needs_bash
+def test_a_break_in_failover_starts_without_the_primarys_keys(box: Box, tmp_path: Path):
+    env = BUNDLE_ENV + f"JWT_SECRET_KEY={OLD_SECRET}\n" + BOT_TOKEN_LINE
+    _copy(box.pulls, STAMP, env=env, secrets=("token.json",))
+    box.set("STANDBY_CHAT_IDS", "111 222")
+    done = _failover(box, tmp_path, "--break-in")
+    log = box.log("failover")
+    assert done.returncode == 0, done.out + done.err + log
+    backend = box.home / "stack" / "prometheya" / "Backend"
+    values = dict(
+        line.split("=", 1) for line in (backend / ".env").read_text().splitlines() if "=" in line
+    )
+    secret = values["JWT_SECRET_KEY"]
+    assert re.fullmatch(r"[0-9a-f]{64}", secret)
+    assert values["AUTH_BOT_TOKEN"] == ""
+    assert values["BACKUP_ENCRYPTION_KEY"] == "test-key"
+    assert list((backend / "secrets").iterdir()) == []
+    # No bot, and nothing through the pulled token even with chat ids set.
+    assert _ups(box)[-1].endswith("up -d --no-build model_worker certbot")
+    assert not any("--config" in line for line in box.calls.read_text().splitlines())
+    assert "Telegram: вимкнено" in log
+    assert "бот: не запущено (злам)" in log
+    # The order is said on the terminal before the network moves, and kept in the log.
+    assert "Злам: JWT-секрет новий" in done.out and "Злам: JWT-секрет новий" in log
+    # The new secret is in the file and nowhere else.
+    assert secret not in done.out + done.err + log + box.calls.read_text()

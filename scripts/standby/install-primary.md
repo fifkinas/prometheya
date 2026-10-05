@@ -43,10 +43,16 @@ SSH command is set):
 ~/standby/serve.sh nonsense; echo $?           # «[РЕЗЕРВ] Відмовлено…», 2
 ```
 
-`bundle` lists `./docker-compose.yml`, `./docker-compose.standby.yml` (after
-«И-2a» is on the plant), `./.env`, `./Backend/.env`, `./Backend/secrets/…`,
-`./scripts/db_roles.sql`, `./STANDBY_PROJECT` and `./certbot-etc.tar`. Do not
-print its contents: it carries the plant's secrets.
+`bundle` lists `./docker-compose.yml`, `./.env`, `./Backend/.env`,
+`./Backend/secrets/…`, `./scripts/db_roles.sql`, `./STANDBY_PROJECT` and
+`./certbot-etc.tar` — and nothing else: the standby's `check_bundle.py`
+refuses any other member, and `docker-compose.standby.yml` is the standby's
+own file since «И-2d», never shipped from here. Do not print its contents: it
+carries the plant's secrets.
+
+`serve.sh` is copied again (the `scp` line above) whenever it changes in the
+repository; a standby whose checker meets a bundle from an older `serve.sh`
+says so in its pull's refusal.
 
 ## 3. The key line
 

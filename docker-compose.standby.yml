@@ -6,7 +6,14 @@
 #     up -d db redis backend frontend
 #
 # Never by the deploy, and never by a failover -- a failover starts the base
-# file alone, bot included, because from that minute this box IS the plant.
+# file alone, because from that minute this box IS the plant.
+#
+# This file lives in the standby's own ~/standby beside the scripts
+# (scripts/standby/install.md, step 5) and is never shipped in the primary's
+# bundle («И-2d»): it is the law of the rehearsal, and a primary that could
+# write it could switch the quarantine off. scripts/standby/check_compose.py
+# --quarantine reads its contract back from the rendered config before every
+# rehearsal starts.
 #
 # The backend runs under QUARANTINE=1 (Backend/core/quarantine.py): no
 # scheduler, no Telegram, no Drive, no watchdog ping, no Sentry. The blanks

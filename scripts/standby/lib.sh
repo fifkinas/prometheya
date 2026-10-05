@@ -93,6 +93,9 @@ BUNDLE=""
 # A bundle is kilobytes and one certificate volume; check_bundle.py holds the
 # same number (a test keeps the two equal).
 BUNDLE_MAX_MB=64
+# Set (to the reason) when nothing may go out through the pulled bot token --
+# failover.sh --break-in. Not a standby.conf setting.
+TELL_OFF=""
 
 mkdir -p "$PULLS" "$STATE" "$LOGS" "$RUN" "$STACKS"
 # The copies, the bundles (.env, the Drive token, the TLS key), the stack that
@@ -632,6 +635,10 @@ health_body() {
 # ids -- nothing sent, one log line.
 tell() {
     local text="$1" token chat escaped token_from
+    if [ -n "$TELL_OFF" ]; then
+        log "  Telegram: вимкнено ($TELL_OFF) — не надіслано"
+        return 0
+    fi
     if [ -z "$STANDBY_CHAT_IDS" ]; then
         log "  Telegram: STANDBY_CHAT_IDS порожній — не надіслано"
         return 0

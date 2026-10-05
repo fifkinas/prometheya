@@ -10,13 +10,20 @@ in this directory:
 |---|---|---|
 | `serve.sh` | the primary | the five read-only verbs the standby's key may ask for (`install-primary.md`) |
 | `lib.sh` | the standby | what the three scripts below share |
-| `pull.sh` | the standby, cron | the copy: images when they changed, the bundle, the dump sealed with the plant's backup key, the row counts, the retention |
+| `pull.sh` | the standby, cron | the copy: images when they changed, the bundle (listed and its compose file judged before it is kept), the dump sealed with the plant's backup key, the row counts, the retention |
 | `rehearse.sh` | the standby, cron | the copy restored into this box's Postgres and the stack started in quarantine (`QUARANTINE=1`), `/health` checked, everything stopped |
-| `failover.sh` | the standby, by hand with sudo | the copy restored, the primary's address taken, the whole stack started — this box is the plant |
+| `failover.sh` | the standby, by hand with sudo | the copy restored, the primary's address taken, the stack started in two steps (db, redis, backend, frontend waited for; the rest after, reported) — this box is the plant; `--break-in` starts it without the primary's keys |
+| `check_bundle.py` | the standby, by the scripts | the bundle's members listed before a byte is unpacked: regular files and directories under the names `serve.sh` writes, nothing else («И-2d») |
+| `check_compose.py` | the standby, by the scripts | the rendered compose file read against an allowlist before anything in it starts — no privileged container, no host path, no host namespace («И-2d») |
+| `docker-compose.standby.yml` | the standby | the quarantine override the rehearsal starts under — this box's own file, never the primary's (from the repository root) |
 | `standby.conf.example` | the standby | the settings, copied to `standby.conf` |
 
 The standby never builds and never talks to GitHub: the images, the compose
-files and the `.env` come from the primary in each pull.
+file and the `.env` come from the primary in each pull, and nothing of them
+runs before `check_bundle.py` and `check_compose.py` have read it
+(`docs/backups.md`, «What a compromised primary can and cannot do»). The two
+checkers are run by this box's own `python3`, never by an image the primary
+built.
 
 ## 1. The box
 
@@ -50,9 +57,28 @@ Docker Engine with the compose plugin from Docker's own apt repository
 
 ```bash
 sudo usermod -aG docker "$USER"     # log out and in
-sudo apt install -y curl iproute2 iputils-ping
+sudo apt install -y curl iproute2 iputils-ping python3 openssl unattended-upgrades
 docker compose version              # v2
+python3 --version                   # 3.9 or newer: the two checkers
 ```
+
+`python3` runs the two checkers; `openssl` makes the new JWT secret of
+`failover.sh --break-in`. Ubuntu Server ships both; the line makes sure.
+
+**Docker stays patched by itself.** `docker load` of an image archive the
+primary sent is parsed by dockerd as root — the one risk of the pull no check
+can read away (`docs/backups.md`). `unattended-upgrades` covers Ubuntu's own
+archive only, so Docker's repository is added to its origins:
+
+```bash
+echo 'Unattended-Upgrade::Origins-Pattern { "origin=Docker,label=Docker CE"; };' \
+  | sudo tee /etc/apt/apt.conf.d/52prometheya-docker
+apt-cache policy docker-ce          # the download.docker.com line reads o=Docker,l=Docker CE
+sudo unattended-upgrade --dry-run --debug 2>&1 | grep -i 'docker'
+```
+
+The pattern must match what `apt-cache policy` prints for Docker's line; if
+the origin or label reads otherwise, the file takes those words.
 
 ## 3. The plant's split DNS, installed and switched off
 
@@ -91,15 +117,31 @@ From the dev machine, into `~/standby/` on this box:
 
 ```bash
 ssh <standby> 'mkdir -p ~/standby && chmod 700 ~/standby'
-scp scripts/standby/{lib.sh,pull.sh,rehearse.sh,failover.sh,serve.sh,standby.conf.example} <standby>:standby/
+scp scripts/standby/{lib.sh,pull.sh,rehearse.sh,failover.sh,serve.sh,check_bundle.py,check_compose.py,standby.conf.example} <standby>:standby/
+scp docker-compose.standby.yml <standby>:standby/
 ssh <standby> 'chmod 700 ~/standby/*.sh && cp ~/standby/standby.conf.example ~/standby/standby.conf'
 ```
 
+`docker-compose.standby.yml` travels with the scripts and from nowhere else:
+it is the law of the rehearsal, and the primary no longer ships it in the
+bundle — a primary that could write it could switch the quarantine off.
+
 Then `~/standby/standby.conf`: `PRIMARY_SSH="svob@192.168.0.109"`, the key
 path, the address and the gateway as they are; `STANDBY_PING_URL` and
-`STANDBY_CHAT_IDS` stay empty until step 8. The copies, the bundle and the
-stack live under `~/standby/` (`pulls/`, `state/`, `stack/`, all mode 700),
-the logs under `~/standby/log/`.
+`STANDBY_CHAT_IDS` stay empty until step 8. The copies (three files each:
+`<stamp>.sql.enc`, `.counts`, `.bundle.tar`) and the stack live under
+`~/standby/` (`pulls/`, `state/`, `stack/`, all mode 700), the logs under
+`~/standby/log/`.
+
+**After a deploy that changes the shape of `docker-compose.yml`** — a new
+service, a new mount, a new key — the next pull refuses the new file with
+«docker-compose.yml основного: … так завод не запускають. Якщо це після деплою
+— оновіть ~/standby на резервному», once, and keeps the copies it has. The
+pull request that changed the file also extended `check_compose.py`
+(`Backend/tests/test_check_compose.py` fails until it does); copy the two
+checkers, the override and the scripts again with the `scp` lines above, and
+the next pull passes. `serve.sh` on the primary is copied again the same way
+when it changed (`install-primary.md`, step 2).
 
 ## 6. The first pull, by hand
 
@@ -114,9 +156,9 @@ names its step and the reason on the last line and in
 
 ## 7. The first rehearsal, watched
 
-Only after «И-2a» is on the plant: the rehearsal refuses a primary without
-`docker-compose.standby.yml` and a backend image that does not know
-`QUARANTINE`.
+Only after «И-2a» is on the plant: the rehearsal refuses a backend image that
+does not know `QUARANTINE`, and a box without `~/standby/docker-compose.standby.yml`
+(step 5).
 
 ```bash
 ~/standby/rehearse.sh

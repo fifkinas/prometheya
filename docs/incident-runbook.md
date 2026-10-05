@@ -131,25 +131,50 @@ purpose: the night jobs run 02:50–03:45, nobody is in the hall, and the last c
    The standby's copies (`~/standby/pulls` on `prometheya-standby`) are out of that token's
    reach: the standby holds no Drive token, and the server holds nothing that reaches the standby.
 3. **The standby's cron, paused** — on the standby: `crontab -l > ~/crontab.backup && crontab -r`.
-   With the server unplugged its pulls only fail, but the 04:35 rehearsal starts the stack from the
-   compose files and images the server last sent, and a server that was taken may have written
-   them (`docs/backups.md`, «The second machine (И-2)»). The copies already pulled stay.
+   With the server unplugged its pulls only fail, and no new copy is wanted from a server that was
+   taken. The copies already pulled stay; each carries the compose file, the `.env` and the
+   certificate of its own hour, and nothing in a compose file starts on the standby before
+   `check_compose.py` has read it (`docs/backups.md`, «What a compromised primary can and cannot
+   do»).
 
-**Revoke** — scenario A's list, every credential, because every one of them was on the box.
+**Revoke** — scenario A's list, every credential, because every one of them was on the box; with
+the standby, its place in the order is step 3 below.
 
-**Restore — with the standby.** `docs/failover-runbook.md`, case 2, is the whole procedure: the
-server powered off, then on the standby `sudo ~/standby/failover.sh --copy <stamp>` with a copy
-from before the attack (`ls ~/standby/pulls`; without `--copy` the newest), then the morning list
-of that page. The one command restores the copy, sets the roles and their passwords, takes
-`192.168.0.109`, starts split DNS and the whole stack, bot included. Two things on this path:
-- the box starts with the server's own `.env`, pulled with the copy — the old secrets «Revoke»
-  rotates. The new values reach it by its first deploy: the runner registered on it with the label
-  `prod` (the morning list), the new values in GitHub Secrets, the deploy re-run. Until that deploy
-  the old JWT secret, kiosk password and bot token are in force on the new box. A bot token
-  revoked at BotFather before the failover is in no `.env` the box has; its bot cannot start, and
-  `failover.sh` waits for the whole stack at «старт заводу»;
-- `BACKUP_ENCRYPTION_KEY` stays the old one: every copy on the standby and on Drive is sealed
-  with it.
+**Restore — with the standby, in this order.** `docs/failover-runbook.md`, case 2, is the
+procedure in Ukrainian; the order and its reasons are here.
+1. The server powered off (isolate, above) and the standby's cron paused (step 3 above).
+2. On the standby: `sudo ~/standby/failover.sh --break-in --copy <stamp>` with a copy from before
+   the attack (`ls ~/standby/pulls`; a copy is the dump, the compose file, the `.env` and the
+   certificate of one hour). The one command restores the copy, sets the roles and their
+   passwords, takes `192.168.0.109`, starts split DNS and the stack. `--break-in` because the
+   copy's `.env` is the attacker's too: before anything starts, `JWT_SECRET_KEY` is replaced by a
+   new random one (written into the stack's `Backend/.env` only, never printed), `AUTH_BOT_TOKEN`
+   is blanked, `Backend/secrets/` (the Drive token) is emptied, the bot is not started and
+   nothing goes to Telegram — the summary is in `~/standby/log/failover-<date>.log` on the box.
+   Every forged session and kiosk cookie dies at that minute. Until the deploy in step 4: the
+   floor works (phones and the tablet QR sign workers in without the bot), **nobody at rank 5 or
+   above can sign in** (password + Telegram needs the bot), every station and tablet asks for the
+   kiosk password once, nothing reaches Telegram, and the 04:00 backup fails for want of a Drive
+   token — with the standby's cron paused, no new copy exists anywhere. The standby's own
+   healthchecks ping is untouched.
+3. From a clean machine — scenario A's «Revoke», with two differences in order: **Google** access
+   revoked first (the Drive copies); the old **`prod` runner** removed in GitHub before any deploy
+   (A, isolate 2 — a deploy hands that machine every secret); **BotFather** `/revoke` (before or
+   after the failover — the script no longer waits for the bot); the new values into GitHub
+   Secrets — `JWT_SECRET_KEY`, `AUTH_BOT_TOKEN`, the Drive token after a new grant, `HEARTBEAT_URL`
+   after regenerating the check's ping key; the database passwords through `scripts/db_roles.sql`
+   at leisure; **`BACKUP_ENCRYPTION_KEY` never** — every copy on the standby and on Drive is sealed
+   with it.
+4. The runner registered on the new box with the label `prod`, then the deploy: the bot, Telegram
+   and Drive come back, and the `JWT_SECRET_KEY` from GitHub Secrets replaces the one `--break-in`
+   made — a second sign-out for everybody, said plainly to the foremen.
+5. The kiosk password rotated from the panel; the certificate re-issued and the old one revoked
+   (`docs/https-runbook.md`); the DHCP reservation and the rest of the morning list of
+   `docs/failover-runbook.md`.
+
+Without `--break-in` — a server that died without an intruder — the box starts on the pulled
+`.env` and the whole stack, bot included; a bot whose token is dead is reported in the summary
+and never stops the switch.
 
 **Restore — if the standby is gone too.**
 1. A clean machine: a spare mini-PC or a new box — Linux, Docker, `git clone`, check out the
