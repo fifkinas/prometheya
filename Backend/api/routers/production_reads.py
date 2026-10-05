@@ -23,7 +23,7 @@ from core.ratelimit import RateLimit
 from core.security import Permission, RequirePermission
 from core.timeutils import now_kyiv, today_kyiv
 from database.config import get_db
-from services import excel_service, norms_service, production_reads, productivity
+from services import excel_service, norms_service, production_reads, productivity, scan_refusals
 from services import production_service as production
 
 router = APIRouter(prefix="/api/v1/production", tags=["production"])
@@ -108,7 +108,11 @@ async def get_person_productivity(
 async def get_reconcile(
     day: date | None = _day, db: AsyncSession = Depends(get_db)
 ) -> dict[str, Any]:
-    data = await production_reads.reconcile(db, day or today_kyiv())
+    day = day or today_kyiv()
+    data = await production_reads.reconcile(db, day)
+    # Composed here, not in `production_reads`: the refusal classes are the
+    # production service's sentences, and the reads import nothing from it.
+    data["refusals"] = await scan_refusals.for_day(db, day)
     return {"status": "success", "data": data}
 
 

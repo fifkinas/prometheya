@@ -21,6 +21,7 @@ house envelope `{"status": "success", "data": ...}` except the QR sheet, which
 is a PNG.
 """
 
+from collections.abc import AsyncIterator
 from datetime import date
 from typing import Any, Literal
 
@@ -28,6 +29,7 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, R
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.errors import DomainError
 from core.netpolicy import (
     BIND_OFF_LAN_DETAIL,
     STATION_LOCKED_DETAIL,
@@ -40,7 +42,7 @@ from core.ratelimit import RateLimit, client_ip
 from core.security import RequirePermission, get_current_user, kiosk_token_is_valid
 from database.config import get_db
 from database.models import Worker
-from services import canvas_service, order_reads, production_reads, station_tablets
+from services import canvas_service, order_reads, production_reads, scan_refusals, station_tablets
 from services import production_service as production
 
 router = APIRouter(prefix="/api/v1/production", tags=["production"])
@@ -100,7 +102,39 @@ async def workplace_scan_subject(request: Request) -> str:
     return f"wp:{code}" if isinstance(code, str) and code else client_ip(request)
 
 
+async def _refused(request: Request, status: int, detail: object) -> None:
+    reason = scan_refusals.classify(status, detail)
+    if reason is None:
+        return
+    try:
+        body = await request.json()
+    except Exception:
+        return
+    code = body.get("workplace_code") if isinstance(body, dict) else None
+    if isinstance(code, str):
+        await scan_refusals.count(code, reason)
+
+
+async def count_refusals(request: Request) -> AsyncIterator[None]:
+    """Count every refusal of a station door for its table («СК-2», 05.10.2026).
+
+    Listed after the STATION gate and before the rate limiters, so a device
+    off the plant network or a locked kiosk is never counted (the gate refuses
+    before this is entered) while a burst the limiter stops is. The refusal
+    itself passes through untouched: the station reads the same answer.
+    """
+    try:
+        yield
+    except HTTPException as exc:
+        await _refused(request, exc.status_code, exc.detail)
+        raise
+    except DomainError as exc:
+        await _refused(request, exc.status_code, exc.detail)
+        raise
+
+
 _station = Depends(station_gate)
+_refusals = Depends(count_refusals)
 
 
 async def tablet_beat_subject(request: Request) -> str:
@@ -420,12 +454,12 @@ async def finish_run(run_id: int, body: ReprintBody, db: AsyncSession = Depends(
     return _ok(await production.finish_run(db, run_id, workplace_code=body.workplace_code))
 
 
-@router.post("/scan", dependencies=[_station, _scan_rate, _scan_addr_rate])
+@router.post("/scan", dependencies=[_station, _refusals, _scan_rate, _scan_addr_rate])
 async def scan(body: ScanBody, db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(await production.record_scan(db, body.serial, body.workplace_code, body.source))
 
 
-@router.post("/test-result", dependencies=[_station, _scan_rate, _scan_addr_rate])
+@router.post("/test-result", dependencies=[_station, _refusals, _scan_rate, _scan_addr_rate])
 async def test_result(body: TestResultBody, db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(
         await production.record_test_result(

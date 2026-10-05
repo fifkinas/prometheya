@@ -15,6 +15,7 @@ import EnrollmentPanel from './EnrollmentPanel';
 import InlineName from './InlineName';
 import PcFacts from './PcFacts';
 import PrinterCardRow from './PrinterCardRow';
+import RefusalLines from './RefusalLines';
 import type { usePcActions } from './usePcActions';
 import {
     COMMAND_WORD,
@@ -271,6 +272,12 @@ export default function PcGroup({
                         </Badge>
                     </span>
                     <PcFacts pc={pc} />
+                    <RefusalLines
+                        tables={pc.kiosk_units.map((unit) => ({
+                            label: unit.label_uk ?? unit.code,
+                            refusals: unit.refusals,
+                        }))}
+                    />
                     {repair && <span className="text-sm text-ink-muted">{repair}</span>}
                     {command && (
                         <span role="status" className={COMMAND_TONE[command.tone]}>

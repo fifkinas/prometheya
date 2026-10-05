@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { api } from '@/api/client';
+import { TableRefusalsSchema } from '@/api/refusals.schema';
 import { EnrollmentCodeSchema, PrinterProbeSchema, type EnrollmentCode } from '@/api/staff.api';
 import { validate } from '@/api/validate';
 
@@ -86,7 +87,14 @@ const StationPcBaseSchema = z.object({
     revoked_by_name: z.string().nullable(),
     uptime_seconds: z.number().int().nullable(),
     /** The kiosk units the PC runs, with the table each one shows. */
-    kiosk_units: z.array(z.object({ code: z.string(), label_uk: z.string().nullable() })),
+    kiosk_units: z.array(
+        z.object({
+            code: z.string(),
+            label_uk: z.string().nullable(),
+            /** The table's refused scans today («СК-2»); null from a server before it. */
+            refusals: TableRefusalsSchema.nullish(),
+        }),
+    ),
     /** Wall screens open right now for those units — the server's memory, not the PC's. */
     screens_open: z.number().int(),
     printers: z.array(StationCardSchema),
@@ -201,6 +209,8 @@ export const StationTabletSchema = z.object({
     last_seen_at: z.string(),
     command: TabletCommandStatusSchema.nullable(),
     pilot: TabletPilotSchema.nullable().default(null),
+    /** Its table's refused scans today («СК-2»); null without a table. */
+    refusals: TableRefusalsSchema.nullish(),
 });
 export type StationTablet = z.infer<typeof StationTabletSchema>;
 

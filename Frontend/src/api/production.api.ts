@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { api } from '@/api/client';
+import { DayRefusalsSchema } from '@/api/refusals.schema';
 import { validate, validateList } from '@/api/validate';
 import type { DefectOptions } from '@/types';
 
@@ -822,6 +823,8 @@ export const ReconciliationSchema = z.object({
         // Null on a day with no events at all: 0 % would read as «nobody bound».
         bind_rate: z.number().nullable(),
     }),
+    /** The day's refused scans per table («СК-2»); null from a server before it. */
+    refusals: DayRefusalsSchema.nullish(),
 });
 export type Reconciliation = z.infer<typeof ReconciliationSchema>;
 

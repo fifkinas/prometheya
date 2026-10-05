@@ -449,6 +449,77 @@ describe('DevicesTab', () => {
 });
 
 /**
+ * Today's refused scans («СК-2»): a line under the PC or the tablet whose table
+ * turned a scan away, nothing under a quiet one, and a Redis that cannot answer
+ * said once instead of drawn as a zero.
+ */
+describe('DevicesTab — refused scans', () => {
+    const refused = (total: number, by_reason: Record<string, number>) => ({
+        available: true as const,
+        total,
+        by_reason,
+    });
+
+    it('a tablet whose table refused scans says how many and why', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({ tablets: [tablet({ refusals: refused(4, { duplicate: 3, badge: 1 }) })] }),
+        );
+        renderTab();
+
+        const list = await screen.findByRole('list', { name: 'Відмови сканування сьогодні' });
+        expect(list).toHaveTextContent('відмов сьогодні: 4 — дублікат 3, бейдж не діє 1');
+    });
+
+    it('a quiet table and an older server draw nothing', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({
+                tablets: [
+                    tablet({ refusals: refused(0, {}) }),
+                    tablet({ id: 8, device_id: 'f0e1d2c3b4a59687' }),
+                ],
+            }),
+        );
+        renderTab();
+
+        await screen.findByText('station-1');
+        expect(
+            screen.queryByRole('list', { name: 'Відмови сканування сьогодні' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('a PC showing two tables names the table on each line and says Redis is down once', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({
+                pcs: [
+                    stationPc({
+                        kiosk_units: [
+                            {
+                                code: '1_2',
+                                label_uk: 'Складання 1',
+                                refusals: refused(2, { stage: 2 }),
+                            },
+                            {
+                                code: '1_3',
+                                label_uk: 'Складання 2',
+                                refusals: { available: false },
+                            },
+                        ],
+                    }),
+                ],
+            }),
+        );
+        renderTab();
+
+        const list = await screen.findByRole('list', { name: 'Відмови сканування сьогодні' });
+        const items = within(list).getAllByRole('listitem');
+        expect(items.map((item) => item.textContent)).toEqual([
+            '«Складання 1»: відмов сьогодні: 2 — не той етап 2',
+            'Відмови не прочитано: лічильник (Redis) не відповідає. Сканування працюють як завжди.',
+        ]);
+    });
+});
+
+/**
  * «Перезапустити екран» and «Перезавантажити ПК» («С-4»): offered only where the
  * PC can take them, asked about with the table named, and answered on the PC's
  * own line — never by a toast that fades and leaves nothing behind.

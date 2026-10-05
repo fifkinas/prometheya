@@ -490,7 +490,14 @@ async def test_the_page_lists_each_pc_with_what_hangs_on_it(db, make_worker, cli
     assert pc["state"] == "online"
     assert pc["reports_devices"] is True
     assert pc["uptime_seconds"] == 7200
-    assert pc["kiosk_units"] == [{"code": "dp_1", "label_uk": "Збирання 1"}]
+    assert pc["kiosk_units"] == [
+        {
+            "code": "dp_1",
+            "label_uk": "Збирання 1",
+            # «СК-2»: the table's refusals today ride the unit it shows.
+            "refusals": {"available": True, "total": 0, "by_reason": {}},
+        }
+    ]
     assert pc["screens_open"] == 0
     assert pc["printers"] == [
         {

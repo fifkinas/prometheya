@@ -7,6 +7,7 @@ import { Badge, Button, Skeleton, type BadgeTone } from '@/components/ui';
 import { STATION_KIND_LABELS } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import ReconciliationDrilldown, { type DrilldownSubject } from './ReconciliationDrilldown';
+import ReconciliationRefusals from './ReconciliationRefusals';
 
 /** From this far apart the row is worth a look… */
 const WARN_FROM = 1;
@@ -203,6 +204,8 @@ export default function ReconciliationView({ attDate }: ReconciliationViewProps)
                     </dd>
                 </div>
             </dl>
+
+            <ReconciliationRefusals refusals={data.refusals} />
 
             <ReconciliationDrilldown
                 subject={subject}

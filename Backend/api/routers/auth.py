@@ -15,7 +15,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from api.routers.production import bind_gate, station_gate
+from api.routers.production import bind_gate, count_refusals, station_gate
 from core.netpolicy import (
     WORKERS_LAN_ONLY_DETAIL,
     connection_on_factory_lan,
@@ -506,6 +506,8 @@ class StationBadgeRequest(BaseModel):
     "/station-badge",
     dependencies=[
         Depends(station_gate),
+        # A dead badge is counted for the table it was shown at («СК-2»).
+        Depends(count_refusals),
         # A seat change is a scan, not a guess: 83 random bits leave nothing to
         # count per badge, so the one counter is per address, wide enough for a
         # table that changes hands at every break.

@@ -240,14 +240,31 @@ async def list_devices(db: AsyncSession) -> dict:
         "attached_unbound": await discover_new_printers(db),
     }
     pcs, loose = await _station_pcs(db, printers)
-    # Imported here: station_tablets is a leaf the station view also reads.
+    # Imported here: station_tablets is a leaf the station view also reads,
+    # and scan_refusals reads the production service's sentences.
+    from services import scan_refusals
     from services.station_tablets import list_tablets
+
+    tablets = await list_tablets(db)
+    # «СК-2»: today's refusals under every table a screen shows -- one read
+    # for the whole page, whatever the fleet's size.
+    refusals = await scan_refusals.read(
+        [unit["code"] for pc in pcs for unit in pc["kiosk_units"]]
+        + [t["workplace"]["code"] for t in tablets if t["workplace"]]
+    )
+    for pc in pcs:
+        for unit in pc["kiosk_units"]:
+            unit["refusals"] = refusals.get(unit["code"])
+    for tablet in tablets:
+        tablet["refusals"] = (
+            refusals.get(tablet["workplace"]["code"]) if tablet["workplace"] else None
+        )
 
     return {
         "server": server,
         "pcs": pcs,
         "cards_without_pc": loose,
-        "tablets": await list_tablets(db),
+        "tablets": tablets,
     }
 
 

@@ -6,6 +6,7 @@ import { Badge, Button, Card, CardHeader, useConfirm, useToast } from '@/compone
 import { stationErrorText } from '@/features/stations/stationErrors';
 
 import InlineName from './InlineName';
+import RefusalLines from './RefusalLines';
 import {
     TABLET_COMMAND_WORD,
     chargeLine,
@@ -115,6 +116,11 @@ function TabletRow({ tablet }: { tablet: StationTablet }) {
                         ? `показує стіл «${tablet.workplace.label_uk}»`
                         : 'стіл, який він показував, видалено'}
                 </span>
+                {tablet.workplace && (
+                    <RefusalLines
+                        tables={[{ label: tablet.workplace.label_uk, refusals: tablet.refusals }]}
+                    />
+                )}
                 <span
                     className={
                         charge.alarm
