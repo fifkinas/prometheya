@@ -828,6 +828,36 @@ export const ReconciliationSchema = z.object({
 });
 export type Reconciliation = z.infer<typeof ReconciliationSchema>;
 
+/** One working day of the exit read; `share` is null where the foreman wrote nothing. */
+export const ExitDaySchema = z.object({
+    date: z.string(),
+    scans: z.number().int(),
+    bound: z.number().int(),
+    bind_rate: z.number().nullable(),
+    bind_ok: z.boolean(),
+    rows: z.number().int(),
+    rows_over: z.number().int(),
+    worst: ReconciliationRowSchema.extend({ share: z.number().nullable() }).nullable(),
+    delta_ok: z.boolean(),
+    passed: z.boolean(),
+});
+export type ExitDay = z.infer<typeof ExitDaySchema>;
+
+/**
+ * Whether the dual run may end («З-10»): the last five working days before
+ * today, newest first, each judged on the bind rate and the worst row.
+ */
+export const ReconcileExitSchema = z.object({
+    needed: z.number().int(),
+    bind_percent: z.number().int(),
+    delta_percent: z.number().int(),
+    lookback_days: z.number().int(),
+    days: z.array(ExitDaySchema),
+    streak: z.number().int(),
+    passed: z.boolean(),
+});
+export type ReconcileExit = z.infer<typeof ReconcileExitSchema>;
+
 export const WorkerScansSchema = z.object({
     worker: z.object({
         id: z.number().int(),
@@ -1639,6 +1669,11 @@ export const productionApi = {
     getReconciliation: async (date?: string): Promise<Reconciliation> => {
         const res = await api.get<Envelope>(`${BASE}/reconcile${dayQuery(date)}`);
         return validate(ReconciliationSchema, res.data, 'production/reconcile');
+    },
+
+    getReconcileExit: async (): Promise<ReconcileExit> => {
+        const res = await api.get<Envelope>(`${BASE}/reconcile/exit`);
+        return validate(ReconcileExitSchema, res.data, 'production/reconcile/exit');
     },
 
     getWorkerScans: async (workerId: number, date?: string): Promise<WorkerScans> => {

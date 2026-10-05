@@ -600,4 +600,4 @@ Before any worker binds a table (plan, «З-10»):
 7. On staging: the 23:50 `close_open_bindings` job observed once, and a kiosk-password rotation showing «Пароль планшета змінено. Попросіть бригадира ввести новий.» on every station.
 8. A `unit_qr` printed at assembly, scanned once on its filled holder at the assembly bench, and read by every scanner at bench distance. **The exit from week 0: a serial printed at assembly is scanned at the bench and then scans clean at welding.** Before that bench scan welding refuses it by design — that refusal is «П-1» working, not a fault.
 
-Weeks 1–2 are the dual run, and how it ends is in `docs/shifts-and-exports.md`, «Two books during the pilot».
+Weeks 1–2 are the dual run, and how it ends is in `docs/shifts-and-exports.md`, «Two books during the pilot». The verdict is on the screen: «Звірка» → «Вихід із подвійного обліку» turns green after five working days in a row that pass both numbers («З-10»).

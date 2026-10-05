@@ -42,7 +42,7 @@ from datetime import date, datetime, timedelta
 from statistics import median
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import Date, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -52,7 +52,7 @@ from core.defects import producer_stage
 from core.printer_registry import UNIT_QR_KIND
 from core.schemas import post_label
 from core.serials import SERIAL_RE
-from core.timeutils import now_kyiv, today_kyiv
+from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
 from database.models import (
     BatteryConfig,
     BatteryUnit,
@@ -71,6 +71,7 @@ from services import norms_service
 from services.norms_service import (
     BOOK_STAGE_TASK,
     BOOK_TASKS,
+    LEGACY_TASK,
     ForemanKey,
     day_bounds,
     day_percent,
@@ -635,6 +636,135 @@ async def reconcile(db: AsyncSession, day: date) -> dict[str, Any]:
             # «nobody was bound», which is a different and alarming fact.
             "bind_rate": round((all_scans - unattributed) / all_scans, 4) if all_scans else None,
         },
+    }
+
+
+# The dual run's exit («З-10»): five working days in a row on which at least
+# 95 % of the scans were credited to a person and no row of «Звірка» differs
+# from the foreman's book by more than 2 % of it. The three numbers are the
+# plan's, and percents are whole numbers so every comparison is in integers —
+# a bind rate rounded for display must never pass a day that missed by a hair.
+EXIT_DAYS = 5
+EXIT_BIND_PERCENT = 95
+EXIT_DELTA_PERCENT = 2
+# How far back the read looks for those five days. A month: a pilot that
+# paused longer than that starts its count again, which is the honest reading.
+EXIT_LOOKBACK_DAYS = 31
+
+
+def _over_delta(row: dict[str, Any]) -> bool:
+    """A row past the exit's 2 %, measured against the foreman's book, which pays.
+
+    A row the foreman never wrote (`foreman == 0`) is over by construction:
+    every scan of it is a difference.
+    """
+    return bool(abs(row["delta"]) * 100 > EXIT_DELTA_PERCENT * row["foreman"])
+
+
+def _share(row: dict[str, Any]) -> float | None:
+    """`|delta| / foreman` for the screen; None where the foreman wrote nothing."""
+    return round(abs(row["delta"]) / row["foreman"], 4) if row["foreman"] else None
+
+
+async def _book_days(db: AsyncSession, first: date, last: date) -> list[date]:
+    """The Kyiv days in `[first, last]` that either book holds something for, newest first.
+
+    A scan day by the filter `_binding_totals` counts (a work stage at a
+    table), a foreman day by a welding or soldering row in a shift of that
+    date. This is what «a working day» means to the exit: a day the plant
+    worked and nobody wrote in either book is invisible to it, and so is a
+    Sunday nobody worked.
+    """
+    start, _ = day_bounds(first)
+    _, end = day_bounds(last)
+    scan_day = cast(func.timezone(KYIV_TZ.key, StageEvent.scanned_at), Date)
+    scan_days = (
+        await db.execute(
+            select(scan_day)
+            .where(
+                StageEvent.stage.in_(WORK_STAGES),
+                StageEvent.scanned_at >= start,
+                StageEvent.scanned_at < end,
+                _AT_A_TABLE,
+            )
+            .group_by(scan_day)
+        )
+    ).scalars()
+    foreman_days = (
+        await db.execute(
+            select(Shift.date)
+            .join(WorkLog, WorkLog.shift_id == Shift.id)
+            .where(
+                Shift.date >= first,
+                Shift.date <= last,
+                WorkLog.task_type.in_(tuple(LEGACY_TASK)),
+            )
+            .group_by(Shift.date)
+        )
+    ).scalars()
+    return sorted({*scan_days, *foreman_days}, reverse=True)
+
+
+async def exit_read(db: AsyncSession, today: date) -> dict[str, Any]:
+    """Whether the dual run may end: the last five working days before today, each judged.
+
+    Today is never one of them — the foreman's book for it is closed at the
+    end of the shift, so a morning read would fail a day that is not over.
+    A day passes when both hold: the scans credited to a person are at least
+    `EXIT_BIND_PERCENT` of all of them (a day with no scans fails — the scan
+    book was not kept), and no row of `reconcile` is past `EXIT_DELTA_PERCENT`
+    (`_over_delta`). The worst row is named, because the plan asks for every
+    larger difference to be explained by a person and this is the row to ask
+    about. `streak` counts passing days from the newest back to the first
+    failure; `passed` is all five present and passing.
+    """
+    last = today - timedelta(days=1)
+    first = today - timedelta(days=EXIT_LOOKBACK_DAYS)
+    days: list[dict[str, Any]] = []
+    for day in (await _book_days(db, first, last))[:EXIT_DAYS]:
+        rows = (await reconcile(db, day))["rows"]
+        start, end = day_bounds(day)
+        all_scans, unattributed = await _binding_totals(db, start, end)
+        bound = all_scans - unattributed
+        bind_ok = all_scans > 0 and bound * 100 >= EXIT_BIND_PERCENT * all_scans
+        over = [row for row in rows if _over_delta(row)]
+        worst = max(
+            rows,
+            key=lambda r: abs(r["delta"]) / r["foreman"] if r["foreman"] else float("inf"),
+            default=None,
+        )
+        days.append(
+            {
+                "date": day.isoformat(),
+                "scans": all_scans,
+                "bound": bound,
+                "bind_rate": round(bound / all_scans, 4) if all_scans else None,
+                "bind_ok": bind_ok,
+                "rows": len(rows),
+                "rows_over": len(over),
+                "worst": (
+                    {**worst, "share": _share(worst)}
+                    if worst is not None and worst["delta"] != 0
+                    else None
+                ),
+                "delta_ok": not over,
+                "passed": bind_ok and not over,
+            }
+        )
+
+    streak = 0
+    for day_read in days:
+        if not day_read["passed"]:
+            break
+        streak += 1
+    return {
+        "needed": EXIT_DAYS,
+        "bind_percent": EXIT_BIND_PERCENT,
+        "delta_percent": EXIT_DELTA_PERCENT,
+        "lookback_days": EXIT_LOOKBACK_DAYS,
+        "days": days,
+        "streak": streak,
+        "passed": len(days) == EXIT_DAYS and streak == EXIT_DAYS,
     }
 
 

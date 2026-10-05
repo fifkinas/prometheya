@@ -17,6 +17,7 @@ vi.mock('@/api/production.api', async (importOriginal) => {
             getReconciliation: vi.fn(),
             getWorkerScans: vi.fn(),
             getForemanLines: vi.fn(),
+            getReconcileExit: vi.fn(),
         },
     };
 });
@@ -39,6 +40,15 @@ const rowNames = () =>
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(productionApi.getForemanLines).mockResolvedValue([]);
+    vi.mocked(productionApi.getReconcileExit).mockResolvedValue({
+        needed: 5,
+        bind_percent: 95,
+        delta_percent: 2,
+        lookback_days: 31,
+        days: [],
+        streak: 0,
+        passed: false,
+    });
 });
 
 const noScans = (id: number, full_name: string) => ({

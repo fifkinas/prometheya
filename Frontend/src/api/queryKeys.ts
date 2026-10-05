@@ -460,6 +460,8 @@ export const productionKeys = {
     /** One pack's history («Знайти виріб»). */
     unitTimeline: (serial: string) => ['production', 'unit-timeline', serial] as const,
     reconciliation: (date: string) => ['production', 'reconciliation', date] as const,
+    /** The dual run's exit read («З-10») — the days before today, so no date in the key. */
+    reconcileExit: () => ['production', 'reconcile-exit'] as const,
     workerScans: (workerId: number, date: string) =>
         ['production', 'worker-scans', workerId, date] as const,
     /** The foreman's raw work_logs lines for one person and day — «Звірка»'s drilldown. */

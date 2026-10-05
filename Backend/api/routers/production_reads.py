@@ -116,6 +116,17 @@ async def get_reconcile(
     return {"status": "success", "data": data}
 
 
+@router.get("/reconcile/exit", dependencies=[_view])
+async def get_reconcile_exit(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """«Звірка»'s exit read («З-10»): the last five working days before today, each judged.
+
+    No `?date=`: the question is «may the dual run end now», and it is always
+    asked about the days behind today, whatever day the panel is showing.
+    """
+    data = await production_reads.exit_read(db, today_kyiv())
+    return {"status": "success", "data": data}
+
+
 @router.get("/worker/{worker_id}", dependencies=[_logs])
 async def get_worker_day(
     worker_id: int, day: date | None = _day, db: AsyncSession = Depends(get_db)

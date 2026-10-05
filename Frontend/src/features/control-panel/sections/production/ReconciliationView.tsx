@@ -7,6 +7,7 @@ import { Badge, Button, Skeleton, type BadgeTone } from '@/components/ui';
 import { STATION_KIND_LABELS } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import ReconciliationDrilldown, { type DrilldownSubject } from './ReconciliationDrilldown';
+import ReconciliationExit from './ReconciliationExit';
 import ReconciliationRefusals from './ReconciliationRefusals';
 
 /** From this far apart the row is worth a look… */
@@ -87,6 +88,8 @@ export default function ReconciliationView({ attDate }: ReconciliationViewProps)
             <p className="text-sm font-semibold text-ink">
                 Дві книги ведуться паралельно. Поки не зійдуться — платить табель бригадира.
             </p>
+
+            <ReconciliationExit />
 
             {rows.length === 0 ? (
                 // No row can still mean scans: every one of them unbound, or
