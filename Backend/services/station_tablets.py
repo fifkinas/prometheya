@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 import secrets
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import case, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
+from core.timeutils import KYIV_TZ
 from database.models import AdminActionLog, StationTablet, Worker, Workplace
 from services import pilot_meter
 
@@ -60,6 +61,10 @@ DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{8,64}$")
 MODEL_LEN = 80
 APP_LEN = 40
 LABEL_LEN = 80
+SCANNER_LEN = 80
+# The ceiling of the SMALLINT the day's missed beats live in: a count that
+# reaches it stops there instead of failing the beat that would pass it.
+BEATS_MISSED_MAX = 32_767
 
 RELOAD_PAGE = "reload_page"
 REBOOT_TABLET = "reboot_tablet"
@@ -107,6 +112,27 @@ def _aware(moment: datetime) -> datetime:
 def _printable(raw: str | None, limit: int) -> str:
     text = "".join(ch for ch in (raw or "") if ch.isprintable())
     return " ".join(text.split())[:limit]
+
+
+def _kyiv_day(moment: datetime) -> date:
+    return _aware(moment).astimezone(KYIV_TZ).date()
+
+
+def day_counters(
+    before: StationTablet | None, charge: int | None, now: datetime
+) -> tuple[int | None, int]:
+    """Today's lowest charge and missed beats after this beat («СК-4»).
+
+    Carried from the row's last beat while it was the same Kyiv day; a beat on
+    a new day -- or a tablet's first -- starts both again, so the night between
+    two days is never counted as missed beats.
+    """
+    if before is None or _kyiv_day(before.last_seen_at) != _kyiv_day(now):
+        return charge, 0
+    readings = [v for v in (before.battery_min_today, charge) if v is not None]
+    gap_ms = int((now - _aware(before.last_seen_at)).total_seconds() * 1000)
+    missed = (before.beats_missed_today or 0) + pilot_meter.missed_in(gap_ms)
+    return (min(readings) if readings else None), min(missed, BEATS_MISSED_MAX)
 
 
 def tablet_name(tablet: StationTablet) -> str:
@@ -375,6 +401,7 @@ async def record_beat(
 
     now = _now()
     charge = _battery(battery)
+    lowest, missed = day_counters(before, charge, now)
     insert = pg_insert(StationTablet).values(
         device_id=device_id,
         workplace_id=table.id,
@@ -386,6 +413,8 @@ async def record_beat(
         address=address[:45] if address else None,
         first_seen_at=now,
         last_seen_at=now,
+        battery_min_today=lowest,
+        beats_missed_today=missed,
     )
     stmt = insert.on_conflict_do_update(
         constraint="uq_station_tablets_device",
@@ -406,6 +435,8 @@ async def record_beat(
             "address": insert.excluded.address,
             "last_seen_at": insert.excluded.last_seen_at,
             "offline_notified_at": None,
+            "battery_min_today": insert.excluded.battery_min_today,
+            "beats_missed_today": insert.excluded.beats_missed_today,
         },
     ).returning(StationTablet.id)
     tablet_id = int((await db.execute(stmt)).scalar_one())
@@ -454,6 +485,7 @@ async def list_tablets(db: AsyncSession) -> list[dict]:
     )
     now = _now()
     pilot = await pilot_meter.read([t.id for t in rows], now)
+    today = _kyiv_day(now)
 
     def order(t: StationTablet) -> tuple:
         table = tables.get(t.workplace_id) if t.workplace_id is not None else None
@@ -482,6 +514,15 @@ async def list_tablets(db: AsyncSession) -> list[dict]:
             "last_seen_at": t.last_seen_at,
             "command": status_of(t.id, now),
             "pilot": pilot.get(t.id),
+            "scanner_label": t.scanner_label,
+            # Yesterday's counters are not today's: a tablet silent since then
+            # reads nothing rather than another day's minimum («СК-4»).
+            "battery_min_today": (
+                t.battery_min_today if _kyiv_day(t.last_seen_at) == today else None
+            ),
+            "beats_missed_today": (
+                t.beats_missed_today if _kyiv_day(t.last_seen_at) == today else None
+            ),
         }
         for t in sorted(rows, key=order)
     ]
@@ -512,6 +553,26 @@ async def rename_tablet(db: AsyncSession, tablet_id: int, label_uk: str, actor: 
         await db.commit()
         await _repaint()
     return {"id": tablet.id, "label_uk": tablet.label_uk, "name": tablet_name(tablet)}
+
+
+async def set_scanner(db: AsyncSession, tablet_id: int, scanner_label: str, actor: Worker) -> dict:
+    """«Сканер»: which scanner hangs on this tablet («СК-4»). Empty clears it."""
+    tablet = await _load(db, tablet_id)
+    label = _printable(scanner_label, SCANNER_LEN) or None
+    if label != tablet.scanner_label:
+        name = tablet_name(tablet)
+        tablet.scanner_label = label
+        description = (
+            f"Записав сканер планшета «{name}»: {label}"
+            if label
+            else f"Прибрав запис сканера планшета «{name}»"
+        )
+        db.add(
+            AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL, description=description)
+        )
+        await db.commit()
+        await _repaint()
+    return {"id": tablet.id, "scanner_label": tablet.scanner_label}
 
 
 async def forget_tablet(db: AsyncSession, tablet_id: int, actor: Worker) -> None:

@@ -513,6 +513,9 @@ CONSTRAINT_MESSAGES = {
     "ck_station_tablets_unplugged_pair": (
         "«Не заряджається з» буває лише в планшета, відключеного від живлення"
     ),
+    # «СК-4»: the pilot's two numbers kept in the tablet's row.
+    "ck_station_tablets_battery_min": "Найменший заряд за день — від 0 до 100 відсотків",
+    "ck_station_tablets_beats_missed": "Пропущених сигналів планшета не може бути менше нуля",
     "uq_print_agents_key_hash": "Такий ключ агента вже зареєстровано",
     "ck_print_agents_key_hash_len": "Ключ агента зберігається як хеш із 64 символів",
     "ck_print_agents_enrolled_pair": (

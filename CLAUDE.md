@@ -66,6 +66,7 @@ The deep rules live in `docs/`; each records defects that actually shipped. Read
 | Warehouse, stock, `BatterySpec`, material transactions | `docs/warehouse.md` |
 | Printers, EZPL, label layouts, the print queue | `docs/printing.md` |
 | Production stations, `/station`, `/w`, scanners, the kiosk unit, the QR pilot | `docs/stations.md` |
+| Scanner standard, acceptance, register, spares, «beeps but the screen is silent» | `docs/scanners.md` |
 | What the pilot's network is, what it costs, and the tests that end the day | `docs/network-pilot.md` |
 | Cabling, switches and addressing for the hundred-table hall | `docs/network-100.md` |
 | Catalogue photos and 3D models, the GLB validator, the viewer | `docs/3d-models.md` |
@@ -138,5 +139,5 @@ Present in the current code; don't assume they're your change breaking things.
 - `alembic check` always wants to drop two indexes, and neither is real: `ix_workers_full_name_lower` is a functional index autogenerate can't recognise, and `ix_battery_label_lines_battery_position` was created by `a7d2e4f81c93` alongside the unique constraint that already covers the same two columns, so the models file never declared it. Everything else it reports is real.
 - The foreman panel doesn't use production orders: it sends `order_id: null` and identifies work by `battery_name`. The reports column is therefore named "Виріб (Батарея)" and prefers the battery, falling back to the order number (owner decision D-7, 22.08.2026).
 - Hardcoded addresses: the print-agent address now comes from `PRINT_AGENT_URL` (`export_job.py`), defaulting to `http://192.168.0.208:8001`, so it is configurable but still unset in production; `192.168.0.109` as the fallback `FRONTEND_URL` default in `auth_bot.py` / `telegram_service.py`. The server's `192.168.0.109` has to be a DHCP **reservation** on the router, not a lease — a reboot moved it on 24.08.2026 and took the whole plant offline while every container stayed healthy (`docs/https-runbook.md` §2).
-- Auth cookies are `secure=False` until the HTTPS switch is completed — `docs/https-runbook.md` is the owner's step-by-step (DNS, router, certificate, then `COOKIE_SECURE=true`).
+- Auth cookies carry `Secure` on the plant since 18.09.2026 (`COOKIE_SECURE=true`); the code default stays `false` for a local http stack. `docs/https-runbook.md` is the switch as it was done.
 - The automatic warehouse deduction never actually fires today (no client sends output through sync-shift); whether it should is an open business decision — `docs/warehouse.md`.

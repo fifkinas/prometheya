@@ -88,7 +88,8 @@ function TabletRow({ tablet }: { tablet: StationTablet }) {
     const waiting = tablet.command?.status === 'sent' || tablet.command?.status === 'fetched';
     const command = tablet.command ? tabletCommandLine(tablet.command) : null;
     const charge = chargeLine(tablet);
-    const pilot = pilotLines(tablet.pilot);
+    const pilot = pilotLines(tablet.pilot, tablet);
+    const scanner = tablet.scanner_label ?? '';
     const tech = [tablet.model || 'модель невідома', tablet.app || null, tablet.address]
         .filter(Boolean)
         .join(' · ');
@@ -116,6 +117,18 @@ function TabletRow({ tablet }: { tablet: StationTablet }) {
                         ? `показує стіл «${tablet.workplace.label_uk}»`
                         : 'стіл, який він показував, видалено'}
                 </span>
+                <InlineName
+                    name={scanner ? `Сканер: ${scanner}` : 'Сканер не записано'}
+                    value={scanner}
+                    fieldLabel={`Сканер планшета ${tablet.name}`}
+                    editLabel={scanner ? 'Змінити сканер' : 'Записати сканер'}
+                    lineClassName="text-sm text-ink-muted"
+                    onSave={async (label) => {
+                        await devicesApi.setTabletScanner(tablet.id, label);
+                        refresh();
+                    }}
+                    canEdit
+                />
                 {tablet.workplace && (
                     <RefusalLines
                         tables={[{ label: tablet.workplace.label_uk, refusals: tablet.refusals }]}
@@ -214,8 +227,9 @@ function TabletRow({ tablet }: { tablet: StationTablet }) {
  * two acts a page can do for itself.
  *
  * A tablet is never added here: it appears the minute a station page opens on
- * it. The scanner on its hub is not listed — a wedge is a keyboard to the
- * page and invisible to it; a table whose scans stop is the idle notice's.
+ * it. The scanner on its hub is never detected — a wedge is a keyboard to the
+ * page and invisible to it — so a person writes down which one hangs there
+ * («СК-4», the scanner register); a table whose scans stop is the idle notice's.
  */
 export default function TabletGroup({ tablets }: { tablets: readonly StationTablet[] }) {
     return (

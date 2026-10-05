@@ -32,7 +32,7 @@ and one zone switch. Where the welding node stands is the pilot's ping test.
 ## Topology
 
 ```
-ISP -- RB5009 (gateway: DHCP, reservations, split DNS — batch М-10)
+ISP -- RB5009 (gateway: DHCP, reservations, split DNS — wave 3; until then dnsmasq on the server)
          |
        core CRS326-24G-2S+RM, in a small rack beside the server and the UPS
          |  one uplink per zone

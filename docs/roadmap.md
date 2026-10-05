@@ -231,8 +231,9 @@ phone, lands in their own cabinet, and the one who fills cell holders picks the 
 many labels and prints — on the printer at their own table, driven by that table's PC. And, in
 capitals: the assembly printer on the **server's** USB is a terrible idea. Designed on Fable the
 same day against a read-only workflow and a refuter pass; the design is in the plan file. Two
-owner steps are prerequisites and not code: split DNS on the router, then `COOKIE_SECURE=true`
-with the tablets and stations moved to the https name in the same hour.
+owner steps are prerequisites and not code: split DNS (moved to the server's `dnsmasq` on
+03.10.2026, still owed), then `COOKIE_SECURE=true` with the tablets and stations moved to the
+https name in the same hour (done 18.09.2026).
 
 | Item | What | Status | Date |
 |---|---|---|---|

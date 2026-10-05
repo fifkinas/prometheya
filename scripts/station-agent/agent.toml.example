@@ -12,7 +12,7 @@
 # and the server refuses a request that did not arrive over TLS -- the port-80
 # vhost proxies /api/ too, so without both halves the key would cross the LAN
 # in the clear. Inside the plant this name resolves to 192.168.0.109 through
-# the router's split DNS; the certificate is the plant's real one.
+# split DNS (dnsmasq on the server itself); the certificate is the plant's real one.
 server = "https://svarog.net.ua"
 
 # Optional. The udev symlink from 99-godex.rules, used for a job that names no

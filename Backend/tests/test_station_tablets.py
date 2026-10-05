@@ -373,12 +373,136 @@ async def test_a_tablet_is_renamed_and_only_a_silent_one_is_forgotten(
     ]
 
 
+@pytest.mark.asyncio
+async def test_the_scanner_is_typed_by_the_device_keeper_and_journaled(
+    db, client, make_worker, auth_cookie
+):
+    keeper = auth_cookie(await make_worker(role="programmer", tg_chat_id="3420008"))
+    foreman = auth_cookie(await make_worker(role="sub_admin", tg_chat_id="3420009"))
+    await a_table(db)
+    await beat(client)
+    tablet_id = (await the_row(db)).id
+    url = f"{DEVICES}/tablets/{tablet_id}/scanner"
+
+    assert (
+        await client.put(url, json={"scanner_label": "XB-D30"}, headers=foreman)
+    ).status_code == 403
+    assert (
+        await client.put(url, json={"scanner_label": "x" * 81}, headers=keeper)
+    ).status_code == 422
+
+    typed = await client.put(url, json={"scanner_label": "  XB-D30   № 3 "}, headers=keeper)
+    assert typed.json()["data"]["scanner_label"] == "XB-D30 № 3"
+    page = (await client.get(DEVICES, headers=keeper)).json()["data"]
+    assert page["tablets"][0]["scanner_label"] == "XB-D30 № 3"
+
+    cleared = await client.put(url, json={"scanner_label": "  "}, headers=keeper)
+    assert cleared.json()["data"]["scanner_label"] is None
+    assert (await the_row(db)).scanner_label is None
+    assert await journal(db) == [
+        "Записав сканер планшета «SM-X230»: XB-D30 № 3",
+        "Прибрав запис сканера планшета «SM-X230»",
+    ]
+
+
+# --------------------------------------------------------------------------
+# The pilot's two numbers in the row («СК-4»)
+# --------------------------------------------------------------------------
+
+
+def _seen(at: datetime, lowest: int | None, missed: int | None) -> StationTablet:
+    return StationTablet(
+        device_id=DEVICE, last_seen_at=at, battery_min_today=lowest, beats_missed_today=missed
+    )
+
+
+def test_a_first_beat_starts_the_day_with_its_own_charge():
+    assert tablets.day_counters(None, 80, MONDAY_MORNING) == (80, 0)
+    assert tablets.day_counters(None, None, MONDAY_MORNING) == (None, 0)
+
+
+def test_the_same_day_keeps_the_lowest_charge_and_adds_the_silence():
+    before = _seen(MONDAY_MORNING, 70, 2)
+    # Four minutes since the last beat: three should have come between.
+    later = MONDAY_MORNING + timedelta(minutes=4)
+    assert tablets.day_counters(before, 85, later) == (70, 5)
+    assert tablets.day_counters(before, 64, later) == (64, 5)
+    assert tablets.day_counters(before, None, later) == (70, 5), "no reading lowers nothing"
+    assert tablets.day_counters(_seen(MONDAY_MORNING, None, None), 90, later) == (90, 3)
+
+
+def test_a_new_kyiv_day_starts_both_again_and_the_count_stops_at_its_ceiling():
+    last_night = datetime(2026, 9, 28, 23, 59, tzinfo=KYIV_TZ)
+    just_after = datetime(2026, 9, 29, 0, 1, tzinfo=KYIV_TZ)
+    assert tablets.day_counters(_seen(last_night, 12, 40), 95, just_after) == (95, 0)
+    worn = _seen(MONDAY_MORNING, 50, tablets.BEATS_MISSED_MAX - 1)
+    assert tablets.day_counters(worn, 50, MONDAY_MORNING + timedelta(minutes=30)) == (
+        50,
+        tablets.BEATS_MISSED_MAX,
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_beat_writes_the_days_numbers_and_tomorrow_starts_them_again(
+    db, client, monkeypatch
+):
+    await a_table(db)
+    clock = [MONDAY_MORNING]
+    monkeypatch.setattr(tablets, "_now", lambda: clock[0])
+
+    await beat(client, battery=80)
+    row = await the_row(db)
+    assert (row.battery_min_today, row.beats_missed_today) == (80, 0)
+
+    clock[0] = MONDAY_MORNING + timedelta(minutes=4)
+    await beat(client, battery=86)
+    row = await the_row(db)
+    assert (row.battery_min_today, row.beats_missed_today) == (80, 3)
+
+    clock[0] = MONDAY_MORNING + timedelta(days=1)
+    await beat(client, battery=97)
+    row = await the_row(db)
+    assert (row.battery_min_today, row.beats_missed_today) == (97, 0)
+
+
+@pytest.mark.asyncio
+async def test_the_page_shows_todays_numbers_and_nothing_of_yesterdays(
+    db, client, make_worker, auth_cookie
+):
+    keeper = auth_cookie(await make_worker(role="programmer", tg_chat_id="3420010"))
+    await a_table(db)
+    await beat(client)
+    await beat(client, device_id=OTHER)
+    await db.execute(
+        update(StationTablet)
+        .where(StationTablet.device_id == DEVICE)
+        .values(battery_min_today=41, beats_missed_today=6)
+    )
+    await db.execute(
+        update(StationTablet)
+        .where(StationTablet.device_id == OTHER)
+        .values(
+            battery_min_today=12,
+            beats_missed_today=9,
+            last_seen_at=datetime.now(UTC) - timedelta(days=1, hours=1),
+        )
+    )
+    await db.commit()
+
+    page = (await client.get(DEVICES, headers=keeper)).json()["data"]
+    rows = {row["device_id"]: row for row in page["tablets"]}
+    assert (rows[DEVICE]["battery_min_today"], rows[DEVICE]["beats_missed_today"]) == (41, 6)
+    assert (rows[OTHER]["battery_min_today"], rows[OTHER]["beats_missed_today"]) == (None, None)
+
+
 def test_every_constraint_of_the_row_has_its_sentence():
     for name in (
         "uq_station_tablets_device",
         "fk_station_tablets_workplace",
         "ck_station_tablets_battery",
         "ck_station_tablets_unplugged_pair",
+        "ck_station_tablets_battery_min",
+        "ck_station_tablets_beats_missed",
     ):
         assert name in CONSTRAINT_MESSAGES
 

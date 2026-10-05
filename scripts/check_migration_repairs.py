@@ -2650,13 +2650,21 @@ INSERT INTO catalog_media_jobs
      '', '2026-10-03 11:10+03', NULL, NULL, NULL, NULL, NULL),
     (9995, NULL, NULL, NULL, 7000, 'без-стану.glb', NULL,
      '', '2026-10-03 11:11+03', NULL, NULL, NULL, NULL, NULL);
+
+-- «СК-4» rides the same file: two tablets, and one pilot counter somebody
+-- added by hand that reads a charge of 140 %.
+ALTER TABLE station_tablets ADD COLUMN battery_min_today SMALLINT;
+INSERT INTO station_tablets (device_id, model, battery, plugged, battery_min_today) VALUES
+    ('ck4_tab0001', 'збирання', 80, true, 140),
+    ('ck4_tab0002', 'пайка',    90, true, NULL);
 """
 
-# Back at head after the rehearsal: the three cards and the uploader leave, so
-# the final block meets no card an older revision never had.
+# Back at head after the rehearsal: the three cards, the uploader and the two
+# tablets leave, so the final block meets nothing an older revision never had.
 MODEL_JOBS_CLEARED = """
 DELETE FROM battery_configs WHERE id IN (9993, 9994, 9995);
 DELETE FROM workers WHERE id = 9991;
+DELETE FROM station_tablets WHERE device_id LIKE 'ck4_%';
 """
 
 
@@ -7883,6 +7891,40 @@ def verify_model_jobs(conn: psycopg.Connection, log: str) -> None:
         "a card deleted takes its job with it; an uploader deleted leaves the job and the name",
     )
 
+    print("\n the scanner register on the tablets («СК-4»)")
+    check(
+        conn.execute(
+            "SELECT device_id, scanner_label, battery_min_today, beats_missed_today "
+            "FROM station_tablets WHERE device_id LIKE 'ck4_%' ORDER BY device_id"
+        ).fetchall()
+        == [("ck4_tab0001", None, None, None), ("ck4_tab0002", None, None, None)]
+        and "station_tablets: сканер і лічильники пілота додано на 2 планшет(ів), "
+        "значень поза межами очищено 1" in log,
+        "every tablet gains the three columns empty; the hand-added 140 % is cleared and counted",
+    )
+    check(
+        refused(
+            conn,
+            "UPDATE station_tablets SET battery_min_today = 101 WHERE device_id = 'ck4_tab0001'",
+        )
+        and refused(
+            conn,
+            "UPDATE station_tablets SET beats_missed_today = -1 WHERE device_id = 'ck4_tab0001'",
+        )
+        and refused(
+            conn,
+            "UPDATE station_tablets SET scanner_label = repeat('x', 81) "
+            "WHERE device_id = 'ck4_tab0001'",
+        )
+        and not refused(
+            conn,
+            "UPDATE station_tablets SET scanner_label = 'XB-D30 № 3', battery_min_today = 0, "
+            "beats_missed_today = 0 WHERE device_id = 'ck4_tab0001'",
+        ),
+        "from here on a day's minimum past 100 %, a negative count and a name past 80 "
+        "characters are refused; a typed scanner and two zeros are kept",
+    )
+
 
 def verify_model_jobs_downgrade(conn: psycopg.Connection, log: str | None = None) -> None:
     """Read twice: at BEFORE_MODEL_JOBS with the log at hand, and at the bottom."""
@@ -7898,6 +7940,16 @@ def verify_model_jobs_downgrade(conn: psycopg.Connection, log: str | None = None
     check(
         gone and "Завдань на стиснення видалено: 5" in log,
         "the queue goes with its table, the jobs counted",
+    )
+    check(
+        one(
+            "SELECT count(*) FROM information_schema.columns WHERE table_name = 'station_tablets' "
+            "AND column_name IN ('scanner_label', 'battery_min_today', 'beats_missed_today')"
+        )
+        == 0
+        and one("SELECT count(*) FROM station_tablets WHERE device_id LIKE 'ck4_%'") == 2
+        and "Записаних сканерів планшетів видалено: 1" in log,
+        "the three tablet columns go and the tablets stay; the typed scanner is counted first",
     )
     check(
         one(

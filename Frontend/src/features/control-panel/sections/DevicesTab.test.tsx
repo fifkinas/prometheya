@@ -46,6 +46,7 @@ vi.mock('@/api/devices.api', async (importOriginal) => {
             attach: vi.fn(),
             sendCommand: vi.fn(),
             renameTablet: vi.fn(),
+            setTabletScanner: vi.fn(),
             sendTabletCommand: vi.fn(),
             forgetTablet: vi.fn(),
         },
@@ -128,6 +129,7 @@ beforeEach(() => {
     vi.mocked(devicesApi.forgetPc).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.sendCommand).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.renameTablet).mockResolvedValue({ status: 'success' });
+    vi.mocked(devicesApi.setTabletScanner).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.sendTabletCommand).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.forgetTablet).mockResolvedValue({ status: 'success' });
 });
@@ -833,6 +835,66 @@ describe('DevicesTab — the two acts from the site', () => {
                 screen.getByText('Сигналів від планшета сьогодні ще не було.'),
             ).toBeInTheDocument();
             expect(screen.getByText(/Замір пілоту недоступний/)).toBeInTheDocument();
+        });
+
+        it('a dead store falls back to the two numbers the row keeps («СК-4»)', async () => {
+            vi.mocked(devicesApi.getDevices).mockResolvedValue(
+                page({
+                    tablets: [
+                        tablet({
+                            pilot: { available: false },
+                            battery_min_today: 71,
+                            beats_missed_today: 4,
+                        }),
+                    ],
+                }),
+            );
+            renderTab();
+            const block = await screen.findByRole('region', {
+                name: 'Замір пілоту за сьогодні: SM-X230',
+            });
+            expect(block).toHaveTextContent(
+                'Повний замір зараз недоступний — нижче те, що сервер зберіг у рядку планшета за сьогодні.',
+            );
+            expect(block).toHaveTextContent('Заряд: найменше 71 %');
+            expect(block).toHaveTextContent("Зв'язок: пропущено 4 щохвилинні сигнали");
+            expect(screen.queryByText(/Замір пілоту недоступний/)).not.toBeInTheDocument();
+        });
+
+        it('the scanner is written down where it stands and cleared the same way («СК-4»)', async () => {
+            vi.mocked(devicesApi.getDevices).mockResolvedValue(
+                page({
+                    tablets: [
+                        tablet(),
+                        tablet({
+                            id: 8,
+                            device_id: 'f0e1d2c3b4a59687',
+                            name: 'Планшет пайки',
+                            scanner_label: 'XB-D30 № 3',
+                        }),
+                    ],
+                }),
+            );
+            renderTab();
+            const user = userEvent.setup();
+
+            expect(await screen.findByText('Сканер: XB-D30 № 3')).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'Змінити сканер' })).toBeInTheDocument();
+            expect(screen.getByText('Сканер не записано')).toBeInTheDocument();
+
+            await user.click(screen.getByRole('button', { name: 'Записати сканер' }));
+            const field = screen.getByRole('textbox', { name: 'Сканер планшета SM-X230' });
+            await user.type(field, 'XB-D30 № 4{Enter}');
+            await waitFor(() =>
+                expect(devicesApi.setTabletScanner).toHaveBeenCalledWith(7, 'XB-D30 № 4'),
+            );
+
+            await user.click(screen.getByRole('button', { name: 'Змінити сканер' }));
+            const filled = screen.getByRole('textbox', { name: 'Сканер планшета Планшет пайки' });
+            expect(filled).toHaveValue('XB-D30 № 3');
+            await user.clear(filled);
+            await user.keyboard('{Enter}');
+            await waitFor(() => expect(devicesApi.setTabletScanner).toHaveBeenCalledWith(8, ''));
         });
 
         it('the line under a tablet says what came of the last command', async () => {

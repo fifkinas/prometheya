@@ -2744,7 +2744,15 @@ class StationTablet(Base):
 
     A tablet does not report its scanner: a wedge over OTG is a keyboard to
     the page and invisible to it. A table whose scans stop is «Р-18»'s idle
-    notice, not this row's.
+    notice, not this row's. So the scanner is typed by a person on «Пристрої»
+    (`scanner_label`, «СК-4», 05.10.2026) -- the register of which scanner
+    hangs on which tablet.
+
+    `battery_min_today` and `beats_missed_today` are the pilot's two numbers
+    kept in the row («СК-3» keeps them in Redis for a day; these outlive a
+    Redis restart): the lowest charge any beat reported today and the minutes
+    without a beat between today's beats. Both belong to the Kyiv day of
+    `last_seen_at` -- the first beat of a new day starts them again.
     """
 
     __tablename__ = "station_tablets"
@@ -2774,6 +2782,10 @@ class StationTablet(Base):
     offline_notified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # «XB-D30 № 3»: which scanner hangs on this tablet, typed on «Пристрої».
+    scanner_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    battery_min_today: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    beats_missed_today: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("device_id", name="uq_station_tablets_device"),
@@ -2783,6 +2795,14 @@ class StationTablet(Base):
         CheckConstraint(
             "unplugged_since IS NULL OR plugged IS FALSE",
             name="ck_station_tablets_unplugged_pair",
+        ),
+        CheckConstraint(
+            "battery_min_today IS NULL OR battery_min_today BETWEEN 0 AND 100",
+            name="ck_station_tablets_battery_min",
+        ),
+        CheckConstraint(
+            "beats_missed_today IS NULL OR beats_missed_today >= 0",
+            name="ck_station_tablets_beats_missed",
         ),
     )
 

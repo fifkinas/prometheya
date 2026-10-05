@@ -211,6 +211,11 @@ export const StationTabletSchema = z.object({
     pilot: TabletPilotSchema.nullable().default(null),
     /** Its table's refused scans today («СК-2»); null without a table. */
     refusals: TableRefusalsSchema.nullish(),
+    /** «XB-D30 № 3» — the scanner on this tablet, typed on «Пристрої» («СК-4»). */
+    scanner_label: z.string().nullish(),
+    /** Today's lowest charge and missed beats, kept in the row («СК-4»); null on another day. */
+    battery_min_today: z.number().int().nullish(),
+    beats_missed_today: z.number().int().nullish(),
 });
 export type StationTablet = z.infer<typeof StationTabletSchema>;
 
@@ -301,6 +306,12 @@ export const devicesApi = {
     /** The tablet's name on the site; empty shows the model («Т-2b»). */
     renameTablet: (tabletId: number, label: string) =>
         api.put<Envelope>(`/api/v1/admin/devices/tablets/${tabletId}`, { label_uk: label }),
+
+    /** The scanner register («СК-4»): a tablet cannot see its own wedge; empty clears it. */
+    setTabletScanner: (tabletId: number, scannerLabel: string) =>
+        api.put<Envelope>(`/api/v1/admin/devices/tablets/${tabletId}/scanner`, {
+            scanner_label: scannerLabel,
+        }),
 
     /** «Перезапустити сторінку» / «Перезавантажити планшет»: taken by the page's next beat. */
     sendTabletCommand: (tabletId: number, kind: TabletCommandKind) =>

@@ -15,6 +15,10 @@ interface InlineNameProps {
     /** Resolves on success; a rejection's sentence is shown under the field. */
     onSave: (value: string) => Promise<unknown>;
     canEdit: boolean;
+    /** The button's word; «Перейменувати» unless the line is not a name («СК-4»). */
+    editLabel?: string | undefined;
+    /** The read line's type; a name by default, a quieter line for a detail. */
+    lineClassName?: string | undefined;
 }
 
 /**
@@ -33,6 +37,8 @@ export default function InlineName({
     fieldLabel,
     onSave,
     canEdit,
+    editLabel = 'Перейменувати',
+    lineClassName = 'text-base font-semibold text-ink',
 }: InlineNameProps) {
     const [draft, setDraft] = useState<string | null>(null);
     const [error, setError] = useState<string | undefined>(undefined);
@@ -96,13 +102,13 @@ export default function InlineName({
 
     return (
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
-            <span className="text-base font-semibold text-ink">{name}</span>
+            <span className={lineClassName}>{name}</span>
             {!value && fallback && fallback !== name && (
                 <span className="text-sm text-ink-subtle">{fallback}</span>
             )}
             {canEdit && (
                 <Button size="sm" variant="ghost" onClick={() => setDraft(value)}>
-                    Перейменувати
+                    {editLabel}
                 </Button>
             )}
         </span>

@@ -310,7 +310,8 @@ saw the router's WAN address (403 «лише з території заводу�
 in the plant and dialling the public name is therefore *off-LAN* to every rule
 above, and worker login fails on it. Fix it at the network, not by widening the
 policy: resolve `svarog.net.ua` to `192.168.0.109` inside the plant
-(split-horizon DNS on the router), so internal traffic never leaves. Failing
+(split-horizon DNS — `dnsmasq` on the server itself, decided 03.10.2026,
+`docs/network-pilot.md`), so internal traffic never leaves. Failing
 that, list the router's WAN address in `FACTORY_LAN_CIDRS` as a **single
 host** — only hairpinned traffic from inside can arrive bearing it.
 
@@ -651,9 +652,10 @@ rows. Every enrol, revoke and code mint is an `AdminActionLog` line.
 **What the batch demands of the plant.** Split DNS (on the server, decided 03.10.2026,
 `docs/network-pilot.md`; so the public
 name resolves to `192.168.0.109` inside the plant and the plant's own
-certificate covers every LAN client) and then `COOKIE_SECURE=true`, after which
-the wall tablets and the stations move to the https name in the same hour — a
-`Secure` cookie is not stored over plain http. There is no internal CA and no
+certificate covers every LAN client; still owed — the owner's five commands) and
+`COOKIE_SECURE=true`, on the plant since 18.09.2026, which is why the wall tablets
+and the stations sit on the https name — a `Secure` cookie is not stored over
+plain http. There is no internal CA and no
 mTLS: the certificate the plant already serves is what every client verifies,
 against the system trust store, with nothing installed on a phone.
 
@@ -1034,9 +1036,9 @@ The scan of 04.09.2026 found a third question of that kind, and this one had no 
 
 `tests/test_notifications.py` pins the mailing/alarm split and carries a structural check that fails if a sixth literal list appears; `tests/test_auth_bot.py` carries the same check for the bot, plus a bundle a director could have built this morning proving both halves.
 
-Cookies are `secure=False` until the factory has HTTPS. Flip `COOKIE_SECURE=true` (one env var, already wired) at that point — step 4 of `docs/https-runbook.md`.
+Cookies carry `Secure` on the plant since 18.09.2026 (`COOKIE_SECURE=true`, step 4 of `docs/https-runbook.md`). The code default stays `false`, so a local http stack keeps its login.
 
-Until that day the backend **says so on every start**: `session_security_warnings()` logs that the session cookie crosses the plant network in clear text, and, separately, that a management session lasting more than `LONG_SESSION_WARNING_DAYS` (7) is that many days of an intercepted cookie still working. The default now sits exactly on that line and so the second warning is silent — it is there for a plant that raises the variable. `secure=True` over plain HTTP means the cookie is never sent at all, so the first one is a setting, not a bug. The runtime's job is to keep saying which trade is currently in force, in the place the person who can change it will read.
+Wherever the flag is off the backend **says so on every start**: `session_security_warnings()` logs that the session cookie crosses the plant network in clear text, and, separately, that a management session lasting more than `LONG_SESSION_WARNING_DAYS` (7) is that many days of an intercepted cookie still working. The default now sits exactly on that line and so the second warning is silent — it is there for a plant that raises the variable. `secure=True` over plain HTTP means the cookie is never sent at all, so the first one is a setting, not a bug. The runtime's job is to keep saying which trade is currently in force, in the place the person who can change it will read.
 
 ## Who may edit whom (rank)
 

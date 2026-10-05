@@ -28,10 +28,19 @@ exist by the code, and if one does somebody is mid-way through a flow this
 revision removes -- the upgrade refuses with the count instead of deciding
 whether that file should become visible to the floor.
 
+**The scanner register rides here («СК-4», 05.10.2026, the owner's answer of
+the same day: three nullable columns are not worth a 06:30 window of their own,
+and this file has not left dev).** `station_tablets` gains `scanner_label`
+(which scanner hangs on the tablet, typed on «Пристрої»), `battery_min_today`
+and `beats_missed_today` (the pilot's two numbers that must outlive a Redis
+restart), with a CHECK each on the two counters. A value a hand-added column
+holds outside its range is cleared and counted before the CHECK goes on.
+
 **The downgrade is honest.** A job has no shape below this revision: the jobs
 are deleted with their table and the count printed (an upload in the queue is
 re-sent after the upgrade). `status` comes back as `confirmed` on every row,
-which is what every row is, with both CHECKs.
+which is what every row is, with both CHECKs. The three tablet columns go
+with what they hold; the count of typed scanners is printed first.
 
 Every value is spelled out rather than imported from `core.*`
 (`f1b3c5e7a802:61-63`).
@@ -82,6 +91,12 @@ CK_FINISHED = "ck_catalog_media_jobs_finished"
 CK_FINISHED_SQL = "(status IN ('ready', 'failed')) = (finished_at IS NOT NULL)"
 FK_UPLOADER = "fk_catalog_media_jobs_uploader"
 
+TABLETS = "station_tablets"
+CK_BATTERY_MIN = "ck_station_tablets_battery_min"
+CK_BATTERY_MIN_SQL = "battery_min_today IS NULL OR battery_min_today BETWEEN 0 AND 100"
+CK_BEATS_MISSED = "ck_station_tablets_beats_missed"
+CK_BEATS_MISSED_SQL = "beats_missed_today IS NULL OR beats_missed_today >= 0"
+
 
 def _column_type(conn, table: str, column: str) -> str | None:
     return conn.execute(
@@ -118,6 +133,7 @@ def upgrade() -> None:
     conn = op.get_bind()
     _upgrade_media(conn)
     _upgrade_jobs(conn)
+    _upgrade_tablets(conn)
 
 
 def _upgrade_media(conn) -> None:
@@ -282,6 +298,35 @@ def _upgrade_jobs(conn) -> None:
     )
 
 
+def _upgrade_tablets(conn) -> None:
+    """The scanner register and the pilot's two counters («СК-4»)."""
+    op.execute(f"ALTER TABLE {TABLETS} ADD COLUMN IF NOT EXISTS scanner_label VARCHAR(80)")
+    op.execute(f"ALTER TABLE {TABLETS} ADD COLUMN IF NOT EXISTS battery_min_today SMALLINT")
+    op.execute(f"ALTER TABLE {TABLETS} ADD COLUMN IF NOT EXISTS beats_missed_today SMALLINT")
+    # A column added by hand may already hold a number the CHECK refuses; a
+    # charge past 100 % or a negative count is no reading, so it is cleared.
+    cleared = _changed(
+        conn,
+        f"UPDATE {TABLETS} SET battery_min_today = NULL WHERE NOT ({CK_BATTERY_MIN_SQL})",
+    ) + _changed(
+        conn,
+        f"UPDATE {TABLETS} SET beats_missed_today = NULL WHERE NOT ({CK_BEATS_MISSED_SQL})",
+    )
+    op.execute(f"ALTER TABLE {TABLETS} DROP CONSTRAINT IF EXISTS {CK_BATTERY_MIN}")
+    op.execute(
+        f"ALTER TABLE {TABLETS} ADD CONSTRAINT {CK_BATTERY_MIN} CHECK ({CK_BATTERY_MIN_SQL})"
+    )
+    op.execute(f"ALTER TABLE {TABLETS} DROP CONSTRAINT IF EXISTS {CK_BEATS_MISSED}")
+    op.execute(
+        f"ALTER TABLE {TABLETS} ADD CONSTRAINT {CK_BEATS_MISSED} CHECK ({CK_BEATS_MISSED_SQL})"
+    )
+    tablets = _count(conn, f"SELECT count(*) FROM {TABLETS}")
+    print(
+        f"[МІГРАЦІЯ] {TABLETS}: сканер і лічильники пілота додано на {tablets} планшет(ів), "
+        f"значень поза межами очищено {cleared}"
+    )
+
+
 # ==============================================================================
 # downgrade
 # ==============================================================================
@@ -289,6 +334,15 @@ def _upgrade_jobs(conn) -> None:
 
 def downgrade() -> None:
     conn = op.get_bind()
+
+    if _column_type(conn, TABLETS, "scanner_label") is not None:
+        typed = _count(conn, f"SELECT count(*) FROM {TABLETS} WHERE scanner_label IS NOT NULL")
+        print(f"[МІГРАЦІЯ] Записаних сканерів планшетів видалено: {typed}")
+    op.execute(f"ALTER TABLE {TABLETS} DROP CONSTRAINT IF EXISTS {CK_BEATS_MISSED}")
+    op.execute(f"ALTER TABLE {TABLETS} DROP CONSTRAINT IF EXISTS {CK_BATTERY_MIN}")
+    op.execute(f"ALTER TABLE {TABLETS} DROP COLUMN IF EXISTS beats_missed_today")
+    op.execute(f"ALTER TABLE {TABLETS} DROP COLUMN IF EXISTS battery_min_today")
+    op.execute(f"ALTER TABLE {TABLETS} DROP COLUMN IF EXISTS scanner_label")
 
     if _table_exists(conn, JOBS):
         jobs = _count(conn, f"SELECT count(*) FROM {JOBS}")

@@ -41,6 +41,12 @@ class PcName(BaseModel):
     label_uk: str = Field(default="", max_length=80)
 
 
+class ScannerName(BaseModel):
+    """«XB-D30 № 3» -- the scanner a tablet's table scans with («СК-4»)."""
+
+    scanner_label: str = Field(default="", max_length=80)
+
+
 class DevicePatch(BaseModel):
     """A device's name, or «Це сканер» and back. Either may be left out."""
 
@@ -97,6 +103,20 @@ async def rename_tablet(
     return {
         "status": "success",
         "data": await station_tablets.rename_tablet(db, tablet_id, data.label_uk, current_user),
+    }
+
+
+@router.put("/devices/tablets/{tablet_id}/scanner", dependencies=[_devices_write])
+async def set_tablet_scanner(
+    tablet_id: int,
+    data: ScannerName,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """The scanner register: a tablet cannot see its own wedge, so a person names it."""
+    return {
+        "status": "success",
+        "data": await station_tablets.set_scanner(db, tablet_id, data.scanner_label, current_user),
     }
 
 

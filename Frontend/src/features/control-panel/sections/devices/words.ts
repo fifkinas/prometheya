@@ -273,15 +273,48 @@ function linkLine(beats: NonNullable<PilotDay['beats']>): PilotLine {
     };
 }
 
+/** The two numbers the tablet's own row keeps for today («СК-4»); null on another day. */
+export interface KeptToday {
+    battery_min_today?: number | null | undefined;
+    beats_missed_today?: number | null | undefined;
+}
+
+/**
+ * What the row says when the full measure cannot be read («СК-4»): the lowest
+ * charge and the missed beats survive a Redis restart because the beat writes
+ * them into Postgres. Nothing kept for today — nothing to say.
+ */
+function keptLines(kept: KeptToday): PilotLine[] {
+    const low = kept.battery_min_today ?? null;
+    const missed = kept.beats_missed_today ?? null;
+    if (low === null && missed === null) return [];
+    const lines: PilotLine[] = [
+        {
+            text: 'Повний замір зараз недоступний — нижче те, що сервер зберіг у рядку планшета за сьогодні.',
+            alarm: false,
+        },
+    ];
+    if (low !== null) lines.push({ text: `Заряд: найменше ${low} %`, alarm: false });
+    if (missed !== null) {
+        lines.push({
+            text: `Зв'язок: пропущено ${missed} ${plural(missed, 'щохвилинний сигнал', 'щохвилинні сигнали', 'щохвилинних сигналів')}`,
+            alarm: false,
+        });
+    }
+    return lines;
+}
+
 /**
  * The pilot's three numbers for one tablet, today («СК-3»): the scanner
  * through Android («Т-6»'s second number), the charge under load (the first),
  * the network (the sixth). Every line says what it measured; a measure with
- * nothing behind it says that, never a zero.
+ * nothing behind it says that, never a zero. When the measure cannot be read,
+ * the row's own two numbers stand in («СК-4»).
  */
-export function pilotLines(pilot: TabletPilot | null): PilotLine[] {
-    if (pilot === null) return [];
-    if (!pilot.available) {
+export function pilotLines(pilot: TabletPilot | null, kept: KeptToday = {}): PilotLine[] {
+    if (!pilot?.available) {
+        const fallback = keptLines(kept);
+        if (fallback.length > 0 || pilot === null) return fallback;
         return [
             {
                 text: 'Замір пілоту недоступний — сервер не зміг його прочитати. Оновіть сторінку за хвилину; якщо не допоможе, скажіть програмісту.',
