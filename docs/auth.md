@@ -322,6 +322,18 @@ parses perfectly and would declare the whole internet to be the factory LAN,
 switching off everything above at once and silently. `95.46.73.84/32` is
 allowed for the hairpin case above; `95.46.0.0/16` is not.
 
+**The default stays `/24`, and the plant widens it on its own `.env`.** The
+repository's default is loopback + `192.168.0.0/24` because that is the one
+subnet the plant runs today, and a default wider than the network it guards
+would admit addresses nobody has assigned yet. The plant overrides
+`FACTORY_LAN_CIDRS` (a GitHub Variable written into `.env` by the deploy) and
+widens it to `192.168.0.0/22` on the gateway's cut-over day — wave 3 since
+03.10.2026, when the hundred-point network takes four `/24`s (`docs/network-100.md`,
+«Addressing»). `10.5.5.0/24`, the WireGuard tunnel from the owner's laptop, is
+deliberately **not** listed: the tunnel carries management, which signs in by
+password + Telegram from anywhere already, and listing it would turn a stolen
+laptop config into a worker identity.
+
 Setup order, port forwarding and rollback: `docs/https-runbook.md`.
 
 ### A write from another site («M2-20e», 03.10.2026)
@@ -362,8 +374,9 @@ answer — the built files, nginx's own error pages, and the proxied API alike:
 `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy:
 strict-origin-when-cross-origin`, and `Permissions-Policy: camera=(self),
 microphone=(), geolocation=(), payment=()` — the camera stays open to this origin
-because the cabinet's table scanner («П-10») and the table tablet («Т») read QR
-codes with it. Until this change only the backend's answers carried the first
+because the cabinet's table scanner («П-10») reads QR codes with it on the
+phone. The table tablet («Т») does not: Fully denies the camera to web pages
+(`scripts/station-tablet/install.md`), and its door is the wedge scanner. Until this change only the backend's answers carried the first
 three; the static files and the error pages carried none. The backend's copies are
 hidden at the proxy (`proxy_hide_header`) so no answer carries a header twice, and
 `main.py`'s `security_headers` stays for a call made straight to `:8000`. HSTS and

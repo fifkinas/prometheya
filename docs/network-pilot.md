@@ -59,8 +59,13 @@ ISP -- TP-Link (router, DHCP, reservations; its own Wi-Fi switched OFF once the 
           ) ) )  mesh backhaul, chained where a zone cannot see the main node
        Deco B  soldering  -- TL-SG108 (8 ports) -- PC s1_1  (+ 7 free outlets)
        Deco C  welding    -- TL-SG108 (8 ports) -- PC w1_1  (+ 7 free outlets)
-       Deco A  assembly   -- node port          -- PC a1_1  (printer and scanner on that PC's USB)
+       Deco A  assembly   -- node port          -- PC a1_1  (print host only: the Godex on its USB)
+                          ) ) ) Wi-Fi           -- tablet a1_1 (the station page; the scanner on its hub)
 ```
+
+At assembly the table is the tablet since «Т-6» (owner, 27.09.2026): it runs the station page in
+Fully Kiosk on Wi-Fi and the Combo scanner hangs on its USB-C hub; the mini-PC beside it stays only
+the print host for the USB Godex until that table's printer is a network one.
 
 ## The six rules that make it work
 
@@ -222,19 +227,23 @@ marked «закінчується», so it is ordered first.
 
 | # | Item | Qty | ₴ | Shop | Why exactly this |
 |---|---|---|---|---|---|
-| 1 | [TP-Link Deco X50 3-pack](https://www.moyo.ua/ua/marshrutizator_tp-link_deco_x50_3pk_ax3000_3xge_lanwan_mu-mimo_ofdma_deco-x50-3-pack_/523806.html) (mesh, 3 × GbE per node) | 1 | 12,599 | moyo, «закінчується» | the wireless-uplinked island that still bridges; Ethernet backhaul later without replacement |
-| 1b | [TP-Link Deco X20 3-pack](https://telemart.ua/products/tp-link-deco-x20-ax1800-whole-home-mesh-wi-fi-system-3-pack/) — the fallback | — | 10,999 | telemart, in stock | two ports per node instead of three; the TL-SG108 covers the difference |
+| 1 | TP-Link Deco X50 3-pack (mesh, 3 × GbE per node) | 1 | 10,459 | SenseTech on Epicentr, 12-month warranty — re-priced 03.10.2026 (Epicentr's own listing ₴11,599; moyo's ₴12,599 of 18.09 is gone); call before paying | the wireless-uplinked island that still bridges; Ethernet backhaul later without replacement |
+| 1b | [TP-Link Deco X20 3-pack](https://telemart.ua/products/tp-link-deco-x20-ax1800-whole-home-mesh-wi-fi-system-3-pack/) — the fallback | — | 10,999 | telemart, in stock on 03.10.2026 (the X20 order was cancelled twice elsewhere — ntools, itel.ua, 28.09); call before paying | two ports per node instead of three; the TL-SG108 covers the difference |
 | 2 | [TP-Link TL-SG108](https://ntools.com.ua/tp-link-tl-sg108) (8-port gigabit, unmanaged) | 2 | 2,390 | ntools | the eight outlets per zone now; desk switches later |
 | 3 | [Cat6 patch cord 3 m, Cablexpert PP6U-3M](https://telemart.ua/products/cablexpert-utp-rj45-cat6-3m-pp6u-3m-grey/) | 8 | 872 | telemart | a drop inside a zone is a patch cord; nothing is crimped on the day |
-| 4 | [Philips 24E1N1200A/00](https://hard.rozetka.com.ua/ua/philips-24e1n1200a-00/p528203944/) 23.8" IPS, DisplayPort, VESA 100 | 3 | 10,653 | rozetka | the t520's free `DP-1`; no adapter. Substitute: [LG 24G411A-B](https://hard.rozetka.com.ua/ua/lg-24g411a-baeu/p557194509/) ₴3,697 |
-| 5 | [Cablexpert DP→HDMI adapter](https://ktc.ua/goods/perexidnik_cablexpert_a_dpm_hdmifvgaf_01.html) | 0 | 599 each | ktc | only if an HDMI panel replaces row 4 |
-| 6 | [Brateck KL21G-22T](https://rozetka.com.ua/brateck_kl21g_22t/p5844333/) VESA 75/100 bracket | 3 | 867 | rozetka | monitors off the bench. The t520 has no VESA sleeve in Ukrainian stock — it sits on a shelf bracket or is strapped behind the monitor |
+| 4 | ~~Philips 24E1N1200A/00 monitor~~ — struck | 0 | — | — | not bought: the table is a tablet («Т», owner, 27.09.2026). The one touch monitor and arm of the D11 PC bench («D11», 05.10.2026) are wave 1's, priced before buying |
+| 5 | ~~Cablexpert DP→HDMI adapter~~ — struck | 0 | — | — | row 4 is struck |
+| 6 | ~~Brateck KL21G-22T VESA bracket~~ — struck | 0 | — | — | row 4 is struck; the tablet's box and bracket are on `docs/stations.md`'s shopping list |
 | 7 | [APC BX1600MI-GR](https://defis.ua/bbzh-apc-back-ups-1600va-schuko-bx1600mi-gr) (UPS, USB, NUT `usbhid-ups`) | 1 | 11,872 | defis.ua | server + TP-Link + Deco A; the model `docs/ups-runbook.md` now names |
 | 8 | [Syble XB-D30](https://impal.com.ua/ruchnye-skanery-shtrih-koda/skaner-shtrih-kodiv-syble-xb-d30-2d-wired) (spare wedge scanner) | 1 | 1,760 | impal, **pre-order** | the day's third scanner is the handheld already owned; the spare arrives when it arrives |
 | 9 | Thermal labels **30 × 20** — the badge roll the plant already buys | 2 | the badge roll's price, read at the order | the plant's badge supplier | the unit-label roll (owner, 19.09.2026): the smallest sticker the plant stocks, and «М-14»'s tight layout prints the unit label on it — symbol plus the serial in two rows, no article, no date. The server-room `spec` machine keeps 58 × 40 with the full layout as the plant-wide fallback |
 | 10 | Laminating pouches A4 | 1 pack | office supply | — | table stickers |
 | 11 | [Cable duct Schneider 40 × 25 mm, 2 m](https://epicentrk.ua/shop/kanal-kabelnyy-schneider-electric-40x25-mm-ult-pvkh-2-m-belyy-etk40325.html) | 6 | 1,170 | epicentrk | the patch cords off the floor at the three tables |
-| | **Total** | | **≈ 42,300** | | without row 5 |
+| | **Total** | | **≈ 28,600** | | rows 4–6 struck, row 1 re-priced 03.10.2026 (18.09: ≈ 42,300) |
+
+The order the owner buys by is «Сеть по волнам» (https://claude.ai/code/artifact/cb98f950-4c49-4ff0-94b8-389ac357e488):
+there the pilot is wave 1 — the Deco 3-pack, the cords and one tablet kit, ≈ ₴26k new — and the UPS
+(row 7) is bought with wave 2. The tablet kit itself is on `docs/stations.md`'s shopping list.
 
 **Not bought for the pilot, said plainly:** no switch larger than eight ports, no rack, no patch
 panel, no cable box, no new gateway (the MikroTik of М-10 keeps its own decision and its own
@@ -244,7 +253,8 @@ buy anything now.
 
 ## What the owner still owes before the order
 
-- The Deco X50 3-pack ordered before it goes out of stock; the X20 taken if it already has.
+- The Deco 3-pack: the X50 at SenseTech on Epicentr ₴10,459 or the X20 at Telemart ₴10,999
+  (03.10.2026) — call the shop and hear «в наявності» before paying.
 - BIOS «After Power Loss: Power On» on every station and on the server (`install.md` §0).
 - One BIOS Administrator password for the whole station fleet, in Bitwarden.
 - A new DHCP reservation on the TP-Link for the server's `eno1` MAC.
@@ -254,7 +264,8 @@ buy anything now.
 Before: the plant's ERP host reached the database over a distant consumer router's radio, and the
 three stations had no network in their own zones. After: the server is on cable with its own
 reservation, each zone has wired outlets and one roaming SSID for phones, and every device bought
-survives the cable day. Cost: **+₴42,300** at the listings of 18.09.2026, of which the UPS is
-₴11,872 and the monitors ₴10,653. No direct saving; what closes is the failure class «everything
+survives the cable day. Cost: **≈ +₴28,600** at the listings re-read 03.10.2026 (18.09: ₴42,300,
+before the monitors and their brackets were struck for the tablet), of which the UPS is ₴11,872 and
+is bought with wave 2. No direct saving; what closes is the failure class «everything
 is down because the server's Wi-Fi dropped» — how often that happened is not counted anywhere, so
 the frequency is a hypothesis.

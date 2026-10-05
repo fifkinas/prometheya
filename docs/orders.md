@@ -7,14 +7,15 @@ this file describes what is built and grows with each item.
 
 | item | what | state |
 |---|---|---|
-| У-M | the migration: the orders' rows, the partner's post | on dev |
-| У-1 | «Менеджер замовлень» — the partner's post and panel | on dev |
-| У-2 | the order: placed, corrected, shipped, cancelled; the files; the word to everyone | on dev |
-| У-6 | the components: totals from the bill of material, the stock answer, «Довеземо до», arrivals booked to an order | on dev |
-| У-3 (+У-3a, У-3b) | the bar by stage, the date by each article's tempo and the queue, the export, productivity per person × stage | on dev |
-| У-4 (+У-4a) | the pick by order at assembly, the confirmation card with ticks, the model after every scan | on dev |
-| У-5 (+У-5a) | the norm as a clock for everybody who scans: what is left, the hour, the day in segments; the assembly and ВТК norms | on dev |
-| У-7 | the write-off by the assembly scan, behind a «Склад» switch | on dev |
+| У-M | the migration: the orders' rows, the partner's post | deployed 03.10.2026 |
+| У-1 | «Менеджер замовлень» — the partner's post and panel | deployed 03.10.2026 |
+| У-2 | the order: placed, corrected, shipped, cancelled; the files; the word to everyone | deployed 03.10.2026 |
+| У-6 | the components: totals from the bill of material, the stock answer, «Довеземо до», arrivals booked to an order | deployed 03.10.2026 |
+| У-3 (+У-3a, У-3b) | the bar by stage, the date by each article's tempo and the queue, the export, productivity per person × stage | deployed 03.10.2026 |
+| У-4 (+У-4a) | the pick by order at assembly, the confirmation card with ticks, the model after every scan | deployed 03.10.2026 |
+| У-5 (+У-5a) | the norm as a clock for everybody who scans: what is left, the hour, the day in segments; the assembly and ВТК norms | deployed 03.10.2026 |
+| У-7 | the write-off by the assembly scan, behind a «Склад» switch (off until the owner switches it on after a stocktake) | deployed 03.10.2026 |
+| У-2c | money on the order — a price per item and a total | not built: the owner's word; needs a new migration after `b7e3d9a2c614` (`e5b8c2f7a931` is on the plant, so it cannot be amended in place) |
 
 ## The rows
 
@@ -269,7 +270,7 @@ return to an earlier article opens a new one, each with its share of the norm �
 
 **Where it shows.** The cabinet's «Норма» block: the headline («До норми ≈ 1 год
 5 хв — о 16:40»), the article and the tempo, the segments when there are two or
-more, and — on the person's own phone only — «премія ≈ ₴45 — показ, не
+more, and — on the person's own phone only — «премія ≈ 45 ₴ — показ, не
 нарахування» from `battery_role_bonuses`, or «ставку для {article} не задано».
 The «Люди» board: a «До норми» column, the sentence on hover. The station's seat
 header: one line, never money — `production_service._seat_clock` drops

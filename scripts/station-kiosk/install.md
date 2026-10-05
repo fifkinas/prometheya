@@ -11,7 +11,7 @@ One mini-PC, one monitor, one scanner, one table. The unit in this folder, `stat
     -c "select code, station_kind, label_uk from workplaces order by display_order;"
   ```
 
-  Read on 18.09.2026 it answers two rows: `1_0` (welding, label `weld_1`) and `1_1` (soldering, label `solder_1`). So the first station's unit is `station-kiosk@1_1.service` and its page is `/station/1_1`; `1_1` stands for the code below.
+  Read on 03.10.2026 it answers three rows, all of the pilot: `1_0` (welding), `1_1` (assembly, with the station printer card `st_1_2`) and `1_2` (its kind also reads assembly — left as it is until О-3 renames the three to their hall codes after the pilot). The answer changes as tables are created from «Схема залу», which is why the command is run each time and never copied from this page. `1_1` stands for the table's code in the examples below: the unit is `station-kiosk@<code>.service` and the page `/station/<code>`.
 - **The PC is on the plant's network, on a cable**, with a `192.168.0.x` address. A station is never on Wi-Fi. The decision of the morning of 18.09.2026 («the pilot runs on the plant Wi-Fi, no cable until the 50+ scale-out») was reversed by the owner the same evening: the machines have no radio (the bullet below), and the zone-node design that replaces it is `docs/network-pilot.md`. The cable goes to the zone's mesh node or to the eight-port switch beside it, never across the hall to the router. The installer takes DHCP on the `enp…` interface and the address comes from a reservation by MAC on the router, so a PC moved to another port or another switch keeps its address. Any other network and the station answers «Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції.»
 - **The PC has the network card the plan assumes.** Check this before anything else:
 
@@ -57,7 +57,39 @@ half an hour, and that is the recovery plan for a dead disk.
 
 ## 1. The operating system
 
-Debian 12 or later, minimal: in the installer's software selection untick every desktop environment and keep «standard system utilities» (add «SSH server» if the programmer manages the PC over the network).
+Debian 12 or later, minimal: in the installer's software selection untick every desktop environment and keep «standard system utilities» and «SSH server». The first station runs Debian 13 (trixie).
+
+**Build a station from this file only.** The Russian page «Станция с нуля» of 18.09.2026 is retired: its http unit (refused once `COOKIE_SECURE=true`), its label in place of the table code («Стіл не знайдено»), its Wi-Fi steps and its agent 1.0 steps build a station that does not work. Only its Rufus and installer screens were right, and they are below.
+
+### The USB stick (Rufus)
+
+On any Windows PC, with Rufus (portable, from rufus.ie — nothing to install):
+
+1. Download the netinst image, `debian-13.<x>.<y>-amd64-netinst.iso` (≈ 700 MB), from debian.org/download. Debian 12 (bookworm) netinst is the fallback for hardware 13 refuses.
+2. **Device**: the stick. Check its size against the one in your hand — everything on it is erased.
+3. **Boot selection**: SELECT → the `.iso`.
+4. **Partition scheme** GPT, **Target system** UEFI (non CSM).
+5. START → «Write in ISO Image mode (Recommended)» → OK, and wait for READY.
+
+### The installer, screen by screen
+
+The cable is in before the PC is switched on (a t520 has no radio — «Before you start»). Boot from the stick (the vendor's boot-menu key, F9 on an HP), then:
+
+- **Graphical install.**
+- **Language** English; **location** other → Europe → Ukraine; **locale** United States (`en_US.UTF-8`) — the Ukrainian locale the kiosk needs comes in step 2; **keyboard** American English.
+- **Network**: the wired `enp…` interface, DHCP. If DHCP fails the cable is not in, or the port is dead: fix that and go back, rather than choosing «Do not configure the network at this time» — that path works and is repaired by section 1b, but it is the recovery, not the route.
+- **Hostname** `station-N`, the next free number («Пристрої» lists the PCs that exist); never a trade and never a table code — the site's name for the PC is set on «Пристрої», and the code is the unit's. **Domain** empty. The hostname is final: see «Do not rename the PC after the first start» under «Day-to-day».
+- **Root password**: both fields empty. Root stays locked and the first user gets `sudo`.
+- **Full name** `Prometheya`, **username** `svob`, a long password from the password manager, typed by the person who keeps it there.
+- **Clock**: Kyiv.
+- «Force UEFI installation?» → **Yes**.
+- **Partitioning**: Guided – use entire disk → All files in one partition → Finish partitioning and write changes → **Yes**. No encryption and no LVM, on purpose: a passphrase at boot defeats «after a power failure: power on», and LVM buys nothing on a 15 GB disk.
+- «Scan extra installation media?» → **No**.
+- **Mirror**: Ukraine, `deb.debian.org`; HTTP proxy empty.
+- **Popularity contest** → No.
+- **Software selection**: untick «Debian desktop environment» and «GNOME»; keep «SSH server» and «standard system utilities».
+- **GRUB** onto the internal disk (`/dev/sda` or `/dev/nvme0n1`, never the stick); «Force GRUB installation to the EFI removable media path?» → **Yes** — some thin-client firmware boots only from that path.
+- **Finish**, pull the stick out, and the PC reboots to its login prompt (below).
 
 **Not Ubuntu.** Ubuntu's `chromium` is a snap, and a snap is confined to its user's home: it cannot write a profile under `/var/lib`, so the `--user-data-dir` the kiosk cookie lives in would not work. Debian ships Chromium as an ordinary package at `/usr/bin/chromium`, which is the path the unit names.
 
@@ -98,7 +130,7 @@ a real chance of a brick in exchange for cosmetics. Once step 4 runs, the consol
 kiosk anyway.
 
 **The login prompt is not a failure either.** Until LightDM is installed in step 2 and configured
-in step 4, the PC stops at `station-solder-1 login:` and waits for the administrator account. The
+in step 4, the PC stops at `station-N login:` and waits for the administrator account. The
 automatic login is LightDM's job, not the installer's.
 
 ## 1b. Installed without a network

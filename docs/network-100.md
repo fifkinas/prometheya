@@ -54,7 +54,7 @@ devices — a rule of thumb, read from the Deco app, never assumed.
 `192.168.0.0/24` holds 254 addresses. A hundred stations plus about a hundred phones plus
 printers, access points, switches, tablets and the server are past it.
 
-The network becomes **`192.168.0.0/22`** on the gateway cut-over Saturday (batch М-10). The DHCP
+The network becomes **`192.168.0.0/22`** on the gateway's cut-over day — wave 3 since 03.10.2026, when the RB5009 arrives (the AX53 serves wave 2). The DHCP
 scope widens, every reservation keeps its address, and on the plant `FACTORY_LAN_CIDRS` becomes
 `127.0.0.0/8,::1/128,192.168.0.0/22`. The repo default `FACTORY_NETWORKS` stays `/24` and the
 plant overrides it; `docs/auth.md` records why.

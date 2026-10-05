@@ -421,7 +421,7 @@ The route is `POST /api/v1/admin/printers/{code}/test?unit_qr_mode=native` (or `
 
 Scan each label with the wedge scanner the stations will use, not with a phone: a phone reads almost anything, and the station is the reader that counts.
 
-**Verdict: pending the printer day.**
+**Verdict: not recorded yet.** It is read with the «Що надрукує тест» list above on the owner's printer day, after the И-8 morning (block 1 of the main pushes), and written here as the line «Verdict, {date}: {printer} — {native mode N | bitmap | batteries}, read by {scanner model}». Until then the plant prints native (`UNIT_QR_RENDER` unset, `QR_MODE` 1). The verdict is never assumed: no line goes here that a scanner on the floor did not read.
 
 ### Switching the render mode
 

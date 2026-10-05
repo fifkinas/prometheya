@@ -99,16 +99,21 @@ the reasoning; what a table needs is here.
   are `scripts/station-tablet/install.md`.
 - **Where the three mini-PCs go («Т-5»).** A PC cannot lend its cores to the server — compute does
   not pool across boxes — so the owner's «join them to the server for power» is answered no. They keep three real jobs: one
-  is the warm standby «И-2» needs and nobody has bought (the nightly restore into a stopped stack),
-  one stays the print host for a USB Godex at a table until its printer is a network one (agent 1.1,
-  «Пристрої» knows it), and one is the spare. The ВТК bench is no longer one of their jobs: «Ф-4» (03.10.2026)
+  stays the print host for a USB Godex at a table until its printer is a network one (agent 1.1,
+  «Пристрої» knows it), one is the PC + touch-monitor bench wave 1 measures beside the tablet
+  bench («D11», owner 05.10.2026 — wave 2 is decided on those numbers), and one is the spare.
+  The warm standby «И-2» is not one of them: its 15 GB disk cannot hold the images, a restored
+  database and thirty days of copies, so the owner picked a new box on 04.10.2026
+  (`docs/backups.md` «The second machine (И-2)»). The ВТК bench is no longer one of their jobs: «Ф-4» (03.10.2026)
   makes it a tablet on an arm with one scanner on a stand and the touch verdict, and «П-4»'s
   two-scanner bench waits for the day the tester's count passes about 200 packs a day. The
-  monitors are not bought.
+  monitors are not bought, except the one touch monitor of the D11 bench.
 - **The pilot, owner 27.09.2026.** One tablet, at assembly. Welding and soldering stay on
   their mini-PCs, headless: the person binds by phone at the sticker, the wedge on the PC
-  types into a page nobody sees, an accepted scan reaches the phone's «Стіл» within 30 s
-  and a refused one is silent at the bench.
+  types into a page nobody sees, an accepted scan reaches the phone's «Стіл» within 10 s
+  while the cabinet is on screen (the tab polls every 10 s and stops in a hidden tab), and a
+  refused one is heard at the bench as the refusal tone once the PC has a speaker («СК-1»),
+  silent until then.
 
 ### One bench, eight parts («Ф-2»)
 
@@ -381,7 +386,7 @@ One password unlocks every wall tablet and every station. It lives in the `kiosk
 
 - it is done **between shifts, with the brigadier present**;
 - the brigadier then walks every station and every wall tablet with the new password and the keyboard, and does not leave a station until it shows its table again;
-- the unlock is limited to 10 attempts per 10 minutes **per address**. Each station is its own address, so one round of the floor does not trip it; ten wrong guesses at one PC do («Забагато спроб. Спробуйте пізніше.»).
+- the unlock is limited to 10 attempts per 10 minutes **per address**. Until split DNS is on the plant, every station and tablet opens `https://svarog.net.ua` through the router's hairpin and reaches the server as the one WAN address `95.46.73.84`, so the whole floor shares this bucket and a round of more than ten screens trips it — raise `RATE_LIMIT_STATION_LOGIN` for the round (the pilot-day list below) or do it after split DNS. Once the floor resolves the name to `192.168.0.109`, each station is its own address and only ten wrong guesses at one PC trip it («Забагато спроб. Спробуйте пізніше.»).
 
 The unlock route writes every success and every failure to the journal with the PC's address, since one shared password has no owner to name otherwise.
 
@@ -486,12 +491,12 @@ One `workplaces` row per station, made on the control panel: «Огляд» → 
 
 | Item                                              | Status                  | Note                                                                                                                    |
 | ------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| 3 mini-PCs                                        | bought                  | assembly, welding, soldering (owner, 17.09.2026). Once the tables are tablets («Т-5»): one becomes the И-2 warm standby, one stays the print host for a USB Godex at a table until that table's printer is on the network, one is the spare (and the ВТК bench's PC until that bench is redesigned) |
+| 3 mini-PCs                                        | bought                  | assembly, welding, soldering (owner, 17.09.2026). Once the tables are tablets («Т-5»): one stays the print host for a USB Godex at a table until that table's printer is on the network, one is the PC + touch-monitor bench wave 1 measures («D11», 05.10.2026), one is the spare. The И-2 warm standby is a new box (the owner, 04.10.2026), not one of these |
 | Wired scanner XB-D30                              | bought                  | soldering                                                                                                               |
 | Combo scanner (stationary and handheld)           | bought                  | assembly — moved there for «П-1» (20.09.2026); ВТК gets the spare when its PC arrives                                |
 | Handheld scanner                                  | bought                  | welding                                                                                                                 |
-| 3 monitors and mounts                             | not bought              | the table is a tablet («Т», owner, 27.09.2026) — the rows below                                                         |
-| A tablet for the assembly table (the pilot)       | to buy                  | a used Galaxy Tab A11+ 6/128, SM-X230, ≈ ₴6,000–6,500 on 27.09.2026 (the buyer's checklist: the cycle count, battery protection present, OTG with a keyboard, a tight port, no pits on the glass); new ≈ ₴10,300–11,100 |
+| 3 monitors and mounts                             | not bought              | the table is a tablet («Т», owner, 27.09.2026) — the rows below. One touch monitor and an arm are wave 1's, for the D11 PC bench (≈ ₴6–9k, an estimate, priced before buying) |
+| A tablet for the assembly table (the pilot)       | to buy                  | Galaxy Tab A11+ 6/128, SM-X230. Re-priced 03.10.2026: no used unit was left; the owner picked a US-import dealer in Shostka, ₴9,500 (ask about Knox Guard / MDM, the exact model, the warranty; run the Device Owner command on day one). The buyer's checklist still holds: the cycle count, battery protection present, OTG with a keyboard, a tight port, no pits on the glass |
 | Its locked metal box and a VESA tilt bracket      | to buy                  | ≈ ₴2,400 for the box (ask about VESA and the lock before paying), the bracket ≈ ₴500 (an estimate)                       |
 | A USB-C PD hub and a 25 W charger                 | to buy                  | Ugreen CM511 ₴845–1,469, Samsung 25 W ₴979 — whether the hub charges and carries the scanner at once is measured on the bench |
 | Three tempered-glass protectors                   | to buy                  | ≈ ₴600 (an estimate); two stay in the brigadier's drawer                                                                   |
