@@ -283,7 +283,10 @@ header: one line, never money — `production_service._seat_clock` drops
 turned on by a `MANAGE_WAREHOUSE` holder on «Склад» («Списання за скануванням на
 збиранні», `PUT /director/warehouse-settings`, a journal row under «Склад»). The
 sentence beside it is the condition: the shelf is counted first, or the
-write-off starts from a wrong number. Nobody else flips it; a deploy never does.
+write-off starts from a wrong number. A warning line under it, while it is off,
+says when: «Вмикайте до першого скану дня» — the scan takes only the packs
+scanned after the switch, so packs assembled earlier that day are written off by
+nobody. Nobody else flips it; a deploy never does.
 
 **What the scan does** (`services/scan_write_off.write_off_unit`, inside
 `production_service.record_scan`'s transaction). On the `assembled` scan, and

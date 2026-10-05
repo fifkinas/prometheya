@@ -57,6 +57,36 @@ describe('ScanWriteOffCard — the write-off by scan («У-7»)', () => {
         expect(toggle).toBeChecked();
     });
 
+    it('says to turn it on before the first scan of the day, and stops saying it once on', async () => {
+        vi.mocked(directorApi.putWarehouseSettings).mockResolvedValue({
+            auto_spend_by_scan: true,
+        });
+        renderCard(true);
+
+        const toggle = await screen.findByRole('switch');
+        await waitFor(() => expect(toggle).toBeEnabled());
+        expect(
+            screen.getByText(
+                'Вмикайте до першого скану дня: паки, зібрані до перемикання, скан уже не спише.',
+            ),
+        ).toBeInTheDocument();
+
+        await userEvent.click(toggle);
+
+        await waitFor(() => expect(toggle).toBeChecked());
+        expect(screen.queryByText(/Вмикайте до першого скану дня/)).toBeNull();
+    });
+
+    it('draws no timing line while the settings are unread', async () => {
+        vi.mocked(directorApi.getWarehouseSettings).mockRejectedValue(new Error('down'));
+        renderCard(true);
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Не вдалося прочитати налаштування складу',
+        );
+        expect(screen.queryByText(/Вмикайте до першого скану дня/)).toBeNull();
+    });
+
     it('shows the switch to a reader without letting them flip it', async () => {
         renderCard(false);
 
