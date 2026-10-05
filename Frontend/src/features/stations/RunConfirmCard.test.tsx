@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import RunConfirmCard from './RunConfirmCard';
 import { checkRows, labelsAfterVerb, pointsWord, type RunSubject } from './runSubject';
+import { useWedgeScanner } from './useWedgeScanner';
 
 vi.mock('@/features/catalog-media/ModelViewer', () => ({
     default: ({ url }: { url: string }) => <div data-testid="model-viewer">{url}</div>,
@@ -156,5 +157,42 @@ describe('RunConfirmCard', () => {
         await user.click(screen.getByRole('button', { name: 'Ні, інший виріб' }));
 
         expect(onDismiss).toHaveBeenCalledOnce();
+    });
+
+    it('reads a pack scanned into the quantity as a scan and puts the number back («СК-6»)', () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-10-05T08:00:00Z'));
+        const onScan = vi.fn();
+        function Bench() {
+            const { fieldKeyDown } = useWedgeScanner({ enabled: true, onScan });
+            return (
+                <RunConfirmCard
+                    subject={SUBJECT}
+                    printing={false}
+                    error={null}
+                    onPrint={vi.fn()}
+                    onDismiss={vi.fn()}
+                    fieldKeyDown={fieldKeyDown}
+                />
+            );
+        }
+        render(<Bench />);
+        const quantity = screen.getByLabelText('Кількість етикеток');
+        fireEvent.change(quantity, { target: { value: '12' } });
+        quantity.focus();
+
+        // What a browser does with a wedge in a focused field: every key lands.
+        for (const key of '0000000017') {
+            fireEvent.keyDown(quantity, { key });
+            fireEvent.change(quantity, {
+                target: { value: `${(quantity as HTMLInputElement).value}${key}` },
+            });
+        }
+        fireEvent.keyDown(quantity, { key: 'Enter' });
+
+        expect(onScan).toHaveBeenCalledWith('0000000017', { slow: false });
+        expect(quantity).toHaveValue('12');
+        expect(quantity).not.toHaveFocus();
+        vi.useRealTimers();
     });
 });

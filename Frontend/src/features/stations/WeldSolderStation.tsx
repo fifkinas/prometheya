@@ -97,8 +97,9 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
         scan.mutate({ serial, source, seq: lastSent.current });
     };
 
-    const { fieldKeyDown } = useWedgeScanner({
+    const { fieldKeyDown, notice } = useWedgeScanner({
         enabled: true,
+        notices: true,
         onScan: (serial) => {
             // A table sticker («О-4») and a badge («Т-1») are the station's
             // own business: a child subscribes to the document before its
@@ -115,7 +116,7 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
 
     return (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-            <LastScanFeedback feedback={feedback} lastScan={view.last_scan} />
+            <LastScanFeedback feedback={feedback} lastScan={view.last_scan} notice={notice} />
 
             <div className="flex min-w-0 flex-col gap-4">
                 {/* `today.printed` is plant-wide and the stage count is this

@@ -35,7 +35,7 @@ exception to «no prefix» is the ВТК defect scanner of «Ф-4», the day it 
 
 The plan leaves the handheld to «welding _or_ the runner, not both». It goes to **welding** for the pilot: nothing in the product has a runner's screen yet — the API accepts `source: "handheld"`, but no page sends it — and without it welding is the one scanning table with no scanner at all.
 
-**How a scanner must be set up.** USB keyboard (HID) mode, no prefix, an Enter (CR) suffix, QR enabled. The page reads it at document level (`features/stations/useWedgeScanner.ts`): keys less than 120 ms apart that end in Enter, at least six characters, are a scan; the same serial again within 1.5 s is the trigger held too long and is dropped. A key aimed at a text field is a person typing and is left to the field. The payload of a `unit_qr` is the bare ten digits (`docs/printing.md`, «Unit QR label»), so what arrives must be exactly ten digits and an Enter — the acceptance test is a printed label, read by each of the three models at bench distance.
+**How a scanner must be set up.** USB keyboard (HID) mode, no prefix, an Enter (CR) suffix, QR enabled. The page reads it at document level (`features/stations/useWedgeScanner.ts`): keys that end in Enter, at least six characters, none more than 400 ms after the one before, are a scan. **Since «СК-6» (05.10.2026)** a burst whose longest pause is over 120 ms is still taken, and the station names the scanner slow under the result — «Сканер повільний — перевірте кабель або USB-хаб»: the pack went through, and the cable, the hub or the Bluetooth link is what needs a look. Two to five characters that end in Enter are a scanner that lost part of a label: nothing is sent, the Enter goes nowhere, and the station says «Код закороткий: 4 символи, не 10 — відскануйте етикетку ще раз» above the scan before it; a single key and Enter is a person and is left alone. Either line stays until the next scan. The same serial again within 1.5 s is the trigger held too long and is dropped. A key aimed at a text field is a person typing and is left to the field, under the strict 120 ms rule — a person types slower than any scanner; a field that catches a whole scan anyway (the run quantity on assembly, the typed serial on welding and soldering) hands it to the station as a scan, puts its own value back and lets go of the focus. The payload of a `unit_qr` is the bare ten digits (`docs/printing.md`, «Unit QR label»), so what arrives must be exactly ten digits and an Enter — the acceptance test is a printed label, read by each of the three models at bench distance.
 
 **Typing a number instead of scanning it.** Welding and soldering have «Ввести серійний номер вручну» for a label too scuffed to read. **Assembly has no such field and is not getting one**: the numbers it scans came off its own printer seconds earlier, two hundred of them are listed on the screen beside the scanner, and the repair for a label that will not read is «Передрукувати», not a typed digit. **Since «М-16» (19.09.2026) the unit label on the 30 × 20 roll carries the symbol and no digits**, so a code that is torn or rubbed off has no number to read out — it is found in the run that made it, not on the pack: the assembly station's «щойно надруковано» list, the phone's «Стіл» tab, or `label_runs` for a run from an earlier day. On the 65 × 20 and 58 × 40 rolls the serial is still printed beside the symbol. Such an event is recorded with `source: "manual"` and the table it was typed at, credited to whoever holds the table, and counted like a scan everywhere: «Звірка»'s rows, the bind rate, the people board, a person's day counts and the norms. The one `manual` event the reads leave out is a desk decision: a defect marked on the panel (`mark_defect`), which has no table and is written under the name of whoever marked it. `_AT_A_TABLE` in `services/production_reads.py` draws that line once for the board, the people board and the bind rate, `worker_day` applies the same test to a person's day counts, and the module docstring gives the reasons.
 
@@ -228,7 +228,8 @@ shows «Замір пілоту — сьогодні» under every tablet.
   those (`classifyScan`). The text never leaves the page. The bursts ride the next beat; a
   beat that fails hands them to the one after.
 - **Why a meter and not the scan hook.** The hook drops a burst with a pause over
-  `WEDGE_GAP_MS` without a word — and a dropped burst is exactly what number 2 asks about;
+  `WEDGE_SLOW_GAP_MS` (400 ms) and takes one over `WEDGE_GAP_MS` (120 ms) with no more than
+  a warning («СК-6») — and both are exactly what number 2 asks about;
   three hooks on one page (homing, the badge seat, the station's own kind) would count one
   burst three times; and a PC does not beat. So the meter hears every burst, delivered or
   not, once. *Deviation from the design of 05.10.2026, which put `{len, max_gap_ms, at}` on
@@ -245,8 +246,12 @@ shows «Замір пілоту — сьогодні» under every tablet.
   пропущено 3 з 480 щохвилинних сигналів з 08:00» — a silence between two beats counts the
   beats that should have come inside it (`pilot_meter.missed_in`).
 - **Good** is a shape the plant prints (serial, badge, table) with every pause under 120 ms
-  — the hook's own rule. A wedge that types a 150 ms pause reads «ні» here and produced
-  nothing on the station page.
+  — a healthy wedge's rule. Since «СК-6» a wedge that types a 150 ms pause is taken on the
+  station page with «Сканер повільний» under the result and still reads «ні» here; one over
+  400 ms produces nothing on the page. **The slowest pause a tablet reports is what decides
+  the 400 ms ceiling behind Android's USB stack:** if the pilot's slowest whole scan stays
+  under it, nothing changes; if it does not, `WEDGE_SLOW_GAP_MS` moves to the number read
+  here, never to a guess.
 
 ## Every device on the site («С»)
 

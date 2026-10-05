@@ -1,15 +1,47 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, renderHook } from '@testing-library/react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { act, fireEvent, renderHook } from '@testing-library/react';
 
-import { useWedgeScanner, WEDGE_GAP_MS, WEDGE_REPEAT_MS } from './useWedgeScanner';
+import {
+    useWedgeScanner,
+    WEDGE_GAP_MS,
+    WEDGE_REPEAT_MS,
+    WEDGE_SLOW_GAP_MS,
+    type WedgeScanner,
+} from './useWedgeScanner';
 
 /**
- * A scanner's burst: every key in the same instant, then Enter. Returns what
- * dispatching the Enter returned — false when the hook prevented its default.
+ * A scanner's burst: every key `gapMs` after the one before, then Enter.
+ * Returns what dispatching the Enter returned — false when a hook prevented
+ * its default.
  */
-function burst(text: string, target: Element = document.body): boolean {
-    for (const key of text) fireEvent.keyDown(target, { key });
+function burst(text: string, target: Element = document.body, gapMs = 0): boolean {
+    for (const key of text) {
+        fireEvent.keyDown(target, { key });
+        if (gapMs > 0) vi.advanceTimersByTime(gapMs);
+    }
     return fireEvent.keyDown(target, { key: 'Enter' });
+}
+
+/** One key into a field's onKeyDown, the way React hands it over. */
+function fieldKey(
+    scanner: WedgeScanner,
+    input: HTMLInputElement,
+    key: string,
+    restore: (before: string) => void,
+) {
+    const event = {
+        key,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        currentTarget: input,
+        preventDefault: vi.fn(),
+    };
+    act(() => {
+        scanner.fieldKeyDown(event as unknown as ReactKeyboardEvent<HTMLInputElement>, restore);
+    });
+    return event;
 }
 
 beforeEach(() => {
@@ -31,7 +63,7 @@ describe('useWedgeScanner', () => {
         const enterWentThrough = burst('0000000017');
 
         expect(onScan).toHaveBeenCalledTimes(1);
-        expect(onScan).toHaveBeenCalledWith('0000000017');
+        expect(onScan).toHaveBeenCalledWith('0000000017', { slow: false });
         // The Enter must not press whatever button still holds the focus.
         expect(enterWentThrough).toBe(false);
 
@@ -41,18 +73,60 @@ describe('useWedgeScanner', () => {
         expect(onScan).toHaveBeenCalledTimes(1);
     });
 
-    it('never reads slow typing as a scan', () => {
+    it('takes a burst with 150 ms pauses as a scan, and names the scanner slow («СК-6»)', () => {
         const onScan = vi.fn();
-        renderHook(() => useWedgeScanner({ enabled: true, onScan }));
+        const { result } = renderHook(() =>
+            useWedgeScanner({ enabled: true, onScan, notices: true }),
+        );
 
-        for (const key of '0000000017') {
-            fireEvent.keyDown(document.body, { key });
-            vi.advanceTimersByTime(WEDGE_GAP_MS + 30);
-        }
-        const enterWentThrough = fireEvent.keyDown(document.body, { key: 'Enter' });
+        const enterWentThrough = burst('0000000017', document.body, 150);
+
+        expect(onScan).toHaveBeenCalledWith('0000000017', { slow: true });
+        expect(enterWentThrough).toBe(false);
+        expect(result.current.notice).toEqual({ kind: 'slow' });
+
+        // The next scan at a scanner's own pace takes the word back.
+        vi.advanceTimersByTime(WEDGE_REPEAT_MS);
+        burst('0000000025');
+        expect(onScan).toHaveBeenLastCalledWith('0000000025', { slow: false });
+        expect(result.current.notice).toBeNull();
+    });
+
+    it('never reads pauses over 400 ms as a scan', () => {
+        const onScan = vi.fn();
+        renderHook(() => useWedgeScanner({ enabled: true, onScan, notices: true }));
+
+        const enterWentThrough = burst('0000000017', document.body, WEDGE_SLOW_GAP_MS + 30);
 
         expect(onScan).not.toHaveBeenCalled();
         expect(enterWentThrough).toBe(true);
+    });
+
+    it('names a burst of two to five characters too short, and lets one key and an Enter pass', () => {
+        const onScan = vi.fn();
+        const { result } = renderHook(() =>
+            useWedgeScanner({ enabled: true, onScan, notices: true }),
+        );
+
+        const shortEnter = burst('0017');
+        expect(onScan).not.toHaveBeenCalled();
+        expect(result.current.notice).toEqual({ kind: 'short', length: 4 });
+        // A scanner that lost half a label must not press «Готово» with the rest.
+        expect(shortEnter).toBe(false);
+
+        vi.advanceTimersByTime(WEDGE_SLOW_GAP_MS + 1);
+        expect(burst('7')).toBe(true);
+        expect(result.current.notice).toEqual({ kind: 'short', length: 4 });
+    });
+
+    it('keeps no notice for a hook that did not ask for one', () => {
+        const { result } = renderHook(() => useWedgeScanner({ enabled: true, onScan: vi.fn() }));
+
+        burst('0017');
+        expect(result.current.notice).toBeNull();
+        vi.advanceTimersByTime(WEDGE_SLOW_GAP_MS + 1);
+        burst('0000000017', document.body, 150);
+        expect(result.current.notice).toBeNull();
     });
 
     it('leaves keys typed into a field to the field', () => {
@@ -66,6 +140,44 @@ describe('useWedgeScanner', () => {
         expect(onScan).not.toHaveBeenCalled();
         expect(enterWentThrough).toBe(true);
         input.remove();
+    });
+
+    it('hands a burst caught in a field to every hook on the page, the field put back', () => {
+        const station = vi.fn();
+        const badge = vi.fn();
+        const owner = renderHook(() => useWedgeScanner({ enabled: true, onScan: station }));
+        renderHook(() => useWedgeScanner({ enabled: true, onScan: badge }));
+        const input = document.createElement('input');
+        input.value = '12';
+        document.body.appendChild(input);
+        const restore = vi.fn();
+
+        for (const key of '0000000000000000000000017')
+            fieldKey(owner.result.current, input, key, restore);
+        const enter = fieldKey(owner.result.current, input, 'Enter', restore);
+
+        expect(enter.preventDefault).toHaveBeenCalled();
+        expect(restore).toHaveBeenCalledWith('12');
+        expect(station).toHaveBeenCalledWith('0000000000000000000000017', { slow: false });
+        expect(badge).toHaveBeenCalledWith('0000000000000000000000017', { slow: false });
+        input.remove();
+    });
+
+    it('keeps the strict 120 ms rule in a field: slow typing there is a person', () => {
+        const onScan = vi.fn();
+        const { result } = renderHook(() => useWedgeScanner({ enabled: true, onScan }));
+        const input = document.createElement('input');
+        const restore = vi.fn();
+
+        for (const key of '0000000017') {
+            fieldKey(result.current, input, key, restore);
+            vi.advanceTimersByTime(WEDGE_GAP_MS + 30);
+        }
+        const enter = fieldKey(result.current, input, 'Enter', restore);
+
+        expect(onScan).not.toHaveBeenCalled();
+        expect(enter.preventDefault).not.toHaveBeenCalled();
+        expect(restore).not.toHaveBeenCalled();
     });
 
     it('sends the same serial twice inside 1.5 s only once', () => {

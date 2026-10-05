@@ -16,10 +16,14 @@ test('assembly prints one label per unit on the MOCK printer, and a reprint keep
     await expect(page.getByText(seed.battery.name).first()).toBeVisible();
 
     await page.getByLabel('Кількість етикеток').fill(String(QUANTITY));
+    // Since «У-4a» the run prints only after every fact on the card is ticked.
+    const checks = page.getByRole('group', { name: 'Звірте з тим, що на столі' });
+    for (const box of await checks.getByRole('checkbox').all()) await box.check();
     const created = page.waitForResponse(
         (r) => r.request().method() === 'POST' && r.url().endsWith('/api/v1/production/units'),
     );
-    await page.getByRole('button', { name: `Друк ${String(QUANTITY)} етикеток` }).click();
+    // Three takes «етикетки», not «етикеток».
+    await page.getByRole('button', { name: `Друкувати ${String(QUANTITY)} етикетки` }).click();
     const createdResponse = await created;
     expect(createdResponse.status()).toBe(200);
     const batch = (

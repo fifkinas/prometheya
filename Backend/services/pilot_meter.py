@@ -14,8 +14,9 @@ the longest pause between two of its keys, the moment, and its shape -- a
 serial, a badge, a table sticker, or none of those. The text itself never
 leaves the page.
 
-The meter is not the scan hook. The hook drops a burst with a pause over 120 ms
-without a word, and a dropped burst is exactly what this measure is for; the
+The meter is not the scan hook. Since «СК-6» the hook takes a burst with a
+pause up to 400 ms and names a pause over 120 ms slow on the station, and it
+drops anything slower; both are exactly what this measure is for, and the
 meter hears every burst, delivered or not.
 
 **Where it lives.** Redis, two sorted sets per tablet scored by the moment and
@@ -36,8 +37,10 @@ from core.logger import logger
 from core.redis_client import redis_client
 from core.timeutils import KYIV_TZ, start_of_day_kyiv
 
-# `useWedgeScanner.ts` WEDGE_GAP_MS: a pause longer than this between two keys
-# is a burst the scan hook drops. Kept in step by hand.
+# `useWedgeScanner.ts` WEDGE_GAP_MS: a healthy wedge keeps every pause under
+# this. Since «СК-6» the hook still takes a slower burst (up to its
+# WEDGE_SLOW_GAP_MS, 400) with a warning, but «good» here stays the healthy
+# rule: a slow scan is a cable or a hub to look at. Kept in step by hand.
 WEDGE_GAP_MS = 120
 # «Десять з десяти» -- the pilot's acceptance reads the last ten bursts.
 RECENT_BURSTS = 10
@@ -192,7 +195,8 @@ def summarise_bursts(bursts: Iterable[Burst]) -> dict:
         "recent": len(recent),
         "recent_good": sum(1 for b in recent if b.good),
         # The longest pause inside any burst today: how close the scanner runs
-        # to the hook's 120 ms, which «good» alone cannot say.
+        # to the healthy 120 ms and to the hook's 400 ms ceiling («СК-6»),
+        # which «good» alone cannot say.
         "slowest_gap_ms": max((b.max_gap_ms for b in rows), default=None),
         "not_whole": sum(1 for b in rows if b.shape == "other"),
     }

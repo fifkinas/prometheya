@@ -1,7 +1,7 @@
 """The pilot's instrument («СК-3», 05.10.2026): bursts and beats read off the server.
 
 What these tests hold the code to: a malformed burst is dropped and the beat is
-kept; «good» is a shape the plant prints under the hook's 120 ms; the last ten
+kept; «good» is a shape the plant prints under a healthy wedge's 120 ms; the last ten
 are the last ten by the moment; a silence counts the beats that should have
 come inside it; the panel reads today in Kyiv, not the last 24 hours; Redis down
 costs the measure and never the beat, and the panel says so instead of zeros.
@@ -93,7 +93,7 @@ def test_the_last_ten_are_the_last_ten_by_the_moment():
 
 def test_good_is_a_printed_shape_under_the_hooks_pause():
     assert Burst(0, 10, 119, "serial").good
-    assert not Burst(0, 10, 120, "serial").good, "120 ms is the hook's own refusal"
+    assert not Burst(0, 10, 120, "serial").good, "120 ms is where the hook calls a scanner slow"
     assert not Burst(0, 5, 3, "other").good
     summary = pilot_meter.summarise_bursts(
         [Burst(1, 25, 4, "badge"), Burst(2, 5, 3, "other"), Burst(3, 27, 9, "table")]

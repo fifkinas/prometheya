@@ -49,11 +49,25 @@ export interface Place {
 export interface SeedState {
     kiosk_password: string;
     battery: { id: number; name: string };
-    workplaces: Record<'weld' | 'solder' | 'assembly' | 'bind' | 'print' | 'take', Place>;
+    workplaces: Record<
+        | 'weld'
+        | 'solder'
+        | 'assembly'
+        | 'bind'
+        | 'print'
+        | 'take'
+        | 'badge'
+        | 'testing'
+        | 'vtk_weld'
+        | 'vtk_solder',
+        Place
+    >;
     people: Record<
-        'admin' | 'welder' | 'holder' | 'taker' | 'reader' | 'assembler' | 'seeker',
+        'admin' | 'welder' | 'holder' | 'taker' | 'reader' | 'assembler' | 'seeker' | 'badged',
         Person
     >;
+    /** The 25 digits each badge carries, as the sticker would («СК-6»). */
+    badges: Record<'badged', string>;
 }
 
 /**

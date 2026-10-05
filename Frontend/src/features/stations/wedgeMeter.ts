@@ -6,12 +6,14 @@ import { isEditableTarget } from './useWedgeScanner';
  * the scanner typed looked like, sent to the server with the tablet's beat.
  *
  * The scan hook (`useWedgeScanner`) cannot be this instrument. It starts its
- * buffer over after a 120 ms pause and drops what does not end as a label, so
- * a scanner that types too slowly through an Android OTG hub produces nothing
- * and says nothing — and that silence is exactly the pilot's second number
- * («ten of ten serials whole, under 120 ms»). Three hook instances also run at
- * once on a station page (homing, the badge seat, the work screen), so their
- * own counts would triple.
+ * buffer over after a 400 ms pause, takes a burst slower than 120 ms only with
+ * a warning («СК-6») and drops what does not end as a label, so what a
+ * scanner behind an Android OTG hub really types is not what the hook
+ * delivers — and that gap is exactly the pilot's second number («ten of ten
+ * serials whole, under 120 ms»), and the slowest pause read here is what says
+ * whether 400 ms is the right ceiling. Three hook instances also run at once
+ * on a station page (homing, the badge seat, the work screen), so their own
+ * counts would triple.
  *
  * So one listener per page, started by the tablet's beat and only on a tablet:
  * a burst here runs from its first key to Enter, and only a second of silence

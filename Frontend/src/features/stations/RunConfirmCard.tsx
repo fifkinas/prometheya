@@ -19,6 +19,7 @@ import {
     QUANTITY_INPUT,
     STEPPER_BUTTON,
 } from './stationStyles';
+import type { WedgeScanner } from './useWedgeScanner';
 
 interface RunConfirmCardProps {
     subject: RunSubject;
@@ -27,6 +28,11 @@ interface RunConfirmCardProps {
     error: string | null;
     onPrint: (quantity: number) => void;
     onDismiss: () => void;
+    /**
+     * The station's scanner, for the quantity field («СК-6»): a pack scanned
+     * while the field holds the focus is a scan, and the quantity is put back.
+     */
+    fieldKeyDown?: WedgeScanner['fieldKeyDown'] | undefined;
 }
 
 /**
@@ -52,6 +58,7 @@ export default function RunConfirmCard({
     error,
     onPrint,
     onDismiss,
+    fieldKeyDown,
 }: RunConfirmCardProps) {
     const rows = checkRows(subject);
     // Keyed by the row's own words, not its place: a poll that brings the
@@ -153,6 +160,10 @@ export default function RunConfirmCard({
                         onChange={(e) =>
                             setQuantityText(e.target.value.replace(/\D/g, '').slice(0, 3))
                         }
+                        // A field takes keys the document listener leaves
+                        // alone, and a serial scanned here was typed into the
+                        // quantity without a word until «СК-6».
+                        onKeyDown={(e) => fieldKeyDown?.(e, setQuantityText)}
                     />
                     <button
                         type="button"

@@ -140,3 +140,52 @@ describe('LastScanFeedback — the scan card («У-4»)', () => {
         expect(screen.queryByText(/Інший виріб/)).not.toBeInTheDocument();
     });
 });
+
+describe("LastScanFeedback — the scanner's own word («СК-6»)", () => {
+    const SLOW = 'Сканер повільний — перевірте кабель або USB-хаб';
+
+    it('names a slow scanner under the accepted scan', () => {
+        render(
+            <LastScanFeedback
+                feedback={accepted('welded', CARD)}
+                lastScan={null}
+                notice={{ kind: 'slow' }}
+            />,
+        );
+
+        expect(screen.getByText(SLOW)).toBeInTheDocument();
+        expect(screen.getByText('Перевірте: той самий виріб?')).toBeInTheDocument();
+    });
+
+    it('names a short burst above the scan before it, with the count declined', () => {
+        const { rerender } = render(
+            <LastScanFeedback
+                feedback={accepted('welded', CARD)}
+                lastScan={null}
+                notice={{ kind: 'short', length: 4 }}
+            />,
+        );
+        expect(
+            screen.getByText('Код закороткий: 4 символи, не 10 — відскануйте етикетку ще раз'),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(SLOW)).not.toBeInTheDocument();
+
+        rerender(
+            <LastScanFeedback
+                feedback={null}
+                lastScan={null}
+                notice={{ kind: 'short', length: 5 }}
+            />,
+        );
+        expect(
+            screen.getByText('Код закороткий: 5 символів, не 10 — відскануйте етикетку ще раз'),
+        ).toBeInTheDocument();
+    });
+
+    it('says nothing of the scanner without a notice', () => {
+        render(<LastScanFeedback feedback={accepted('welded', CARD)} lastScan={null} />);
+
+        expect(screen.queryByText(SLOW)).not.toBeInTheDocument();
+        expect(screen.queryByText(/Код закороткий/)).not.toBeInTheDocument();
+    });
+});

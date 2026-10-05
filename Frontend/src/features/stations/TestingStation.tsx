@@ -91,8 +91,9 @@ export default function TestingStation({ code, view }: TestingStationProps) {
             void queryClient.invalidateQueries({ queryKey: productionKeys.station(code) }),
     });
 
-    useWedgeScanner({
+    const { notice } = useWedgeScanner({
         enabled: true,
+        notices: true,
         onScan: (serial) => {
             // A table sticker («О-4») and a badge («Т-1») are the station's
             // own business: a child subscribes to the document before its
@@ -153,7 +154,7 @@ export default function TestingStation({ code, view }: TestingStationProps) {
                     </section>
                 )}
 
-                <LastScanFeedback feedback={feedback} lastScan={view.last_scan} />
+                <LastScanFeedback feedback={feedback} lastScan={view.last_scan} notice={notice} />
             </div>
 
             <div className="flex min-w-0 flex-col gap-4">

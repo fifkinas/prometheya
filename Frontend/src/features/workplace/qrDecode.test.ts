@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import jsQR from 'jsqr';
 import { describe, expect, it } from 'vitest';
 
+import { classifyScan } from '@/features/stations/scans';
 import { decodeRgba } from './qrDecode';
-import { readTableCode } from './scannedCode';
+import { readSerial, readTableCode } from './scannedCode';
 
 /**
  * The fallback decoder on a real sticker, not a mock («П-10»).
@@ -44,6 +45,33 @@ describe('decodeRgba', () => {
 
         expect(text).toBe('https://svarog.net.ua/w/s4_8');
         expect(readTableCode(text ?? '')).toEqual({ code: 's4_8' });
+    });
+
+    // The two 30 × 20 labels a station scans («СК-6»), drawn by the backend's
+    // own `render_items` at 8 dots a millimetre and kept dot for dot: the unit
+    // label's tight layout (`unit_qr_items`, 5 dots a module) and the badge
+    // (`badge_items`, 4 dots a module, a made-up code and name).
+    it('reads the 30 × 20 unit label as a serial', () => {
+        const { data, width, height } = readPgm(
+            readFileSync(join(process.cwd(), 'src/features/workplace/unit-30x20.fixture.pgm')),
+        );
+
+        const text = decodeRgba(jsQR, data, width, height);
+
+        expect(text).toBe('0000000174');
+        expect(readSerial(text ?? '')).toEqual({ serial: '0000000174' });
+        expect(classifyScan(text ?? '')).toEqual({ kind: 'serial', serial: '0000000174' });
+    });
+
+    it('reads the 30 × 20 badge as a badge', () => {
+        const { data, width, height } = readPgm(
+            readFileSync(join(process.cwd(), 'src/features/workplace/badge-30x20.fixture.pgm')),
+        );
+
+        const text = decodeRgba(jsQR, data, width, height);
+
+        expect(text).toBe('4817302956184730295618473');
+        expect(classifyScan(text ?? '').kind).toBe('badge');
     });
 
     it('answers null for a frame with no symbol in it', () => {

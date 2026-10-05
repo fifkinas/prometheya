@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 
 import type { ScanEvent, ScanResult } from '@/api/production.api';
 import { Card } from '@/components/ui';
+import { plural } from '@/lib/plural';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import BatteryPreview from './BatteryPreview';
 import { FEEDBACK_SERIAL, TONE_TEXT, type FeedbackTone } from './stationStyles';
+import type { ScannerNotice } from './useWedgeScanner';
 
 /**
  * What the station last heard back, in this session.
@@ -102,6 +104,13 @@ function shownOf(feedback: StationFeedback | null, lastScan: ScanEvent | null): 
 interface LastScanFeedbackProps {
     feedback: StationFeedback | null;
     lastScan: ScanEvent | null;
+    /** The scanner's own word about the last burst («СК-6»). */
+    notice?: ScannerNotice | null | undefined;
+}
+
+function shortText(length: number): string {
+    const word = plural(length, 'символ', 'символи', 'символів');
+    return `Код закороткий: ${length} ${word}, не 10 — відскануйте етикетку ще раз`;
 }
 
 /**
@@ -118,8 +127,19 @@ interface LastScanFeedbackProps {
  * article, so the picture after pack N is the reference for pack N + 1. When
  * the article differs from the scan before, a band says which two, and it
  * stays until the next scan.
+ *
+ * Since «СК-6» (05.10.2026) the scanner has a word of its own here. A burst
+ * of two to five characters is a scanner that lost part of a label, and the
+ * band that says so stands first, because the serial under it is the scan
+ * before; a burst with a pause over 120 ms is accepted and named slow under
+ * the server's sentence, because the pack went through and the cable or the
+ * hub is what needs a look. Either stays until the next scan.
  */
-export default function LastScanFeedback({ feedback, lastScan }: LastScanFeedbackProps) {
+export default function LastScanFeedback({
+    feedback,
+    lastScan,
+    notice = null,
+}: LastScanFeedbackProps) {
     const [fadedAt, setFadedAt] = useState<number | null>(null);
 
     useEffect(() => {
@@ -137,6 +157,11 @@ export default function LastScanFeedback({ feedback, lastScan }: LastScanFeedbac
         <Card padding="lg" className="flex flex-col gap-3">
             <section role="status" aria-atomic="true" className="flex flex-col gap-3">
                 <span className="overline">Останнє сканування</span>
+                {notice?.kind === 'short' && (
+                    <p className="rounded-2xl bg-danger/10 px-4 py-3 text-xl font-semibold text-danger">
+                        {shortText(notice.length)}
+                    </p>
+                )}
                 {shown ? (
                     <>
                         <span
@@ -166,6 +191,11 @@ export default function LastScanFeedback({ feedback, lastScan }: LastScanFeedbac
                         {shown.message && (
                             <p className={`text-2xl font-semibold ${TONE_TEXT[shown.tone]}`}>
                                 {shown.message}
+                            </p>
+                        )}
+                        {notice?.kind === 'slow' && (
+                            <p className="rounded-2xl bg-warning/10 px-4 py-3 text-xl font-semibold text-warning">
+                                Сканер повільний — перевірте кабель або USB-хаб
                             </p>
                         )}
                         {accepted?.changedFrom && (

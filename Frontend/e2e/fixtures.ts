@@ -51,7 +51,8 @@ export async function unlockStation(page: Page, code: string, password: string):
 
 /**
  * A barcode scanner in keyboard-wedge mode: the digits, then Enter, all well
- * inside the 120 ms gap `useWedgeScanner` allows between two keys.
+ * inside the 120 ms a healthy scanner keeps between two keys, so the station
+ * takes it without calling the scanner slow («СК-6»).
  */
 export async function wedgeScan(page: Page, serial: string): Promise<void> {
     await page.keyboard.type(serial);

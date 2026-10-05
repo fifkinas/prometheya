@@ -192,8 +192,9 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
         },
     });
 
-    useWedgeScanner({
+    const { fieldKeyDown, notice } = useWedgeScanner({
         enabled: true,
+        notices: true,
         onScan: (serial) => {
             // A table sticker («О-4») and a badge («Т-1») are the station's
             // own business: the homing and seat hooks read the same burst,
@@ -285,7 +286,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                 this bench, so it reads the way it does at welding and
                 soldering: the last pack large, the day beside it. */}
             <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-                <LastScanFeedback feedback={feedback} lastScan={view.last_scan} />
+                <LastScanFeedback feedback={feedback} lastScan={view.last_scan} notice={notice} />
                 <div className="flex min-w-0 flex-col gap-4">
                     <StatCard
                         label={`${eventStageLabel('assembled')} на цьому столі сьогодні`}
@@ -412,6 +413,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                 })
                             }
                             onDismiss={dismiss}
+                            fieldKeyDown={fieldKeyDown}
                         />
                     ) : (
                         <Card padding="lg">
