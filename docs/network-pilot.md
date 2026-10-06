@@ -45,6 +45,12 @@ Chosen: **TP-Link Deco X50, 3-pack** (Wi-Fi 6 AX3000, three gigabit ports per no
 the day it is out of stock is the **Deco X20 3-pack** (two ports per node, which the TL-SG108
 covers).
 
+Where a node stands: 1.5–2 m above the floor, in line of sight of the node it chains to, never
+behind or inside a metal rack. Spot welding is noisy on 5 GHz, so the welding zone's node is
+accepted by the ping test from a welding bench while the welder works, not by its position alone.
+(Moved 06.10.2026 from the retired owner page «Корзина пилота QR»; nothing else on that page
+outlived the cart of 23.09.2026.)
+
 Rejected, and why: three consumer routers in client/WISP mode (they break reservation by MAC);
 MikroTik station-bridges (RouterOS on both ends and CAPsMAN, about ₴20,600 against ₴12,600, and
 more configuration than a one-day prototype earns — that family is the hundred-point core, named
