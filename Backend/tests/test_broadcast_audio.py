@@ -104,6 +104,27 @@ def test_the_happy_path_brackets_playback_with_ducking_and_restore(audio):
     assert not (SOUNDS_DIR / "ding_dong.wav").exists()
 
 
+def test_the_decoded_wav_is_never_written_beside_its_mp3(audio):
+    """The chime's directory belongs to root, and the backend does not (06.10.2026).
+
+    ffmpeg wrote ding_dong.wav next to ding_dong.mp3 in /app/public/sounds;
+    after M2-20i the process could not, and every chimed announcement on the
+    plant failed with «Не вдалося декодувати звуковий файл для відтворення.»
+    """
+    bs.play_announcement_audio(SPEECH, chime=True, duck_percent=10)
+
+    decodes = [c for c in audio.calls if c[0] == "ffmpeg"]
+    assert len(decodes) == 2, "the chime and the voice"
+    for call in decodes:
+        source = Path(call[call.index("-i") + 1])
+        output = Path(call[-1])
+        assert output.parent != source.parent
+        assert output.parent.name.startswith("announce-")
+        assert not output.parent.exists(), "the directory goes with the playback"
+    chime = Path(decodes[0][decodes[0].index("-i") + 1])
+    assert chime == bs.default_gong_path()
+
+
 def test_the_output_volume_is_never_touched(audio):
     """The bug the whole change exists for.
 
