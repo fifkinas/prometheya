@@ -131,9 +131,16 @@ def _play_mp3(mp3_path: Path, gain_percent: int = 100) -> None:
     `--volume=65536` is PA_VOLUME_NORM, the full scale for this stream alone.
     It makes the announcement independent of whatever per-stream volume the
     sink was last left at — the point is to be heard over a running line.
+
+    The WAV goes into a temporary directory of its own, never beside the mp3
+    (06.10.2026). The chime in the image lives in /app/public/sounds, which
+    belongs to root since the backend stopped running as root (M2-20i): ffmpeg
+    could not write ding_dong.wav there, and every announcement with the chime
+    failed with «Не вдалося декодувати». A directory per playback also keeps two
+    announcements from writing one ding_dong.wav at the same time.
     """
-    wav_path = mp3_path.with_suffix(".wav")
-    try:
+    with tempfile.TemporaryDirectory(prefix="announce-") as tmp:
+        wav_path = Path(tmp) / "decoded.wav"
         res = _run_audio(
             "ffmpeg",
             "-hide_banner",
@@ -162,8 +169,6 @@ def _play_mp3(mp3_path: Path, gain_percent: int = 100) -> None:
                 "Аудіосистема сервера відхилила відтворення. "
                 "Перевірте колонки та звук на сервері (docs/audio-runbook.md)."
             )
-    finally:
-        wav_path.unlink(missing_ok=True)
 
 
 # What a self-check row is called, so a test asserts a code and the screen
