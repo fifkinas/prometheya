@@ -14,6 +14,47 @@ Global rule for the whole program: roles/specializations and every enum-like val
 the database are English codes only; Ukrainian stays in the UI layer (see
 docs/language-policy.md).
 
+## Where we are — 06.10.2026
+
+Rewritten in the same turn as any row below changes (owner rule of 06.10.2026, `CLAUDE.md`).
+
+**On the plant — 161 of 228 rows.** The last push: 03.10.2026 11:27 (`4c77234`, alembic head
+`a8d3f1c6e529`) — С devices, У orders, Т the table tablet and the badge, ДФ-1, M2-20's first pass;
+station-1 on agent 1.1 since 13:56 the same day.
+
+**Done on dev, nothing of it on the plant — three main-push mornings** (06:30–07:30 Mon–Thu, the
+owner picks each day):
+1. To `f44bdf9` — И-8, three Postgres roles (the owner types three passwords; the seven steps are in
+   `docs/database.md`); С-5's test print on 30 × 20 and the agent restart on update ride along.
+2. To `23a565e` — M2-20i, non-root containers, certbot pinned, healthchecks, memory limits (the
+   server-room Godex test-prints under the new user first; `docs/ci.md`).
+3. To the head of dev — Ж-1d one money format; Р-25 models up to 500 MB (migration
+   `b7e3d9a2c614`, the new `model_worker` container); И-2a…d the standby's software (`QUARANTINE`
+   changes nothing on the plant); СК-1…СК-6 and СК-8; З-0's «Що надрукує тест»; З-10's exit read;
+   У-4b; У-7a with the corrected switch wording (`e60d34d`); M2-22. **Correction 06.10.2026:** the
+   owner's step doc f0b70b99 cut this morning at `baa0c2a` / `4e72c39` — no longer safe. СК-4
+   (`33266c1`) wrote three columns into the same unshipped `b7e3d9a2c614`; a push that ships the
+   migration without `33266c1` leaves the columns off the plant for good (alembic never re-runs an
+   applied revision). The third morning goes to a head that contains `33266c1`.
+
+**CI on dev:** run 37373667394 on `e60d34d` — comment language, Frontend gate and the credential
+scan green; the Backend gate red on its blocking `pip-audit` (multidict 6.7.1, CVE-2026-104874),
+not on code. M2-22 bumps it; green on the next dev push.
+
+**Waiting on the owner:** split DNS — five sudo commands (the doc «Четыре дела»), then a week of
+logs and `95.46.73.84/32` leaves `FACTORY_LAN_CIDRS`; Т-0 the tablet (Shostka ₴9,500) → Т-4 →
+Т-6's two weeks; the Deco 3-pack; two USB speakers and the spare XB-D30 (СК-1, СК-5); the Combo's
+and the handheld's model names and the bench distance; after morning 3 — З-0's verdict through
+«Тестовий друк» on the station Godex, the kiosk unit re-installed on the station PCs (Opus over
+SSH, the owner types sudo), Fully «Autoplay of media» on; О-3 rename before the hall seed, О-6's
+twelve checks per PC, the hall's metres, the server room, the TV; E1 pick by order, E2 the scan
+write-off after a stock count, E3 norms and rates on the cards; the И-2 box (A); Р-14's two
+screenshots; the 8S4P `.glb`; M2-20n the repository-only token.
+
+**Next to design (Fable, then Opus)** — the owner's order of 05.10.2026: the whole roadmap → И →
+Р-27 → M2-21 (twice). Free of purchases and keys: И-1 «Система» tab and И-6 personnel canvas; И-7
+after the owner creates the service account; И-5 if a vault is wanted; И-3 after the speakers.
+
 ## Batch Е — fixes & quick wins
 
 | Item | What | Status | Date |
@@ -388,7 +429,7 @@ The owner's message of 02.10.2026: the Dnipro distributor sends orders and invoi
 | У-5 | The norm as a clock for **everybody who scans**: new assembly and ВТК norms on the battery card (two nullable columns, added to `e5b8c2f7a931` in place while unshipped) beside welding and soldering; «до норми ≈ 1 год 05 хв за вашим темпом — ≈ о 16:40»; the day in segments by article («08:05–14:30 · 3S4P × 60 · 0,40 норми»); «понад норму N шт · премія ≈ ₴X — показ, не нарахування» from the per-article rates already on the cards. Packers and feeders have no coefficient — nothing is scanned there | deployed | 03.10.2026 |
 | У-6 | The components: the totals from the battery's BOM (balance wires, power wires, metres of nickel strip), the stock answer at placement — green, or red in units and metres, placeable anyway («Розмістити попри нестачу»); reserved by other orders; «Довеземо до» on the order and an arrival booked to the order («До замовлення» on «Склад») turns it green; `order_stock_short` / `order_stock_ok`; also fixed: buttons inside the order form submitted it (`Button` sets no type); `docs/orders.md` | deployed | 03.10.2026 |
 | У-7 | The write-off by the assembly scan behind a «Склад» switch, off until an inventory count; the foreman's book stops spending while it is on, a short shelf never aborts a scan | deployed | 03.10.2026 |
-| У-7a | The timing line under the «Склад» switch (E2, 05.10.2026): while it is off, «Вмикайте до першого скану дня: паки, зібрані до перемикання, скан уже не спише.» — the scan writes off only the packs scanned after the switch and the foreman's book stops while it is on, so packs assembled earlier that day are written off by nobody; gone once the switch is on (`e6198b7`) | on dev | 05.10.2026 |
+| У-7a | The timing line under the «Склад» switch (E2, 05.10.2026): while it is off, «Вмикайте до першого скану дня: паки, зібрані до перемикання, скан уже не спише.» — the scan writes off only the packs scanned after the switch and the foreman's book stops while it is on, so packs assembled earlier that day are written off by nobody; gone once the switch is on (`e6198b7`). The words beside the switch when it is on corrected the same night (`e60d34d`): switched off mid-day, the packs assembled after it are written off by nobody — the foreman's book charges no stock today (the panel closes with `work_logs: []`) | on dev | 05.10.2026 |
 
 ## Batch Ф — the workplace and the hall (03.10.2026)
 
@@ -492,5 +533,6 @@ The owner's ask of 05.10.2026: «полностью З Ф У Т О Р М … и 
 | M2-20m | A rule in `docs/testing.md`: `actions/*` stay on tags (GitHub-owned, 11 sites), any third-party action is pinned by SHA (none today); held by `tests/test_workflow_actions.py` | deployed | 03.10.2026 |
 | M2-20n | **Owner:** a fine-grained token for this repository only (`contents: write`, `actions: read`, `workflows: write`) in Git Credential Manager instead of the broad OAuth token | planned | 27.09.2026 |
 | M2-21 | The vibe-code security pass — the programme's last item by the owner's word (05.10.2026): the whole roadmap → И → Р-27 last → this; the full `claude-security` ultracode scan runs twice — before the redesign as the baseline and after Р-27 as the final gate (a redesign rewrites every screen); the M2-20 rows proceed now | planned | 05.10.2026 |
+| M2-22 | Dependency fix: multidict 6.7.1 → 6.9.1 in both requirement files — CVE-2026-104874 turned the Backend gate's blocking pip-audit red on dev 06.10.2026 (run 37373667394); pip-audit clean locally with the gate's one ignore | on dev | 06.10.2026 |
 | M3 | This document | deployed | 04.09.2026 |
 | ДФ-1 | The programmer's own «Моя явка сьогодні» disappeared after the foreman panel was opened and closed (owner, 02.10.2026). Cause: opening the panel is a GET that put the self-marked closed shift back to a draft and prefilled the whole roster at 9 h — the board, the export and the merge read closed shifts only. Fix: a look never changes a shift; a crew after a self-mark comes through «Відкрити зміну для бригади»; the cabinet card says when a mark sits in a draft. On the plant four drafts of the programmer hold his own mark (no line-paid person affected); their repair — `scripts/repair_self_marked_drafts.py` (dry run by default, `--apply` writes; refuses any shift not of that shape) — was applied 03.10.2026 11:41 at the owner's word: 2110, 1563, 624, 599 closed, three `_Корекція_2` files on Drive, 29.08 skipped by the Saturday rule | deployed | 03.10.2026 |

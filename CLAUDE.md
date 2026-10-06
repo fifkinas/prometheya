@@ -51,6 +51,10 @@ alembic upgrade head
 - `main` is the production deploy trigger (`deploy.yml` runs on every push to it, no path filter). Push `dev` → `main` only when the owner says to deploy — the owner decides deploy timing, always.
 - Dependabot version-update PRs are disabled in `.github/dependabot.yml` (`open-pull-requests-limit: 0`) precisely to stop `dependabot/*` branch spam. Do not re-enable them. If a security PR appears, merge or close it and delete its branch immediately.
 
+## The roadmap is always current — owner rule (06.10.2026), no exceptions
+
+`docs/roadmap.md` and its artifact (https://claude.ai/artifact/XvMfxvutXUNQKMU7vzMPe3, source `roadmap.html` in the session scratchpad) are the owner's live picture of the programme. **The moment an item is done, its row says so** — in the same commit as the change (`planned` → `on dev`), and the artifact is republished in the same turn. The «Where we are» section at the top (on the plant / on dev waiting for which main-push morning / waiting on the owner / next to design) is rewritten in the same turn too. Never batch roadmap updates to the end of a pass, never leave them for «later»: a deploy flips its rows to `deployed` the moment it is green, a design lands its rows the turn it is approved.
+
 ## Read before touching
 
 The deep rules live in `docs/`; each records defects that actually shipped. Read the matching doc **before** editing that area.
