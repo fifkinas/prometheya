@@ -49,8 +49,9 @@ the scan write-off after a stock count, E3 norms and rates on the cards; the И-
 screenshots; the 8S4P `.glb`; M2-20n the repository-only token.
 
 **Next to design (Fable, then Opus)** — the owner's order of 05.10.2026: the whole roadmap → И →
-Р-27 → M2-21 (twice). **First, the owner's pick of 06.10.2026: a short Fable pass on Л-2a** — since
-Р-20 (24.09) every post carries a `group_code`, so Л-2a may close without code (гипотеза); then И.
+Р-27 → M2-21 (twice). **Л-2a was re-read on Fable 06.10.2026 at the owner's pick: not closed by Р-20 —
+the group is in the dictionary and nothing reads it — redesigned as the group rule (no migration, ≈ 1 d),
+the owner's «Строить правило группы» ≈ 23:10; it is the next Opus item.** Then И.
 Free of purchases and keys: И-1 «Система» tab and И-6 personnel canvas; И-7
 after the owner creates the service account; И-5 if a vault is wanted; И-3 after the speakers.
 
@@ -252,13 +253,14 @@ plant's one `sub_admin` is the group leader, and the HR manager carries the post
 while wearing the `hr` bundle. Order: Л-0 inside К wave 1's commit → Л-1 with F's `main` push,
 both on the plant since 14.09.2026 → Л-2d, on the plant since 17.09.2026 (it is what stops three
 client screens reading the literal `sub_admin` and reading a post base as rank 0) → **Л-2c next**,
-in its own 06:30 window now that Л-2d is on the plant → Л-3 beside З; Л-2a after З.
+in its own 06:30 window now that Л-2d is on the plant → Л-3 beside З; Л-2a after З — redesigned
+06.10.2026 as the group rule over Р-20's `group_code`, no migration (its row below).
 
 | Item | What | Status | Date |
 |---|---|---|---|
 | Л-0 | «Повернути права посади» names every right it takes, the password login with it, and why a post without a dictionary row has «Працівник» for its base | deployed | 14.09.2026 |
 | Л-1 | One reach rule on the server (`reach_of`), `print_for` in check-session, the label role prefilled from the post, the person list inline on the cabinet's «Друк» (3 taps), `PrintTargetList` shared by both screens | deployed | 14.09.2026 |
-| Л-2a | A post that knows its trade (`specializations.leads_post_codes`), `SENIOR_TRADES` retired — after З (owner, 12.09.2026) | deferred | 12.09.2026 |
+| Л-2a | A post that knows its trade — **redesigned 06.10.2026 on Fable as the group rule, no migration (≈ 1 d Opus):** a post's trade = the posts of its own `group_code` (Р-20's column, never `management`) whose base-bundle rank is strictly below its own, trainees by `_trade_posts` as today; `reach_of` stays synchronous and reads the group and the rank from the spec and role caches, with `FROZEN_SENIOR_TRADES` (the 24.09 map) as the empty-cache fallback; `SENIOR_TRADES` and `PRINT_ROLE_BY_POST` go (the label series by group, two entries), `WorkerResponse` ships `group_code` and the client's `tradeGroupOf` reads it first; the NO_TRADE refusal names the card's group as the repair. The 12.09 column `leads_post_codes` and migration `a4d7c2e9f318` are withdrawn — `group_code` already says it. Why: Р-20 put the answer in the dictionary and nothing read it — a post made «як у Старший зварник» got every right and `no_trade`. Owner's pick 06.10.2026 ≈ 23:10: «Строить правило группы». Recorded tail: the `assembler` group (a migration) the day the assembly bench gets a senior | designed | 06.10.2026 |
 | Л-2b | The control panel right inside «Бригадир» — not built: the panel stays per person, К-N6 keeps a hand tick across a post change (owner, 12.09.2026) | deferred | 12.09.2026 |
 | Л-2c | Ranks follow the post: «Груп лідер»'s own base raised to rank 4 with «Бригадир»'s whole set and its one wearer seated on it, both personal deviations kept; the HR manager gets the post «HR-менеджер» (owner, 14.09.2026) and is pinned seventh in `_MANAGEMENT_HEAD`; no senior moved — the census found none on «Бригадир». Data migration `c7e3a1d9b620`, harness stage `[32/35]`, `tests/test_ranks_follow_the_post.py`. HR loses three doors on that one card — rank 4 does not clear rank 4. Deployed off its window at the owner's word mid-shift; the plant printed `піднято до рівня 4: 1`, `Прав скопійовано з «Бригадир» на «Груп лідер»: 11`, `Посаду «HR-менеджер» додано: 1`, `Набір прав посади «HR-менеджер» створено (post_31), прав: 9`, `Переведено на посаду «HR-менеджер»: 1`, `Переведено на набір своєї посади: 1` and every other count 0, and the deployed code then answered rank 4 / 14 rights / `AdminDashboard` for Шпак Жанна and rank 4 / 9 rights / `hr` for Сайкевич Галина, with `can_manage` false in both directions | deployed | 17.09.2026 |
 | Л-2d | Bundle honesty in the UI: eight fixes, `landing` / `admin_view` computed by the server, `FOREMAN_ROLES` → `runs_a_brigade` (= `submit_reports` without the panel, read off the bundle so a hand tick never changes who receives material), and the rank travelling with every staff row so a post base is no longer read as rank 0. No migration of its own | deployed | 17.09.2026 |
