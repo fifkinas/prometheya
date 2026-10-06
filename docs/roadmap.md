@@ -31,15 +31,16 @@ owner picks each day):
 3. To the head of dev — Ж-1d one money format; Р-25 models up to 500 MB (migration
    `b7e3d9a2c614`, the new `model_worker` container); И-2a…d the standby's software (`QUARANTINE`
    changes nothing on the plant); СК-1…СК-6 and СК-8; З-0's «Що надрукує тест»; З-10's exit read;
-   У-4b; У-7a with the corrected switch wording (`e60d34d`); M2-22. **Correction 06.10.2026:** the
+   У-4b; У-7a with the corrected switch wording (`e60d34d`); M2-22, M2-23. **Correction 06.10.2026:** the
    owner's step doc f0b70b99 cut this morning at `baa0c2a` / `4e72c39` — no longer safe. СК-4
    (`33266c1`) wrote three columns into the same unshipped `b7e3d9a2c614`; a push that ships the
    migration without `33266c1` leaves the columns off the plant for good (alembic never re-runs an
    applied revision). The third morning goes to a head that contains `33266c1`.
 
-**CI on dev:** run 37373667394 on `e60d34d` — comment language, Frontend gate and the credential
-scan green; the Backend gate red on its blocking `pip-audit` (multidict 6.7.1, CVE-2026-104874),
-not on code. M2-22 bumps it; green on the next dev push.
+**CI on dev:** run 37452849924 on `0c2603b` — M2-22 turned the Backend gate green; the same run's
+Frontend gate went red on its blocking `npm audit` (source-map-js 1.2.1 through postcss and
+`@tailwindcss/node`, GHSA-68fv-2mgg-jv7q, high), not on code. M2-23 bumps it to 1.2.2; green on
+the next dev push.
 
 **Waiting on the owner:** split DNS — five sudo commands (the doc «Четыре дела»), then a week of
 logs and `95.46.73.84/32` leaves `FACTORY_LAN_CIDRS`; Т-0 the tablet (Shostka ₴9,500) → Т-4 →
@@ -52,7 +53,9 @@ write-off after a stock count, E3 norms and rates on the cards; the И-2 box (A)
 screenshots; the 8S4P `.glb`; M2-20n the repository-only token.
 
 **Next to design (Fable, then Opus)** — the owner's order of 05.10.2026: the whole roadmap → И →
-Р-27 → M2-21 (twice). Free of purchases and keys: И-1 «Система» tab and И-6 personnel canvas; И-7
+Р-27 → M2-21 (twice). **First, the owner's pick of 06.10.2026: a short Fable pass on Л-2a** — since
+Р-20 (24.09) every post carries a `group_code`, so Л-2a may close without code (гипотеза); then И.
+Free of purchases and keys: И-1 «Система» tab and И-6 personnel canvas; И-7
 after the owner creates the service account; И-5 if a vault is wanted; И-3 after the speakers.
 
 ## Batch Е — fixes & quick wins
@@ -534,5 +537,6 @@ The owner's ask of 05.10.2026: «полностью З Ф У Т О Р М … и 
 | M2-20n | **Owner:** a fine-grained token for this repository only (`contents: write`, `actions: read`, `workflows: write`) in Git Credential Manager instead of the broad OAuth token | planned | 27.09.2026 |
 | M2-21 | The vibe-code security pass — the programme's last item by the owner's word (05.10.2026): the whole roadmap → И → Р-27 last → this; the full `claude-security` ultracode scan runs twice — before the redesign as the baseline and after Р-27 as the final gate (a redesign rewrites every screen); the M2-20 rows proceed now | planned | 05.10.2026 |
 | M2-22 | Dependency fix: multidict 6.7.1 → 6.9.1 in both requirement files — CVE-2026-104874 turned the Backend gate's blocking pip-audit red on dev 06.10.2026 (run 37373667394); pip-audit clean locally with the gate's one ignore | on dev | 06.10.2026 |
+| M2-23 | Dependency fix: source-map-js 1.2.1 → 1.2.2 in `Frontend/package-lock.json` (through postcss and `@tailwindcss/node`) — GHSA-68fv-2mgg-jv7q (high) turned the Frontend gate's blocking `npm audit` red on dev 06.10.2026 (run 37452849924); `npm audit --omit=dev --audit-level=high` clean locally, `npm run build` passes | on dev | 06.10.2026 |
 | M3 | This document | deployed | 04.09.2026 |
 | ДФ-1 | The programmer's own «Моя явка сьогодні» disappeared after the foreman panel was opened and closed (owner, 02.10.2026). Cause: opening the panel is a GET that put the self-marked closed shift back to a draft and prefilled the whole roster at 9 h — the board, the export and the merge read closed shifts only. Fix: a look never changes a shift; a crew after a self-mark comes through «Відкрити зміну для бригади»; the cabinet card says when a mark sits in a draft. On the plant four drafts of the programmer hold his own mark (no line-paid person affected); their repair — `scripts/repair_self_marked_drafts.py` (dry run by default, `--apply` writes; refuses any shift not of that shape) — was applied 03.10.2026 11:41 at the owner's word: 2110, 1563, 624, 599 closed, three `_Корекція_2` files on Drive, 29.08 skipped by the Saturday rule | deployed | 03.10.2026 |
