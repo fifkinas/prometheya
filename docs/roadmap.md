@@ -18,31 +18,31 @@ docs/language-policy.md).
 
 Rewritten in the same turn as any row below changes (owner rule of 06.10.2026, `CLAUDE.md`).
 
-**On the plant — 161 of 228 rows.** The last push: 03.10.2026 11:27 (`4c77234`, alembic head
-`a8d3f1c6e529`) — С devices, У orders, Т the table tablet and the badge, ДФ-1, M2-20's first pass;
-station-1 on agent 1.1 since 13:56 the same day.
+**On the plant — 163 of 229 rows.** Two pushes on 06.10.2026, mid-day by the owner's word: 14:29 to
+`f44bdf9` — И-8's code (inert until the owner's window: without the three secrets every reader falls
+back to `DATABASE_URL`), С-5's test print on 30 × 20, the agent restart on update; 14:47 to `23a565e`
+— M2-20i, uid 1000 in the backend and the bot, certbot pinned, healthchecks, memory limits (the
+paper check skipped by the owner's word; owed when someone is at the plant). Alembic head unchanged,
+`a8d3f1c6e529`. Before them: 03.10.2026 11:27 (`4c77234`) — С, У, Т, ДФ-1, M2-20's first pass.
 
-**Done on dev, nothing of it on the plant — three main-push mornings** (06:30–07:30 Mon–Thu, the
-owner picks each day):
-1. To `f44bdf9` — И-8, three Postgres roles (the owner types three passwords; the seven steps are in
-   `docs/database.md`); С-5's test print on 30 × 20 and the agent restart on update ride along.
-2. To `23a565e` — M2-20i, non-root containers, certbot pinned, healthchecks, memory limits (the
-   server-room Godex test-prints under the new user first; `docs/ci.md`).
-3. To the head of dev — Ж-1d one money format; Р-25 models up to 500 MB (migration
-   `b7e3d9a2c614`, the new `model_worker` container); И-2a…d the standby's software (`QUARANTINE`
-   changes nothing on the plant); СК-1…СК-6 and СК-8; З-0's «Що надрукує тест»; З-10's exit read;
-   У-4b; У-7a with the corrected switch wording (`e60d34d`); M2-22, M2-23. **Correction 06.10.2026:** the
-   owner's step doc f0b70b99 cut this morning at `baa0c2a` / `4e72c39` — no longer safe. СК-4
-   (`33266c1`) wrote three columns into the same unshipped `b7e3d9a2c614`; a push that ships the
-   migration without `33266c1` leaves the columns off the plant for good (alembic never re-runs an
-   applied revision). The third morning goes to a head that contains `33266c1`.
+**Done on dev, nothing of it on the plant — morning 3** (the owner's pick of 06.10.2026: SSH from
+this PC to the plant first, a read-only dump, the migration rehearsed up and down, then the push):
+to the head of dev — Ж-1d one money format; Р-25 models up to 500 MB (migration
+`b7e3d9a2c614`, the new `model_worker` container); И-2a…d the standby's software (`QUARANTINE`
+changes nothing on the plant); СК-1…СК-6 and СК-8; З-0's «Що надрукує тест»; З-10's exit read;
+У-4b; У-7a with the corrected switch wording (`e60d34d`); M2-22, M2-23. The owner's step doc
+f0b70b99 cut this morning at `baa0c2a` / `4e72c39` — no longer safe: СК-4 (`33266c1`) wrote three
+columns into the same unshipped `b7e3d9a2c614`, and a push that ships the migration without
+`33266c1` leaves the columns off the plant for good (alembic never re-runs an applied revision).
+The morning goes to a head that contains `33266c1`.
 
-**CI on dev:** run 37452849924 on `0c2603b` — M2-22 turned the Backend gate green; the same run's
-Frontend gate went red on its blocking `npm audit` (source-map-js 1.2.1 through postcss and
-`@tailwindcss/node`, GHSA-68fv-2mgg-jv7q, high), not on code. M2-23 bumps it to 1.2.2; green on
-the next dev push.
+**CI on dev:** run 37456665085 on `be6eefd` — all four gates green; M2-22 and M2-23 closed the two
+advisories that had turned the Backend and the Frontend gates red.
 
-**Waiting on the owner:** split DNS — five sudo commands (the doc «Четыре дела»), then a week of
+**Waiting on the owner:** this PC on the plant network (WireGuard on the AX53, or the LAN) — morning 3's
+rehearsal needs SSH; when someone is at the plant — «Тестовий друк» on the people printer, the «Аудіо»
+tab's self-check and a photo cut-out on a test card (M2-20i, `docs/ci.md`); И-8's seven steps
+(`docs/database.md`); split DNS — five sudo commands (the doc «Четыре дела»), then a week of
 logs and `95.46.73.84/32` leaves `FACTORY_LAN_CIDRS`; Т-0 the tablet (Shostka ₴9,500) → Т-4 →
 Т-6's two weeks; the Deco 3-pack; two USB speakers and the spare XB-D30 (СК-1, СК-5); the Combo's
 and the handheld's model names and the bench distance; after morning 3 — З-0's verdict through
@@ -397,7 +397,7 @@ the server first. Р-M1, Р-M2, Р-M3 and О-5 went out 26.09.2026 16:59; Р-25 
 | С-2 | The server: the PC is the row (`printers.agent_id`, RESTRICT) and each device is a row (`station_devices`); the poll syncs only a changed inventory; four messages (`printer_appeared`, `printer_lost`, `scanner_lost`, `station_offline`) debounced and once each; «Прикріпити» makes a reported Godex a table's card `st_<n>` with the serial nobody typed, taking over a table's MOCK card; «Додати ПК» replaces «Додати принтер столу»; `agent_mock` is a state and a run into MOCK is refused unless `PRINT_EMULATION_ALLOWED`; `manage_devices` for the director and the programmer; absent devices forgotten after 30 days | deployed | 03.10.2026 |
 | С-3 | «Пристрої»: one page, every PC and what hangs on it, renamed where it stands; «Принтери столів» regrouped PC → printers with the new-printer band and the MOCK state; «Додати ПК» inline, «Прикріпити» a sheet with the table and the roll; the page refetches on the `devices` push only; a devices category in the global search; the frontend now knows `agent_mock` (С-2 emitted it before the schemas did) | deployed | 03.10.2026 |
 | С-4 | Two acts from the site — restart the kiosk, reboot the PC — through a polkit rule that allows the agent exactly those two and nothing else; read back on station-1 on 03.10.2026 (three acts allowed, two refused) and both buttons pressed there once | deployed | 03.10.2026 |
-| С-5 | «Тестовий друк» fits the 30 × 20 roll: where the full diagnostic does not fit, the label carries the card's code and the «Спосіб» row only, so a table's printer answers the test instead of 422 «Текст не вміщається» (sixteen refusals on station-1, 03.10.2026 13:51–13:56, while a real run off the same card printed) | on dev | 03.10.2026 |
+| С-5 | «Тестовий друк» fits the 30 × 20 roll: where the full diagnostic does not fit, the label carries the card's code and the «Спосіб» row only, so a table's printer answers the test instead of 422 «Текст не вміщається» (sixteen refusals on station-1, 03.10.2026 13:51–13:56, while a real run off the same card printed) | deployed | 06.10.2026 |
 
 ## Batch Т — the table is a tablet (27.09.2026)
 
@@ -486,7 +486,7 @@ The owner's ask of 05.10.2026: «полностью З Ф У Т О Р М … и 
 | И-5 | Vaultwarden + offboarding checklist engine | planned | |
 | И-6 | Personnel distribution canvas (rank-6 only) | planned | |
 | И-7 | Drive uploads leave the personal OAuth token for a service account + Shared Drive: a key rotated in IAM instead of a refresh token that never expires, cannot be scoped below full `drive`, and dies silently when the account's password or 2FA changes. Rotating the token (M2-17-2) buys time; this removes the class | planned | |
-| И-8 | Three Postgres roles instead of the image's superuser (M2-20's one HIGH gap): `app` (DML only — no CREATE, DROP or `COPY … TO PROGRAM`) for the API and the bot, `migrate` (schema owner) for the alembic step at container start, `backup` (read only) for `pg_dump`; a second DSN in `.env` (recreates db, backend and bot — the base is down ≈ 13 s); the roles from an idempotent SQL script run once by hand, rehearsed on the plant dump; `\du` on the plant read first to confirm the premise. **Built 03.10.2026:** `scripts/db_roles.sql` (idempotent, one transaction; hands every object in `public` to `prometheya_migrate`, the app its rows and default privileges, the backup `pg_read_all_data` + `CREATEDB` for its own restore check, and copies the superuser's default-privileges rules — on the plant `stas_readonly`'s SELECT on new tables), `MIGRATION_DATABASE_URL` / `BACKUP_DATABASE_URL` falling back to `DATABASE_URL`, `scripts/check_db_roles.py` in both CI workflows (42 checks, the head migration replayed as the schema owner). The premise read on the plant 03.10.2026: `admin` superuser owns all 348 objects. Rehearsed the same day on a copy of the plant's database: the file in ≈ 1.2 s, alembic down and up as the schema owner, `prestart.sh` with both URLs, the app and the backup signed in with their own passwords. The window and its seven steps: `docs/database.md`, «Database roles (И-8)» — owner-gated | on dev | 03.10.2026 |
+| И-8 | Three Postgres roles instead of the image's superuser (M2-20's one HIGH gap): `app` (DML only — no CREATE, DROP or `COPY … TO PROGRAM`) for the API and the bot, `migrate` (schema owner) for the alembic step at container start, `backup` (read only) for `pg_dump`; a second DSN in `.env` (recreates db, backend and bot — the base is down ≈ 13 s); the roles from an idempotent SQL script run once by hand, rehearsed on the plant dump; `\du` on the plant read first to confirm the premise. **Built 03.10.2026:** `scripts/db_roles.sql` (idempotent, one transaction; hands every object in `public` to `prometheya_migrate`, the app its rows and default privileges, the backup `pg_read_all_data` + `CREATEDB` for its own restore check, and copies the superuser's default-privileges rules — on the plant `stas_readonly`'s SELECT on new tables), `MIGRATION_DATABASE_URL` / `BACKUP_DATABASE_URL` falling back to `DATABASE_URL`, `scripts/check_db_roles.py` in both CI workflows (42 checks, the head migration replayed as the schema owner). The premise read on the plant 03.10.2026: `admin` superuser owns all 348 objects. Rehearsed the same day on a copy of the plant's database: the file in ≈ 1.2 s, alembic down and up as the schema owner, `prestart.sh` with both URLs, the app and the backup signed in with their own passwords. The window and its seven steps: `docs/database.md`, «Database roles (И-8)» — owner-gated. The code is on the plant since 06.10.2026 14:29 (`f44bdf9`) and changes nothing until the window: without the three secrets `deploy.yml` writes no second URL and every reader falls back to `DATABASE_URL` | in progress | 06.10.2026 |
 | И-9 | The station from a stick — designed 05.10.2026 on Fable (the owner's doc «Станция на 10 лет»): a Debian preseed stick (`scripts/station-stick/build.sh`) + a resumable `prometheya-firstboot.service`; two stages, two power-offs; the station number minted atomically by the server (`station_setup_tokens`, `print_agents.station_no` UNIQUE, `machine_id`), so ten sticks at once get ten distinct numbers; no plant secret on the stick; built only if the Т-6 pilot picks PCs over tablets (≈ 2,5–3 d) | decided | 05.10.2026 |
 
 ## Cross-cutting
@@ -529,7 +529,7 @@ The owner's ask of 05.10.2026: «полностью З Ф У Т О Р М … и 
 | M2-20e | An `Origin` check on every write and the `/ws` handshake («Запит прийшов з чужого сайту»), CORS methods and headers narrowed to the used set; SameSite lax already holds, this is the second layer — `core/origin.py`, `tests/test_origin_check.py` | deployed | 03.10.2026 |
 | M2-20f | `security_admin_change` (important, rank ≥ 5, not mutable): a Telegram line and a «Безпека» journal row on every new power — a rank ≥ 4 account, a grant of `MANAGE_SYSTEM` / `MANAGE_DEVICES` / `DELETE_ACTION_LOGS` / `VIEW_AS_OTHER` / `ERASE_LABELS` / `ASSIGN_EXTERNAL_POSTS`, a kiosk-password change, a `view_as_other` session, somebody else's password changed or reset. Built as a minute census (`services/power_watch.py`, the pulse) rather than a hook per writer, so a change made around the panel is caught and named as such; the acts are told by their writers | deployed | 03.10.2026 |
 | M2-20g | `docs/incident-runbook.md` (isolate → revoke → restore → notify for the server, a laptop with the key, a management phone, ransomware at 03:00; who holds which credential, never a value) and `docs/secrets-rotation.md` (per secret: where it lives, what breaks, the order; `BACKUP_ENCRYPTION_KEY` never rotated without a re-encryption plan). Written: the database password goes `ALTER ROLE` first because `POSTGRES_PASSWORD` applies only to a new volume; a leaked bot token is revoked at once, not in a window; a rotated JWT key means every tablet and station is unlocked again; the holders table has six rows for the owner to fill in | deployed | 03.10.2026 |
-| M2-20i | Containers: a non-root `USER` in both Dockerfiles (the backend in group `lp` — the server-room Godex test-printed on the bench before the window; the host `/dev` mount and `device_fallback` untouched), certbot pinned to the tag the plant runs, healthchecks, memory limits. Its own 06:30 window. Backend half built 03.10.2026: uid 1000 in group `lp` (the plant's PipeWire socket directory is 0700, read the same day), certbot `v5.7.0` by digest, healthchecks on db / redis / backend, `mem_limit` from the plant's measured peaks; the bench caught the rembg weights unreadable to a non-root process (fixed in the image) and the plant's logs folder owned by root (the deploy moves it aside, the logger falls back to stdout). nginx keeps its own split -- a root master for the ports and the key, `nginx` workers for every request -- by the owner's decision the same day; the unprivileged image was not taken (a certbot hook failure would take the site down) | on dev | 03.10.2026 |
+| M2-20i | Containers: a non-root `USER` in both Dockerfiles (the backend in group `lp` — the server-room Godex test-printed on the bench before the window; the host `/dev` mount and `device_fallback` untouched), certbot pinned to the tag the plant runs, healthchecks, memory limits. Its own 06:30 window. Backend half built 03.10.2026: uid 1000 in group `lp` (the plant's PipeWire socket directory is 0700, read the same day), certbot `v5.7.0` by digest, healthchecks on db / redis / backend, `mem_limit` from the plant's measured peaks; the bench caught the rembg weights unreadable to a non-root process (fixed in the image) and the plant's logs folder owned by root (the deploy moves it aside, the logger falls back to stdout). nginx keeps its own split -- a root master for the ports and the key, `nginx` workers for every request -- by the owner's decision the same day; the unprivileged image was not taken (a certbot hook failure would take the site down). On the plant 06.10.2026 14:47 (`23a565e`); the test print, the audio self-check and the photo cut-out are owed when someone is at the plant | deployed | 06.10.2026 |
 | M2-20j | `limit_req` on `/api/` in nginx, sized from the access log's peak minute — the whole plant arrives as one address through the hairpin; a CDN not now (it rewrites the source addresses the LAN gates read). Built in **dry run**: the zone `api_per_address` (30 r/s, burst 300, 429) on `/api/` and the upload location of the 443 server; nginx logs what it would refuse and refuses nothing until the busiest minute is read from the access log (`docs/auth.md`, «The flood guard») — 600 parallel requests in the check: 600 × 200, 288 dry-run lines | deployed | 03.10.2026 |
 | M2-20k | Management passwords (the `password_2fa_roles()` bundles): minimum 8 at the next change, no forced reset; the station PIN stays 4–6. Built: `MIN_PASSWORD_LENGTH = 8` and `password_too_short` in `core/passwords.py`, read by the first password (before the ticket is spent), the own change and a manager's change; the request models keep `min_length=1` so the refusal is the sentence, not a 422; the login path never reads it — no forced reset; the screens share the server's sentence (`passwordRules.ts`) | deployed | 03.10.2026 |
 | M2-20l | `test_sql_surface.py` covers `Backend/alembic/`: f-string SQL in a migration interpolates UPPER_CASE constants only (`_quoted(NAME)`, `", ".join(NAME)`), the 29 files written before the rule listed and kept honest both ways; `/docs`, `/redoc` and `/openapi.json` off when `APP_ENV=production` (`main.schema_pages`) | deployed | 03.10.2026 |
