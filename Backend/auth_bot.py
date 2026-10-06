@@ -981,6 +981,15 @@ def _stay_dormant() -> None:
         time.sleep(3600)
 
 
+# Telegram holds an idle getUpdates open for LONG_POLL_SECONDS; the client must
+# wait longer than that. With both at 20 every quiet poll was cut at the second
+# Telegram answered — about 21 TimeoutErrors an hour in the bot's log on
+# 06.10.2026. No update was lost (the offset moves only on an answer), but the
+# noise hid real failures.
+LONG_POLL_SECONDS = 20
+POLL_REQUEST_TIMEOUT_SECONDS = LONG_POLL_SECONDS + 10
+
+
 def run() -> None:
     if is_quarantined():
         # «И-2a» (core/quarantine.py): a second poller on the plant's token
@@ -992,7 +1001,13 @@ def run() -> None:
         return
     logger.info("[BOT] Асинхронний бот запущений...")
     asyncio.run(set_commands())
-    asyncio.run(bot.polling(non_stop=True, request_timeout=20))
+    asyncio.run(
+        bot.polling(
+            non_stop=True,
+            timeout=LONG_POLL_SECONDS,
+            request_timeout=POLL_REQUEST_TIMEOUT_SECONDS,
+        )
+    )
 
 
 if __name__ == "__main__":

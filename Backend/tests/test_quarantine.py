@@ -393,6 +393,15 @@ def test_the_bot_stays_dormant_without_polling(quarantined, monkeypatch, caplog)
     assert any(QUARANTINE_BANNER in r.getMessage() for r in caplog.records)
 
 
+def _run_to_completion(coro):
+    """`asyncio.run` without a real loop: every stub finishes in one step."""
+    try:
+        coro.send(None)
+    except StopIteration as done:
+        return done.value
+    raise AssertionError("a stub awaited something")
+
+
 def test_the_bot_polls_as_today_without_the_flag(not_quarantined, monkeypatch):
     ran: list[str] = []
 
@@ -402,19 +411,32 @@ def test_the_bot_polls_as_today_without_the_flag(not_quarantined, monkeypatch):
     async def polling(**_kwargs):
         ran.append("polling")
 
-    def run_to_completion(coro):
-        """`asyncio.run` without a real loop: both stubs finish in one step."""
-        try:
-            coro.send(None)
-        except StopIteration as done:
-            return done.value
-        raise AssertionError("a stub awaited something")
-
     monkeypatch.setattr(auth_bot, "_stay_dormant", lambda: ran.append("dormant"))
     monkeypatch.setattr(auth_bot, "set_commands", set_commands)
     monkeypatch.setattr(auth_bot.bot, "polling", polling)
-    monkeypatch.setattr(auth_bot.asyncio, "run", run_to_completion)
+    monkeypatch.setattr(auth_bot.asyncio, "run", _run_to_completion)
 
     auth_bot.run()
 
     assert ran == ["set_commands", "polling"]
+
+
+def test_the_client_outwaits_telegrams_long_poll(not_quarantined, monkeypatch):
+    """06.10.2026: a request timeout equal to the long-poll timeout cut every
+    idle getUpdates at the second Telegram answered."""
+    seen: dict = {}
+
+    async def set_commands():
+        pass
+
+    async def polling(**kwargs):
+        seen.update(kwargs)
+
+    monkeypatch.setattr(auth_bot, "set_commands", set_commands)
+    monkeypatch.setattr(auth_bot.bot, "polling", polling)
+    monkeypatch.setattr(auth_bot.asyncio, "run", _run_to_completion)
+
+    auth_bot.run()
+
+    assert seen["timeout"] == auth_bot.LONG_POLL_SECONDS
+    assert seen["request_timeout"] > seen["timeout"]
