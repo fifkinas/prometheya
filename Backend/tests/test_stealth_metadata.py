@@ -299,7 +299,9 @@ async def test_a_switch_the_caller_may_not_work_is_refused_in_the_sentence_the_p
     )
 
     assert response.status_code == 403, response.text
-    assert response.json()["detail"] == "Стелс-режим змінює лише «Директор»."
+    assert response.json()["detail"] == (
+        "Стелс-режим змінюють лише керівник зміни, директор і програміст."
+    )
     await db.refresh(worker)
     assert worker.is_hidden is False
 

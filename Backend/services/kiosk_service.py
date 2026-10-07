@@ -26,7 +26,7 @@ from sqlalchemy.future import select
 
 from core.logger import logger
 from core.passwords import hash_secret, verify_secret
-from core.role_registry import FULL_AUTHORITY_RANK, role_rank
+from core.role_registry import SUPERVISOR_RANK, role_rank
 from core.security import refresh_kiosk_settings
 from database.models import AdminActionLog, KioskSettings, Worker
 from services import power_watch
@@ -124,17 +124,25 @@ async def reset_kiosk_password(
     new_password: str,
     current_user: Worker,
 ) -> None:
-    """Re-key the tablets without the current password. Rank 6 only.
+    """Re-key the tablets without the current password. Rank 5 and up.
 
     MANAGE_SYSTEM opens the route and the rank narrows it here, the same
     split as a worker's password reset and for the same reason: the
     permission is editable data, and the people who may skip the proof are
     the ones the owner named, not whoever a bundle edit reaches.
+
+    Rank 6 until 07.10.2026. «Х-2» opened it to «Керівник зміни» by the
+    owner's answer of that day (Q1): he runs the plant on his shift, and the
+    station password is what he needs at 06:00. The door names no person, so
+    there is no ladder behind it — every screen asks for the new password.
     """
-    if role_rank(current_user.system_role) < FULL_AUTHORITY_RANK:
+    if role_rank(current_user.system_role) < SUPERVISOR_RANK:
         raise HTTPException(
             status_code=403,
-            detail="Аварійно скидати пароль планшетів можуть лише «Директор» і «Програміст»",
+            detail=(
+                "Аварійно скидати пароль планшетів можуть лише керівник зміни, "
+                "директор і програміст"
+            ),
         )
 
     row = await _settings_row(db)

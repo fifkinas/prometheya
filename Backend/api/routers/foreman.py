@@ -57,7 +57,7 @@ from services import (
     trainee_promotions,
     ui_settings,
 )
-from services.admin_authority import has_full_authority
+from services.admin_authority import has_supervisor_authority
 from services.admin_people import STEALTH_REFUSAL
 from services.admin_posts import trade_line_posts
 from services.photo_service import photo_versions
@@ -353,7 +353,7 @@ async def check_session(
     rank = role_rank(worker.system_role)
     # Whether the dossier's stealth switches are live for this viewer, decided
     # by the same call the save route makes.
-    stealth_editable = has_full_authority(worker)
+    stealth_editable = has_supervisor_authority(worker)
     # The order partner («У-1», 02.10.2026) sits at rank 0 and runs no shift,
     # yet the panel is the only screen he has -- there is no cabinet for
     # somebody who is not staff. A flag of its own, not a rank: rank 5 would

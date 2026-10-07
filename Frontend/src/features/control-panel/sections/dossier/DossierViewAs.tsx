@@ -6,7 +6,7 @@ import { foremanApi } from '@/api/foreman.api';
 import { authKeys } from '@/api/queryKeys';
 import { viewAsApi } from '@/api/viewAs.api';
 import { Button, useToast } from '@/components/ui';
-import { rankOf } from '@/lib/roles';
+import { FULL_AUTHORITY_RANK, rankOf } from '@/lib/roles';
 
 interface DossierViewAsProps {
     workerId: number;
@@ -79,8 +79,12 @@ export default function DossierViewAs({
     // button that only teases a 403 is not a button. Both ranks come from the
     // server now — this session's off the same answer the right was read from,
     // the subject's off the staff row — and the shipped map is what either
-    // falls back to when an older backend answered without them.
-    const outranked = rankOf(workerRank, workerRole) > rankOf(session?.rank ?? null, viewerRole);
+    // falls back to when an older backend answered without them. Strictly
+    // lower, except that rank 6 may look at rank 6 («Х-2», 07.10.2026).
+    const targetRank = rankOf(workerRank, workerRole);
+    const viewerRank = rankOf(session?.rank ?? null, viewerRole);
+    const outranked =
+        targetRank > viewerRank || (targetRank === viewerRank && viewerRank < FULL_AUTHORITY_RANK);
 
     return (
         <div className="rounded-lg border border-surface-hover bg-canvas p-4">
@@ -91,7 +95,7 @@ export default function DossierViewAs({
             <div className="mt-4 flex flex-col gap-3 border-t border-surface-hover pt-4">
                 <p className="text-sm leading-relaxed text-ink-muted">
                     {outranked
-                        ? 'Дивитися очима можна лише того, хто не вищий за вас у драбині посад.'
+                        ? 'Дивитися очима можна лише того, хто стоїть нижче за вас у драбині посад.'
                         : 'Сайт відкриється таким, яким його бачить ця людина: ті самі меню, екрани й відмови. Лише перегляд — змінити щось у цьому режимі не можна, і за 30 хвилин він вимкнеться сам.'}
                 </p>
                 <Button

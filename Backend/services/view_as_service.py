@@ -19,7 +19,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import PERMISSION_LABELS
-from core.role_registry import FULL_AUTHORITY_RANK, role_rank
+from core.role_registry import FULL_AUTHORITY_RANK, SUPERVISOR_RANK, role_rank
 from core.security import VIEW_AS_EXPIRE_MINUTES, create_view_as_token, permissions_for
 from database.models import AdminActionLog, Worker
 from services import power_watch
@@ -35,11 +35,11 @@ JOURNAL_ACTION = "Права"
 TARGET_NOT_FOUND = "Співробітника не знайдено."
 TARGET_IS_SELF = "Це ваш власний обліковий запис — його ви й так бачите."
 TARGET_ARCHIVED = "Обліковий запис в архіві. Дивитися очима можна лише чинного співробітника."
-TARGET_ABOVE = "Дивитися очима можна лише того, хто не вищий за вас у драбині посад."
+TARGET_ABOVE = "Дивитися очима можна лише того, хто стоїть нижче за вас у драбині посад."
 
 # «К-N15b», owner 12.09.2026. The ladder above bounds RANK; these two bound
 # RIGHTS, which is what the mode actually hands over for half an hour.
-ACTOR_NOT_TOP_TIER = "Дивитися сайт очима іншого можуть лише «Директор» і «Програміст»."
+ACTOR_NOT_TOP_TIER = "Дивитися сайт очима іншого можуть лише керівник зміни, директор і програміст."
 TARGET_HOLDS_MORE = (
     "Дивитися очима цієї людини не можна: у неї є права, яких немає у вас — {names}. "
     "Спершу отримайте ці права або оберіть іншого співробітника."
@@ -53,21 +53,20 @@ async def enter(
 
     Three bounds, and the third is the one that does the work. The rank ladder
     is the same one every writer in the panel asks about: the target must stand
-    no higher than the actor. Since the actor's own bound below, it can no
-    longer fire on a real row — `ck_roles_rank` caps every bundle at 6 and the
-    actor must already stand there — and it is kept regardless: it is the
-    sentence the dossier's disabled button mirrors, and the cap is a constraint
-    somebody could widen rather than a law of nature.
+    strictly below the actor, except that rank 6 may look at rank 6 — the peers
+    at the top correct each other, as `can_manage` lets them.
 
     But rank is not a superset relation over rights — two bundles at
     neighbouring steps can each hold something the other does not — so the
     ladder on its own would let a holder wear a lower-ranked screen and read, on
     GET routes, what their own bundle refuses them. The owner closed that on
     12.09.2026 («К-N15b») with two more bounds: the actor's own bundle stands at
-    FULL_AUTHORITY_RANK, and every right the target holds is a right the actor
-    holds. `role_service` refuses to put this key on anything lower, and this
-    asks again at use time — a personal grant outlives a demotion, a post change
-    may carry the overlay across, and a row may simply predate the bound.
+    SUPERVISOR_RANK or above (FULL_AUTHORITY_RANK until 07.10.2026 — «Х-2»
+    gave «Керівник зміни» the director's door, one rung lower), and every right
+    the target holds is a right the actor holds. `role_service` refuses to put
+    this key on anything lower, and this asks again at use time — a personal
+    grant outlives a demotion, a post change may carry the overlay across, and a
+    row may simply predate the bound.
 
     A director therefore cannot wear the programmer's screen, and the refusal
     names the right standing in the way. That is the intended answer rather than
@@ -78,7 +77,8 @@ async def enter(
     request anyway: `get_current_user` will not substitute an archived card,
     and a cookie that dies on use is a worse answer than a sentence.
     """
-    if role_rank(actor.system_role) < FULL_AUTHORITY_RANK:
+    actor_rank = role_rank(actor.system_role)
+    if actor_rank < SUPERVISOR_RANK:
         raise HTTPException(status_code=403, detail=ACTOR_NOT_TOP_TIER)
 
     target = await db.get(Worker, worker_id)
@@ -88,7 +88,8 @@ async def enter(
         raise HTTPException(status_code=400, detail=TARGET_IS_SELF)
     if target.archived_at is not None:
         raise HTTPException(status_code=400, detail=TARGET_ARCHIVED)
-    if role_rank(target.system_role) > role_rank(actor.system_role):
+    target_rank = role_rank(target.system_role)
+    if target_rank > actor_rank or (target_rank == actor_rank and actor_rank < FULL_AUTHORITY_RANK):
         raise HTTPException(status_code=403, detail=TARGET_ABOVE)
     held = set(permissions_for(actor))
     missing = [p for p in permissions_for(target) if p not in held]

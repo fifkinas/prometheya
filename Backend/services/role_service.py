@@ -76,7 +76,8 @@ PROTECTED_PERMISSIONS: tuple[Permission, ...] = (
 
 # Rights that may sit only on a bundle at the top of the ladder, wherever that
 # bundle came from. «К-N15b», owner 12.09.2026, in his own words:
-# «только у программиста и у директора».
+# «только у программиста и у директора»; «Х-2», 07.10.2026, moved the floor to
+# SUPERVISOR_RANK — «Керівник зміни» holds what the director holds.
 # Rank is not a superset relation over rights — two bundles on
 # neighbouring steps can each hold something the other does not — so a view-as
 # holder below the top could wear a screen carrying rights his own bundle
@@ -222,19 +223,22 @@ def _assert_top_tier_only(rank: int, permissions: Iterable[Permission]) -> None:
     """Where a maintenance key may end up, asked about the END state.
 
     Rank and rights are one question here, not two: ticking the key onto a
-    rank-3 bundle and walking a rank-6 bundle that holds it down to 5 leave the
+    rank-3 bundle and walking a rank-6 bundle that holds it down to 4 leave the
     same row in the same forbidden place, and a guard on the checkbox alone
     would catch only the first.
+
+    The floor is SUPERVISOR_RANK since «Х-2» (07.10.2026): «Керівник зміни»
+    holds what the director holds, one rung lower. It was rank 6 before.
     """
-    if rank >= FULL_AUTHORITY_RANK:
+    if rank >= SUPERVISOR_RANK:
         return
     offenders = [p for p in permissions if p in TOP_TIER_ONLY_PERMISSIONS]
     if offenders:
         names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in offenders)
         raise ForbiddenError(
             f"«{names}» — ключ обслуговування: він може стояти лише на наборі прав рівня "
-            f"{FULL_AUTHORITY_RANK}. Зніміть це право або підніміть рівень набору до "
-            f"{FULL_AUTHORITY_RANK}."
+            f"{SUPERVISOR_RANK} і вище. Зніміть це право або підніміть рівень набору до "
+            f"{SUPERVISOR_RANK}."
         )
 
 

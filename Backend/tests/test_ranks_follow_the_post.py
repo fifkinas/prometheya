@@ -266,9 +266,11 @@ class TestTheConstantsAreTheDecision:
     def test_the_frozen_foreman_set_is_the_image_it_was_copied_from(self):
         # Not what the migration copies — that is read live — but what the
         # deploy log compares against before it says the two have drifted.
+        # «Бригадир» gained `lead_everyone` from d4a8f2c6e917 («Х-6», 07.10.2026)
+        # — a right that did not exist when the image was taken.
         assert set(MIGRATION.FOREMAN_SET_2026_09_14) == {
             permission.value for permission in BUILTIN_ROLES["sub_admin"].permissions
-        }
+        } - {"lead_everyone"}
 
     def test_the_new_rank_ties_the_hr_manager_and_that_is_the_decision(self):
         # The price of the raise, stated in docs/auth.md rather than met as a

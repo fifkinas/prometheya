@@ -31,7 +31,7 @@ pytestmark = pytest.mark.db
 
 SESSION = "/api/v1/foreman/check-session"
 
-STEALTH_REFUSAL = "Стелс-режим змінює лише «Директор»."
+STEALTH_REFUSAL = "Стелс-режим змінюють лише керівник зміни, директор і програміст."
 
 
 async def session_of(client, auth_cookie, worker) -> dict:

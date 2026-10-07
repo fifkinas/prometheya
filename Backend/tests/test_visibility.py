@@ -187,10 +187,9 @@ async def test_a_foreman_cannot_touch_stealth(db, client, make_worker, auth_cook
     )
 
     assert response.status_code == 403, response.text
-    # The refusal names the bundle, and since «Ж-1b» (05.09.2026) the bundle is
-    # called «Директор» — the same code, the same rank, the same break-glass
-    # protection, under the word the owner reads at the head of the org chart.
-    assert "«Директор»" in response.json()["detail"]
+    # The refusal names who may: since «Х-2» (07.10.2026) the switch opens at
+    # rank 5, so the sentence names all three bundles that stand there.
+    assert "керівник зміни, директор і програміст" in response.json()["detail"]
     await db.refresh(worker)
     assert worker.is_hidden is False, "the refused write still landed"
 

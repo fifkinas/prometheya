@@ -4,7 +4,7 @@ The seams that matter here are the two the migration was built around: the
 env floor keeps working until the database has been read once, and the
 seeded `version_tag` keeps the three wall tablets' year-long cookies valid
 across the cutover. Everything else is the familiar password-route shape —
-prove the current one to change it, rank 6 to skip the proof.
+prove the current one to change it, rank 5 to skip the proof.
 """
 
 import hashlib
@@ -130,12 +130,16 @@ async def test_a_change_revokes_every_kiosk_cookie(client, db, director):
     assert kiosk_token_is_valid(create_kiosk_token())
 
 
-async def test_the_emergency_reset_is_rank_six_only(client, db, make_worker, auth_cookie, director):
-    """MANAGE_SYSTEM opens the route; the service narrows it to rank 6.
+async def test_the_emergency_reset_is_rank_five_and_up(
+    client, db, make_worker, auth_cookie, director
+):
+    """MANAGE_SYSTEM opens the route; the service narrows it to rank 5.
 
+    Rank 6 until 07.10.2026, when «Керівник зміни» took the director's keys one
+    rung lower («Х-2») and the owner opened this plant-wide door to him too.
     The permission is editable data, so the narrowing is tested with what it
-    exists for: a plant-invented bundle that holds MANAGE_SYSTEM below the
-    top tier must still be refused.
+    exists for: a plant-invented bundle that holds MANAGE_SYSTEM below rank 5
+    must still be refused.
     """
     await _seed_row(db, hash_secret("Забутий-2026"), "c" * 16)
 
@@ -161,19 +165,28 @@ async def test_the_emergency_reset_is_rank_six_only(client, db, make_worker, aut
         json={"new_password": "Свавілля-2026"},
     )
     assert refused.status_code == 403, refused.text
-    assert "Директор" in refused.json()["detail"]
+    assert "керівник зміни, директор і програміст" in refused.json()["detail"]
     assert kiosk_password_matches("Забутий-2026")
 
-    _boss, headers = director
+    lead = await make_worker(role="shift_lead")
     allowed = await client.post(
         "/api/v1/admin/kiosk-password/reset",
-        headers=headers,
+        headers=auth_cookie(lead),
         json={"new_password": "Новий-2026"},
     )
     assert allowed.status_code == 200, allowed.text
     # The reset SET a password — «скинути» must never mean «відкрити всім».
     assert kiosk_password_matches("Новий-2026")
     assert not kiosk_password_matches("Забутий-2026")
+
+    _boss, headers = director
+    again = await client.post(
+        "/api/v1/admin/kiosk-password/reset",
+        headers=headers,
+        json={"new_password": "Третій-2026"},
+    )
+    assert again.status_code == 200, again.text
+    assert kiosk_password_matches("Третій-2026")
 
 
 async def test_cookies_bought_under_the_env_password_survive_the_migration(db, monkeypatch):

@@ -108,7 +108,9 @@ async def get_leaderboard_data(
     `stealth_set_at`, `stealth_until`. The reason is free text somebody in
     management typed about a named employee and the author is who typed it, so
     this was every foreman reading management's private notes about their
-    colleagues and about themselves (audit 26.08.2026, finding H-3).
+    colleagues and about themselves (audit 26.08.2026, finding H-3). «Full
+    authority» here is rank 5 and up since «Х-2» (07.10.2026): whoever may
+    switch stealth on is whoever may read why it is on.
 
     The four **pay rates** used to travel beside them and no longer travel at
     all: no calculation read them and no screen edits them any more (M-6).

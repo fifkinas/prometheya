@@ -32,7 +32,9 @@ is why they are pinned here rather than left to the files that implement them:
     is the point of it: everything one working day needs, and none of the
     director's keys. A right that creeps into this list in a later edit is the
     one failure this file exists to catch, the same way `test_permissions.py`
-    catches it for the bundles that shipped before.
+    catches it for the bundles that shipped before. **Until 07.10.2026** —
+    «Х-1» gave the bundle the director's set one rung lower, and shape A
+    stays below as the floor nothing may be taken from.
 
 3.  **Being management is the bundle, and nothing else.** Until «Ж-1b» the
     application also read the POST column, because «director» and
@@ -115,25 +117,52 @@ OPERATIONAL_DAY = (
     Permission.VIEW_ACTION_LOGS,
 )
 
-# The keys the shift supervisor deliberately does NOT get, each named because
-# each was argued about: handing out a bundle, the settings and
-# «скинути явку за день» (the journal and the printers left that key on
-# 24.09.2026 and reach this bundle on their own), the payroll workbook, the
-# irreversible deletion (archiving is reversible and the retired bundle of this
-# name held no DELETE_WORKERS either), the stock, and the two order rights.
-# The dictionary was on this list until 25.09.2026 («Р-16», see above).
-NOT_THE_DIRECTORS_KEYS = (
-    Permission.ASSIGN_ROLES,
-    Permission.MANAGE_SYSTEM,
+# 07.10.2026, d4a8f2c6e917 («Х-1»). The owner: «у управляющего смены должны быть абсолютно такие же права, как и у директора» — one rung below him. Shape
+# A ends here: the ten keys the director held and this bundle did not, plus the
+# two roster rights of «Х-6». Written out in `Permission` order, as above, so a
+# right added to the enum and forgotten here fails the equality below rather
+# than slipping in or out unseen.
+DIRECTOR_ONE_RUNG_LOWER = (
+    Permission.PRINT_LABELS,
+    Permission.PRINT_TRAINEE_LABELS,
+    Permission.VIEW_OWN_LOGS,
+    Permission.VIEW_ALL_LOGS,
+    Permission.OVERRIDE_ATTENDANCE,
+    Permission.DOWNLOAD_EXCEL,
     Permission.EXPORT_SALARY,
+    Permission.REGISTER_WORKERS,
     Permission.DELETE_WORKERS,
+    Permission.ARCHIVE_WORKERS,
+    Permission.SUBMIT_REPORTS,
+    Permission.VIEW_WAREHOUSE,
     Permission.MANAGE_WAREHOUSE,
     Permission.MANAGE_ORDERS,
     Permission.APPROVE_ORDERS,
-    Permission.DELETE_ACTION_LOGS,
-    # «С», 27.09.2026: a reboot stops a table; the owner's «только у элиты».
+    Permission.MANAGE_POSTS,
+    Permission.ASSIGN_ROLES,
+    Permission.MANAGE_SYSTEM,
+    Permission.ACCESS_CONTROL_PANEL,
+    Permission.PRINT_FOR_OTHERS,
+    Permission.VIEW_PRODUCTION,
+    Permission.MANAGE_PRODUCTION,
+    Permission.VIEW_AS_OTHER,
+    Permission.ERASE_LABELS,
+    Permission.ASSIGN_TRADE_POSTS,
+    Permission.MANAGE_PRINTERS,
+    Permission.VIEW_ACTION_LOGS,
     Permission.MANAGE_DEVICES,
-    # «У-1», 02.10.2026: the order partner's post is the programmer's alone.
+    Permission.LEAD_EVERYONE,
+    Permission.LEAD_OUTSIDE_TRADES,
+)
+
+# What stays out of this bundle since «Х-1»: the programmer's two keys and
+# nothing else — erasing the journal, and the order partner's post («У-1»).
+# Until 07.10.2026 this list held the director's ten as well, each argued about
+# in its day (the bundle, the settings, the payroll workbook, the deletion, the
+# stock, the two order rights, the devices of «С»); the owner's word moved them
+# all at once.
+PROGRAMMER_ONLY_KEYS = (
+    Permission.DELETE_ACTION_LOGS,
     Permission.ASSIGN_EXTERNAL_POSTS,
 )
 
@@ -168,8 +197,13 @@ def migration():
 # --------------------------------------------------------------------------
 
 
-def test_the_shift_lead_holds_exactly_the_operational_day():
-    """Eighteen rights, in order, and not a nineteenth.
+def test_the_shift_lead_holds_exactly_the_directors_set_one_rung_lower():
+    """Thirty rights, in order, and not a thirty-first.
+
+    Since 07.10.2026 («Х-1»): every right of the enum but the programmer's two.
+    The history below is the shape this replaced.
+
+    Eighteen rights until then.
 
     Eleven until 11.09.2026, when PRINT_FOR_OTHERS was split off VIEW_ALL_LOGS
     and every bundle that held both that and PRINT_LABELS kept printing for
@@ -191,20 +225,22 @@ def test_the_shift_lead_holds_exactly_the_operational_day():
     is empty or unreadable, and a right that appears there appears for every
     wearer of the bundle at once, without anybody deciding it.
     """
-    assert BUILTIN_ROLES[SHIFT_LEAD].permissions == OPERATIONAL_DAY
+    assert BUILTIN_ROLES[SHIFT_LEAD].permissions == DIRECTOR_ONE_RUNG_LOWER
+    # Shape A is inside it: «Х-1» added, it took nothing away.
+    assert set(OPERATIONAL_DAY) <= set(DIRECTOR_ONE_RUNG_LOWER)
 
 
-def test_the_shift_lead_holds_none_of_the_directors_keys():
-    """The line shape A draws, named right by right.
+def test_the_shift_lead_holds_neither_of_the_programmers_keys():
+    """The line «Х-1» draws, named right by right.
 
     The equality above already implies this. It is spelled out anyway because
     the two lists fail differently: that one reports that the shape changed,
     this one reports WHICH key was handed over — the sentence somebody needs
-    when a diff quietly gives the shift supervisor the payroll workbook.
+    when a diff quietly gives the shift lead the journal eraser.
     """
     held = set(BUILTIN_ROLES[SHIFT_LEAD].permissions)
-    smuggled = [p.value for p in NOT_THE_DIRECTORS_KEYS if p in held]
-    assert not smuggled, f"«Керівник зміни» отримав директорські права: {smuggled}"
+    smuggled = [p.value for p in PROGRAMMER_ONLY_KEYS if p in held]
+    assert not smuggled, f"«Керівник зміни» отримав права програміста: {smuggled}"
 
 
 def test_the_shift_lead_stands_exactly_on_the_supervisor_threshold():
@@ -212,9 +248,9 @@ def test_the_shift_lead_stands_exactly_on_the_supervisor_threshold():
 
     `supervisor_roles()` derives its answer from this number, so the bundle
     joins the five shift behaviours by standing here and by nothing else. It
-    also has to stay BELOW full authority: the person who settles the day may
-    not hand out a bundle or edit «Директор», and rank is the only thing
-    saying so.
+    also has to stay BELOW full authority: since «Х-1» he holds the director's
+    rights, and the ladder — strictly lower — is what keeps the director and
+    the programmer out of his reach.
     """
     record = BUILTIN_ROLES[SHIFT_LEAD]
 
@@ -305,15 +341,21 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
 
     Twenty-eight since 27.09.2026 (batch «С»): `manage_devices`, the page of
     every PC and device and the two acts on a PC. Unlike the three above it
-    stops at rank 6 -- a reboot stops a table, and the owner said
-    «только у элиты» -- so «Керівник зміни» does not hold it.
+    stopped at rank 6 -- a reboot stops a table, and the owner said
+    «только у элиты» -- until 07.10.2026, when «Х-1» gave «Керівник зміни»
+    the director's whole set, this key included.
+
+    Thirty since 07.10.2026 («Х-6»): `lead_everyone` and
+    `lead_outside_trades`, the two rights the roster reads instead of
+    VIEW_ALL_LOGS. Both reach every bundle of rank 5 and up by the rule
+    `test_permissions.py` asserts over the whole enum.
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 28
+    assert len(director.permissions) == 30
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 
@@ -381,8 +423,23 @@ def production_migration():
     return module
 
 
+@pytest.fixture(scope="module")
+def supervisor_rights_migration():
+    """`d4a8f2c6e917`, loaded the same way and for the same reason as above."""
+    path = MIGRATION.parent / "d4a8f2c6e917_supervisor_rights.py"
+    spec = importlib.util.spec_from_file_location("d4a8f2c6e917_supervisor_rights", path)
+    assert spec and spec.loader, path
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_the_migrations_freeze_the_same_rights(
-    migration, print_for_others_migration, production_migration, posts_and_sections_migration
+    migration,
+    print_for_others_migration,
+    production_migration,
+    posts_and_sections_migration,
+    supervisor_rights_migration,
 ):
     """The copies of shape A, compared as text.
 
@@ -404,7 +461,9 @@ def test_the_migrations_freeze_the_same_rights(
     declares them. Four deep since 24.09.2026: a7d2e9c4b163 appends the two
     rights of batch «Р», and seeds them here by code because this bundle is one
     of the three the batch's own rank rule names. The same file seeds
-    `manage_posts` here since its in-place amendment of 25.09.2026.
+    `manage_posts` here since its in-place amendment of 25.09.2026. Five deep
+    since 07.10.2026: d4a8f2c6e917 hands this bundle the director's ten and
+    the two roster rights of «Х-6», by code.
     """
     shipped = [permission.value for permission in BUILTIN_ROLES[SHIFT_LEAD].permissions]
 
@@ -417,6 +476,8 @@ def test_the_migrations_freeze_the_same_rights(
     assert SHIFT_LEAD in production_migration.BUILTIN_HOLDERS
     assert SHIFT_LEAD in posts_and_sections_migration.TRADE_ASSIGNERS
     assert SHIFT_LEAD in posts_and_sections_migration.FULL_AUTHORITY
+    assert supervisor_rights_migration.SHIFT_LEAD == SHIFT_LEAD
+    assert SHIFT_LEAD in supervisor_rights_migration.SUPERVISORS
     assert shipped == declared(
         [
             *migration.SHIFT_LEAD_PERMISSIONS,
@@ -426,6 +487,8 @@ def test_the_migrations_freeze_the_same_rights(
             posts_and_sections_migration.MANAGE_PRINTERS,
             posts_and_sections_migration.VIEW_ACTION_LOGS,
             posts_and_sections_migration.MANAGE_POSTS,
+            *supervisor_rights_migration.DIRECTORS_RIGHTS,
+            *supervisor_rights_migration.NEW_RIGHTS,
         ]
     )
 

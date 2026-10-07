@@ -171,7 +171,7 @@ describe('OrderPage', () => {
         const user = userEvent.setup();
         vi.mocked(ordersApi.cancel).mockRejectedValue(
             new ApiError(409, {
-                detail: 'За замовленням уже виготовлено 3 шт — скасувати його тепер може лише директор',
+                detail: 'За замовленням уже виготовлено 3 шт — скасувати його тепер можуть лише керівник зміни, директор і програміст',
             }),
         );
         renderPage(orderDetail());
@@ -183,7 +183,7 @@ describe('OrderPage', () => {
 
         await waitFor(() => expect(ordersApi.cancel).toHaveBeenCalledWith(12, 'Клієнт відмовився'));
         expect(await screen.findByRole('alert')).toHaveTextContent(
-            'За замовленням уже виготовлено 3 шт — скасувати його тепер може лише директор',
+            'За замовленням уже виготовлено 3 шт — скасувати його тепер можуть лише керівник зміни, директор і програміст',
         );
     });
 

@@ -5,7 +5,9 @@ could rewrite anybody's post, the director's included — and a post has handed
 out a bundle since D1, so writing somebody's post is writing their rights.
 
 The top tier is exempt by owner decision: a plant with two people at full
-authority had nobody able to correct either of them.
+authority had nobody able to correct either of them. Since 07.10.2026
+(«Х-3») the exemption has one exception: a «Програміст» card is a
+programmer's to edit, and the bundle is a programmer's to grant.
 """
 
 from fastapi import HTTPException
@@ -13,6 +15,7 @@ from fastapi import HTTPException
 from core.permissions import Permission
 from core.role_registry import (
     FULL_AUTHORITY_RANK,
+    SUPERVISOR_RANK,
     is_external_role,
     role_rank,
 )
@@ -29,6 +32,10 @@ from database.models import (
 # manage peers as well as subordinates and may hand out any role up to their
 # own, while below that line the strictly-below rule still stands, which is
 # what stops one foreman from rewriting another's post and walking himself up.
+# SUPERVISOR_RANK («Х-2», 07.10.2026) opens the doors that were rank 6 —
+# password resets, view-as, archiving management — to «Керівник зміни» as
+# well, always behind the strictly-below rule, so he reaches everybody under
+# rank 5 and never the director or the programmer.
 
 
 # The one place a bundle may be handed out ABOVE the giver's own rank, keyed by
@@ -67,6 +74,30 @@ UPWARD_GRANTABLE_ROLES: dict[str, frozenset[str]] = {"hr": frozenset({"programme
 
 def has_full_authority(actor: Worker) -> bool:
     return role_rank(actor.system_role) >= FULL_AUTHORITY_RANK
+
+
+def has_supervisor_authority(actor: Worker) -> bool:
+    """Rank 5 and up: «Керівник зміни», «Директор», «Програміст».
+
+    The doors that were rank 6 until 07.10.2026 («Х-2»): the owner's word is
+    that the shift lead holds what the director holds, one rung lower. Every
+    such door still runs the ladder in front of it (`assert_can_manage`,
+    strictly lower), so the shift lead reaches everybody below rank 5 and
+    neither the director nor the programmer.
+    """
+    return role_rank(actor.system_role) >= SUPERVISOR_RANK
+
+
+# The bundle that stands above «Директор» on the same rank («Х-3», owner,
+# 07.10.2026: «самая главная роль это программист, после программиста идет директор»). Rank 6 manages rank 6 -- two directors still correct each other
+# -- except that a programmer's card is a programmer's to edit, and the bundle
+# is a programmer's to grant.
+PROGRAMMER_ROLE_CODE = "programmer"
+PROGRAMMER_ONLY_REFUSAL = "Набір «Програміст» призначає і змінює лише програміст"
+
+
+def wears_programmer(worker: Worker) -> bool:
+    return worker.system_role == PROGRAMMER_ROLE_CODE
 
 
 # The order partner's post («У-1», 02.10.2026). The owner:
@@ -163,6 +194,12 @@ def role_grant_refusal(actor: Worker, target: Worker, new_role: str) -> str | No
     if has_full_authority(actor):
         if role_rank(new_role) > actor_rank:
             return "Не можна призначити роль, вищу за вашу"
+        # «Х-3»: rank 6 grants up to its own rank, but the programmer's own
+        # bundle is the programmer's -- onto a card and off it. The second half
+        # is `can_manage`'s rule seen from the role side: a director could
+        # otherwise re-post a programmer onto «Директор» by the role door.
+        if not wears_programmer(actor) and PROGRAMMER_ROLE_CODE in (new_role, target.system_role):
+            return PROGRAMMER_ONLY_REFUSAL
         return None
     if role_rank(new_role) >= actor_rank:
         return "Не можна призначити роль, рівну вашій або вищу"
@@ -182,7 +219,13 @@ def can_manage(actor: Worker, target: Worker) -> bool:
         return False
     actor_rank = role_rank(actor.system_role)
     target_rank = role_rank(target.system_role)
-    return actor_rank > target_rank or (has_full_authority(actor) and actor_rank == target_rank)
+    if actor_rank > target_rank:
+        return True
+    if has_full_authority(actor) and actor_rank == target_rank:
+        # «Х-3»: peers at the top correct each other, except that nobody but
+        # a programmer edits a programmer.
+        return wears_programmer(actor) or not wears_programmer(target)
+    return False
 
 
 def assert_can_manage(actor: Worker, target: Worker) -> None:
@@ -201,8 +244,12 @@ def assert_can_manage(actor: Worker, target: Worker) -> None:
     """
     if can_manage(actor, target):
         return
+    programmer_refusal = (
+        PROGRAMMER_ONLY_REFUSAL if has_full_authority(actor) and wears_programmer(target) else None
+    )
     raise HTTPException(
         status_code=403,
         detail=external_refusal(actor, target.system_role)
+        or programmer_refusal
         or "Недостатньо прав: не можна редагувати профіль рівного або вищого за посадою",
     )

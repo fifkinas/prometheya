@@ -183,22 +183,24 @@ class Permission(str, Enum):
     # every write is refused, and the journal signs both lines with the actor's
     # own name. «К-N15» (owner, 11.09.2026, question 18a).
     #
-    # Seeded to «Програміст» and to nobody else (f1b3c5e7a802), the
-    # DELETE_ACTION_LOGS precedent above: wearing another person's screen is
-    # maintenance, and the director is who the journal is a record of. Like
-    # every right it is data — one tick in «Системні ролі» puts it anywhere.
+    # Seeded to «Програміст» alone at first (f1b3c5e7a802), «Директор» joined
+    # on 12.09.2026 («К-N15b»), and «Керівник зміни» on 07.10.2026 («Х-1»: the
+    # shift lead holds every right the director holds, one rung lower). The
+    # floor is `TOP_TIER_ONLY_PERMISSIONS` — no bundle below rank 5 — and the
+    # service lets an actor wear only a screen strictly below his own rank.
     VIEW_AS_OTHER = "view_as_other"
     # Deleting the row of a label somebody threw away, together with the
     # reprint events that label carries: a fact about paper leaves the database
     # for good, and the line in `erased_labels` is all that stays behind.
     # «П-8» (owner, 19.09.2026): «нужно добавить и мягкое списание и твердое».
     #
-    # Bounded to the top of the ladder by `TOP_TIER_ONLY_PERMISSIONS`, the
+    # Bounded to rank 5 and above by `TOP_TIER_ONLY_PERMISSIONS`, the
     # VIEW_AS_OTHER precedent above. The reversible half of the bin belongs to
     # the foreman under MANAGE_PRODUCTION — he bins a label and takes it back;
-    # the one act no screen can undo belongs to the two bundles the owner
-    # named. Appended rather than inserted: PERMISSION_ORDER is declaration
-    # order, and a matrix whose columns move is one nobody can tick a box in.
+    # the one act no screen can undo belongs to the bundles that answer for the
+    # plant (rank 6 until 07.10.2026, «Керівник зміни» since «Х-1»). Appended
+    # rather than inserted: PERMISSION_ORDER is declaration order, and a matrix
+    # whose columns move is one nobody can tick a box in.
     ERASE_LABELS = "erase_labels"
     # Assigning a post to somebody on one's own section of the floor: a senior
     # welder makes his welder a welder, and nothing else. «Р-15» (owner,
@@ -233,9 +235,9 @@ class Permission(str, Enum):
     VIEW_ACTION_LOGS = "view_action_logs"
     # «Пристрої»: every station PC, printer, scanner and monitor on one page,
     # renamed on the site, and the two acts a PC can be asked for -- restart
-    # its screen, reboot it («С», 27.09.2026). The owner's «только у элиты»:
-    # «Директор» and «Програміст» only, never «Керівник зміни», because a
-    # reboot stops a table. Attaching a printer stays MANAGE_PRINTERS.
+    # its screen, reboot it («С», 27.09.2026). Seeded to «Директор» and
+    # «Програміст» (the owner's «только у элиты» of 27.09), and to «Керівник зміни» on 07.10.2026 («Х-1», the owner: the shift lead holds what the
+    # director holds). Attaching a printer stays MANAGE_PRINTERS.
     MANAGE_DEVICES = "manage_devices"
     # Giving, editing and taking away the post of somebody who is not staff --
     # the order partner in Dnipro («У-1», 02.10.2026). «Програміст» only: the
@@ -244,6 +246,20 @@ class Permission(str, Enum):
     # partner's door to the panel is opened by the person who answers for the
     # site, and by nobody the ladder happens to put above the partner.
     ASSIGN_EXTERNAL_POSTS = "assign_external_posts"
+    # Leading every worker on the plant: the attendance roster and the print
+    # roster hold everybody, management included. «Х-6» (owner, 07.10.2026):
+    # the roster used to widen on VIEW_ALL_LOGS, which also opens the staff
+    # list, the per-worker journal and «Огляд», so a senior ticked «see
+    # everybody» would have read everybody's output too. This right widens the
+    # roster and nothing else. Seeded to every bundle that held VIEW_ALL_LOGS
+    # except the group leader's base, and to the rank 5 and 6 builtins.
+    LEAD_EVERYONE = "lead_everyone"
+    # Leading everybody whom no senior leads: handymen, feeders, preparators,
+    # trainees without a trade, and any post the director creates tomorrow in
+    # a group no senior post leads. «Х-6» (owner, 07.10.2026: «групп лидер отмечает … всех остальных»). Computed from `specializations.group_code`
+    # each time, never from a list, so a «Старший різноробочий» created on the
+    # card takes the handymen out of this reach without a deploy.
+    LEAD_OUTSIDE_TRADES = "lead_outside_trades"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -293,4 +309,8 @@ PERMISSION_LABELS = {
     Permission.VIEW_ACTION_LOGS: "Читає журнал дій",
     Permission.MANAGE_DEVICES: "Керує пристроями цеху: ПК столів, принтери, сканери",
     Permission.ASSIGN_EXTERNAL_POSTS: "Призначає посади зовнішніх партнерів",
+    Permission.LEAD_EVERYONE: "Веде всіх працівників: явка і друк за всіх",
+    Permission.LEAD_OUTSIDE_TRADES: (
+        "Веде всіх поза ділянками старших: різноробочі, фідери й посади без старшого"
+    ),
 }

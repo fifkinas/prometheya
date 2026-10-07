@@ -229,7 +229,9 @@ class TestTheDeletionRequests:
 class TestWhatTheSeedLeftBehind:
     """The rows the deploy wrote, read back from the database it wrote them to."""
 
-    async def test_the_senior_may_assign_a_post_and_so_may_everyone_above_him(self, db):
+    async def test_everyone_above_the_senior_may_assign_a_post(self, db):
+        """The senior held it from this file until d4a8f2c6e917 («Х-7»,
+        07.10.2026, the owner: «старшие не должны иметь возможности изменять профессию и специальность»); the bundles above him keep it."""
         held = {
             row[0]
             for row in (
@@ -245,11 +247,12 @@ class TestWhatTheSeedLeftBehind:
                 )
             ).all()
         }
-        assert held == set(MIGRATION.TRADE_ASSIGNERS)
+        assert held == set(MIGRATION.TRADE_ASSIGNERS) - {"senior"}
 
-    async def test_the_senior_posts_own_bundle_holds_it_too(self, db):
-        """Since «Д1» a live senior wears his post's own clone, so a right that
-        reached the builtin `senior` alone would change nothing on the floor."""
+    async def test_and_the_senior_posts_own_bundles_lost_it_with_him(self, db):
+        """Since «Д1» a live senior wears his post's own clone, so a right taken
+        off the builtin `senior` alone would change nothing on the floor —
+        d4a8f2c6e917 takes it off both."""
         bases = await one(
             db,
             "SELECT count(*) FROM roles r JOIN specializations s "
@@ -264,7 +267,8 @@ class TestWhatTheSeedLeftBehind:
             right=Permission.ASSIGN_TRADE_POSTS.value,
             posts=list(MIGRATION.SENIOR_POSTS),
         )
-        assert seeded == bases
+        assert bases > 0
+        assert seeded == 0
 
     async def test_the_deciders_and_the_group_leader_keep_the_dictionary(self, db):
         """Amended in on 25.09.2026 («Р-16»): «Керівник зміни» answers the post

@@ -34,8 +34,8 @@ import {
     type EmploymentKind,
 } from '@/lib/employment';
 import {
-    FULL_AUTHORITY_RANK,
     MANAGEMENT_SPECIALIZATIONS,
+    SUPERVISOR_RANK,
     SYSTEM_ROLE_LABELS,
     SYSTEM_ROLE_RANK,
     getRoleLabel,
@@ -915,8 +915,9 @@ export function useWorkerDossier({
         /**
          * The emergency door, mirroring the rank the service enforces. Drawing
          * it for an HR manager would be a button that only ever answers 403.
+         * Rank 5 and up since «Х-2» (07.10.2026).
          */
-        canResetPassword: !isSelf && viewerRank >= FULL_AUTHORITY_RANK,
+        canResetPassword: !isSelf && viewerRank >= SUPERVISOR_RANK,
         handleResetPassword,
         isResettingPassword: resetPasswordMutation.isPending,
         /**

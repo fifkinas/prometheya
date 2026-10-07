@@ -299,15 +299,15 @@ async def test_a_pc_answers_only_for_its_own_command(db, make_worker, client):
 
 
 @pytest.mark.asyncio
-async def test_the_acts_are_the_directors_and_the_programmers_and_two_kinds_only(
-    db, make_worker, client, auth_cookie
-):
-    lead = await make_worker(role="shift_lead", tg_chat_id="3410010")
+async def test_the_acts_open_at_rank_five_and_two_kinds_only(db, make_worker, client, auth_cookie):
+    # «Керівник зміни» holds `manage_devices` since «Х-1» (07.10.2026); the
+    # foreman below him does not.
+    foreman = await make_worker(role="sub_admin", tg_chat_id="3410010")
     boss = await make_worker(role="super_admin", tg_chat_id="3410011")
     agent, _ = await a_pc(db)
 
     refused = await client.post(
-        command_url(agent.id), json={"kind": "reboot"}, headers=auth_cookie(lead)
+        command_url(agent.id), json={"kind": "reboot"}, headers=auth_cookie(foreman)
     )
     assert refused.status_code == 403
 

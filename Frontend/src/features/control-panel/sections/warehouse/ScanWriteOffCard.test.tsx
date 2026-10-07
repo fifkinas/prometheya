@@ -97,7 +97,9 @@ describe('ScanWriteOffCard — the write-off by scan («У-7»)', () => {
         const toggle = await screen.findByRole('switch');
         expect(toggle).toBeDisabled();
         expect(
-            screen.getByText('Перемикає той, хто керує складом (директор або програміст).'),
+            screen.getByText(
+                'Перемикає той, хто керує складом (керівник зміни, директор або програміст).',
+            ),
         ).toBeInTheDocument();
     });
 

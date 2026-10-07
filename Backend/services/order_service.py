@@ -539,11 +539,15 @@ async def cancel_order(
     _assert_placed(order)
     if Permission.APPROVE_ORDERS not in permissions_for(actor):
         if order.placed_by_id != actor.id:
-            raise ForbiddenError("Скасувати замовлення може той, хто його розмістив, або директор")
+            raise ForbiddenError(
+                "Скасувати замовлення може той, хто його розмістив, "
+                "або керівник зміни, директор чи програміст"
+            )
         made = sum((await live_units(db, order.id)).values())
         if made:
             raise ConflictError(
-                f"За замовленням уже виготовлено {made} шт — скасувати його тепер може лише директор"
+                f"За замовленням уже виготовлено {made} шт — скасувати його тепер можуть "
+                "лише керівник зміни, директор і програміст"
             )
 
     order.status = "cancelled"

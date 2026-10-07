@@ -223,10 +223,10 @@ async def _rights_source(
             "Оберіть інше джерело прав або попросіть того, хто їх має."
         )
     keys = [p for p in source.permissions if p in TOP_TIER_ONLY_PERMISSIONS]
-    if keys and role.rank < FULL_AUTHORITY_RANK:
+    if keys and role.rank < SUPERVISOR_RANK:
         names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in keys)
         raise ForbiddenError(
-            f"«{names}» — ключ обслуговування, і посада нижче рівня {FULL_AUTHORITY_RANK} "
+            f"«{names}» — ключ обслуговування, і посада нижче рівня {SUPERVISOR_RANK} "
             "його не отримає. Оберіть інше джерело прав."
         )
     return source

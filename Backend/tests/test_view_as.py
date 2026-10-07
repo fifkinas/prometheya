@@ -443,13 +443,14 @@ async def test_yourself_and_an_archived_card_are_refused(client, db, make_worker
 
 
 async def test_without_the_right_the_route_is_shut(client, make_worker, device_cookie):
-    """«Керівник зміни» stands one step below the key and never receives it.
+    """«HR-менеджер» stands one step below the key and never receives it.
 
     This was «Директор» until the evening of 12.09.2026, when the owner put
-    the key on that bundle as well; the guard is unchanged and is asked here
-    of the highest bundle that does not hold the right.
+    the key on that bundle as well, and «Керівник зміни» until «Х-1»
+    (07.10.2026) put it on rank 5; the guard is unchanged and is asked here
+    of the highest builtin bundle that does not hold the right.
     """
-    actor = await make_worker(role="shift_lead")
+    actor = await make_worker(role="hr")
     target = await make_worker()
     headers = await device_cookie(actor)
 

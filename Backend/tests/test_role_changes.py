@@ -765,12 +765,14 @@ async def test_a_bundle_holding_the_key_may_not_be_walked_down_the_ladder(
     client, make_worker, auth_cookie
 ):
     """The other direction of the same question, which is why the guard reads
-    the rank and the rights together instead of watching the checkbox."""
+    the rank and the rights together instead of watching the checkbox. Rank 5
+    holds the keys since «Х-2» (07.10.2026), so the walk that is refused is the
+    one to 4."""
     director = await make_worker("super_admin")
 
     resp = await client.put(
         "/api/v1/admin/roles/programmer",
-        json={"rank": 5},
+        json={"rank": 4},
         headers=auth_cookie(director),
     )
 

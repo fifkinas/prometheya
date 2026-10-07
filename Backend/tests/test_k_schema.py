@@ -691,12 +691,16 @@ class TestViewAsOther:
         migration = self.migration()
 
         assert Permission.VIEW_AS_OTHER.value == migration.VIEW_AS_OTHER
-        holders = [
+        assert migration.BUILTIN_HOLDERS == ["super_admin", "programmer"]
+        holders = {
             code
             for code, record in BUILTIN_ROLES.items()
             if Permission.VIEW_AS_OTHER in record.permissions
-        ]
-        assert holders == migration.BUILTIN_HOLDERS == ["super_admin", "programmer"]
+        }
+        # The file is frozen at what the image shipped on 12.09.2026; the
+        # third holder came with d4a8f2c6e917 («Х-1», 07.10.2026), when
+        # «Керівник зміни» took the director's keys one rung lower.
+        assert holders == {*migration.BUILTIN_HOLDERS, "shift_lead"}
 
     def test_the_right_carries_the_plans_label(self):
         assert PERMISSION_LABELS[Permission.VIEW_AS_OTHER] == "Дивиться сайт очима іншого"
@@ -708,13 +712,13 @@ class TestViewAsOther:
 
         This right was the last column until «П-8» (20.09.2026) appended
         `erase_labels` behind it, batch «Р» appended three more on 24.09.2026,
-        batch «С» one on 27.09.2026 and batch «У» one on 02.10.2026 — the same
-        rule applied six times. So
+        batch «С» one on 27.09.2026, batch «У» one on 02.10.2026 and batch «Х»
+        two on 07.10.2026 — the same rule applied every time. So
         the pin is no longer «view-as is last» but «view-as kept its column and
         nothing was inserted in front of it»: every right added since is behind
         it, each where the day it was added put it.
         """
-        assert list(Permission)[-7:] == [
+        assert list(Permission)[-9:] == [
             Permission.VIEW_AS_OTHER,
             Permission.ERASE_LABELS,
             Permission.ASSIGN_TRADE_POSTS,
@@ -722,16 +726,19 @@ class TestViewAsOther:
             Permission.VIEW_ACTION_LOGS,
             Permission.MANAGE_DEVICES,
             Permission.ASSIGN_EXTERNAL_POSTS,
+            Permission.LEAD_EVERYONE,
+            Permission.LEAD_OUTSIDE_TRADES,
         ]
 
-    async def test_only_the_two_top_tier_bundles_were_seeded(self, db):
-        """Rank 6 and nothing below it: `role_service` refuses to put this code
-        on a lower bundle, so seeding one would plant a row nobody can use."""
+    async def test_only_the_bundles_of_rank_five_and_up_hold_it(self, db):
+        """Rank 6 when this file was written, rank 5 and up since d4a8f2c6e917
+        («Х-1», 07.10.2026): `role_service` refuses to put this code on a bundle
+        below rank 5, so seeding one would plant a row nobody can use."""
         rows = await db.execute(
             text("SELECT role_code FROM role_permissions WHERE permission_code = :r"),
             {"r": self.RIGHT},
         )
-        assert set(rows.scalars().all()) == {"super_admin", "programmer"}
+        assert set(rows.scalars().all()) == {"super_admin", "programmer", "shift_lead"}
 
     async def test_the_seed_may_run_twice(self, db):
         """ON CONFLICT DO NOTHING: a re-run, or a director who ticked the right

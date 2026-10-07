@@ -33,7 +33,7 @@ from database.models import (
     Worker,
 )
 from services import payments, worker_badges, worker_journal
-from services.admin_authority import assert_can_manage, has_full_authority
+from services.admin_authority import assert_can_manage, has_supervisor_authority
 from services.employment_dates import not_yet_started
 from services.photo_service import photo_versions
 from services.production_service import release_for_worker
@@ -221,11 +221,13 @@ async def remove_worker(
     # HR manager's account outright, and since ARCHIVE_WORKERS reached HR the
     # archive half genuinely fires: she archives workers, not foremen. The
     # message names the bundle rather than a job title, and the verb names the
-    # mode that was refused.
-    if worker.system_role in management_roles() and not has_full_authority(current_user):
+    # mode that was refused. «Керівник зміни» joined the top tier here with
+    # «Х-2» (07.10.2026); the ladder above still keeps the target below him.
+    if worker.system_role in management_roles() and not has_supervisor_authority(current_user):
         verb = "архівувати" if mode == "archive" else "видаляти"
         raise HTTPException(
-            status_code=403, detail=f"Відмова: {verb} керівництво може лише «Директор»!"
+            status_code=403,
+            detail=f"Відмова: {verb} керівництво можуть лише керівник зміни, директор і програміст!",
         )
     if worker.system_role == "super_admin" and worker.id == 1:
         raise HTTPException(status_code=403, detail="Неможливо видалити найпершого Творця!")
@@ -363,10 +365,11 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
     # reached HR: restoring re-arms an account, and whoever may not put a
     # foreman INTO the archive must not be able to bring one OUT of it either
     # — that would be handing back the password login she cannot take away.
-    if worker.system_role in management_roles() and not has_full_authority(current_user):
+    if worker.system_role in management_roles() and not has_supervisor_authority(current_user):
         raise HTTPException(
             status_code=403,
-            detail="Відмова: повертати керівництво з архіву може лише «Директор»!",
+            detail="Відмова: повертати керівництво з архіву можуть лише керівник зміни, директор "
+            "і програміст!",
         )
     if worker.archived_at is None:
         raise HTTPException(status_code=409, detail=STALE_ROW.format(name=worker.full_name))

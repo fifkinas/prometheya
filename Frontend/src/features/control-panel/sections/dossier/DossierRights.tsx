@@ -57,7 +57,7 @@ interface DossierRightsProps {
     wearsPostBundle?: boolean;
     /** Opens the form that asks for the person's current password first. */
     onChangePassword: () => void;
-    /** Whether the viewer is «Директор» or «Програміст» — the server checks too. */
+    /** Whether the viewer is rank 5 or up («Х-2») — the server checks too. */
     canResetPassword: boolean;
     onResetPassword: () => void;
     isResettingPassword: boolean;

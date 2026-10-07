@@ -4,7 +4,8 @@
 The attach is the reason the batch exists: a Godex plugged into a table's PC
 is reported with its serial, and one press makes it that table's printer --
 nobody types a serial, nobody writes a udev rule. The page is the owner's
-«только у элиты»: the director and the programmer, and nobody else.
+«только у элиты»: rank 5 and up since 07.10.2026 («Х-1» — «Керівник зміни»
+holds the director's rights), the director and the programmer before.
 """
 
 import uuid
@@ -15,7 +16,16 @@ from sqlalchemy import select
 
 from core.devices import KIND_DISPLAY, KIND_HID, KIND_OTHER, KIND_PRINTER, KIND_SCANNER
 from core.errors import ConflictError, NotFoundError, ValidationError
-from database.models import AdminActionLog, PrintAgent, Printer, StationDevice, Workplace
+from core.role_registry import refresh_roles
+from database.models import (
+    AdminActionLog,
+    PrintAgent,
+    Printer,
+    Role,
+    RolePermission,
+    StationDevice,
+    Workplace,
+)
 from services import device_admin
 from services import print_agent_service as agents
 from services.printer_service import TRANSPORT_AGENT
@@ -564,22 +574,44 @@ async def test_the_old_one_press_station_printer_is_gone(db, make_worker, client
 
 
 @pytest.mark.asyncio
-async def test_the_page_is_the_directors_and_the_programmers_only(
-    db, make_worker, client, auth_cookie
-):
+async def test_the_page_opens_at_rank_five_and_not_below(db, make_worker, client, auth_cookie):
+    """The director's and the programmer's until 07.10.2026; «Керівник зміни»
+    holds every right the director holds since then («Х-1»)."""
+    foreman = await make_worker(role="sub_admin", tg_chat_id="3400020")
     lead = await make_worker(role="shift_lead", tg_chat_id="3400021")
     programmer = await make_worker(role="programmer", tg_chat_id="3400022")
 
-    assert (await client.get(DEVICES, headers=auth_cookie(lead))).status_code == 403
+    assert (await client.get(DEVICES, headers=auth_cookie(foreman))).status_code == 403
+    assert (await client.get(DEVICES, headers=auth_cookie(lead))).status_code == 200
     assert (await client.get(DEVICES, headers=auth_cookie(programmer))).status_code == 200
+
+
+async def _printer_keeper(db, make_worker, tg_chat_id: str):
+    """A rank-4 bundle with the printer right and not the devices right — the
+    group leader's shape, built here so the test does not lean on the seed."""
+    db.add(
+        Role(
+            code="printer_keeper",
+            label_uk="Принтерник",
+            rank=4,
+            display_order=91,
+            is_builtin=False,
+            is_management=True,
+            long_session=True,
+        )
+    )
+    db.add(RolePermission(role_code="printer_keeper", permission_code="manage_printers"))
+    await db.flush()
+    await refresh_roles(db)
+    return await make_worker(role="printer_keeper", tg_chat_id=tg_chat_id)
 
 
 @pytest.mark.asyncio
 async def test_adding_a_pc_and_attaching_stay_with_the_printer_right(
     db, make_worker, client, auth_cookie
 ):
-    lead = await make_worker(role="shift_lead", tg_chat_id="3400023")
-    headers = auth_cookie(lead)
+    keeper = await _printer_keeper(db, make_worker, "3400023")
+    headers = auth_cookie(keeper)
 
     added = await client.post(f"{DEVICES}/agents", json={"label_uk": "Збирання 3"}, headers=headers)
     assert added.status_code == 200

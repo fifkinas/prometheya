@@ -103,6 +103,11 @@ class RoleRecord:
 # bundle that survived. The tie it settles today is «Директор»/«Програміст» —
 # the person paying for the plant taking the maintenance bundle back off
 # whoever holds it, which is the one direction a rank rule must never block.
+#
+# Narrowed on 07.10.2026 («Х-3», the owner: «самая главная роль это программист, после программиста идет директор»): the tie no longer runs both
+# ways. A wearer of «Програміст» is managed only by another programmer, and the
+# bundle is handed out only by one (`admin_authority.can_manage` and
+# `role_grant_refusal`); director over director stays as it was.
 # Ranks are comparative-only and never persisted in a token, so renumbering is
 # safe.
 FULL_AUTHORITY_RANK = 6
@@ -129,11 +134,26 @@ FULL_AUTHORITY_RANK = 6
 # The step itself stood empty from that move until «Ж-1b» (05.09.2026), and it
 # does not any more: «Керівник зміни» below stands exactly on it. That is the
 # job the number was written for — the person who settles the day across every
-# brigade and still may not hand out a bundle, reset a day's attendance or open
-# the payroll workbook. The bundle joined all five behaviours by being created
-# at rank 5, with no edit here and none in the five call sites, which is the
-# whole reason this line is a threshold and not a list of codes.
+# brigade. The bundle joined all five behaviours by being created at rank 5,
+# with no edit here and none in the five call sites, which is the whole reason
+# this line is a threshold and not a list of codes.
+#
+# Since 07.10.2026 («Х-1» / «Х-2», the owner: «у управляющего смены должны быть абсолютно такие же права, как и у директора») the number is also the floor of
+# the director's own doors: rank 5 and up holds every right but
+# `PROGRAMMER_ONLY_PERMISSIONS`, and the doors that used to open at rank 6 open
+# here, always over a person strictly below the actor.
 SUPERVISOR_RANK = 5
+
+# The two rights no rank-5 or rank-6 bundle holds except «Програміст»: erasing
+# the journal (maintenance, not management — the journal is the record of what
+# management did) and handing out the order partner's post («У-1», the owner's
+# «посада, яку може призначати лише програміст»). The rule «rank 5 and up hold
+# every right but these» is tested over the whole enum (`test_permissions.py`),
+# so a right seeded to the director and forgotten on the shift lead fails CI.
+PROGRAMMER_ONLY_PERMISSIONS: tuple[Permission, ...] = (
+    Permission.DELETE_ACTION_LOGS,
+    Permission.ASSIGN_EXTERNAL_POSTS,
+)
 
 # From here up a person runs at least a brigade; «Старший» (rank 1) and
 # «Працівник» (rank 0) sit below it. The owner, 12.09.2026: a senior solderer
@@ -233,7 +253,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # 19.09.2026, «П-8»: the hard half of the label bin. A foreman
             # throws a label away and takes it back — that pair is
             # MANAGE_PRODUCTION. Deleting the row for good is not, and
-            # `TOP_TIER_ONLY_PERMISSIONS` admits no bundle below this one.
+            # `TOP_TIER_ONLY_PERMISSIONS` admits no bundle below rank 5
+            # (rank 6 until «Х-1», 07.10.2026).
             Permission.ERASE_LABELS,
             # 24.09.2026, «Р-15» and «Р-16». Both by the same rule: rank 5 and
             # above hold every right this batch adds, on the morning it is
@@ -247,17 +268,24 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # «Журнал» left MANAGE_SYSTEM the same morning, for a right of its
             # own rather than VIEW_ALL_LOGS (audit 26.08.2026, L-1).
             Permission.VIEW_ACTION_LOGS,
-            # 27.09.2026, «С»: the device page and the two acts on a PC. The
-            # top tier only -- the owner's «только у элиты».
+            # 27.09.2026, «С»: the device page and the two acts on a PC
+            # (the owner's «только у элиты» then; «Керівник зміни» joined on
+            # 07.10.2026, «Х-1»).
             Permission.MANAGE_DEVICES,
+            # 07.10.2026, «Х-6»: the attendance and print rosters stop reading
+            # VIEW_ALL_LOGS. Rank 5 and up hold both, by the rule above.
+            Permission.LEAD_EVERYONE,
+            Permission.LEAD_OUTSIDE_TRADES,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
     #
-    # At FULL_AUTHORITY_RANK rather than above it: the top tier is the one place
-    # where equals may edit equals, so the owner can take this bundle back from
-    # whoever holds it. A rank of 7 would have made the programmer unremovable
-    # by the person paying for the plant, which is the wrong way round.
+    # At FULL_AUTHORITY_RANK rather than above it. Until 07.10.2026 that was so
+    # the director could take this bundle back from whoever held it; since «Х-3»
+    # (the owner: «самая главная роль это программист») the tie is one-way —
+    # a programmer manages a director, a director never a programmer, and the
+    # bundle is handed out by a programmer only. Kept at 6 rather than raised to
+    # 7 because every «rank ≥ 6» reader would otherwise need a second look.
     #
     # It holds every right «Директор» holds plus DELETE_ACTION_LOGS and, since
     # 02.10.2026, ASSIGN_EXTERNAL_POSTS (below). The first was the reason the
@@ -321,12 +349,15 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # «Журнал» left MANAGE_SYSTEM the same morning, for a right of its
             # own rather than VIEW_ALL_LOGS (audit 26.08.2026, L-1).
             Permission.VIEW_ACTION_LOGS,
-            # 27.09.2026, «С»: the device page and the two acts on a PC. The
-            # top tier only -- the owner's «только у элиты».
+            # 27.09.2026, «С»: the device page and the two acts on a PC
+            # (the top tier then; rank 5 too since «Х-1», 07.10.2026).
             Permission.MANAGE_DEVICES,
             # 02.10.2026, «У-1»: the order partner's post. This bundle only --
             # the owner's «посада, яку може призначати лише програміст».
             Permission.ASSIGN_EXTERNAL_POSTS,
+            # 07.10.2026, «Х-6»: the roster rights, rank 5 and up.
+            Permission.LEAD_EVERYONE,
+            Permission.LEAD_OUTSIDE_TRADES,
         ],
     ),
     # The person who settles the working day, one step under the two who own
@@ -344,14 +375,13 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # ladder, so putting the bundle here is what joins it to them, and nothing
     # had to be listed anywhere.
     #
-    # The rights are «Операційний день» (owner, 05.09.2026): everything the day
-    # needs — attendance across every brigade, people in and out, the foreman
-    # panel, reading stock, the control panel — and none of the director's
-    # keys. No ASSIGN_ROLES, no MANAGE_SYSTEM (the settings, the kiosk password,
-    # «скинути явку за день»), no EXPORT_SALARY, no DELETE_WORKERS: archiving
-    # is reversible and deleting is not, and the retired bundle of this name
-    # did not hold it either. The owner ticks anything else in «Системні ролі»
-    # like on any other bundle — this list is only where it starts.
+    # The rights were «Операційний день» (owner, 05.09.2026): everything the
+    # day needs and none of the director's keys. That shape ended on
+    # 07.10.2026 («Х-1», the owner: «у управляющего смены должны быть абсолютно такие же права, как и у директора… элементарно управляющая смена не может скинуть пароль»): the bundle holds every right
+    # «Директор» holds, one rung lower — the doors open over people strictly
+    # below rank 5, so the director and the programmer stay out of his reach.
+    # The ten keys he lacked are at the end of the list, seeded on the plant
+    # by the `supervisor_rights` migration.
     #
     # PRINT_FOR_OTHERS joined on 11.09.2026 without anybody widening the shape:
     # it was split off VIEW_ALL_LOGS, which the bundle already held, and a
@@ -404,6 +434,22 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # answered -- the dictionary opens on this right, so without it
             # he would hold the decision and not the screen it is made on.
             Permission.MANAGE_POSTS,
+            # 07.10.2026, «Х-1»: the director's ten keys, one rung lower. The
+            # rule is «rank 5 and up hold every right but
+            # PROGRAMMER_ONLY_PERMISSIONS»; `test_permissions.py` holds it.
+            Permission.APPROVE_ORDERS,
+            Permission.ASSIGN_ROLES,
+            Permission.DELETE_WORKERS,
+            Permission.ERASE_LABELS,
+            Permission.EXPORT_SALARY,
+            Permission.MANAGE_DEVICES,
+            Permission.MANAGE_ORDERS,
+            Permission.MANAGE_SYSTEM,
+            Permission.MANAGE_WAREHOUSE,
+            Permission.VIEW_AS_OTHER,
+            # 07.10.2026, «Х-6»: the roster rights.
+            Permission.LEAD_EVERYONE,
+            Permission.LEAD_OUTSIDE_TRADES,
         ],
     ),
     "sub_admin": RoleRecord(
@@ -433,6 +479,11 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # a pack off the line when it fails.
             Permission.VIEW_PRODUCTION,
             Permission.MANAGE_PRODUCTION,
+            # 07.10.2026, «Х-6»: the roster stopped reading VIEW_ALL_LOGS, and
+            # this is the right that keeps the foreman's plant-wide reach --
+            # attendance and printing for everybody, management included
+            # (the owner's 19.08.2026 wish was about the foremen).
+            Permission.LEAD_EVERYONE,
         ],
     ),
     # The one bundle that deliberately does NOT get VIEW_WAREHOUSE. The owner's
@@ -456,8 +507,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # the old number the ladder in `admin_authority` refused her their photo,
     # their phone number and their post, and the refusal read as a bug on the
     # shop floor because from HR's side there is no difference between those
-    # cards and any other. 4 clears rank 3 and still stops below 6, so
-    # «Директор» and «Програміст» remain hers to look at and not to edit.
+    # cards and any other. 4 clears rank 3 and still stops below 5, so
+    # «Керівник зміни», «Директор» and «Програміст» remain hers to look at
+    # and not to edit.
     #
     # It deliberately does NOT make her a supervisor of shifts — see
     # SUPERVISOR_RANK above, which moved to 5 in the same change and is where
@@ -489,6 +541,11 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # at rank 4 or above, «Програміст» excepted by name in
             # services/admin_authority.UPWARD_GRANTABLE_ROLES.
             Permission.ASSIGN_ROLES,
+            # 07.10.2026, «Х-6»: she held VIEW_ALL_LOGS, so the seed gives her
+            # the right that replaced it in the roster. It is inert here: she
+            # holds neither SUBMIT_REPORTS nor PRINT_FOR_OTHERS, so there is no
+            # roster or print screen for it to widen.
+            Permission.LEAD_EVERYONE,
         ],
     ),
     # A senior's rights are a worker's rights plus three — the trainee series,
@@ -531,12 +588,10 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # the trade he marks. Before 11.09.2026 (owner item N4) he saw his
             # welders in the print picker and every print was refused.
             Permission.PRINT_FOR_OTHERS,
-            # Assigning the posts of his own trade, and nothing wider:
-            # «Р-15» (owner, 20.09.2026). Until this he could change nobody's
-            # post at all -- the route asked for REGISTER_WORKERS, which opens
-            # the whole plant and which a senior rightly does not hold -- so
-            # a welder made a welder was a walk to the foreman.
-            Permission.ASSIGN_TRADE_POSTS,
+            # ASSIGN_TRADE_POSTS («Р-15», 20.09.2026) left this bundle on
+            # 07.10.2026, «Х-7»: the owner's words are that a senior does not
+            # change anybody's post. The right stays a per-person tick for the
+            # day one senior should.
         ],
     ),
     "worker": RoleRecord(

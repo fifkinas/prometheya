@@ -15,7 +15,13 @@ tests/test_role_registry.py.
 
 import pytest
 
-from core.role_registry import BUILTIN_ROLES, UNORDERED_ROLE, role_display_order
+from core.role_registry import (
+    BUILTIN_ROLES,
+    PROGRAMMER_ONLY_PERMISSIONS,
+    SUPERVISOR_RANK,
+    UNORDERED_ROLE,
+    role_display_order,
+)
 from core.security import (
     MANAGEMENT_ROLES,
     PASSWORD_2FA_ROLES,
@@ -59,13 +65,17 @@ def test_worker_cannot_see_other_peoples_data():
     assert Permission.MANAGE_SYSTEM not in perms
 
 
-@pytest.mark.parametrize("role", ["worker", "sub_admin", "hr", "shift_lead"])
+@pytest.mark.parametrize("role", ["worker", "sub_admin", "hr"])
 def test_warehouse_writes_are_not_granted_by_a_read_permission(role):
     """
     Warehouse writes were once protected by a READ permission (VIEW_ALL_LOGS),
     which every bundle that reads the reports holds. So anyone with access to
     the reports could write the stock down to zero. The write permission is now
     its own.
+
+    «Керівник зміни» left this list on 07.10.2026 («Х-1»): he holds the
+    director's set, the stock writes included, by its own right and not by
+    reading the reports.
     """
     perms = ROLE_PERMISSIONS[role]
     assert Permission.MANAGE_WAREHOUSE not in perms
@@ -196,52 +206,56 @@ def test_the_shop_floor_is_run_by_the_four_bundles_that_run_the_floor():
 def test_only_top_roles_manage_the_system():
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.MANAGE_SYSTEM in p}
     # «Програміст» joined «Директор» at the top on 27.08.2026 and holds the
-    # same rights plus the journal key. Both are FULL_AUTHORITY_RANK, which is
-    # what «top» means here.
-    #
-    # «Керівник зміни» is deliberately not among them, and it is the case that
-    # makes this test worth keeping: the bundle added on 05.09.2026 runs the
-    # working day and stops short of the settings and «скинути явку за день»,
-    # which live behind this one right. (The audit log and the printer registry
-    # lived here too until 24.09.2026; each has a right of its own since, and
-    # this bundle holds both by batch «Р»'s rank-5 rule.)
-    assert holders == {"super_admin", "programmer"}
+    # same rights plus the journal key. «Керівник зміни» joined them on
+    # 07.10.2026 («Х-1», the owner: «такие же права, как и у директора») —
+    # the three bundles of SUPERVISOR_RANK and up, which is what «top» means
+    # here now. Below them nobody: the settings and «скинути явку за день»
+    # still live behind this one right, and a foreman or HR who picks it up
+    # is the mistake this test exists to catch.
+    assert holders == {"super_admin", "programmer", "shift_lead"}
 
 
-# The rights batch «Р» added (24.09.2026). Its own rule: rank 5 and above hold
-# every one of them on the morning it is added, so no screen appears for a
-# foreman before it appears for the people who answer for him.
-BATCH_R_RIGHTS = (
-    Permission.ASSIGN_TRADE_POSTS,
-    Permission.MANAGE_PRINTERS,
-    Permission.VIEW_ACTION_LOGS,
-)
+def test_every_bundle_of_rank_five_and_up_holds_every_right_but_the_programmers_pair():
+    """«Х-1» (07.10.2026), the rule written once over the whole enum.
 
-
-@pytest.mark.parametrize("right", BATCH_R_RIGHTS, ids=lambda p: p.value)
-def test_every_right_batch_r_added_reaches_all_three_top_bundles(right):
-    """«Р-16»: the three builtins of rank 5 and above each hold it."""
-    for code in ("shift_lead", "super_admin", "programmer"):
-        assert right in ROLE_PERMISSIONS[code], (code, right.value)
+    Batch «Р» (24.09.2026) pinned the three rights it added onto the three
+    top bundles one by one, and every batch after it had to remember to do
+    the same. This replaces that list: a bundle of rank 5 and up holds every
+    `Permission` member except `PROGRAMMER_ONLY_PERMISSIONS`, so a right
+    seeded to the director tomorrow and forgotten on the shift lead fails
+    here, and so does one forgotten on both.
+    """
+    everything = set(Permission)
+    expected = everything - set(PROGRAMMER_ONLY_PERMISSIONS)
+    supervisors = {
+        code: record for code, record in BUILTIN_ROLES.items() if record.rank >= SUPERVISOR_RANK
+    }
+    assert set(supervisors) == {"shift_lead", "super_admin", "programmer"}
+    for code, record in supervisors.items():
+        if code == "programmer":
+            continue
+        missing = expected - set(record.permissions)
+        assert not missing, (code, sorted(p.value for p in missing))
 
 
 def test_the_two_owners_hold_everything_but_the_named_exceptions():
-    """The completeness pin of «Р-16», as far as it is true.
+    """The completeness pin of «Р-16», kept literal beside the rule above.
 
     «Програміст» holds every right the enum has; «Директор» holds every one but
     the journal-emptying key and, since 02.10.2026 («У-1»), the key to the
     order partner's post -- both the programmer's alone. A right added
     tomorrow fails here until one of the two is given it or the exception is
-    written down with its reason.
-
-    «Керівник зміни» is deliberately NOT pinned to the whole enum: the keys he
-    was refused on 05.09.2026 (tests/test_org_chart_roles.py,
-    NOT_THE_DIRECTORS_KEYS) stand, and «rank 5 holds everything» is true only
-    of the rights batch «Р» adds — the parametrised test above.
+    written down with its reason. The same pair is
+    `PROGRAMMER_ONLY_PERMISSIONS`; the literal stays so that growing that
+    tuple is a visible edit here too.
     """
     everything = set(Permission)
     assert set(ROLE_PERMISSIONS["programmer"]) == everything
     assert everything - set(ROLE_PERMISSIONS["super_admin"]) == {
+        Permission.DELETE_ACTION_LOGS,
+        Permission.ASSIGN_EXTERNAL_POSTS,
+    }
+    assert set(PROGRAMMER_ONLY_PERMISSIONS) == {
         Permission.DELETE_ACTION_LOGS,
         Permission.ASSIGN_EXTERNAL_POSTS,
     }
@@ -258,11 +272,10 @@ def test_the_journal_is_not_read_on_the_calendar_key():
 def test_access_control_panel_holders():
     """The panel is the screen; MANAGE_SYSTEM is the dangerous half inside it.
 
-    «Керівник зміни» holds this and not that. The panel itself is open to any
-    signed-in manager by design (D-2) and every tab in it is gated on its own
-    right, so reaching it grants nothing on its own — which is why the shift
-    supervisor can be given the door without being given the audit log behind
-    the third tab.
+    The panel itself is open to any signed-in manager by design (D-2) and
+    every tab in it is gated on its own right, so reaching it grants nothing
+    on its own. «Керівник зміни» held this and not that until 07.10.2026; he
+    holds both since «Х-1», and the door is still the three top bundles'.
     """
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.ACCESS_CONTROL_PANEL in p}
     assert holders == {"super_admin", "programmer", "shift_lead"}
@@ -278,7 +291,9 @@ def test_choosing_a_bundle_is_a_narrower_right_than_editing_one():
     capability was split, exactly as manage_posts and export_salary were.
     """
     assigners = {r for r, p in ROLE_PERMISSIONS.items() if Permission.ASSIGN_ROLES in p}
-    assert assigners == {"super_admin", "programmer", "hr"}
+    # «Керівник зміни» since 07.10.2026 («Х-1»), below the director and the
+    # programmer by the ladder.
+    assert assigners == {"super_admin", "programmer", "hr", "shift_lead"}
     assert Permission.MANAGE_SYSTEM not in ROLE_PERMISSIONS["hr"]
     # The foreman registers people; he does not decide what they may do.
     assert Permission.ASSIGN_ROLES not in ROLE_PERMISSIONS["sub_admin"]
@@ -297,14 +312,14 @@ def test_writing_an_order_and_approving_one_are_two_separate_rights():
     """
     holders_of_writing = {r for r, p in ROLE_PERMISSIONS.items() if Permission.MANAGE_ORDERS in p}
     holders_of_approval = {r for r, p in ROLE_PERMISSIONS.items() if Permission.APPROVE_ORDERS in p}
-    assert holders_of_writing == {"super_admin", "programmer"}
-    assert holders_of_approval == {"super_admin", "programmer"}
+    assert holders_of_writing == {"super_admin", "programmer", "shift_lead"}
+    assert holders_of_approval == {"super_admin", "programmer", "shift_lead"}
 
     # Nobody below the top tier picked either up by accident. A foreman decides
-    # what his shift builds today, not what the plant is contracted to build —
-    # and neither does the person who settles the whole day across every
-    # brigade, which is why «Керівник зміни» is on this list too.
-    for role in ("worker", "senior", "sub_admin", "hr", "shift_lead"):
+    # what his shift builds today, not what the plant is contracted to build.
+    # «Керівник зміни» was on this list until 07.10.2026; «Х-1» gave him the
+    # director's order rights (the owner's word, reversing «У-1» of 02.10).
+    for role in ("worker", "senior", "sub_admin", "hr"):
         assert Permission.MANAGE_ORDERS not in ROLE_PERMISSIONS[role]
         assert Permission.APPROVE_ORDERS not in ROLE_PERMISSIONS[role]
 
@@ -392,7 +407,7 @@ def test_password_2fa_roles_is_exactly_management_plus_senior():
         assert role in ROLE_PERMISSIONS, f"{role} входить без QR, але прав не має"
 
 
-# The rights a senior holds that a line worker does not. Four, and each was
+# The rights a senior holds that a line worker does not. Three, and each was
 # granted for a stated reason:
 #
 # - PRINT_TRAINEE_LABELS, on the owner's instruction in batch 11: a trainee
@@ -407,32 +422,28 @@ def test_password_2fa_roles_is_exactly_management_plus_senior():
 #   because the route asked for VIEW_ALL_LOGS. The right was split off that
 #   read right rather than the read right handed over, so it reaches his
 #   roster and nothing more.
-# - ASSIGN_TRADE_POSTS, 24.09.2026 («Р-15», from the owner's list of 20.09).
-#   Until it existed he could change nobody's post at all: the route asked for
-#   REGISTER_WORKERS, which opens the whole plant and which a senior rightly
-#   does not hold, so making a welder a welder was a walk to the foreman. Like
-#   PRINT_FOR_OTHERS above it is a narrow right rather than a wide one handed
-#   down — the service refuses a target outside his own roster and a post
-#   outside his own trade.
+#
+# ASSIGN_TRADE_POSTS was the fourth from 24.09.2026 («Р-15») until 07.10.2026,
+# when the owner said a senior marks and prints for his trade and changes no
+# post («Х-7»). The right stays with rank 5 and up and as a personal tick.
 SENIOR_EXTRAS = {
     Permission.PRINT_TRAINEE_LABELS,
     Permission.SUBMIT_REPORTS,
     Permission.PRINT_FOR_OTHERS,
-    Permission.ASSIGN_TRADE_POSTS,
 }
 
 
-def test_senior_rights_are_a_workers_plus_four_named_extras():
+def test_senior_rights_are_a_workers_plus_three_named_extras():
     """
     The senior role carries the password login and nothing else that management
     has. The moment its permission list drifts further from the worker's than
     the lines above admit, it has silently become a fourth management tier
     nobody designed — so the difference is spelled out rather than allowed.
 
-    The set went from two to three on 11.09.2026 with printing for others and
-    from three to four on 24.09.2026 with assigning his own trade's posts.
-    Neither extra is management: without VIEW_ALL_LOGS both stop at the
-    senior's own roster.
+    The set went from two to three on 11.09.2026 with printing for others,
+    to four on 24.09.2026 with assigning his own trade's posts, and back to
+    three on 07.10.2026 when that right left the senior («Х-7»). No extra is
+    management: without VIEW_ALL_LOGS each stops at the senior's own roster.
     """
     extra = set(ROLE_PERMISSIONS["senior"]) - set(ROLE_PERMISSIONS["worker"])
     assert extra == SENIOR_EXTRAS

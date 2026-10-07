@@ -18,6 +18,11 @@ for a right he is not supposed to have.
 
 The wide door is asserted unchanged in the same file, because the danger of a
 second door is that the first one quietly narrows.
+
+Since d4a8f2c6e917 («Х-7», 07.10.2026) the senior bundles no longer hold the
+right — the owner: «старшие не должны иметь возможности изменять профессию и специальность». The door is unchanged for whoever holds it, so the seniors
+below carry it as a personal tick on their own card, which is how a director
+hands it to one senior; a senior without the tick is asserted refused.
 """
 
 import pytest
@@ -50,6 +55,16 @@ async def fresh(db, worker_id: int) -> Worker:
     db.expire_all()
     row = await db.execute(select(Worker).where(Worker.id == worker_id))
     return row.scalar_one()
+
+
+async def ticked_senior(make_worker, specialization: str) -> Worker:
+    """A «Старший» wearer with ASSIGN_TRADE_POSTS ticked on his own card —
+    the bundle stopped carrying it in «Х-7»."""
+    return await make_worker(
+        "senior",
+        specialization=specialization,
+        granted_permissions=[Permission.ASSIGN_TRADE_POSTS.value],
+    )
 
 
 async def bundle_with_the_narrow_right(db, code: str = "post_9101") -> str:
@@ -94,7 +109,7 @@ class TestTheNarrowDoorOpens:
         section is worked under. The bundle moves with the post, as it has
         since D1 — the narrow door changes who may do it, not what it does.
         """
-        senior = await make_worker("senior", specialization="senior_welder")
+        senior = await ticked_senior(make_worker, "senior_welder")
         trainee = await make_worker("worker", specialization="trainee")
 
         res = await save_post(client, auth_cookie, senior, trainee, specialization="welder")
@@ -109,7 +124,7 @@ class TestTheNarrowDoorOpens:
         """«Паяльник конекторів» was split off «Паяльник» for the pay tier, not
         because the trade changed — so both are his to assign, and this is the
         move a senior solderer actually makes."""
-        senior = await make_worker("senior", specialization="senior_solderer")
+        senior = await ticked_senior(make_worker, "senior_solderer")
         worker = await make_worker("worker", specialization="solderer")
 
         res = await save_post(
@@ -124,7 +139,7 @@ class TestTheNarrowDoorOpens:
     ):
         """`keep_overrides` is «К-N6»'s answer to «Змінити посаду?» and is part
         of the same act, so it is the one other key the door admits."""
-        senior = await make_worker("senior", specialization="senior_welder")
+        senior = await ticked_senior(make_worker, "senior_welder")
         trainee = await make_worker("worker", specialization="trainee")
 
         res = await save_post(
@@ -147,7 +162,7 @@ class TestTheDoorRefusesByName:
         """One field, and the refusal says which. A senior who could rename a
         person by attaching `full_name` to a post change would be holding
         REGISTER_WORKERS by the back door."""
-        senior = await make_worker("senior", specialization="senior_welder")
+        senior = await ticked_senior(make_worker, "senior_welder")
         trainee = await make_worker("worker", specialization="trainee")
 
         res = await save_post(
@@ -170,7 +185,7 @@ class TestTheDoorRefusesByName:
     ):
         """«Без посади» is an act of the card, not of the section: it takes a
         person off every roster, including the one that let the caller in."""
-        senior = await make_worker("senior", specialization="senior_welder")
+        senior = await ticked_senior(make_worker, "senior_welder")
         trainee = await make_worker("worker", specialization="trainee")
 
         res = await save_post(client, auth_cookie, senior, trainee, specialization=None)
@@ -200,7 +215,7 @@ class TestTheDoorRefusesByName:
         """Asked before the post, and that order is the design: telling a senior
         welder that «Зварник» is not his to assign would be a lie about the
         post when the real answer is that the person is not his."""
-        senior = await make_worker("senior", specialization="senior_welder")
+        senior = await ticked_senior(make_worker, "senior_welder")
         solderer = await make_worker("worker", specialization="solderer")
 
         res = await save_post(client, auth_cookie, senior, solderer, specialization="welder")
@@ -215,7 +230,7 @@ class TestTheDoorRefusesByName:
         """«Старший зварник» IS on his section, so «не ваша ділянка» would send
         him looking through a list for a post that is on it. The rank ladder
         would refuse this too, one step later and with no repair in it."""
-        senior = await make_worker("senior", specialization="senior_welder")
+        senior = await ticked_senior(make_worker, "senior_welder")
         welder = await make_worker("worker", specialization="welder")
 
         res = await save_post(client, auth_cookie, senior, welder, specialization="senior_welder")
@@ -229,7 +244,7 @@ class TestTheDoorRefusesByName:
     ):
         """Ordered as the post dictionary is ordered, because the refusal above
         reads the labels out and a list in row-id order reads as a dump."""
-        senior = await make_worker("senior", specialization="senior_welder")
+        senior = await ticked_senior(make_worker, "senior_welder")
         welder = await make_worker("worker", specialization="welder")
 
         res = await save_post(client, auth_cookie, senior, welder, specialization="packer")
@@ -285,6 +300,21 @@ class TestTheWideDoorIsUntouched:
         assert " або " in detail
         assert (await fresh(db, welder.id)).specialization == "welder"
 
+    async def test_a_senior_without_the_tick_changes_no_post(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """«Х-7»: the senior's own bundle no longer opens the door, so the
+        owner's «старший не меняет посады» holds until somebody ticks it on
+        that one person's card."""
+        senior = await make_worker("senior", specialization="senior_welder")
+        trainee = await make_worker("worker", specialization="trainee")
+
+        res = await save_post(client, auth_cookie, senior, trainee, specialization="welder")
+
+        assert res.status_code == 403, res.text
+        assert Permission.ASSIGN_TRADE_POSTS.value in res.json()["detail"]
+        assert (await fresh(db, trainee.id)).specialization == "trainee"
+
 
 # --------------------------------------------------------------------------
 # What the session says the control may offer
@@ -296,7 +326,7 @@ class TestTheSessionShipsTheList:
     else, so the list it offers and the list the save accepts are one list."""
 
     async def test_a_senior_is_shipped_his_own_trades_posts(self, client, make_worker, auth_cookie):
-        senior = await make_worker("senior", specialization="senior_welder")
+        senior = await ticked_senior(make_worker, "senior_welder")
 
         res = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(senior))
 
@@ -309,9 +339,21 @@ class TestTheSessionShipsTheList:
         """«Старший» on a packer's card holds the right and leads nobody — the
         same shape `print_for` answers «nobody» for. A control drawn on an
         empty list is a control that can only refuse."""
-        no_trade = await make_worker("senior", specialization="packer")
+        no_trade = await ticked_senior(make_worker, "packer")
 
         res = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(no_trade))
+
+        assert res.status_code == 200, res.text
+        assert res.json()["assignable_posts"] == []
+
+    async def test_a_senior_without_the_tick_is_shipped_nothing(
+        self, client, make_worker, auth_cookie
+    ):
+        """The control is drawn from the right, and since «Х-7» the bundle
+        does not carry it — no «Посада» control on an untouched senior."""
+        senior = await make_worker("senior", specialization="senior_welder")
+
+        res = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(senior))
 
         assert res.status_code == 200, res.text
         assert res.json()["assignable_posts"] == []
@@ -336,7 +378,7 @@ class TestTheSessionShipsTheList:
 
 class TestWhatHeMayAssign:
     async def test_a_senior_welder_may_assign_one_post_and_it_is_his_trades(self, db, make_worker):
-        senior = await make_worker("senior", specialization="senior_welder")
+        senior = await ticked_senior(make_worker, "senior_welder")
 
         assert await trade_line_posts(db, senior) == {"welder": "Зварник"}
 
@@ -345,7 +387,7 @@ class TestWhatHeMayAssign:
     ):
         """Ordered by `display_order`, because the refusal above reads them out
         and a list in row-id order reads as a dump."""
-        senior = await make_worker("senior", specialization="senior_solderer")
+        senior = await ticked_senior(make_worker, "senior_solderer")
 
         assert list((await trade_line_posts(db, senior)).items()) == [
             ("solderer", "Паяльник"),
@@ -363,6 +405,6 @@ class TestWhatHeMayAssign:
         """Rank 0 is the whole filter: a senior makes somebody a welder and not
         a senior welder, and the post above his own is the foreman's to hand
         out."""
-        senior = await make_worker("senior", specialization="senior_welder")
+        senior = await ticked_senior(make_worker, "senior_welder")
 
         assert "senior_welder" not in await trade_line_posts(db, senior)

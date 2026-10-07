@@ -72,14 +72,15 @@ async def fresh_redis_connections():
 @pytest_asyncio.fixture
 async def deputy_with_manage_system(db) -> str:
     """A bundle a director could invent this morning: the run of the system,
-    at rank 5. It is the only way to tell the permission and the rank apart —
-    every bundle that ships with MANAGE_SYSTEM is already at rank 6."""
+    at rank 4. It is the only way to tell the permission and the rank apart —
+    every bundle that ships with MANAGE_SYSTEM stands at rank 5 or 6 (rank 5
+    since «Х-1», 07.10.2026)."""
     code = "system_deputy"
     db.add(
         Role(
             code=code,
             label_uk="Заступник з системи",
-            rank=5,
+            rank=4,
             display_order=25,
             is_builtin=False,
             is_management=True,
@@ -259,18 +260,20 @@ class TestResettingAPasswordNobodyRemembers:
     async def test_the_permission_opens_the_route_and_the_rank_decides_the_act(
         self, db, make_worker, deputy_with_manage_system
     ):
-        """Today only «Директор» and «Програміст» hold MANAGE_SYSTEM, and both
-        already stand at rank 6 — so this guard means nothing until a director
-        invents a bundle, which is a thing he can do from «Системні ролі» any
-        morning. That is the case: the permission is editable data and the
-        owner named two roles, so the floor lives in the service."""
+        """Every builtin holder of MANAGE_SYSTEM stands at rank 5 or 6, so this
+        guard means nothing until a director invents a bundle, which is a thing
+        he can do from «Системні ролі» any morning. That is the case: the
+        permission is editable data and the owner named the bundles that may,
+        so the floor lives in the service. The target stands below the deputy,
+        so it is the floor that refuses and not the ladder."""
         deputy = await make_worker(deputy_with_manage_system)
-        manager = await make_worker("hr", password_hash=hash_secret("чужий"))
+        manager = await make_worker("sub_admin", password_hash=hash_secret("чужий"))
 
-        with pytest.raises(Exception) as refused:
+        with pytest.raises(HTTPException) as refused:
             await reset_worker_password(db, manager.id, deputy)
 
-        assert getattr(refused.value, "status_code", None) == 403
+        assert refused.value.status_code == 403
+        assert "керівник зміни, директор і програміст" in refused.value.detail
         assert verify_secret("чужий", manager.password_hash)
 
     async def test_that_same_bundle_may_still_change_a_password_it_was_shown(

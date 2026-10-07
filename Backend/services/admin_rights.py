@@ -42,7 +42,7 @@ from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions
 from core.role_registry import (
     BUILTIN_ROLES,
     DEFAULT_ROLE_CODE,
-    FULL_AUTHORITY_RANK,
+    SUPERVISOR_RANK,
     get_role,
     panel_sections_for_role,
     post_role_code,
@@ -451,15 +451,18 @@ async def set_worker_permission(
     if (
         enabled
         and permission in TOP_TIER_ONLY_PERMISSIONS
-        and role_rank(worker.system_role) < FULL_AUTHORITY_RANK
+        and role_rank(worker.system_role) < SUPERVISOR_RANK
     ):
         # «К-N15b»: the bound `role_service` puts on a bundle, applied to the
         # person. Only the grant is guarded — a revocation stays open on
         # purpose, and that asymmetry is exactly what lets a director take the
         # key off somebody without first having to move them up the ladder.
+        # The floor was rank 6 until «Х-2» (07.10.2026) put «Керівник зміни»
+        # beside the director.
         raise ForbiddenError(
             f"«{label}» — ключ обслуговування: його тримає лише людина з набором прав рівня "
-            f"{FULL_AUTHORITY_RANK}. Спершу переведіть її на «Директор» або «Програміст»."
+            f"{SUPERVISOR_RANK} і вище. Спершу переведіть її на «Керівник зміни», «Директор» "
+            "або «Програміст»."
         )
     if not enabled and permission in _locked_for(worker):
         raise ForbiddenError(f"«Директор» — аварійний доступ, це право незнімне: {label}")

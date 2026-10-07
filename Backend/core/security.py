@@ -22,7 +22,7 @@ from core.passwords import hash_secret, verify_secret
 from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions  # noqa: F401
 from core.role_registry import (
     BUILTIN_ROLES,
-    FULL_AUTHORITY_RANK,
+    SUPERVISOR_RANK,
     password_2fa_roles,
     permissions_for_role,
     role_rank,
@@ -829,10 +829,11 @@ async def view_as_target(
     - the actor still holds `view_as_other`. Taking the right away ends every
       mode in flight on the holder's next request, which is what makes one
       tick in «Системні ролі» an actual revocation;
-    - the actor's bundle still stands at FULL_AUTHORITY_RANK («К-N15b», owner
-      12.09.2026). `role_service` will not put this key any lower, but a
-      personal grant survives a demotion and a post change can carry the
-      overlay across, so the rank is re-read rather than assumed;
+    - the actor's bundle still stands at SUPERVISOR_RANK or above («К-N15b»,
+      owner 12.09.2026 — rank 6 until «Х-2» of 07.10.2026). `role_service`
+      will not put this key any lower, but a personal grant survives a
+      demotion and a post change can carry the overlay across, so the rank is
+      re-read rather than assumed;
     - the target is somebody who can be looked at at all: not archived, and
       not the actor themselves;
     - the target holds no right the actor does not. Rank is not a superset
@@ -856,7 +857,7 @@ async def view_as_target(
     actor_rights = set(permissions_for(real_user))
     if Permission.VIEW_AS_OTHER not in actor_rights:
         return None
-    if role_rank(real_user.system_role) < FULL_AUTHORITY_RANK:
+    if role_rank(real_user.system_role) < SUPERVISOR_RANK:
         return None
     res = await db.execute(select(Worker).where(Worker.unique_code == claims.target))
     target = res.scalar_one_or_none()

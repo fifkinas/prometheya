@@ -29,7 +29,7 @@ import StationPrintersCard from './printers/StationPrintersCard';
 import TestPrintControl from './printers/TestPrintControl';
 import { testPrintSent } from './printers/testPrintWords';
 import { formatFullDate } from '@/lib/date';
-import { FULL_AUTHORITY_RANK, rankOf } from '@/lib/roles';
+import { SUPERVISOR_RANK, rankOf } from '@/lib/roles';
 
 /**
  * «Принтери та формати» — the machines, their rolls, and what prints on each.
@@ -659,7 +659,7 @@ export default function PrintersTab({
                 looking at it is the thing «Л-2d» took off every screen. */}
             {canManageSystem && (
                 <KioskPasswordCard
-                    canEmergencyReset={rankOf(viewerRank, viewerRole) >= FULL_AUTHORITY_RANK}
+                    canEmergencyReset={rankOf(viewerRank, viewerRole) >= SUPERVISOR_RANK}
                 />
             )}
 

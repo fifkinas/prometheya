@@ -153,16 +153,19 @@ async def test_the_view_as_key_is_refused_to_anybody_below_the_top_tier(db, make
 
 async def test_the_view_as_key_may_still_be_taken_off_a_top_tier_holder(db, make_worker):
     """Only the grant is bounded. The asymmetry is the point: a director takes
-    the key off somebody without first having to move them up the ladder."""
+    the key off somebody without first having to move them up the ladder.
+
+    The holder is «Керівник зміни»: rank 5 carries the key since d4a8f2c6e917
+    («Х-1»), and the programmer is no longer the director's to edit («Х-3»)."""
     director = await make_worker(role="super_admin")
-    programmer = await make_worker(role="programmer")
+    shift_lead = await make_worker(role="shift_lead")
 
     result = await set_worker_permission(
-        db, programmer.id, Permission.VIEW_AS_OTHER.value, False, director
+        db, shift_lead.id, Permission.VIEW_AS_OTHER.value, False, director
     )
 
     assert result["changed"] is True
-    assert Permission.VIEW_AS_OTHER not in permissions_for(programmer)
+    assert Permission.VIEW_AS_OTHER not in permissions_for(shift_lead)
 
 
 async def test_the_break_glass_pair_is_not_strippable(db, make_worker):

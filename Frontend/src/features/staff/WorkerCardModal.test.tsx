@@ -690,7 +690,9 @@ describe('WorkerCardModal archives for a holder of archive_workers', () => {
         // The ladder still stands: HR archives workers, not foremen. The
         // refusal arrives as the server's own words, not as a silent close.
         vi.mocked(foremanApi.deleteWorker).mockRejectedValue(
-            new Error('Відмова: архівувати керівництво може лише «Директор»!'),
+            new Error(
+                'Відмова: архівувати керівництво можуть лише керівник зміни, директор і програміст!',
+            ),
         );
         renderCard(worker, undefined, true);
         await contactsLoaded();

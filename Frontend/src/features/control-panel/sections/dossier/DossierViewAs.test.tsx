@@ -21,7 +21,7 @@ function renderSection(
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
-    render(
+    return render(
         <QueryClientProvider client={queryClient}>
             <ToastProvider>
                 <DossierViewAs
@@ -135,10 +135,25 @@ describe('DossierViewAs', () => {
         expect(await screen.findByRole('button', { name: 'Подивитися очима' })).toBeDisabled();
         expect(
             screen.getByText(
-                'Дивитися очима можна лише того, хто не вищий за вас у драбині посад.',
+                'Дивитися очима можна лише того, хто стоїть нижче за вас у драбині посад.',
             ),
         ).toBeInTheDocument();
         expect(viewAsApi.enter).not.toHaveBeenCalled();
+    });
+
+    it('refuses a peer below the top tier and allows one at it («Х-2»)', async () => {
+        vi.mocked(foremanApi.checkSession).mockResolvedValue(session(['view_as_other'], 5));
+        const { unmount } = renderSection({
+            workerRole: 'shift_lead',
+            workerRank: 5,
+            viewerRole: 'shift_lead',
+        });
+        expect(await screen.findByRole('button', { name: 'Подивитися очима' })).toBeDisabled();
+        unmount();
+
+        vi.mocked(foremanApi.checkSession).mockResolvedValue(session(['view_as_other'], 6));
+        renderSection({ workerRole: 'super_admin', workerRank: 6, viewerRole: 'super_admin' });
+        expect(await screen.findByRole('button', { name: 'Подивитися очима' })).toBeEnabled();
     });
 
     it('takes the ladder off the row, not off a map that never heard of the bundle', async () => {

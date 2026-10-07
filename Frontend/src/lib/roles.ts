@@ -394,6 +394,14 @@ export const MANAGEMENT_SPECIALIZATIONS = ['sub_admin', 'super_admin', 'hr'];
  */
 export const FULL_AUTHORITY_RANK = TOP_TIER;
 
+/**
+ * «Керівник зміни» and up — mirrors SUPERVISOR_RANK on the backend. Since
+ * «Х-2» (07.10.2026) the doors that used to open at rank 6 open here, always
+ * over somebody strictly below: the password reset, the kiosk reset, view-as,
+ * the stealth switches.
+ */
+export const SUPERVISOR_RANK = 5;
+
 /** May a viewer of this rank edit or delete someone of that rank? */
 export const canManageRank = (viewer: number, target: number): boolean =>
     viewer >= FULL_AUTHORITY_RANK ? viewer >= target : viewer > target;

@@ -66,7 +66,7 @@ from database.models import (
 )
 from services import worker_journal
 from services.admin_archive import archive as archive_worker
-from services.admin_authority import assert_can_manage, has_full_authority
+from services.admin_authority import assert_can_manage, has_supervisor_authority
 from services.admin_rights import apply_post_rights
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
@@ -639,8 +639,10 @@ async def _fail_promotion(
     # Word for word the dossier's refusal, with the verb that door uses for
     # this mode: a foreman finding a manager on the list is refused in the
     # sentence he would read in «Люди».
-    if worker.system_role in management_roles() and not has_full_authority(actor):
-        raise ForbiddenError("Відмова: архівувати керівництво може лише «Директор»!")
+    if worker.system_role in management_roles() and not has_supervisor_authority(actor):
+        raise ForbiddenError(
+            "Відмова: архівувати керівництво можуть лише керівник зміни, директор і програміст!"
+        )
     # Fourth and last, and deliberately after the three above: those answer
     # about the person on the screen, this one answers about the actor. A
     # senior alone on a shift still sees the question and may still promote —

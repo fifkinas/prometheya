@@ -33,7 +33,7 @@ from database.models import (
 from services import worker_journal
 from services.admin_authority import (
     assert_can_manage,
-    has_full_authority,
+    has_supervisor_authority,
 )
 from services.admin_posts import (
     assert_assignable_specialization,
@@ -83,7 +83,7 @@ PHONE_DIGITS = 9
 # `/foreman/check-session` ships it as `guards.stealth.refusal`, so the greyed
 # switch in the dossier and the 403 behind it are the same sentence — one rule
 # said one way, whichever of the two the person meets first.
-STEALTH_REFUSAL = "Стелс-режим змінює лише «Директор»."
+STEALTH_REFUSAL = "Стелс-режим змінюють лише керівник зміни, директор і програміст."
 
 
 def normalized_phone(raw: str | None) -> str | None:
@@ -599,7 +599,9 @@ async def update_worker_profile(
     # The sentence is the one `/foreman/check-session` ships as
     # `guards.stealth.refusal`, word for word: the greyed switch and the
     # refusal behind it are one rule and must not drift into two wordings.
-    if stealth_moves and not has_full_authority(current_user):
+    # Rank ≥ 5 since «Х-2» (07.10.2026); the ladder above already keeps the
+    # target strictly below the actor.
+    if stealth_moves and not has_supervisor_authority(current_user):
         raise HTTPException(status_code=403, detail=STEALTH_REFUSAL)
 
     old_spec = worker.specialization

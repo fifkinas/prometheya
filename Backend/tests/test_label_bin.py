@@ -18,7 +18,7 @@ from sqlalchemy import func, select, text
 
 from core.errors import ConflictError
 from core.permissions import Permission
-from core.role_registry import BUILTIN_ROLES
+from core.role_registry import BUILTIN_ROLES, SUPERVISOR_RANK
 from core.serials import mint_serial
 from core.timeutils import now_kyiv, start_of_day_kyiv, to_kyiv, today_kyiv
 from database.models import BatteryConfig, BatteryUnit, ErasedLabel, LabelRun, StageEvent, Workplace
@@ -720,18 +720,19 @@ async def test_erasing_a_label_never_changes_how_much_paper_that_day_spent(
     )
 
 
-def test_the_key_to_the_erase_is_held_by_the_two_bundles_that_own_the_plant():
+def test_the_key_to_the_erase_is_held_by_the_bundles_that_run_the_plant():
     """«Викинути» is a brigadier's act; «Стерти назавжди» is not.
 
     Owner, 19.09.2026: the key sits on «Директор» and «Програміст» and
     nowhere lower, because the act deletes a row and no screen anywhere
-    hands it back. The tier is what `TOP_TIER_ONLY_PERMISSIONS` then bounds,
-    so a director cannot tick this right onto a brigade's bundle.
+    hands it back. Owner, 07.10.2026 («Х-1»): «Керівник зміни» holds every
+    right the director holds, so the floor is rank 5 now. The tier is what
+    `TOP_TIER_ONLY_PERMISSIONS` then bounds, so nobody can tick this right
+    onto a brigade's bundle.
     """
     holders = {
         code for code, role in BUILTIN_ROLES.items() if Permission.ERASE_LABELS in role.permissions
     }
-    top_rank = max(role.rank for role in BUILTIN_ROLES.values())
 
-    assert holders == {"super_admin", "programmer"}
-    assert {BUILTIN_ROLES[code].rank for code in holders} == {top_rank}
+    assert holders == {"super_admin", "programmer", "shift_lead"}
+    assert min(BUILTIN_ROLES[code].rank for code in holders) == SUPERVISOR_RANK

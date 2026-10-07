@@ -38,6 +38,7 @@ from core.role_registry import (
 )
 from database.models import Role
 from services.admin_authority import (
+    PROGRAMMER_ONLY_REFUSAL,
     assert_can_manage,
     role_grant_refusal,
 )
@@ -136,15 +137,59 @@ class TestTheProgrammerAtTheTop:
         assert role_rank("programmer") == FULL_AUTHORITY_RANK
         assert role_rank("super_admin") == FULL_AUTHORITY_RANK
 
-    async def test_so_each_can_still_correct_the_other(self, make_worker):
-        # The whole reason the bundle is at 6 and not above it. A programmer
-        # nobody can demote is a programmer the person paying for the plant
-        # cannot remove.
+    async def test_the_programmer_corrects_the_director_and_not_the_other_way(self, make_worker):
+        # Until 07.10.2026 the two corrected each other: the bundle was put at
+        # 6 and not above it so the person paying for the plant could remove
+        # the programmer. «Х-3» reverses that on the owner's words — «самая главная роль это программист, после программиста идет директор» —
+        # without a seventh rank: the rank stays 6, and the card is the
+        # programmer's alone to edit.
         owner = await make_worker(role="super_admin")
         programmer = await make_worker(role="programmer")
 
-        assert not refused(owner, programmer)
         assert not refused(programmer, owner)
+        with pytest.raises(HTTPException) as e:
+            assert_can_manage(owner, programmer)
+        assert e.value.status_code == 403
+        assert e.value.detail == PROGRAMMER_ONLY_REFUSAL
+
+    async def test_two_directors_still_correct_each_other(self, make_worker):
+        # The peer carve-out the top tier was given so a plant with two
+        # directors is never stuck holds for everybody but the programmer.
+        one = await make_worker(role="super_admin")
+        other = await make_worker(role="super_admin")
+
+        assert not refused(one, other)
+
+    async def test_and_two_programmers_too(self, make_worker):
+        one = await make_worker(role="programmer")
+        other = await make_worker(role="programmer")
+
+        assert not refused(one, other)
+
+    async def test_the_bundle_is_granted_and_taken_by_a_programmer_alone(self, make_worker):
+        owner = await make_worker(role="super_admin")
+        programmer = await make_worker(role="programmer")
+        engineer = await make_worker(role="worker", pin_code="1234", tg_chat_id="900001")
+        colleague = await make_worker(role="programmer")
+
+        # Onto a card, and off one: a director re-posting the programmer onto
+        # «Директор» by the role door would undo the card rule above.
+        assert role_grant_refusal(owner, engineer, "programmer") == PROGRAMMER_ONLY_REFUSAL
+        assert role_grant_refusal(owner, colleague, "super_admin") == PROGRAMMER_ONLY_REFUSAL
+        assert role_grant_refusal(programmer, engineer, "programmer") is None
+        assert role_grant_refusal(programmer, colleague, "super_admin") is None
+        # The director still hands out his own bundle.
+        assert role_grant_refusal(owner, engineer, "super_admin") is None
+
+    async def test_the_shift_lead_reaches_neither(self, make_worker):
+        # Rank 5 holds the director's rights since «Х-1», over people strictly
+        # below it: the two at rank 6 stay out of his reach.
+        lead = await make_worker(role="shift_lead")
+        owner = await make_worker(role="super_admin")
+        programmer = await make_worker(role="programmer")
+
+        assert refused(lead, owner)
+        assert refused(lead, programmer)
 
     async def test_holds_the_journal_key_alone(self):
         holders = [
@@ -384,12 +429,13 @@ class TestGivingItAndNotTakingItBack:
 
 
 class TestTheDoorTheRaiseNeeded:
-    async def test_assign_roles_is_held_by_exactly_three_bundles(self):
+    async def test_assign_roles_is_held_by_exactly_four_bundles(self):
         holders = [
             code for code in BUILTIN_ROLES if Permission.ASSIGN_ROLES in permissions_for_role(code)
         ]
 
-        assert sorted(holders) == ["hr", "programmer", "super_admin"]
+        # «Керівник зміни» joined on 07.10.2026 («Х-1», the director's set).
+        assert sorted(holders) == ["hr", "programmer", "shift_lead", "super_admin"]
 
     async def test_and_it_did_not_bring_manage_system_with_it(self):
         # The point of the split. MANAGE_SYSTEM was the audit log, the printer

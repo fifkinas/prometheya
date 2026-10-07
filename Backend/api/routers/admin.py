@@ -22,6 +22,7 @@ from core.post_groups import POST_GROUP_LABELS
 from core.ratelimit import RateLimit
 from core.role_registry import (
     FULL_AUTHORITY_RANK,
+    SUPERVISOR_RANK,
     password_2fa_roles,
     refresh_roles,
     role_rank,
@@ -938,7 +939,9 @@ async def get_leaderboard(
     # for the same reason and was found the same way (audit 26.08.2026, H-3),
     # and it is what `full_authority` still gates: the rates themselves are off
     # the payload entirely since M-6, because nothing was reading them.
-    full_authority = role_rank(current_user.system_role) >= FULL_AUTHORITY_RANK
+    # Rank 5 since «Х-2» (07.10.2026): the stealth switches open at
+    # «Керівник зміни», and the papers follow the switches.
+    full_authority = role_rank(current_user.system_role) >= SUPERVISOR_RANK
     # «Офіційно/неофіційно» and «Працює з» ride on EXPORT_SALARY, which is the
     # right that already separates the office from the shop floor — see the
     # docstring of get_leaderboard_data. Read off the person's EFFECTIVE

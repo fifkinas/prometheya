@@ -83,7 +83,7 @@ export function ScanWriteOffCard({ canWrite }: { canWrite: boolean }) {
             )}
             {!canWrite && (
                 <p className="text-xs text-ink-muted">
-                    Перемикає той, хто керує складом (директор або програміст).
+                    Перемикає той, хто керує складом (керівник зміни, директор або програміст).
                 </p>
             )}
 

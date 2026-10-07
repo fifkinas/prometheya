@@ -20,11 +20,9 @@ from core.logger import logger
 from core.passwords import hash_secret, password_too_short, verify_and_upgrade_secret
 from core.redis_client import redis_client
 from core.role_registry import (
-    FULL_AUTHORITY_RANK,
     known_role,
     password_2fa_roles,
     role_label,
-    role_rank,
 )
 from core.sessions import revoke_all, revoke_others
 from core.timeutils import now_kyiv
@@ -42,6 +40,7 @@ from services import telegram_service  # isort: skip
 from services import power_watch, worker_journal
 from services.admin_authority import (
     assert_can_manage,
+    has_supervisor_authority,
     role_grant_refusal,
     self_role_change_refusal,
 )
@@ -92,8 +91,11 @@ async def update_worker_role(
     The rules: you assign only roles below your own and only to people below
     you — but a full-authority actor (director and up) counts their own tier as
     reachable, so one director may demote another and hand out «Директор»
-    itself. Every change bumps token_version, so the person's live cookie dies
-    with the old role.
+    itself. Since 07.10.2026 («Х-3», owner: «самая главная роль это программист, после программиста идет директор») the programmer's bundle is
+    the exception on that tier: only a programmer grants it, takes it away or
+    edits its wearer, so a director no longer re-posts a programmer. Every
+    change bumps token_version, so the person's live cookie dies with the old
+    role.
 
     A promotion into a password role used to be refused outright until the
     person's Telegram was linked. It was the wrong wall: linking Telegram means
@@ -110,7 +112,9 @@ async def update_worker_role(
     Your OWN role is the one exception, and it is narrow: a full-authority
     actor may move sideways within their own rank and nowhere else. «Директор»
     and «Програміст» share rank 6 today, so that swap gains nothing and costs
-    nothing — yet the move was refused outright in August, when the pair on
+    nothing (a director still cannot take «Програміст» — `role_grant_refusal`
+    keeps that bundle a programmer's to hand out, «Х-3») — yet the move was
+    refused outright in August, when the pair on
     that step was «Директор» and «Керівник» and the one holder of the second
     had no way to become the first at all (owner report, 19.08.2026). Downward
     is still forbidden, and that is the point of the rule: nobody may strip
@@ -354,10 +358,14 @@ async def reset_worker_password(
     account goes back to the state a promotion leaves it in, and the person's
     own next login says «ваш пароль скинуло керівництво — придумайте новий».
 
-    Rank 6 only. Everything else about a person's card is guarded by the ladder
-    — you edit those below you — and this one is not, because it hands whoever
-    can reach the phone number the power to set a password on the account. The
-    people who may do it are the ones who already hold every other key.
+    Rank 5 and up, and then the ladder. Everything else about a person's card
+    is guarded by the ladder alone — you edit those below you — and this one
+    needs more, because it hands whoever can reach the phone number the power
+    to set a password on the account. The people who may do it are the ones
+    who already hold every other key. Until 07.10.2026 that was rank 6; «Х-2»
+    gave «Керівник зміни» the director's keys one rung lower (owner: «элементарно управляющий смены не может скинуть пароль»), so he resets anybody below
+    rank 5 and `assert_can_manage` keeps the director and the programmer out of
+    his reach.
 
     Everything a reset should take, it takes: the hash, the legacy pin, every
     live cookie, and the lockout that three wrong guesses left behind.
@@ -367,10 +375,13 @@ async def reset_worker_password(
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
-    if role_rank(current_user.system_role) < FULL_AUTHORITY_RANK:
+    if not has_supervisor_authority(current_user):
         raise HTTPException(
             status_code=403,
-            detail="Скидати пароль можуть лише «Директор» і «Програміст»",
+            detail=(
+                "Скидати пароль можуть лише керівник зміни, директор і програміст — "
+                "і лише людині нижчого рівня"
+            ),
         )
 
     # Your own is a lock you would be throwing away the key to: the reset ends
