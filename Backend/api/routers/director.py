@@ -1003,16 +1003,17 @@ async def override_day_attendance(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.OVERRIDE_ATTENDANCE)),
 ):
-    """The director's mark overwrites EVERY foreman's shift for the date —
-    the single-row override left the others standing and the merge re-opened
-    the argument the director had just settled."""
+    """The director's mark overwrites every shift of the date that holds the
+    person — the single-row override left the others standing and the merge
+    re-opened the argument the director had just settled. A person no shift
+    holds gets the mark in the actor's own shift («Х-8», 07.10.2026)."""
     shifts = await director_service.override_day_attendance(
         db, payload.worker_id, payload.target_date, payload, current_user
     )
     await manager.notify_dashboard("attendance_override")
     return {
         "status": "success",
-        "message": f"Явку перезаписано в усіх бригадирів (змін: {shifts})",
+        "message": f"Явку перезаписано (змін: {shifts})",
     }
 
 

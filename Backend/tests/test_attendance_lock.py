@@ -2,7 +2,8 @@
 «Перезаписати явку в усіх бригадирів» has to survive the foreman's next autosave.
 
 The owner reported the button as broken. It was not: it wrote its value into
-every shift of the date exactly as designed, and then the foreman panel — which
+every shift of the date exactly as designed (every shift that holds the person
+since «Х-8», 07.10.2026), and then the foreman panel — which
 autosaves through /sync-shift, carrying his own mark for the same worker — wrote
 straight back over it. `_upsert_attendance` had no guard, so the override lasted
 seconds; then the merge handed the day to whoever submitted last and there was
@@ -62,7 +63,7 @@ async def _row(db, shift, worker) -> Attendance:
     return res.scalar_one()
 
 
-async def test_the_override_stamps_every_shift_of_the_day(db, make_worker, make_shift):
+async def test_the_override_stamps_every_shift_that_holds_the_person(db, make_worker, make_shift):
     director = await make_worker("super_admin", full_name="Директор")
     shpak = await make_worker("sub_admin", full_name="Шпак Ж.")
     brazhnyk = await make_worker("sub_admin", full_name="Бражник С.")

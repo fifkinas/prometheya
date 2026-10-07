@@ -165,7 +165,10 @@ export default function DossierAttendance({
                                         overwrote the mark within seconds and
                                         the screen said nothing about it. The
                                         mark is now immune, and this is where
-                                        that is visible. */}
+                                        that is visible. Since «Х-8» (07.10.2026)
+                                        the line names who overwrote it: the
+                                        foremen above it are the shifts the
+                                        lock landed in, nobody else's. */}
                                     {locked?.locked_at && (
                                         <div className="mt-1 flex items-start gap-1 text-xs font-semibold text-accent-text">
                                             <Lock
@@ -174,9 +177,12 @@ export default function DossierAttendance({
                                                 className="mt-0.5 shrink-0"
                                             />
                                             <span>
-                                                Закріплено керівництвом{' '}
-                                                {formatHistoryStamp(locked.locked_at)} — бригадири
-                                                більше не перезапишуть
+                                                Перезаписано:{' '}
+                                                {locked.locked_by_name
+                                                    ? shortenName(locked.locked_by_name)
+                                                    : 'керівництво'}
+                                                , {formatHistoryStamp(locked.locked_at)} → {b.text}.
+                                                Бригадири більше не перезапишуть.
                                             </span>
                                         </div>
                                     )}

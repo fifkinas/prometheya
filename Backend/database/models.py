@@ -1120,6 +1120,9 @@ class Attendance(Base):
 
     # Stamped by «Перезаписати явку в усіх бригадирів» and by nothing else.
     #
+    # Since «Х-8» (07.10.2026) it writes into the shifts that already hold the
+    # person, else the actor's own shift of the date.
+    #
     # The button used to write its value into every shift of the date and then
     # lose to the next /sync-shift: the foreman panel autosaves, its payload
     # carries his own mark, and the ON CONFLICT DO UPDATE had no guard. The
@@ -1264,7 +1267,8 @@ class AttendanceHistory(Base):
         Index("ix_attendance_history_worker_created", "worker_id", "created_at"),
         # A closed vocabulary because the dossier renders by it. «override» is
         # one foreman's mark rewritten, «override_all» the same decision
-        # written into every foreman's shift for the date.
+        # written into every shift of the date that holds the person, else the
+        # actor's own («Х-8»).
         CheckConstraint(
             "action IN ('override', 'override_all', 'reset', 'reset_day')",
             name="ck_attendance_history_action",

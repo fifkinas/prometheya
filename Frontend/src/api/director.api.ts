@@ -682,11 +682,14 @@ export const LiveAttendanceMarkSchema = z.object({
     is_auto: z.boolean().optional(),
     // From a shift still in draft: not submitted yet, badged «Попередньо».
     is_preliminary: z.boolean().optional(),
-    // Set by «Перезаписати явку в усіх бригадирів»: the tablet may no longer
-    // overwrite this mark, and the merge takes it instead of the smallest
-    // figure. Formatted Kyiv time, or null for an ordinary mark.
+    // Set by «Перезаписати явку»: the tablet may no longer overwrite this
+    // mark, and the merge takes it instead of the smallest figure. Formatted
+    // Kyiv time, or null for an ordinary mark. Since «Х-8» (07.10.2026) the
+    // lock lands only in the shifts that already held the person, else in the
+    // actor's own one — `locked_by_name` names who wrote it.
     locked_at: z.string().nullable().optional(),
     locked_by_id: z.number().nullable().optional(),
+    locked_by_name: z.string().nullable().optional(),
 });
 export type LiveAttendanceMark = z.infer<typeof LiveAttendanceMarkSchema>;
 
@@ -1127,9 +1130,10 @@ export const directorApi = {
 
     /**
      * «Перезаписати явку в усіх бригадирів»: the director's mark lands in
-     * every shift of the date, existing row or not. The old single-mark
-     * override left the other foremen's marks standing, and the payroll
-     * merge re-opened the argument the director had already settled.
+     * every shift of the date that already holds the person, else in the
+     * actor's own shift («Х-8», 07.10.2026). The old single-mark override left
+     * the other foremen's marks standing, and the payroll merge re-opened the
+     * argument the director had already settled.
      */
     overrideDayAttendance: (workerId: number, targetDate: string, data: DirectorAttendanceUpdate) =>
         api.put<{ status: string; message: string }>('/api/v1/director/attendance/override-day', {

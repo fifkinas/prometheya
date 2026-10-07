@@ -61,8 +61,9 @@ function draftFor(day: PayDay | undefined, absenceReason: string | undefined): D
  *
  * The owner's ask (28.08.2026): fix a day right where its money is looked at,
  * instead of walking to the attendance board first. The write is the same
- * `override-day` the dossier uses — into every foreman's shift of the date —
- * so the two doors lead to the same room.
+ * `override-day` the dossier uses — into every shift of the date that holds
+ * the person, else the actor's own («Х-8») — so the two doors lead to the
+ * same room.
  *
  * A settled day also shows its receipt here, and the receipt does not follow
  * the correction: what was handed over is what was handed over, and when the

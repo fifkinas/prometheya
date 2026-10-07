@@ -252,11 +252,16 @@ async def get_live_attendance_board(
                 # From a shift still in draft: the foreman has not submitted,
                 # so the mark is a work in progress, badged «Попередньо».
                 "is_preliminary": shift.status == "draft",
-                # Set by «Перезаписати явку в усіх бригадирів». The dossier
-                # badges it «Закріплено» so the director can see the button
-                # took, which is the whole complaint it was written to answer.
+                # Set by «Перезаписати явку», which since «Х-8» (07.10.2026)
+                # writes only where the person already is, else into the
+                # actor's own shift. The dossier draws one line naming who
+                # overwrote it, so the director can see the button took,
+                # which is the whole complaint it was written to answer.
                 "locked_at": to_kyiv(att.locked_at) if att.locked_at else None,
                 "locked_by_id": att.locked_by_id,
+                "locked_by_name": (
+                    foremen_dict.get(att.locked_by_id) if att.locked_by_id else None
+                ),
             }
         )
 

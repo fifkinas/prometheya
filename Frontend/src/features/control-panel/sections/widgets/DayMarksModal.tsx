@@ -94,7 +94,14 @@ export default function DayMarksModal({
                                 {mark.is_preliminary && (
                                     <span className="text-accent-text">· чернетка</span>
                                 )}
-                                {mark.locked_at && <span>· перезаписано керівництвом</span>}
+                                {mark.locked_at && (
+                                    <span>
+                                        · перезаписав{' '}
+                                        {mark.locked_by_name
+                                            ? shortenName(mark.locked_by_name)
+                                            : 'керівник'}
+                                    </span>
+                                )}
                             </span>
                             {mark.comment && (
                                 <span className="text-xs text-ink-muted">«{mark.comment}»</span>

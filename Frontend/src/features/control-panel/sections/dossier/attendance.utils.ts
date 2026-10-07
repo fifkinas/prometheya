@@ -38,8 +38,8 @@ export function draftFromRecord(record: LiveAttendanceRow | undefined): Override
 
 /**
  * One foreman's mark as the director's correction — what
- * «Закріпити цей варіант» writes into every shift of the day
- * («Р-22», owner 25.09.2026).
+ * «Закріпити цей варіант» writes into every shift of the day that holds
+ * the person («Р-22», owner 25.09.2026; «Х-8», 07.10.2026).
  */
 export function draftFromMark(mark: LiveAttendanceMark): OverrideDraft {
     return {

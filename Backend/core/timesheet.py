@@ -43,7 +43,8 @@ The rule, and why it is this way:
 
 * **A director's locked mark is not another vote.** The override button
   («Перезаписати явку в усіх бригадирів») writes one value into every foreman's
-  shift and stamps `locked_at`; that is a settled dispute, so it is returned as
+  shift that holds the person (else the actor's own, «Х-8») and stamps
+  `locked_at`; that is a settled dispute, so it is returned as
   it stands and the minimum is not consulted. It is the single exception to the
   rule above, and it exists because without it the override did not survive: the
   next `/sync-shift` from a foreman's tablet wrote his own mark back over it.
@@ -130,9 +131,10 @@ def locked_record(records: list[dict]) -> dict | None:
     """The director's settled mark for the day, if there is one.
 
     Locked rows all carry the same values -- override_day_attendance writes one
-    decision into every shift of the date in a single statement -- so picking
-    the most recent stamp is a tie-break among equals, not a choice. It matters
-    only when the director overrode twice.
+    decision into every shift of the date that holds the person, in a single
+    statement («Х-8», 07.10.2026: no longer into shifts that never had them) --
+    so picking the most recent stamp is a tie-break among equals, not a choice.
+    It matters only when the director overrode twice.
     """
     locked = [r for r in records if r.get("locked_at")]
     if not locked:

@@ -16,12 +16,12 @@ from datetime import date, timedelta
 from typing import Any, cast
 
 from fastapi import HTTPException
-from sqlalchemy import CursorResult, delete, desc, func, select
+from sqlalchemy import CursorResult, delete, desc, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.role_registry import management_roles
-from core.timeutils import now_kyiv, to_kyiv
+from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
     Attendance,
@@ -32,6 +32,11 @@ from database.models import (
     Worker,
 )
 from services.director_common import assert_day_not_exported
+from services.foreman_service import get_or_insert_shift
+
+OVERRIDE_FUTURE_REFUSAL = (
+    "Явку на майбутню дату перезаписати не можна — відмітьте її в той день, коли він настане"
+)
 
 # What the dossier history calls each absence reason. The export builds its
 # own copy inside admin_service._attendance_sheet_rows; Phase 6 (comments)
@@ -54,20 +59,69 @@ def _describe_mark(is_present: bool, hours: int, minutes: int, reason: str | Non
     return f"відсутній ({_REASON_LABELS.get(reason or 'truancy', 'Прогул')})"
 
 
+async def _actor_shift_for(
+    db: AsyncSession, actor: Worker, worker_id: int, work_date: date
+) -> Shift:
+    """The actor's own shift of the date, for a person no shift holds yet.
+
+    Read by the rule «Моя явка сьогодні» follows («ДФ-1»): a shift that holds
+    nobody but the target and the actor is closed, so the 17:40 export claims
+    it; one with a crew of its own keeps its status and the locked row waits
+    for that shift's submit like every other row in it. NULL-safe for the same
+    reason as `self_attendance._shift_holds_nobody_else` — a row whose worker
+    was deleted is somebody, not nobody.
+
+    A day unlocked for a correction carries `reopened_at` on its shifts, and
+    the hourly catch-up exports any date with a closed shift that does not:
+    without the same stamp here the new shift would ship a correction nobody
+    asked for, in the middle of the fix.
+    """
+    shift = await get_or_insert_shift(db, actor.id, work_date)
+    others = await db.execute(
+        select(Attendance.id)
+        .where(
+            Attendance.shift_id == shift.id,
+            or_(
+                Attendance.worker_id.is_(None),
+                Attendance.worker_id.notin_([worker_id, actor.id]),
+            ),
+        )
+        .limit(1)
+    )
+    if others.scalar_one_or_none() is None and shift.status == "draft":
+        shift.status = "closed"
+    shift.last_activity_at = now_kyiv()
+    if shift.reopened_at is None:
+        reopened = await db.execute(
+            select(func.max(Shift.reopened_at)).where(Shift.date == work_date)
+        )
+        shift.reopened_at = reopened.scalar_one_or_none()
+    return shift
+
+
 async def override_day_attendance(
     db: AsyncSession, worker_id: int, work_date: date, data, director: Worker
 ) -> int:
     """
-    «Перезаписати явку в усіх бригадирів»: the director's mark lands in EVERY
-    shift of the date, existing row or not.
+    «Перезаписати явку»: the director's mark lands in every shift of the date
+    that already holds a row for the person — and, when none does, in the
+    actor's own shift of that date («Х-8», 07.10.2026).
 
-    The single-row override left the other foremen's marks standing, and the
-    payroll merge read the day as a disagreement the director had already
-    settled. pg_insert per shift writes rows that exist and rows that don't
-    alike (invariant: never select-then-insert), so a foreman who had not
-    marked the person still ends up with the director's mark. Clears the
+    It used to land in EVERY shift of the date, row or not. The single-row
+    override before that left the other foremen's marks standing and the
+    payroll merge read a settled day as a disagreement; writing everywhere
+    fixed that and put the director's mark into shifts that had never seen
+    the person — the owner found his own override as six «Прогул» rows, three
+    of them in seniors' shifts, and the card listed six foremen for one click.
+    The dispute the lock settles is between the marks that exist, so a shift
+    that never held the person is now left alone. A person nobody marked
+    still gets the mark, through `_actor_shift_for`.
+
+    pg_insert per shift (invariant: never select-then-insert). Clears the
     reset tombstone — an explicit override says the day has a value again.
-    Returns how many shifts now carry the mark.
+    A future date is refused: nobody can say yet how that day went, and the
+    lock would keep every foreman's real mark out of it. Returns how many
+    shifts now carry the mark.
 
     The mark is also LOCKED. Writing it was never the part that failed: the
     foreman panel autosaves through /sync-shift, that payload carries his own
@@ -81,12 +135,25 @@ async def override_day_attendance(
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
+    if work_date > today_kyiv():
+        raise HTTPException(status_code=409, detail=OVERRIDE_FUTURE_REFUSAL)
+
     await assert_day_not_exported(db, work_date)
 
-    shifts_res = await db.execute(select(Shift.id).where(Shift.date == work_date))
-    shift_ids = list(shifts_res.scalars().all())
+    held_res = await db.execute(
+        select(Attendance.shift_id, Worker.full_name)
+        .select_from(Attendance)
+        .join(Shift, Shift.id == Attendance.shift_id)
+        .outerjoin(Worker, Worker.id == Shift.foreman_id)
+        .where(Shift.date == work_date, Attendance.worker_id == worker_id)
+        .order_by(Attendance.shift_id)
+    )
+    held = held_res.all()
+    shift_ids = [row.shift_id for row in held]
+    overwritten = [row.full_name for row in held if row.full_name]
     if not shift_ids:
-        raise HTTPException(status_code=409, detail="Немає змін за цю дату")
+        own = await _actor_shift_for(db, director, worker_id, work_date)
+        shift_ids = [own.id]
 
     new_hours = data.hours if data.is_present else 0
     new_minutes = data.minutes if data.is_present else 0
@@ -152,13 +219,18 @@ async def override_day_attendance(
     )
 
     desc = _describe_mark(data.is_present, new_hours, new_minutes, new_reason)
+    # Whose marks the lock now stands over — or, when nobody had marked the
+    # person, the plain fact that the row went into the actor's own shift.
+    where = (
+        f"у бригадирів: {', '.join(overwritten)}" if held else "у своїй зміні — ніхто не відмічав"
+    )
     db.add(
         AttendanceHistory(
             worker_id=worker_id,
             work_date=work_date,
             actor_name=director.full_name,
             action="override_all",
-            details=f"перезаписав явку всіх бригадирів: {desc}",
+            details=f"перезаписав явку ({where}): {desc}",
         )
     )
     db.add(
@@ -166,8 +238,8 @@ async def override_day_attendance(
             admin_name=director.full_name,
             action_type="Явка",
             description=(
-                f"Перезаписав явку всім бригадирам: {worker.full_name} за "
-                f"{work_date.strftime('%d.%m.%Y')} — {desc} (змін: {len(shift_ids)})"
+                f"Перезаписав явку: {worker.full_name} за "
+                f"{work_date.strftime('%d.%m.%Y')} — {desc} ({where}; змін: {len(shift_ids)})"
             ),
         )
     )

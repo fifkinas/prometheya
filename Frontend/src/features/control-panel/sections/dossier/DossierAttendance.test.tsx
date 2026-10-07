@@ -242,6 +242,40 @@ describe('DossierAttendance («Р-22»)', () => {
         }
     });
 
+    it('names who overwrote a locked day («Х-8»)', () => {
+        renderBlock(
+            row(
+                [
+                    mark('Шпак Жанна Іванівна', {
+                        ...SICK,
+                        locked_at: '2026-09-25T10:15:00+03:00',
+                        locked_by_name: 'Директор Перезапису Петрович',
+                    }),
+                ],
+                { has_conflict: false },
+            ),
+        );
+
+        expect(screen.getByText(/Перезаписано: Директор П\. П\./)).toBeInTheDocument();
+    });
+
+    it('reads «керівництво» on a lock whose writer is unknown', () => {
+        renderBlock(
+            row(
+                [
+                    mark('Шпак Жанна Іванівна', {
+                        ...SICK,
+                        locked_at: '2026-09-25T10:15:00+03:00',
+                        locked_by_name: null,
+                    }),
+                ],
+                { has_conflict: false },
+            ),
+        );
+
+        expect(screen.getByText(/Перезаписано: керівництво/)).toBeInTheDocument();
+    });
+
     it('says nobody has marked the person yet', () => {
         renderBlock(undefined);
 
