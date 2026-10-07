@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core.defects import DEFECT_STAGES
-from core.print_roles import print_role_for
 from core.ratelimit import RateLimit
 from core.role_registry import (
     SUPERVISOR_RANK,
@@ -48,7 +47,6 @@ from database.models import (
     BatteryConfig,
     CellManufacturer,
     ProductionOrder,
-    Specialization,
     Worker,
 )
 from services import (
@@ -63,6 +61,7 @@ from services.admin_authority import has_full_authority
 from services.admin_people import STEALTH_REFUSAL
 from services.admin_posts import trade_line_posts
 from services.photo_service import photo_versions
+from services.post_roles import post_trades
 from services.role_service import is_management_worker
 from services.spec_order import spec_priority_map, spec_rank
 from services.ws_manager import manager
@@ -118,6 +117,13 @@ class WorkerResponse(BaseModel):
     # nothing and whoever prints chooses — core/print_roles.py says why this is
     # a suggestion and never a rule the route enforces.
     print_role: str | None = None
+    # The post's group on its dictionary card, and the trade it is part of —
+    # the same as the group for a trade post, the trade of the posts it ends in
+    # for a trainee post («Л-2a», 07.10.2026). The client's trade headings read
+    # these before their own post lists, so a post a director creates in the
+    # welders' group lands under «Зварники» without a deploy.
+    group_code: str | None = None
+    trade_group: str | None = None
     # Whether THIS caller may print for this person («Р-2», owner 20.09.2026).
     # The row is on the roster because the roster is the attendance list, which
     # carries management so the director's day can be marked; printing under
@@ -516,22 +522,11 @@ async def get_foreman_workers(
     # One query for the whole list rather than one per person: this route is
     # the foreman tablet's roster and it is read on every screen it opens.
     photos = await photo_versions(db, [w.id for w in workers])
-    # And one query for the dictionary, for that same reason. Three columns
-    # rather than the rows: `print_role_for` needs the post, whether it is a
-    # trainee post, and which posts that trainee post feeds. Nothing else the
-    # loop already has carries any of it.
-    spec_rows = (
-        await db.execute(
-            select(
-                Specialization.code,
-                Specialization.is_trainee,
-                Specialization.trainee_next_posts,
-            )
-        )
-    ).all()
-    spec_facts: dict[str, tuple[bool, list[str] | None]] = {
-        str(code): (bool(is_trainee), next_posts) for code, is_trainee, next_posts in spec_rows
-    }
+    # And one query for the dictionary, for that same reason: the print role
+    # and the trade group are read from the post's group, and a trainee post's
+    # from the groups of the posts it ends in («Л-2a»). Nothing else the loop
+    # already has carries any of it.
+    trades = await post_trades(db)
     # And one answer for the whole list: how far this caller may print, and
     # which posts that covers («Р-2»). Resolved once here rather than per row —
     # the print route asks the same pair of questions of the same function.
@@ -542,11 +537,11 @@ async def get_foreman_workers(
         item.spec_order = spec_rank(spec_priority, w)
         item.is_management = is_management_worker(w)
         item.photo_version = photos.get(w.id)
-        spec_code = str(w.specialization or "")
-        is_trainee, next_posts = spec_facts.get(spec_code, (False, None))
-        item.print_role = print_role_for(
-            spec_code, is_trainee=is_trainee, trainee_next_posts=next_posts
-        )
+        trade = trades.get(str(w.specialization or ""))
+        if trade is not None:
+            item.print_role = trade.print_role
+            item.group_code = trade.group_code
+            item.trade_group = trade.trade_group
         item.can_print_for = foreman_service.may_print_for(
             current_user, w, print_reach, print_posts
         )

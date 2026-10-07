@@ -353,6 +353,7 @@ export default function ForemanDashboard({
                                 justMarked={computed.justMarked}
                                 availableSpecs={computed.availableSpecs}
                                 managementSpecs={computed.managementSpecs}
+                                tradeOfSpec={computed.tradeOfSpec}
                                 othersComments={computed.othersComments}
                                 othersMarks={computed.othersMarks}
                                 notifyConflict={actions.notifyConflict}

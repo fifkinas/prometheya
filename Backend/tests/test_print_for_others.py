@@ -52,9 +52,10 @@ NO_RIGHT = (
     "Попросіть директора додати його вашій посаді."
 )
 NO_TRADE = (
-    "Друк за іншого працівника: ваша посада не прив'язана до жодної ділянки, "
-    "а без права «Бачить явку і виробіток усіх» друк за інших можливий лише "
-    "для своєї ділянки. Попросіть директора додати це право вашій посаді."
+    "Друк за іншого працівника: ваша посада не веде жодної ділянки. "
+    "Ділянку задає група на картці посади (Огляд → Посади): посада веде посади "
+    "своєї групи нижчого рівня. Попросіть директора вказати групу або додати "
+    "вашій посаді право «Бачить явку і виробіток усіх»."
 )
 NOT_FOUND = "Працівника з таким номером не знайдено"
 NOBODY = "NOBODY-0000"
@@ -349,7 +350,8 @@ async def test_without_view_all_logs_the_reach_is_the_roster_whatever_the_bundle
 async def test_without_view_all_logs_a_post_with_no_trade_prints_for_nobody_else(
     client, db, make_worker, auth_cookie, queued_jobs
 ):
-    """The right ticked on a bundle worn on a post outside SENIOR_TRADES. There
+    """The right ticked on a bundle worn on a post that leads no trade (since
+    «Л-2a», a post with no trade group or nothing below it in that group). There
     the roster is the whole visible plant, so letting it through would put
     labels into anybody's statistics. Refused before any lookup — a real code
     and a made-up one read the same — while printing for oneself is untouched."""

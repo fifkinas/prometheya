@@ -20,6 +20,7 @@ from core.errors import AttendanceLockedError, ShiftStateError
 from core.logger import logger
 from core.passwords import hash_secret, password_too_short, verify_and_upgrade_secret
 from core.permissions import Permission
+from core.post_groups import trade_of
 from core.redis_client import redis_client, redis_get_str
 from core.role_registry import (
     management_roles,
@@ -29,6 +30,7 @@ from core.role_registry import (
 from core.schemas import SyncShiftRequest
 from core.security import permissions_for
 from core.sessions import revoke_others
+from core.spec_registry import spec_facts
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -126,18 +128,19 @@ async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -
     return shift
 
 
-# Which trade a senior is senior OF. The narrowing exists so a senior
-# solderer cannot mark a welder; it is keyed off the SPECIALIZATION, not the
-# role (see test_a_senior_solderer_cannot_mark_a_welder).
-# A senior's trade, as the set of posts that trade is done under.
+# Which trade a senior is senior OF, as it stood on 24.09.2026 — kept as data,
+# read only while the post cache is empty (a fresh process before its first
+# refresh). The live rule since «Л-2a» (07.10.2026) is the dictionary's: a post
+# leads the posts of its own trade group that stand below it on the rank ladder
+# (`core.post_groups.trade_of`), so a senior post a director creates works
+# without a deploy. For the seeded dictionary the two answers are the same, and
+# `tests/test_senior_trade_rule.py` pins that.
 #
-# It was one code each. The owner's rule of 27.08.2026: a senior sees his own
-# trade and only his own. A connector solderer is a solderer — the post was
-# split off in batch 4 for the pay tier, not because a different person watches
-# them. Trainees are NOT listed here: which trade a trainee post belongs to is
-# already recorded, in `specializations.trainee_next_posts`, and reading it
-# beats keeping a second list in step with the dictionary.
-SENIOR_TRADES: dict[str, frozenset[str]] = {
+# The narrowing exists so a senior solderer cannot mark a welder; it is keyed
+# off the SPECIALIZATION, not the role (test_a_senior_solderer_cannot_mark_a_
+# welder). Trainees are not listed: which trade a trainee post belongs to is
+# recorded in `specializations.trainee_next_posts`, read by `_trade_posts`.
+FROZEN_SENIOR_TRADES: dict[str, frozenset[str]] = {
     "senior_welder": frozenset({"welder"}),
     "senior_solderer": frozenset({"solderer", "connector_solderer"}),
 }
@@ -174,14 +177,20 @@ def reach_of(user: Worker) -> Reach:
     roster was the bug and not the rule: whoever may see the whole plant's
     output sees the whole plant's people.
 
-    Below it, a post in SENIOR_TRADES is a senior of that trade and
-    reaches it; every other post reaches nobody but its holder, because there
-    the roster is the whole visible plant and narrowing it is not something
-    this function can do.
+    Below it, a post that leads the lower posts of its trade group is a
+    senior of that trade and reaches it; every other post reaches nobody but
+    its holder, because there the roster is the whole visible plant and
+    narrowing it is not something this function can do.
+
+    Synchronous, from the post cache (`core.spec_registry.spec_facts`); an
+    empty cache reads the frozen map of 24.09 instead, so a fresh process is
+    wrong only for a post a director created, and only until the first refresh.
     """
     if Permission.VIEW_ALL_LOGS in permissions_for(user):
         return Reach("plant")
-    trade = SENIOR_TRADES.get(str(user.specialization or ""))
+    code = str(user.specialization or "")
+    facts = spec_facts()
+    trade = trade_of(code, facts) if facts else FROZEN_SENIOR_TRADES.get(code)
     if trade:
         return Reach("trade", trade)
     return Reach("no_trade")

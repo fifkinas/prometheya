@@ -20,9 +20,19 @@ Same shape and the same guarantees as `core.role_registry`, one size smaller:
 
 **One backend replica**, like the role cache: per-process dict, no
 cross-process invalidation beyond the timer.
+
+Since «Л-2a» (07.10.2026) the same read also keeps what a senior's reach is
+computed from — each post's group, the rank of its base bundle and its
+trainee facts (`SpecFacts`). `foreman_service.reach_of` is synchronous and
+answers check-session and the print gate before either queries, so the rule
+«a post leads the posts of its group that stand below it» has to be answerable
+from memory. The rank is read in the same select rather than through
+`role_registry.role_rank`, because a post's bundle (`post_<id>`) is the post's
+and the two caches are refreshed by different writers.
 """
 
 import time
+from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +40,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.logger import logger
 
 SPEC_CACHE_TTL_SECONDS = 60
+
+
+@dataclass(frozen=True)
+class SpecFacts:
+    """One row of «Довідник посад», as much of it as the reach rule reads."""
+
+    label_uk: str
+    group_code: str | None
+    default_role_code: str
+    # The base bundle's rank; 0 when the bundle row is missing, which only a
+    # half-written dictionary has — and rank 0 leads nobody, which is the
+    # safe answer for a post whose rights are unknown.
+    rank: int
+    is_trainee: bool
+    trainee_next_posts: tuple[str, ...]
+
 
 # Ukrainian first, the Russian-only letters after: a director's keyboard
 # produces either. Lossy by design — the slug is an identifier, the label
@@ -77,6 +103,7 @@ _TRANSLIT = {
 }
 
 _LABELS: dict[str, str] = {}
+_FACTS: dict[str, SpecFacts] = {}
 _LOADED_AT: float = 0.0
 
 
@@ -111,25 +138,54 @@ def spec_label(code: str) -> str | None:
     return _LABELS.get(code)
 
 
+def spec_facts() -> dict[str, SpecFacts]:
+    """slug → the post's group, rank and trainee facts. May be empty."""
+    return _FACTS
+
+
 def reset_specs() -> None:
     """Test hook: forget the cache, as a fresh process would start."""
-    global _LABELS, _LOADED_AT
+    global _LABELS, _FACTS, _LOADED_AT
     _LABELS = {}
+    _FACTS = {}
     _LOADED_AT = 0.0
 
 
 async def refresh_specs(db: AsyncSession) -> dict[str, str]:
     """Reload the cache. A failed read keeps the previous snapshot."""
-    global _LABELS, _LOADED_AT
-    from database.models import Specialization
+    global _LABELS, _FACTS, _LOADED_AT
+    from database.models import Role, Specialization
 
     try:
-        rows = (await db.execute(select(Specialization.code, Specialization.label_uk))).all()
+        rows = (
+            await db.execute(
+                select(
+                    Specialization.code,
+                    Specialization.label_uk,
+                    Specialization.group_code,
+                    Specialization.default_role_code,
+                    Specialization.is_trainee,
+                    Specialization.trainee_next_posts,
+                    Role.rank,
+                ).outerjoin(Role, Role.code == Specialization.default_role_code)
+            )
+        ).all()
     except Exception as e:
         logger.error(f"[ПОСАДИ] Не вдалося прочитати довідник посад: {e}", exc_info=True)
         return _LABELS
 
     _LABELS = {row.code: row.label_uk for row in rows}
+    _FACTS = {
+        row.code: SpecFacts(
+            label_uk=row.label_uk,
+            group_code=row.group_code,
+            default_role_code=row.default_role_code,
+            rank=int(row.rank or 0),
+            is_trainee=bool(row.is_trainee),
+            trainee_next_posts=tuple(row.trainee_next_posts or ()),
+        )
+        for row in rows
+    }
     _LOADED_AT = time.monotonic()
     return _LABELS
 

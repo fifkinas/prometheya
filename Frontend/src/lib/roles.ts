@@ -181,6 +181,12 @@ export const normalizeRoleKey = (dbVal: string | null | undefined) => {
  * key is Ukrainian. Membership is spelled out here instead, and read through
  * `normalizeRoleKey`, so a legacy «Паяльщик» lands in the same group as a
  * modern `solderer`.
+ *
+ * Since «Л-2a» (07.10.2026) the lists are the fallback, not the answer: the
+ * roster ships each person's `trade_group` — the group on the post's
+ * dictionary card — and `tradeGroupOf` reads it first. The lists still answer
+ * for what the server has no group for (assemblers, the legacy Ukrainian
+ * trainee labels) and for an older server.
  */
 export interface TradeGroup {
     key: 'SOLDERERS' | 'WELDERS' | 'ASSEMBLERS';
@@ -205,8 +211,8 @@ export const TRADE_GROUPS: readonly TradeGroup[] = [
         peopleLabel: 'Паяльники',
         processLabel: 'Паяння',
         // `connector_solderer` was missing here until «Л-1» (12.09.2026),
-        // while the server has counted it as soldering all along
-        // (`foreman_service.SENIOR_TRADES`): a senior solderer marks connector
+        // while the server has counted it as soldering all along (its card
+        // stands in the solderers' group): a senior solderer marks connector
         // solderers and prints their labels, so the two sides of the same
         // question disagreed about who is a solderer. The post was split off
         // in batch 4 for the pay tier, not because the work changed.
@@ -226,8 +232,35 @@ export const TRADE_GROUPS: readonly TradeGroup[] = [
     },
 ];
 
-/** Which trade a post belongs to, or null for one that belongs to none. */
-export const tradeGroupOf = (spec: string | null | undefined): TradeGroup | null => {
+/**
+ * The server's trade groups (`core.post_groups.TRADE_GROUPS`) and the heading
+ * each one reads under here. «Різноробочі» and «Фідери» are trades on the
+ * server with no task button, so a post in them belongs to no heading — and
+ * the server saying so outranks a post list that remembers it otherwise.
+ */
+const HEADING_OF_TRADE = new Map<string, TradeGroup['key'] | null>([
+    ['solderer', 'SOLDERERS'],
+    ['welder', 'WELDERS'],
+    ['handyman', null],
+    ['feeder', null],
+]);
+
+/**
+ * Which trade a post belongs to, or null for one that belongs to none.
+ *
+ * `trade` is the roster row's `trade_group` («Л-2a»): when the server names a
+ * trade it decides, so a post a director made in the welders' group is a
+ * welder here the same minute. Without one — an assembler, a legacy label, an
+ * older server — the post lists above answer.
+ */
+export const tradeGroupOf = (
+    spec: string | null | undefined,
+    trade?: string | null,
+): TradeGroup | null => {
+    if (trade && HEADING_OF_TRADE.has(trade)) {
+        const heading = HEADING_OF_TRADE.get(trade);
+        return TRADE_GROUPS.find((group) => group.key === heading) ?? null;
+    }
     const key = normalizeRoleKey(spec);
     if (!key) return null;
     return TRADE_GROUPS.find((group) => group.specs.includes(key)) ?? null;

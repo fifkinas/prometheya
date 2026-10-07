@@ -23,10 +23,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from core.permissions import PERMISSION_LABELS, Permission
-from core.print_roles import PRINT_ROLE_BY_POST
+from core.print_roles import LABEL_SERIES_BY_GROUP, print_role_for
 from core.role_registry import BUILTIN_ROLES, SUPERVISOR_RANK, refresh_roles
 from main import CONSTRAINT_MESSAGES
-from services.foreman_service import SENIOR_TRADES
+from services.foreman_service import FROZEN_SENIOR_TRADES
 
 # asyncio_mode is `auto` (pytest.ini), so async tests need no marker of their own.
 pytestmark = pytest.mark.db
@@ -69,23 +69,19 @@ async def one(db, sql: str, **params):
 class TestTheFrozenCopies:
     """What the file spelled out, against what it was spelled out of."""
 
-    def test_the_trade_groups_agree_with_the_map_that_decides_a_label(self):
+    def test_the_trade_groups_agree_with_the_rule_that_decides_a_label(self):
         """
-        `GROUP_BY_POST` says a welder is in the welders' group; `PRINT_ROLE_BY_POST`
-        says a welder prints a welder's label. They are two statements of the same
-        fact about the same post, and the migration copied the second to make the
-        first. If they ever disagree, the dictionary groups a person one way and the
-        tablet prints for him another — so the copy is held against the original
-        here rather than trusted.
+        `GROUP_BY_POST` says a welder is in the welders' group, and since «Л-2a»
+        (07.10.2026) the group is what decides the label: `LABEL_SERIES_BY_GROUP`
+        maps the welders' group onto the welder roll. The migration copied the
+        post list that used to decide it, so the backfilled groups must land every
+        seeded trade post on the series it printed before — or the tablet prints
+        a person in a series he did not print in yesterday.
         """
-        for post, role in PRINT_ROLE_BY_POST.items():
-            assert MIGRATION.GROUP_BY_POST.get(post) == role, post
-        trades = {
-            post
-            for post, group in MIGRATION.GROUP_BY_POST.items()
-            if group in (MIGRATION.GROUP_WELDER, MIGRATION.GROUP_SOLDERER)
-        }
-        assert trades == set(PRINT_ROLE_BY_POST)
+        assert set(LABEL_SERIES_BY_GROUP) == {MIGRATION.GROUP_WELDER, MIGRATION.GROUP_SOLDERER}
+        assert set(LABEL_SERIES_BY_GROUP) <= set(MIGRATION.POST_GROUPS)
+        for post, group in MIGRATION.GROUP_BY_POST.items():
+            assert print_role_for(group) == LABEL_SERIES_BY_GROUP.get(group), post
 
     def test_every_group_the_backfill_names_is_a_group_the_check_admits(self):
         """A backfill that wrote a group the CHECK refuses would abort the deploy at
@@ -103,10 +99,11 @@ class TestTheFrozenCopies:
         assert MIGRATION.GROUP_MANAGEMENT not in MIGRATION.GROUP_DEFAULT_POSTS
 
     def test_the_senior_posts_are_the_posts_the_service_calls_senior(self):
-        """Arm two of the seed reaches a post base through this list. Let it drift
-        from `foreman_service.SENIOR_TRADES` and a senior appointed under the newer
-        name gets the right on the builtin bundle he does not wear."""
-        assert set(MIGRATION.SENIOR_POSTS) == set(SENIOR_TRADES)
+        """Arm two of the seed reaches a post base through this list. Since «Л-2a»
+        the live rule is the group (`post_groups.trade_of`); what it falls back to
+        on an empty cache is `foreman_service.FROZEN_SENIOR_TRADES`, the same
+        24.09 map this list was copied from. The two frozen copies must agree."""
+        assert set(MIGRATION.SENIOR_POSTS) == set(FROZEN_SENIOR_TRADES)
 
     def test_the_bundles_seeded_by_code_are_builtin_and_near_the_top(self):
         """«Р-16»'s rule: rank 5 and above hold every right this batch adds, on the

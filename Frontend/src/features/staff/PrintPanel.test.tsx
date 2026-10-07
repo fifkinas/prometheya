@@ -263,7 +263,9 @@ describe('when this session prints for nobody but itself', () => {
     it('names the missing trade when the right is held', () => {
         renderPanel(SENIOR, 'nobody');
 
-        expect(screen.getByText(/ваша посада не прив'язана до жодної ділянки/)).toBeInTheDocument();
+        expect(
+            screen.getByText(/Ділянку задає група на картці посади \(Огляд → Посади\)/),
+        ).toBeInTheDocument();
     });
 
     it('says where a person prints their own labels', () => {

@@ -54,9 +54,11 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
             } else if (activeGroup) {
                 // Membership, not a substring: `'senior_solderer'.includes('solderer')`
                 // put every senior on the «Паяння» tag by accident while
-                // «Стажер зварник» matched nothing at all.
-                if (tradeGroupOf(w.specialization)?.key !== activeGroup.key) return false;
-            } else if (activeTag === OTHER_TAG && tradeGroupOf(w.specialization)) {
+                // «Стажер зварник» matched nothing at all. The server's
+                // trade is read first («Л-2a»), the post lists after it.
+                const group = tradeGroupOf(w.specialization, w.trade_group);
+                if (group?.key !== activeGroup.key) return false;
+            } else if (activeTag === OTHER_TAG && tradeGroupOf(w.specialization, w.trade_group)) {
                 return false;
             }
             if (!needle) return true;

@@ -590,8 +590,9 @@ export type TablePrinterChoices = z.infer<typeof TablePrinterChoicesSchema>;
  *
  * `trade` is the dictionary's own answer, not a map written in the browser:
  * it is what the two presets («Зварники», «Паяльники») tick, and a post the
- * server names no trade for is reached by hand. A second copy here is how
- * `SENIOR_TRADES` and `TRADE_GROUPS` came to disagree about who is a solderer.
+ * server names no trade for is reached by hand. A second copy here is how the
+ * server's old `SENIOR_TRADES` map and `TRADE_GROUPS` came to disagree about
+ * who is a solderer.
  */
 export const PostOptionSchema = z.object({
     code: z.string(),

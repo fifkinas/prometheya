@@ -295,7 +295,7 @@ A `MOCK` in that first column is fixed **without a deploy**, on the «Принт
 
 `POST /print/mobile` accepts a `target_worker_code`. Until 12.09.2026 two rules decided who
 could name one, and they disagreed. `foreman_service.get_allowed_workers` narrowed the roster
-only for the two posts hardcoded in `SENIOR_TRADES` and never looked at a right;
+only for the two posts hardcoded in `SENIOR_TRADES` (a map in `foreman_service`, gone since «Л-2a») and never looked at a right;
 `printer_service.submit_mobile_print_job` looked at rights first. A senior appointed before Д1
 wears the builtin `sub_admin` bundle, which holds `VIEW_ALL_LOGS` — so the roster screen
 narrowed him to his own trade while every other screen handed him the whole plant. That is the
@@ -306,7 +306,7 @@ There is one rule now, `foreman_service.reach_of(user) -> Reach`, and both calle
 | reach | when | who that is |
 |---|---|---|
 | `plant` | `VIEW_ALL_LOGS` is held | every visible person, hidden and not-yet-started included |
-| `trade` | the post is a `SENIOR_TRADES` key | that ділянка and its trainees, and himself |
+| `trade` | the post stands in a trade group with lower posts in it («Л-2a», 07.10.2026) | the posts of its group below its own rank, their trainees, and himself |
 | `no_trade` | neither | nobody but oneself |
 
 The gate is two stages and the order matters: the right is checked before any lookup, so a
@@ -335,8 +335,8 @@ answer nothing, and the picker says so rather than starting on a guess.
 The wall kiosk reads the same answer, and it is the one screen where the suggestion decides
 what is drawn rather than what is preselected («Р-13», owner 20.09.2026). `send_auth_success`
 carries `print_role` on the unlock frame — resolved by `services/post_roles.print_role_of`,
-which answers the five trade posts out of `PRINT_ROLE_BY_POST` with no query and falls back to
-one `specializations` read for a trainee post — and `useTabletCore` takes it only when it is
+which reads the post's group in one `specializations` select (a trainee post with next posts
+costs a second) — and `useTabletCore` takes it only when it is
 `welder` or `solderer`: a badge scan then opens on the run length with the series already set,
 and `RoleSelectScreen` is what a post that answers nothing still gets. Two things ride on that
 branch and are easy to lose. The series is still editable, through «Змінити роль» on the print
@@ -345,9 +345,15 @@ telling a welder his post is silent. And the smart numbering lives in the picker
 so the prefill repeats it: the kiosk opens on `today_prints[series] + 1`, never on 1, or the
 day's fourth label would carry the first label's number.
 
-`print_roles.py` is the third place that maps a post onto a trade — `SENIOR_TRADES` and the
-client's `TRADE_GROUPS` are the other two. `tests/test_print_role_hint.py` is what holds the
-three in step until «Л-2a» turns them into one column of «Довідник посад».
+**The trade is the group on the post's card** («Л-2a», 07.10.2026). A post in a trade group
+leads every post of that group whose base bundle stands lower (`core/post_groups.trade_of`),
+and its sticker series is that group (`print_roles.print_role_for`). The two server maps that
+said it before — `SENIOR_TRADES` and `PRINT_ROLE_BY_POST` — are gone; the client's
+`TRADE_GROUPS` reads the roster's `trade_group` first and keeps its lists only for a post with
+no group (assemblers, the legacy Ukrainian labels). A post a director creates «як у Старший
+зварник» in the welders' group reaches the welders on the next request — no deploy. With the
+post cache still empty (a fresh process before its first refresh) the rule answers from
+`foreman_service.FROZEN_SENIOR_TRADES`, the 24.09 map kept as data.
 
 **The print list is not the attendance list** («Р-2», owner 20.09.2026: «старший паяльщик
 может распечатать только паяльщикам или себе»). Both used to be `get_allowed_workers`, and that

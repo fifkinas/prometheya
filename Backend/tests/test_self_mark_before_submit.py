@@ -67,8 +67,8 @@ async def test_opening_the_panel_leaves_the_holders_own_day_blank(db, make_worke
     when the panel opens must skip him, or the question is answered before he
     has read it.
     """
-    # No senior post, so SENIOR_TRADES does not narrow the roster and the only
-    # thing deciding who gets a default row is the rule under test.
+    # No senior post, so no trade narrows the roster and the only thing
+    # deciding who gets a default row is the rule under test.
     senior = await make_worker("senior", can_mark_self=True)
     welder = await make_worker("worker", specialization="welder")
 

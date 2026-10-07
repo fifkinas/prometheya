@@ -19,7 +19,6 @@ from sqlalchemy.future import select
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions
 from core.post_groups import MANAGEMENT_GROUP, POST_GROUP_LABELS, group_label
-from core.print_roles import print_role_for
 from core.role_registry import (
     DEFAULT_ROLE_CODE,
     FULL_AUTHORITY_RANK,
@@ -40,6 +39,7 @@ from database.models import (
 from services.admin_authority import external_refusal
 from services.foreman_service import print_reach_of, reaches
 from services.notification_prefs import filter_chats
+from services.post_roles import post_trade, post_trades
 from services.role_service import (
     TOP_TIER_ONLY_PERMISSIONS,
     workers_with_permission,
@@ -478,6 +478,10 @@ async def update_specialization_flags(
 
     if changed:
         await db.commit()
+        # Since «Л-2a» the group is the senior's section, read by `reach_of`
+        # from the post cache: a regroup reaches this replica at once rather
+        # than on the 60 s timer.
+        await refresh_specs(db)
     return spec
 
 
@@ -642,31 +646,27 @@ TRADE_DOOR_SENIOR_POST = (
 async def trade_line_posts(db: AsyncSession, actor: Worker) -> dict[str, str]:
     """The posts this person may assign: his own trade, worked by a line worker.
 
-    Two filters, and each one is a different refusal. The trade comes from
-    `core/print_roles.py`, the map that already decides which series a post's
-    label is printed in -- a senior welder leads welders because welders weld,
-    and a second list saying so is how `SENIOR_TRADES` and the client's
-    `TRADE_GROUPS` came to disagree about who is a solderer. The rank comes
-    from the post's own base bundle: rank 0 is a line worker, so a senior can
-    make somebody a welder and cannot make him a senior welder -- the post
-    above his own is the foreman's to hand out, and the ladder in
-    `admin_authority` would refuse it anyway on the day it were tried.
+    Two filters, and each one is a different refusal. The trade is the post's
+    group on its dictionary card («Л-2a», 07.10.2026; until then the five-post
+    map of `core/print_roles.py`) -- a senior welder leads welders because both
+    posts stand in the welders' group, and the same group is what `reach_of`
+    reads, so the people he may open and the posts he may hand them cannot
+    disagree. The rank comes from the post's own base bundle: rank 0 is a line
+    worker, so a senior can make somebody a welder and cannot make him a senior
+    welder -- the post above his own is the foreman's to hand out, and the
+    ladder in `admin_authority` would refuse it anyway on the day it were tried.
 
     Ordered by the director's own «Довідник посад» order, because the refusal
     below reads the labels out and a list in row-id order reads as a dump.
     """
-    mine = print_role_for(str(actor.specialization or ""))
+    trades = await post_trades(db)
+    own = trades.get(str(actor.specialization or ""))
+    mine = own.trade_group if own is not None else None
     if mine is None:
         return {}
     rows = (
         await db.execute(
-            select(
-                Specialization.code,
-                Specialization.label_uk,
-                Specialization.is_trainee,
-                Specialization.trainee_next_posts,
-                Role.rank,
-            )
+            select(Specialization.code, Specialization.label_uk, Role.rank)
             .join(Role, Role.code == Specialization.default_role_code)
             .where(Specialization.is_retired.is_(False))
             .order_by(Specialization.display_order, Specialization.id)
@@ -674,9 +674,8 @@ async def trade_line_posts(db: AsyncSession, actor: Worker) -> dict[str, str]:
     ).all()
     return {
         code: label
-        for code, label, is_trainee, next_posts, rank in rows
-        if rank == 0
-        and print_role_for(code, is_trainee=is_trainee, trainee_next_posts=next_posts) == mine
+        for code, label, rank in rows
+        if rank == 0 and code in trades and trades[code].trade_group == mine
     }
 
 
@@ -714,10 +713,16 @@ async def assert_may_assign_trade_post(
     spec = (
         await db.execute(select(Specialization).where(Specialization.code == new_code))
     ).scalar_one_or_none()
-    if spec is not None and print_role_for(
-        spec.code, is_trainee=spec.is_trainee, trainee_next_posts=spec.trainee_next_posts
-    ) == print_role_for(str(actor.specialization or "")):
-        raise ForbiddenError(TRADE_DOOR_SENIOR_POST.format(label=spec.label_uk))
+    if spec is not None:
+        theirs = await post_trade(db, str(spec.code))
+        mine = await post_trade(db, str(actor.specialization or ""))
+        if (
+            theirs is not None
+            and mine is not None
+            and theirs.trade_group is not None
+            and theirs.trade_group == mine.trade_group
+        ):
+            raise ForbiddenError(TRADE_DOOR_SENIOR_POST.format(label=spec.label_uk))
 
     raise ForbiddenError(
         TRADE_DOOR_OTHER_POST.format(labels=", ".join(assignable.values()) or "жодної")

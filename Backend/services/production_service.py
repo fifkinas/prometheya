@@ -51,7 +51,6 @@ from core.defects import DEFECT_STAGES, QC_STAGE, clean_reason
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.plural import plural
-from core.print_roles import print_role_for, production_role_for
 from core.printer_registry import PrinterRecord, printer_for, printer_for_kind
 from core.schemas import post_label
 from core.serials import SERIAL_RE, serial_is_wellformed
@@ -94,6 +93,7 @@ from services import (
 from services.admin_posts import RETIRED_POST
 from services.defect_service import get_defect_reasons
 from services.foreman_service import on_the_floor_today
+from services.post_roles import post_trade, post_trades
 from services.print_agent_service import agent_and_state, not_ready_detail
 from services.printer_service import (
     PROBE_SERIAL,
@@ -653,8 +653,8 @@ async def _effective_kind(
     The stored kind always wins: it is what a foreman set, and a welder sent to
     a soldering bench for a morning solders there. Only a table whose kind was
     never set -- a bench created on the hall plan before anybody decided its
-    place in the flow -- asks the person, and then `production_role_for` reads
-    the post dictionary rather than a second list.
+    place in the flow -- asks the person, and then the post's group on its
+    dictionary card answers («Л-2a»; `services.post_roles.post_trade`).
 
     Assembly and testing never come from a post, so a kind-less table neither
     mints nor gives a verdict; both of those read the stored kind directly and
@@ -664,10 +664,8 @@ async def _effective_kind(
         return workplace.station_kind
     if worker is None:
         return None
-    is_trainee, next_posts = await _post_facts(db, worker.specialization)
-    return production_role_for(
-        worker.specialization, is_trainee=is_trainee, trainee_next_posts=next_posts
-    )
+    trade = await post_trade(db, str(worker.specialization or ""))
+    return trade.production_role if trade is not None else None
 
 
 def _no_stage_refusal(workplace: Workplace, worker: Worker | None) -> str:
@@ -3519,11 +3517,13 @@ async def list_post_options(db: AsyncSession) -> list[dict[str, Any]]:
     to welders holds neither. The answer carries the label and the trade and
     nothing a personnel screen would show.
 
-    `trade` is `print_roles.print_role_for` -- the dictionary's own answer,
-    which is what the two presets («Зварники», «Паяльники») tick. A post the
-    map does not name has no preset and is reached by hand from the list;
-    retired posts are absent, because a restriction is written today.
+    `trade` is the sticker series the post's group carries («Л-2a» — the
+    group on the dictionary card, see `services.post_roles`), which is what the
+    two presets («Зварники», «Паяльники») tick. A post in neither group has no
+    preset and is reached by hand from the list; retired posts are absent,
+    because a restriction is written today.
     """
+    trades = await post_trades(db)
     rows = (
         await db.execute(
             select(Specialization)
@@ -3531,19 +3531,18 @@ async def list_post_options(db: AsyncSession) -> list[dict[str, Any]]:
             .order_by(Specialization.display_order, Specialization.code)
         )
     ).scalars()
-    return [
-        {
-            "code": spec.code,
-            "label_uk": spec.label_uk,
-            "is_trainee": bool(spec.is_trainee),
-            "trade": print_role_for(
-                spec.code,
-                is_trainee=bool(spec.is_trainee),
-                trainee_next_posts=list(spec.trainee_next_posts or []),
-            ),
-        }
-        for spec in rows
-    ]
+    options: list[dict[str, Any]] = []
+    for spec in rows:
+        trade = trades.get(str(spec.code))
+        options.append(
+            {
+                "code": spec.code,
+                "label_uk": spec.label_uk,
+                "is_trainee": bool(spec.is_trainee),
+                "trade": trade.print_role if trade is not None else None,
+            }
+        )
+    return options
 
 
 async def list_table_printers(db: AsyncSession) -> dict[str, Any]:

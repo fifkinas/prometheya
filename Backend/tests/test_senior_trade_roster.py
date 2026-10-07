@@ -1,10 +1,12 @@
 """Which people a senior sees, and where the answer comes from.
 
 The owner's rule of 27.08.2026: a senior solderer sees solderers -- ordinary,
-connector and trainee alike -- and a senior welder sees welders. The trades
-themselves are two lines in `SENIOR_TRADES`; who counts as a trainee OF a trade
-is not, and must not be -- «Довідник посад» is where the plant invents posts,
-so a second hardcoded list here would go stale the first time it did.
+connector and trainee alike -- and a senior welder sees welders. Since «Л-2a»
+(07.10.2026) the trades are the posts' groups on «Довідник посад» (the posts of
+a senior's own group below his rank; `test_senior_trade_rule.py` pins that rule
+on its own); who counts as a trainee OF a trade is the dictionary's too --
+«Довідник посад» is where the plant invents posts, so a hardcoded list here
+would go stale the first time it did.
 
 Every assertion is about the ids this test created. The suite runs against the
 real schema and a database that already has people in it, so «no solderer is

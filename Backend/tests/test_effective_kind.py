@@ -221,8 +221,9 @@ async def test_the_occupants_trade_is_the_stage(db, make_worker, post, start, ta
 async def test_a_trainee_inherits_the_trade_he_is_fed_into(db, make_worker):
     """`trainee_next_posts` is the dictionary's own answer, and the only one read.
 
-    A second list keyed by trainee post is how `SENIOR_TRADES` and
-    `TRADE_GROUPS` came to disagree about who is a solderer.
+    A second list keyed by trainee post is how the server's `SENIOR_TRADES`
+    (gone since «Л-2a») and the client's `TRADE_GROUPS` came to disagree about
+    who is a solderer. The next post's group decides.
     """
     await trainee_post(db, "trainee_s3", "Стажер паяльника", ["solderer"])
     trainee = await make_worker("worker", specialization="trainee_s3")

@@ -52,6 +52,13 @@ export const WorkerInfoSchema = z.object({
     // above, and forgetting it would fail the same silent way: the print
     // picker back to starting blank, with nothing refusing to compile.
     print_role: z.string().nullable().optional(),
+    // The post's group on its dictionary card and the trade it is part of
+    // («Л-2a», 07.10.2026) — the trade headings read `trade_group` before
+    // their own post lists, so a post a director creates in the welders'
+    // group lands under «Зварники» without a deploy. Absent is an older
+    // server, and the post lists answer as they did.
+    group_code: z.string().nullable().optional(),
+    trade_group: z.string().nullable().optional(),
     // Whether the person reading this roster may print for this person
     // («Р-2»). The roster is the attendance list and carries management, so
     // that the director's day can be marked; the print picker offers a

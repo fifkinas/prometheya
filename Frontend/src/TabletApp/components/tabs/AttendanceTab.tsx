@@ -89,6 +89,12 @@ interface AttendanceTabProps {
      * `is_management` on the people holding them rather than by a list here.
      */
     managementSpecs: Set<string>;
+    /**
+     * The server's trade of each post («Л-2a»), read off the people wearing
+     * it. Optional so the read-only views and the older tests keep rendering;
+     * absent, the chips fall back to the post lists of `lib/roles`.
+     */
+    tradeOfSpec?: ReadonlyMap<string, string> | undefined;
     /** Notes other foremen left today — read-only in the comment modal. */
     othersComments: OtherForemanComment[];
     /**
@@ -126,6 +132,7 @@ export default function AttendanceTab({
     justMarked,
     availableSpecs,
     managementSpecs,
+    tradeOfSpec,
     othersComments,
     othersMarks,
     notifyConflict,
@@ -194,11 +201,11 @@ export default function AttendanceTab({
             // this screen as management, which is how the plant reads them.
             const key = managementSpecs.has(spec)
                 ? 'MANAGEMENT'
-                : (tradeGroupOf(spec)?.key ?? 'WORKERS');
+                : (tradeGroupOf(spec, tradeOfSpec?.get(spec))?.key ?? 'WORKERS');
             cats[key]?.push(spec);
         });
         return cats;
-    }, [availableSpecs, managementSpecs]);
+    }, [availableSpecs, managementSpecs, tradeOfSpec]);
 
     // activeFilters blocks rather than admits (see useForemanStore), so a
     // category counts as on while any of its posts is not explicitly hidden.

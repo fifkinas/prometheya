@@ -154,7 +154,8 @@ class Permission(str, Enum):
     #
     # Held alone it reaches the holder's own roster and nothing more
     # (`foreman_service.get_allowed_workers`: his trade, its trainees,
-    # management), and only on a post that has a trade (`SENIOR_TRADES`); on
+    # management), and only on a post that leads a trade (since «Л-2a» the posts
+    # of its own group below its rank, `core.post_groups.trade_of`); on
     # any other post it reaches nobody, because there the roster is the whole
     # visible plant. Held beside VIEW_ALL_LOGS it reaches the whole plant, which
     # is what every holder of both could do the day before the split.

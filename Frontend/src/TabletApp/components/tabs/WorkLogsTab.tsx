@@ -70,7 +70,7 @@ export default function WorkLogsTab() {
      */
     const selectWorker = (worker: WorkerInfo) => {
         setWorkerId(worker.id);
-        const process = tradeGroupOf(worker.specialization)?.processLabel;
+        const process = tradeGroupOf(worker.specialization, worker.trade_group)?.processLabel;
         if (process) setTaskType(process);
     };
 

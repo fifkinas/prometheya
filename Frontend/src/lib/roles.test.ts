@@ -343,12 +343,31 @@ describe('tradeGroupOf', () => {
 
     /**
      * «Л-1» (12.09.2026). The server has counted a connector solderer as
-     * soldering all along (`foreman_service.SENIOR_TRADES`): a senior solderer
-     * marks these people and prints their labels. This list did not, so the two
-     * sides of one question disagreed about who is a solderer.
+     * soldering all along — its card stands in the solderers' group, and a
+     * senior solderer marks these people and prints their labels. This list did
+     * not, so the two sides of one question disagreed about who is a solderer.
      */
     it('counts a connector solderer as a solderer, as the server always has', () => {
         expect(tradeGroupOf('connector_solderer')?.key).toBe('SOLDERERS');
+    });
+
+    /**
+     * «Л-2a» (07.10.2026). The roster ships the post's trade from its group on
+     * the dictionary card, so a post a director created this afternoon lands
+     * under its heading without a deploy — and the server's word outranks the
+     * client's list where the two disagree.
+     */
+    it('lets the server trade decide when the roster ships one', () => {
+        expect(tradeGroupOf('night_welder', 'welder')?.key).toBe('WELDERS');
+        expect(tradeGroupOf('solderer', 'welder')?.key).toBe('WELDERS');
+        expect(tradeGroupOf('solderer', 'feeder')).toBeNull();
+        expect(tradeGroupOf('handyman', 'handyman')).toBeNull();
+    });
+
+    it('falls back to the post lists when the server names no trade', () => {
+        expect(tradeGroupOf('assembler', null)?.key).toBe('ASSEMBLERS');
+        expect(tradeGroupOf('Стажер зварник', undefined)?.key).toBe('WELDERS');
+        expect(tradeGroupOf('senior_solderer', 'management')?.key).toBe('SOLDERERS');
     });
 
     it('reads a legacy Ukrainian post as the modern key it became', () => {

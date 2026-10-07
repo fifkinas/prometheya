@@ -154,7 +154,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/order_stock.py` — «У-6», a pure read: the components an order needs from the bill of material against the shelf and the other orders in work — `check`, `answers`, `arrival_orders`, `arrivals`, `notice`, `transition`
 - `Backend/services/payments.py` — which worked days are paid, and settling the ones that are not — `worker_payments`, `month_grid`, `period_grid`
 - `Backend/services/photo_service.py` — decoding, cropping and storing a worker's photograph
-- `Backend/services/post_roles.py` — one person's sticker series, read from the post dictionary — `print_role_of`
+- `Backend/services/post_roles.py` — a post's trade group and sticker series, read from the post dictionary — `post_trades`, `post_trade`, `print_role_of`
 - `Backend/services/print_agent_service.py` — the server half of a station's print agent: enrol, dispatch, poll, ack — `dispatch`, `wait_for_jobs`, `probe_agent_printer`
 - `Backend/services/printer_admin_service.py` — the printer cards, the rolls, and which label goes to which machine — `create_printer`, `create_network_printer`, `check_network_address`, `update_printer`, `assign_label_kind`
 - `Backend/services/printer_service.py` — the print queue, the drain task per printer, and the write to the device — `submit_mobile_print_job`, `send_to_hardware`, `queue_test_print`, the network transport `send_to_network` / `query_condition_network` / `network_probe`
@@ -230,7 +230,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/passwords.py` — pure: hashing and verifying a management password — `hash_secret`, `verify_secret`, `verify_and_upgrade_secret`
 - `Backend/core/permissions.py` — pure: the permission enum and its Ukrainian labels — `Permission`
 - `Backend/core/plural.py` — pure: the Ukrainian count form of a number — `plural`
-- `Backend/core/post_groups.py` — the four trades and management a post belongs to, and their names — `POST_GROUP_LABELS`, `group_label`, `MANAGEMENT_GROUP`
+- `Backend/core/post_groups.py` — pure: the four trades and management a post belongs to, their names, and a senior's trade by group and rank («Л-2a») — `POST_GROUP_LABELS`, `group_label`, `MANAGEMENT_GROUP`, `trade_group_of`, `trade_of`
 - `Backend/core/print_roles.py` — pure: which sticker series a post suggests — `print_role_for`, `production_role_for`
 - `Backend/core/printer_condition.py` — pure: a printer status code turned into a Ukrainian sentence
 - `Backend/core/printer_registry.py` — the printers and label kinds as data, with the image's floor under them — `refresh_printers`, `printer_for_kind`
@@ -242,7 +242,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/security.py` — the cookie, the token, the kiosk, and the permission dependency — `get_current_user`, `create_session_token`, `RequirePermission`
 - `Backend/core/serials.py` — pure: minting and checking the ten-digit serial with its check digit — `mint_serial`, `serial_is_wellformed`
 - `Backend/core/sessions.py` — a person's signed-in devices, and revoking them — `open_session`, `revoke_others`
-- `Backend/core/spec_registry.py` — the post code to Ukrainian label cache — `refresh_specs`
+- `Backend/core/spec_registry.py` — the post dictionary cache: label, group, base bundle, trainee next posts — `refresh_specs`, `spec_facts`, `spec_label`
 - `Backend/core/timesheet.py` — pure: several foremen's rows consolidated into the one that pays, by the director's rule — `consolidate_attendance`, `MergeRule`
 - `Backend/core/timeutils.py` — pure: Kyiv-aware time, and nothing naive — `now_kyiv`, `today_kyiv`
 - `Backend/core/trainee_policy.py` — pure: when a trial is over, and which post it may end on — `promotion_refusal`

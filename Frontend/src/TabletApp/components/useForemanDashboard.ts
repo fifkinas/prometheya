@@ -785,6 +785,21 @@ export function useForemanDashboard({
     }, [crew]);
 
     /**
+     * The trade of each of those posts, read off the people wearing them the
+     * same way («Л-2a», 07.10.2026): the server's group on the post's card, so
+     * a post a director made in the welders' group sits under «Зварники» on
+     * the chips without a deploy. A post nobody's row names a trade for is
+     * absent, and the chips fall back to the post lists of `lib/roles`.
+     */
+    const tradeOfSpec = useMemo(() => {
+        const trades = new Map<string, string>();
+        crew.forEach((w) => {
+            if (w?.trade_group) trades.set(normalizeRoleKey(w.specialization), w.trade_group);
+        });
+        return trades;
+    }, [crew]);
+
+    /**
      * The roster this foreman is looking at, and how big it would be without
      * the two filters that leave no mark on screen.
      *
@@ -890,6 +905,7 @@ export function useForemanDashboard({
             rosterInTab: roster.inTab,
             availableSpecs,
             managementSpecs,
+            tradeOfSpec,
             othersComments,
             othersMarks,
             tabCounts,

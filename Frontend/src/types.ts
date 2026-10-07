@@ -77,6 +77,15 @@ export interface WorkerInfo {
      */
     print_role?: string | null | undefined;
     /**
+     * The post's group on its dictionary card («Л-2a», 07.10.2026), and the
+     * trade the post is part of: the group itself for a trade post, the trade
+     * of the posts a trainee post ends in. `tradeGroupOf` reads the trade
+     * before its own lists, so a post a director creates lands under its
+     * heading without a deploy. Absent is an older server.
+     */
+    group_code?: string | null | undefined;
+    trade_group?: string | null | undefined;
+    /**
      * Whether whoever is reading this roster may print for this person
      * («Р-2», owner 20.09.2026). False is a row the print route would refuse:
      * the roster itself is the attendance list, which carries management so

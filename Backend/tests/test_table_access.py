@@ -302,20 +302,22 @@ async def test_the_options_carry_the_trade_the_two_presets_tick(db):
     """«Зварники» and «Паяльники» tick codes, and the server decides which.
 
     `print_roles.print_role_for` is the dictionary's own answer and the one the
-    label picker already uses; a second map in the panel is how `SENIOR_TRADES`
-    and `TRADE_GROUPS` came to disagree about who is a solderer.
+    label picker already uses; a second map in the panel is how the server's
+    `SENIOR_TRADES` and the client's `TRADE_GROUPS` came to disagree about who
+    is a solderer. Since «Л-2a» the answer is the post's group on its card.
     """
-    for code, label, trainee, feeds in (
-        ("welder", "Зварник", False, None),
-        ("connector_solderer", "Паяльник конекторів", False, None),
-        ("packer", "Пакувальник", False, None),
-        ("trainee_s2", "Стажер паяльника", True, ["solderer"]),
+    for code, label, group, trainee, feeds in (
+        ("welder", "Зварник", "welder", False, None),
+        ("connector_solderer", "Паяльник конекторів", "solderer", False, None),
+        ("packer", "Пакувальник", None, False, None),
+        ("trainee_s2", "Стажер паяльника", None, True, ["solderer"]),
     ):
         await db.execute(delete(Specialization).where(Specialization.code == code))
         db.add(
             Specialization(
                 code=code,
                 label_uk=label,
+                group_code=group,
                 is_trainee=trainee,
                 trainee_next_posts=feeds,
                 display_order=20,

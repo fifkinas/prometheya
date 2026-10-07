@@ -27,7 +27,8 @@ const tradeCodes = (options: PostOption[], trade: 'welder' | 'solderer'): string
  *
  * The two trade presets tick what the SERVER calls that trade («О-4»): the
  * post dictionary answers who is a solderer, and a second map written here is
- * how `SENIOR_TRADES` and `TRADE_GROUPS` came to disagree about it. A trade
+ * how the server's old `SENIOR_TRADES` map and `TRADE_GROUPS` came to
+ * disagree about it (the map is gone since «Л-2a»: the group is). A trade
  * with no posts has no preset — an empty preset would tick nothing and read
  * as a broken button.
  */

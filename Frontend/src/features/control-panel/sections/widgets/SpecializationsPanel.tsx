@@ -826,6 +826,7 @@ export default function SpecializationsPanel({
                         <div className="flex flex-col gap-3 border-t border-line pt-3">
                             <Select
                                 label="Група посади"
+                                hint="Група визначає ділянку старшого: посада з групою веде всі посади групи, що стоять нижче за неї."
                                 selectSize="sm"
                                 value={infoRow.group_code ?? ''}
                                 disabled={groupMut.isPending || infoRow.may_edit === false}
