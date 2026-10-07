@@ -79,7 +79,9 @@ export const roleHint = (
     // this screen could change a post. A senior can now — his own trade's
     // posts, for his own people — and sending him to the foreman for something
     // the field beside him does would be the screen lying about itself.
-    // Default false, so the panel's copy does not move.
+    // Since «Х-7» (07.10.2026) the senior bundles no longer carry the right, so
+    // this is a senior the director ticked by hand; everybody else reads the
+    // standing sentence again. Default false, so the panel's copy does not move.
     const changed = mayAssignPosts
         ? 'Посаду цієї людини ви змінюєте в полі «Посада».'
         : 'Посаду змінює бригадир або відділ кадрів.';

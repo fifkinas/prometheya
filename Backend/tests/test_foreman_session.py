@@ -251,8 +251,10 @@ async def test_a_post_clone_of_the_foreman_bundle_gets_the_plant_too(
     client, db, make_worker, auth_cookie
 ):
     # The reach is read off the rights, so a bundle nobody has a table for
-    # answers the same as the builtin it was cloned from.
-    code = await post_bundle(db, "post_914", FOREMAN_RIGHTS, rank=4)
+    # answers the same as the builtin it was cloned from. Since «Х-6»
+    # (07.10.2026) that right is LEAD_EVERYONE, which the migration gave every
+    # bundle holding VIEW_ALL_LOGS but the group leader's.
+    code = await post_bundle(db, "post_914", [*FOREMAN_RIGHTS, Permission.LEAD_EVERYONE], rank=4)
     leader = await make_worker(code, tg_chat_id="1000000")
 
     answer = await session_of(client, auth_cookie, leader)

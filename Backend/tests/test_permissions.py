@@ -443,7 +443,7 @@ def test_senior_rights_are_a_workers_plus_three_named_extras():
     The set went from two to three on 11.09.2026 with printing for others,
     to four on 24.09.2026 with assigning his own trade's posts, and back to
     three on 07.10.2026 when that right left the senior («Х-7»). No extra is
-    management: without VIEW_ALL_LOGS each stops at the senior's own roster.
+    management: without LEAD_EVERYONE each stops at the senior's own roster.
     """
     extra = set(ROLE_PERMISSIONS["senior"]) - set(ROLE_PERMISSIONS["worker"])
     assert extra == SENIOR_EXTRAS

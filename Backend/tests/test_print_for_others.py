@@ -6,11 +6,13 @@ and had every print refused: the route asked for VIEW_ALL_LOGS, a read right a
 senior does not hold and should not. The repair is a right of its own,
 PRINT_FOR_OTHERS, whose reach depends on what else its holder has:
 
-- without VIEW_ALL_LOGS, only the caller's own roster — his trade, its
-  trainees, management — and only on a post that has a trade: elsewhere the
-  roster is the whole visible plant, so such a holder prints for nobody else;
-- with it, the whole plant, which is what every holder of both could already
-  do the day before the split.
+- without LEAD_EVERYONE, only the caller's own roster — his trade and its
+  trainees (management left it with «Р-2», 20.09.2026) — and only on a post
+  that has a trade or beside LEAD_OUTSIDE_TRADES: elsewhere the roster is the
+  whole visible plant, so such a holder prints for nobody else;
+- with it, the whole plant, which is what every holder of PRINT_FOR_OTHERS and
+  VIEW_ALL_LOGS could already do the day before the split. VIEW_ALL_LOGS did
+  the widening until «Х-6» (07.10.2026); it is a read right again since.
 
 A person no roster can hold — hidden, archived, not started yet — answers as a
 code nobody holds, never as a refusal that names them (review, 11.09.2026).
@@ -55,7 +57,7 @@ NO_TRADE = (
     "Друк за іншого працівника: ваша посада не веде жодної ділянки. "
     "Ділянку задає група на картці посади (Огляд → Посади): посада веде посади "
     "своєї групи нижчого рівня. Попросіть директора вказати групу або додати "
-    "вашій посаді право «Бачить явку і виробіток усіх»."
+    "вашій посаді право «Веде всіх працівників: явка і друк за всіх»."
 )
 NOT_FOUND = "Працівника з таким номером не знайдено"
 NOBODY = "NOBODY-0000"
@@ -291,7 +293,7 @@ async def test_printing_for_oneself_needs_nothing_new(
 async def test_the_foreman_and_the_director_print_for_anyone(
     client, make_worker, auth_cookie, queued_jobs, bundle
 ):
-    """Both hold VIEW_ALL_LOGS beside the new right, so nothing narrows them:
+    """Both hold LEAD_EVERYONE beside the new right, so nothing narrows them:
     a welder, a solderer and a packer alike, exactly as before the split."""
     caller = await make_worker(bundle, specialization="foreman")
     targets = [
@@ -309,13 +311,14 @@ async def test_the_foreman_and_the_director_print_for_anyone(
 async def test_a_bundle_holding_both_rights_reaches_the_whole_plant(
     client, db, make_worker, auth_cookie, queued_jobs
 ):
-    """The third arm of e3a9f6c1b724 at work: a bundle the director built with
-    PRINT_FOR_OTHERS beside VIEW_ALL_LOGS is not narrowed by the post its
-    wearer carries — not even a senior welder's, whose roster is welders."""
+    """A bundle the director built with PRINT_FOR_OTHERS beside LEAD_EVERYONE
+    is not narrowed by the post its wearer carries — not even a senior
+    welder's, whose roster is welders. The third arm of e3a9f6c1b724 did this
+    with VIEW_ALL_LOGS until «Х-6» (07.10.2026)."""
     code = await bundle_of_the_directors_own(
         db,
         "print_desk",
-        [Permission.PRINT_LABELS, Permission.VIEW_ALL_LOGS, Permission.PRINT_FOR_OTHERS],
+        [Permission.PRINT_LABELS, Permission.LEAD_EVERYONE, Permission.PRINT_FOR_OTHERS],
     )
     caller = await make_worker(code, specialization="senior_welder")
     solderer = await make_worker("worker", specialization="solderer")
@@ -326,12 +329,12 @@ async def test_a_bundle_holding_both_rights_reaches_the_whole_plant(
     assert [job["unique_code"] for job in queued_jobs()] == [solderer.unique_code]
 
 
-async def test_without_view_all_logs_the_reach_is_the_roster_whatever_the_bundle(
+async def test_without_lead_everyone_the_reach_is_the_roster_whatever_the_bundle(
     client, db, make_worker, auth_cookie, queued_jobs
 ):
-    """The narrowing belongs to the missing read right, not to the code
-    `senior`: a bundle of the director's own without VIEW_ALL_LOGS, on the same
-    post, prints for the welder and is refused the solderer."""
+    """The narrowing belongs to the missing right, not to the code `senior`: a
+    bundle of the director's own without LEAD_EVERYONE, on the same post,
+    prints for the welder and is refused the solderer."""
     code = await bundle_of_the_directors_own(
         db, "print_bench", [Permission.PRINT_LABELS, Permission.PRINT_FOR_OTHERS]
     )
@@ -347,7 +350,7 @@ async def test_without_view_all_logs_the_reach_is_the_roster_whatever_the_bundle
     assert [job["unique_code"] for job in queued_jobs()] == [welder.unique_code]
 
 
-async def test_without_view_all_logs_a_post_with_no_trade_prints_for_nobody_else(
+async def test_without_lead_everyone_a_post_with_no_trade_prints_for_nobody_else(
     client, db, make_worker, auth_cookie, queued_jobs
 ):
     """The right ticked on a bundle worn on a post that leads no trade (since
@@ -476,7 +479,7 @@ async def test_a_senior_on_his_posts_own_bundle_prints_for_his_welder(
     assert [job["unique_code"] for job in queued_jobs()] == [welder.unique_code]
 
 
-async def test_a_view_all_logs_holder_on_a_senior_post_is_listed_the_plant(
+async def test_a_lead_everyone_holder_on_a_senior_post_is_listed_the_plant(
     client, make_worker, auth_cookie, queued_jobs
 ):
     """The senior appointed BEFORE D1, still wearing «Бригадир».
@@ -485,7 +488,8 @@ async def test_a_view_all_logs_holder_on_a_senior_post_is_listed_the_plant(
     the rights first, let him print for the whole plant — the same man given
     two different answers to «whose people are these» by two halves of one
     feature. Both read `reach_of` now, so the list he is shown is the list he
-    may print for.
+    may print for. The right read first is LEAD_EVERYONE since «Х-6»
+    (07.10.2026); the foreman's bundle holds it.
     """
     pre_d1 = await make_worker("sub_admin", specialization="senior_welder")
     solderer = await make_worker("worker", specialization="solderer")
@@ -608,11 +612,11 @@ async def test_a_senior_is_refused_management_by_name(
 ):
     """The owner, 20.09.2026: «старший паяльщик может распечатать только паяльщикам или себе».
 
-    Management is on his roster and stays there — somebody has to be able to
-    mark the director's day (owner, 19.08.2026), which is what
-    `test_senior_trade_roster.test_a_senior_still_sees_management_whatever_their_trade`
-    pins. Printing under that person's payroll number is a different act, and
-    the print route read the attendance list for want of a list of its own.
+    «Р-2» took management off his print list and left it on his attendance
+    roster, so that somebody could mark the director's day (owner, 19.08.2026).
+    «Х-5» (07.10.2026) took it off the roster too —
+    `test_senior_trade_roster.test_a_senior_never_sees_management` pins that —
+    and the refusal here is the same sentence whichever list it is read from.
     """
     senior = await make_worker("senior", specialization="senior_welder")
     boss = await make_worker(bundle, specialization=post, full_name=name)
@@ -679,10 +683,16 @@ async def test_a_whole_plant_holder_still_prints_for_management(
 async def test_the_roster_flags_which_rows_this_caller_may_print_for(
     client, make_worker, auth_cookie
 ):
-    """The picker draws the flag, so the list and the route cannot come apart:
-    the director's card is on a senior's roster for the attendance tab and is
-    not offered by the print tab."""
+    """The picker draws the flag, so the list and the route cannot come apart.
+
+    A senior's roster is his trade alone since «Х-5» (07.10.2026) — the
+    director's card stood on it for the attendance tab until then — so every
+    row he is shown is one he may print for. The flag still divides a list
+    where the roster is wider than the print reach: the right worn on a post
+    that leads no trade lists the whole visible plant and prints for nobody.
+    """
     senior = await make_worker("senior", specialization="senior_welder")
+    no_trade = await make_worker("senior", specialization="packer")
     welder = await make_worker("worker", specialization="welder")
     director = await make_worker("super_admin", specialization="director")
 
@@ -691,6 +701,13 @@ async def test_the_roster_flags_which_rows_this_caller_may_print_for(
     assert res.status_code == 200, res.text
     flags = {row["unique_code"]: row["can_print_for"] for row in res.json()}
     assert flags[welder.unique_code] is True
+    assert director.unique_code not in flags
+
+    wider = await client.get("/api/v1/foreman/workers", headers=auth_cookie(no_trade))
+
+    assert wider.status_code == 200, wider.text
+    flags = {row["unique_code"]: row["can_print_for"] for row in wider.json()}
+    assert flags[welder.unique_code] is False
     assert flags[director.unique_code] is False
 
 

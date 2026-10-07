@@ -133,7 +133,7 @@ def test_a_rank_0_post_with_a_group_leads_nobody():
 
 
 def test_management_and_posts_without_a_group_lead_nobody_by_this_rule():
-    """A director's reach is VIEW_ALL_LOGS, read before the group ever is."""
+    """A director's reach is LEAD_EVERYONE, read before the group ever is."""
     assert trade_of("director", FACTS) == frozenset()
     assert trade_of("packer", FACTS) == frozenset()
 

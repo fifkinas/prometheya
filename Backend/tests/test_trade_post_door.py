@@ -26,11 +26,11 @@ hands it to one senior; a senior without the tick is asserted refused.
 """
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from core.permissions import Permission
 from core.role_registry import refresh_roles
-from database.models import Role, RolePermission, Worker
+from database.models import Role, RolePermission, Specialization, Worker
 from services.admin_posts import (
     TRADE_DOOR_NO_TRADE,
     TRADE_DOOR_OFF_SECTION,
@@ -65,6 +65,26 @@ async def ticked_senior(make_worker, specialization: str) -> Worker:
         specialization=specialization,
         granted_permissions=[Permission.ASSIGN_TRADE_POSTS.value],
     )
+
+
+async def welders_trainee(db, make_worker) -> Worker:
+    """Somebody on a welder trainee post — the trainee a senior welder leads.
+
+    A plain «Стажер» with no next post was on every senior's roster until
+    «Х-5» (07.10.2026) and is the group leader's since, so the door's happy
+    path needs a trainee whose trade is decided.
+    """
+    await db.execute(delete(Specialization).where(Specialization.code == "trainee_welder"))
+    db.add(
+        Specialization(
+            code="trainee_welder",
+            label_uk="Стажер зварник",
+            is_trainee=True,
+            trainee_next_posts=["welder"],
+        )
+    )
+    await db.flush()
+    return await make_worker("worker", specialization="trainee_welder")
 
 
 async def bundle_with_the_narrow_right(db, code: str = "post_9101") -> str:
@@ -104,13 +124,13 @@ class TestTheNarrowDoorOpens:
     ):
         """The act the owner asked for, end to end.
 
-        A trainee with no trade decided is on every senior's roster
-        (`_trade_posts`), and «Зварник» is the one post a senior welder's
-        section is worked under. The bundle moves with the post, as it has
-        since D1 — the narrow door changes who may do it, not what it does.
+        A welder trainee is on the senior welder's roster (`_trade_posts`),
+        and «Зварник» is the one post a senior welder's section is worked
+        under. The bundle moves with the post, as it has since D1 — the
+        narrow door changes who may do it, not what it does.
         """
         senior = await ticked_senior(make_worker, "senior_welder")
-        trainee = await make_worker("worker", specialization="trainee")
+        trainee = await welders_trainee(db, make_worker)
 
         res = await save_post(client, auth_cookie, senior, trainee, specialization="welder")
 
@@ -140,7 +160,7 @@ class TestTheNarrowDoorOpens:
         """`keep_overrides` is «К-N6»'s answer to «Змінити посаду?» and is part
         of the same act, so it is the one other key the door admits."""
         senior = await ticked_senior(make_worker, "senior_welder")
-        trainee = await make_worker("worker", specialization="trainee")
+        trainee = await welders_trainee(db, make_worker)
 
         res = await save_post(
             client, auth_cookie, senior, trainee, specialization="welder", keep_overrides=True

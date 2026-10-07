@@ -891,7 +891,7 @@ async def _assert_target_on_roster(
     code nobody holds. The lookup used to find anybody, so a senior typing
     short payroll codes was handed the full names of the director's hidden
     people one 403 at a time (review of N4, 11.09.2026). A holder of
-    VIEW_ALL_LOGS never reaches this function, so nothing changes for him.
+    LEAD_EVERYONE never reaches this function, so nothing changes for him.
     """
     target = await _target_on_the_floor(db, target_code)
     await _assert_on_roster(db, current_user, target)
@@ -913,9 +913,11 @@ async def _assert_on_roster(db: AsyncSession, current_user: Worker, target: Work
     """The 403 half: this person exists and is simply not the caller's to print for.
 
     `may_print_for`, not the attendance roster. The two lists were one until
-    «Р-2» (owner, 20.09.2026), and the attendance one carries management so
-    that somebody can mark the director's day — which handed a senior the
-    director's card with a «Друк» button on it.
+    «Р-2» (owner, 20.09.2026), when the attendance one carried management so
+    that somebody could mark the director's day — which handed a senior the
+    director's card with a «Друк» button on it. Since «Х-5» (07.10.2026) the
+    two hold the same people again for a senior; the print keeps its own
+    reader so the next divergence cannot reopen that door.
     """
     reach, own_posts = await print_reach_of(db, current_user)
     if not may_print_for(current_user, target, reach, own_posts):
@@ -932,12 +934,13 @@ NO_PRINT_FOR_OTHERS = (
 # Since «Л-2a» (07.10.2026) the «ділянка» is the post's group on its dictionary
 # card, so the repair names that card: until then it named a control that did
 # not exist, and a director who had already set the group read it and found
-# nothing left to change.
+# nothing left to change. The whole-plant way is LEAD_EVERYONE since «Х-6» (the
+# same day) — the read right it used to name no longer widens a roster.
 NO_TRADE_FOR_OTHERS = (
     "Друк за іншого працівника: ваша посада не веде жодної ділянки. "
     "Ділянку задає група на картці посади (Огляд → Посади): посада веде посади "
     "своєї групи нижчого рівня. Попросіть директора вказати групу або додати "
-    "вашій посаді право «Бачить явку і виробіток усіх»."
+    "вашій посаді право «Веде всіх працівників: явка і друк за всіх»."
 )
 
 
@@ -971,16 +974,17 @@ async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worke
 
     - PRINT_FOR_OTHERS, or nobody else at all — otherwise any worker could
       inflate someone else's print statistics;
-    - VIEW_ALL_LOGS decides how far it reaches: held, the whole plant; not
-      held, only the caller's own roster, and only on a post that has a trade.
-      A senior welder prints for his welders and their trainees — the list
-      the print picker already shows him — and not for a solderer; a holder
-      on a post with no trade prints for nobody else until he is given the
-      read right too.
+    - the reach decides how far: LEAD_EVERYONE, the whole plant; else only the
+      caller's own roster — a senior's trade, the group leader's «усі інші»
+      (LEAD_OUTSIDE_TRADES). A senior welder prints for his welders and their
+      trainees — the list the print picker already shows him — and not for a
+      solderer; a holder on a post that leads nothing prints for nobody else
+      until he is given LEAD_EVERYONE too.
 
     VIEW_ALL_LOGS alone used to be the whole gate: a read right guarding a
     write, and the reason the senior, who does not hold it, had every print
-    from that picker refused.
+    from that picker refused. From «Л-1» until «Х-6» (07.10.2026) it was still
+    what made the reach the plant; now LEAD_EVERYONE is.
 
     Since «Л-1» that second answer is `foreman_service.reach_of`, the one
     function the roster itself is built from, so the list a person is shown
@@ -1009,9 +1013,8 @@ async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worke
             # get_allowed_workers is the whole visible plant, and a bundle the
             # director ticks this right on would print into anybody's
             # statistics — the inflation the right exists to stop. The sentence
-            # names the missing read right as the way to the whole plant
-            # (review of N4, 11.09.2026). Nobody loses anything by it: without
-            # VIEW_ALL_LOGS nobody printed for anyone the day before.
+            # names the right that is the way to the whole plant (review of N4,
+            # 11.09.2026; LEAD_EVERYONE since «Х-6», 07.10.2026).
             raise HTTPException(status_code=403, detail=NO_TRADE_FOR_OTHERS)
         if reach.kind == "trade":
             await _assert_target_on_roster(db, current_user, target_code)

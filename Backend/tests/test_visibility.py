@@ -733,17 +733,18 @@ async def test_management_gets_no_default_attendance_row(db, client, make_worker
     assert worker.id in marked_ids, "the plain crew must still be auto-filled"
 
 
-async def test_a_senior_can_still_mark_management(client, make_worker, auth_cookie):
-    """The trade narrowing must not swallow the people it was never about.
+async def test_a_senior_cannot_mark_management(client, make_worker, auth_cookie):
+    """A senior marks his own trade and nobody above it.
 
-    A «Старший зварник» is senior of welders, and a director is not a welder --
-    so the narrowing dropped every manager out of his roster, and nobody could
-    mark the director's attendance at all. That silently reversed the 2026-08
-    decision to put management back on the list (owner report, 19.08.2026).
+    History: on 19.08.2026 the owner asked for management back on every
+    roster («Меня бригадиры не могут отметить в явке, я директор») and the
+    trade branch gained a management arm; «Р-2» (20.09) took it off the print
+    roster only. On 07.10.2026 the owner reversed it for attendance too
+    («старший пайщик видит только всех пайщиков и все, ни больше, ни меньше»,
+    «Х-5»): management marks itself or is marked by a LEAD_EVERYONE holder.
 
     On «Старший» since «Л-1», for the reason spelled out in
-    test_a_senior_solderer_cannot_mark_a_welder above: a bundle holding
-    VIEW_ALL_LOGS is not narrowed at all any more, so it could not show this.
+    test_a_senior_solderer_cannot_mark_a_welder above.
     """
     senior = await make_worker("senior", specialization="senior_welder")
     director = await make_worker("super_admin", specialization="director")
@@ -753,7 +754,7 @@ async def test_a_senior_can_still_mark_management(client, make_worker, auth_cook
     listed = await client.get("/api/v1/foreman/workers", headers=auth_cookie(senior))
     assert listed.status_code == 200, listed.text
     ids = {w["id"] for w in listed.json()}
-    assert director.id in ids, "the director is off the senior welder's roster"
+    assert director.id not in ids, "the director is on the senior welder's roster"
     assert welder.id in ids, "his own trade must still be there"
     assert solderer.id not in ids, "the narrowing must still hold for other trades"
 
@@ -765,7 +766,7 @@ async def test_a_senior_can_still_mark_management(client, make_worker, auth_cook
         headers=auth_cookie(senior),
         json={"is_present": True, "hours": 9, "minutes": 0},
     )
-    assert marked.status_code == 200, marked.text
+    assert marked.status_code == 403, marked.text
 
 
 async def test_stealth_level_one_leaves_the_roster_alone(client, make_worker, auth_cookie):

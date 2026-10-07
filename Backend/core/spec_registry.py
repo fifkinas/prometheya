@@ -151,31 +151,30 @@ def reset_specs() -> None:
     _LOADED_AT = 0.0
 
 
-async def refresh_specs(db: AsyncSession) -> dict[str, str]:
-    """Reload the cache. A failed read keeps the previous snapshot."""
-    global _LABELS, _FACTS, _LOADED_AT
+async def read_spec_facts(db: AsyncSession) -> dict[str, SpecFacts]:
+    """The dictionary read straight from the database, the cache untouched.
+
+    For a caller that must not answer from a snapshot another replica may not
+    have refreshed yet — the group leader's roster («Х-6») is the whole
+    dictionary minus the led groups, so one stale row moves a person between
+    two rosters. Raises on a failed read; `refresh_specs` is the forgiving one.
+    """
     from database.models import Role, Specialization
 
-    try:
-        rows = (
-            await db.execute(
-                select(
-                    Specialization.code,
-                    Specialization.label_uk,
-                    Specialization.group_code,
-                    Specialization.default_role_code,
-                    Specialization.is_trainee,
-                    Specialization.trainee_next_posts,
-                    Role.rank,
-                ).outerjoin(Role, Role.code == Specialization.default_role_code)
-            )
-        ).all()
-    except Exception as e:
-        logger.error(f"[ПОСАДИ] Не вдалося прочитати довідник посад: {e}", exc_info=True)
-        return _LABELS
-
-    _LABELS = {row.code: row.label_uk for row in rows}
-    _FACTS = {
+    rows = (
+        await db.execute(
+            select(
+                Specialization.code,
+                Specialization.label_uk,
+                Specialization.group_code,
+                Specialization.default_role_code,
+                Specialization.is_trainee,
+                Specialization.trainee_next_posts,
+                Role.rank,
+            ).outerjoin(Role, Role.code == Specialization.default_role_code)
+        )
+    ).all()
+    return {
         row.code: SpecFacts(
             label_uk=row.label_uk,
             group_code=row.group_code,
@@ -186,6 +185,20 @@ async def refresh_specs(db: AsyncSession) -> dict[str, str]:
         )
         for row in rows
     }
+
+
+async def refresh_specs(db: AsyncSession) -> dict[str, str]:
+    """Reload the cache. A failed read keeps the previous snapshot."""
+    global _LABELS, _FACTS, _LOADED_AT
+
+    try:
+        facts = await read_spec_facts(db)
+    except Exception as e:
+        logger.error(f"[ПОСАДИ] Не вдалося прочитати довідник посад: {e}", exc_info=True)
+        return _LABELS
+
+    _FACTS = facts
+    _LABELS = {code: fact.label_uk for code, fact in facts.items()}
     _LOADED_AT = time.monotonic()
     return _LABELS
 

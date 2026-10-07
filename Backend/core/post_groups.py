@@ -37,7 +37,7 @@ POST_GROUP_LABELS: dict[str, str] = {
 
 # The groups whose posts are a trade on the floor. Management is a group and
 # not a trade: a director stands above every post and leads none of them by
-# this rule — his reach is VIEW_ALL_LOGS, read before the group ever is.
+# this rule — his reach is LEAD_EVERYONE, read before the group ever is.
 TRADE_GROUPS: frozenset[str] = frozenset(POST_GROUP_LABELS) - {MANAGEMENT_GROUP}
 
 
@@ -93,3 +93,47 @@ def trade_of(code: str, facts: "Mapping[str, SpecFacts]") -> frozenset[str]:
         for other, fact in facts.items()
         if fact.group_code == own.group_code and fact.rank < own.rank
     )
+
+
+def led_groups(facts: "Mapping[str, SpecFacts]") -> frozenset[str]:
+    """The trade groups some post leads — today «Паяльники» and «Зварники».
+
+    A group is led when its posts stand on two rungs or more: then the upper
+    post's `trade_of` is the lower ones. Computed from the dictionary, never
+    listed, so the day a director creates «Старший різноробочий» in the
+    handymen's group, the handymen leave the group leader's roster and go to
+    that senior without a deploy.
+    """
+    ranks: dict[str, set[int]] = {}
+    for fact in facts.values():
+        if fact.group_code in TRADE_GROUPS:
+            ranks.setdefault(fact.group_code, set()).add(fact.rank)
+    return frozenset(group for group, seen in ranks.items() if len(seen) > 1)
+
+
+def rest_posts(facts: "Mapping[str, SpecFacts]", below_rank: int) -> frozenset[str]:
+    """«Усі інші» — the posts outside every senior's trade («Х-6», 07.10.2026).
+
+    The owner's words: «всех остальных отмечает, как раз таки, групп лидер».
+    So every post that is not management and not in a led group — handymen,
+    feeders, a preparator, a packer, tomorrow's electrician — plus a trainee
+    post that ends nowhere or
+    ends only outside the led groups (a trainee headed for soldering is the
+    senior solderer's).
+
+    Below the holder's own rank, as `trade_of` is: the group leader's own post
+    has no group, and without the floor two group leaders would mark each other.
+    """
+    led = led_groups(facts)
+    out: set[str] = set()
+    for code, fact in facts.items():
+        if fact.group_code == MANAGEMENT_GROUP or fact.group_code in led:
+            continue
+        if fact.rank >= below_rank:
+            continue
+        if fact.is_trainee:
+            next_groups = {facts[n].group_code for n in fact.trainee_next_posts if n in facts}
+            if next_groups & led:
+                continue
+        out.add(code)
+    return frozenset(out)

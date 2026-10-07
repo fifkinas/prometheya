@@ -153,12 +153,14 @@ class Permission(str, Enum):
     # welders in the foreman panel's print picker, and had every print refused.
     #
     # Held alone it reaches the holder's own roster and nothing more
-    # (`foreman_service.get_allowed_workers`: his trade, its trainees,
-    # management), and only on a post that leads a trade (since «Л-2a» the posts
-    # of its own group below its rank, `core.post_groups.trade_of`); on
-    # any other post it reaches nobody, because there the roster is the whole
-    # visible plant. Held beside VIEW_ALL_LOGS it reaches the whole plant, which
-    # is what every holder of both could do the day before the split.
+    # (`foreman_service.get_allowed_workers`: his trade and its trainees —
+    # management left that roster on 07.10.2026, «Х-5»), and only on a post that
+    # leads a trade (since «Л-2a» the posts of its own group below its rank,
+    # `core.post_groups.trade_of`) or beside LEAD_OUTSIDE_TRADES; on any other
+    # post it reaches nobody, because there the roster is the whole visible
+    # plant. Held beside LEAD_EVERYONE it reaches the whole plant — VIEW_ALL_LOGS
+    # did that from the split until «Х-6» (07.10.2026), and the read right no
+    # longer widens anything.
     # Appended rather than inserted: PERMISSION_ORDER is declaration order.
     PRINT_FOR_OTHERS = "print_for_others"
     # The shop floor as the scans see it (batch «З», 11.09.2026): the station

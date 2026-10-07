@@ -20,17 +20,18 @@ from core.errors import AttendanceLockedError, ShiftStateError
 from core.logger import logger
 from core.passwords import hash_secret, password_too_short, verify_and_upgrade_secret
 from core.permissions import Permission
-from core.post_groups import trade_of
+from core.post_groups import rest_posts, trade_of
 from core.redis_client import redis_client, redis_get_str
 from core.role_registry import (
     management_roles,
     password_2fa_roles,
+    role_rank,
     supervisor_roles,
 )
 from core.schemas import SyncShiftRequest
 from core.security import permissions_for
 from core.sessions import revoke_others
-from core.spec_registry import spec_facts
+from core.spec_registry import read_spec_facts, spec_facts
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -167,32 +168,42 @@ class Reach:
     # so `_trade_posts` does that where a session is in hand and this stays
     # pure — `check-session` and the print gate both ask before they query.
     trade: frozenset[str] = frozenset()
+    # «Х-6», 07.10.2026: the holder also leads «усі інші» — every post outside
+    # the led groups and management (`core.post_groups.rest_posts`). Set by
+    # LEAD_OUTSIDE_TRADES, the group leader's right; `kind` is then «trade»
+    # even when `trade` is empty, so every caller that narrows a trade
+    # narrows this too.
+    rest: bool = False
 
 
 def reach_of(user: Worker) -> Reach:
     """Whose people this person may see and print for.
 
-    The read right comes first on purpose. The label on VIEW_ALL_LOGS reads
-    «Бачить явку і виробіток усіх», so its holder being shown a narrowed
-    roster was the bug and not the rule: whoever may see the whole plant's
-    output sees the whole plant's people.
+    LEAD_EVERYONE comes first: «Веде всіх працівників» is the whole plant,
+    its people as well as its output. Until 07.10.2026 («Х-6») the key was
+    VIEW_ALL_LOGS, and the group leader holds that one for «Огляд» and «Люди»
+    — so her roster was the plant, solderers and welders included, where the
+    owner wants «усі інші». The read right no longer widens anybody's roster.
 
     Below it, a post that leads the lower posts of its trade group is a
-    senior of that trade and reaches it; every other post reaches nobody but
-    its holder, because there the roster is the whole visible plant and
-    narrowing it is not something this function can do.
+    senior of that trade and reaches it, and LEAD_OUTSIDE_TRADES adds the
+    rest. Every other post reaches nobody but its holder, because there the
+    roster is the whole visible plant and narrowing it is not something this
+    function can do.
 
     Synchronous, from the post cache (`core.spec_registry.spec_facts`); an
     empty cache reads the frozen map of 24.09 instead, so a fresh process is
     wrong only for a post a director created, and only until the first refresh.
     """
-    if Permission.VIEW_ALL_LOGS in permissions_for(user):
+    perms = permissions_for(user)
+    if Permission.LEAD_EVERYONE in perms:
         return Reach("plant")
     code = str(user.specialization or "")
     facts = spec_facts()
-    trade = trade_of(code, facts) if facts else FROZEN_SENIOR_TRADES.get(code)
-    if trade:
-        return Reach("trade", trade)
+    trade = trade_of(code, facts) if facts else FROZEN_SENIOR_TRADES.get(code, frozenset())
+    rest = Permission.LEAD_OUTSIDE_TRADES in perms
+    if trade or rest:
+        return Reach("trade", trade, rest)
     return Reach("no_trade")
 
 
@@ -204,8 +215,9 @@ async def _trade_posts(db: AsyncSession, trade: frozenset[str]) -> set[str]:
     to be told twice.
 
     A trainee post with NO next post decided (plain `trainee`, «стажер» with no
-    trade attached) goes to EVERY senior. It belongs to no trade, and a person
-    who belongs to no trade being in nobody's list is a person nobody can mark.
+    trade attached) is in no senior's list since 07.10.2026 («Х-5») — it went
+    to every senior until then. Such a trainee is one of «усі інші», the group
+    leader's (`rest_posts`), until HR gives him the trade's trainee post.
     """
     rows = await db.execute(
         select(Specialization.code, Specialization.trainee_next_posts).where(
@@ -214,8 +226,22 @@ async def _trade_posts(db: AsyncSession, trade: frozenset[str]) -> set[str]:
     )
     posts = set(trade)
     for code, next_posts in rows.all():
-        if not next_posts or trade & set(next_posts):
+        if next_posts and trade & set(next_posts):
             posts.add(code)
+    return posts
+
+
+async def _reach_posts(db: AsyncSession, holder: Worker, reach: Reach) -> set[str]:
+    """Every post a «trade» reach covers: the trade with its trainees, and the
+    rest when the holder leads it.
+
+    The rest is read from the database, not the cache: it is the whole
+    dictionary minus the led groups, and one row another replica has not yet
+    refreshed would move a person from one roster to another.
+    """
+    posts = await _trade_posts(db, reach.trade) if reach.trade else set()
+    if reach.rest:
+        posts |= rest_posts(await read_spec_facts(db), role_rank(holder.system_role))
     return posts
 
 
@@ -229,7 +255,7 @@ async def print_reach_of(db: AsyncSession, caller: Worker) -> tuple[Reach, set[s
     a different question — see `may_print_for`.
     """
     reach = reach_of(caller)
-    own_posts = await _trade_posts(db, reach.trade) if reach.kind == "trade" else set()
+    own_posts = await _reach_posts(db, caller, reach) if reach.kind == "trade" else set()
     return reach, own_posts
 
 
@@ -244,16 +270,17 @@ def reaches(caller: Worker, target: Worker, reach: Reach, own_posts: set[str]) -
     definitions of his own section of the floor, and neither screen could tell
     him which one is the plant's.
 
-    Narrower than `get_allowed_workers`, and deliberately so since «Р-2».
-    The owner, 20.09.2026: «старший паяльщик может распечатать только паяльщикам или себе».
-    The attendance roster carries management for everybody,
-    because somebody has to be able to mark the director's day (owner,
-    19.08.2026) — but marking a director present and printing a welder's
-    sticker under his payroll number are not the same act, and the print route
-    read the attendance list for want of a list of its own.
+    The same people as `get_allowed_workers` for a «trade» reach since
+    07.10.2026 («Х-5»). From «Р-2» (20.09.2026) until then this was the
+    narrower of the two, because the attendance roster still carried
+    management for a senior so the director's day could be marked (owner,
+    19.08.2026) while the print did not — the owner, 20.09.2026:
+    «старший паяльщик может распечатать только паяльщикам или себе».
+    He took that arm out of attendance too; management marks itself now.
 
-    So: the whole plant for a VIEW_ALL_LOGS holder, own trade and its trainees
-    for a senior, and in both cases the caller himself. Nobody else.
+    So: the whole plant for a LEAD_EVERYONE holder, own trade and its trainees
+    for a senior, «усі інші» for a LEAD_OUTSIDE_TRADES holder, and in every
+    case the caller himself. Nobody else.
     """
     if target.id == caller.id:
         return True
@@ -324,62 +351,44 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
     # assert_worker_on_roster is built on this function, so a forged worker_id
     # is refused by the same condition.
     #
-    # Everyone else IS in the roster, management included (owner decision,
-    # 2026-08): directors and department heads used to be hard-excluded here,
-    # so nobody could mark their attendance at all. Per-person hiding is the
-    # director's stealth switch (is_hidden), not a role list.
+    # Everyone else IS in a plant-wide roster, management included (owner
+    # decision, 2026-08): directors and department heads used to be
+    # hard-excluded here, so nobody could mark their attendance at all.
+    # Per-person hiding is the director's stealth switch (is_hidden), not a
+    # role list. A senior's and a group leader's rosters carry no management
+    # since 07.10.2026 — see below.
     stmt = select(Worker).where(
         *on_the_floor_today(),
         or_(Worker.id != foreman.id, Worker.can_mark_self.is_(True)),
     )
 
     # One reach rule for this list and for the print route it feeds («Л-1»),
-    # and the first thing it reads is the right rather than the post. This used
-    # to be `SENIOR_TRADES.get(specialization)` and nothing else, so a senior
-    # still wearing the foreman bundle — VIEW_ALL_LOGS and all, the shape every
-    # senior appointed before D1 still has — was narrowed to his trade here
-    # while every other screen handed him the plant. Now the read right is the
-    # plant everywhere, and the narrowing is what a senior WITHOUT it gets.
+    # and the first thing it reads is the right rather than the post: a
+    # LEAD_EVERYONE holder gets the plant everywhere, and the narrowing is what
+    # a senior or a group leader WITHOUT it gets.
     reach = reach_of(foreman)
     if reach.kind == "trade":
-        own_posts = await _trade_posts(db, reach.trade)
-        # A senior sees his own trade -- and management, which is not a trade
-        # at all. Without the second half the 2026-08 decision above undid
-        # itself for exactly the foremen who do the marking: whoever holds
+        own_posts = await _reach_posts(db, foreman, reach)
+        # His own trade, or «усі інші» for the group leader, and nobody else.
+        #
+        # A management arm stood here from 19.08.2026 (`bcb657d6`, the owner:
+        # «Меня бригадиры не могут отметить в явке, я директор»): whoever held
         # «Старший зварник» saw welders only, so the director was in nobody's
-        # list and nobody could mark him (owner report, 19.08.2026).
-        #
-        # The bundle, and only the bundle. management_roles() rather than a
-        # literal tuple: a director can add a management bundle at runtime from
-        # «Системні ролі», and its wearers must not vanish from here.
-        #
-        # A second arm used to read the POST column as well — the codes that
-        # are also bundle codes, plus «director» and «shift_supervisor», which
-        # were job titles that «Довідник посад» had no row for. «Ж-1b»
-        # (05.09.2026) gave both a row, and since D1 a post always hands its
-        # holder a bundle, so «is this person management» has exactly one
-        # answer again and it is `system_role`. Reading both columns was never
-        # a second opinion; it was a stand-in for a post that could not speak.
-        mgmt = management_roles()
+        # list. «Р-2» (20.09.2026) took management off the senior's PRINT list
+        # and left it here on purpose. On 07.10.2026 («Х-5») the owner took it
+        # off attendance too — «старший пайщик видит только всех пайщиков и все, ни больше, ни меньше» —
+        # after a senior's sheet offered him the programmer. Management marks
+        # itself («Моя явка сьогодні», `can_mark_self` on every management
+        # wearer since `d4a8f2c6e917`) or is marked by a LEAD_EVERYONE holder.
         stmt = stmt.where(
             or_(
                 Worker.specialization.in_(own_posts),
-                Worker.system_role.in_(mgmt),
-                # And himself, whom this filter was quietly deleting.
-                #
-                # «Старший зварник» is not a welder and is not management, so
-                # neither of the arms above matched his own row: the switch
-                # said he was in his own list and the trade filter took him
-                # straight back out. Harmless while the panel wrote his hours
-                # for him -- and a dead end from 28.08.2026, when the submit
-                # started refusing a shift whose holder has not answered for
-                # his day: the block he had to answer in was never drawn, and
-                # the PUT behind it would have been refused by
-                # assert_worker_on_roster anyway.
-                #
-                # No new permission: the clause above still requires
-                # `can_mark_self`, so this arm can only readmit somebody the
-                # roster had already let in.
+                # And himself, whom the trade filter would otherwise delete:
+                # «Старший зварник» is not a welder, so the arm above does not
+                # match his own row, and from 28.08.2026 the submit refuses a
+                # shift whose holder has not answered for his day. No new
+                # permission: the clause above still requires `can_mark_self`,
+                # so this arm only readmits somebody the roster already let in.
                 Worker.id == foreman.id,
             )
         )

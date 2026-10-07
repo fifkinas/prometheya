@@ -457,7 +457,11 @@ describe('AttendanceTab post-group chips', () => {
         'shift_supervisor',
     ]);
 
-    const renderChips = () => {
+    const renderChips = (
+        specs: string[] = PROD_SPECS,
+        management: Set<string> = PROD_MANAGEMENT,
+        tradeOfSpec?: ReadonlyMap<string, string>,
+    ) => {
         useForemanStore.setState({ activeFilters: {}, searchQuery: '' });
         return render(
             withProviders(
@@ -468,8 +472,9 @@ describe('AttendanceTab post-group chips', () => {
                     rosterInTab={1}
                     tabCounts={{ present: 1, absent: 0 }}
                     justMarked={[]}
-                    availableSpecs={PROD_SPECS}
-                    managementSpecs={PROD_MANAGEMENT}
+                    availableSpecs={specs}
+                    managementSpecs={management}
+                    tradeOfSpec={tradeOfSpec}
                     othersComments={[]}
                     toggleAttendance={vi.fn()}
                     handleHoursChange={vi.fn()}
@@ -504,6 +509,35 @@ describe('AttendanceTab post-group chips', () => {
             senior_solderer: false,
             shift_supervisor: false,
         });
+    });
+
+    /**
+     * «Х-5» (07.10.2026): the owner's «старший пайщик видит только всех пайщиков и все, ни больше, ни меньше».
+     * The chips are drawn from the people the server sends, so the rule is
+     * the roster's and these pin that the sheet adds nothing to it — no
+     * «Керівництво» to switch on, no other trade to reach for.
+     */
+    it('offers a senior solderer no management and no other trade', () => {
+        // The trainee's group is the server's (`trade_group`), as on the tablet.
+        renderChips(
+            ['solderer', 'connector_solderer', 'trainee_solderer'],
+            new Set(),
+            new Map([['trainee_solderer', 'solderer']]),
+        );
+
+        expect(screen.queryByRole('button', { name: 'Керівництво' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Зварники' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Інші' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Паяльники' })).toBeInTheDocument();
+    });
+
+    it('offers the group leader neither management nor the two led trades', () => {
+        renderChips(['handyman', 'feeder', 'preparator', 'trainee'], new Set());
+
+        expect(screen.queryByRole('button', { name: 'Керівництво' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Паяльники' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Зварники' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Інші' })).toBeInTheDocument();
     });
 });
 

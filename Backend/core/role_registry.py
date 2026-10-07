@@ -584,9 +584,10 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # existed for (owner, 28.08.2026).
             Permission.SUBMIT_REPORTS,
             # Printing for the people on his own roster, and only them: the
-            # bundle holds no VIEW_ALL_LOGS, so the print route narrows him to
-            # the trade he marks. Before 11.09.2026 (owner item N4) he saw his
-            # welders in the print picker and every print was refused.
+            # bundle holds no LEAD_EVERYONE (VIEW_ALL_LOGS until «Х-6»,
+            # 07.10.2026), so the print route narrows him to the trade he
+            # marks. Before 11.09.2026 (owner item N4) he saw his welders in
+            # the print picker and every print was refused.
             Permission.PRINT_FOR_OTHERS,
             # ASSIGN_TRADE_POSTS («Р-15», 20.09.2026) left this bundle on
             # 07.10.2026, «Х-7»: the owner's words are that a senior does not
