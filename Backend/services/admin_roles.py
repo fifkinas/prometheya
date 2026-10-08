@@ -10,7 +10,9 @@ devices alone. The difference is deliberate; see each docstring.
 """
 
 import html
+from collections.abc import Iterable
 from datetime import datetime, timedelta
+from typing import NamedTuple
 
 from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,16 +20,21 @@ from sqlalchemy.future import select
 
 from core.logger import logger
 from core.passwords import hash_secret, password_too_short, verify_and_upgrade_secret
+from core.permissions import Permission
 from core.redis_client import redis_client
 from core.role_registry import (
+    is_external_role,
     known_role,
     password_2fa_roles,
     role_label,
 )
-from core.sessions import revoke_all, revoke_others
+from core.security import permissions_for
+from core.sessions import revoke_all, revoke_others, revoke_table_sessions
 from core.timeutils import now_kyiv
 from database.models import (
     AdminActionLog,
+    Role,
+    RolePermission,
     Worker,
 )
 
@@ -53,6 +60,12 @@ from services.admin_authority import (
 # the people are not.
 FIRST_PASSWORD_WINDOW = timedelta(minutes=60)
 
+# «Х-4»: why `reopen_first_password_window` refuses a plant account.
+PLANT_NEEDS_NO_WINDOW = (
+    "Працівнику заводу вікно не потрібне: пароль він придумує на телефоні, "
+    "де вже увійшов, або на планшеті біля входу"
+)
+
 
 def open_first_password_window(worker: Worker) -> datetime:
     """Stamp the hour in which this person may invent their own password.
@@ -74,6 +87,119 @@ def open_first_password_window(worker: Worker) -> datetime:
     return until
 
 
+class MoveFacts(NamedTuple):
+    """What moving a person onto another bundle does to them («Х-4»)."""
+
+    takes_away: bool
+    """The new rank is lower, the password login goes, or a right held today is
+    not held after the move. Only then do the person's sessions end."""
+
+    target_long_session: bool
+    """The new bundle signs in with a password + Telegram."""
+
+    target_external: bool
+    """The new bundle is a partner's («У-1») — the one case that still gets the
+    first-password hour, because the partner cannot stand at a plant tablet."""
+
+
+def _decoded(codes: Iterable[str] | None) -> set[Permission]:
+    """A per-person array as rights; a code some release dropped grants nothing."""
+    out: set[Permission] = set()
+    for code in codes or []:
+        try:
+            out.add(Permission(code))
+        except ValueError:
+            continue
+    return out
+
+
+async def move_facts(
+    db: AsyncSession,
+    worker: Worker,
+    old_code: str | None,
+    new_code: str,
+    rights_before: Iterable[Permission],
+) -> MoveFacts:
+    """Decide what a bundle move takes away, before or after the row is written.
+
+    The owner's word of 07.10.2026: a promotion must not sign anybody out
+    («лучше, чтобы этого не было»). So `token_version` is bumped only by a
+    move that takes something away — and «something» is the three facts a
+    cookie or a guard reads: the rank, the password login, the rights. The
+    rights after are the new bundle's own plus the person's arrays as they
+    will stand (the caller has already wiped them when that is the answer),
+    which is why `rights_before` comes in from the caller: it has to be read
+    before the wipe. A gain, or a sideways move with nothing lost, keeps every
+    session; the person's next request simply reads the new bundle.
+
+    Read from the table, not from `get_role`, for the reason `_land_on_bundle`
+    always gave: the bundle's code comes out of the database, a post created in
+    this same request is not in the registry yet, and after a database blip the
+    registry falls back to BUILTIN_ROLES, which holds no post bundles at all. A
+    bundle the table does not know either is treated as taking away — the
+    direction that over-ends sessions rather than leaving one standing.
+    """
+    codes = {code for code in (old_code, new_code) if code}
+    rows = (
+        await db.execute(
+            select(Role.code, Role.rank, Role.long_session, Role.is_external).where(
+                Role.code.in_(codes)
+            )
+        )
+    ).all()
+    facts = {row.code: row for row in rows}
+    new = facts.get(new_code)
+    if new is None:
+        return MoveFacts(takes_away=True, target_long_session=False, target_external=False)
+    new_base = _decoded(
+        (
+            await db.execute(
+                select(RolePermission.permission_code).where(RolePermission.role_code == new_code)
+            )
+        ).scalars()
+    )
+    after = (new_base | _decoded(worker.granted_permissions)) - _decoded(worker.revoked_permissions)
+    old = facts.get(old_code) if old_code else None
+    takes_away = (
+        old is None
+        or new.rank < old.rank
+        or (old.long_session and not new.long_session)
+        or bool(set(rights_before) - after)
+    )
+    return MoveFacts(
+        takes_away=takes_away,
+        target_long_session=bool(new.long_session),
+        target_external=bool(new.is_external),
+    )
+
+
+def role_change_closing(facts: MoveFacts, worker: Worker) -> str:
+    """The Telegram's last line after a role change: what the person does next.
+
+    Four answers since «Х-4», because the four cases ask different things.
+    Signed out — sign in again. A partner — the hour, said with its length, or
+    it is a rule only the server knows. A plant password post with no password
+    yet — the phone they are already signed in on, or the tablet by the door;
+    the bot is linked already, or this message could not have reached them.
+    Anything else took nothing away and asks nothing.
+    """
+    if facts.takes_away:
+        return "Щоб продовжити роботу, увійдіть у систему заново."
+    if facts.target_external:
+        return (
+            "Протягом години зайдіть на сайт і введіть свій номер телефону — "
+            "система попросить придумати пароль. Якщо не встигнете, "
+            "попросіть керівництво відкрити вікно ще раз."
+        )
+    if facts.target_long_session and not worker.password_hash and not worker.pin_code:
+        return (
+            "Відкрийте сайт на телефоні, де ви вже увійшли, — система попросить "
+            "придумати пароль. Немає входу на телефоні — відскануйте QR на "
+            "планшеті біля входу."
+        )
+    return "Нові права вже діють — входити заново не треба."
+
+
 async def update_worker_role(
     db: AsyncSession,
     worker_id: int,
@@ -93,9 +219,13 @@ async def update_worker_role(
     reachable, so one director may demote another and hand out «Директор»
     itself. Since 07.10.2026 («Х-3», owner: «самая главная роль это программист, после программиста идет директор») the programmer's bundle is
     the exception on that tier: only a programmer grants it, takes it away or
-    edits its wearer, so a director no longer re-posts a programmer. Every
-    change bumps token_version, so the person's live cookie dies with the old
-    role.
+    edits its wearer, so a director no longer re-posts a programmer. A change
+    that takes something away — a lower rank, the password login, a right —
+    bumps token_version, so the person's live cookie dies with the old role;
+    since 08.10.2026 («Х-4», owner: «не выкидывать») a change that only adds
+    keeps every session, and a password post the person has no password for
+    yet holds them on the promotion screen until they set one and link the
+    bot (`core.security.get_current_user`).
 
     A promotion into a password role used to be refused outright until the
     person's Telegram was linked. It was the wrong wall: linking Telegram means
@@ -107,7 +237,9 @@ async def update_worker_role(
     — but it is now something the person completes on their way in, rather than
     a precondition their director cannot satisfy. Since 28.08.2026 the password
     is on that same road: the promotion leaves the account without one, and
-    `auth_service.set_first_password` is where the person invents their own.
+    since 08.10.2026 the person invents it on the phone they are signed in on
+    (`POST /auth/profile/promotion/password`) or at the plant's tablet; the
+    hour of `auth_service.set_first_password` is kept for a partner alone.
 
     Your OWN role is the one exception, and it is narrow: a full-authority
     actor may move sideways within their own rank and nowhere else. «Директор»
@@ -151,38 +283,45 @@ async def update_worker_role(
         return worker
 
     old_role = worker.system_role
+    facts = await move_facts(db, worker, old_role, new_role, permissions_for(worker))
     worker.system_role = new_role
-    # Revocation: the victim's cookie carries the old version and 401s on its
-    # next request — a demoted director does not coast on a 12 h cookie.
-    worker.token_version = (worker.token_version or 0) + 1
-    # And the hour in which they may invent a password, for a bundle that signs
-    # in with one. Only for those: a date on a «Працівник» row would be a
-    # promise about a door that role does not have, and it reads on the card as
-    # noise. The no-op return above is correctly upstream of this — re-saving
-    # the same bundle is not an event and must not re-open anything.
-    if new_role in password_2fa_roles():
+    if facts.takes_away:
+        # Revocation: the victim's cookie carries the old version and 401s on
+        # its next request — a demoted director does not coast on a 12 h
+        # cookie. A gain bumps nothing since 08.10.2026 («Х-4»): the person's
+        # phone stays signed in, and a password post they have no password for
+        # yet holds them on the promotion screen (`get_current_user`) until
+        # they set one and link the bot.
+        worker.token_version = (worker.token_version or 0) + 1
+        # And the device rows behind those cookies, so «Пристрої» stops
+        # calling them active. `keep_session` is set only when somebody is
+        # changing their OWN role, where the route hands back a working cookie
+        # for this very device — ending the row under it would undo that in
+        # the same response.
+        await revoke_others(
+            db,
+            worker.id,
+            keep_session if worker.id == current_user.id else None,
+            "Змінено роль",
+        )
+    elif facts.target_long_session:
+        # A shared screen is never signed in as a password post, and with no
+        # bump nothing else would end the PIN or badge session at a table.
+        await revoke_table_sessions(db, worker.id, "Змінено роль")
+    # The hour in which a password may be invented without a session is the
+    # partner's alone since «Х-4»: a plant worker sets it on the phone he is
+    # already signed in on, or at the tablet by the door, and an hour in which
+    # whoever knows his number could set it for him was the owner's complaint.
+    # Cleared everywhere else, so the column means one thing on a card.
+    if facts.target_external:
         open_first_password_window(worker)
     else:
-        # And a move the other way takes the door away, so any hour standing on
-        # the row is now about a screen this person cannot reach. Harmless where
-        # it stands — both readers check the bundle before the clock — but the
-        # column has to mean one thing on a card somebody is looking at.
         worker.first_password_open_until = None
-    # And the device rows behind those cookies, so «Пристрої» stops calling
-    # them active. `keep_session` is set only when somebody is changing their
-    # OWN role, where the route hands back a working cookie for this very
-    # device — ending the row under it would undo that in the same response.
-    await revoke_others(
-        db,
-        worker.id,
-        keep_session if worker.id == current_user.id else None,
-        "Змінено роль",
-    )
 
-    # The notice the person will see when they next sign in. Not for the actor:
-    # they are the one who just did it. It has to be a column rather than a
-    # toast because the bump on the line above has already killed the session
-    # any toast would have been drawn in.
+    # The notice the person will see when they next sign in, or on the very
+    # next request when the move took nothing away. Not for the actor: they
+    # are the one who just did it. A column rather than a toast because a bump
+    # has already killed the session any toast would have been drawn in.
     if worker.id != current_user.id:
         worker.role_notice_from = old_role
         worker.role_notice_at = now_kyiv()
@@ -212,18 +351,7 @@ async def update_worker_role(
     # is down must not undo it. Only reaches the people who already have a chat
     # — everyone else is told by role_notice_from when they next sign in.
     if background_tasks is not None and worker.tg_chat_id:
-        # Two closing lines, because the two changes ask different things of
-        # the person. Into a password bundle, what they have to do is bounded
-        # and they must be told by how much — otherwise the hour is a rule only
-        # the server knows. Everywhere else the old sentence is still the whole
-        # of it.
-        closing = (
-            "Протягом години зайдіть на сайт і введіть свій номер телефону — "
-            "система попросить придумати пароль. Якщо не встигнете, "
-            "попросіть керівництво відкрити вікно ще раз."
-            if new_role in password_2fa_roles()
-            else "Щоб продовжити роботу, увійдіть у систему заново."
-        )
+        closing = role_change_closing(facts, worker)
         background_tasks.add_task(
             telegram_service.send_message,
             worker.tg_chat_id,
@@ -369,6 +497,15 @@ async def reset_worker_password(
 
     Everything a reset should take, it takes: the hash, the legacy pin, every
     live cookie, and the lockout that three wrong guesses left behind.
+
+    Where the new password is set changed on 08.10.2026 («Х-4»). A plant
+    worker's account gets no hour any more: whoever knew the phone number
+    could use it, which was the owner's complaint about the promotion and is
+    the same door here. The person scans the QR on the tablet by the entrance,
+    types the number there, and the promotion screen asks for the new password
+    — presence at the plant is the proof the hour used to stand in for. A
+    partner (`is_external`, «У-1») cannot stand at that tablet, so his account
+    keeps the hour.
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
@@ -400,9 +537,14 @@ async def reset_worker_password(
     worker.password_hash = None
     worker.pin_code = None
     worker.password_reset_required = True
-    # Unconditional here: _assert_password_account has already refused anything
-    # that is not a password account, so there is no bundle left to test for.
-    open_first_password_window(worker)
+    # The partner's door alone (see the docstring): a plant worker sets the new
+    # password through the tablet, and an hour standing on his row would be a
+    # window for anybody who knows his number.
+    external = is_external_role(worker.system_role)
+    if external:
+        open_first_password_window(worker)
+    else:
+        worker.first_password_open_until = None
     # Nothing left to force out on first use — there is no password at all,
     # and the screen that asks for a new one is the login screen now.
     worker.must_change_password = False
@@ -435,14 +577,20 @@ async def reset_worker_password(
         logger.warning("[ПАРОЛІ] Не вдалося зняти блокування %s: %s", worker.unique_code, e)
 
     if background_tasks is not None and worker.tg_chat_id:
+        how = (
+            "Відкрийте сайт, введіть свій номер телефону — система попросить "
+            "придумати новий пароль. Зробіть це протягом години: далі вікно "
+            "зачиняється, і його доведеться відкривати знову."
+            if external
+            else "Відскануйте QR на планшеті біля входу і введіть свій номер "
+            "телефону — система попросить придумати новий пароль."
+        )
         background_tasks.add_task(
             telegram_service.send_message,
             worker.tg_chat_id,
             "🔑 <b>Ваш пароль скинуто</b>\n\n"
             f"Це зробив: {html.escape(current_user.full_name)}.\n"
-            "Відкрийте сайт, введіть свій номер телефону — система попросить "
-            "придумати новий пароль. Зробіть це протягом години: далі вікно "
-            "зачиняється, і його доведеться відкривати знову.\n\n"
+            f"{how}\n\n"
             "Якщо ви не очікували цього — негайно повідомте керівництво.",
             context="TG PASSWORD",
         )
@@ -477,6 +625,12 @@ async def reopen_first_password_window(
 
     Bounded the same way a reset is: the shared `worker_password` limiter, since
     a loop against this route is a machine handing out windows.
+
+    A partner's door alone since 08.10.2026 («Х-4»). A plant worker no longer
+    needs an hour — the promotion keeps the phone he is signed in on, and the
+    tablet by the entrance is the way in without one — and an hour opened for
+    him was an hour for anybody who knows his number. So the route refuses a
+    plant account with the sentence that names his two doors.
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
@@ -500,6 +654,8 @@ async def reopen_first_password_window(
             detail="Цей обліковий запис уже має пароль. Відкривати вікно нема потреби — "
             "скиньте пароль, якщо його забуто.",
         )
+    if not is_external_role(worker.system_role):
+        raise HTTPException(status_code=409, detail=PLANT_NEEDS_NO_WINDOW)
 
     open_until = open_first_password_window(worker)
     opened = f"Відкрив вікно першого пароля '{worker.full_name}' (№{worker.unique_code})"

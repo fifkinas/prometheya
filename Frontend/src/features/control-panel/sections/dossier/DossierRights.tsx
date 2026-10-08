@@ -479,29 +479,40 @@ export default function DossierRights({
                                 a button whose single answer is 409. The field
                                 is optional, so a rolled-back server hides it
                                 rather than drawing a control its API lacks. */}
-                            {canReopenFirstPassword && rights.has_password === false && (
-                                <div>
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        isLoading={isReopeningFirstPassword}
-                                        onClick={onReopenFirstPassword}
-                                    >
-                                        <Clock size={16} aria-hidden="true" />
-                                        Відкрити вікно для пароля
-                                    </Button>
-                                    <p className="mt-2 text-xs text-ink-muted">
-                                        {windowRunning && openUntil
-                                            ? `Вікно відкрите до ${untilLabel(openUntil)} — людина має ` +
-                                              'увійти на сайті за своїм номером телефону і придумати ' +
-                                              'пароль. Кнопка відлічує годину заново.'
-                                            : 'Людина ще не придумала свій пароль, а година на це минула. ' +
-                                              'Відкрийте нову — увійти треба на сайті за своїм номером ' +
-                                              'телефону.'}
-                                    </p>
-                                </div>
+                            {/* «Х-4»: the hour is a partner's door alone. A plant
+                                worker without a password is told where it is set
+                                instead — the same sentence the route refuses with. */}
+                            {rights.has_password === false && rights.is_external !== true && (
+                                <p className="text-xs text-ink-muted">
+                                    Працівнику заводу вікно не потрібне: пароль він придумує на
+                                    телефоні, де вже увійшов, або на планшеті біля входу.
+                                </p>
                             )}
+                            {canReopenFirstPassword &&
+                                rights.has_password === false &&
+                                rights.is_external === true && (
+                                    <div>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            isLoading={isReopeningFirstPassword}
+                                            onClick={onReopenFirstPassword}
+                                        >
+                                            <Clock size={16} aria-hidden="true" />
+                                            Відкрити вікно для пароля
+                                        </Button>
+                                        <p className="mt-2 text-xs text-ink-muted">
+                                            {windowRunning && openUntil
+                                                ? `Вікно відкрите до ${untilLabel(openUntil)} — людина має ` +
+                                                  'увійти на сайті за своїм номером телефону і придумати ' +
+                                                  'пароль. Кнопка відлічує годину заново.'
+                                                : 'Людина ще не придумала свій пароль, а година на це минула. ' +
+                                                  'Відкрийте нову — увійти треба на сайті за своїм номером ' +
+                                                  'телефону.'}
+                                        </p>
+                                    </div>
+                                )}
                             <div>
                                 <Button
                                     type="button"

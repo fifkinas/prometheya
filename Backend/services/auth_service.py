@@ -14,7 +14,7 @@ from sqlalchemy.future import select
 from core.passwords import hash_secret, password_too_short
 from core.permissions import Permission
 from core.redis_client import redis_client
-from core.role_registry import password_2fa_roles, role_label
+from core.role_registry import is_external_role, password_2fa_roles, role_label
 from core.security import payroll_number
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, PrintLog, Worker
@@ -47,7 +47,13 @@ _WORKER_CODE_LOCK_KEY = 0x70726F6D  # "prom"
 # from a stranger's is not the same gift; a worker's is, because the answer
 # would confirm the person exists and hand over their payroll number. So
 # `worker` and `unknown` leave here as one outcome with identical fields.
-IdentifyOutcome = Literal["management", "promoted", "worker", "unknown"]
+#
+# `promoted_at_tablet` never leaves the route under that name: it is the plant
+# worker promoted into a password post who has no password yet and is standing
+# at a live tablet QR («Х-4», 08.10.2026). The route answers it as `promoted`
+# with no ticket, and the screen sends the person through the worker door —
+# the tablet is the proof the partner's hour used to stand in for.
+IdentifyOutcome = Literal["management", "promoted", "promoted_at_tablet", "worker", "unknown"]
 
 # The number the door needs, held server-side and handed out as an opaque
 # string. The login screen learns a phone number belongs to a manager; it must
@@ -56,6 +62,14 @@ LOGIN_TICKET_PREFIX = "login:ticket:"
 # The same idea for the bot: a deep link carries this instead of «/start 007».
 TG_LINK_PREFIX = "tg:link:"
 TICKET_TTL_SECONDS = 600
+
+# «Х-4»: the worker door's refusal to a promoted plant worker who reached it
+# without the tablet. It may say «вас підвищено» where /auth/identify may not:
+# this route's 403 already tells a management number from a worker's.
+PROMOTED_NEEDS_THE_TABLET = (
+    "Вас підвищено: придумайте пароль на телефоні, де ви вже увійшли, "
+    "або відскануйте QR на планшеті біля входу"
+)
 
 
 def normalise_contact(contact: str) -> str:
@@ -114,7 +128,9 @@ async def _find_by_contact(contact: str, db: AsyncSession) -> Worker | None:
     return res.scalars().first()
 
 
-async def identify_contact(contact: str, db: AsyncSession) -> tuple[IdentifyOutcome, Worker | None]:
+async def identify_contact(
+    contact: str, db: AsyncSession, *, at_tablet: bool = False
+) -> tuple[IdentifyOutcome, Worker | None]:
     """Which of the four doors this phone number or email opens.
 
     `promoted` is the one the plant kept tripping over: somebody was moved into
@@ -122,6 +138,12 @@ async def identify_contact(contact: str, db: AsyncSession) -> tuple[IdentifyOutc
     every screen they knew answered «спробуйте ще раз». It is a distinct
     outcome so the answer can be «вас підвищено», which is a thing a person can
     act on.
+
+    Since 08.10.2026 («Х-4») the hour is a partner's alone. A plant worker
+    promoted without a password is told so only at the tablet — `at_tablet`,
+    a live QR on the plant network, which the caller verifies — and anywhere
+    else answers as a worker, field for field: the number alone is no longer a
+    way in to an account that has no password.
     """
     worker = await _find_by_contact(contact, db)
     if worker is None:
@@ -144,6 +166,8 @@ async def identify_contact(contact: str, db: AsyncSession) -> tuple[IdentifyOutc
         # above folds away. Somebody inside the hour gets the news; everybody
         # else gets a plain worker's answer, field for field — which is also
         # what keeps the byte-identity test honest.
+        if not is_external_role(worker.system_role):
+            return ("promoted_at_tablet" if at_tablet else "worker"), worker
         until = worker.first_password_open_until
         if until is not None and as_aware(until) > now_kyiv():
             return "promoted", worker
@@ -314,22 +338,45 @@ async def set_first_password(
         logger.warning("[ПАРОЛІ] Не вдалося зняти блокування %s: %s", worker.unique_code, e)
 
     if background_tasks is not None:
-        keepers = await workers_with_permission(db, Permission.MANAGE_SYSTEM)
-        for keeper in keepers:
-            if keeper.tg_chat_id and keeper.id != worker.id:
-                background_tasks.add_task(
-                    telegram_service.send_message,
-                    keeper.tg_chat_id,
-                    "🔑 <b>Встановлено перший пароль</b>\n\n"
-                    f"{html.escape(worker.full_name)} (№{html.escape(worker.unique_code or '—')}) "
-                    f"— {html.escape(role_label(worker.system_role))}\n\n"
-                    "Людина сама придумала пароль під час входу. "
-                    "Якщо це не вона — негайно скиньте пароль у картці.",
-                    context="TG PASSWORD",
-                )
+        await tell_the_keepers_of_a_password(
+            db,
+            worker,
+            background_tasks,
+            heading="Встановлено перший пароль",
+            how="Людина сама придумала пароль під час входу.",
+        )
 
     logger.info("[ПАРОЛІ] %s встановив собі перший пароль", worker.unique_code)
     return worker
+
+
+async def tell_the_keepers_of_a_password(
+    db: AsyncSession,
+    worker: Worker,
+    background_tasks: BackgroundTasks,
+    *,
+    heading: str,
+    how: str,
+) -> None:
+    """Every MANAGE_SYSTEM holder hears of a password nobody in management authorised.
+
+    Two acts end here: the first password of `set_first_password` and the one
+    the promotion screen sets («Х-4»). Both are credentials the person chose
+    alone, and the message is what lets somebody who could undo it notice one
+    that was not theirs.
+    """
+    keepers = await workers_with_permission(db, Permission.MANAGE_SYSTEM)
+    for keeper in keepers:
+        if keeper.tg_chat_id and keeper.id != worker.id:
+            background_tasks.add_task(
+                telegram_service.send_message,
+                keeper.tg_chat_id,
+                f"🔑 <b>{heading}</b>\n\n"
+                f"{html.escape(worker.full_name)} (№{html.escape(worker.unique_code or '—')}) "
+                f"— {html.escape(role_label(worker.system_role))}\n\n"
+                f"{how} Якщо це не вона — негайно скиньте пароль у картці.",
+                context="TG PASSWORD",
+            )
 
 
 async def issue_telegram_ticket(worker: Worker) -> str:
@@ -453,6 +500,23 @@ async def process_login(
     # sentence is corrected rather than dropped because a stale reason is what
     # gets a boundary re-opened by somebody who checks it and finds it false.
     if worker.system_role in password_2fa_roles():
+        promoted = (
+            not worker.password_hash
+            and not worker.pin_code
+            and not is_external_role(worker.system_role)
+        )
+        if promoted and session_id:
+            # «Х-4» (08.10.2026): the one exception, and the tablet is what
+            # earns it. A plant worker promoted into a password post who has
+            # no password yet — and so no other door — is let in by the QR the
+            # way a worker is, for a worker's twelve hours: the cookie the
+            # route mints is a pending one, every route but the promotion
+            # screen refuses it, and its first act is choosing the password.
+            # The tablet is not unlocked for printing: the person's phone is
+            # about to ask them for a password, not hand them a print screen.
+            return worker
+        if promoted:
+            raise HTTPException(status_code=403, detail=PROMOTED_NEEDS_THE_TABLET)
         # The button this used to name is gone: there is one login screen now,
         # and it asks for a password by itself when the contact belongs to a
         # management account. Reaching this line means something bypassed

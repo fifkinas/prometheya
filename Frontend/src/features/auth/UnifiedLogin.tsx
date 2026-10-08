@@ -89,6 +89,14 @@ export function UnifiedLogin({
                 return;
             }
             if (result.outcome === 'promoted') {
+                // «Х-4»: a plant worker promoted onto a password post, standing
+                // at the tablet with its code scanned. No ticket comes back —
+                // the worker's own door lets them in, and the promotion screen
+                // asks for the password once they are.
+                if (!result.login_ticket && hasQrSession) {
+                    onWorkerLogin(value);
+                    return;
+                }
                 setStep('PROMOTED');
                 return;
             }

@@ -129,7 +129,7 @@ export function xhrUpload<T>(endpoint: string, body: Blob, options: XhrUploadOpt
                 resolve(data as T);
                 return;
             }
-            noticeSessionDeath(cleanEndpoint, xhr.status);
+            noticeSessionDeath(cleanEndpoint, xhr.status, data);
             const detail = (data as { detail?: unknown }).detail;
             const explained =
                 xhr.status === 413 && typeof detail !== 'string' && tooLarge

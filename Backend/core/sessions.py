@@ -32,7 +32,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from fastapi import Request
-from sqlalchemy import ColumnElement, CursorResult, delete, select, update
+from sqlalchemy import ColumnElement, CursorResult, and_, delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -418,6 +418,24 @@ async def revoke_one(
 async def revoke_others(db: AsyncSession, worker_id: int, keep_jti: str | None, reason: str) -> int:
     """End every live device except the one asking. Returns how many."""
     return await _revoke_where(WorkerSession.worker_id == worker_id, db, keep_jti, reason)
+
+
+async def revoke_table_sessions(db: AsyncSession, worker_id: int, reason: str) -> int:
+    """End the person's table sessions — a PIN or a badge at a station — and
+    nothing else. Returns how many.
+
+    «Х-4» (08.10.2026): a promotion into a password + Telegram post no longer
+    bumps `token_version`, so the phone the person holds stays signed in. A
+    table session must not ride along with it: a shared screen is never signed
+    in as a password post (the «З-5b» rule, `station_pin`), and before this the
+    bump was what ended it.
+    """
+    return await _revoke_where(
+        and_(WorkerSession.worker_id == worker_id, WorkerSession.station_code.is_not(None)),
+        db,
+        None,
+        reason,
+    )
 
 
 async def revoke_for_role(

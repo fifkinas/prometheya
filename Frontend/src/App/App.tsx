@@ -4,6 +4,7 @@ import { lazy, Suspense } from 'react';
 import { InstructionsPageUnavailable } from '@/features/instructions/ChunkUnavailable';
 
 import { PasswordChangeGate } from './PasswordChangeGate';
+import { PromotionGate } from './PromotionGate';
 import { RoleChangeNotice } from './RoleChangeNotice';
 import { SessionExpiredGate } from './SessionExpiredGate';
 import { ViewAsBanner } from './ViewAsBanner';
@@ -88,6 +89,10 @@ export default function App() {
             <SessionExpiredGate />
             <RoleChangeNotice />
             <PasswordChangeGate />
+            {/* «Х-4»: a promotion still waiting for its password or its bot.
+                Last, so it stacks above the password gate it shares a layer
+                with — the two never stand at once. */}
+            <PromotionGate />
             <main>
                 <Suspense fallback={<RouteFallback />}>
                     <Routes>

@@ -515,11 +515,31 @@ async def process_auth_request(
         )
 
     await redis_client.delete(f"fails:{foreman.id}")
+    return await start_telegram_confirmation(foreman)
 
+
+async def start_telegram_confirmation(foreman: Worker) -> str:
+    """Send the «Підтвердити вхід» button to the person's bound chat; return the poll token.
+
+    The second half of every management login, split out of
+    `process_auth_request` for «Х-4» (08.10.2026): the promotion screen sets a
+    password on a session that was the worker's, and when the person's chat is
+    already bound that password must not become a management session without
+    the button — the same factor the ordinary door asks for. The caller has
+    checked whatever credential it checks; this only knows the chat.
+    """
     # Two independent secrets instead of one:
     #   poll_token    -- in the response to the client, for status polling only;
     #   confirm_token -- only in the Telegram direct message.
     # Holding poll_token does not let you confirm a login, and that is the whole point of 2FA.
+    chat = foreman.tg_chat_id
+    if not chat:
+        # Both callers look at the chat first; this is the type's guard, and a
+        # sentence rather than an assert in case a third caller forgets.
+        raise HTTPException(
+            status_code=409,
+            detail="Telegram не підключено: відкрийте бота, натисніть /start і спробуйте ще раз.",
+        )
     poll_token = secrets.token_urlsafe(32)
     confirm_token = secrets.token_urlsafe(32)
 
@@ -535,7 +555,7 @@ async def process_auth_request(
     # button in a chat that stayed empty, and the spinner ran the full five
     # minutes. A login must not claim the second factor is on its way until
     # Telegram has actually accepted the message.
-    sent = await send_tg_confirmation(foreman.tg_chat_id, confirm_token)
+    sent = await send_tg_confirmation(chat, confirm_token)
     if not sent:
         # Burn both halves of the session: nothing can be confirmed anyway.
         await redis_client.delete(f"auth_session:{poll_token}")

@@ -51,7 +51,7 @@ from core.role_registry import (
 )
 from core.schemas import post_label
 from core.security import permissions_for
-from core.sessions import revoke_others
+from core.sessions import revoke_others, revoke_table_sessions
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
 from services import worker_journal
@@ -66,7 +66,7 @@ from services.admin_authority import (
 # — «what they hold the key with» — and a post change is one of the four events
 # that leaves somebody without one. It imports nothing from here, so the arrow
 # only ever points one way.
-from services.admin_roles import open_first_password_window
+from services.admin_roles import move_facts, open_first_password_window
 from services.role_service import (
     KEEP_SECTIONS,
     PROTECTED_PERMISSIONS,
@@ -205,7 +205,8 @@ class PostBasePlan(NamedTuple):
     on both sides, so nobody's access moves with it."""
 
     ends_sessions: bool
-    """The person would be logged out of everything."""
+    """The person would be logged out of everything — only when the press takes
+    something away: a right, the rank, the password login («Х-4»)."""
 
     losing: tuple[Permission, ...]
     """Every right held today that the target base lacks, in matrix order —
@@ -265,19 +266,26 @@ async def post_base_plan(db: AsyncSession, worker: Worker) -> PostBasePlan:
     # Emptying the arrays leaves the target's base standing, so what is taken
     # away is whatever was held on top of it — a hand-REVOKED right coming back
     # takes nothing, the same line `set_worker_permission` draws. A bundle move
-    # is a role change like any other and always ends them; the quiet repoint
-    # is not a move in any sense a cookie can tell.
+    # ends them too when it lowers the rank or takes the password login away;
+    # since «Х-4» (08.10.2026) one that only adds keeps them, the same rule
+    # `admin_roles.move_facts` applies when the press lands.
     lost = set(permissions_for(worker)) - _base_permissions(target)
     # A registry miss on either side reads as «no password login» — the
     # over-warning direction, as in `_base_permissions`.
     current_role = get_role(worker.system_role)
     target_role = get_role(target)
+    demotes = (
+        current_role is None
+        or target_role is None
+        or target_role.rank < current_role.rank
+        or (current_role.long_session and not target_role.long_session)
+    )
     return PostBasePlan(
         target=target,
         overrides=overrides,
         moves_bundle=moves,
         quiet=quiet,
-        ends_sessions=(moves and not quiet) or bool(lost),
+        ends_sessions=(moves and not quiet and demotes) or bool(lost),
         losing=ordered_permissions(lost),
         loses_password_login=bool(current_role and current_role.long_session)
         and not bool(target_role and target_role.long_session),
@@ -335,6 +343,10 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         # bundles are filtered out of GET /admin/roles and the panel cannot
         # look the flag up there.
         "long_session": bool(role.long_session) if role else False,
+        # «Х-4»: the hour without a session is a partner's door alone, so the
+        # dossier offers «Відкрити вікно для пароля» only on this flag and says
+        # where a plant worker sets the password instead.
+        "is_external": bool(role.is_external) if role else False,
         # Whether this person still has a password at all, and until when they
         # may set one. The dossier draws «Відкрити вікно для пароля» from these
         # two: the button is pointless for somebody who has a password, and
@@ -546,6 +558,7 @@ async def _land_on_bundle(
     actor: Worker | None,
     keep_session: str | None,
     reason: str,
+    rights_before: Iterable[Permission],
 ) -> tuple[str, int]:
     """Move the person onto `target` the way a role change does. No commit.
 
@@ -554,37 +567,45 @@ async def _land_on_bundle(
     through one set of steps: the version bump, the first-password hour, the
     other sessions ended, the notice. Returns the bundle worn before and how
     many sessions ended.
+
+    `rights_before` is what the person held before the caller touched the two
+    arrays — the wipe happens first, and the loss has to be measured against
+    the morning, not against the wiped row.
     """
     old_role = worker.system_role
+    # The bundle's facts read from the table, not from `get_role`, and
+    # deliberately: the bundle's CODE came out of the database three lines up,
+    # so its flags have to come from the same place or the two can disagree.
+    # The registry is a cache — a post created in this same request is not in
+    # it yet, and after a database blip it falls back to BUILTIN_ROLES, which
+    # holds no post bundles at all. Either way `get_role` would answer None
+    # here and the person would be handled as moving onto nothing, which is a
+    # manager who cannot get into the account they were just given.
+    facts = await move_facts(db, worker, old_role, target, rights_before)
     worker.system_role = target
-    worker.token_version = (worker.token_version or 0) + 1
-    # A post that signs in with a password leaves the person without one, the
-    # same as an ordinary promotion does — so it opens the same hour. Written
-    # through the caller's transaction like everything else here, which is what
-    # makes it right: `update_worker_profile` still has four guards to run
-    # after this returns, and a save it refuses rolls the stamp back with the
-    # rest of the row rather than leaving a window standing open on a card
-    # nobody saved.
-    # Read from the table, not from `get_role`, and deliberately: the bundle's
-    # CODE came out of the database three lines up, so its flag has to come
-    # from the same place or the two can disagree. The registry is a cache — a
-    # post created in this same request is not in it yet, and after a database
-    # blip it falls back to BUILTIN_ROLES, which holds no post bundles at all.
-    # Either way `get_role` would answer None here and the stamp would silently
-    # not happen, which is a manager who cannot get into the account they were
-    # just given.
-    target_long_session = (
-        await db.execute(select(Role.long_session).where(Role.code == target))
-    ).scalar_one_or_none()
-    if target_long_session:
+    is_self = actor is not None and worker.id == actor.id
+    ended = 0
+    if facts.takes_away:
+        # The rank, the password login or a right goes: every cookie minted
+        # before dies on its next request, as it always did.
+        worker.token_version = (worker.token_version or 0) + 1
+        ended = await revoke_others(db, worker.id, keep_session if is_self else None, reason)
+    elif facts.target_long_session:
+        # «Х-4» (08.10.2026): a gain keeps the person's phone signed in — the
+        # owner's «не выкидывать». A table session does not ride along: a
+        # shared screen is never signed in as a password post.
+        ended = await revoke_table_sessions(db, worker.id, reason)
+    # The hour without a session is a partner's alone since «Х-4»: a plant
+    # worker sets the password on the phone he is signed in on, or at the
+    # tablet by the door. Written through the caller's transaction like
+    # everything else here, which is what makes it right:
+    # `update_worker_profile` still has four guards to run after this returns,
+    # and a save it refuses rolls the stamp back with the rest of the row
+    # rather than leaving a window standing open on a card nobody saved.
+    if facts.target_external:
         open_first_password_window(worker)
     else:
-        # The mirror of `update_worker_role`: a move onto a QR-only post takes
-        # the password door away, and an hour left standing on the row would be
-        # about a screen this person can no longer reach.
         worker.first_password_open_until = None
-    is_self = actor is not None and worker.id == actor.id
-    ended = await revoke_others(db, worker.id, keep_session if is_self else None, reason)
     if not is_self:
         worker.role_notice_from = old_role
         worker.role_notice_at = now_kyiv()
@@ -606,8 +627,9 @@ async def apply_post_rights(
 
     The owner's decision (29.08.2026): manual deviations do not survive a
     move — «сбрасываются на базовые». So this repoints `system_role` to the
-    new post's bundle, wipes both arrays, and ends the person's sessions,
-    exactly as an ordinary role change would.
+    new post's bundle, wipes both arrays, and — when that takes anything away
+    — ends the person's sessions, exactly as an ordinary role change would.
+    A move that only adds keeps them since 08.10.2026 («Х-4»).
 
     `new_spec` comes as a parameter rather than being read off the row so
     the caller can run this — guards first — BEFORE writing anything to the
@@ -667,11 +689,19 @@ async def apply_post_rights(
         if refusal:
             raise ForbiddenError(refusal)
 
+    # Read before the wipe: what the move takes away is measured against this.
+    rights_before = set(permissions_for(worker))
     if not kept:
         worker.granted_permissions = []
         worker.revoked_permissions = []
     old_role, _ended = await _land_on_bundle(
-        db, worker, target, actor=actor, keep_session=keep_session, reason="Змінено посаду"
+        db,
+        worker,
+        target,
+        actor=actor,
+        keep_session=keep_session,
+        reason="Змінено посаду",
+        rights_before=rights_before,
     )
 
     actor_name = actor.full_name if actor is not None else "Система"
@@ -781,12 +811,19 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
     if refusal:
         raise ForbiddenError(refusal)
 
+    rights_before = set(permissions_for(worker))
     worker.granted_permissions = []
     worker.revoked_permissions = []
     ended = 0
     if plan.moves_bundle:
         _old_role, ended = await _land_on_bundle(
-            db, worker, target, actor=actor, keep_session=None, reason="Змінено набір прав"
+            db,
+            worker,
+            target,
+            actor=actor,
+            keep_session=None,
+            reason="Змінено набір прав",
+            rights_before=rights_before,
         )
     elif plan.ends_sessions:
         worker.token_version = (worker.token_version or 0) + 1

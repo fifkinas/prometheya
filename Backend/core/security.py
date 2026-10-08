@@ -13,6 +13,7 @@ from sqlalchemy.future import select
 
 # Hashing lives in a separate, dependency-free module shared by the application
 # and the Telegram bot. The re-export stays for call-site compatibility.
+from core.errors import PromotionPendingError
 from core.netpolicy import WORKERS_LAN_ONLY_DETAIL, connection_on_factory_lan
 from core.passwords import hash_secret, verify_secret
 
@@ -25,6 +26,7 @@ from core.role_registry import (
     SUPERVISOR_RANK,
     password_2fa_roles,
     permissions_for_role,
+    role_label,
     role_rank,
 )
 from core.sessions import (
@@ -34,6 +36,7 @@ from core.sessions import (
     session_id_for_cookie,
     touch_session,
 )
+from core.spec_registry import spec_label
 from core.worker_status import INTERNSHIP_FAILED
 from database.config import get_db
 from database.models import KioskSettings, Worker
@@ -927,6 +930,53 @@ ARCHIVED_ACCOUNT_DETAIL = "Обліковий запис переведено в
 TRIAL_ENDED_ACCOUNT_DETAIL = "Стажування не пройдено, доступ закрито. Зверніться до кадровика."
 
 
+# «Х-4»: the routes a person with a promotion pending may reach — the
+# promotion screen's own two, and the role notice it is drawn over. Every
+# other route answers PromotionPendingError (`get_current_user`).
+PROMOTION_PATHS = frozenset(
+    {
+        "/api/v1/auth/profile/promotion",
+        "/api/v1/auth/profile/promotion/password",
+        "/api/v1/auth/role-notice",
+        "/api/v1/auth/role-notice/ack",
+    }
+)
+
+
+def promotion_step(user: Worker) -> Literal["password", "telegram"] | None:
+    """What a password + Telegram wearer still lacks, or None when nothing.
+
+    The password first: the bot asks for it when it links an account, so
+    Telegram cannot come before it. A PIN still waiting to be upgraded to a
+    hash counts as a password — it is one, typed before `password_hash`
+    existed. Outside those bundles nothing is pending, whatever the columns
+    say: a worker signs in by the floor, not by either.
+    """
+    if user.system_role not in password_2fa_roles():
+        return None
+    if not user.password_hash and not user.pin_code:
+        return "password"
+    if not user.tg_chat_id:
+        return "telegram"
+    return None
+
+
+def promotion_post_label(user: Worker) -> str:
+    """The post the screen names — the dictionary's word for it, the bundle's
+    when the person wears a bundle with no post (a builtin)."""
+    spec = user.specialization
+    label = spec_label(spec) if spec else None
+    return label or role_label(user.system_role)
+
+
+def promotion_pending_detail(user: Worker, step: str) -> str:
+    """The sentence a client that cannot draw the screen shows instead of it."""
+    post = promotion_post_label(user)
+    if step == "password":
+        return f"Вас підвищено до «{post}»: придумайте пароль і підключіть Telegram."
+    return f"Посада «{post}» входить через Telegram: підключіть бота, щоб продовжити."
+
+
 async def get_current_user(
     request: Request,
     response: Response,
@@ -999,10 +1049,33 @@ async def get_current_user(
     # The live bundle list, not the shipped constant: a role created this
     # morning with long_session must demand Telegram like the rest of them.
     long_session_roles = password_2fa_roles()
-    if user.system_role in long_session_roles and not user.tg_chat_id:
-        raise HTTPException(
-            status_code=403, detail="БЕЗПЕКА: Профіль керівника має бути в Telegram!"
-        )
+
+    # «Х-4» (08.10.2026): a person promoted into a password + Telegram post
+    # keeps the session they were signed in with — the owner's «не выкидывать»
+    # — and holds none of the new post's rights until both are in place. Every
+    # route but the promotion screen's own answers PromotionPendingError, which
+    # is what the old «БЕЗПЕКА: Профіль керівника має бути в Telegram!» became:
+    # a director who unlinked the bot lands on the same screen at step two.
+    #
+    # Two refusals come first. A table session (a PIN or a badge at a station)
+    # is a shared screen, and a password is never set there — the seat stays,
+    # the session does not. And a person with no password yet is still holding
+    # the worker's cookie they were promoted with, whose only credential was
+    # the plant floor: setting the password from anywhere else is refused the
+    # way a worker's cookie is.
+    pending = promotion_step(user)
+    if pending is not None:
+        if device is not None and device.station_code is not None:
+            raise HTTPException(status_code=401, detail="Сесія недійсна")
+        if pending == "password" and not connection_on_factory_lan(request):
+            raise HTTPException(status_code=403, detail=WORKERS_LAN_ONLY_DETAIL)
+        if request.url.path not in PROMOTION_PATHS:
+            raise PromotionPendingError(
+                promotion_pending_detail(user, pending),
+                step=pending,
+                post=promotion_post_label(user),
+                reset=bool(user.password_reset_required),
+            )
 
     # The geo-split: password + Telegram 2FA holders (management and seniors)
     # work from anywhere, but a plain worker's only credential is a QR scan on
@@ -1035,10 +1108,14 @@ async def get_current_user(
     # QR scan, they have no device list to appear in, and re-issuing their
     # cookie on a shared tablet is the one thing `session_renewal` refuses to
     # do for good reason.
+    #
+    # Nor a promotion still pending: the cookie is the worker's, and adopting
+    # or renewing it here would hand the person a management session's month
+    # before they have a password to sign in with.
     stamped = False
     session_id = claims.session_id
     adopted_until: datetime | None = None
-    if session_id is None and user.system_role in long_session_roles:
+    if session_id is None and user.system_role in long_session_roles and pending is None:
         expires_at = token_expiry(worker_code)
         if expires_at is None:
             # A signed cookie with no readable `exp`. There is no honest row to
@@ -1080,7 +1157,7 @@ async def get_current_user(
     # `session_id`, not `claims.session_id`: a cookie adopted a moment ago has
     # one now, and a renewal that dropped it would undo the adoption in the
     # same response.
-    renewed = session_renewal(user, worker_code, session_id)
+    renewed = None if pending is not None else session_renewal(user, worker_code, session_id)
     if renewed is not None:
         token, minutes = renewed
         response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)

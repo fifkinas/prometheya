@@ -1062,12 +1062,14 @@ async def update_worker_role(
     """
     Change a person's SYSTEM role — access rights, not their trade.
 
-    Somebody else's live session dies with the old role (token_version bump);
-    their next request answers 401 and the login lands them in whatever the
-    new role allows. That revocation is the whole point of the counter: a
-    cookie's lifetime is fixed when it is minted, so a demoted foreman would
-    otherwise carry a 30-day session into a role entitled to twelve hours and
-    only from the factory LAN.
+    Somebody else's live session dies with the old role when the move takes
+    something away (token_version bump); their next request answers 401 and
+    the login lands them in whatever the new role allows. That revocation is
+    the whole point of the counter: a cookie's lifetime is fixed when it is
+    minted, so a demoted foreman would otherwise carry a 30-day session into a
+    role entitled to twelve hours and only from the factory LAN. A move that
+    only adds keeps the session since «Х-4» (08.10.2026) — a promotion into a
+    password post meets the person on that same phone with «Вас підвищено».
 
     Changing your OWN role used to go the same way, and there it protects
     nothing: this request arrived signed by a live cookie a moment ago, and
@@ -1083,10 +1085,10 @@ async def update_worker_role(
     editable. Full authority manages its own step now, so that path grew the
     same repair: see `update_system_role` below.
 
-    `needs_password` is the half of the promotion the panel has to finish. A
-    role that signs in with a password is useless to somebody who has none, and
-    a shop-floor worker never had one — so the answer says so and the dossier
-    offers to issue one on the spot.
+    `needs_password` is the half of the promotion the person still has to
+    finish. A role that signs in with a password is useless to somebody who
+    has none, and a shop-floor worker never had one — so the answer says so,
+    and the dossier says where the person chooses it.
     """
     worker = await admin_service.update_worker_role(
         db,

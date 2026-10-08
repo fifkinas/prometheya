@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import { setPromotionPendingHandler } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
 import { useManagementSession } from './useManagementSession';
 
@@ -128,6 +129,32 @@ describe('useManagementSession', () => {
 
         await waitFor(() => expect(result.current.isReady).toBe(true));
         expect(result.current.isExternal).toBe(false);
+    });
+
+    // «Х-4»: a person promoted into a password post whose chat was already
+    // bound reaches the panel with a live cookie and no password. The check
+    // says so inside a 200, and the promotion screen takes the page — no toast
+    // and no trip home underneath it.
+    it('hands a pending promotion to the promotion screen and nothing else', async () => {
+        const seen: unknown[] = [];
+        setPromotionPendingHandler((pending) => seen.push(pending));
+        vi.mocked(foremanApi.checkSession).mockResolvedValue({
+            status: 'error',
+            detail: 'Вас підвищено — придумайте пароль',
+            code: 'promotion_pending',
+            step: 'password',
+            post: 'Старший зварник',
+            reset: false,
+        });
+
+        const { result } = renderSession('access_control_panel');
+
+        await waitFor(() => expect(seen).toHaveLength(1));
+        expect(seen[0]).toEqual({ step: 'password', post: 'Старший зварник', reset: false });
+        expect(result.current.isReady).toBe(false);
+        expect(navigateMock).not.toHaveBeenCalled();
+        expect(screen.queryByText('Вас підвищено — придумайте пароль')).not.toBeInTheDocument();
+        setPromotionPendingHandler(null);
     });
 
     it('reads a server that does not answer it as «nobody»', async () => {

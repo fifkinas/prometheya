@@ -55,6 +55,23 @@ class ForbiddenError(DomainError):
     status_code = 403
 
 
+class PromotionPendingError(ForbiddenError):
+    """Promoted into a post that signs in by password + Telegram, and one of
+    the two is still missing («Х-4», 08.10.2026).
+
+    The session is kept on purpose — a promotion no longer signs anybody out —
+    and every route refuses it with this until the person has set the password
+    and linked the bot. `extra` carries what the promotion screen needs to draw
+    itself without a second request: which step is next, the post's name, and
+    whether the password was reset rather than never set. The handler in
+    main.py merges it beside `detail` and `code`; it never replaces them.
+    """
+
+    def __init__(self, detail: str, *, step: str, post: str, reset: bool) -> None:
+        super().__init__(detail, code="promotion_pending")
+        self.extra = {"step": step, "post": post, "reset": reset}
+
+
 class ConflictError(DomainError):
     """The request collides with existing state (duplicate, taken, busy)."""
 

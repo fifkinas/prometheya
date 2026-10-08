@@ -45,7 +45,11 @@ function rights(over: Partial<WorkerRights> = {}): WorkerRights {
     };
 }
 
-function renderRights(over: Partial<WorkerRights> = {}, wearsPostBundle = false) {
+function renderRights(
+    over: Partial<WorkerRights> = {},
+    wearsPostBundle = false,
+    canReopen = false,
+) {
     vi.mocked(adminApi.getWorkerRights).mockResolvedValue(rights(over));
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -66,7 +70,7 @@ function renderRights(over: Partial<WorkerRights> = {}, wearsPostBundle = false)
             canResetPassword={false}
             onResetPassword={vi.fn()}
             isResettingPassword={false}
-            canReopenFirstPassword={false}
+            canReopenFirstPassword={canReopen}
             onReopenFirstPassword={vi.fn()}
             isReopeningFirstPassword={false}
         />,
@@ -166,5 +170,31 @@ describe('DossierRights and the «змінено вручну» badge', () => {
         });
 
         expect(await screen.findByText('змінено вручну')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Х-4» (08.10.2026): the first-password hour is the order partner's door
+ * alone. A plant worker promoted into a password post sets the password on the
+ * phone he is signed in on or at the tablet by the entrance, so his card names
+ * that place and offers no button the server would refuse.
+ */
+describe('DossierRights and the first-password hour', () => {
+    it('sends a plant account to the tablet and offers no hour', async () => {
+        renderRights({ has_password: false, is_external: false }, false, true);
+
+        expect(await screen.findByText(/Працівнику заводу вікно не потрібне/)).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Відкрити вікно для пароля' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('offers the hour to the partner, who has no tablet', async () => {
+        renderRights({ has_password: false, is_external: true }, false, true);
+
+        expect(
+            await screen.findByRole('button', { name: 'Відкрити вікно для пароля' }),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/Працівнику заводу вікно не потрібне/)).not.toBeInTheDocument();
     });
 });

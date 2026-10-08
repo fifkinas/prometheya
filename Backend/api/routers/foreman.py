@@ -33,6 +33,9 @@ from core.security import (
     get_current_user,
     payroll_number,
     permissions_for,
+    promotion_pending_detail,
+    promotion_post_label,
+    promotion_step,
     resolved_session_id,
     session_expire_minutes,
     session_id_of,
@@ -250,6 +253,20 @@ async def check_session(
         return {"status": "error", "detail": "Сесія недійсна"}
     if not worker or worker.system_role not in password_2fa_roles():
         return {"status": "error", "detail": "Недостатньо прав"}
+    # «Х-4»: a person promoted onto this bundle who has not yet set the
+    # password, or not yet linked the bot, holds none of its rights. The panel
+    # reads this answer before anything else, so it is where the screen that
+    # finishes the promotion is opened — with a chat already bound and no
+    # password, the line below would otherwise answer «success».
+    if (step := promotion_step(worker)) is not None:
+        return {
+            "status": "error",
+            "detail": promotion_pending_detail(worker, step),
+            "code": "promotion_pending",
+            "step": step,
+            "post": promotion_post_label(worker),
+            "reset": bool(worker.password_reset_required),
+        }
     if not worker.tg_chat_id:
         return {"status": "error", "detail": "Telegram не прив'язано"}
 

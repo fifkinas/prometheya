@@ -535,16 +535,19 @@ async def test_a_role_change_ends_the_other_devices_but_not_the_one_doing_it(
 ):
     """The bundle change already bumped `token_version`, so those cookies were
     dead either way. What was missing is the list agreeing: four phones still
-    labelled «активний» while every one of them 401s is a list that lies."""
+    labelled «активний» while every one of them 401s is a list that lies.
+
+    A demotion, because since «Х-4» (08.10.2026) only a move that takes
+    something away ends anybody's devices — the next test is the promotion."""
     boss = await make_worker("super_admin")
-    victim = await make_worker("worker")
+    victim = await make_worker("senior")
     _, mine = await sign_in(boss)
     _, boss_phone = await sign_in(boss, EDGE_WINDOWS)
     victim_jti, _ = await sign_in(victim)
 
     resp = await client.put(
         f"/api/v1/admin/worker/{victim.id}/role",
-        json={"system_role": "senior"},
+        json={"system_role": "worker"},
         headers=mine,
     )
     assert resp.status_code == 200, resp.text
@@ -552,6 +555,27 @@ async def test_a_role_change_ends_the_other_devices_but_not_the_one_doing_it(
     assert (await row_for(db, victim_jti)).revoked_at is not None
     # The actor's own devices are untouched: they changed somebody else's role.
     assert (await client.get("/api/v1/auth/sessions", headers=boss_phone)).status_code == 200
+
+
+async def test_a_promotion_leaves_the_persons_devices_listed_as_they_are(
+    client, db, make_worker, sign_in
+):
+    """«Х-4»: a promotion takes nothing away, so the phone the welder is signed
+    in on stays signed in and the list keeps it «активний» — it is the device
+    that sets his new password (tests/test_promotion_pending.py)."""
+    boss = await make_worker("super_admin")
+    person = await make_worker("worker")
+    _, mine = await sign_in(boss)
+    person_jti, _ = await sign_in(person)
+
+    resp = await client.put(
+        f"/api/v1/admin/worker/{person.id}/role",
+        json={"system_role": "senior"},
+        headers=mine,
+    )
+    assert resp.status_code == 200, resp.text
+
+    assert (await row_for(db, person_jti)).revoked_at is None
 
 
 async def test_changing_your_own_role_does_not_end_the_browser_doing_it(

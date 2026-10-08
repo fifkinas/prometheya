@@ -1,0 +1,445 @@
+"""«Вас підвищено»: the promotion that keeps the session («Х-4», 08.10.2026).
+
+The owner, 07.10.2026, about a welder made «Старший зварник»: today the
+promotion throws him out of his account, and it would be better if it did not
+(«Хотя лучше, чтобы этого не было»). So a promotion into a password + Telegram post no longer bumps
+`token_version`: the phone the person is signed in on stays signed in, and
+every route but the promotion screen's own refuses it with
+`promotion_pending` until the password is chosen and the bot is linked.
+
+What these tests pin is the other half of that bargain — that keeping the
+session hands nobody anything: the pending cookie opens no right of the new
+post, the password is chosen by the cookie and never by a typed number, a
+bound chat still has to press its button, and the one door without a cookie
+is the plant's own tablet.
+"""
+
+import json
+import uuid
+
+import pytest
+import pytest_asyncio
+from fastapi import HTTPException
+from sqlalchemy import select, update
+
+from core.netpolicy import WORKERS_LAN_ONLY_DETAIL
+from core.passwords import verify_secret
+from core.redis_client import redis_client
+from core.security import ACCESS_TOKEN_EXPIRE_MINUTES
+from database.models import Worker, WorkerSession
+from services import foreman_service, telegram_service
+from services.auth_service import PROMOTED_NEEDS_THE_TABLET, process_login
+from services.ws_manager import manager
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.db]
+
+WAN = {"X-Forwarded-For": "203.0.113.7"}
+NEW_PASSWORD = "зварник-2026"
+PROMOTION = "/api/v1/auth/profile/promotion"
+PROMOTION_PASSWORD = "/api/v1/auth/profile/promotion/password"
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def fresh_redis():
+    # Each test runs on its own event loop, and the buckets below are shared
+    # with every other file that signs somebody in from 127.0.0.1.
+    await redis_client.connection_pool.disconnect()
+    for pattern in (
+        "rl:promotion_password:*",
+        "rl:promotion_state:*",
+        "rl:auth_identify:*",
+        "rl:auth_login*",
+    ):
+        async for key in redis_client.scan_iter(pattern):
+            await redis_client.delete(key)
+    yield
+    await redis_client.connection_pool.disconnect()
+
+
+def _phone() -> str:
+    return f"+38050{uuid.uuid4().int % 10_000_000:07d}"
+
+
+def _cookie(resp) -> dict:
+    return {"Cookie": f"worker_code={resp.cookies['worker_code']}"}
+
+
+async def _promote(client, auth_cookie, make_worker, worker: Worker, role: str = "senior"):
+    director = await make_worker("super_admin")
+    resp = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/role",
+        json={"system_role": role},
+        headers=auth_cookie(director),
+    )
+    assert resp.status_code == 200, resp.text
+    return director
+
+
+async def _reload(db, worker_id: int) -> Worker:
+    return (
+        await db.execute(
+            select(Worker).where(Worker.id == worker_id).execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+
+
+# ---------------------------------------------------------------------------
+# The session is kept, and holds nothing
+# ---------------------------------------------------------------------------
+
+
+async def test_a_promotion_keeps_the_phone_and_holds_it_on_the_screen(
+    client, db, make_worker, auth_cookie, device_cookie
+):
+    welder = await make_worker("worker")
+    phone = await device_cookie(welder)
+
+    await _promote(client, auth_cookie, make_worker, welder)
+
+    assert (await _reload(db, welder.id)).token_version == 0
+    profile = await client.get("/api/v1/auth/profile", headers=phone)
+    assert profile.status_code == 403, profile.text
+    body = profile.json()
+    assert body["code"] == "promotion_pending"
+    assert body["step"] == "password"
+    assert body["post"]
+    assert body["reset"] is False
+    # Not one right of the new post: the senior's roster is behind the same wall.
+    roster = await client.get("/api/v1/foreman/workers", headers=phone)
+    assert roster.status_code == 403
+    assert roster.json()["code"] == "promotion_pending"
+
+    state = await client.get(PROMOTION, headers=phone)
+    assert state.status_code == 200, state.text
+    assert state.json()["step"] == "password"
+
+
+async def test_the_screen_reads_nothing_once_nothing_is_pending(client, make_worker, auth_cookie):
+    senior = await make_worker("senior")
+
+    state = await client.get(PROMOTION, headers=auth_cookie(senior))
+
+    assert state.status_code == 200, state.text
+    assert state.json()["step"] is None
+
+
+# ---------------------------------------------------------------------------
+# The password, chosen by the cookie
+# ---------------------------------------------------------------------------
+
+
+async def test_the_password_is_set_by_the_cookie_and_ends_the_other_devices(
+    client, db, make_worker, auth_cookie, device_cookie
+):
+    welder = await make_worker("worker")
+    phone = await device_cookie(welder)
+    other = await device_cookie(welder)
+    await _promote(client, auth_cookie, make_worker, welder)
+
+    resp = await client.post(PROMOTION_PASSWORD, json={"new_password": NEW_PASSWORD}, headers=phone)
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["step"] == "telegram"
+    assert resp.json()["ended"] >= 1
+    assert "worker_code" in resp.cookies, "the session is re-minted for the post"
+    row = await _reload(db, welder.id)
+    assert verify_secret(NEW_PASSWORD, row.password_hash)
+    assert row.first_password_open_until is None
+    # This phone carries on to the second step; the other device was the
+    # worker's and is gone.
+    assert (await client.get(PROMOTION, headers=phone)).status_code == 200
+    assert (await client.get(PROMOTION, headers=_cookie(resp))).status_code == 200
+    assert (await client.get(PROMOTION, headers=other)).status_code == 401
+
+
+async def test_the_password_is_refused_off_the_plant_network(
+    client, db, make_worker, auth_cookie, device_cookie
+):
+    # The cookie is still the worker's, whose only credential was the floor.
+    welder = await make_worker("worker")
+    phone = await device_cookie(welder)
+    await _promote(client, auth_cookie, make_worker, welder)
+
+    resp = await client.post(
+        PROMOTION_PASSWORD, json={"new_password": NEW_PASSWORD}, headers={**phone, **WAN}
+    )
+
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == WORKERS_LAN_ONLY_DETAIL
+    assert (await _reload(db, welder.id)).password_hash is None
+
+
+async def test_a_short_password_is_refused_with_the_rule(
+    client, make_worker, auth_cookie, device_cookie
+):
+    welder = await make_worker("worker")
+    phone = await device_cookie(welder)
+    await _promote(client, auth_cookie, make_worker, welder)
+
+    resp = await client.post(PROMOTION_PASSWORD, json={"new_password": "1234"}, headers=phone)
+
+    assert resp.status_code == 400, resp.text
+
+
+async def test_somebody_with_a_password_is_sent_to_it(
+    client, db, make_worker, auth_cookie, device_cookie
+):
+    welder = await make_worker("worker")
+    phone = await device_cookie(welder)
+    await _promote(client, auth_cookie, make_worker, welder)
+    row = await _reload(db, welder.id)
+    row.password_hash = "$2b$12$" + "x" * 53
+    await db.flush()
+
+    resp = await client.post(PROMOTION_PASSWORD, json={"new_password": NEW_PASSWORD}, headers=phone)
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "Пароль уже є — увійдіть з ним"
+
+
+async def test_the_keepers_are_told_of_the_password(
+    client, make_worker, auth_cookie, device_cookie, monkeypatch
+):
+    sent: list[tuple[str, str]] = []
+
+    async def record(chat_id, text, **kwargs):
+        sent.append((str(chat_id), text))
+        return True
+
+    welder = await make_worker("worker")
+    phone = await device_cookie(welder)
+    keeper = await make_worker("super_admin", tg_chat_id="1000077")
+    await _promote(client, auth_cookie, make_worker, welder)
+    monkeypatch.setattr(telegram_service, "send_message", record)
+
+    resp = await client.post(PROMOTION_PASSWORD, json={"new_password": NEW_PASSWORD}, headers=phone)
+
+    assert resp.status_code == 200, resp.text
+    to_keeper = [text for chat, text in sent if chat == keeper.tg_chat_id]
+    assert len(to_keeper) == 1
+    assert "Придумано пароль після підвищення" in to_keeper[0]
+    assert welder.full_name in to_keeper[0]
+
+
+async def test_the_telegram_step_lasts_until_the_bot_writes_the_chat(
+    client, db, make_worker, auth_cookie, device_cookie
+):
+    welder = await make_worker("worker")
+    phone = await device_cookie(welder)
+    await _promote(client, auth_cookie, make_worker, welder)
+    resp = await client.post(PROMOTION_PASSWORD, json={"new_password": NEW_PASSWORD}, headers=phone)
+    fresh = _cookie(resp)
+
+    held = await client.get("/api/v1/auth/profile", headers=fresh)
+    assert held.status_code == 403
+    assert held.json()["step"] == "telegram"
+
+    row = await _reload(db, welder.id)
+    row.tg_chat_id = "1000088"
+    await db.flush()
+
+    assert (await client.get("/api/v1/auth/profile", headers=fresh)).status_code == 200
+    assert (await client.get(PROMOTION, headers=fresh)).json()["step"] is None
+
+
+# ---------------------------------------------------------------------------
+# A chat already bound: the button is still the factor
+# ---------------------------------------------------------------------------
+
+
+async def test_a_bound_chat_confirms_the_new_session(
+    client, db, make_worker, auth_cookie, device_cookie, monkeypatch
+):
+    asked: list[str] = []
+
+    async def deliver(chat_id, confirm_token):
+        asked.append(str(chat_id))
+        return True
+
+    monkeypatch.setattr(foreman_service, "send_tg_confirmation", deliver)
+    welder = await make_worker("worker", tg_chat_id="1000099")
+    phone = await device_cookie(welder)
+    await _promote(client, auth_cookie, make_worker, welder)
+
+    resp = await client.post(PROMOTION_PASSWORD, json={"new_password": NEW_PASSWORD}, headers=phone)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["step"] == "confirm"
+    poll = body["poll_token"]
+    assert asked == ["1000099"]
+    assert (await _reload(db, welder.id)).token_version == 1
+    # Every cookie the person held dies, the one that set the password included.
+    assert (await client.get(PROMOTION, headers=phone)).status_code == 401
+    assert 'worker_code=""' in resp.headers.get(
+        "set-cookie", ""
+    ) or "Max-Age=0" in resp.headers.get("set-cookie", "")
+
+    # The button in the chat, pressed.
+    await redis_client.set(
+        f"auth_session:{poll}", json.dumps({"foreman_id": welder.id, "status": "approved"})
+    )
+    approved = await client.post(f"/api/v1/foreman/auth-status/{poll}")
+
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "approved"
+    assert (await client.get("/api/v1/auth/profile", headers=_cookie(approved))).status_code == 200
+
+
+async def test_a_message_telegram_refuses_saves_nothing(
+    client, db, make_worker, auth_cookie, device_cookie, monkeypatch
+):
+    async def refuse(chat_id, confirm_token):
+        return False
+
+    monkeypatch.setattr(foreman_service, "send_tg_confirmation", refuse)
+    welder = await make_worker("worker", tg_chat_id="1000098")
+    welder_id = welder.id
+    phone = await device_cookie(welder)
+    await _promote(client, auth_cookie, make_worker, welder)
+
+    resp = await client.post(PROMOTION_PASSWORD, json={"new_password": NEW_PASSWORD}, headers=phone)
+
+    assert resp.status_code == 502, resp.text
+    # What the production `get_db` does on the way out of a raised route; the
+    # test's shared session has no such exit.
+    await db.rollback()
+    row = await _reload(db, welder_id)
+    assert row.password_hash is None
+    assert row.token_version == 0
+    assert (await client.get(PROMOTION, headers=phone)).status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# No cookie: the plant's tablet is the only door
+# ---------------------------------------------------------------------------
+
+
+async def test_a_bare_number_is_answered_as_a_strangers(client, make_worker, auth_cookie):
+    phone = _phone()
+    welder = await make_worker("worker", phone=phone)
+    await _promote(client, auth_cookie, make_worker, welder)
+
+    promoted = await client.post("/api/v1/auth/identify", json={"contact": phone})
+    stranger = await client.post("/api/v1/auth/identify", json={"contact": _phone()})
+
+    assert promoted.status_code == 200, promoted.text
+    assert promoted.json() == stranger.json()
+
+
+async def test_the_tablet_lets_the_promoted_person_in_for_a_workers_hours(
+    client, make_worker, auth_cookie, monkeypatch
+):
+    unlocked: list[str] = []
+
+    async def unlock(session_id, *args, **kwargs):
+        unlocked.append(session_id)
+        return True
+
+    monkeypatch.setattr(manager, "send_auth_success", unlock)
+    phone = _phone()
+    welder = await make_worker("worker", phone=phone)
+    await _promote(client, auth_cookie, make_worker, welder)
+    session_id = f"qr-{uuid.uuid4().hex[:8]}"
+    await manager.sessions.assign(session_id, "tablet-1")
+
+    seen = await client.post(
+        "/api/v1/auth/identify", json={"contact": phone, "session_id": session_id}
+    )
+    assert seen.status_code == 200, seen.text
+    assert seen.json()["outcome"] == "promoted"
+    assert seen.json()["login_ticket"] is None
+    assert seen.json()["telegram_ticket"] is None
+
+    login = await client.post(
+        "/api/v1/auth/login", json={"session_id": session_id, "contact_info": phone}
+    )
+
+    assert login.status_code == 200, login.text
+    assert f"Max-Age={ACCESS_TOKEN_EXPIRE_MINUTES * 60}" in login.headers["set-cookie"]
+    # The tablet is not unlocked for printing: the phone is about to ask for a password.
+    assert unlocked == []
+    state = await client.get(PROMOTION, headers=_cookie(login))
+    assert state.json()["step"] == "password"
+
+
+async def test_without_the_tablet_the_login_names_the_tablet(client, db, make_worker, auth_cookie):
+    # The route never gets this far without a live code — `require_qr_session`
+    # refuses first — so the sentence is pinned on the service, where a second
+    # caller without a session would meet it.
+    phone = _phone()
+    welder = await make_worker("worker", phone=phone)
+    await _promote(client, auth_cookie, make_worker, welder)
+
+    with pytest.raises(HTTPException) as refused:
+        await process_login(phone, db)
+
+    assert refused.value.status_code == 403
+    assert refused.value.detail == PROMOTED_NEEDS_THE_TABLET
+
+
+# ---------------------------------------------------------------------------
+# /auth/check and the shared screens
+# ---------------------------------------------------------------------------
+
+
+async def test_the_session_check_holds_a_pending_cookie_to_the_floor(
+    client, make_worker, auth_cookie, device_cookie, monkeypatch
+):
+    unlocked: list[str] = []
+
+    async def unlock(session_id, *args, **kwargs):
+        unlocked.append(session_id)
+        return True
+
+    monkeypatch.setattr(manager, "send_auth_success", unlock)
+    welder = await make_worker("worker")
+    phone = await device_cookie(welder)
+    await _promote(client, auth_cookie, make_worker, welder)
+
+    away = await client.get("/api/v1/auth/check", headers={**phone, **WAN})
+    assert away.status_code == 403
+    assert away.json()["detail"] == WORKERS_LAN_ONLY_DETAIL
+
+    session_id = f"qr-{uuid.uuid4().hex[:8]}"
+    await manager.sessions.assign(session_id, "tablet-1")
+    here = await client.get("/api/v1/auth/check", params={"session_id": session_id}, headers=phone)
+    assert here.status_code == 200, here.text
+    assert unlocked == []
+
+
+async def test_the_panel_check_names_the_step_when_a_chat_is_already_bound(
+    client, make_worker, auth_cookie, device_cookie
+):
+    """The panel asks `/foreman/check-session` before anything else. A person
+    whose chat was bound before the promotion has Telegram and no password,
+    and the check used to answer «success» for exactly that state."""
+    welder = await make_worker("worker", tg_chat_id="1000098")
+    phone = await device_cookie(welder)
+    await _promote(client, auth_cookie, make_worker, welder)
+
+    resp = await client.get("/api/v1/foreman/check-session", headers=phone)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "error"
+    assert body["code"] == "promotion_pending"
+    assert body["step"] == "password"
+    assert body["reset"] is False
+    assert body["post"]
+
+
+async def test_a_table_session_is_never_where_the_password_is_set(
+    client, db, make_worker, auth_cookie, device_cookie
+):
+    welder = await make_worker("worker")
+    phone = await device_cookie(welder)
+    await db.execute(
+        update(WorkerSession).where(WorkerSession.worker_id == welder.id).values(station_code="1_1")
+    )
+    await db.flush()
+    await _promote(client, auth_cookie, make_worker, welder)
+
+    resp = await client.get(PROMOTION, headers=phone)
+
+    assert resp.status_code == 401

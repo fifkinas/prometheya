@@ -7,9 +7,12 @@ the frontend trusted a stale localStorage role on top of that. The rules
 pinned here: MANAGE_SYSTEM only; below the top tier you assign roles STRICTLY
 below your own and only to people strictly below you, while full authority
 reaches its own tier too — so one «Директор» may demote another and hand out
-«Директор» itself; never to yourself, in either case; and every change bumps
-token_version, so the victim's live cookie answers 401 — not 403 — on its next
-request.
+«Директор» itself; never to yourself, in either case; and a change that takes
+something away bumps token_version, so the victim's live cookie answers 401 —
+not 403 — on its next request. Since «Х-4» (08.10.2026) a change that only adds
+bumps nothing: the person's phone stays signed in, and a password post they
+have no password for holds them on the promotion screen
+(tests/test_promotion_pending.py).
 
 Telegram used to be a precondition of the promotion itself and is not any
 more; the second factor moved to the door instead of the appointment. The
@@ -32,12 +35,15 @@ from datetime import timedelta
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
+from sqlalchemy import delete
 from sqlalchemy.future import select
 
 from core.passwords import hash_secret
+from core.permissions import Permission
 from core.redis_client import redis_client
+from core.role_registry import refresh_roles
 from core.security import create_session_token
-from core.timeutils import as_aware, now_kyiv
+from core.timeutils import now_kyiv
 from database.models import AdminActionLog, RolePermission, Worker
 from services.admin_rights import set_worker_permission
 from services.admin_service import update_worker_role
@@ -231,10 +237,10 @@ async def test_the_top_tier_moves_sideways_on_its_own(
 
     await db.refresh(boss)
     assert boss.system_role == peer_bundle
-    # The counter still moves, so every OTHER copy of his cookie dies. The
-    # browser that asked for the change is handed a replacement in the same
-    # response — see the own-cookie tests at the end of this file.
-    assert boss.token_version == 1
+    # The peer carries the director's rights, so nothing was taken and, since
+    # «Х-4», no copy of his cookie dies. A sideways move onto fewer rights still
+    # bumps — see the own-cookie tests at the end of this file.
+    assert boss.token_version == 0
 
 
 @pytest.mark.parametrize("role", ["sub_admin", "senior", "hr"])
@@ -263,7 +269,9 @@ async def test_promotion_without_telegram_goes_through(client, db, make_worker, 
 
     await db.refresh(target)
     assert target.system_role == role
-    assert target.token_version == 1
+    # Whether the session survives is the rights arithmetic of `move_facts`
+    # («Х-4») and is pinned in tests/test_promotion_pending.py — here the point
+    # is only that the promotion lands at all.
 
 
 async def test_a_promotion_that_needs_no_password_says_so(client, make_worker, auth_cookie):
@@ -397,23 +405,25 @@ async def test_a_promotion_leaves_no_credential_behind_it(client, db, make_worke
     assert target.must_change_password is False
 
 
-async def test_a_promotion_opens_an_hour_and_only_an_hour(client, db, make_worker, auth_cookie):
-    """The credential-less state above used to have no clock on it at all.
-
-    It is as true in September as it was on the morning of the promotion, so
-    the login screen would let whoever knew the phone number set a password on
-    any day they liked. The promotion is what starts the clock.
+async def test_a_promotion_of_a_plant_worker_opens_no_hour(client, db, make_worker, auth_cookie):
+    """The credential-less state above used to have no clock on it at all, and
+    then it had an hour (d1a8c5f2b703) — in which whoever knew the phone number
+    could set the password. Since «Х-4» (08.10.2026) a plant worker sets it on
+    the phone he is signed in on, or at the tablet by the door, so the row
+    carries no hour. The partner's hour is pinned in test_post_rights.py.
     """
     director = await make_worker("super_admin")
-    target = await make_worker("worker", tg_chat_id="1000038")
+    target = await make_worker(
+        "worker",
+        tg_chat_id="1000038",
+        first_password_open_until=now_kyiv() + timedelta(minutes=30),
+    )
 
     resp = await _change_role(client, auth_cookie(director), target.id, "hr")
     assert resp.status_code == 200, resp.text
 
     await db.refresh(target)
-    assert target.first_password_open_until is not None
-    remaining = as_aware(target.first_password_open_until) - now_kyiv()
-    assert timedelta(minutes=55) < remaining <= timedelta(minutes=60)
+    assert target.first_password_open_until is None
 
 
 async def test_a_move_to_a_qr_role_opens_nothing(client, db, make_worker, auth_cookie):
@@ -670,11 +680,43 @@ async def test_moving_your_own_role_hands_back_a_working_cookie(
     fresh = _session_cookie(resp)
     assert fresh, "зміна власної ролі має повернути нову куку"
 
-    # The old one is dead — the revocation itself is untouched.
+    # The peer holds the director's rights, so nothing was taken and the old
+    # cookie lives on too (since «Х-4»; the next test is the move that takes).
+    kept = await client.get("/api/v1/foreman/workers", headers=old_cookie)
+    assert kept.status_code == 200, kept.text
+
+    # And the replacement works without anybody typing a password.
+    renewed = await client.get(
+        "/api/v1/foreman/workers", headers={"Cookie": f"worker_code={fresh}"}
+    )
+    assert renewed.status_code == 200, renewed.text
+
+
+async def test_a_sideways_move_onto_fewer_rights_still_ends_the_old_cookie(
+    client, db, make_worker, auth_cookie, peer_bundle
+):
+    """The revocation is untouched where something goes: a peer at the same
+    rank that lacks one right the director holds is a loss, and every cookie
+    minted before dies — this device gets its replacement as before."""
+    await db.execute(
+        delete(RolePermission).where(
+            RolePermission.role_code == peer_bundle,
+            RolePermission.permission_code == Permission.MANAGE_DEVICES.value,
+        )
+    )
+    await db.flush()
+    await refresh_roles(db)
+    boss = await make_worker("super_admin")
+    old_cookie = auth_cookie(boss)
+
+    resp = await _change_role(client, old_cookie, boss.id, peer_bundle)
+    assert resp.status_code == 200, resp.text
+    fresh = _session_cookie(resp)
+    assert fresh, "зміна власної ролі має повернути нову куку"
+
     stale = await client.get("/api/v1/foreman/workers", headers=old_cookie)
     assert stale.status_code == 401
 
-    # And the replacement works without anybody typing a password.
     renewed = await client.get(
         "/api/v1/foreman/workers", headers={"Cookie": f"worker_code={fresh}"}
     )

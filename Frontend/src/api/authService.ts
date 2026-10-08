@@ -72,6 +72,33 @@ export const RoleNoticeSchema = z.object({
 export type RoleNotice = z.infer<typeof RoleNoticeSchema>['notice'];
 
 /**
+ * What the promotion screen still has to ask for («Х-4», 08.10.2026):
+ * `step: null` once the password and the Telegram bot are both in place.
+ */
+export const PromotionStateSchema = z.object({
+    status: z.string(),
+    step: z.enum(['password', 'telegram']).nullable(),
+    post: z.string(),
+    reset: z.boolean(),
+});
+export type PromotionState = z.infer<typeof PromotionStateSchema>;
+
+/**
+ * The answer to the promotion password. `confirm` is not a state of the
+ * person but of this answer: a chat was already bound, every cookie ended,
+ * and the screen polls `poll_token` until the button in the chat is pressed.
+ */
+export const PromotionPasswordSchema = z.object({
+    status: z.string(),
+    ended: z.number().optional(),
+    step: z.enum(['password', 'telegram', 'confirm']).nullable(),
+    post: z.string(),
+    reset: z.boolean(),
+    poll_token: z.string().optional(),
+});
+export type PromotionPasswordAnswer = z.infer<typeof PromotionPasswordSchema>;
+
+/**
  * Which door a phone number or email opens.
  *
  * Three outcomes, not four. The server folds «a worker» and «nobody» into one
@@ -549,6 +576,23 @@ export const authApi = {
 
     ackRoleNotice: async () => {
         return api.post<{ status: string }>('/api/v1/auth/role-notice/ack');
+    },
+
+    /** The promotion screen's own read — open while every other route is held. */
+    getPromotion: async (): Promise<PromotionState> => {
+        const data = await api.get<unknown>('/api/v1/auth/profile/promotion');
+        return validate(PromotionStateSchema, data, 'auth/profile/promotion');
+    },
+
+    /**
+     * The promoted person's first password, set by the cookie they are signed
+     * in with — no number is typed, so knowing one opens nothing.
+     */
+    setPromotionPassword: async (newPassword: string): Promise<PromotionPasswordAnswer> => {
+        const data = await api.post<unknown>('/api/v1/auth/profile/promotion/password', {
+            new_password: newPassword,
+        });
+        return validate(PromotionPasswordSchema, data, 'auth/profile/promotion/password');
     },
 
     /** The caller's own card: name, payroll number, post, phone, email. */

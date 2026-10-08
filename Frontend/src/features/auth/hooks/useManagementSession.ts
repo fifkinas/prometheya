@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 
+import { announcePromotionPending } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
 import type { PrintFor } from '@/features/staff/printTargets';
 import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
@@ -51,6 +52,18 @@ export function useManagementSession(requiredPermission?: string) {
         if (permitted) return;
 
         handledRef.current = true;
+
+        // A promotion still waiting for its password or its bot («Х-4»): the
+        // promotion screen takes over this page, so nothing is said here and
+        // nobody is sent anywhere.
+        if (data.code === 'promotion_pending' && data.step) {
+            announcePromotionPending({
+                step: data.step,
+                post: data.post ?? '',
+                reset: data.reset ?? false,
+            });
+            return;
+        }
 
         const reject = async () => {
             if (data.status === 'success') {

@@ -181,7 +181,7 @@ async def test_all_four_kinds_of_number_read_the_same(fake_bot, make_worker):
     now, and the difference between them is only what a wrong answer costs.
     """
     plain = await make_worker("worker")
-    awaiting = await make_worker("hr", tg_chat_id=None)
+    awaiting = await make_worker("hr", tg_chat_id=None, password_hash=None)
     assert awaiting.password_hash is None and awaiting.pin_code is None
     manager = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
 
@@ -216,7 +216,7 @@ async def test_an_account_awaiting_a_password_is_charged_for_nothing(fake_bot, m
     of number tell themselves apart. The dialog goes on now; what does not
     happen is any of it reaching the account.
     """
-    awaiting = await make_worker("hr", tg_chat_id=None)
+    awaiting = await make_worker("hr", tg_chat_id=None, password_hash=None)
     chat = _chat_id()
     auth_bot.user_states[chat] = {"stage": "id", "attempts": 0}
     await auth_bot.process_id_step(_message(chat, awaiting.unique_code))

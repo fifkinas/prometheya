@@ -23,10 +23,12 @@ import pytest_asyncio
 
 os.environ.setdefault("AUTH_BOT_TOKEN", "123456:TEST-TOKEN")
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import auth_bot
 from core.redis_client import redis_client
+from core.role_registry import refresh_roles
 from core.timeutils import now_kyiv
 from services import auth_service
 from services.ws_manager import manager
@@ -65,6 +67,30 @@ async def fresh_redis_connections():
     await redis_client.connection_pool.disconnect()
 
 
+@pytest_asyncio.fixture
+async def promote(db, make_worker):
+    """A partner promoted a moment ago: «Менеджер замовлень», no credential, the hour open.
+
+    Since «Х-4» (08.10.2026) the partner is the only person `/auth/identify`
+    answers «promoted» without a tablet: a plant worker promoted into a
+    password post sets the password on the phone he is signed in on, and his
+    number alone is answered as a worker's (the last test of this block).
+    """
+    bundle = (
+        await db.execute(
+            text("SELECT default_role_code FROM specializations WHERE code = 'order_manager'")
+        )
+    ).scalar_one()
+    await refresh_roles(db)
+
+    async def _make(phone: str, **kwargs):
+        kwargs.setdefault("specialization", "order_manager")
+        kwargs.setdefault("password_hash", None)
+        return await make_worker(bundle, phone=phone, **kwargs)
+
+    return _make
+
+
 # ---------------------------------------------------------------------------
 # Who the contact belongs to
 # ---------------------------------------------------------------------------
@@ -86,7 +112,7 @@ async def test_a_managers_phone_is_answered_with_a_ticket_not_a_payroll_number(c
     assert director.unique_code not in res.text
 
 
-async def test_a_promoted_manager_is_told_so_by_name_of_the_role(client, make_worker):
+async def test_a_promoted_manager_is_told_so_by_name_of_the_role(client, promote):
     # No password yet — which since 28.08.2026 is a step rather than the dead
     # end the plant kept reporting. Every screen this person knew used to
     # answer «спробуйте ще раз» or «зверніться до керівника».
@@ -96,14 +122,14 @@ async def test_a_promoted_manager_is_told_so_by_name_of_the_role(client, make_wo
     # like a minute after the promotion; the two tests below are the same
     # account once the hour has run out.
     phone = _phone()
-    await make_worker("hr", phone=phone)
+    await promote(phone)
 
     res = await _identify(client, phone)
 
     assert res.status_code == 200, res.text
     data = res.json()
     assert data["outcome"] == "promoted"
-    assert data["role_label"] == "HR-Менеджер"
+    assert data["role_label"] == "Менеджер замовлень"
     # The ticket /auth/set-first-password takes. Still no payroll number.
     assert data["login_ticket"]
     # No bot link, though: redeeming one makes the bot ask for a password this
@@ -112,11 +138,11 @@ async def test_a_promoted_manager_is_told_so_by_name_of_the_role(client, make_wo
     assert data["password_reset"] is False
 
 
-async def test_a_reset_account_is_told_apart_from_a_fresh_promotion(client, make_worker):
+async def test_a_reset_account_is_told_apart_from_a_fresh_promotion(client, promote):
     # Identical in the columns — no hash, no pin — and they need two different
     # sentences on screen. The flag is the only thing that knows.
     phone = _phone()
-    await make_worker("hr", phone=phone, password_reset_required=True)
+    await promote(phone, password_reset_required=True)
 
     data = (await _identify(client, phone)).json()
 
@@ -139,14 +165,14 @@ async def test_a_worker_and_a_stranger_are_answered_identically(client, make_wor
     assert known.json()["outcome"] == "telegram"
 
 
-async def test_a_manager_whose_window_never_opened_is_answered_like_a_stranger(client, make_worker):
+async def test_a_manager_whose_window_never_opened_is_answered_like_a_stranger(client, promote):
     # The whole point of folding a shut window back into this answer instead of
     # giving it a sentence of its own. A «вікно зачинено» answer would tell
     # somebody holding a phone number both that it belongs to management and
     # that the account is standing there with no password on it — which is
     # exactly the directory question the outcome above exists to refuse.
     phone = _phone()
-    await make_worker("hr", phone=phone, first_password_open_until=None)
+    await promote(phone, first_password_open_until=None)
 
     shut = await _identify(client, phone)
     unknown = await _identify(client, _phone())
@@ -157,13 +183,33 @@ async def test_a_manager_whose_window_never_opened_is_answered_like_a_stranger(c
     assert shut.json()["login_ticket"] is None
 
 
-async def test_a_manager_whose_window_ran_out_a_minute_ago_is_too(client, make_worker):
+async def test_a_manager_whose_window_ran_out_a_minute_ago_is_too(client, promote):
     # A minute, not a month: the boundary is what a clock-comparison bug lands
     # on, and «still open six months later» was the bug this replaced.
     phone = _phone()
+    await promote(phone, first_password_open_until=now_kyiv() - timedelta(minutes=1))
+
+
+async def test_a_promoted_plant_worker_is_answered_like_a_stranger_by_number_alone(
+    client, make_worker
+):
+    # «Х-4»: the hour is the partner's. A plant worker promoted into a password
+    # post with the hour wide open is still answered as a worker from a bare
+    # number — the password is set on the phone he is signed in on, or at the
+    # tablet — so the directory question stays refused for him as well.
+    phone = _phone()
     await make_worker(
-        "hr", phone=phone, first_password_open_until=now_kyiv() - timedelta(minutes=1)
+        "hr",
+        phone=phone,
+        password_hash=None,
+        first_password_open_until=now_kyiv() + timedelta(hours=1),
     )
+
+    promoted = await _identify(client, phone)
+    unknown = await _identify(client, _phone())
+
+    assert promoted.json() == unknown.json()
+    assert promoted.json()["login_ticket"] is None
 
     expired = await _identify(client, phone)
     unknown = await _identify(client, _phone())
@@ -391,7 +437,7 @@ async def test_the_link_no_longer_says_whether_a_password_exists(fake_bot, make_
     04.09.2026 both kinds of account reach the password step, and what protects
     the passwordless one is that nothing is charged to it (M2-19-2).
     """
-    promoted = await make_worker("hr", tg_chat_id=None)
+    promoted = await make_worker("hr", tg_chat_id=None, password_hash=None)
     ready = await make_worker("hr", tg_chat_id=None, pin_code="1234")
     chats = []
     for worker in (promoted, ready):

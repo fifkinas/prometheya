@@ -33,7 +33,8 @@ os.environ.setdefault("JWT_SECRET_KEY", "test-key-" + "0" * 32)
 os.environ.setdefault("PRINT_EMULATION_ALLOWED", "true")
 
 from core import security
-from core.role_registry import BUILTIN_ROLES, refresh_roles
+from core.passwords import hash_secret
+from core.role_registry import BUILTIN_ROLES, password_2fa_roles, refresh_roles
 from core.security import (
     PASSWORD_2FA_ROLES,
     create_access_token,
@@ -313,6 +314,13 @@ async def client(db: AsyncSession) -> AsyncClient:
 # --------------------------------------------------------------------------
 
 
+# One hash for the whole run. A management fixture is somebody who signs in
+# with a password — see `make_worker` — and twelve bcrypt rounds per fixture
+# would add minutes to the suite for a value almost no test reads.
+FIXTURE_PASSWORD = "fixture-password"
+FIXTURE_PASSWORD_HASH = hash_secret(FIXTURE_PASSWORD)
+
+
 @pytest_asyncio.fixture
 def make_worker(db: AsyncSession):
     """
@@ -327,27 +335,37 @@ def make_worker(db: AsyncSession):
     fixture that quietly typed a reason into it would hide the very case the
     owner asked for. Pass `stealth_reason` when the paperwork IS the subject.
 
-    first_password_open_until is defaulted open on management roles for the
-    same shape of reason as tg_chat_id, and it is worth spelling out. A fixture
-    management account has no password_hash and no pin_code — nobody passes
-    one, because almost no test is about the credential — so every one of them
-    is, in the columns, a person promoted a moment ago and not yet signed in.
-    Since d1a8c5f2b703 that state has a clock on it, and with the clock at NULL
-    /auth/identify answers such a row exactly as it answers a stranger: no
-    login ticket, which is a 422 in every test that mints one. Defaulting the
-    hour open is what makes the fixture mean what it has always meant. Tests
-    that are ABOUT the window pass the field explicitly — `None` for a shut
-    one, a past datetime for an expired one.
+    password_hash is defaulted on management roles for the same shape of
+    reason, since «Х-4» (08.10.2026). Until then a fixture manager had no
+    credential at all — nobody passed one, because almost no test is about it —
+    which made every one of them, in the columns, a person promoted a moment
+    ago and not yet signed in. That state now holds the session to the
+    promotion screen (`core.security.promotion_step`), so a passwordless
+    fixture would answer `promotion_pending` on every route a test is about.
+    `FIXTURE_PASSWORD` is the plain text, for the tests that sign in with it.
+
+    Tests that ARE about the passwordless state pass `password_hash=None`, and
+    for them first_password_open_until still defaults open — a promoted
+    partner's hour (`/auth/identify` answers a row with the clock at NULL
+    exactly as it answers a stranger). Tests about the window pass that field
+    explicitly — `None` for a shut one, a past datetime for an expired one.
     """
 
     async def _make(role: str = "worker", **kwargs) -> Worker:
         suffix = uuid.uuid4().hex[:8]
         # Everyone in PASSWORD_2FA_ROLES (management AND seniors) needs the
-        # linked Telegram account, or get_current_user answers 403.
-        management = role in PASSWORD_2FA_ROLES
+        # linked Telegram account, or get_current_user answers 403. The live
+        # registry joins the builtins so a post bundle the test seeded (the
+        # partner's «Менеджер замовлень») is dressed the same way.
+        management = role in PASSWORD_2FA_ROLES or role in password_2fa_roles()
+        # A test that passes either credential is about that credential, and a
+        # second one quietly standing beside it would answer for it.
+        if management and "password_hash" not in kwargs and not kwargs.get("pin_code"):
+            kwargs["password_hash"] = FIXTURE_PASSWORD_HASH
+        credential = kwargs.get("password_hash") or kwargs.get("pin_code")
         kwargs.setdefault(
             "first_password_open_until",
-            now_kyiv() + timedelta(hours=1) if management else None,
+            now_kyiv() + timedelta(hours=1) if management and not credential else None,
         )
         worker = Worker(
             full_name=kwargs.pop("full_name", f"Тест {suffix}"),

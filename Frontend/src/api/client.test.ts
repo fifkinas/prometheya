@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-import { ApiError, MAX_UPLOAD_BYTES, api, setSessionExpiredHandler } from './client';
+import {
+    ApiError,
+    MAX_UPLOAD_BYTES,
+    announcePromotionPending,
+    api,
+    expectSessionDeath,
+    setPromotionPendingHandler,
+    setSessionExpiredHandler,
+    type PromotionPending,
+} from './client';
 
 /**
  * The global 401 handler.
@@ -29,6 +38,8 @@ beforeEach(() => {
 
 afterEach(() => {
     setSessionExpiredHandler(null);
+    setPromotionPendingHandler(null);
+    expectSessionDeath(false);
     vi.unstubAllGlobals();
     vi.useRealTimers();
 });
@@ -87,6 +98,78 @@ describe('session death reporting', () => {
         vi.stubGlobal('fetch', answer(401));
 
         await expect(api.get('/api/v1/admin/workers')).rejects.toBeInstanceOf(ApiError);
+    });
+});
+
+/**
+ * «Х-4» (08.10.2026): a promotion into a password post keeps the session, and
+ * every route but the promotion's own answers 403 `promotion_pending` until the
+ * password and the bot are in place. That 403 is what opens the promotion
+ * screen; any other 403 is «you may not» and must open nothing.
+ */
+describe('a pending promotion', () => {
+    let onPending: Mock<(pending: PromotionPending) => void>;
+
+    beforeEach(() => {
+        onPending = vi.fn<(pending: PromotionPending) => void>();
+        setPromotionPendingHandler(onPending);
+    });
+
+    it('opens the promotion screen on the 403 that names it', async () => {
+        vi.stubGlobal(
+            'fetch',
+            answer(403, {
+                detail: 'Вас підвищено до «Старший зварник»',
+                code: 'promotion_pending',
+                step: 'password',
+                post: 'Старший зварник',
+                reset: false,
+            }),
+        );
+
+        await expect(api.get('/api/v1/auth/profile')).rejects.toBeInstanceOf(ApiError);
+
+        expect(onPending).toHaveBeenCalledWith({
+            step: 'password',
+            post: 'Старший зварник',
+            reset: false,
+        });
+        expect(onExpired).not.toHaveBeenCalled();
+    });
+
+    it('opens nothing on an ordinary 403', async () => {
+        vi.stubGlobal('fetch', answer(403, { detail: 'Недостатньо прав' }));
+
+        await expect(api.get('/api/v1/admin/workers')).rejects.toBeInstanceOf(ApiError);
+
+        expect(onPending).not.toHaveBeenCalled();
+    });
+
+    it('opens nothing for a step it does not know', async () => {
+        vi.stubGlobal('fetch', answer(403, { code: 'promotion_pending', step: 'confirm' }));
+
+        await expect(api.get('/api/v1/auth/profile')).rejects.toBeInstanceOf(ApiError);
+
+        expect(onPending).not.toHaveBeenCalled();
+    });
+
+    it('is told by the session check too, which answers inside a 200', () => {
+        announcePromotionPending({ step: 'telegram', post: 'Старший паяльник', reset: false });
+
+        expect(onPending).toHaveBeenCalledWith({
+            step: 'telegram',
+            post: 'Старший паяльник',
+            reset: false,
+        });
+    });
+
+    it('holds the session handler while the Telegram button mints the next cookie', async () => {
+        expectSessionDeath(true);
+        vi.stubGlobal('fetch', answer(401, { detail: 'Сесія недійсна' }));
+
+        await expect(api.get('/api/v1/admin/workers')).rejects.toBeInstanceOf(ApiError);
+
+        expect(onExpired).not.toHaveBeenCalled();
     });
 });
 

@@ -363,6 +363,17 @@ export const SessionCheckSchema = z.object({
             stealth: z.object({ editable: z.boolean(), refusal: z.string().nullable() }).optional(),
         })
         .optional(),
+    /**
+     * A promotion the person has not finished yet («Х-4», 08.10.2026): the
+     * error answer carries `code: "promotion_pending"`, the step still
+     * missing, the post's name and whether a reset (not a promotion) put the
+     * person there. The panel opens the promotion screen on it instead of
+     * sending the person away. Absent on every other answer.
+     */
+    code: z.string().optional(),
+    step: z.enum(['password', 'telegram']).optional(),
+    post: z.string().optional(),
+    reset: z.boolean().optional(),
 });
 export type SessionCheck = z.infer<typeof SessionCheckSchema>;
 

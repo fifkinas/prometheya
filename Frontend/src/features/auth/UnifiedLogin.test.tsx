@@ -104,6 +104,45 @@ describe('UnifiedLogin contact field', () => {
     });
 });
 
+/**
+ * «Х-4» (08.10.2026): a plant worker promoted onto a password post, at the
+ * tablet with its code scanned. The server issues no ticket — the hour is the
+ * outside partner's door alone — and the worker's own door lets them in, after
+ * which the promotion screen asks for the password.
+ */
+describe('UnifiedLogin promoted at the tablet', () => {
+    it('goes through the worker door when no ticket comes back', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.identify).mockResolvedValue({
+            status: 'success',
+            outcome: 'promoted',
+            login_ticket: null,
+            telegram_ticket: null,
+            role_label: 'Старший зварник',
+            password_reset: false,
+        });
+        const onWorkerLogin = vi.fn();
+        renderLogin({ hasQrSession: true, sessionId: 'qr-12', onWorkerLogin });
+
+        await identify(user);
+
+        await waitFor(() => expect(onWorkerLogin).toHaveBeenCalledWith('+380501112233'));
+        expect(screen.queryByLabelText('Новий пароль')).not.toBeInTheDocument();
+    });
+
+    it('keeps the partner on the first-password screen when a ticket comes back', async () => {
+        const user = userEvent.setup();
+        answersPromoted(false);
+        const onWorkerLogin = vi.fn();
+        renderLogin({ hasQrSession: true, sessionId: 'qr-13', onWorkerLogin });
+
+        await identify(user);
+
+        expect(await screen.findByLabelText('Новий пароль')).toBeInTheDocument();
+        expect(onWorkerLogin).not.toHaveBeenCalled();
+    });
+});
+
 describe('UnifiedLogin bot link', () => {
     it('carries the ticket when the server issued one', async () => {
         const user = userEvent.setup();

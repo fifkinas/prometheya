@@ -192,13 +192,80 @@ function isSessionDeath(endpoint: string, status: number): boolean {
 }
 
 /**
+ * «Х-4» (08.10.2026): a promotion into a password post keeps the session, and
+ * the server holds it to the promotion screen until the password and the
+ * Telegram bot are in place — every other route answers 403 with
+ * `code: "promotion_pending"` and the step that is missing.
+ *
+ * Registered once by the application shell, the way the session handler is,
+ * and fired on every such answer; the subscriber makes it idempotent.
+ */
+export interface PromotionPending {
+    step: 'password' | 'telegram';
+    post: string;
+    reset: boolean;
+}
+
+type PromotionPendingHandler = (pending: PromotionPending) => void;
+
+let promotionPendingHandler: PromotionPendingHandler | null = null;
+
+export function setPromotionPendingHandler(handler: PromotionPendingHandler | null): void {
+    promotionPendingHandler = handler;
+}
+
+function promotionPendingOf(status: number, data: unknown): PromotionPending | null {
+    if (status !== 403 || !data || typeof data !== 'object') return null;
+    const body = data as { code?: unknown; step?: unknown; post?: unknown; reset?: unknown };
+    if (body.code !== 'promotion_pending') return null;
+    if (body.step !== 'password' && body.step !== 'telegram') return null;
+    return {
+        step: body.step,
+        post: typeof body.post === 'string' ? body.post : '',
+        reset: body.reset === true,
+    };
+}
+
+/**
+ * The same notice for an answer that is not a refusal. `/foreman/check-session`
+ * reports a pending promotion inside a 200, because the panel reads every one
+ * of its states from that body rather than from the status.
+ */
+export function announcePromotionPending(pending: PromotionPending): void {
+    promotionPendingHandler?.(pending);
+}
+
+/**
+ * Set by the promotion screen while it waits for the Telegram button: the
+ * password route ended every cookie the person held, this one included, and
+ * the next cookie is minted by the confirmation poll. Whatever the page under
+ * the screen asks for in between answers 401, and that is expected — sending
+ * the person to the login form there would abandon the confirmation.
+ */
+let sessionDeathExpected = false;
+
+export function expectSessionDeath(expected: boolean): void {
+    sessionDeathExpected = expected;
+}
+
+/**
+ * What every transport does with a refusal before throwing it: a dead session
+ * goes to the session handler, a pending promotion to the promotion handler.
+ */
+function noticeRefusal(endpoint: string, status: number, data: unknown): void {
+    if (!sessionDeathExpected && isSessionDeath(endpoint, status)) sessionExpiredHandler?.();
+    const pending = promotionPendingOf(status, data);
+    if (pending) promotionPendingHandler?.(pending);
+}
+
+/**
  * The same notice for a transport that does not go through `fetchClient` —
  * the XMLHttpRequest upload in `upload.ts`, which exists only because fetch
  * reports no upload progress. Without it a 401 there would leave the panel
  * believing it was still signed in.
  */
-export function noticeSessionDeath(endpoint: string, status: number): void {
-    if (isSessionDeath(endpoint, status)) sessionExpiredHandler?.();
+export function noticeSessionDeath(endpoint: string, status: number, data?: unknown): void {
+    noticeRefusal(endpoint, status, data);
 }
 
 async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Promise<T> {
@@ -241,7 +308,7 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
         const data: unknown = await response.json().catch(() => ({}));
 
         if (!response.ok) {
-            if (isSessionDeath(endpoint, response.status)) sessionExpiredHandler?.();
+            noticeRefusal(endpoint, response.status, data);
             throw new ApiError(response.status, data);
         }
 
@@ -301,7 +368,7 @@ async function downloadFile(
             // A failed download still answers in JSON — that is where FastAPI
             // puts the Ukrainian `detail` explaining why there is no report.
             const data: unknown = await response.json().catch(() => ({}));
-            if (isSessionDeath(endpoint, response.status)) sessionExpiredHandler?.();
+            noticeRefusal(endpoint, response.status, data);
             throw new ApiError(response.status, data);
         }
 
@@ -365,7 +432,7 @@ async function postBlob(
 
         if (!response.ok) {
             const data: unknown = await response.json().catch(() => ({}));
-            if (isSessionDeath(endpoint, response.status)) sessionExpiredHandler?.();
+            noticeRefusal(endpoint, response.status, data);
             throw new ApiError(response.status, data);
         }
 
@@ -479,7 +546,7 @@ async function upload<T>(endpoint: string, file: File, options: UploadOptions = 
         const data: unknown = await response.json().catch(() => ({}));
 
         if (!response.ok) {
-            if (isSessionDeath(endpoint, response.status)) sessionExpiredHandler?.();
+            noticeRefusal(endpoint, response.status, data);
             const detail = (data as { detail?: unknown }).detail;
             const explained =
                 response.status === 413 && typeof detail !== 'string' ? { detail: tooLarge } : data;

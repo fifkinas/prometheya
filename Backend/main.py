@@ -640,9 +640,15 @@ async def domain_error_handler(request: Request, exc: DomainError) -> JSONRespon
     # `code` travels beside `detail`, never instead of it: every client that
     # only knows how to show a sentence keeps working, and the one that wants
     # to offer a way out of the refusal has something stable to branch on.
-    body: dict[str, str] = {"detail": exc.detail}
+    #
+    # `extra` is a refusal's own facts for the screen that answers it (the
+    # promotion step, «Х-4»). It is merged after, and never over, the two keys
+    # above: a refusal cannot rewrite its own sentence through it.
+    body: dict[str, object] = {"detail": exc.detail}
     if exc.code:
         body["code"] = exc.code
+    for key, value in (getattr(exc, "extra", None) or {}).items():
+        body.setdefault(key, value)
     return JSONResponse(status_code=exc.status_code, content=body)
 
 

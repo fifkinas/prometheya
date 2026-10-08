@@ -275,6 +275,14 @@ export const WorkerRightsSchema = z.object({
      * and leaving a director with no rights screen at all.
      */
     has_password: z.boolean().optional(),
+    /**
+     * Whether the bundle is an outside partner's («У-1»). Since «Х-4»
+     * (08.10.2026) the hour to invent a first password is the partner's door
+     * alone — a plant worker sets the password on the phone they are signed
+     * in on, or at the tablet by the entrance. Optional: absent reads as a
+     * plant account, which hides the button.
+     */
+    is_external: z.boolean().optional(),
     /** When the hour to invent a first password runs out; null means shut. */
     first_password_open_until: z.string().nullable().optional(),
     /**

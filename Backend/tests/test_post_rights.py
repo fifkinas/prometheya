@@ -100,13 +100,15 @@ async def test_the_nightly_pass_resets_without_a_ladder(db, make_worker):
     )
 
 
-async def test_a_move_onto_a_post_that_signs_in_with_a_password_opens_the_hour(db, make_worker):
+async def test_a_move_onto_a_password_post_opens_no_hour_for_a_plant_worker(db, make_worker):
     """The third of the four events that leave somebody without a password.
 
     «Старший зварник» clones the `senior` bundle, which is long_session, so a
-    solderer moved onto it acquires a password login and no password. Without
-    the stamp, the login screen would answer that account exactly as it answers
-    a stranger and there would be no way in at all.
+    solderer moved onto it acquires a password login and no password. Until
+    «Х-4» (08.10.2026) the move opened an hour in which whoever knew his number
+    could set that password — the owner's complaint. Now the phone he is signed
+    in on, or the tablet by the door, is where he sets it, and the row carries
+    no hour. The partner's post is the one move that still opens it (below).
     """
     # The suite runs on BUILTIN_ROLES on purpose (see `fresh_role_registry`),
     # and post bundles are not in it — so `_same_rights` would read two empty
@@ -125,6 +127,26 @@ async def test_a_move_onto_a_post_that_signs_in_with_a_password_opens_the_hour(d
         old_spec_label="Паяльник",
         new_spec_label="Старший зварник",
         actor=boss,
+    )
+
+    assert person.first_password_open_until is None
+
+
+async def test_a_move_onto_the_partners_post_opens_the_hour(db, make_worker):
+    """«Менеджер замовлень» is worn from Dnipro, where no plant tablet stands,
+    so the hour stays the partner's way to a first password. The programmer is
+    the actor because nobody else may move a person onto that post («У-1»)."""
+    await refresh_roles(db)  # same reason as the test above
+    programmer = await make_worker("programmer")
+    person = await make_worker("worker", specialization="solderer", phone="+380501112244")
+
+    await apply_post_rights(
+        db,
+        person,
+        new_spec="order_manager",
+        old_spec_label="Паяльник",
+        new_spec_label="Менеджер замовлень",
+        actor=programmer,
     )
 
     assert person.first_password_open_until is not None
@@ -168,9 +190,12 @@ async def test_the_window_rides_the_callers_transaction_and_commits_nothing(
     leave an hour standing open on the account of somebody whose card the
     director was told had NOT been saved — and no screen anywhere would say so.
     """
+    # The partner's post, because since «Х-4» it is the only move that stamps
+    # an hour at all — the rule is about any write here, and this is the one
+    # that would leave a visible window behind.
     await refresh_roles(db)  # same reason as the test above
-    boss = await make_worker("super_admin")
-    person = await make_worker("worker", specialization="solderer")
+    programmer = await make_worker("programmer")
+    person = await make_worker("worker", specialization="solderer", phone="+380501112255")
 
     commits: list[str] = []
 
@@ -182,10 +207,10 @@ async def test_the_window_rides_the_callers_transaction_and_commits_nothing(
     await apply_post_rights(
         db,
         person,
-        new_spec="senior_welder",
+        new_spec="order_manager",
         old_spec_label="Паяльник",
-        new_spec_label="Старший зварник",
-        actor=boss,
+        new_spec_label="Менеджер замовлень",
+        actor=programmer,
     )
 
     assert commits == [], "apply_post_rights must leave the commit to its caller"
@@ -204,18 +229,31 @@ class _NewWorker:
         self.starts_on = None
 
 
-async def test_a_card_opened_straight_onto_a_password_post_opens_the_hour(db, make_worker):
+async def test_a_card_opened_straight_onto_a_password_post_opens_no_hour(db, make_worker):
     """The fourth event, and the one easiest to forget: nobody was promoted
     here, the account was simply born with a password login and no password.
 
     `assert_registrable_bundle` already refuses such a post without a contact,
     which is why the phone is here — the password login is found by phone or
-    e-mail, and an account with neither can never sign in at all.
+    e-mail, and an account with neither can never sign in at all. Since «Х-4»
+    a plant card carries no hour: the person scans the tablet's QR by the
+    entrance and sets the password there.
     """
     boss = await make_worker("super_admin")
 
     person = await create_worker_manually(
         db, _NewWorker("Старша Оксана", "senior_welder", phone="+380501112233"), boss
+    )
+
+    assert person.first_password_open_until is None
+
+
+async def test_a_card_opened_onto_the_partners_post_opens_the_hour(db, make_worker):
+    await refresh_roles(db)  # the post bundle, as in the move tests above
+    programmer = await make_worker("programmer")
+
+    person = await create_worker_manually(
+        db, _NewWorker("Партнер Дмитро", "order_manager", phone="+380501112266"), programmer
     )
 
     assert person.first_password_open_until is not None
