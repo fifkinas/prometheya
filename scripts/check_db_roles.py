@@ -45,6 +45,15 @@ ROLES = (APP, MIGRATE, BACKUP)
 READER = "db_roles_check_reader"
 
 STAGES = 6
+# A data migration creates no table, so the round trip of stage 4 walks back
+# one revision at a time until a table goes, and then up to head again. Ten
+# is far more data-only files in a row than the chain has ever had; past it
+# the check fails instead of walking the whole history.
+MAX_DOWN_STEPS = 10
+PUBLIC_TABLE_OIDS = (
+    "SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = 'public' AND c.relkind = 'r'"
+)
 
 failures: list[str] = []
 
@@ -301,19 +310,31 @@ def main() -> int:
 
         print(f"[4/{STAGES}] {MIGRATE}: alembic runs, and what it creates reaches the app")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
-            before = {
-                r[0]
-                for r in conn.execute(
-                    "SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-                    "WHERE n.nspname = 'public' AND c.relkind = 'r'"
-                ).fetchall()
-            }
-        down = alembic(["downgrade", "-1"], scratch_sa_url, MIGRATE)
-        check(down.returncode == 0, "alembic downgrade -1 as the schema owner" + _tail(down))
+            before = {r[0] for r in conn.execute(PUBLIC_TABLE_OIDS).fetchall()}
+        steps = 0
+        dropped = False
+        while True:
+            down = alembic(["downgrade", "-1"], scratch_sa_url, MIGRATE)
+            steps += 1
+            if down.returncode != 0:
+                break
+            with psycopg.connect(scratch_url, autocommit=True) as conn:
+                left = {r[0] for r in conn.execute(PUBLIC_TABLE_OIDS).fetchall()}
+            dropped = bool(before - left)
+            if dropped or steps >= MAX_DOWN_STEPS:
+                break
+        check(
+            down.returncode == 0,
+            f"alembic downgrade as the schema owner, {steps} step(s) back" + _tail(down),
+        )
+        check(
+            dropped,
+            f"the walk back reached a migration that drops a table (within {MAX_DOWN_STEPS})",
+        )
         up = alembic(["upgrade", "head"], scratch_sa_url, MIGRATE)
         check(up.returncode == 0, "alembic upgrade head as the schema owner" + _tail(up))
         with psycopg.connect(scratch_url, autocommit=True) as conn:
-            # Tables the head migration dropped and created again: new oids, so
+            # Tables the walk back dropped and head created again: new oids, so
             # nothing GRANT ... ON ALL TABLES in the file ever touched them --
             # only the default privileges can have reached them.
             fresh = [
