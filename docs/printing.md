@@ -305,9 +305,15 @@ There is one rule now, `foreman_service.reach_of(user) -> Reach`, and both calle
 
 | reach | when | who that is |
 |---|---|---|
-| `plant` | `VIEW_ALL_LOGS` is held | every visible person, hidden and not-yet-started included |
+| `plant` | `LEAD_EVERYONE` is held («Х-6», 07.10.2026; `VIEW_ALL_LOGS` until then) | every visible person, hidden and not-yet-started included |
 | `trade` | the post stands in a trade group with lower posts in it («Л-2a», 07.10.2026) | the posts of its group below its own rank, their trainees, and himself |
-| `no_trade` | neither | nobody but oneself |
+| `trade` + rest | `LEAD_OUTSIDE_TRADES` is held («Х-6») — the group leader | «the rest»: every post below her rank outside management and the led groups (`core.post_groups.rest_posts`), the trainees headed nowhere or outside them, and herself — a trade of her own, if her post had one, is added |
+| `no_trade` | none of these | nobody but oneself |
+
+`VIEW_ALL_LOGS` widens nobody's reach since «Х-6»: it is a read right again («Огляд», «Люди»).
+The group leader holds it for those sections and reaches «the rest» only; the per-person «see
+everyone» tick is `LEAD_EVERYONE`. A new post with no senior — an electrician — falls into «the
+rest» by itself, and leaves it the day a director creates a senior post in its group.
 
 The gate is two stages and the order matters: the right is checked before any lookup, so a
 caller who may print for nobody learns nothing about which payroll numbers exist.
@@ -315,7 +321,7 @@ caller who may print for nobody learns nothing about which payroll numbers exist
 | refusal | when |
 |---|---|
 | «Друк за іншого працівника: у вас немає права «Друкує етикетки за інших». Попросіть директора додати його вашій посаді.» | `PRINT_FOR_OTHERS` is not held (403) |
-| «Друк за іншого працівника: ваша посада не прив'язана до жодної ділянки, а без права «Бачить явку і виробіток усіх» друк за інших можливий лише для своєї ділянки. Попросіть директора додати це право вашій посаді.» | the right is held and `reach_of` is `no_trade` (403) |
+| «Друк за іншого працівника: ваша посада не веде жодної ділянки. Ділянку задає група на картці посади (Огляд → Посади): посада веде посади своєї групи нижчого рівня. Попросіть директора вказати групу або додати вашій посаді право «Веде всіх працівників: явка і друк за всіх».» (`NO_TRADE_FOR_OTHERS`) | the right is held and `reach_of` is `no_trade` (403) |
 | «Працівника з таким номером не знайдено» | no such payroll number on the floor today (404) |
 | «{ПІБ} не з вашої ділянки — етикетки для нього друкує бригадир.» | `trade` reach, target on somebody else's roster (403) |
 
@@ -355,8 +361,9 @@ no group (assemblers, the legacy Ukrainian labels). A post a director creates «
 post cache still empty (a fresh process before its first refresh) the rule answers from
 `foreman_service.FROZEN_SENIOR_TRADES`, the 24.09 map kept as data.
 
-**The print list is not the attendance list** («Р-2», owner 20.09.2026: «старший паяльщик
-может распечатать только паяльщикам или себе»). Both used to be `get_allowed_workers`, and that
+**The print list was not the attendance list** («Р-2», owner 20.09.2026: «старший паяльщик
+может распечатать только паяльщикам или себе»; since «Х-5», 07.10.2026, the two are the same
+list again — see the end of this paragraph). Both used to be `get_allowed_workers`, and that
 one carries management for everybody — because somebody has to be able to mark the director's
 day, which is an owner decision of 19.08.2026 and stays exactly as it was. Marking a director
 present and printing a welder's sticker under his payroll number are not the same act, so the
@@ -366,7 +373,12 @@ senior, and the caller himself in both cases. `GET /foreman/workers` flags every
 `can_print_for` from that same rule and the picker drops the rows flagged false, so the list a
 senior is shown and the list the route accepts still cannot come apart. A row with no flag at
 all is an older server and is left where it is: an empty picker would be the worse of the two
-wrongs. The attendance tab reads no flag and shows the roster whole.
+wrongs. The attendance tab reads no flag and shows the roster whole. **Since «Х-5» (07.10.2026)
+management is off the senior's attendance roster too** — the owner: «старший паяльщик видит
+только всех пайщиков и все, ни больше, ни меньше» — so the 19.08.2026 arm is gone from
+`get_allowed_workers` and the two lists of a senior hold the same people. Management marks its own
+day («Моя явка сьогодні»; `d4a8f2c6e917` switched `can_mark_self` on for every live management
+wearer), and a `LEAD_EVERYONE` holder — a foreman — still has them on his roster.
 
 **Л-1 carries no migration.** No table, no column, no constraint: there is no harness stage for
 it and no `CONSTRAINT_MESSAGES` line, and the stage count stays where К wave 1 left it. Nothing

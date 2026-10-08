@@ -101,7 +101,7 @@ function printedStamp(row: BinnedRow): string {
 }
 
 interface LabelBinCardProps {
-    /** Whether this person holds `erase_labels` — rank 6 only. */
+    /** Whether this person holds `erase_labels` — rank 5 and up since «Х-1». */
     canErase: boolean;
 }
 

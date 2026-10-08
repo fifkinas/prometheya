@@ -34,14 +34,16 @@ into a temporary directory, not beside the root-owned `ding_dong.mp3`). Alembic 
 
 **On dev, not on the plant:** Л-2a, the group rule (07.10.2026) — a senior's «ділянка» is the posts
 of his group that stand below him, read from the post card; a post a director creates «як у Старший
-зварник» reaches the welders without a deploy. No migration. Batch Х, steps 1–4 of 5 (07–08.10.2026,
-committed locally, the dev push asked after step 5): the shift lead holds the director's rights one rung
+зварник» reaches the welders without a deploy. No migration. Batch Х, complete — all five steps
+(07–08.10.2026, committed locally, the dev push asked now): the shift lead holds the director's rights one rung
 down, the rank-5 doors, the programmer above the director, the rosters by trade with `LEAD_EVERYONE` /
 `LEAD_OUTSIDE_TRADES`, seniors no longer assign posts, «Перезаписати явку» writes only where the
 person is — migration `d4a8f2c6e917` (data only, harness `[47/48]`) — and, since 08.10, a promotion
 into a password post no longer signs the person out: the phone shows «Вас підвищено до «…»», the
-password, then the Telegram bot; the 60-minute window is the order partner's alone. Х-D (the docs and
-`changes.ts`) is next. `origin/dev` is `main` plus Л-2a and five roadmap commits.
+password, then the Telegram bot; the 60-minute window is the order partner's alone. Х-D wrote it into
+`docs/auth.md`, `docs/printing.md`, `docs/shifts-and-exports.md` and three «Нововведення» entries.
+`origin/dev` is `main` plus Л-2a and five roadmap commits; Batch Х waits for the dev push, then the
+plant-dump rehearsal of `d4a8f2c6e917` and the owner's 06:30 window.
 
 **Waiting on the owner:** when someone is at the plant — «Тестовий друк» on the people printer (no
 label has printed under the new user since 14:57), the «Аудіо» tab's self-check and a photo cut-out
@@ -61,11 +63,11 @@ screenshots; the 8S4P `.glb`; M2-20n the repository-only token.
 Р-27 → M2-21 (twice). **Batch Х was designed on Fable 07.10.2026 at the owner's asks of the same
 evening — «Керівник зміни» as the director one rung down, a promotion that keeps the session, a senior who
 sees his trade and nobody else, the group leader over everybody outside the trades, an override that writes
-where the person is — and is being built on Opus: steps 1–4 of 5 done (Х-M, Х-1, Х-2, Х-3, Х-5, Х-6,
-Х-7, Х-8 on 07.10; Х-4 on 08.10), Х-D left; one data migration at the tail (`[47/48]`), no schema change;
+where the person is — and is built on Opus, all five steps on dev (Х-M, Х-1, Х-2, Х-3, Х-5, Х-6,
+Х-7, Х-8 on 07.10; Х-4 and Х-D on 08.10); one data migration at the tail (`[47/48]`), no schema change;
 three forks asked of the owner at the end of the pass and answered by the recommendation the same evening. И-6, the personnel canvas (designed
 07.10.2026 — the second `canvas_documents` key on О-5's base, a rank-6 FastAPI gate that Х-2 widens to
-rank 5, no migration, autosave, ≈ 2,5 d) follows: И-6a → И-6b → И-6c.** Then the rest of И.
+rank 5, no migration, autosave, ≈ 2,5 d) is next on Opus: И-6a → И-6b → И-6c.** Then the rest of И.
 Free of purchases and keys: И-1 «Система» tab; И-7
 after the owner creates the service account; И-5 if a vault is wanted; И-3 after the speakers.
 
@@ -498,7 +500,7 @@ The owner's asks of 07.10.2026 ≈ 17:00–17:40, designed on Fable the same eve
 | Х-7 | Seniors change no posts: `assign_trade_posts` deleted from `post_10`, `post_11`, `senior` by Х-M and in `BUILTIN_ROLES` (reverses Р-15 for seniors; the right stays on rank ≥ 5 and as a per-person tick, the Р-15 door unchanged for a holder); the cabinet «Посада» control hides and К-N8's hint returns; `test_trade_post_door.py` rewritten (`96370d04`; the plant rows went with Х-M) | on dev | 07.10.2026 |
 | Х-8 | The override writes where the person is: `override_day_attendance` writes the locked row into the shifts of the date that already hold the person, else into the actor's own shift — never every shift; Р-22's «Закріпити цей варіант» unchanged in effect; the dossier card reads one line «Перезаписано: {ПІБ}, {HH:MM} → {value}» with the overwritten foremen under it; the lock still outranks the merge rule; today's six rows get no repair script («Скинути явку» erases the day). As built: the actor's own shift is closed when it is a draft holding only the person and the actor, a future date is refused 409, the history and the route say how many shifts were written («Явку перезаписано (змін: N)»), and the HR calendar's day marks read «· перезаписав {ПІБ}» | on dev | 07.10.2026 |
 | Х-M | The data migration `d4a8f2c6e917_supervisor_rights` at the tail after `b7e3d9a2c614` (harness `[47/48]`, the downgrade stage `[48/48]`, `docs/database.md` ordinals): the ten rights onto `shift_lead`, `lead_everyone` and `lead_outside_trades` seeded, `assign_trade_posts` off the three senior bundles, `can_mark_self = true` on live `is_management` wearers where it is false (the shift lead and HR today — the owner's answer of 07.10.2026: by the migration; the director's daily override closed); every count printed `[МІГРАЦІЯ] …`; rehearsed with `staging_migrate.py --from-dump prod.sql --down`; one 06:30 window Mon–Thu, the owner's. Built in `21890b81` with personal grants mirrored; the plant-dump rehearsal is owed before the window | on dev | 07.10.2026 |
-| Х-D | Docs and `changes.ts`: `docs/auth.md` (the ladder, the rank-5 doors and the two plant-wide ones, the two rights with holders, the promotion flow with the no-cookie door and the external's hour), `docs/printing.md` «Хто друкує за кого», `docs/shifts-and-exports.md` (who marks whom, the override's reach), `role_registry.py` docstrings, three `changes.ts` entries; the rows above flip to `on dev` as each lands, the artifact in the same turn | planned | 07.10.2026 |
+| Х-D | Docs and `changes.ts`: `docs/auth.md` (the ladder, the rank-5 doors and the two plant-wide ones, the two rights with holders, the promotion flow with the no-cookie door and the external's hour), `docs/printing.md` «Хто друкує за кого», `docs/shifts-and-exports.md` (who marks whom, the override's reach), `role_registry.py` docstrings, three `changes.ts` entries; the rows above flip to `on dev` as each lands, the artifact in the same turn. As written: `docs/auth.md` also records the promotion as built (the third Telegram step, the keepers' notice, the residual tablet risk) and «Shape A is withdrawn» — the shift lead's old «operational day» shape without `MANAGE_SYSTEM`; `docs/shifts-and-exports.md` names `rest_posts` and `led_groups` and the override's 409 for a future date; four stale comments corrected (`role_registry.py` ×3, `LabelBinCard.tsx`) | on dev | 08.10.2026 |
 
 ## Batch И — infrastructure
 

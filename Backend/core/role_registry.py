@@ -115,9 +115,9 @@ FULL_AUTHORITY_RANK = 6
 # From here up a role settles the day across the whole plant: it hears about a
 # shift submitted, recalled or disputed, and it may edit any brigade's shift
 # rather than only its own. Derived from the ladder rather than from a
-# permission because no right marks the difference — a foreman holds a right
-# «Керівник зміни» does not (DELETE_WORKERS) and still must not be told about
-# every brigade's paperwork.
+# permission because no right marks the difference — a foreman held a right
+# «Керівник зміни» did not (DELETE_WORKERS, until «Х-1») and still must not be
+# told about every brigade's paperwork.
 #
 # Moved 4 → 5 on 27.08.2026, when «HR-Менеджер» rose to rank 4 so she could
 # edit a foreman's card. Left at 4 that raise would also have made her a
@@ -391,7 +391,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # and those two DO widen the shape, on purpose: they are new capabilities,
     # not a split, and the tables, the current article and the defect shelf
     # are the operational day's work if anything is. Still none of the
-    # director's keys.
+    # director's keys then.
     #
     # The printers and the action journal joined on 24.09.2026 («Р-16»), when
     # both were split off MANAGE_SYSTEM: rank 5 holds every right the batch
@@ -423,7 +423,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.MANAGE_PRODUCTION,
             # 24.09.2026, «Р-15» and «Р-16», the rank-5 rule above. The
             # printers one does open a screen here: «Принтери» left
-            # MANAGE_SYSTEM, which this bundle never held, and a shift lead
+            # MANAGE_SYSTEM, which this bundle did not hold then, and a shift lead
             # who runs the floor at night is who the plant asks about a
             # printer that stopped.
             Permission.ASSIGN_TRADE_POSTS,
