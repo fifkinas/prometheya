@@ -18,7 +18,7 @@ docs/language-policy.md).
 
 Rewritten in the same turn as any row below changes (owner rule of 06.10.2026, `CLAUDE.md`).
 
-**On the plant — 184 of 240 rows.** Four pushes on 06.10.2026 by the owner's word. 22:36 to
+**On the plant — 184 of 243 rows.** Four pushes on 06.10.2026 by the owner's word. 22:36 to
 `00308f9` (run 37520253277 green, 273 routes, no rollback) — morning 3, the whole dev head:
 migration `b7e3d9a2c614` (the jobs table, `catalog_media.status` gone, СК-4's three columns on
 `station_tablets`; rehearsed green at 22:28 on a fresh plant dump, a read-only `pg_dump` taken before
@@ -35,15 +35,20 @@ into a temporary directory, not beside the root-owned `ding_dong.mp3`). Alembic 
 **On dev, not on the plant:** Л-2a, the group rule (07.10.2026) — a senior's «ділянка» is the posts
 of his group that stand below him, read from the post card; a post a director creates «як у Старший
 зварник» reaches the welders without a deploy. No migration. Batch Х, complete — all five steps
-(07–08.10.2026, committed locally, the dev push asked now): the shift lead holds the director's rights one rung
+(07–08.10.2026, on `origin/dev` since 08.10.2026 20:39 — `6ee2d218`): the shift lead holds the director's rights one rung
 down, the rank-5 doors, the programmer above the director, the rosters by trade with `LEAD_EVERYONE` /
 `LEAD_OUTSIDE_TRADES`, seniors no longer assign posts, «Перезаписати явку» writes only where the
 person is — migration `d4a8f2c6e917` (data only, harness `[47/48]`) — and, since 08.10, a promotion
 into a password post no longer signs the person out: the phone shows «Вас підвищено до «…»», the
 password, then the Telegram bot; the 60-minute window is the order partner's alone. Х-D wrote it into
 `docs/auth.md`, `docs/printing.md`, `docs/shifts-and-exports.md` and three «Нововведення» entries.
-`origin/dev` is `main` plus Л-2a and five roadmap commits; Batch Х waits for the dev push, then the
-plant-dump rehearsal of `d4a8f2c6e917` and the owner's 06:30 window.
+И-6a, the personnel board's backend (08.10.2026, committed locally): `RequireRank`, a door by rank, opens
+`/api/v1/personnel/board` to «Керівник зміни», «Директор» and «Програміст»; `canvas_service` carries a
+profile per document, so the board checks its own four kinds (a person card whose name and post the server
+copies from the card, a text that keeps its lines, a table, a frame), creates its row on the first save and
+journals «Розподіл» at most once per ten minutes per person; `updated_at` now moves on every save of the
+hall too. No migration; the page is И-6b. `origin/dev` is `main` plus Л-2a, Batch Х and five roadmap
+commits; Batch Х waits for the plant-dump rehearsal of `d4a8f2c6e917` and the owner's 06:30 window.
 
 **Waiting on the owner:** when someone is at the plant — «Тестовий друк» on the people printer (no
 label has printed under the new user since 14:57), the «Аудіо» tab's self-check and a photo cut-out
@@ -66,8 +71,8 @@ sees his trade and nobody else, the group leader over everybody outside the trad
 where the person is — and is built on Opus, all five steps on dev (Х-M, Х-1, Х-2, Х-3, Х-5, Х-6,
 Х-7, Х-8 on 07.10; Х-4 and Х-D on 08.10); one data migration at the tail (`[47/48]`), no schema change;
 three forks asked of the owner at the end of the pass and answered by the recommendation the same evening. И-6, the personnel canvas (designed
-07.10.2026 — the second `canvas_documents` key on О-5's base, a rank-6 FastAPI gate that Х-2 widens to
-rank 5, no migration, autosave, ≈ 2,5 d) is next on Opus: И-6a → И-6b → И-6c.** Then the rest of И.
+07.10.2026 — the second `canvas_documents` key on О-5's base, a rank-5 door, no migration, autosave,
+≈ 2,5 d): И-6a, the backend, on dev 08.10.2026; И-6b, the page, is next on Opus, then И-6c.** Then the rest of И.
 Free of purchases and keys: И-1 «Система» tab; И-7
 after the owner creates the service account; И-5 if a vault is wanted; И-3 after the speakers.
 
@@ -515,7 +520,10 @@ The owner's asks of 07.10.2026 ≈ 17:00–17:40, designed on Fable the same eve
 | И-3 | Bluetooth speakers: host bt-agent, hardened pairing, sink routing | planned | |
 | И-4 | Instructions KB — moved into З as З-11 (11.09.2026); this row stays so the inventory's K8 still resolves | deferred | 11.09.2026 |
 | И-5 | Vaultwarden + offboarding checklist engine | planned | |
-| И-6 | Personnel distribution canvas (rank-6 only). Designed on Fable 07.10.2026 as the second `canvas_documents` key (`personnel`) on О-5's base: a `RequireFullAuthority` FastAPI gate (no new right, no migration), a per-key `CanvasProfile` in `canvas_service`, four kinds (`person` with copies overwritten from the DB, wrapping `text`, `table`, `frame` with a people count), `HallCanvas` generalised with `renderItem`, the first autosave on a canvas (debounce 1,5 s, 409 → the hall's banner), a throttled journal row, the `updated_at` defect of every canvas document fixed, the entry at the bottom of «Мій профіль» at rank 6, `?worker=` to open a person's card. ≈ 2–2,5 d Opus after Л-2a | designed | 07.10.2026 |
+| И-6 | Personnel distribution canvas («Розподіл персоналу»), rank 5 and up — «Керівник зміни», «Директор», «Програміст» (Batch Х, the owner's answer 1 of 07.10.2026). Designed on Fable 07.10.2026 as the second `canvas_documents` key (`personnel`) on О-5's base: a rank door in FastAPI (`RequireRank(SUPERVISOR_RANK)` — no new right, no migration), a per-key `CanvasProfile` in `canvas_service`, four kinds (`person` with copies overwritten from the DB, wrapping `text`, `table`, `frame` with a people count), `HallCanvas` generalised with `renderItem`, the first autosave on a canvas (debounce 1,5 s, 409 → the hall's banner), a throttled journal row, the `updated_at` defect of every canvas document fixed, the entry at the bottom of «Мій профіль» at rank 5 and up, `?worker=` to open a person's card. ≈ 2–2,5 d Opus | in progress | 08.10.2026 |
+| И-6a | The board's backend: `RequireRank` (a door by rank beside `RequirePermission`; the route-gate test knows it); `CanvasProfile` with two profiles — the hall as it was, and `personnel` with its four kinds and its own sentences (each names its document: «Елемент №2 дошки…»); the server's copies of the name and the post written on every save; a card refused for a worker who is unknown, an external partner or already on the board, an archived one accepted; `GET` / `PUT /api/v1/personnel/board` — an empty version 0 until the first save creates the row, two first saves race to a 409; the journal «Розподіл» at most once per ten minutes per person (Redis; every save when Redis is down); `updated_at` moved on every save of both documents. As built, beyond the design: a text keeps its line breaks (the hall's text still collapses to one line); a card already on the board keeps its stored copies when its worker is deleted or becomes external, so one gone person never blocks the next save; the 1 MB document cap applies to the hall too, with its own sentence; the save bucket counts per person (300 per 10 min) | on dev | 08.10.2026 |
+| И-6b | The page `/personnel`: the person picker, the inspector and the sheets, autosave and the 409 banner, `?worker=` on the control panel, the link at the bottom of «Мій профіль», «Розподіл» among the journal's people actions | planned | |
+| И-6c | `frame` with its client-side count, today's attendance mark on the cards, the two «Нововведення» entries, the docs | planned | |
 | И-7 | Drive uploads leave the personal OAuth token for a service account + Shared Drive: a key rotated in IAM instead of a refresh token that never expires, cannot be scoped below full `drive`, and dies silently when the account's password or 2FA changes. Rotating the token (M2-17-2) buys time; this removes the class | planned | |
 | И-8 | Three Postgres roles instead of the image's superuser (M2-20's one HIGH gap): `app` (DML only — no CREATE, DROP or `COPY … TO PROGRAM`) for the API and the bot, `migrate` (schema owner) for the alembic step at container start, `backup` (read only) for `pg_dump`; a second DSN in `.env` (recreates db, backend and bot — the base is down ≈ 13 s); the roles from an idempotent SQL script run once by hand, rehearsed on the plant dump; `\du` on the plant read first to confirm the premise. **Built 03.10.2026:** `scripts/db_roles.sql` (idempotent, one transaction; hands every object in `public` to `prometheya_migrate`, the app its rows and default privileges, the backup `pg_read_all_data` + `CREATEDB` for its own restore check, and copies the superuser's default-privileges rules — on the plant `stas_readonly`'s SELECT on new tables), `MIGRATION_DATABASE_URL` / `BACKUP_DATABASE_URL` falling back to `DATABASE_URL`, `scripts/check_db_roles.py` in both CI workflows (42 checks, the head migration replayed as the schema owner). The premise read on the plant 03.10.2026: `admin` superuser owns all 348 objects. Rehearsed the same day on a copy of the plant's database: the file in ≈ 1.2 s, alembic down and up as the schema owner, `prestart.sh` with both URLs, the app and the backup signed in with their own passwords. The window and its seven steps: `docs/database.md`, «Database roles (И-8)» — owner-gated. The code is on the plant since 06.10.2026 14:29 (`f44bdf9`) and changes nothing until the window: without the three secrets `deploy.yml` writes no second URL and every reader falls back to `DATABASE_URL` | in progress | 06.10.2026 |
 | И-9 | The station from a stick — designed 05.10.2026 on Fable (the owner's doc «Станция на 10 лет»): a Debian preseed stick (`scripts/station-stick/build.sh`) + a resumable `prometheya-firstboot.service`; two stages, two power-offs; the station number minted atomically by the server (`station_setup_tokens`, `print_agents.station_no` UNIQUE, `machine_id`), so ten sticks at once get ten distinct numbers; no plant secret on the stick; built only if the Т-6 pilot picks PCs over tablets (≈ 2,5–3 d) | decided | 05.10.2026 |

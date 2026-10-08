@@ -85,6 +85,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/api/routers/foreman.py` — the foreman's own door: the session, the crew, the shift — `request_foreman_auth`, `get_foreman_workers`, `close_shift`
 - `Backend/api/routers/instructions.py` — the instruction base over HTTP, reads for everyone and writes for admins — `list_instructions`, `get_instruction`, `create_instruction`
 - `Backend/api/routers/orders.py` — «Замовлення» over HTTP: place, correct, cancel, ship, the files, the picker — `place_order`, `correct_order`, `ship_order`, `attach_file`
+- `Backend/api/routers/personnel.py` — «Розподіл персоналу»: the board read and save, behind rank 5 — `get_board`, `save_board`
 - `Backend/api/routers/print.py` — creating a label job and previewing one — `create_mobile_print_job`, `create_battery_print_job`, `preview_label`
 - `Backend/api/routers/print_agent.py` — the three routes a station's print agent speaks, and nothing else — `enroll`, `poll`, `ack_job`
 - `Backend/api/routers/production.py` — the floor's writes: minting units, scanning, taking a table — `create_units`, `scan`, `bind`
@@ -114,7 +115,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/backup_job.py` — the nightly encrypted dump and the restore that verifies it — `auto_backup_database`
 - `Backend/services/battery_import.py` — reading a catalogue spreadsheet and planning what it would change
 - `Backend/services/broadcast_service.py` — playing audio on the speakers and broadcasting over Telegram — `audio_selfcheck`
-- `Backend/services/canvas_service.py` — the hall plan: one drawing saved whole, its item rules, the version lock and the workbook seed — `load_document`, `save_document`, `seed_hall`
+- `Backend/services/canvas_service.py` — the canvases saved whole: the hall plan and the personnel board, one `CanvasProfile` each (item rules, cross-check, journal), the version lock and the workbook seed — `CanvasProfile`, `load_document`, `save_document`, `seed_hall`
 - `Backend/services/catalog_media_service.py` — validating, stamping and storing a card's photo or model — `prepare_model`, `store`, `versions_for`
 - `Backend/services/conflict_watch.py` — warning about attendance conflicts (twice an evening at most), the tablet's «Повідомити про розбіжність», and the Friday defect report — `check_and_spam_conflicts`, `send_conflict_notice`, `weekly_defect_report`
 - `Backend/services/defect_service.py` — the defect-reason dictionary and the quality figures built on it — `get_defect_reasons`, `create_defect_reason`

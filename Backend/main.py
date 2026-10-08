@@ -21,6 +21,7 @@ from api.routers import (
     foreman,
     instructions,
     orders,
+    personnel,
     print_agent,
     production,
     production_reads,
@@ -781,6 +782,9 @@ app.include_router(view_as.router)
 # «У-2»: the orders from Dnipro -- placed, corrected, shipped, with their papers.
 # Its own router under /api/v1/orders, see api/routers/orders.py.
 app.include_router(orders.router)
+# «И-6»: «Розподіл персоналу», the board for rank 5 and up. Its own router
+# under /api/v1/personnel, see api/routers/personnel.py.
+app.include_router(personnel.router)
 
 
 @app.get("/")

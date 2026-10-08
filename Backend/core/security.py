@@ -1324,3 +1324,27 @@ class RequireAnyPermission:
                 detail=f"Відмова в доступі. Потрібне право: {names}",
             )
         return user
+
+
+class RequireRank:
+    """A door by rank, not by a right: «И-6», 08.10.2026.
+
+    For a page that belongs to whoever stands at a rung of the ladder and to
+    nobody below it, whatever is ticked on their card -- the personnel board
+    is the shift lead's, the director's and the programmer's (batch «Х», the
+    owner's answer of 07.10.2026). A right would be one more tick in
+    «Права посади» that must never be ticked below rank 5; a rank cannot be
+    ticked.
+
+    Under view-as `get_current_user` answers the viewed person, so the door
+    reads the viewed person's rank -- the same rule as every other door.
+    """
+
+    def __init__(self, rank: int, refusal: str):
+        self.rank = rank
+        self.refusal = refusal
+
+    async def __call__(self, user: Worker = Depends(get_current_user)) -> Worker:
+        if role_rank(user.system_role) < self.rank:
+            raise HTTPException(status_code=403, detail=self.refusal)
+        return user

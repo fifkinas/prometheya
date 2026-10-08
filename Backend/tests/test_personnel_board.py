@@ -1,0 +1,484 @@
+"""
+«Розподіл персоналу» -- the personnel board («И-6», 08.10.2026).
+
+What is pinned here: the door is rank 5 and up and nothing else; the board
+reads as an empty version 0 until its first save creates the row, and a second
+first save meets the row and is told who saved it; the four board kinds, each
+rule with its sentence; a card's name and post are the server's copies, never
+the client's; a card already on the board survives its worker; the document
+cap; one journal line per person per ten minutes while every save moves the
+version; and `updated_at` -- which no save rewrote until now -- moves on the
+board and on the hall alike.
+"""
+
+import copy
+import os
+
+import pytest
+from sqlalchemy import select, text
+
+from api.routers.personnel import BOARD_REFUSAL
+from core.schemas import post_label
+from database.models import AdminActionLog, CanvasDocument
+from services import canvas_service
+
+pytestmark = pytest.mark.db
+
+API = "/api/v1/personnel/board"
+HALL_API = "/api/v1/production/hall"
+
+
+@pytest.fixture(autouse=True)
+def a_quiet_journal_window_is_forgotten():
+    """The throttle lives in Redis, which no test transaction rolls back."""
+    import redis as redis_sync
+
+    client = redis_sync.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
+    try:
+        for key in client.scan_iter("canvas_journal:*"):
+            client.delete(key)
+    finally:
+        client.close()
+    yield
+
+
+def person(worker_id: int, item_id: str = "p-1", **payload) -> dict:
+    return {
+        "id": item_id,
+        "kind": "person",
+        "x": 40,
+        "y": 40,
+        "w": 160,
+        "h": 80,
+        "z": 2,
+        "payload": {"worker_id": worker_id, **payload},
+    }
+
+
+FRAME = {
+    "id": "f-1",
+    "kind": "frame",
+    "x": 0,
+    "y": 0,
+    "w": 800,
+    "h": 400,
+    "z": 0,
+    "payload": {"label": "Пайка, зміна 1"},
+}
+NOTE = {
+    "id": "t-1",
+    "kind": "text",
+    "x": 0,
+    "y": 440,
+    "w": 320,
+    "h": 120,
+    "z": 1,
+    "payload": {"text": "Бригада А"},
+}
+TABLE = {
+    "id": "tb-1",
+    "kind": "table",
+    "x": 400,
+    "y": 440,
+    "w": 320,
+    "h": 160,
+    "z": 1,
+    "payload": {"rows": [["Стіл", "Хто"], ["s1_1", "Іваненко"]]},
+}
+
+
+async def board_version(db) -> int | None:
+    row = (
+        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == "personnel"))
+    ).scalar_one_or_none()
+    return None if row is None else row.version
+
+
+async def board_journal(db, name: str) -> list[str]:
+    return list(
+        (
+            await db.execute(
+                select(AdminActionLog.description).where(
+                    AdminActionLog.admin_name == name, AdminActionLog.action_type == "Розподіл"
+                )
+            )
+        ).scalars()
+    )
+
+
+async def partner_bundle(db) -> str:
+    return (
+        await db.execute(
+            text("SELECT default_role_code FROM specializations WHERE code = 'order_manager'")
+        )
+    ).scalar_one()
+
+
+# --------------------------------------------------------------------------
+# The door
+# --------------------------------------------------------------------------
+
+
+async def test_the_board_reads_as_an_empty_version_0_until_its_first_save(
+    client, db, make_worker, auth_cookie
+):
+    programmer = await make_worker("programmer")
+
+    resp = await client.get(API, headers=auth_cookie(programmer))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"] == {
+        "key": "personnel",
+        "version": 0,
+        "items": [],
+        "updated_by_name": None,
+        "updated_at": None,
+    }
+    assert await board_version(db) is None
+
+
+@pytest.mark.parametrize("role", ["shift_lead", "super_admin"])
+async def test_rank_5_and_up_open_the_board(client, make_worker, auth_cookie, role):
+    person_ = await make_worker(role)
+
+    resp = await client.get(API, headers=auth_cookie(person_))
+
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.parametrize("role", ["sub_admin", "senior", "worker"])
+@pytest.mark.parametrize(("method", "body"), [("GET", None), ("PUT", {"version": 0, "items": []})])
+async def test_below_rank_5_the_board_is_refused_with_the_sentence(
+    client, db, make_worker, auth_cookie, role, method, body
+):
+    person_ = await make_worker(role)
+
+    resp = await client.request(method, API, json=body, headers=auth_cookie(person_))
+
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == BOARD_REFUSAL
+    assert await board_version(db) is None
+
+
+async def test_a_ticked_right_does_not_open_the_board(client, make_worker, auth_cookie):
+    foreman = await make_worker(
+        "sub_admin", granted_permissions=["manage_system", "view_all_logs", "assign_roles"]
+    )
+
+    resp = await client.get(API, headers=auth_cookie(foreman))
+
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == BOARD_REFUSAL
+
+
+@pytest.mark.parametrize(("method", "body"), [("GET", None), ("PUT", {"version": 0, "items": []})])
+async def test_the_board_needs_a_session(client, method, body):
+    resp = await client.request(method, API, json=body)
+
+    assert resp.status_code == 401
+
+
+# --------------------------------------------------------------------------
+# The first save and the version lock
+# --------------------------------------------------------------------------
+
+
+async def test_the_first_save_creates_the_board_at_version_1_and_journals_it(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    welder = await make_worker("worker", full_name="Зварюк Петро", specialization="welder")
+
+    resp = await client.put(
+        API,
+        json={"version": 0, "items": [FRAME, person(welder.id), NOTE, TABLE]},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["key"] == "personnel"
+    assert data["version"] == 1
+    assert data["updated_by_name"] == lead.full_name
+    assert data["updated_at"] is not None
+    assert [item["id"] for item in data["items"]] == ["f-1", "p-1", "t-1", "tb-1"]
+    assert await board_version(db) == 1
+    assert await board_journal(db, lead.full_name) == [
+        "Змінив дошку розподілу персоналу: версія 1, людей 1, рамок 1, текстів 1, таблиць 1"
+    ]
+
+
+async def test_a_second_first_save_meets_the_row_and_names_who_saved(
+    client, db, make_worker, auth_cookie
+):
+    first = await make_worker("shift_lead")
+    second = await make_worker("super_admin")
+
+    await client.put(API, json={"version": 0, "items": [FRAME]}, headers=auth_cookie(first))
+    late = await client.put(API, json={"version": 0, "items": [NOTE]}, headers=auth_cookie(second))
+
+    assert late.status_code == 409, late.text
+    body = late.json()
+    assert body["code"] == "stale_version"
+    assert body["detail"].startswith(f"Дошку вже зберіг {first.full_name} о ")
+    assert "(версія 1). Ваші зміни не записано" in body["detail"]
+    stored = (await client.get(API, headers=auth_cookie(second))).json()["data"]
+    assert [item["id"] for item in stored["items"]] == ["f-1"]
+
+
+async def test_a_save_over_a_board_that_was_never_made_is_refused(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+
+    resp = await client.put(API, json={"version": 3, "items": []}, headers=auth_cookie(lead))
+
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "stale_version"
+    assert resp.json()["detail"] == canvas_service.BOARD_GONE
+    assert await board_version(db) is None
+
+
+async def test_every_save_moves_the_version_and_the_journal_keeps_one_line_per_ten_minutes(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+
+    one = await client.put(API, json={"version": 0, "items": [FRAME]}, headers=auth_cookie(lead))
+    two = await client.put(
+        API, json={"version": 1, "items": [FRAME, NOTE]}, headers=auth_cookie(lead)
+    )
+
+    assert one.status_code == 200, one.text
+    assert two.status_code == 200, two.text
+    assert two.json()["data"]["version"] == 2
+    assert await board_journal(db, lead.full_name) == [
+        "Змінив дошку розподілу персоналу: версія 1, людей 0, рамок 1, текстів 0, таблиць 0"
+    ]
+
+
+async def test_updated_at_moves_with_every_save(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+
+    one = await client.put(API, json={"version": 0, "items": [FRAME]}, headers=auth_cookie(lead))
+    two = await client.put(API, json={"version": 1, "items": [NOTE]}, headers=auth_cookie(lead))
+
+    assert one.json()["data"]["updated_at"] < two.json()["data"]["updated_at"]
+
+
+async def test_a_hall_save_rewrites_updated_at_too(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    hall = (
+        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == "hall"))
+    ).scalar_one()
+    before = hall.updated_at
+
+    resp = await client.put(
+        HALL_API, json={"version": hall.version, "items": []}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    await db.refresh(hall)
+    assert hall.updated_at > before
+
+
+# --------------------------------------------------------------------------
+# The kinds
+# --------------------------------------------------------------------------
+
+
+async def test_a_card_carries_the_servers_name_and_post_never_the_clients(
+    client, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    welder = await make_worker("worker", full_name="Зварюк Петро", specialization="welder")
+    forged = person(welder.id, name_copy="Директор", post_copy="Програміст", colour="red")
+
+    resp = await client.put(API, json={"version": 0, "items": [forged]}, headers=auth_cookie(lead))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["items"][0]["payload"] == {
+        "worker_id": welder.id,
+        "name_copy": "Зварюк Петро",
+        "post_copy": post_label("welder"),
+    }
+
+
+async def test_an_unknown_worker_is_refused(client, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+
+    resp = await client.put(
+        API, json={"version": 0, "items": [person(2_000_000)]}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == (
+        "Працівника з карткою №2000000 немає в базі — оновіть сторінку."
+    )
+
+
+async def test_an_external_partner_is_refused(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    partner = await make_worker(
+        await partner_bundle(db), full_name="Партнер Із Дніпра", specialization="order_manager"
+    )
+
+    resp = await client.put(
+        API, json={"version": 0, "items": [person(partner.id)]}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "Партнер Із Дніпра — зовнішній партнер, не працівник заводу."
+
+
+async def test_one_person_twice_is_refused(client, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    welder = await make_worker("worker", full_name="Зварюк Петро")
+
+    resp = await client.put(
+        API,
+        json={"version": 0, "items": [person(welder.id, "p-1"), person(welder.id, "p-2")]},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "Зварюк Петро уже на дошці."
+
+
+async def test_an_archived_person_may_stand_on_the_board(client, make_worker, auth_cookie):
+    from core.timeutils import now_kyiv
+
+    lead = await make_worker("shift_lead")
+    gone = await make_worker("worker", full_name="Звільнений Іван", archived_at=now_kyiv())
+
+    resp = await client.put(
+        API, json={"version": 0, "items": [person(gone.id)]}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["items"][0]["payload"]["name_copy"] == "Звільнений Іван"
+
+
+async def test_a_card_already_on_the_board_survives_its_worker(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    welder = await make_worker("worker", full_name="Зварюк Петро", specialization="welder")
+    first = await client.put(
+        API, json={"version": 0, "items": [person(welder.id)]}, headers=auth_cookie(lead)
+    )
+    stored = first.json()["data"]["items"]
+    await db.delete(welder)
+    await db.flush()
+
+    again = await client.put(API, json={"version": 1, "items": stored}, headers=auth_cookie(lead))
+
+    assert again.status_code == 200, again.text
+    assert again.json()["data"]["items"][0]["payload"] == stored[0]["payload"]
+
+
+async def test_a_note_keeps_its_lines_and_drops_the_padding(client, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    note = copy.deepcopy(NOTE)
+    note["payload"]["text"] = "\n  Бригада   А  \r\n\n\n\n  пайка,  ряд 2 \n\n"
+
+    resp = await client.put(API, json={"version": 0, "items": [note]}, headers=auth_cookie(lead))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["items"][0]["payload"] == {"text": "Бригада А\n\nпайка, ряд 2"}
+
+
+async def test_a_table_is_padded_to_its_widest_row(client, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    table = copy.deepcopy(TABLE)
+    table["payload"]["rows"] = [["Стіл", "Хто", "Коли"], ["s1_1"], [None, "  Іваненко  "]]
+
+    resp = await client.put(API, json={"version": 0, "items": [table]}, headers=auth_cookie(lead))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["items"][0]["payload"] == {
+        "rows": [["Стіл", "Хто", "Коли"], ["s1_1", "", ""], ["", "Іваненко", ""]]
+    }
+
+
+def broken(item: dict, field: str, value) -> dict:
+    copied = copy.deepcopy(item)
+    copied["payload"][field] = value
+    return copied
+
+
+CAPS = "таблиця — до 20 рядків і 10 стовпців, комірка до 200 знаків"
+
+
+@pytest.mark.parametrize(
+    ("item", "why"),
+    [
+        (broken(NOTE, "text", "т" * 2001), "«text» довший за 2000 символів"),
+        (broken(NOTE, "text", "  \n "), "немає «text»"),
+        (broken(FRAME, "label", ""), "немає «label»"),
+        (broken(TABLE, "rows", []), "«rows» має бути непорожнім списком рядків"),
+        (broken(TABLE, "rows", [["а"]] * 21), CAPS),
+        (broken(TABLE, "rows", [["а"] * 11]), CAPS),
+        (broken(TABLE, "rows", [["я" * 201]]), CAPS),
+        (broken(TABLE, "rows", [[7]]), "комірка таблиці має бути текстом"),
+        (broken(person(1), "worker_id", "1"), "«worker_id» має бути цілим числом"),
+        ({**FRAME, "kind": "zone"}, "невідомий вид «zone»"),
+    ],
+)
+async def test_each_board_rule_is_refused_with_its_sentence(
+    client, db, make_worker, auth_cookie, item, why
+):
+    lead = await make_worker("shift_lead")
+
+    resp = await client.put(
+        API, json={"version": 0, "items": [FRAME, item]}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == f"Елемент №2 дошки має неправильну будову: {why}."
+    assert await board_version(db) is None
+
+
+async def test_the_board_must_be_a_list(client, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+
+    resp = await client.put(
+        API, json={"version": 0, "items": {"frame": FRAME}}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "Дошка має надійти списком елементів."
+
+
+async def test_a_board_over_a_megabyte_is_refused(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    full = [["я" * 200] * 10] * 20
+    tables = [
+        {**TABLE, "id": f"tb-{n}", "payload": {"rows": copy.deepcopy(full)}} for n in range(15)
+    ]
+
+    resp = await client.put(API, json={"version": 0, "items": tables}, headers=auth_cookie(lead))
+
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"].startswith("Дошка завелика: ")
+    assert resp.json()["detail"].endswith(" КБ понад 1 МБ — зменшіть таблиці або тексти.")
+    assert await board_version(db) is None
+
+
+async def test_the_hall_refuses_a_person_card(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    welder = await make_worker("worker")
+    hall = (
+        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == "hall"))
+    ).scalar_one()
+
+    resp = await client.put(
+        HALL_API,
+        json={"version": hall.version, "items": [person(welder.id)]},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == (
+        "Елемент №1 схеми має неправильну будову: невідомий вид «person»."
+    )
