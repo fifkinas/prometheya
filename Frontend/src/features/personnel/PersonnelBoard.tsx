@@ -5,6 +5,7 @@ import { ArrowLeft, Maximize, Minus, Plus, UserPlus } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
 import { ApiError } from '@/api/client';
+import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
 import {
     personnelApi,
     type PersonnelBoard as Board,
@@ -13,6 +14,7 @@ import {
 import { personnelKeys } from '@/api/queryKeys';
 import { Button, FullScreenLoader, Skeleton } from '@/components/ui';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
+import { resolveAttendanceStatus } from '@/features/control-panel/sections/director.utils';
 import { kyivDayClock } from '@/features/control-panel/sections/production/kyivClock';
 import HallCanvas from '@/features/hall/HallCanvas';
 import {
@@ -27,12 +29,24 @@ import {
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
+import { usePersistentState } from '@/hooks/usePersistentState';
+import { todayKyivISO } from '@/lib/date';
 import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
 import BoardItemView from './BoardItemView';
 import { createAutosave, type SaveStatus } from './boardAutosave';
 import PersonnelInspector from './PersonnelInspector';
 import PersonnelPicker from './PersonnelPicker';
-import { makeTable, makeText, pickerGroups, placePerson, SIZES } from './personnelCodes';
+import {
+    attendanceLine,
+    firstPlaceIn,
+    frameCounts,
+    makeFrame,
+    makeTable,
+    makeText,
+    pickerGroups,
+    placePerson,
+    SIZES,
+} from './personnelCodes';
 
 /** The server's own refusal (`personnel.BOARD_REFUSAL`), said before a request is made. */
 export const BOARD_REFUSAL =
@@ -42,6 +56,11 @@ const CANVAS_LABEL =
     'Дошка розподілу персоналу. Стрілки пересувають вибране, Delete прибирає його з дошки, Escape знімає вибір.';
 
 const NO_ITEMS: PersonnelItem[] = [];
+
+/** How often today's marks are read again while the board is open. */
+const ATTENDANCE_POLL_MS = 60_000;
+
+const NO_MARKS: LiveAttendanceRow[] = [];
 
 /** Where the camera starts on an empty board: the first cell in the corner. */
 const START_VIEW: HallView = { x: -GRID, y: -GRID, scale: 1 };
@@ -67,7 +86,8 @@ interface Draft {
  * saver's name, and nothing more is sent until the newer one is loaded.
  */
 export default function PersonnelBoard() {
-    const { isLoading, isReady, rank, role } = useManagementSession('access_control_panel');
+    const { isLoading, isReady, rank, role, permissions } =
+        useManagementSession('access_control_panel');
 
     if (isLoading || !isReady) return <FullScreenLoader />;
     if (rankOf(rank, role) < SUPERVISOR_RANK) {
@@ -79,10 +99,12 @@ export default function PersonnelBoard() {
             </Page>
         );
     }
-    return <BoardScreen />;
+    // Rank 5 and up hold the roster's right by the bundle rule; a custom bundle
+    // without it gets the board without the marks rather than a 403 a minute.
+    return <BoardScreen seesAttendance={permissions.includes('view_all_logs')} />;
 }
 
-function BoardScreen() {
+function BoardScreen({ seesAttendance }: { seesAttendance: boolean }) {
     const queryClient = useQueryClient();
     const board = useQuery({
         queryKey: personnelKeys.board(),
@@ -91,6 +113,16 @@ function BoardScreen() {
     });
     const roster = useStaffQuery();
     const postLabel = useSpecLabels();
+    // The roster's own «Показати чернетки», read and never written here: a
+    // draft mark reads on the board exactly as it reads on «Персонал та явка».
+    const [showDrafts] = usePersistentState<boolean>('director_show_drafts', false);
+    const day = todayKyivISO();
+    const marks = useQuery({
+        queryKey: personnelKeys.attendance(day, showDrafts),
+        queryFn: () => directorApi.getLiveAttendance(day, showDrafts),
+        enabled: seesAttendance,
+        refetchInterval: ATTENDANCE_POLL_MS,
+    });
 
     const [draft, setDraft] = useState<Draft | null>(null);
     const [status, setStatus] = useState<SaveStatus>({ kind: 'clean' });
@@ -176,6 +208,14 @@ function BoardScreen() {
         () => pickerGroups(roster.data ?? [], items, postLabel, query),
         [roster.data, items, postLabel, query],
     );
+    const marksById = useMemo(
+        () =>
+            new Map<number, LiveAttendanceRow>(
+                (marks.data ?? NO_MARKS).map((row) => [row.worker_id, row]),
+            ),
+        [marks.data],
+    );
+    const counts = useMemo(() => frameCounts(items), [items]);
     const selected = items.find((item) => item.id === selectedId) ?? null;
     const memberOf = (item: PersonnelItem) =>
         typeof item.payload.worker_id === 'number'
@@ -190,6 +230,21 @@ function BoardScreen() {
         setDraft({ base, items: updated });
         autosave.change(updated, base);
     };
+    const lineOf = (item: PersonnelItem, member: StaffMember | undefined) => {
+        if (item.kind !== 'person' || !member || !marks.isSuccess) return undefined;
+        return attendanceLine(
+            resolveAttendanceStatus(marksById.get(member.id)),
+            member.is_management === true,
+        );
+    };
+
+    /** A frame picked is where the next card goes: its first place, under its name. */
+    const select = (id: string | null) => {
+        setSelectedId(id);
+        const frameItem = id ? items.find((item) => item.id === id) : undefined;
+        if (frameItem?.kind === 'frame') setPoint(firstPlaceIn(frameItem));
+    };
+
     const patch = (item: PersonnelItem) =>
         change((current) => current.map((existing) => (existing.id === item.id ? item : existing)));
     const remove = (id: string) => {
@@ -220,6 +275,8 @@ function BoardScreen() {
         change((current) => [...current, made]);
         setPicking(false);
         setSelectedId(made.id);
+        // A new frame is where the brigade goes next.
+        if (made.kind === 'frame') setPoint(firstPlaceIn(made));
     };
 
     const reloadNewer = async () => {
@@ -318,6 +375,19 @@ function BoardScreen() {
                 >
                     Таблиця
                 </Button>
+                <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={stale}
+                    onClick={() => addDrawn(makeFrame)}
+                >
+                    Рамка
+                </Button>
+                {marks.isError && (
+                    <span className="text-xs text-danger">
+                        Явку на сьогодні не прочитано: {stationErrorText(marks.error)}
+                    </span>
+                )}
             </div>
 
             {stale && (
@@ -346,18 +416,23 @@ function BoardScreen() {
                         editable={!stale}
                         view={view}
                         onView={setCamera}
-                        onSelect={setSelectedId}
+                        onSelect={select}
                         onChange={patch}
                         onPoint={(x, y) => setPoint({ x, y })}
                         onRemove={remove}
-                        renderItem={(item) => (
-                            <BoardItemView
-                                item={item}
-                                member={memberOf(item)}
-                                rosterLoaded={roster.isSuccess}
-                                postLabel={postLabel}
-                            />
-                        )}
+                        renderItem={(item) => {
+                            const member = memberOf(item);
+                            return (
+                                <BoardItemView
+                                    item={item}
+                                    member={member}
+                                    rosterLoaded={roster.isSuccess}
+                                    postLabel={postLabel}
+                                    attendance={lineOf(item, member)}
+                                    count={counts.get(item.id)}
+                                />
+                            );
+                        }}
                         label={CANVAS_LABEL}
                         idPrefix="canvas-personnel"
                     />
@@ -402,10 +477,10 @@ function BoardScreen() {
                 >
                     {panel ?? (
                         <p className="m-0 text-sm text-ink-muted">
-                            Клацніть на порожньому місці — туди стане наступна картка. Тягніть
-                            картку, щоб пересунути, квадрат у куті — щоб змінити розмір. Стрілки
-                            пересувають вибране, Delete прибирає його з дошки. Дошка зберігається
-                            сама.
+                            Клацніть на порожньому місці або на рамці — туди стане наступна картка.
+                            Тягніть картку, щоб пересунути, квадрат у куті — щоб змінити розмір.
+                            Рамка рахує людей, чиї картки стоять у ній. Стрілки пересувають вибране,
+                            Delete прибирає його з дошки. Дошка зберігається сама.
                         </p>
                     )}
                 </aside>

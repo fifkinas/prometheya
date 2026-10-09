@@ -597,4 +597,6 @@ export const catalogKeys = {
 export const personnelKeys = {
     all: ['personnel'] as const,
     board: () => ['personnel', 'board'] as const,
+    /** Today's marks on the board's cards («И-6c»): the same read as the panel's roster. */
+    attendance: (day: string, drafts: boolean) => ['personnel', 'attendance', day, drafts] as const,
 };

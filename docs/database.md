@@ -1864,8 +1864,11 @@ without a place; the owner kept the hall in «СХЕМА ЗАЛУ НАРЯД.xls
 
 - **`canvas_documents`** — one row per drawing, `doc_key` a slug
   (`uq_canvas_documents_key`, `ck_canvas_documents_key`: `^[a-z][a-z0-9_]{0,31}$`).
-  `hall` is seeded empty by the migration; И-6's personnel canvas becomes a
-  second key when it is built.
+  `hall` is seeded empty by the migration; `personnel` («Розподіл персоналу»,
+  И-6, 08.10.2026) is the second key, with no migration — its row is created
+  by the first save and never by a read (a missing row reads as an empty
+  version 0), and its items (`person`, `frame`, `text`, `table`) keep their own
+  rules in `canvas_service`'s `personnel` profile.
 - **`items`** (JSONB NOT NULL, default `[]`, `ck_canvas_documents_items`: an
   array) — the whole drawing, `{id, kind, x, y, w, h, z, payload}` per item, in
   pixels of the constructor's 40 px grid. One document rather than a row per

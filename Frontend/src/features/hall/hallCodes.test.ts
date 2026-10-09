@@ -128,6 +128,19 @@ describe('geometry', () => {
         expect(drawingOrder([a, b, c]).map((i) => i.id)).toEqual(['b', 'a', 'c']);
     });
 
+    it('draws a personnel frame under every card whatever its z, frames among themselves by z', () => {
+        const card = { ...box, id: 'person-1', kind: 'person', z: -5 };
+        const high = { ...box, id: 'frame-1', kind: 'frame', z: 9 };
+        const low = { ...box, id: 'frame-2', kind: 'frame', z: 1 };
+        const zone = { ...box, id: 'zone-1', kind: 'zone', z: 4 };
+        expect(drawingOrder([card, high, low, zone]).map((i) => i.id)).toEqual([
+            'frame-2',
+            'frame-1',
+            'person-1',
+            'zone-1',
+        ]);
+    });
+
     it('brings to the front and sends to the back of everything else', () => {
         const list = [
             { ...box, id: 'a', z: 0 },

@@ -104,11 +104,23 @@ export function zoneAt(items: readonly HallItem[], x: number, y: number): HallIt
     return null;
 }
 
-/** Items bottom to top: by `z`, and by list order within one `z`. */
+/**
+ * The kinds drawn under everything else whatever their `z`: the personnel
+ * board's frame («И-6»). A frame brought to the front would lay its grab
+ * area over every card inside it, and nothing in it could be picked up again.
+ * The hall's zone is not here: the hall keeps the order it always had.
+ */
+const BACKGROUND_KINDS: ReadonlySet<string> = new Set(['frame']);
+
+const layerOf = (item: CanvasItem) => (BACKGROUND_KINDS.has(item.kind) ? 0 : 1);
+
+/** Items bottom to top: frames first, then by `z`, and by list order within one `z`. */
 export function drawingOrder<T extends CanvasItem>(items: readonly T[]): T[] {
     return items
         .map((item, index) => ({ item, index }))
-        .sort((a, b) => a.item.z - b.item.z || a.index - b.index)
+        .sort(
+            (a, b) => layerOf(a.item) - layerOf(b.item) || a.item.z - b.item.z || a.index - b.index,
+        )
         .map(({ item }) => item);
 }
 

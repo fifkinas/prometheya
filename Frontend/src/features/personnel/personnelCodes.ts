@@ -1,6 +1,10 @@
 import type { StaffMember } from '@/api/admin.api';
 import type { PersonnelItem, PersonnelItemKind } from '@/api/personnel.api';
-import { GRID, newItemId, snap } from '@/features/hall/hallCodes';
+import {
+    formatTime,
+    type AttendanceStatus,
+} from '@/features/control-panel/sections/director.utils';
+import { GRID, newItemId, snap, SNAP } from '@/features/hall/hallCodes';
 import { compareWorkers } from '@/lib/roles';
 
 /**
@@ -83,6 +87,99 @@ export function makeTable(x: number, y: number, items: readonly PersonnelItem[])
                 ['', '', ''],
             ],
         },
+    };
+}
+
+export const NEW_FRAME = 'Нова рамка';
+
+/**
+ * A frame goes under everything already on the board: it groups the cards
+ * dragged into it and is never drawn over them (`drawingOrder` keeps frames
+ * at the bottom whatever their `z`; the low `z` only orders frames among
+ * themselves).
+ */
+export function makeFrame(x: number, y: number, items: readonly PersonnelItem[]): PersonnelItem {
+    return {
+        id: newItemId('frame', items),
+        kind: 'frame',
+        ...cornerFor('frame', x, y),
+        z: Math.min(0, ...items.map((item) => item.z)) - 1,
+        payload: { label: NEW_FRAME },
+    };
+}
+
+/** True when the item's centre lies inside the frame, its border included. */
+export function insideFrame(frame: PersonnelItem, item: PersonnelItem): boolean {
+    const cx = item.x + item.w / 2;
+    const cy = item.y + item.h / 2;
+    return cx >= frame.x && cx <= frame.x + frame.w && cy >= frame.y && cy <= frame.y + frame.h;
+}
+
+/**
+ * «У рамці: N» for every frame: the person cards whose centre lies inside it.
+ *
+ * Counted on every change and never stored, so a card dragged across a border
+ * moves the number at once. A card inside two overlapping frames counts in
+ * both — it stands in both groups as drawn.
+ */
+export function frameCounts(items: readonly PersonnelItem[]): Map<string, number> {
+    const people = items.filter((item) => item.kind === 'person');
+    const counts = new Map<string, number>();
+    for (const frame of items) {
+        if (frame.kind !== 'frame') continue;
+        counts.set(frame.id, people.filter((person) => insideFrame(frame, person)).length);
+    }
+    return counts;
+}
+
+/**
+ * Where the next card goes once a frame is picked: the frame's first place,
+ * under its name. The page then stacks the next ones beneath it, so a brigade
+ * picked with the frame selected lands inside the frame as a column.
+ */
+export function firstPlaceIn(frame: PersonnelItem): { x: number; y: number } {
+    return {
+        x: frame.x + SNAP + SIZES.person.w / 2,
+        y: frame.y + GRID + SIZES.person.h / 2,
+    };
+}
+
+/** One person's mark for today as the card says it, and the dot's colour. */
+export interface AttendanceLine {
+    text: string;
+    dot: string;
+    /** From a shift still in draft: shown only while «Показати чернетки» is on. */
+    preliminary: boolean;
+}
+
+/**
+ * The card's line under the post: here with the hours so far, away with the
+ * reason, or not marked yet. The words and the colours are the roster's
+ * («Персонал та явка»), so one person reads the same on both screens; only
+ * «Без відмітки» differs from the roster's «Не починав», because the board
+ * is read before a shift as often as during one.
+ */
+export function attendanceLine(status: AttendanceStatus, isManagement = false): AttendanceLine {
+    const preliminary = status.isPreliminary;
+    if (status.kind === 'present') {
+        const worked = status.hours > 0 || status.minutes > 0;
+        return {
+            text: worked ? `На зміні · ${formatTime(status.hours, status.minutes)}` : 'На зміні',
+            dot: status.isStandard ? 'bg-success' : 'bg-accent',
+            preliminary,
+        };
+    }
+    if (status.kind === 'absent') {
+        return {
+            text: status.reason?.label ?? 'Прогул',
+            dot: status.reason?.dot ?? 'bg-danger',
+            preliminary,
+        };
+    }
+    return {
+        text: isManagement ? 'Не потребує відмітки' : 'Без відмітки',
+        dot: 'bg-line-strong',
+        preliminary: false,
     };
 }
 

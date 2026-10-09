@@ -3,11 +3,21 @@ import { describe, expect, it } from 'vitest';
 import type { StaffMember } from '@/api/admin.api';
 import type { PersonnelItem } from '@/api/personnel.api';
 import {
+    findAbsenceReason,
+    type AttendanceStatus,
+} from '@/features/control-panel/sections/director.utils';
+import {
     addColumn,
     addRow,
+    attendanceLine,
     canAddColumn,
     canAddRow,
+    firstPlaceIn,
+    frameCounts,
+    insideFrame,
+    makeFrame,
     makeTable,
+    NEW_FRAME,
     makeText,
     pickerGroups,
     placePerson,
@@ -135,5 +145,120 @@ describe('the table', () => {
         const rows = removeColumn(removeRow([['a']]));
 
         expect(rows).toEqual([['a']]);
+    });
+});
+
+const frameAt = (id: string, x: number, y: number, w = 480, h = 320): PersonnelItem => ({
+    id,
+    kind: 'frame',
+    x,
+    y,
+    w,
+    h,
+    z: -1,
+    payload: { label: 'Пайка' },
+});
+
+const cardAt = (workerId: number, x: number, y: number): PersonnelItem => ({
+    ...onBoard(workerId),
+    x,
+    y,
+});
+
+describe('a frame and its count', () => {
+    it('goes under everything already on the board, named', () => {
+        const frame = makeFrame(400, 300, [onBoard(1, -3), onBoard(2, 6)]);
+
+        expect(frame).toMatchObject({
+            kind: 'frame',
+            w: SIZES.frame.w,
+            h: SIZES.frame.h,
+            z: -4,
+            payload: { label: NEW_FRAME },
+        });
+        expect(frame.id).toBe('frame-1');
+    });
+
+    it('counts a card by its centre, the border included', () => {
+        const frame = frameAt('frame-1', 0, 0);
+
+        // Centre (80, 40): inside.
+        expect(insideFrame(frame, cardAt(1, 0, 0))).toBe(true);
+        // Centre (480, 320): on the corner, still inside.
+        expect(insideFrame(frame, cardAt(2, 400, 280))).toBe(true);
+        // Half the card over the right border, centre (500, 40): outside.
+        expect(insideFrame(frame, cardAt(3, 420, 0))).toBe(false);
+    });
+
+    it('counts only person cards, and a card in two overlapping frames in both', () => {
+        const items: PersonnelItem[] = [
+            frameAt('frame-1', 0, 0),
+            frameAt('frame-2', 200, 0),
+            cardAt(1, 220, 20),
+            cardAt(2, 20, 20),
+            { ...cardAt(3, 40, 120), id: 'text-1', kind: 'text', payload: { text: 'x' } },
+            cardAt(4, 2000, 2000),
+        ];
+
+        const counts = frameCounts(items);
+
+        expect(counts.get('frame-1')).toBe(2);
+        expect(counts.get('frame-2')).toBe(1);
+        expect(counts.has('person-1')).toBe(false);
+    });
+
+    it('aims the next card at the frame’s first place, under its name', () => {
+        const frame = frameAt('frame-1', 400, 200);
+        const at = firstPlaceIn(frame);
+        const card = placePerson(9, at.x, at.y, [frame]);
+
+        expect(card).toMatchObject({ x: 420, y: 240 });
+        expect(insideFrame(frame, card)).toBe(true);
+    });
+});
+
+const status = (over: Partial<AttendanceStatus>): AttendanceStatus => ({
+    kind: 'unmarked',
+    mark: null,
+    reason: null,
+    foreman: null,
+    markedAt: null,
+    commentTip: null,
+    hours: 0,
+    minutes: 0,
+    isStandard: false,
+    isPreliminary: false,
+    ...over,
+});
+
+describe('today’s mark on a card', () => {
+    it('says here with the hours so far, or here alone before the first minute', () => {
+        expect(attendanceLine(status({ kind: 'present', hours: 2, minutes: 15 }))).toEqual({
+            text: 'На зміні · 2г 15хв',
+            dot: 'bg-accent',
+            preliminary: false,
+        });
+        expect(attendanceLine(status({ kind: 'present', isStandard: true })).text).toBe('На зміні');
+        expect(attendanceLine(status({ kind: 'present', isStandard: true })).dot).toBe(
+            'bg-success',
+        );
+    });
+
+    it('says away with the reason, the roster’s colour, and the draft flag', () => {
+        const sick = attendanceLine(
+            status({
+                kind: 'absent',
+                reason: findAbsenceReason('sick') ?? null,
+                isPreliminary: true,
+            }),
+        );
+
+        expect(sick).toEqual({ text: 'Лікарняний', dot: 'bg-info', preliminary: true });
+        expect(attendanceLine(status({ kind: 'absent' })).text).toBe('Прогул');
+    });
+
+    it('says not marked, and needs no mark for management', () => {
+        expect(attendanceLine(status({})).text).toBe('Без відмітки');
+        expect(attendanceLine(status({}), true).text).toBe('Не потребує відмітки');
     });
 });

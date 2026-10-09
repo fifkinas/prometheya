@@ -3,6 +3,7 @@ import type { PersonnelItem } from '@/api/personnel.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { Avatar } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
+import type { AttendanceLine } from './personnelCodes';
 
 interface BoardItemViewProps {
     item: PersonnelItem;
@@ -11,6 +12,10 @@ interface BoardItemViewProps {
     /** False while the roster is loading or failed: «not in the list» cannot be said yet. */
     rosterLoaded: boolean;
     postLabel: (code: string) => string;
+    /** Today's mark on a person card; absent while the attendance read is not in. */
+    attendance?: AttendanceLine | undefined;
+    /** A frame's «У рамці: N». */
+    count?: number | undefined;
 }
 
 /**
@@ -21,13 +26,16 @@ interface BoardItemViewProps {
  * the panel already holds, so a renamed person reads right the moment the
  * roster does; the copies the server stored at the last save are the
  * fallback, and a card whose worker is no longer on the books is drawn muted
- * with the reason rather than left looking like everybody else.
+ * with the reason rather than left looking like everybody else. Under the
+ * post, today's mark — the one fact a director checks before moving a card.
  */
 export default function BoardItemView({
     item,
     member,
     rosterLoaded,
     postLabel,
+    attendance,
+    count,
 }: BoardItemViewProps) {
     const p = item.payload;
     switch (item.kind) {
@@ -56,6 +64,18 @@ export default function BoardItemView({
                         <p className="m-0 truncate text-sm font-semibold">{shortenName(name)}</p>
                         {post && <p className="m-0 truncate text-xs text-ink-muted">{post}</p>}
                         {gone && <p className="m-0 truncate text-xs">немає в списку працівників</p>}
+                        {!gone && attendance && (
+                            <p className="m-0 flex items-center gap-1.5 truncate text-xs font-semibold text-ink-muted">
+                                <span
+                                    aria-hidden="true"
+                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${attendance.dot}`}
+                                />
+                                {attendance.text}
+                                {attendance.preliminary && (
+                                    <span className="font-normal text-accent-text">попередньо</span>
+                                )}
+                            </p>
+                        )}
                     </div>
                 </div>
             );
@@ -89,8 +109,13 @@ export default function BoardItemView({
             );
         case 'frame':
             return (
-                <div className="h-full w-full rounded-md border-2 border-dashed border-line-strong px-3 py-2">
-                    <span className="text-sm font-semibold text-ink-muted">{p.label}</span>
+                <div className="flex h-full w-full items-baseline gap-3 rounded-md border-2 border-dashed border-line-strong px-3 py-2">
+                    <span className="truncate text-sm font-semibold text-ink-muted">{p.label}</span>
+                    {count !== undefined && (
+                        <span className="shrink-0 text-xs tabular-nums text-ink-subtle">
+                            {count > 0 ? `У рамці: ${count}` : 'Порожня'}
+                        </span>
+                    )}
                 </div>
             );
     }

@@ -1206,6 +1206,10 @@ This is a **reversal of the original strictly-below-everywhere design**, which l
 
 The power is mutual and has no undo short of database access. `tests/test_role_changes.py`, `tests/test_worker_removal.py`, `tests/test_specializations.py`.
 
+### A door by rank: «Розподіл персоналу» («И-6», 08.10.2026)
+
+`core/security.RequireRank(rank, refusal)` is the third kind of gate beside `RequirePermission` and `RequireAnyPermission`: it refuses below a rung of the ladder whatever is ticked on the card, with the sentence it is given, and `tests/test_route_gates.py` counts it as a gate. One page uses it — the personnel board, `GET` and `PUT /api/v1/personnel/board` (`api/routers/personnel.py`), both behind `RequireRank(SUPERVISOR_RANK, BOARD_REFUSAL)`: «Керівник зміни», «Директор» and «Програміст», the owner's answer of 07.10.2026 (Batch Х, question 1 — the plan had said rank 6). A right would be one more tick in «Права посади» that must never be ticked below rank 5; a rank cannot be ticked, so there is no permission, no seed and no migration. Under view-as the door reads the viewed person's rank, as every door does. The save has its own bucket, `personnel_save`, 300 per 600 s per cookie subject — the plant reaches the server from one address. The page says the same refusal before it asks anything (`PersonnelBoard.BOARD_REFUSAL` is the server's sentence word for word), and «Мій профіль» shows the link from rank 5 only. The cards' marks for today read the roster's `GET /director/shifts/live-attendance` under `VIEW_ALL_LOGS`, which rank 5 and up hold by the bundle rule; a bundle without it gets the board without the marks, and the page does not ask. `tests/test_personnel_board.py`.
+
 ### Two doors onto one field: the post editor («Р-15», 24.09.2026)
 
 `PUT /admin/worker/{id}/specialization` is the one route in the system behind

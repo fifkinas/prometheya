@@ -26,6 +26,7 @@ useful fact about it, so it comes first in the clause.
 - `Frontend/src/features/foreman` — the foreman's shift, roster and battery queries and mutations, no screens of its own — `foremanQueries`, `foremanMutations`
 - `Frontend/src/features/hall` — «Схема залу», the hall plan: tables where they stand and who sits at them, arranged by whoever manages the floor — `HallPlan`, `HallCanvas`, `hallCodes`
 - `Frontend/src/features/instructions` — the instruction knowledge base as a worker and a station read it — `InstructionsViewer`, `InstructionBody`, `EmbeddedInstructions`
+- `Frontend/src/features/personnel` — «Розподіл персоналу», the board of people for rank 5 and up: cards with today's mark, frames that count the cards inside, notes and tables, saved by itself — `PersonnelBoard`, `boardAutosave.createAutosave`, `personnelCodes` (`frameCounts`, `attendanceLine`, `pickerGroups`), `PersonnelInspector`, `PersonnelPicker`
 - `Frontend/src/features/production` — pure labels and row state shared by every production screen — `stageLabels`, `unitRowState`, `printerLine`; «до норми» in words `normClock.clockLines`, `boardCell`, `segmentText` («У-5»); refused scans in words `refusals.refusalLine` («СК-2»)
 - `Frontend/src/features/profile` — «Мій профіль», which any signed-in person opens about themselves — `MyProfileModal`, `DevicesPanel`, `NotificationsPanel`
 - `Frontend/src/features/staff` — the HR panels inside the control panel: register, archive, print for somebody — `RegisterWorkerPanel`, `ArchivedWorkersPanel`, `PrintPanel`

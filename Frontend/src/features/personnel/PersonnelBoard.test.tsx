@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { StaffMember } from '@/api/admin.api';
 import { ApiError } from '@/api/client';
+import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
 import {
     personnelApi,
     type PersonnelBoard as Board,
@@ -13,12 +14,17 @@ import {
 } from '@/api/personnel.api';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
+import { todayKyivISO } from '@/lib/date';
 import { AUTOSAVE_DEBOUNCE_MS } from './boardAutosave';
 import PersonnelBoard, { BOARD_REFUSAL } from './PersonnelBoard';
 
 vi.mock('@/api/personnel.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/personnel.api')>();
     return { ...actual, personnelApi: { getBoard: vi.fn(), saveBoard: vi.fn() } };
+});
+vi.mock('@/api/director.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/director.api')>();
+    return { ...actual, directorApi: { getLiveAttendance: vi.fn() } };
 });
 vi.mock('@/features/auth/hooks/useManagementSession', () => ({ useManagementSession: vi.fn() }));
 vi.mock('@/features/staff/api/staffQueries', () => ({ useStaffQuery: vi.fn() }));
@@ -67,15 +73,37 @@ const board = (items: PersonnelItem[], version = 0): Board => ({
     updated_at: version ? '2026-10-09T05:00:00+00:00' : null,
 });
 
-function signIn(rank: number) {
+function signIn(rank: number, permissions = ['access_control_panel', 'view_all_logs']) {
     vi.mocked(useManagementSession).mockReturnValue({
         isLoading: false,
         isReady: true,
         rank,
         role: rank >= 6 ? 'super_admin' : 'shift_lead',
-        permissions: ['access_control_panel'],
+        permissions,
     } as unknown as ReturnType<typeof useManagementSession>);
 }
+
+const marked = (
+    workerId: number,
+    over: Partial<LiveAttendanceRow['marks'][number]> = {},
+): LiveAttendanceRow => ({
+    worker_id: workerId,
+    worker_name: 'Будь-хто',
+    specialization: 'solderer',
+    has_conflict: false,
+    marks: [
+        {
+            att_id: workerId,
+            foreman: 'Шпак Ж.',
+            is_present: true,
+            hours: 9,
+            minutes: 0,
+            live_hours: 2,
+            live_minutes: 15,
+            ...over,
+        },
+    ],
+});
 
 function renderBoard() {
     const client = new QueryClient({
@@ -98,6 +126,7 @@ beforeEach(() => {
         isSuccess: true,
         error: null,
     } as unknown as ReturnType<typeof useStaffQuery>);
+    vi.mocked(directorApi.getLiveAttendance).mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -231,5 +260,103 @@ describe('PersonnelBoard and a person card', () => {
 
         expect(await screen.findByText('немає в списку працівників')).toBeInTheDocument();
         expect(screen.getByText('Копія І.')).toBeInTheDocument();
+    });
+});
+
+describe('PersonnelBoard frames', () => {
+    it('draws «Рамка» empty, and a person picked next lands in it and is counted', async () => {
+        signIn(6);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([]));
+        const { container } = renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Рамка' }));
+
+        expect(container.querySelector('[data-hall-item="frame-1"]')).not.toBeNull();
+        expect(screen.getByText('Порожня')).toBeInTheDocument();
+        expect(screen.getByLabelText('Назва рамки')).toHaveValue('Нова рамка');
+
+        fireEvent.click(screen.getByRole('button', { name: /Додати людину/ }));
+        fireEvent.click(screen.getByRole('button', { name: /Бондар І\. П\./ }));
+
+        expect(screen.getByText('У рамці: 1')).toBeInTheDocument();
+    });
+
+    it('counts the cards already standing in a frame', async () => {
+        signIn(6);
+        const frame: PersonnelItem = {
+            id: 'frame-1',
+            kind: 'frame',
+            x: 0,
+            y: 0,
+            w: 480,
+            h: 320,
+            z: -1,
+            payload: { label: 'Пайка' },
+        };
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(
+            board([frame, card(1, { x: 40, y: 40 }), card(2, { id: 'person-2', x: 900 })], 3),
+        );
+        renderBoard();
+
+        expect(await screen.findByText('У рамці: 1')).toBeInTheDocument();
+        expect(screen.getByText('Пайка')).toBeInTheDocument();
+    });
+});
+
+describe('PersonnelBoard and today’s marks', () => {
+    it('says on each card who is here, who is away and why, and who is not marked', async () => {
+        signIn(5);
+        vi.mocked(directorApi.getLiveAttendance).mockResolvedValue([
+            marked(1),
+            marked(2, {
+                is_present: false,
+                absence_reason: 'sick',
+                live_hours: 0,
+                live_minutes: 0,
+            }),
+        ]);
+        const third = person(5, 'Коваль Петро');
+        vi.mocked(useStaffQuery).mockReturnValue({
+            data: [...ROSTER, third],
+            isLoading: false,
+            isError: false,
+            isSuccess: true,
+            error: null,
+        } as unknown as ReturnType<typeof useStaffQuery>);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(
+            board(
+                [card(1), card(2, { id: 'person-2', x: 200 }), card(5, { id: 'person-5', x: 400 })],
+                3,
+            ),
+        );
+        renderBoard();
+
+        expect(await screen.findByText('На зміні · 2г 15хв')).toBeInTheDocument();
+        expect(screen.getByText('Лікарняний')).toBeInTheDocument();
+        expect(screen.getByText('Без відмітки')).toBeInTheDocument();
+        expect(directorApi.getLiveAttendance).toHaveBeenCalledWith(todayKyivISO(), false);
+    });
+
+    it('leaves the marks out, and asks nothing, without the roster’s right', async () => {
+        signIn(5, ['access_control_panel']);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([card(1)], 3));
+        const { container } = renderBoard();
+
+        await waitFor(() =>
+            expect(container.querySelector('[data-hall-item="person-1"]')).not.toBeNull(),
+        );
+        expect(directorApi.getLiveAttendance).not.toHaveBeenCalled();
+        expect(screen.queryByText('Без відмітки')).not.toBeInTheDocument();
+    });
+
+    it('says when today’s marks could not be read', async () => {
+        signIn(6);
+        vi.mocked(directorApi.getLiveAttendance).mockRejectedValue(
+            new ApiError(503, { detail: 'База даних недоступна.' }),
+        );
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([card(1)], 3));
+        renderBoard();
+
+        expect(await screen.findByText(/Явку на сьогодні не прочитано/)).toBeInTheDocument();
     });
 });
