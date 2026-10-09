@@ -351,6 +351,16 @@ async def set_first_password(
             detail="Цей обліковий запис уже має пароль. Увійдіть із ним або зверніться до керівництва.",
         )
 
+    # A plant account never sets its password here, whatever its stamp says
+    # («Х-4b», the review of 09.10.2026). Since «Х-4b» the stamp on a plant row
+    # is a keeper's fifteen minutes of the tablet, and the tablet alone may read
+    # it; `identify_contact` mints no ticket for such a row, but a ticket minted
+    # while the account still had a password lives ten minutes and survives a
+    # reset — with the keeper's stamp after it, that ticket set the password
+    # from anywhere. Refused by the bundle, so no ticket can reach the row.
+    if not is_external_role(worker.system_role):
+        raise HTTPException(status_code=403, detail=promoted_refusal(worker))
+
     # Its own sentence, and NOT a fifth state folded into the block above — the
     # difference is the whole reason that block shares one.
     # «Ви вже маєте пароль» and «вас звільнено» are answers this screen cannot

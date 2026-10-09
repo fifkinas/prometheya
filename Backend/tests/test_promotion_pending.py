@@ -515,6 +515,44 @@ async def test_a_keepers_stamp_that_ran_out_opens_nothing(
     assert login.json()["detail"] == PROMOTED_NEEDS_A_KEEPER
 
 
+async def test_a_ticket_from_before_the_reset_never_sets_a_plant_password(
+    client, db, make_worker, auth_cookie
+):
+    # The review of 09.10.2026: a login ticket minted while the account still
+    # had its password lives ten minutes and survives a reset. With the
+    # keeper's stamp after it, set-first-password must still refuse a plant
+    # account — the stamp opens the tablet and nothing else.
+    phone = _phone()
+    senior = await make_worker("senior", phone=phone, tg_chat_id=None)
+    director = await make_worker("super_admin")
+    seen = await client.post("/api/v1/auth/identify", json={"contact": phone})
+    assert seen.json()["outcome"] == "management"
+    ticket = seen.json()["login_ticket"]
+    assert ticket
+
+    reset = await client.post(
+        f"/api/v1/admin/worker/{senior.id}/reset-password", headers=auth_cookie(director)
+    )
+    assert reset.status_code == 200, reset.text
+    opened = await client.post(
+        f"/api/v1/admin/worker/{senior.id}/reopen-first-password", headers=auth_cookie(director)
+    )
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["data"]["tablet"] is True
+
+    refused = await client.post(
+        "/api/v1/auth/set-first-password",
+        json={"ticket": ticket, "password": "чужий-пароль-123"},
+    )
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == RESET_NEEDS_A_KEEPER
+    row = await _reload(db, senior.id)
+    assert row.password_hash is None
+    # The keeper's fifteen minutes are still the person's, at the tablet.
+    assert row.first_password_open_until is not None
+
+
 async def test_a_reset_of_nothing_is_refused_and_keeps_the_phone(
     client, db, make_worker, auth_cookie, device_cookie
 ):
