@@ -454,6 +454,36 @@ class ConnectionManager:
 
     # --- Messaging ---
 
+    async def _spend_at_a_live_tablet(self, session_id: str) -> tuple[QrSession, WebSocket] | None:
+        """Burn the code and find the tablet that drew it — what «at the tablet» means.
+
+        Both doors through a QR prove presence the same way: the code is spent
+        here, once, and the tablet that showed it has to be on its socket now.
+        None when either half fails; the code is gone either way, which is the
+        point — a second try needs the next code on the screen.
+        """
+        session = await self.consume_session(session_id)
+        if not session:
+            logger.warning("[WS] Сесію %s не знайдено або вона вже використана.", session_id)
+            return None
+
+        websocket = self.tablet_to_ws.get(session.tablet_id)
+        if websocket is None:
+            logger.warning("[WS] Планшет %s зараз не на зв'язку.", session.tablet_id)
+            return None
+        return session, websocket
+
+    async def spend_without_unlock(self, session_id: str) -> bool:
+        """Spend a code at a live tablet and leave the tablet locked («Х-4b», 09.10.2026).
+
+        For the promoted person with no password whom the tablet lets in: one
+        code opens one account once, exactly as for a worker, but the tablet is
+        not unlocked for printing — the person's phone is about to ask for a
+        password, not hand them a print screen. The tablet redraws its code
+        within 90 seconds.
+        """
+        return await self._spend_at_a_live_tablet(session_id) is not None
+
     async def send_auth_success(
         self,
         session_id: str,
@@ -471,15 +501,10 @@ class ConnectionManager:
         not remembered from when the code was drawn, so a tablet that dropped and
         came back still receives its unlock.
         """
-        session = await self.consume_session(session_id)
-        if not session:
-            logger.warning("[WS] Сесію %s не знайдено або вона вже використана.", session_id)
+        found = await self._spend_at_a_live_tablet(session_id)
+        if found is None:
             return False
-
-        websocket = self.tablet_to_ws.get(session.tablet_id)
-        if websocket is None:
-            logger.warning("[WS] Планшет %s зараз не на зв'язку.", session.tablet_id)
-            return False
+        _, websocket = found
 
         # The print grant is issued together with the unlock: the QR session itself is
         # burnt at that moment, so binding the print to it would not be possible.

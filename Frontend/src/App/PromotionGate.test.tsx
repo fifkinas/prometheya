@@ -9,7 +9,7 @@ import { ApiError, announcePromotionPending } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
 import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 
-import { CONFIRM_POLL_MS, PromotionGate, TELEGRAM_POLL_MS } from './PromotionGate';
+import { CONFIRM_DENIED, CONFIRM_POLL_MS, PromotionGate, TELEGRAM_POLL_MS } from './PromotionGate';
 
 vi.mock('@/api/authService', () => ({
     authApi: { setPromotionPassword: vi.fn(), getPromotion: vi.fn(), logout: vi.fn() },
@@ -197,6 +197,34 @@ describe('PromotionGate', () => {
         await user.click(screen.getByRole('button', { name: 'Увійти з новим паролем' }));
         expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
         expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/);
+    });
+
+    it('says the refused password was taken off and sends the person back to the door', async () => {
+        // «Х-4b» (09.10.2026): «Це не я» takes the password off on the server,
+        // so the screen must not promise that it was kept.
+        vi.mocked(authApi.setPromotionPassword).mockResolvedValue({
+            status: 'success',
+            ended: 2,
+            step: 'confirm',
+            post: 'Старший зварник',
+            reset: false,
+            poll_token: 'poll-3',
+        });
+        vi.mocked(foremanApi.getAuthStatus).mockResolvedValue({ status: 'denied' });
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        renderGate();
+        promoted();
+
+        await typePassword(user);
+        await screen.findByText('Крок 2 з 2 — підтвердження в Telegram');
+        await act(() => vi.advanceTimersByTimeAsync(CONFIRM_POLL_MS));
+
+        expect(screen.getByRole('alert')).toHaveTextContent(CONFIRM_DENIED);
+        expect(
+            screen.queryByRole('button', { name: 'Увійти з новим паролем' }),
+        ).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Повернутися до входу' }));
+        expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     });
 
     it('signs out from either step', async () => {

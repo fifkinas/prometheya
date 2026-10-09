@@ -492,14 +492,19 @@ export function useWorkerDossier({
      */
     const reopenFirstPasswordMutation = useMutation({
         mutationFn: () => adminApi.reopenFirstPassword(worker.id),
-        onSuccess: () => {
+        onSuccess: (answer) => {
             // «Права» draws the button off `first_password_open_until`, so the
             // stamp the server just wrote has to reach the tab — otherwise the
             // screen goes on offering an hour that is already running.
             void queryClient.invalidateQueries({ queryKey: staffKeys.workerRights(worker.id) });
+            // «Х-4b»: on a plant account the same button opens the tablet for
+            // fifteen minutes, and the toast must name that, not the hour.
             toast.success(
-                `${shortenName(worker.full_name)} має годину: зайти на сайт за своїм номером ` +
-                    'телефону і придумати пароль.',
+                answer.data.tablet === true
+                    ? `${shortenName(worker.full_name)} може увійти через планшет біля входу ` +
+                          'протягом 15 хвилин: сканує QR, вводить свій номер і придумує пароль.'
+                    : `${shortenName(worker.full_name)} має годину: зайти на сайт за своїм ` +
+                          'номером телефону і придумати пароль.',
                 9000,
             );
         },

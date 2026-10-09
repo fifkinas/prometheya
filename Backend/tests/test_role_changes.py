@@ -409,8 +409,9 @@ async def test_a_promotion_of_a_plant_worker_opens_no_hour(client, db, make_work
     """The credential-less state above used to have no clock on it at all, and
     then it had an hour (d1a8c5f2b703) — in which whoever knew the phone number
     could set the password. Since «Х-4» (08.10.2026) a plant worker sets it on
-    the phone he is signed in on, or at the tablet by the door, so the row
-    carries no hour. The partner's hour is pinned in test_post_rights.py.
+    the phone he is signed in on, or at the tablet by the door when his chat or
+    a keeper opens it («Х-4b»), so the row carries no hour. The partner's hour
+    is pinned in test_post_rights.py.
     """
     director = await make_worker("super_admin")
     target = await make_worker(

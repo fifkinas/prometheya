@@ -29,14 +29,19 @@ export const CONFIRM_POLL_MS = 2000;
 
 const CONFIRM_EXPIRED =
     'Час на підтвердження минув. Пароль збережено — увійдіть з ним, і бот попросить підтвердити вхід ще раз.';
-const CONFIRM_DENIED =
-    'Вхід відхилено в Telegram. Пароль збережено — якщо це були ви, увійдіть з ним ще раз.';
+/**
+ * «Х-4b» (09.10.2026): «Це не я» under a password chosen here takes that
+ * password off — whoever stood at the tablet may not have been the owner — so
+ * the way back is the tablet again, where the owner's chat opens the door.
+ */
+export const CONFIRM_DENIED =
+    'Вхід відхилено в Telegram — пароль знято, придумайте його заново біля планшета.';
 
 type Stage =
     | { kind: 'password' }
     | { kind: 'telegram' }
     | { kind: 'confirm'; pollToken: string }
-    | { kind: 'ended'; sentence: string };
+    | { kind: 'ended'; sentence: string; action: string };
 
 const BOT_LINK_CLASS =
     'inline-flex h-14 w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface-hover px-8 text-base font-semibold text-ink transition-[background-color,border-color,color,transform] duration-200 ease-swift hover:border-line-strong active:scale-[0.98]';
@@ -188,13 +193,17 @@ export function PromotionGate() {
                     return;
                 }
                 if (answer.status === 'denied') {
-                    go({ kind: 'ended', sentence: CONFIRM_DENIED });
+                    go({ kind: 'ended', sentence: CONFIRM_DENIED, action: 'Повернутися до входу' });
                     return;
                 }
             } catch (err) {
                 if (stopped) return;
                 if (err instanceof ApiError && err.status === 404) {
-                    go({ kind: 'ended', sentence: CONFIRM_EXPIRED });
+                    go({
+                        kind: 'ended',
+                        sentence: CONFIRM_EXPIRED,
+                        action: 'Увійти з новим паролем',
+                    });
                     return;
                 }
                 // Anything else is a blink: keep waiting.
@@ -365,7 +374,7 @@ export function PromotionGate() {
                         <p role="alert" className="text-sm leading-relaxed text-ink">
                             {stage.sentence}
                         </p>
-                        <Button onClick={signInAgain}>Увійти з новим паролем</Button>
+                        <Button onClick={signInAgain}>{stage.action}</Button>
                     </>
                 )}
 

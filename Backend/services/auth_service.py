@@ -49,10 +49,15 @@ _WORKER_CODE_LOCK_KEY = 0x70726F6D  # "prom"
 # `worker` and `unknown` leave here as one outcome with identical fields.
 #
 # `promoted_at_tablet` never leaves the route under that name: it is the plant
-# worker promoted into a password post who has no password yet and is standing
-# at a live tablet QR («Х-4», 08.10.2026). The route answers it as `promoted`
-# with no ticket, and the screen sends the person through the worker door —
-# the tablet is the proof the partner's hour used to stand in for.
+# account on a password post with no password yet, standing at a live tablet QR
+# («Х-4», 08.10.2026), whose tablet door is open («Х-4b», 09.10.2026) — a bound
+# Telegram chat, whose button then confirms the new password, or a keeper's
+# fifteen minutes. The route answers it as `promoted` with no ticket, and the
+# screen sends the person through the worker door. Without either key the
+# same person is a `worker` here, at the tablet or not: the security review of
+# 08.10 showed that a QR alone proves only that somebody on the plant network
+# knows the number — enough, for an account with no chat, to set the password
+# and bind their own Telegram.
 IdentifyOutcome = Literal["management", "promoted", "promoted_at_tablet", "worker", "unknown"]
 
 # The number the door needs, held server-side and handed out as an opaque
@@ -65,11 +70,62 @@ TICKET_TTL_SECONDS = 600
 
 # «Х-4»: the worker door's refusal to a promoted plant worker who reached it
 # without the tablet. It may say «вас підвищено» where /auth/identify may not:
-# this route's 403 already tells a management number from a worker's.
+# this route's 403 already tells a management number from a worker's. Since
+# «Х-4b» it is said only to somebody whose tablet door is open.
 PROMOTED_NEEDS_THE_TABLET = (
     "Вас підвищено: придумайте пароль на телефоні, де ви вже увійшли, "
     "або відскануйте QR на планшеті біля входу"
 )
+
+# «Х-4b» (09.10.2026): the same door's refusal when the tablet is shut for the
+# person — no bound chat to confirm a password typed there, and no keeper's
+# fifteen minutes running. It names the two doors that remain: the phone
+# already signed in, and a keeper who opens the tablet with the person in
+# front of them. After a reset every cookie is gone, so that sentence names
+# the keeper alone.
+PROMOTED_NEEDS_A_KEEPER = (
+    "Вас підвищено: придумайте пароль на телефоні, де ви вже увійшли. "
+    "Якщо того телефону немає під рукою — підійдіть до керівника зміни або "
+    "директора, він відчинить вам вхід через планшет."
+)
+RESET_NEEDS_A_KEEPER = (
+    "Пароль скинуто: підійдіть до керівника зміни або директора — він відчинить "
+    "вам вхід через планшет, і там ви придумаєте новий."
+)
+
+TABLET_GONE = "Планшет не відповідає або QR-код застарів. Оновіть код на планшеті."
+
+
+def tablet_door_open(worker: Worker) -> bool:
+    """Whether a keeper's fifteen minutes are running on this plant account («Х-4b»).
+
+    `first_password_open_until` means two things by the bundle since «Х-4». On
+    a partner's account it is the hour in which the first password may be set
+    from anywhere. On a plant account nothing stamps it but the keeper's
+    «Відчинити планшет» (`reopen_first_password_window`), and what it opens is
+    the tablet alone — the plant network, a live code, the tablet's socket, one scan. No
+    door reads the stamp on a plant account but this one.
+    """
+    if is_external_role(worker.system_role):
+        return False
+    until = worker.first_password_open_until
+    return until is not None and as_aware(until) > now_kyiv()
+
+
+def tablet_opens_for(worker: Worker) -> bool:
+    """The two keys of the tablet door for a plant account with no password.
+
+    A bound chat: the password typed at the tablet ends every session and the
+    bot asks that chat to confirm, so a stranger who knew the number gets a
+    password the owner refuses with one press. Or a keeper's stamp: somebody of
+    rank 5 or above has just opened the tablet for this one person.
+    """
+    return bool(worker.tg_chat_id) or tablet_door_open(worker)
+
+
+def promoted_refusal(worker: Worker) -> str:
+    """What the worker door tells a plant account with no password whose tablet is shut."""
+    return RESET_NEEDS_A_KEEPER if worker.password_reset_required else PROMOTED_NEEDS_A_KEEPER
 
 
 def normalise_contact(contact: str) -> str:
@@ -143,7 +199,10 @@ async def identify_contact(
     promoted without a password is told so only at the tablet — `at_tablet`,
     a live QR on the plant network, which the caller verifies — and anywhere
     else answers as a worker, field for field: the number alone is no longer a
-    way in to an account that has no password.
+    way in to an account that has no password. Since 09.10.2026 («Х-4b») the
+    tablet tells it only to an account whose tablet door is open — a bound chat
+    or a keeper's fifteen minutes (`tablet_opens_for`); to anybody else the
+    tablet answers as a worker too.
     """
     worker = await _find_by_contact(contact, db)
     if worker is None:
@@ -167,7 +226,9 @@ async def identify_contact(
         # else gets a plain worker's answer, field for field — which is also
         # what keeps the byte-identity test honest.
         if not is_external_role(worker.system_role):
-            return ("promoted_at_tablet" if at_tablet else "worker"), worker
+            if at_tablet and tablet_opens_for(worker):
+                return "promoted_at_tablet", worker
+            return "worker", worker
         until = worker.first_password_open_until
         if until is not None and as_aware(until) > now_kyiv():
             return "promoted", worker
@@ -505,18 +566,27 @@ async def process_login(
             and not worker.pin_code
             and not is_external_role(worker.system_role)
         )
-        if promoted and session_id:
-            # «Х-4» (08.10.2026): the one exception, and the tablet is what
-            # earns it. A plant worker promoted into a password post who has
-            # no password yet — and so no other door — is let in by the QR the
-            # way a worker is, for a worker's twelve hours: the cookie the
-            # route mints is a pending one, every route but the promotion
-            # screen refuses it, and its first act is choosing the password.
-            # The tablet is not unlocked for printing: the person's phone is
-            # about to ask them for a password, not hand them a print screen.
-            return worker
         if promoted:
-            raise HTTPException(status_code=403, detail=PROMOTED_NEEDS_THE_TABLET)
+            # «Х-4» (08.10.2026) made this the one exception: a plant account on
+            # a password post with no password yet is let in by the QR the way
+            # a worker is, for a worker's twelve hours — a pending cookie that
+            # every route but the promotion screen refuses. «Х-4b» (09.10.2026)
+            # narrowed it to the two keys that prove the person afterwards — a
+            # bound chat or a keeper's fifteen minutes — because a QR alone
+            # proves only that somebody on the plant network knows the number.
+            if not tablet_opens_for(worker):
+                raise HTTPException(status_code=403, detail=promoted_refusal(worker))
+            if not session_id:
+                raise HTTPException(status_code=403, detail=PROMOTED_NEEDS_THE_TABLET)
+            # The code is spent as a worker's is — one scan, one account, once —
+            # and the tablet stays locked: the phone is about to ask for a
+            # password, not hand over a print screen.
+            if not await manager.spend_without_unlock(session_id):
+                raise HTTPException(status_code=409, detail=TABLET_GONE)
+            # The keeper's stamp is single-use; flushed with the session row the
+            # route writes next.
+            worker.first_password_open_until = None
+            return worker
         # The button this used to name is gone: there is one login screen now,
         # and it asks for a password by itself when the contact belongs to a
         # management account. Reaching this line means something bypassed
@@ -538,9 +608,6 @@ async def process_login(
             today_prints,
             await print_role_of(db, worker.specialization),
         ):
-            raise HTTPException(
-                status_code=409,
-                detail="Планшет не відповідає або QR-код застарів. Оновіть код на планшеті.",
-            )
+            raise HTTPException(status_code=409, detail=TABLET_GONE)
 
     return worker

@@ -450,7 +450,10 @@ async def callback_login_2fa(call):
             if approve:
                 await confirm_session(confirm_token)
             else:
-                await deny_session(confirm_token)
+                # A session of its own: a refused promotion password is taken
+                # off the row there («Х-4b»).
+                async with AsyncSessionLocal() as db:
+                    await deny_session(confirm_token, db)
         except HTTPException as e:
             await bot.answer_callback_query(call.id, f"⚠️ {e.detail}", show_alert=True)
             return

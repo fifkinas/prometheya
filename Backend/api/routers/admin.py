@@ -1332,6 +1332,10 @@ async def reopen_first_password(
     It shares the reset's rate-limit bucket deliberately: a loop against this
     route is a machine handing out first-password windows on every management
     account whose number it knows.
+
+    On a plant account it opens the tablet by the entrance for fifteen minutes
+    instead of an hour from anywhere («Х-4b», 09.10.2026) — see
+    `admin_roles.reopen_first_password_window`.
     """
     return {
         "status": "success",

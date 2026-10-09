@@ -35,7 +35,7 @@ from core.redis_client import redis_client
 from core.role_registry import refresh_roles
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Worker
-from services.admin_roles import PLANT_NEEDS_NO_WINDOW
+from services.admin_roles import TABLET_DOOR_WINDOW, TABLET_OPEN_BY_TELEGRAM
 from services.admin_service import (
     change_worker_password,
     reopen_first_password_window,
@@ -459,8 +459,10 @@ class TestReopeningTheWindow:
     and without this route the only answer to that would be a password reset,
     which ends every session on an account which never had one.
 
-    Since «Х-4» (08.10.2026) the window is the partner's alone; a plant account
-    is refused with the sentence that sends him to the tablet by the door.
+    Since «Х-4» (08.10.2026) the hour is the partner's alone. Since «Х-4b»
+    (09.10.2026) the same button opens the tablet by the door for fifteen
+    minutes on a plant account with no chat, and refuses one whose chat is
+    bound — its tablet is open already, and the bot confirms the password.
     """
 
     async def test_it_opens_another_hour(self, db, partner, make_worker):
@@ -488,7 +490,23 @@ class TestReopeningTheWindow:
         assert raised.value.status_code == 409
         assert "скиньте пароль" in raised.value.detail
 
-    async def test_a_plant_account_is_sent_to_the_tablet(self, db, make_worker):
+    async def test_a_plant_account_without_a_chat_gets_the_tablet_for_fifteen_minutes(
+        self, db, make_worker
+    ):
+        director = await make_worker("super_admin")
+        manager = await make_worker(
+            "hr", password_hash=None, tg_chat_id=None, first_password_open_until=None
+        )
+
+        answer = await reopen_first_password_window(db, manager.id, director)
+
+        assert answer["tablet"] is True
+        remaining = as_aware(manager.first_password_open_until) - now_kyiv()
+        assert TABLET_DOOR_WINDOW - timedelta(minutes=1) < remaining <= TABLET_DOOR_WINDOW
+        lines = await _log_lines(db)
+        assert any("Відчинив планшет для" in line for line in lines)
+
+    async def test_a_plant_account_with_a_chat_needs_no_keeper(self, db, make_worker):
         director = await make_worker("super_admin")
         manager = await make_worker("hr", password_hash=None, first_password_open_until=None)
 
@@ -496,7 +514,7 @@ class TestReopeningTheWindow:
             await reopen_first_password_window(db, manager.id, director)
 
         assert raised.value.status_code == 409
-        assert raised.value.detail == PLANT_NEEDS_NO_WINDOW
+        assert raised.value.detail == TABLET_OPEN_BY_TELEGRAM
         assert manager.first_password_open_until is None
 
     async def test_a_qr_only_worker_has_no_window_to_open(self, db, make_worker):
@@ -545,16 +563,17 @@ class TestReopeningTheWindow:
         assert written, "opening a credential's door must be written down"
         assert "Партнер Ольга" in written[0]
 
-    async def test_the_route_answers_a_plant_account_with_the_tablet(
+    async def test_the_route_opens_the_tablet_where_the_reset_is_refused(
         self, client, db, make_worker, auth_cookie
     ):
-        """Through the route, where the owner meets it. Until «Х-4» this pinned
-        that HR (rank 4, ASSIGN_ROLES, no MANAGE_SYSTEM) could reopen the hour
-        on a foreman while the reset next door refused her; on a plant account
-        there is no hour to reopen any more, and the sentence says where the
-        password is set instead. The reset's own guard is unchanged."""
+        """Through the route, where the owner meets it. HR (rank 4,
+        ASSIGN_ROLES, no MANAGE_SYSTEM) may open the tablet for a foreman with
+        no chat («Х-4b») while the reset next door refuses her — the reset's own
+        guard is unchanged."""
         chief = await make_worker("hr")
-        manager = await make_worker("sub_admin", password_hash=None, first_password_open_until=None)
+        manager = await make_worker(
+            "sub_admin", password_hash=None, tg_chat_id=None, first_password_open_until=None
+        )
 
         opened = await client.post(
             f"/api/v1/admin/worker/{manager.id}/reopen-first-password",
@@ -565,8 +584,8 @@ class TestReopeningTheWindow:
             headers=auth_cookie(chief),
         )
 
-        assert opened.status_code == 409, opened.text
-        assert opened.json()["detail"] == PLANT_NEEDS_NO_WINDOW
+        assert opened.status_code == 200, opened.text
+        assert opened.json()["data"]["tablet"] is True
         assert refused.status_code == 403, refused.text
         fresh = (await db.execute(select(Worker).where(Worker.id == manager.id))).scalar_one()
-        assert fresh.first_password_open_until is None
+        assert fresh.first_password_open_until is not None

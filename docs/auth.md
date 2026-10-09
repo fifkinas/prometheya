@@ -184,7 +184,7 @@ This paragraph used to end «the window is short by construction: it opens at th
 
 **Reopening it.** `POST /admin/worker/{id}/reopen-first-password` stamps another hour, behind **`ASSIGN_ROLES`** — not the rank 6 its neighbours below demand. The two look alike and are not: a reset takes a credential off an account and ends every session on it, while this opens an hour on an account that has none, and it refuses 409 on any account that does. The ordinary way to meet a shut window is not an attack, it is a fitter who was at a workbench when the director clicked. Requiring rank 6 would mean a director could appoint an HR manager and then not be able to let her in — the exact wall the 19.08.2026 owner report was about. It shares the reset's `worker_password` rate-limit bucket, because a loop against it is a machine handing out first-password windows on every management account whose number it knows.
 
-**Since «Х-4» (08.10.2026) only an external account is reopened.** A plant account is refused 409 `PLANT_NEEDS_NO_WINDOW` — «Працівнику заводу вікно не потрібне: пароль він придумує на телефоні, де вже увійшов, або на планшеті біля входу» — and the dossier's «Права» tab prints that sentence in place of the button. The shift lead holds `ASSIGN_ROLES` since «Х-1», so whoever changes a post may also reopen a partner's hour.
+**Since «Х-4» (08.10.2026) only an external account gets the hour.** Since «Х-4b» (09.10.2026) the same route serves a plant account too, and what it opens there is **the tablet alone**: `first_password_open_until = now + TABLET_DOOR_WINDOW` (15 minutes, `admin_roles.py`), read on a plant account only by `auth_service.tablet_door_open` — the plant network, a live code, the tablet's socket, one scan, and the login that uses it clears the stamp. Never the hour from anywhere: `/auth/identify` never answers a plant account «promoted» with a login ticket, so `/auth/set-first-password` stays the partner's. It is for the person promoted from the floor whose phone has signed out and who has no chat; the keeper presses «Відчинити планшет на 15 хвилин» on the «Права» tab with the person in front of them, the journal writes «Відчинив планшет для '{ПІБ}' (№{code}) на 15 хв» (also on the person's own journal), the keepers hear of it through `power_watch.announce`, and the answer is `{open_until, tablet: true}`. A plant account whose chat is bound is refused 409 `TABLET_OPEN_BY_TELEGRAM` — «Планшет для цієї людини і так відчинений: Telegram прив'язано, вхід підтвердить бот»; the dossier prints that sentence in place of the button. The shift lead holds `ASSIGN_ROLES` since «Х-1», so whoever changes a post may also open the tablet or reopen a partner's hour.
 
 **The binding link no longer comes back from `set_first_password`.** It used to: the answer carried a `telegram_ticket` and the screen spent it, so the person went password → Telegram → in. But the only thing that route knows about its caller is that they held a ticket minted for a phone number, and if that was not its owner then handing back the binding link gives the same stranger the second factor in the same breath as the first. The screen now sends them to the bot's front door, which asks for a payroll number — something the account's owner knows and a stranger does not — and the copy on `TELEGRAM_BIND` says so, so the question is not a surprise that reads as a broken link.
 
@@ -193,7 +193,7 @@ This paragraph used to end «the window is short by construction: it opens at th
 Both `MANAGE_SYSTEM`, both in `services/admin_roles.py`, and the difference between them is whether the person agreed:
 
 - `POST /admin/worker/{id}/change-password {current_password, new_password}` — verified with `verify_and_upgrade_secret` against the **current** password, so the two of them are at one screen together. **No `token_version` bump**, deliberately: the person proved the password in front of a manager, which is consent rather than a seizure, and the account keeps its own devices. (Changing your *own* password does end them — different act, different reason; see below.) Refused on yourself (400 — your own cabinet is the place), on a peer or superior (`assert_can_manage`), and on a QR-only worker (409).
-- `POST /admin/worker/{id}/reset-password` — takes the password without knowing it, so **rank 6 only** («Директор», «Програміст»). The route is opened by `MANAGE_SYSTEM` and narrowed by `role_rank` in the service, for the same reason `REGISTER_WORKERS` works that way: the permission is editable data and the owner named two roles. It clears the hash and the legacy pin, sets `password_reset_required`, bumps `token_version`, `revoke_all`s, and lifts the lockout. The account lands back in exactly the state a promotion leaves it in. **Since «Х-2» (07.10.2026) the reset is rank ≥ 5 over a strictly lower target** — `has_supervisor_authority`, then the ladder — refused with «Скидати пароль можуть лише керівник зміни, директор і програміст — і лише людині нижчого рівня». Since «Х-4» it opens the hour only on an external account: a plant person, signed out everywhere, sets the new password at the tablet by the entrance on the promotion screen («Пароль скинуто»), and when the chat is still bound the bot confirms it.
+- `POST /admin/worker/{id}/reset-password` — takes the password without knowing it, so **rank 6 only** («Директор», «Програміст»). The route is opened by `MANAGE_SYSTEM` and narrowed by `role_rank` in the service, for the same reason `REGISTER_WORKERS` works that way: the permission is editable data and the owner named two roles. It clears the hash and the legacy pin, sets `password_reset_required`, bumps `token_version`, `revoke_all`s, and lifts the lockout. The account lands back in exactly the state a promotion leaves it in. **Since «Х-2» (07.10.2026) the reset is rank ≥ 5 over a strictly lower target** — `has_supervisor_authority`, then the ladder — refused with «Скидати пароль можуть лише керівник зміни, директор і програміст — і лише людині нижчого рівня». Since «Х-4» it opens the hour only on an external account: a plant person, signed out everywhere, sets the new password at the tablet by the entrance on the promotion screen («Пароль скинуто»), and the bot confirms it. Since «Х-4b» (09.10.2026) the tablet does that only behind a bound chat; a plant account without one goes to the keeper's «Відчинити планшет» after the reset. A plant account with no password, no PIN and no chat — somebody promoted from the floor who has not chosen one yet — has nothing to reset and is refused 409 `NOTHING_TO_RESET` («Пароля ще немає — скидати нічого…»): the reset would end the one cookie that is about to ask for the password.
 
 **`password_reset_required` exists because those two empty states are identical in the columns.** No hash, no pin, either way — and the login screen owes them different sentences: «Вас підвищено, придумайте пароль» and «Пароль скинуто керівництвом». `/auth/identify` returns the flag as `password_reset`; `set_first_password` clears it.
 
@@ -263,29 +263,45 @@ could set the password before its owner. Both are gone for a plant account.
     and the screen polls `POST /foreman/auth-status/{poll_token}`, which mints the session. A message
     Telegram refuses raises before the commit, so the password is not saved and the person tries
     again. Without this the device that held the worker's cookie would become the post's on a password
-    typed at a tablet, with the second factor taking no part.
+    typed at a tablet, with the second factor taking no part. **«Це не я» takes that password off**
+    («Х-4b», 09.10.2026): the session carries `source: "promotion"`, and `deny_session` then empties
+    `password_hash` and `pin_code`, sets `password_reset_required`, writes «Паролі»: «Відхилив у
+    Telegram пароль, придуманий на планшеті» and tells the keepers («Пароль відхилено»). The ordinary
+    management 2FA keeps its deny as it was.
 - **Step 2 — the bot.** The screen shows the bot link and polls `GET /auth/profile/promotion` every
   five seconds until `step` is null, then lands where check-session says.
 - **No cookie at all** — a new phone, an expired worker cookie, a reset that ended every session.
-  `/auth/identify` answers `promoted_at_tablet` for a plant password post with no password **only
-  beside a live tablet session** (the wall tablet's QR, verified by its socket as `process_login`
-  verifies it); anywhere else it answers `worker`, field for field, so the number alone opens nothing.
-  `process_login` then mints a worker's twelve-hour cookie — a pending one, refused everywhere but the
-  promotion screen — and does not unlock the tablet for printing. Without a tablet session the
-  refusal is «Вас підвищено: придумайте пароль на телефоні, де ви вже увійшли, або відскануйте QR на
-  планшеті біля входу» (`PROMOTED_NEEDS_THE_TABLET`).
+  The wall tablet is the door, and since «Х-4b» (09.10.2026) it opens a plant password post with no
+  password only with one of two keys (`auth_service.tablet_opens_for`): **a bound chat** — the password
+  typed there ends every session and the bot asks that chat to confirm (the `step: "confirm"` above) —
+  or **a keeper's fifteen minutes** («Відчинити планшет», above). With a key and a live tablet session
+  `/auth/identify` answers `promoted_at_tablet` (sent as `promoted` with no ticket), and `process_login`
+  spends the code as a worker's login does — `manager.spend_without_unlock`: the code consumed, the
+  tablet's socket found, no print grant, no unlock — clears the keeper's stamp and returns the person;
+  the route mints a worker's twelve-hour cookie, a pending one, refused everywhere but the promotion
+  screen. One scan opens one account once. Without a key the tablet is a worker's door: `identify`
+  answers `worker` (with the inert bot link a worker gets — it binds nothing without the password), and
+  `process_login` refuses 403 `PROMOTED_NEEDS_A_KEEPER` — «Вас підвищено: придумайте пароль на телефоні,
+  де ви вже увійшли. Якщо того телефону немає під рукою — підійдіть до керівника зміни або директора, він
+  відчинить вам вхід через планшет.» — or, after a reset, `RESET_NEEDS_A_KEEPER`. A key held without a
+  session reads `PROMOTED_NEEDS_THE_TABLET`. Away from the tablet every one of them is a `worker`, field
+  for field, so the number alone opens nothing.
 - **The screen** is `App/PromotionGate.tsx`, mounted once in `App.tsx` over every page but the
   stations: «Вас підвищено до «{post}»» (or «Пароль скинуто»), «Крок 1 з 2 — пароль», then «Крок 2
   з 2 — Telegram-бот» or «… — підтвердження в Telegram», and «Вийти» on every step. `client.ts` hands
   it the 403 (`announcePromotionPending`), `useManagementSession` hands it the check-session answer,
   and while the confirmation runs the session-expired handler is held off (`expectSessionDeath`),
   because the session is ended on purpose there.
-- **The residual risk, stated plainly.** Somebody standing at the plant's tablet who knows a promoted
-  person's phone number can reach the password step before its owner does. It is bounded: they must
-  be at the tablet on the plant network; with a chat already bound the confirming button is the
-  owner's; every keeper is told at once and the journal names the act; «Скинути пароль» is one press;
-  and the owner's own phone shows the same screen on its next request. It is the trust the wall-tablet
-  login already extends, and it was taken instead of making the person type the number again.
+- **The residual risk, stated plainly** (rewritten 09.10.2026 for «Х-4b»). The security review of
+  08.10.2026 found the tablet as first built («Х-4») open to a takeover: anybody on the plant network
+  with a live code who knew the number of a colleague just promoted, with no password and no chat yet,
+  could set the password and bind their own Telegram, and one code served any number of accounts. What
+  is left: a stranger at the tablet who knows the number of a **chat-bound** pending person can set a
+  password that person does not know — the owner's «Це не я» takes it off again, every keeper hears
+  «Придумано пароль…» and «Пароль відхилено», and the next scan is the owner's. A nuisance, not a
+  takeover. For a person **without a chat** the tablet opens only for the fifteen minutes a keeper
+  named them, once. The device that was signed in as the worker is trusted to become the post, as
+  designed.
 
 `tests/test_promotion_pending.py`; frontend `App/PromotionGate.test.tsx`.
 

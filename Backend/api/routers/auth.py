@@ -195,9 +195,10 @@ async def login_worker(
 
     worker = await process_login(data.contact_info, db, data.session_id)
 
-    # A promoted person let in by the tablet without a password («Х-4») gets a
-    # worker's twelve hours, not the post's month: the cookie is a pending one
-    # until the promotion screen re-mints it behind the new password.
+    # A promoted person let in by the tablet without a password («Х-4»; since
+    # «Х-4b» only behind a bound chat or a keeper's stamp) gets a worker's
+    # twelve hours, not the post's month: the cookie is a pending one until the
+    # promotion screen re-mints it behind the new password.
     minutes = (
         ACCESS_TOKEN_EXPIRE_MINUTES
         if promotion_step(worker) is not None
@@ -262,10 +263,18 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
     number. Off the LAN that would be a lookup service for anybody holding
     somebody else's phone number; at the tablet it is the person themselves,
     already proving it the way every worker proves it here.
+
+    A plant account on a password post with no password yet is told
+    «вас підвищено» only here, at the tablet, and only when its tablet door is
+    open («Х-4b», 09.10.2026): a bound chat or a keeper's fifteen minutes. Without
+    either it is a worker at the tablet too — the bot link it then receives
+    binds nothing without the password, and the worker door refuses it with
+    the sentence that names the phone and the keeper.
     """
     # A live QR on the plant network — the same proof the bot link below asks
-    # for, read once. It is what lets a promoted plant worker with no password
-    # hear «вас підвищено» («Х-4»): at the tablet, and nowhere else.
+    # for, read once. It is what lets a promoted plant account with no password
+    # hear «вас підвищено» («Х-4»): at the tablet, and nowhere else — and since
+    # «Х-4b» only with a bound chat or a keeper's stamp.
     at_tablet = bool(
         data.session_id
         and connection_on_factory_lan(request)
@@ -1066,7 +1075,10 @@ async def set_promotion_password(
       included, and the «Підтвердити вхід» button goes to the chat; the screen
       polls `/foreman/auth-status/{poll_token}` the way the password door does,
       and that poll mints the new session. If Telegram does not take the
-      message, nothing is saved and the person tries again.
+      message, nothing is saved and the person tries again. «Це не я» on that
+      message takes the password off again («Х-4b», 09.10.2026): the tablet
+      lets a chat-bound account in on the number alone, so whoever stood there
+      may have been somebody else, and the owner's own button is the repair.
 
     Either way every MANAGE_SYSTEM holder is told, as for a first password.
     """
@@ -1106,7 +1118,9 @@ async def set_promotion_password(
         # Before the commit: a message Telegram refuses (a deleted chat, a
         # blocked bot) raises 502 here and the password is never saved, so the
         # person is not left holding a password with no way to confirm it.
-        poll_token = await foreman_service.start_telegram_confirmation(current_user)
+        poll_token = await foreman_service.start_telegram_confirmation(
+            current_user, source="promotion"
+        )
         await db.commit()
         response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
     else:

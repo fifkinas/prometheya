@@ -344,14 +344,19 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         # look the flag up there.
         "long_session": bool(role.long_session) if role else False,
         # «Х-4»: the hour without a session is a partner's door alone, so the
-        # dossier offers «Відкрити вікно для пароля» only on this flag and says
-        # where a plant worker sets the password instead.
+        # dossier offers «Відкрити вікно для пароля» only on this flag; a plant
+        # account gets «Відчинити планшет» instead («Х-4b»).
         "is_external": bool(role.is_external) if role else False,
         # Whether this person still has a password at all, and until when they
         # may set one. The dossier draws «Відкрити вікно для пароля» from these
         # two: the button is pointless for somebody who has a password, and
         # misleading if it does not say that an hour is already running.
         "has_password": bool(worker.password_hash or worker.pin_code),
+        # «Х-4b» (09.10.2026): which of the tablet's two keys a plant account
+        # with no password holds. A bound chat opens the tablet by itself (the
+        # bot confirms the password); without one the dossier offers
+        # «Відчинити планшет на 15 хвилин». The fact, never the chat id.
+        "has_telegram": bool(worker.tg_chat_id),
         "first_password_open_until": (
             worker.first_password_open_until.isoformat()
             if worker.first_password_open_until

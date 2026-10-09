@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy import delete, or_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,6 +50,7 @@ from database.models import (
 # Telegram stub patches the attribute on the module (docs/testing.md), and a
 # direct import would keep a private reference to the real sender.
 from services import scan_write_off, telegram_service
+from services.auth_service import tell_the_keepers_of_a_password
 from services.employment_dates import on_the_staff
 from services.notification_prefs import filter_chat_ids, filter_workers
 from services.role_service import workers_with_permission
@@ -518,7 +519,9 @@ async def process_auth_request(
     return await start_telegram_confirmation(foreman)
 
 
-async def start_telegram_confirmation(foreman: Worker) -> str:
+async def start_telegram_confirmation(
+    foreman: Worker, *, source: Literal["promotion"] | None = None
+) -> str:
     """Send the «Підтвердити вхід» button to the person's bound chat; return the poll token.
 
     The second half of every management login, split out of
@@ -527,6 +530,10 @@ async def start_telegram_confirmation(foreman: Worker) -> str:
     already bound that password must not become a management session without
     the button — the same factor the ordinary door asks for. The caller has
     checked whatever credential it checks; this only knows the chat.
+
+    `source="promotion"` rides the session so that «Це не я» knows the password
+    behind it was chosen on the promotion screen, and takes it off again
+    («Х-4b», see `deny_session`).
     """
     # Two independent secrets instead of one:
     #   poll_token    -- in the response to the client, for status polling only;
@@ -543,7 +550,9 @@ async def start_telegram_confirmation(foreman: Worker) -> str:
     poll_token = secrets.token_urlsafe(32)
     confirm_token = secrets.token_urlsafe(32)
 
-    session_data = {"foreman_id": foreman.id, "status": "pending"}
+    session_data: dict[str, object] = {"foreman_id": foreman.id, "status": "pending"}
+    if source is not None:
+        session_data["source"] = source
     await redis_client.setex(
         f"auth_session:{poll_token}", AUTH_SESSION_TTL, json.dumps(session_data)
     )
@@ -632,7 +641,7 @@ async def confirm_session(confirm_token: str):
     return True
 
 
-async def deny_session(confirm_token: str):
+async def deny_session(confirm_token: str, db: AsyncSession):
     """
     «Ні» from Telegram: the account owner says the login attempt is not theirs.
 
@@ -641,6 +650,9 @@ async def deny_session(confirm_token: str):
     alive was finding A-35: the deny button only painted a local error, and
     the very link the owner just refused could still approve the login for
     the rest of its TTL.
+
+    A refusal of a password chosen on the promotion screen also takes that
+    password off («Х-4b», 09.10.2026) — see `_undo_promotion_password`.
     """
     poll_token = await redis_get_str(f"auth_confirm:{confirm_token}")
     if not poll_token:
@@ -661,7 +673,50 @@ async def deny_session(confirm_token: str):
     await redis_client.setex(
         f"auth_session:{poll_token}", max(int(ttl or 0), 30), json.dumps(session)
     )
+    if session.get("source") == "promotion":
+        await _undo_promotion_password(db, int(session["foreman_id"]))
     return True
+
+
+async def _undo_promotion_password(db: AsyncSession, worker_id: int) -> None:
+    """Take off a password the owner refused in Telegram («Х-4b», 09.10.2026).
+
+    The plant's tablet lets a chat-bound account with no password in on the
+    number alone, and the bot's button is what proves the person afterwards.
+    So «Це не я» under a password chosen on the promotion screen says somebody
+    else stood at the tablet: the password goes, the account is back where the
+    reset or the promotion left it, and the next scan of the tablet is the
+    owner's — their chat is still bound, so the door is still open for them.
+    No session to end: setting that password had already ended every one, and
+    the refused button never minted the next. Every keeper hears of it, as of
+    the password itself.
+    """
+    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    worker = res.scalar_one_or_none()
+    if worker is None or not (worker.password_hash or worker.pin_code):
+        return
+    worker.password_hash = None
+    worker.pin_code = None
+    worker.password_reset_required = True
+    db.add(
+        AdminActionLog(
+            admin_name=worker.full_name,
+            action_type="Паролі",
+            description="Відхилив у Telegram пароль, придуманий на планшеті",
+        )
+    )
+    tasks = BackgroundTasks()
+    await tell_the_keepers_of_a_password(
+        db,
+        worker,
+        tasks,
+        heading="Пароль відхилено",
+        how="Людина натиснула «Це не я» під підтвердженням нового пароля — пароль знято, "
+        "вхід через планшет знову відчинений лише їй.",
+    )
+    await db.commit()
+    await tasks()
+    logger.info("[ПАРОЛІ] %s відхилив пароль з екрана підвищення", worker.unique_code)
 
 
 async def get_or_insert_shift(db: AsyncSession, foreman_id: int, day: date) -> Shift:

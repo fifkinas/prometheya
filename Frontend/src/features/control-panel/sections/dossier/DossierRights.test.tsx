@@ -175,17 +175,58 @@ describe('DossierRights and the «змінено вручну» badge', () => {
 
 /**
  * «Х-4» (08.10.2026): the first-password hour is the order partner's door
- * alone. A plant worker promoted into a password post sets the password on the
- * phone he is signed in on or at the tablet by the entrance, so his card names
- * that place and offers no button the server would refuse.
+ * alone. «Х-4b» (09.10.2026): a plant account with no password gets in at the
+ * tablet by one of two keys — a bound chat opens it by itself, and without one
+ * the keeper opens it for fifteen minutes with the person in front of them.
  */
-describe('DossierRights and the first-password hour', () => {
-    it('sends a plant account to the tablet and offers no hour', async () => {
-        renderRights({ has_password: false, is_external: false }, false, true);
+describe('DossierRights and the first-password door', () => {
+    it('offers the keeper the tablet for a plant account with no chat', async () => {
+        renderRights({ has_password: false, is_external: false, has_telegram: false }, false, true);
 
-        expect(await screen.findByText(/Працівнику заводу вікно не потрібне/)).toBeInTheDocument();
+        expect(
+            await screen.findByRole('button', { name: 'Відчинити планшет на 15 хвилин' }),
+        ).toBeInTheDocument();
+        expect(screen.getByText(/Людина стоїть біля планшета/)).toBeInTheDocument();
         expect(
             screen.queryByRole('button', { name: 'Відкрити вікно для пароля' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('says when the tablet is open', async () => {
+        renderRights(
+            {
+                has_password: false,
+                is_external: false,
+                has_telegram: false,
+                first_password_open: true,
+                first_password_open_until: '2026-10-09T09:15:00+03:00',
+            },
+            false,
+            true,
+        );
+
+        expect(await screen.findByText(/Планшет відчинено до/)).toBeInTheDocument();
+    });
+
+    it('needs no keeper when the chat is bound', async () => {
+        renderRights({ has_password: false, is_external: false, has_telegram: true }, false, true);
+
+        expect(await screen.findByText(/Telegram прив'язано, вхід/)).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Відчинити планшет на 15 хвилин' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('names the keeper to somebody who cannot open the tablet', async () => {
+        renderRights(
+            { has_password: false, is_external: false, has_telegram: false },
+            false,
+            false,
+        );
+
+        expect(await screen.findByText(/планшет їй відчиняє керівник зміни/)).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Відчинити планшет на 15 хвилин' }),
         ).not.toBeInTheDocument();
     });
 
@@ -195,6 +236,8 @@ describe('DossierRights and the first-password hour', () => {
         expect(
             await screen.findByRole('button', { name: 'Відкрити вікно для пароля' }),
         ).toBeInTheDocument();
-        expect(screen.queryByText(/Працівнику заводу вікно не потрібне/)).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Відчинити планшет на 15 хвилин' }),
+        ).not.toBeInTheDocument();
     });
 });

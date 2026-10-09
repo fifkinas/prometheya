@@ -280,9 +280,16 @@ export const WorkerRightsSchema = z.object({
      * (08.10.2026) the hour to invent a first password is the partner's door
      * alone — a plant worker sets the password on the phone they are signed
      * in on, or at the tablet by the entrance. Optional: absent reads as a
-     * plant account, which hides the button.
+     * plant account.
      */
     is_external: z.boolean().optional(),
+    /**
+     * Whether a Telegram chat is bound («Х-4b», 09.10.2026). For a plant
+     * account with no password it decides which key opens the tablet: a bound
+     * chat opens it by itself, and without one the card offers the keeper's
+     * «Відчинити планшет на 15 хвилин». Optional: absent reads as no chat.
+     */
+    has_telegram: z.boolean().optional(),
     /** When the hour to invent a first password runs out; null means shut. */
     first_password_open_until: z.string().nullable().optional(),
     /**
@@ -656,9 +663,12 @@ export const adminApi = {
      * promotion is the person who should be able to finish it. The ordinary
      * way to meet a shut window is not an attack, it is a fitter who was at a
      * workbench when the director clicked.
+     *
+     * On a plant account it opens the tablet by the entrance for fifteen
+     * minutes instead («Х-4b», 09.10.2026), and `tablet` says which it was.
      */
     reopenFirstPassword: (workerId: number) =>
-        api.post<{ status: string; data: { open_until: string } }>(
+        api.post<{ status: string; data: { open_until: string; tablet?: boolean } }>(
             `/api/v1/admin/worker/${workerId}/reopen-first-password`,
             {},
         ),

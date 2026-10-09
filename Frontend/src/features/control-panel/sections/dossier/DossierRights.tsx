@@ -479,15 +479,47 @@ export default function DossierRights({
                                 a button whose single answer is 409. The field
                                 is optional, so a rolled-back server hides it
                                 rather than drawing a control its API lacks. */}
-                            {/* «Х-4»: the hour is a partner's door alone. A plant
-                                worker without a password is told where it is set
-                                instead — the same sentence the route refuses with. */}
-                            {rights.has_password === false && rights.is_external !== true && (
-                                <p className="text-xs text-ink-muted">
-                                    Працівнику заводу вікно не потрібне: пароль він придумує на
-                                    телефоні, де вже увійшов, або на планшеті біля входу.
-                                </p>
-                            )}
+                            {/* «Х-4b» (09.10.2026): the hour is a partner's door
+                                alone, and a plant account with no password gets in
+                                at the tablet by one of two keys. A bound chat opens
+                                it by itself — the bot confirms the password typed
+                                there — and without a chat a keeper opens it for
+                                fifteen minutes with the person in front of them. */}
+                            {rights.has_password === false &&
+                                rights.is_external !== true &&
+                                (rights.has_telegram === true ? (
+                                    <p className="text-xs text-ink-muted">
+                                        Планшет для нього відчинений: Telegram прив'язано, вхід
+                                        підтвердить бот.
+                                    </p>
+                                ) : canReopenFirstPassword ? (
+                                    <div>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            isLoading={isReopeningFirstPassword}
+                                            onClick={onReopenFirstPassword}
+                                        >
+                                            <Clock size={16} aria-hidden="true" />
+                                            Відчинити планшет на 15 хвилин
+                                        </Button>
+                                        <p className="mt-2 text-xs text-ink-muted">
+                                            {windowRunning && openUntil
+                                                ? `Планшет відчинено до ${untilLabel(openUntil)}: ` +
+                                                  'людина сканує QR, вводить свій номер — і придумує ' +
+                                                  'пароль на телефоні.'
+                                                : 'Людина стоїть біля планшета: сканує QR, вводить свій ' +
+                                                  'номер — і придумує пароль на телефоні.'}
+                                        </p>
+                                    </div>
+                                ) : (
+                                    <p className="text-xs text-ink-muted">
+                                        Пароль людина придумує на телефоні, де вже увійшла; немає
+                                        того телефону — планшет їй відчиняє керівник зміни або
+                                        директор.
+                                    </p>
+                                ))}
                             {canReopenFirstPassword &&
                                 rights.has_password === false &&
                                 rights.is_external === true && (

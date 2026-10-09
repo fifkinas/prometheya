@@ -72,9 +72,11 @@ async def promote(db, make_worker):
     """A partner promoted a moment ago: «Менеджер замовлень», no credential, the hour open.
 
     Since «Х-4» (08.10.2026) the partner is the only person `/auth/identify`
-    answers «promoted» without a tablet: a plant worker promoted into a
-    password post sets the password on the phone he is signed in on, and his
-    number alone is answered as a worker's (the last test of this block).
+    answers «promoted» with a login ticket. A plant worker promoted into a
+    password post sets the password on the phone he is signed in on; his bare
+    number is answered as a worker's (the last test of this block), and he
+    hears «promoted» at the tablet alone, without a ticket, and only behind a
+    bound chat or a keeper's fifteen minutes («Х-4b», test_promotion_pending.py).
     """
     bundle = (
         await db.execute(
@@ -196,7 +198,8 @@ async def test_a_promoted_plant_worker_is_answered_like_a_stranger_by_number_alo
     # «Х-4»: the hour is the partner's. A plant worker promoted into a password
     # post with the hour wide open is still answered as a worker from a bare
     # number — the password is set on the phone he is signed in on, or at the
-    # tablet — so the directory question stays refused for him as well.
+    # tablet when his chat or a keeper opens it («Х-4b») — so the directory
+    # question stays refused for him as well.
     phone = _phone()
     await make_worker(
         "hr",
@@ -454,6 +457,25 @@ async def test_the_link_no_longer_says_whether_a_password_exists(fake_bot, make_
 
     assert await redis_client.get(f"fails:{promoted.id}") is None
     assert await redis_client.get(f"lockout:{promoted.id}") is None
+
+
+async def test_the_link_never_binds_a_promoted_person_with_no_password(db, fake_bot, make_worker):
+    # «Х-4b» (08.10.2026): `/auth/identify` hands a promoted plant worker with
+    # no password a worker's bot link when the QR is live, exactly as it hands
+    # one to any worker. The link must bind nothing: whoever typed the number
+    # at the tablet has no password to give the bot, and a guess cannot become
+    # one because nothing is looked up for an account that has never had one.
+    promoted = await make_worker("hr", tg_chat_id=None, password_hash=None, pin_code=None)
+    ticket = await auth_service.issue_telegram_ticket(promoted)
+    chat = _chat_id()
+
+    await auth_bot.handle_start(_message(chat, f"/start lnk_{ticket}"))
+    for guess in ("1234", "0000", "password1"):
+        await auth_bot.process_pin_step(_message(chat, guess))
+
+    await db.refresh(promoted)
+    assert promoted.tg_chat_id is None
+    assert "Успішно прив'язано" not in fake_bot.texts_for(chat)
 
 
 async def test_the_link_is_single_use(fake_bot, make_worker):
