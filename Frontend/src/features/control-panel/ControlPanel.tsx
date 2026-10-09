@@ -37,7 +37,13 @@ import SystemTab from '@/features/control-panel/sections/SystemTab';
 import DevicesTab from '@/features/control-panel/sections/DevicesTab';
 
 import { todayLocalISO } from '@/lib/date';
-import { bundleLabel } from '@/lib/roles';
+import { bundleLabel, rankOf } from '@/lib/roles';
+
+/** The worker id in `?worker=`, or null when there is none or it is not an id. */
+function workerFromAddress(search: string): number | null {
+    const id = Number(new URLSearchParams(search).get('worker'));
+    return Number.isInteger(id) && id > 0 ? id : null;
+}
 
 export default function ControlPanel() {
     // Gate on the permission, not a role list: re-listing roles here is the
@@ -152,6 +158,22 @@ export default function ControlPanel() {
         setFocusWorkerId(target.workerId ?? null);
     };
 
+    // «Відкрити картку» on the personnel board («И-6») arrives as
+    // `?worker=<id>`, read once as the panel mounts: «Люди» opens with that
+    // person, the way the search's hit does, and the parameter leaves the
+    // address so a reload does not open it again over whatever was chosen since.
+    const [arrivedFor] = useState(() => workerFromAddress(window.location.search));
+    const [arrivalSeen, setArrivalSeen] = useState(false);
+    if (arrivedFor !== null && !arrivalSeen) {
+        setArrivalSeen(true);
+        goToHit({ section: 'people', workerId: arrivedFor });
+    }
+    useEffect(() => {
+        if (arrivedFor === null) return;
+        const { pathname, hash } = window.location;
+        window.history.replaceState(window.history.state, '', `${pathname}${hash}`);
+    }, [arrivedFor]);
+
     if (isAuthChecking || !isReady || (isDataLoading && !dashboardData)) {
         return <FullScreenLoader label="Завантажуємо панель" />;
     }
@@ -230,7 +252,12 @@ export default function ControlPanel() {
         >
             {/* Owned here rather than by the shell: `components/` does not
                 import from `features/`, so the shell only raises the event. */}
-            {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
+            {profileOpen && (
+                <MyProfileModal
+                    onClose={() => setProfileOpen(false)}
+                    rank={rankOf(viewerRank, role)}
+                />
+            )}
 
             <GlobalSearch
                 isOpen={searchOpen}

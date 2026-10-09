@@ -71,6 +71,22 @@ describe('AuditTab', () => {
         expect(screen.queryByText('Списав брак')).not.toBeInTheDocument();
     });
 
+    it('files the personnel board under «Люди»', async () => {
+        vi.mocked(directorApi.getActionLogs).mockResolvedValue([
+            log({ action: 'Розподіл', desc: 'Змінив дошку розподілу персоналу: 3 людей' }),
+            log({ action: 'Якість', desc: 'Списав брак' }),
+        ]);
+
+        const user = userEvent.setup();
+        renderTab();
+        await waitFor(() => expect(screen.getByText('Списав брак')).toBeInTheDocument());
+
+        await user.click(screen.getByRole('tab', { name: /Люди/ }));
+
+        expect(screen.getByText('Змінив дошку розподілу персоналу: 3 людей')).toBeInTheDocument();
+        expect(screen.queryByText('Списав брак')).not.toBeInTheDocument();
+    });
+
     it('finds a line by the name of whoever did it', async () => {
         vi.mocked(directorApi.getActionLogs).mockResolvedValue([
             log({ admin: 'Петренко Іван', desc: 'Перша дія' }),

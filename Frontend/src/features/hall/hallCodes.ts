@@ -17,10 +17,25 @@ export const SNAP = 20;
 
 export const snap = (value: number): number => Math.round(value / SNAP) * SNAP;
 
-const LINE_KINDS: ReadonlySet<HallItemKind> = new Set<HallItemKind>(['wall', 'door']);
+/**
+ * What every drawing on this canvas shares — the hall's items and the
+ * personnel board's («И-6»). The geometry below reads nothing else, so one
+ * camera, one drag and one resize serve both documents.
+ */
+export interface CanvasItem {
+    id: string;
+    kind: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    z: number;
+}
+
+const LINE_KINDS: ReadonlySet<string> = new Set<HallItemKind>(['wall', 'door']);
 
 /** Walls and doors are lines from (x, y) to (x + w, y + h); everything else is a box. */
-export const isLine = (item: HallItem): boolean => LINE_KINDS.has(item.kind);
+export const isLine = (item: CanvasItem): boolean => LINE_KINDS.has(item.kind);
 
 /**
  * The stage a zone's letter implies for a new table (О-3's letters). Only the
@@ -90,7 +105,7 @@ export function zoneAt(items: readonly HallItem[], x: number, y: number): HallIt
 }
 
 /** Items bottom to top: by `z`, and by list order within one `z`. */
-export function drawingOrder(items: readonly HallItem[]): HallItem[] {
+export function drawingOrder<T extends CanvasItem>(items: readonly T[]): T[] {
     return items
         .map((item, index) => ({ item, index }))
         .sort((a, b) => a.item.z - b.item.z || a.index - b.index)
@@ -98,7 +113,7 @@ export function drawingOrder(items: readonly HallItem[]): HallItem[] {
 }
 
 /** A fresh id for a new item: `{kind}-{n}`, the smallest n no item uses. */
-export function newItemId(kind: HallItemKind, items: readonly HallItem[]): string {
+export function newItemId(kind: string, items: readonly CanvasItem[]): string {
     const ids = new Set(items.map((item) => item.id));
     let n = 1;
     while (ids.has(`${kind}-${n}`)) n += 1;
@@ -106,7 +121,7 @@ export function newItemId(kind: HallItemKind, items: readonly HallItem[]): strin
 }
 
 /** A drag of the whole item, landing on the snap grid. */
-export function moveItem(item: HallItem, dx: number, dy: number): HallItem {
+export function moveItem<T extends CanvasItem>(item: T, dx: number, dy: number): T {
     return { ...item, x: snap(item.x + dx), y: snap(item.y + dy) };
 }
 
@@ -114,7 +129,7 @@ export function moveItem(item: HallItem, dx: number, dy: number): HallItem {
  * A drag of the corner handle. A box keeps at least one snap step each way; a
  * line moves its end point and may point anywhere except back onto its start.
  */
-export function resizeItem(item: HallItem, dx: number, dy: number): HallItem {
+export function resizeItem<T extends CanvasItem>(item: T, dx: number, dy: number): T {
     if (isLine(item)) {
         const w = snap(item.w + dx);
         const h = snap(item.h + dy);
@@ -129,11 +144,11 @@ export function resizeItem(item: HallItem, dx: number, dy: number): HallItem {
 }
 
 /** Bring to the front or send to the back of everything else. */
-export function restack(
-    items: readonly HallItem[],
+export function restack<T extends CanvasItem>(
+    items: readonly T[],
     id: string,
     where: 'front' | 'back',
-): HallItem[] {
+): T[] {
     const others = items.filter((item) => item.id !== id).map((item) => item.z);
     const z = where === 'front' ? Math.max(0, ...others) + 1 : Math.min(0, ...others) - 1;
     return items.map((item) => (item.id === id ? { ...item, z } : item));
@@ -147,7 +162,7 @@ export interface Box {
 }
 
 /** The smallest box holding every item, or null for an empty plan. */
-export function bounds(items: readonly HallItem[]): Box | null {
+export function bounds(items: readonly CanvasItem[]): Box | null {
     if (items.length === 0) return null;
     let left = Infinity;
     let top = Infinity;

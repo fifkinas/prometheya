@@ -1,11 +1,12 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { authApi } from '@/api/authService';
 import { authKeys } from '@/api/queryKeys';
 import { Button, Input, Modal, Skeleton, TabPanel, Tabs, useToast } from '@/components/ui';
 import { emailError, firstError, normalizePhone, phoneError } from '@/lib/validators';
-import { getRoleLabel } from '@/lib/roles';
+import { getRoleLabel, SUPERVISOR_RANK } from '@/lib/roles';
 import DevicesPanel from './DevicesPanel';
 import NotificationsPanel from './NotificationsPanel';
 import SettingsPanel from './SettingsPanel';
@@ -38,7 +39,18 @@ import SettingsPanel from './SettingsPanel';
  */
 type Tab = 'me' | 'devices' | 'notifications' | 'settings';
 
-export default function MyProfileModal({ onClose }: { onClose: () => void }) {
+interface MyProfileModalProps {
+    onClose: () => void;
+    /**
+     * The viewer's rank, from the control panel. From rank 5 the «me» tab ends
+     * with the door to «Розподіл персоналу» («И-6»: the owner put it at the
+     * bottom of the profile). The other screens that mount this modal leave
+     * it out — nobody of that rank lands on them.
+     */
+    rank?: number;
+}
+
+export default function MyProfileModal({ onClose, rank }: MyProfileModalProps) {
     const toast = useToast();
     const queryClient = useQueryClient();
 
@@ -219,6 +231,22 @@ export default function MyProfileModal({ onClose }: { onClose: () => void }) {
                                 Порожні телефон і пошта — теж відповідь. Контакти потрібні, щоб
                                 увійти з власного телефона і щоб з вами зв'язалися.
                             </p>
+
+                            {rank !== undefined && rank >= SUPERVISOR_RANK && (
+                                <div className="flex flex-col gap-1 border-t border-line pt-4">
+                                    <Link
+                                        to="/personnel"
+                                        onClick={onClose}
+                                        className="inline-flex min-h-11 items-center self-start text-sm font-semibold text-accent underline-offset-4 hover:underline md:min-h-0"
+                                    >
+                                        Розподіл персоналу
+                                    </Link>
+                                    <p className="m-0 text-xs text-ink-subtle">
+                                        Дошка для керівника зміни, директора й програміста: люди,
+                                        рамки, тексти, таблиці.
+                                    </p>
+                                </div>
+                            )}
                         </div>
                     )}
                 </TabPanel>

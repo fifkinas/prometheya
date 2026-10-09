@@ -589,3 +589,12 @@ export const catalogKeys = {
     pending: (ownerKind: string, ownerId: number) =>
         ['catalog', 'pending', ownerKind, ownerId] as const,
 };
+
+/**
+ * «Розподіл персоналу» («И-6»). One board, polled while it is open; a save
+ * writes the answer straight into this key.
+ */
+export const personnelKeys = {
+    all: ['personnel'] as const,
+    board: () => ['personnel', 'board'] as const,
+};

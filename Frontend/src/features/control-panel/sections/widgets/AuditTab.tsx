@@ -34,7 +34,18 @@ type TabId = 'all' | 'people' | 'attendance' | 'production';
  * must not silently vanish because nobody remembered to add it to a list.
  */
 const TAB_ACTIONS: Record<Exclude<TabId, 'all'>, readonly string[]> = {
-    people: ['Реєстрація', 'Видалення', 'Архів', 'Ролі', 'Доступ', 'Паролі', 'Стелс', 'Профіль'],
+    // «Розподіл» is the personnel board («И-6»): who stands where is about people.
+    people: [
+        'Реєстрація',
+        'Видалення',
+        'Архів',
+        'Ролі',
+        'Доступ',
+        'Паролі',
+        'Стелс',
+        'Профіль',
+        'Розподіл',
+    ],
     attendance: ['Явка', 'Табель'],
     production: [
         'Якість',

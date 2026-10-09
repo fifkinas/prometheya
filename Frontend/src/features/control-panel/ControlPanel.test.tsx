@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ControlPanel from './ControlPanel';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
@@ -65,7 +65,12 @@ vi.mock('@/features/control-panel/sections/BatteriesTab', () => ({ default: () =
 vi.mock('@/features/control-panel/sections/QualityTab', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/PrintersTab', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/AudioTab', () => ({ default: () => null }));
-vi.mock('@/features/control-panel/sections/people/PeopleTab', () => ({ default: () => null }));
+// The person «Люди» was asked to open, and nothing else of the section.
+vi.mock('@/features/control-panel/sections/people/PeopleTab', () => ({
+    default: ({ focusWorkerId }: { focusWorkerId: number | null }) => (
+        <p>people-tab:{String(focusWorkerId)}</p>
+    ),
+}));
 vi.mock('@/features/control-panel/sections/PaymentsTab', () => ({ default: () => null }));
 // Not a stub: what «Друк» shows depends entirely on the one prop the panel
 // used to leave out, so the mock prints it («Р-1»).
@@ -284,5 +289,33 @@ describe('ControlPanel and the open trial questions', () => {
         render(<ControlPanel />);
 
         expect(useOpenTrialCount).toHaveBeenLastCalledWith(false);
+    });
+});
+
+/**
+ * «Відкрити картку» on the personnel board («И-6») lands here as
+ * `?worker=<id>`: «Люди» opens with that person, the way a search hit does,
+ * and the parameter leaves the address.
+ */
+describe('ControlPanel opened for one person', () => {
+    afterEach(() => {
+        window.history.replaceState(null, '', '/');
+    });
+
+    it('opens «Люди» on the person named in the address, once', () => {
+        window.history.replaceState(null, '', '/control-panel?worker=57');
+        withSession(['access_control_panel', 'view_all_logs']);
+        render(<ControlPanel />);
+
+        expect(screen.getByText('people-tab:57')).toBeInTheDocument();
+        expect(window.location.search).toBe('');
+    });
+
+    it('ignores a parameter that is not a worker id', () => {
+        window.history.replaceState(null, '', '/control-panel?worker=abc');
+        withSession(['access_control_panel', 'view_all_logs']);
+        render(<ControlPanel />);
+
+        expect(screen.queryByText(/people-tab:/)).not.toBeInTheDocument();
     });
 });

@@ -1,6 +1,13 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEvent } from 'react';
+import {
+    useRef,
+    useState,
+    type KeyboardEvent,
+    type PointerEvent,
+    type ReactNode,
+    type WheelEvent,
+} from 'react';
 
-import type { HallItem, WorkplaceWithBinding } from '@/api/production.api';
+import type { HallItem, HallPayload, WorkplaceWithBinding } from '@/api/production.api';
 import { stationKindLabel } from '@/features/production/stageLabels';
 import {
     clampScale,
@@ -13,29 +20,50 @@ import {
     snap,
     SNAP,
     surnameOf,
+    type CanvasItem,
     type HallView,
 } from './hallCodes';
 
-interface HallCanvasProps {
-    items: HallItem[];
-    tables: ReadonlyMap<number, WorkplaceWithBinding>;
+interface HallCanvasProps<T extends CanvasItem> {
+    items: T[];
+    /** The hall's tables by id, for who sits at each. The personnel board has none. */
+    tables?: ReadonlyMap<number, WorkplaceWithBinding>;
     selectedId: string | null;
     editable: boolean;
     view: HallView;
     onView: (view: HallView) => void;
     onSelect: (id: string | null) => void;
     /** A drag ended: the item where it now stands. */
-    onChange: (item: HallItem) => void;
+    onChange: (item: T) => void;
     /** A click on empty floor, in plan coordinates — where «Додати» puts the next thing. */
     onPoint?: (x: number, y: number) => void;
+    /**
+     * Delete or Backspace on the selected item («И-6»). The hall leaves it out
+     * and removes through its inspector, so the keys do nothing there.
+     */
+    onRemove?: (id: string) => void;
+    /**
+     * Draws an item as HTML inside the plan («И-6»): a person card with a
+     * photo, a note that wraps, a grid of cells — none of which one SVG
+     * `<text>` line can hold. When given, it draws every item.
+     */
+    renderItem?: (item: T, selected: boolean) => ReactNode;
+    /** What a screen reader hears for the plan. */
+    label?: string;
+    /** Prefix of the SVG pattern ids, so two canvases on one page never share one. */
+    idPrefix?: string;
 }
 
 /** Screen pixels the background grid covers: wider than any monitor on the plant. */
 const GRID_REACH = 4000;
 
-type Drag =
+const NO_TABLES: ReadonlyMap<number, WorkplaceWithBinding> = new Map();
+
+const HALL_LABEL = 'Схема залу. Стрілки пересувають вибране, Escape знімає вибір.';
+
+type Drag<T> =
     | { mode: 'pan'; startX: number; startY: number; origin: HallView }
-    | { mode: 'move' | 'resize'; startX: number; startY: number; item: HallItem; moved: boolean }
+    | { mode: 'move' | 'resize'; startX: number; startY: number; item: T; moved: boolean }
     | { mode: 'pinch'; startDistance: number; origin: HallView; anchor: { x: number; y: number } };
 
 interface Point {
@@ -55,10 +83,14 @@ const distanceOf = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
  *
  * The item being dragged is drawn from local state and reported once, on
  * release, so a drag across the hall is one change to the draft, not sixty.
+ *
+ * The personnel board («И-6») is a second document on the same camera: its
+ * items share the geometry (`CanvasItem`) and bring their own drawing
+ * through `renderItem`, so pan, pinch, drag and resize stay one piece of code.
  */
-export default function HallCanvas({
+export default function HallCanvas<T extends CanvasItem = HallItem>({
     items,
-    tables,
+    tables = NO_TABLES,
     selectedId,
     editable,
     view,
@@ -66,12 +98,16 @@ export default function HallCanvas({
     onSelect,
     onChange,
     onPoint,
-}: HallCanvasProps) {
+    onRemove,
+    renderItem,
+    label = HALL_LABEL,
+    idPrefix = 'hall',
+}: HallCanvasProps<T>) {
     const svgRef = useRef<SVGSVGElement>(null);
     /** Every finger or pen on the plan now, by pointer id: two of them are a pinch. */
     const pointers = useRef(new Map<number, Point>());
-    const [drag, setDrag] = useState<Drag | null>(null);
-    const [ghost, setGhost] = useState<HallItem | null>(null);
+    const [drag, setDrag] = useState<Drag<T> | null>(null);
+    const [ghost, setGhost] = useState<T | null>(null);
 
     const toPlan = (clientX: number, clientY: number) => {
         const rect = svgRef.current?.getBoundingClientRect();
@@ -129,7 +165,7 @@ export default function HallCanvas({
         setDrag({ mode: 'pan', startX: event.clientX, startY: event.clientY, origin: view });
     };
 
-    const startItem = (event: PointerEvent, item: HallItem, mode: 'move' | 'resize') => {
+    const startItem = (event: PointerEvent, item: T, mode: 'move' | 'resize') => {
         if (event.button !== 0) return;
         event.stopPropagation();
         onSelect(item.id);
@@ -213,6 +249,13 @@ export default function HallCanvas({
             return;
         }
         if (!selected || !editable) return;
+        // Only while the plan has the focus, so a Backspace typed into the
+        // inspector's field never reaches here.
+        if ((event.key === 'Delete' || event.key === 'Backspace') && onRemove) {
+            event.preventDefault();
+            onRemove(selected.id);
+            return;
+        }
         const step = event.shiftKey ? GRID : SNAP;
         const arrows: Record<string, [number, number]> = {
             ArrowLeft: [-step, 0],
@@ -232,7 +275,7 @@ export default function HallCanvas({
         <svg
             ref={svgRef}
             role="application"
-            aria-label="Схема залу. Стрілки пересувають вибране, Escape знімає вибір."
+            aria-label={label}
             tabIndex={0}
             className="h-full w-full touch-none select-none bg-canvas focus-visible:outline-2 focus-visible:outline-accent"
             onPointerDownCapture={onPointerDownCapture}
@@ -250,7 +293,7 @@ export default function HallCanvas({
             <defs>
                 {/* Racks are storage, not benches: a hatch tells them apart from a table at a glance. */}
                 <pattern
-                    id="hall-rack"
+                    id={`${idPrefix}-rack`}
                     width="8"
                     height="8"
                     patternUnits="userSpaceOnUse"
@@ -265,7 +308,12 @@ export default function HallCanvas({
                         strokeWidth="2"
                     />
                 </pattern>
-                <pattern id="hall-grid" width={GRID} height={GRID} patternUnits="userSpaceOnUse">
+                <pattern
+                    id={`${idPrefix}-grid`}
+                    width={GRID}
+                    height={GRID}
+                    patternUnits="userSpaceOnUse"
+                >
                     <path
                         d={`M ${GRID} 0 L 0 0 0 ${GRID}`}
                         fill="none"
@@ -281,37 +329,110 @@ export default function HallCanvas({
                     y={Math.floor(view.y / GRID) * GRID - GRID}
                     width={GRID_REACH / view.scale + 2 * GRID}
                     height={GRID_REACH / view.scale + 2 * GRID}
-                    fill="url(#hall-grid)"
+                    fill={`url(#${idPrefix}-grid)`}
                     pointerEvents="none"
                 />
-                {drawn.map((item) => (
-                    <HallShape
-                        key={item.id}
-                        item={item}
-                        table={
-                            typeof item.payload.workplace_id === 'number'
-                                ? tables.get(item.payload.workplace_id)
-                                : undefined
-                        }
-                        selected={item.id === selectedId}
-                        editable={editable}
-                        onGrab={(event, mode) => startItem(event, item, mode)}
-                    />
-                ))}
+                {drawn.map((item) => {
+                    const selected = item.id === selectedId;
+                    const onGrab = (event: PointerEvent, mode: 'move' | 'resize') =>
+                        startItem(event, item, mode);
+                    if (renderItem) {
+                        return (
+                            <HtmlShape
+                                key={item.id}
+                                item={item}
+                                selected={selected}
+                                editable={editable}
+                                onGrab={onGrab}
+                            >
+                                {renderItem(item, selected)}
+                            </HtmlShape>
+                        );
+                    }
+                    // Without `renderItem` the items are the hall's: its page
+                    // is the one caller that leaves it out.
+                    const hallItem = item as unknown as HallItem;
+                    const payload: HallPayload = hallItem.payload;
+                    return (
+                        <HallShape
+                            key={item.id}
+                            item={hallItem}
+                            table={
+                                typeof payload.workplace_id === 'number'
+                                    ? tables.get(payload.workplace_id)
+                                    : undefined
+                            }
+                            rackFill={`url(#${idPrefix}-rack)`}
+                            selected={selected}
+                            editable={editable}
+                            onGrab={onGrab}
+                        />
+                    );
+                })}
             </g>
         </svg>
+    );
+}
+
+interface HtmlShapeProps {
+    item: CanvasItem;
+    selected: boolean;
+    editable: boolean;
+    onGrab: (event: PointerEvent, mode: 'move' | 'resize') => void;
+    children: ReactNode;
+}
+
+/**
+ * One item drawn as HTML («И-6»). The drawing sits in a `<foreignObject>`
+ * inside the camera's group, so it pans and zooms with the plan, and takes no
+ * pointer events; a transparent rectangle over it is what the drag, the
+ * selection and the resize handle see — the same single SVG shape every hall
+ * item gives them.
+ */
+function HtmlShape({ item, selected, editable, onGrab, children }: HtmlShapeProps) {
+    return (
+        <g>
+            <foreignObject
+                x={item.x}
+                y={item.y}
+                width={item.w}
+                height={item.h}
+                pointerEvents="none"
+            >
+                {children}
+            </foreignObject>
+            <rect
+                x={item.x}
+                y={item.y}
+                width={item.w}
+                height={item.h}
+                fill="transparent"
+                className={`${editable ? 'cursor-move' : 'cursor-pointer'} ${selected ? 'stroke-accent' : ''}`}
+                strokeWidth={selected ? 3 : 0}
+                data-hall-item={item.id}
+                onPointerDown={(event) => onGrab(event, 'move')}
+            />
+            {selected && editable && (
+                <Handle
+                    x={item.x + item.w}
+                    y={item.y + item.h}
+                    onGrab={(event) => onGrab(event, 'resize')}
+                />
+            )}
+        </g>
     );
 }
 
 interface HallShapeProps {
     item: HallItem;
     table: WorkplaceWithBinding | undefined;
+    rackFill: string;
     selected: boolean;
     editable: boolean;
     onGrab: (event: PointerEvent, mode: 'move' | 'resize') => void;
 }
 
-function HallShape({ item, table, selected, editable, onGrab }: HallShapeProps) {
+function HallShape({ item, table, rackFill, selected, editable, onGrab }: HallShapeProps) {
     const outline = selected ? 'stroke-accent' : '';
     const grab = (event: PointerEvent) => onGrab(event, 'move');
     const cursor = editable ? 'cursor-move' : 'cursor-pointer';
@@ -398,7 +519,7 @@ function HallShape({ item, table, selected, editable, onGrab }: HallShapeProps) 
                 width={item.w}
                 height={item.h}
                 rx={item.kind === 'zone' ? 0 : 3}
-                fill={item.kind === 'rack' ? 'url(#hall-rack)' : undefined}
+                fill={item.kind === 'rack' ? rackFill : undefined}
                 className={`${look.box} ${outline} ${cursor}`}
                 strokeWidth={selected ? 3 : look.stroke}
                 strokeDasharray={look.dashed ? '6 4' : undefined}
