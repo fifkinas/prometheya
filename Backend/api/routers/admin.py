@@ -1335,7 +1335,9 @@ async def reopen_first_password(
 
     On a plant account it opens the tablet by the entrance for fifteen minutes
     instead of an hour from anywhere («Х-4b», 09.10.2026) — see
-    `admin_roles.reopen_first_password_window`.
+    `admin_roles.reopen_first_password_window`. That branch asks rank 5 and up
+    on top of ASSIGN_ROLES since 10.10.2026 («Х-4c»): HR keeps the partner's
+    hour and no longer opens the tablet.
     """
     return {
         "status": "success",

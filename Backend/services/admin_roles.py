@@ -73,6 +73,13 @@ TABLET_OPEN_BY_TELEGRAM = (
     "Планшет для цієї людини і так відчинений: Telegram прив'язано, вхід підтвердить бот"
 )
 
+# «Х-4c» (10.10.2026, the owner's pick): who may press «Відчинити планшет» on a
+# plant account. ASSIGN_ROLES opens the route, and «HR-менеджер» holds it — so
+# without this she could open the tablet for anybody below her and set that
+# person's first password at the tablet herself. The texts for people name the
+# shift lead and the director, and so does the door now.
+TABLET_DOOR_KEEPER_REFUSAL = "Планшет відчиняє керівник зміни або директор"
+
 # Why a reset refuses a plant account that has no password and no chat yet:
 # there is nothing to take, and the reset would end the one cookie such a
 # person may still hold — the phone that is about to ask for the password.
@@ -658,6 +665,13 @@ async def reopen_first_password_window(
     the keeper presses it with the person in front of them. A plant account
     whose chat is bound needs no keeper — its tablet is open, and the bot
     confirms the password — so the button refuses it.
+
+    The keeper is rank 5 and up since 10.10.2026 («Х-4c»): the plant branch
+    refuses anybody below `has_supervisor_authority` with
+    `TABLET_DOOR_KEEPER_REFUSAL`, so HR's ASSIGN_ROLES no longer opens the
+    tablet. The partner's hour stays on ASSIGN_ROLES and the ladder — the
+    argument above is about HR as the target of a promotion, not as the keeper
+    of a plant account.
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
@@ -682,6 +696,8 @@ async def reopen_first_password_window(
             "скиньте пароль, якщо його забуто.",
         )
     if not is_external_role(worker.system_role):
+        if not has_supervisor_authority(current_user):
+            raise HTTPException(status_code=403, detail=TABLET_DOOR_KEEPER_REFUSAL)
         return await _open_the_tablet(db, worker, current_user)
 
     open_until = open_first_password_window(worker)

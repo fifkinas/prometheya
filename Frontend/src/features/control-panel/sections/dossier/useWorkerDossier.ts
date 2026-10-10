@@ -936,6 +936,13 @@ export function useWorkerDossier({
          * «Права» from the rights payload, because that is where the fact is.
          */
         canReopenFirstPassword: !isSelf && canAssignRoles,
+        /**
+         * Whether to offer «Відчинити планшет» on a plant account («Х-4c»,
+         * 10.10.2026): rank 5 and up on top of ASSIGN_ROLES, mirroring the
+         * service. HR holds ASSIGN_ROLES and keeps the partner's hour; the
+         * tablet is the shift lead's and the director's to open.
+         */
+        canOpenTablet: !isSelf && canAssignRoles && viewerRank >= SUPERVISOR_RANK,
         reopenFirstPassword: () => reopenFirstPasswordMutation.mutate(),
         isReopeningFirstPassword: reopenFirstPasswordMutation.isPending,
 

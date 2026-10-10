@@ -49,6 +49,7 @@ function renderRights(
     over: Partial<WorkerRights> = {},
     wearsPostBundle = false,
     canReopen = false,
+    canOpenTablet = canReopen,
 ) {
     vi.mocked(adminApi.getWorkerRights).mockResolvedValue(rights(over));
     const queryClient = new QueryClient({
@@ -71,6 +72,7 @@ function renderRights(
             onResetPassword={vi.fn()}
             isResettingPassword={false}
             canReopenFirstPassword={canReopen}
+            canOpenTablet={canOpenTablet}
             onReopenFirstPassword={vi.fn()}
             isReopeningFirstPassword={false}
         />,
@@ -228,6 +230,32 @@ describe('DossierRights and the first-password door', () => {
         expect(
             screen.queryByRole('button', { name: 'Відчинити планшет на 15 хвилин' }),
         ).not.toBeInTheDocument();
+    });
+
+    /**
+     * «Х-4c» (10.10.2026): HR holds ASSIGN_ROLES and keeps the partner's hour;
+     * the tablet is opened from rank 5, so on a plant account she reads who
+     * opens it instead of a button that would answer 403.
+     */
+    it('gives HR the partner’s hour and not the plant tablet', async () => {
+        const plant = renderRights(
+            { has_password: false, is_external: false, has_telegram: false },
+            false,
+            true,
+            false,
+        );
+
+        expect(await screen.findByText(/планшет їй відчиняє керівник зміни/)).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Відчинити планшет на 15 хвилин' }),
+        ).not.toBeInTheDocument();
+        plant.unmount();
+
+        renderRights({ has_password: false, is_external: true }, false, true, false);
+
+        expect(
+            await screen.findByRole('button', { name: 'Відкрити вікно для пароля' }),
+        ).toBeInTheDocument();
     });
 
     it('offers the hour to the partner, who has no tablet', async () => {

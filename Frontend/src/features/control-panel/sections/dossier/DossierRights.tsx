@@ -63,6 +63,11 @@ interface DossierRightsProps {
     isResettingPassword: boolean;
     /** Whether the viewer holds `assign_roles` — a lower bar than the reset's. */
     canReopenFirstPassword: boolean;
+    /**
+     * Whether the viewer may open the tablet for a plant account — rank 5 and
+     * up on top of `assign_roles` («Х-4c», 10.10.2026); the server checks too.
+     */
+    canOpenTablet: boolean;
     onReopenFirstPassword: () => void;
     isReopeningFirstPassword: boolean;
 }
@@ -146,6 +151,7 @@ export default function DossierRights({
     onResetPassword,
     isResettingPassword,
     canReopenFirstPassword,
+    canOpenTablet,
     onReopenFirstPassword,
     isReopeningFirstPassword,
 }: DossierRightsProps) {
@@ -484,7 +490,8 @@ export default function DossierRights({
                                 at the tablet by one of two keys. A bound chat opens
                                 it by itself — the bot confirms the password typed
                                 there — and without a chat a keeper opens it for
-                                fifteen minutes with the person in front of them. */}
+                                fifteen minutes with the person in front of them —
+                                rank 5 and up since «Х-4c» (10.10.2026). */}
                             {rights.has_password === false &&
                                 rights.is_external !== true &&
                                 (rights.has_telegram === true ? (
@@ -492,7 +499,7 @@ export default function DossierRights({
                                         Планшет для нього відчинений: Telegram прив'язано, вхід
                                         підтвердить бот.
                                     </p>
-                                ) : canReopenFirstPassword ? (
+                                ) : canOpenTablet ? (
                                     <div>
                                         <Button
                                             type="button"

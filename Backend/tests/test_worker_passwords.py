@@ -35,7 +35,11 @@ from core.redis_client import redis_client
 from core.role_registry import refresh_roles
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Worker
-from services.admin_roles import TABLET_DOOR_WINDOW, TABLET_OPEN_BY_TELEGRAM
+from services.admin_roles import (
+    TABLET_DOOR_KEEPER_REFUSAL,
+    TABLET_DOOR_WINDOW,
+    TABLET_OPEN_BY_TELEGRAM,
+)
 from services.admin_service import (
     change_worker_password,
     reopen_first_password_window,
@@ -463,6 +467,8 @@ class TestReopeningTheWindow:
     (09.10.2026) the same button opens the tablet by the door for fifteen
     minutes on a plant account with no chat, and refuses one whose chat is
     bound — its tablet is open already, and the bot confirms the password.
+    Since «Х-4c» (10.10.2026) only rank 5 and up opens the tablet; HR's
+    ASSIGN_ROLES reaches the route and is refused there.
     """
 
     async def test_it_opens_another_hour(self, db, partner, make_worker):
@@ -563,13 +569,28 @@ class TestReopeningTheWindow:
         assert written, "opening a credential's door must be written down"
         assert "Партнер Ольга" in written[0]
 
-    async def test_the_route_opens_the_tablet_where_the_reset_is_refused(
+    async def test_hr_does_not_open_the_tablet(self, db, make_worker):
+        """«Х-4c»: HR holds ASSIGN_ROLES, which opens the route, and is not a
+        keeper of the tablet — the texts for people name the shift lead and the
+        director, and so does the door."""
+        chief = await make_worker("hr")
+        manager = await make_worker(
+            "sub_admin", password_hash=None, tg_chat_id=None, first_password_open_until=None
+        )
+
+        with pytest.raises(HTTPException) as raised:
+            await reopen_first_password_window(db, manager.id, chief)
+
+        assert raised.value.status_code == 403
+        assert raised.value.detail == TABLET_DOOR_KEEPER_REFUSAL
+        assert manager.first_password_open_until is None
+
+    async def test_the_route_refuses_hr_with_the_sentence(
         self, client, db, make_worker, auth_cookie
     ):
-        """Through the route, where the owner meets it. HR (rank 4,
-        ASSIGN_ROLES, no MANAGE_SYSTEM) may open the tablet for a foreman with
-        no chat («Х-4b») while the reset next door refuses her — the reset's own
-        guard is unchanged."""
+        """Through the route, where the owner meets it. Before «Х-4c» HR opened
+        the tablet here for a foreman with no chat while the reset next door
+        refused her; now both refuse, each with its own sentence."""
         chief = await make_worker("hr")
         manager = await make_worker(
             "sub_admin", password_hash=None, tg_chat_id=None, first_password_open_until=None
@@ -579,13 +600,26 @@ class TestReopeningTheWindow:
             f"/api/v1/admin/worker/{manager.id}/reopen-first-password",
             headers=auth_cookie(chief),
         )
-        refused = await client.post(
-            f"/api/v1/admin/worker/{manager.id}/reset-password",
-            headers=auth_cookie(chief),
+
+        assert opened.status_code == 403, opened.text
+        assert opened.json()["detail"] == TABLET_DOOR_KEEPER_REFUSAL
+        fresh = (await db.execute(select(Worker).where(Worker.id == manager.id))).scalar_one()
+        assert fresh.first_password_open_until is None
+
+    async def test_the_shift_lead_opens_the_tablet_through_the_route(
+        self, client, db, make_worker, auth_cookie
+    ):
+        lead = await make_worker("shift_lead")
+        manager = await make_worker(
+            "sub_admin", password_hash=None, tg_chat_id=None, first_password_open_until=None
+        )
+
+        opened = await client.post(
+            f"/api/v1/admin/worker/{manager.id}/reopen-first-password",
+            headers=auth_cookie(lead),
         )
 
         assert opened.status_code == 200, opened.text
         assert opened.json()["data"]["tablet"] is True
-        assert refused.status_code == 403, refused.text
         fresh = (await db.execute(select(Worker).where(Worker.id == manager.id))).scalar_one()
         assert fresh.first_password_open_until is not None
