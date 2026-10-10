@@ -22,8 +22,8 @@ plant runs now:
 | Scanner | Table | Model |
 | --- | --- | --- |
 | Wired, on a stand | soldering | Syble XB-D30 |
-| Combo (stationary head and handheld) | assembly | not recorded — the owner reads it off the label |
-| Handheld | welding | not recorded — the owner reads it off the label |
+| Combo (stationary head and handheld) | assembly | not recorded — not needed (the owner, 10.10.2026) |
+| Handheld | welding | not recorded — not needed (the owner, 10.10.2026) |
 | Spare | the brigadier | to buy |
 
 **What the page accepts.** Six characters or more, ending in Enter, no pause over 400 ms between
@@ -40,8 +40,9 @@ twenty-five (`core/badges.py`), and the length alone tells them apart.
 
 A scanner is accepted at its bench, not on a desk: **ten reads out of ten of a 30 × 20 unit label at
 the bench distance**, each arriving as exactly ten digits and Enter. The bench distance is a number
-in centimetres that the owner measures with a tape at the pilot bench and writes here. **Today there
-is no number** — until it exists, the acceptance is «at the distance the person works at».
+in centimetres that the owner measures with a tape at the pilot bench and writes here. **There is
+no number, and the owner dropped the tape measurement on 10.10.2026** — the tablet's «Замір пілоту» below
+is the reading; until a number exists, the acceptance is «at the distance the person works at».
 
 The 30 × 20 symbol is 13.1 mm at 0.625 mm a module (`docs/printing.md`). A scanner that reads the
 58 × 40 label and not the 30 × 20 one fails.
