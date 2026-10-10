@@ -42,7 +42,9 @@ A scanner is accepted at its bench, not on a desk: **ten reads out of ten of a 3
 the bench distance**, each arriving as exactly ten digits and Enter. The bench distance is a number
 in centimetres that the owner measures with a tape at the pilot bench and writes here. **There is
 no number, and the owner dropped the tape measurement on 10.10.2026** — the tablet's «Замір пілоту» below
-is the reading; until a number exists, the acceptance is «at the distance the person works at».
+is the reading; until a number exists, the acceptance is «at the distance the person works at». On 10.10.2026 the assembly combo read all six
+З-0 test labels — three 30 × 20 off the station's own Godex and three 58 × 40 off `spec` — each as
+`0000000000` (`docs/printing.md`, the verdict).
 
 The 30 × 20 symbol is 13.1 mm at 0.625 mm a module (`docs/printing.md`). A scanner that reads the
 58 × 40 label and not the 30 × 20 one fails.

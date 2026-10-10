@@ -399,7 +399,7 @@ No label in the plant has ever carried a QR, and there is no Godex manual in thi
 | Bitmap | a `GW` picture of **just the symbol**, drawn by `qrcode` + Pillow and packed by `mono_rows`, the text still `A` commands | `UNIT_QR_RENDER=bitmap` in the backend environment, read at render time — no rebuild, but see [Switching the render mode](#switching-the-render-mode) for what survives a deploy |
 | Another roll | `unit_qr` reassigned to the `batteries` printer (65 × 20) or to a station printer on the 30 × 20 badge roll, on «Принтери та формати»; either of the two above, in the compact or tight layout | the label-kind dropdown |
 
-The bitmap route only ships if `GW` prints on that machine at all — the 21.08.2026 blank-label incident above is the reason to doubt it. It sends the symbol and never the serial as a picture, so if `GW` does fail, the human-readable number still comes off the roll.
+The bitmap route only ships if `GW` prints on that machine at all — the 21.08.2026 blank-label incident above is the reason to doubt it, and on 10.10.2026 the doubt was confirmed on three machines (the verdict below). It sends the symbol and never the serial as a picture, so if `GW` does fail, the human-readable number still comes off the roll.
 
 `W` is spelled in its documented form, `W{x},{y},{mode},{type},{ec},{mask},{mul},{len},{rotate}` CRLF `{data}` CRLF, with data mode `1` (numeric), model `2`, error correction `M`, mask `8` (automatic) and rotation `0` — the constants `QR_MODE`…`QR_ROTATE` in `services/label_render.py`. **Nothing there is measured yet**; it has the same standing as font `G`'s cell. If the printer day shows a wrong parameter, the fix is one constant. Numeric is the default because the payload is always ten ASCII digits and numeric is the one data mode whose framing of them is not in question — *if* `1` means numeric on these machines, which is the documented form and nothing more. That field is the least certain one, so the native diagnostic prints one label per candidate (`1` numeric, `3` binary, `5` mixed, `QR_INPUT_MODES_TRIED`) instead of one: a blank label in one data mode must not become the verdict «native does not work» when another data mode would have printed.
 
@@ -442,7 +442,7 @@ The route is `POST /api/v1/admin/printers/{code}/test?unit_qr_mode=native` (or `
 
 Scan each label with the wedge scanner the stations will use, not with a phone: a phone reads almost anything, and the station is the reader that counts.
 
-**Verdict: not recorded yet.** It is read with the «Що надрукує тест» list above on the owner's printer day, after the И-8 morning (block 1 of the main pushes), and written here as the line «Verdict, {date}: {printer} — {native mode N | bitmap | batteries}, read by {scanner model}». Until then the plant prints native (`UNIT_QR_RENDER` unset, `QR_MODE` 1). The verdict is never assumed: no line goes here that a scanner on the floor did not read.
+**Verdict, 10.10.2026 (the owner, at the plant): `spec` (58 × 40) — native, data modes 1, 3 and 5 all printed sharp and each read as `0000000000` by the assembly bench's combo scanner (the station answered «Виріб з номером 0000000000 не знайдено»); `st_1_2`, the assembly table's own Godex through its agent (30 × 20, the tight layout) — the same three, all read; `bitmap` on `spec` — the text lines printed and the symbol's area stayed blank, exactly as on `people` the same hour: `GW` draws on none of the three Godex asked.** So `QR_MODE` stays 1, `UNIT_QR_RENDER` stays unset, no constant changes, the `batteries` option was not needed. The counting: on `spec` the three native labels came off with no blank between them and the bitmap test followed at once; on `st_1_2` the strip was torn right after the third, so whether that machine feeds one of its own is read on the first real run (the eject question above). The bitmap route is dead on this family and stays only as the diagnostic's second half. The verdict is never assumed: no line goes here that a scanner on the floor did not read.
 
 ### Switching the render mode
 
@@ -615,7 +615,7 @@ is discarded. Printed paper is never re-sent by the server.
 `queue_test_print` branches on `transport` the same way, so «Тестовий друк» and the
 `?unit_qr_mode=native|bitmap` parameter above run **on the station's own Godex through its
 agent**. That is where З-0's verdict has to be taken: the render question is per machine (the
-21.08.2026 blank-label incident was one printer, not a family), and the machine that will print
+21.08.2026 blank-label incident looked like one printer until 10.10.2026, when `GW` came off blank on `people`, `spec` and the station's Godex alike — it is the family), and the machine that will print
 every unit label at the assembly bench is this one.
 
 ### What is recorded
