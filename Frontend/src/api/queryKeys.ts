@@ -180,6 +180,15 @@ export const staffKeys = {
      * made on either screen changes both.
      */
     devices: () => ['staff', 'printers', 'devices'] as const,
+    /**
+     * «Макети наклейок» («П-9»): one row per kind and roll. Nested under
+     * `printers`: repointing a kind or changing a card's roll changes which
+     * rolls the list shows, and saving a card refreshes it with them.
+     */
+    labelLayouts: () => ['staff', 'printers', 'label-layouts'] as const,
+    /** One kind on one roll, as the editor opens it. */
+    labelLayout: (kind: string, w: number, h: number) =>
+        ['staff', 'printers', 'label-layouts', kind, w, h] as const,
     /** Whether the wall tablets have a password, and when it last moved. */
     kioskPassword: () => ['staff', 'kiosk-password'] as const,
     /**

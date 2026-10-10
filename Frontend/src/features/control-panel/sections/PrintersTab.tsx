@@ -24,6 +24,7 @@ import {
     useToast,
 } from '@/components/ui';
 import { staffKeys } from '@/api/queryKeys';
+import LabelLayoutsCard from './printers/LabelLayoutsCard';
 import NetworkPrinterDialog from './printers/NetworkPrinterDialog';
 import StationPrintersCard from './printers/StationPrintersCard';
 import TestPrintControl from './printers/TestPrintControl';
@@ -644,6 +645,11 @@ export default function PrintersTab({
                     </div>
                 </Card>
             )}
+
+            {/* «П-9»: what stands where on the three labels the owner named, right
+                under which machine prints them -- the two questions somebody
+                answers in that order. */}
+            <LabelLayoutsCard />
 
             {/* Below the server's own machines and above the tablet password,
                 because that is the order somebody works in: the three printers

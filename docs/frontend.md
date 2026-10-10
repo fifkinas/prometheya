@@ -870,6 +870,31 @@ Live: the page refetches on a `dashboard_update` whose reason is `devices`
 (`useDashboardChannel`'s third argument) and polls every 30 s as the fallback;
 the attendance and scan pushes of a working day do not reload it.
 
+«Принтери → Макети наклейок» (`printers/LabelLayoutsCard.tsx`, «П-9») lists the
+three editable labels — the unit label, the small battery sticker, the box —
+one row per kind and roll from `GET /admin/label-layouts`: the machines holding
+that roll, then «Версія N — who, when» or «Як у коді». «Редагувати» replaces the
+list with `printers/LabelLayoutEditor.tsx` in place (a canvas, a field column
+and a version table are a screen of their own, not a dialog). The picture is
+always the server's: every committed change — a drag released, a switch
+flipped, a size stepped — asks `POST …/preview` for the PNG of the draft
+(debounced 150 ms, a counter drops late answers), and a refused draft keeps the
+last good picture with the server's sentence in red under it (`role="alert"`).
+Over the picture each element has a transparent handle sized to its widest
+value (`printers/labelLayout.ts`, pure: the boxes, the quiet band, the first
+free spot for a field switched on, the draft stack); a drag is the pointer's
+travel divided by the scale, rounded to whole dots, committed on release;
+arrows move one dot, Shift + arrows eight. «Повернути» / «Повторити» (and
+Ctrl+Z / Ctrl+Y outside text fields) walk the local stack. «Зберегти» is
+disabled with its reason (a refusal, no change, a picture still drawing) and
+sends `over_version`; a 409 `stale_version` shows who saved first with
+«Відкрити заново». «Скасувати» asks only when the draft differs from what
+prints. Under the canvas, the versions: the printing one marked «друкується»,
+every other with «Повернути цю версію», and «Як у коді» last. «Надрукувати
+пробну» sends the unsaved draft with the sample data to a machine holding the
+roll. Font G is not offered until it is measured; the note under the fields
+says why.
+
 ## A write that was refused is never reported as done
 
 Three screens told the foreman his work was saved when it was not, each in its
