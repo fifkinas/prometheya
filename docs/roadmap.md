@@ -95,9 +95,14 @@ fields switched on and dragged in whole dots, undo, a test print of the unsaved 
 with «Повернути цю версію». Nothing of П-9 is on the plant; migration `e6b2c9f4a713` takes its own 06:30 window
 after Х-M's.
 `origin/dev` is `main` plus Л-2a, Batch Х, И-6a, the CI fix, Х-4b and its review fix, И-6b, И-6c, Х-4c,
-П-9 (the backend and the editor), eight roadmap commits and the CLAUDE.md rule of 08.10; Batch Х waits for the plant-dump rehearsal of `d4a8f2c6e917` and the owner's 06:30 window.
+П-9 (the backend and the editor), eight roadmap commits and the CLAUDE.md rule of 08.10; **Both migrations rehearsed green 10.10.2026 12:33–12:50 on a fresh read-only plant dump (29,7 MB)** — Х-M
+from a worktree at `9c60afdd`: `b7e3d9a2c614 → d4a8f2c6e917`, `role_permissions` 209 → 228, nothing lost, down
+and up again clean; П-9 from the dev head on the copy after Х-M: `d4a8f2c6e917 → e6b2c9f4a713`, `label_layouts`
+created empty, no row count moved, down and up clean. The dump and the staging copy are deleted. The owner's
+pick of 10.10.2026: no new code until both are on the plant — Monday 12.10 06:30 `main` → `9c60afdd` (Х-M),
+Tuesday 13.10 06:30 `main` → the dev head (П-9), each at his word.
 
-**Waiting on the owner:** when someone is at the plant — «Тестовий друк» on the people printer (no
+**Waiting on the owner:** the word for the two `main` pushes (Monday 12.10 06:30 Х-M, Tuesday 13.10 06:30 П-9); when someone is at the plant — «Тестовий друк» on the people printer (no
 label has printed under the new user since 14:57), the «Аудіо» tab's self-check and a photo cut-out
 on a test card (M2-20i, `docs/ci.md`); the first chimed announcement since the hotfix is the 08:45
 slot of 07.10; З-0's verdict through «Що надрукує тест» on the station Godex; Р-25's first run with
