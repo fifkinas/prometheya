@@ -1,6 +1,6 @@
 import asyncio
 from datetime import date, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import (
     APIRouter,
@@ -8,6 +8,7 @@ from fastapi import (
     Depends,
     File,
     HTTPException,
+    Query,
     Request,
     Response,
     UploadFile,
@@ -48,6 +49,7 @@ from services import (
     admin_service,
     device_admin,
     kiosk_service,
+    label_layout_admin,
     photo_service,
     post_requests,
     printer_admin_service,
@@ -721,6 +723,138 @@ async def assign_label_kind(
         "status": "success",
         "data": await printer_admin_service.assign_label_kind(
             db, code, data.printer_code, current_user
+        ),
+    }
+
+
+# «Макети наклейок» («П-9», 10.10.2026): the unit label and both battery
+# stickers laid out by hand, per kind and roll, every saved version kept. On
+# MANAGE_PRINTERS with the rest of «Принтери»: the person who points a kind at
+# a machine is the person who arranges what it prints. The roll is two query
+# or body numbers rather than a printer code, because a layout belongs to the
+# roll -- every station printer holding it prints the same version.
+class LabelLayoutDraft(BaseModel):
+    w: int = Field(ge=10, le=300)
+    h: int = Field(ge=10, le=300)
+    # Typed loosely on purpose: `label_layouts.clean_items` says what is wrong
+    # with an element in a sentence, which a schema error here would not.
+    items: list[Any] = Field(max_length=64)
+
+
+class LabelLayoutSave(LabelLayoutDraft):
+    note: str | None = Field(default=None, max_length=400)
+    over_version: int = Field(ge=0)
+
+
+class LabelLayoutRestore(BaseModel):
+    w: int = Field(ge=10, le=300)
+    h: int = Field(ge=10, le=300)
+    # 0 is «Як у коді»: the saved versions stop printing and the code's own
+    # builder lays the label out again.
+    version: int = Field(ge=0)
+
+
+class LabelLayoutTestPrint(LabelLayoutDraft):
+    printer_code: str = Field(min_length=2, max_length=40)
+
+
+@router.get("/label-layouts")
+async def list_label_layouts(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
+):
+    """«Макети наклейок»: one row per kind and roll, the printing version beside it."""
+    return {"status": "success", "data": await label_layout_admin.list_layouts(db)}
+
+
+@router.get("/label-layouts/{kind}")
+async def label_layout_detail(
+    kind: str,
+    w: int = Query(ge=10, le=300),
+    h: int = Query(ge=10, le=300),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
+):
+    """The editor's start: the fields, the roll's rules, the code's layout and the versions."""
+    return {"status": "success", "data": await label_layout_admin.layout_detail(db, kind, w, h)}
+
+
+@router.post(
+    "/label-layouts/{kind}/preview",
+    dependencies=[Depends(RateLimit("label_layout_preview", limit=600, window=600))],
+)
+async def preview_label_layout(
+    kind: str,
+    data: LabelLayoutDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
+):
+    """The server's picture of a draft, with the warnings; a refusal is the save's own 422.
+
+    JSON rather than a bare PNG, so the warnings travel with the picture they
+    are about. One request per drag released, debounced on the page.
+    """
+    return {
+        "status": "success",
+        "data": await label_layout_admin.preview_layout(db, kind, data.w, data.h, data.items),
+    }
+
+
+@router.post("/label-layouts/{kind}")
+async def save_label_layout(
+    kind: str,
+    data: LabelLayoutSave,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
+):
+    """Save the draft as the next version; the next label off the queue prints it.
+
+    `over_version` is the newest version the editor opened on (0 for none): a
+    save drawn over an older one is a 409 naming who saved the newer one.
+    """
+    return {
+        "status": "success",
+        "data": await label_layout_admin.save_layout(
+            db, current_user, kind, data.w, data.h, data.items, data.note, data.over_version
+        ),
+    }
+
+
+@router.post("/label-layouts/{kind}/restore")
+async def restore_label_layout(
+    kind: str,
+    data: LabelLayoutRestore,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
+):
+    """«Повернути цю версію»: a copy of it becomes the newest. Version 0 is «Як у коді»."""
+    return {
+        "status": "success",
+        "data": await label_layout_admin.restore_layout(
+            db, current_user, kind, data.w, data.h, data.version
+        ),
+    }
+
+
+@router.post(
+    "/label-layouts/{kind}/test-print",
+    dependencies=[Depends(RateLimit("label_layout_test", limit=20, window=600))],
+)
+async def test_print_label_layout(
+    kind: str,
+    data: LabelLayoutTestPrint,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
+):
+    """One label of the unsaved draft on a machine with that roll, and what happened.
+
+    The sample values, with the diagnostic serial that is never on a real pack,
+    so a test label that strays onto the floor credits nobody.
+    """
+    return {
+        "status": "success",
+        **await label_layout_admin.test_print_layout(
+            db, current_user, kind, data.w, data.h, data.items, data.printer_code
         ),
     }
 

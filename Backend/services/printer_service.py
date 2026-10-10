@@ -4,6 +4,7 @@ import contextlib
 import os
 import select as posix_select
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -23,6 +24,7 @@ from core.printer_condition import (
     refuses,
 )
 from core.printer_registry import (
+    UNIT_QR_KIND,
     PrinterRecord,
     ordered_printers,
     printer_for,
@@ -46,12 +48,14 @@ from services.foreman_service import (
     print_reach_of,
     reach_of,
 )
+from services.label_layouts import BATTERY_SMALL_KIND, BOX_KIND, items_for
 from services.label_render import (
     FIXED_LABEL_REPAIR,
     QR_INPUT_MODES_TRIED,
     UNIT_QR_BITMAP,
     UNIT_QR_MODES,
     UNIT_QR_NATIVE,
+    LabelItem,
     LabelOverflowError,
     LabelRow,
     TextItem,
@@ -445,6 +449,22 @@ def battery_small_items(
     return [TextItem("D", 40, y, 1, text) for y, text in rows]
 
 
+def battery_small_label(
+    name: str, weight: str | None, date_str: str, unit: str | None, printer: PrinterRecord
+) -> list[LabelItem]:
+    """The small battery sticker as it prints on this printer's roll.
+
+    The layout saved for the roll in «Принтери» → «Макети наклейок» («П-9»),
+    or `battery_small_items` when nobody has saved one -- today's bytes.
+    """
+    return items_for(
+        BATTERY_SMALL_KIND,
+        printer,
+        {"name": name, "weight": weight, "unit": unit, "date": date_str},
+        lambda: battery_small_items(name, weight, date_str, unit),
+    )
+
+
 def generate_battery_ezpl_command(
     name: str,
     weight: str | None,
@@ -458,7 +478,7 @@ def generate_battery_ezpl_command(
     # and «3s9p» and printed «Вага: --- кг» for every battery the plant added
     # afterwards. The unit joined them on 04.09.2026, after a month of «кг кг».
     printer = printer or printer_for_kind("battery_small")
-    items = battery_small_items(name, weight, date_str, unit)
+    items = battery_small_label(name, weight, date_str, unit, printer)
     return ezpl_items([items] * amount, printer, extra="^I8\r\n")
 
 
@@ -1122,7 +1142,7 @@ async def submit_battery_print_job(db: AsyncSession, request, current_user: Work
     printer = printer_for_kind("battery_small")
     try:
         assert_items_fit(
-            battery_small_items(name, weight, request.date_str, weight_unit),
+            battery_small_label(name, weight, request.date_str, weight_unit, printer),
             printer,
             FIXED_LABEL_REPAIR,
         )
@@ -1517,6 +1537,16 @@ def box_items(name: str, units: int, date_str: str) -> list[TextItem]:
     return [TextItem("D", 40, y, 1, text) for y, text in rows]
 
 
+def box_label(name: str, units: int, date_str: str, printer: PrinterRecord) -> list[LabelItem]:
+    """The box label as it prints on this printer's roll: the saved layout («П-9») or `box_items`."""
+    return items_for(
+        BOX_KIND,
+        printer,
+        {"name": name, "units": units, "date": date_str},
+        lambda: box_items(name, units, date_str),
+    )
+
+
 def _build_label_job(
     title: str, rows: list[LabelRow], printer: PrinterRecord, copies: int
 ) -> bytes:
@@ -1542,6 +1572,26 @@ async def _render_job(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def unit_qr_label(
+    serial: str,
+    article: str,
+    date_text: str,
+    printer: PrinterRecord,
+    mode: str | None = None,
+    input_mode: str | None = None,
+) -> list[LabelItem]:
+    """One unit label as it prints on this printer's roll: the saved layout («П-9»)
+    or `unit_qr_items`, the three tiers the roll decides between."""
+    return items_for(
+        UNIT_QR_KIND,
+        printer,
+        {"serial": serial, "article": article, "date": date_text},
+        lambda: unit_qr_items(serial, article, date_text, printer, mode, input_mode),
+        mode,
+        input_mode,
+    )
+
+
 def build_unit_qr_job(
     serial: str,
     article: str,
@@ -1561,7 +1611,7 @@ def build_unit_qr_job(
     The older kinds keep theirs — see `ezpl_items`.
     """
     return ezpl_items(
-        [unit_qr_items(serial, article, date_text, printer, mode)], printer, trailer=False
+        [unit_qr_label(serial, article, date_text, printer, mode)], printer, trailer=False
     )
 
 
@@ -1619,7 +1669,7 @@ async def submit_box_print_job(db: AsyncSession, request, current_user: Worker) 
     # them and no run is queued if the next would overflow («Р-3»).
     try:
         assert_items_fit(
-            box_items(card.name, runs[0].units, date_text), printer, FIXED_LABEL_REPAIR
+            box_label(card.name, runs[0].units, date_text, printer), printer, FIXED_LABEL_REPAIR
         )
     except LabelOverflowError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1628,7 +1678,7 @@ async def submit_box_print_job(db: AsyncSession, request, current_user: Worker) 
         # overflow — the job is built here rather than through `_render_job`,
         # which exists to turn a `LabelOverflowError` into a 422 the big label
         # can raise and this one cannot.
-        items = box_items(card.name, run.units, date_text)
+        items = box_label(card.name, run.units, date_text, printer)
         ezpl_bytes = ezpl_items([items] * run.labels, printer)
         await print_queue.put({"label_kind": "box", "ezpl": ezpl_bytes, "title": card.name})
 
@@ -1645,7 +1695,7 @@ async def submit_box_print_job(db: AsyncSession, request, current_user: Worker) 
     }
 
 
-async def _fixed_preview(items: list[TextItem], printer: PrinterRecord) -> bytes:
+async def _fixed_preview(items: Sequence[LabelItem], printer: PrinterRecord) -> bytes:
     """The preview of a fixed-coordinate label, refusing where the print would.
 
     The picture used to be drawn with the overflowing text simply running past
@@ -1660,7 +1710,7 @@ async def _fixed_preview(items: list[TextItem], printer: PrinterRecord) -> bytes
     return await _preview_png(items, printer)
 
 
-async def _preview_png(items: list[TextItem], printer: PrinterRecord) -> bytes:
+async def _preview_png(items: Sequence[LabelItem], printer: PrinterRecord) -> bytes:
     """Placed strings to a PNG, both halves off the event loop (invariant 21)."""
     image = await asyncio.to_thread(render_items, items, printer)
     return await asyncio.to_thread(label_png, image, 3)
@@ -1701,13 +1751,15 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
         if request.battery_id is None:
             raise HTTPException(status_code=422, detail="Оберіть батарею")
         card = await load_battery_card(db, request.battery_id)
-        items = battery_small_items(
+        small_printer = printer_for_kind("battery_small")
+        sticker = battery_small_label(
             card.name,
             card.weight,
             request.date_str or default_production_month(),
             card.weight_unit,
+            small_printer,
         )
-        return await _fixed_preview(items, printer_for_kind("battery_small"))
+        return await _fixed_preview(sticker, small_printer)
 
     if request.lines is not None:
         title = (request.title or "").strip()
@@ -1723,8 +1775,11 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
         raise HTTPException(status_code=422, detail="Вкажіть назву батареї")
 
     if request.kind == "box":
-        items = box_items(title, per_box or 1, request.date_str or default_production_month())
-        return await _fixed_preview(items, printer_for_kind("box"))
+        box_printer = printer_for_kind("box")
+        box = box_label(
+            title, per_box or 1, request.date_str or default_production_month(), box_printer
+        )
+        return await _fixed_preview(box, box_printer)
 
     rows = card_rows
     printer = printer_for_kind("battery_spec")
@@ -1813,10 +1868,10 @@ def _build_unit_qr_test_print(printer: PrinterRecord, mode: str, date_text: str)
     """
     article = f"Тест QR: {TEST_UNIT_MARKS[mode]}"
     if mode == UNIT_QR_BITMAP:
-        labels = [unit_qr_items(TEST_UNIT_SERIAL, article, date_text, printer, mode)]
+        labels = [unit_qr_label(TEST_UNIT_SERIAL, article, date_text, printer, mode)]
     else:
         labels = [
-            unit_qr_items(
+            unit_qr_label(
                 TEST_UNIT_SERIAL,
                 f"{article}, режим {input_mode}",
                 date_text,

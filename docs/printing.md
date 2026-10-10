@@ -740,3 +740,73 @@ the kind at whatever `people` points at (`docs/database.md`).
   (`print_and_wait`); a printer that refuses or fails leaves no badge row, so
   no code exists that nobody holds. The run is journalled as «Бейдж: {ПІБ}» in
   the print log, without the code.
+
+## Label layouts («П-9»)
+
+The owner, 19.09.2026: the fields of a sticker switched on and dragged into
+place with the mouse, printed exactly as shown, every change kept with a way
+back. Three kinds take part — the unit label (`unit_qr`) and both battery
+stickers (`battery_small`, `box`), the owner's pick of 10.10.2026. The worker
+sticker, the badge and the big spec label keep the code's layout: the first is
+the plant's most-printed label with a legacy right-aligned counter, the second
+is a security shape («nothing else that names the account»), the third is a
+size search over rows, not a set of fields.
+
+- **A template of fields, never literal strings.** A saved layout
+  (`label_layouts.items`, `docs/database.md`) is a list of `{kind, field, x,
+  y, …}`; `field` names what fills the element, because the serial changes on
+  every pack. `services/label_layouts.fill_layout` turns the template and one
+  job's values into the same `TextItem` / `QrItem` list the builders return,
+  and `ezpl_items` / `render_items` take that list — the bytes and the picture
+  stay one description.
+- **The fields and their widest values.** `unit_qr`: the QR (exactly one,
+  required), the serial (10), the date (`DD.MM.YYYY`, 10), the article (27,
+  `SPEC_TITLE_MAX` — an article the card could not hold is left off, as the
+  builder leaves it off). `battery_small`: the name (27), the weight («Вага:
+  {number} {unit}», measured at 27: four whole digits, three decimals, a
+  twelve-character unit; dropped when the card has none), the date («Дата
+  виробництва: MM.YYYY», 25). `box`: the name, «Кількість: {n}» (16, `n` ≤
+  10 000), the date. On every kind up to two free lines the person types (≤ 40
+  characters, one line, through `ezpl_field` like every other string).
+- **Keyed by kind and roll**, not by printer: one layout serves every machine
+  holding that roll. `core/label_layout_registry.py` caches the printing
+  version per key, loaded at startup and refreshed after every save, with the
+  printer registry's floor — a failed read keeps the last good map.
+- **Nothing saved, nothing changed.** `items_for` falls back to the builder
+  whenever no version prints for the kind on that roll, so every pinned byte of
+  `build_unit_qr_job`, `generate_battery_ezpl_command`, `submit_box_print_job`,
+  the З-0 diagnostic and the preview stays where it was. The fit check before
+  the queue (`assert_items_fit`) runs on whichever list prints.
+
+**The rules of the roll** (`validate_layout`, run by the preview and again by
+the save; the first failure is one sentence):
+
+- every field measured at its widest value inside the printable area (2 mm on
+  every side) — «Рядок «Артикул» (до 27 символів) не вміщається на рулоні
+  58 × 40: входить 25 символів. Посуньте його ліворуч або зменшіть розмір.»;
+- the QR's ink inside the printable area, and no text inside its quiet zone
+  (four modules) — «Рядок «Серійний номер» заходить у тиху зону QR-коду —
+  відсуньте його на 4 мм від коду.»; when the roll leaves no side of the
+  symbol for the line even at the smallest size, the sentence adds «На рулоні
+  30 × 20 поруч із QR-кодом місця немає — приберіть поле або оберіть ширший
+  рулон.»;
+- no two lines overlapping at their widest;
+- a quiet zone that runs past the label's edge is a **warning**, not a
+  refusal: «До краю наклейки менше ніж 4 модулі тихої зони — сканер може
+  читати гірше». The code's own compact unit label on 65 × 20 does exactly
+  that at module 6, and a refusal would refuse it;
+- font D only while `G` is unmeasured («Розмір шрифту G ще не виміряно —
+  оберіть D»); the caliper on a worker sticker lifts it (`MEASURED_FONTS`).
+
+**The routes** (`/api/v1/admin/label-layouts…`, all `MANAGE_PRINTERS`): the
+list (one row per kind and roll the plant prints it on, the unit label's rolls
+including every table printer's), the editor's start (the fields, the roll's
+rules, the code's layout as a template, the versions), the preview (`{png,
+warnings}` of the draft with sample values — the longest article the card
+allows, `TEST_UNIT_SERIAL`; `RateLimit("label_layout_preview", 600, 600)`), the
+save (the next version, journalled under «Принтери»; a save over an older
+version than the newest is a 409 `stale_version` naming who saved the newer
+one), the restore (a copy as the newest; version 0 — «Як у коді» — switches the
+printing version off and the builders print again) and a test print of the
+unsaved draft on a machine holding that roll, in each kind's own envelope
+(`RateLimit("label_layout_test", 20, 600)`).

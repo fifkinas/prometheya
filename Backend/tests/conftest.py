@@ -250,6 +250,21 @@ def fresh_printer_registry():
     printer_registry.reset_printers()
 
 
+@pytest.fixture(autouse=True)
+def fresh_label_layout_registry():
+    """Every test starts with no saved layout, so every label is the code's own («П-9»).
+
+    The same trap as the printer map: a save refreshes the module-level cache,
+    the row it read is rolled back with the test, and the next test would
+    print with a layout that no longer exists.
+    """
+    from core import label_layout_registry
+
+    label_layout_registry.reset_label_layouts()
+    yield
+    label_layout_registry.reset_label_layouts()
+
+
 @pytest_asyncio.fixture
 async def db() -> AsyncSession:
     """A session inside a transaction that will be rolled back."""

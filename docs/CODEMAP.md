@@ -145,6 +145,8 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/instruction_service.py` — the instruction base: filing, ordering, attachments — `list_instructions`, `create_instruction`
 - `Backend/services/journal_retention.py` — the monthly pass over the action journal, and nothing else — `purge_cosmetic_entries`
 - `Backend/services/kiosk_service.py` — the shared tablet password: read it, change it, reset it — `change_kiosk_password`, `reset_kiosk_password`
+- `Backend/services/label_layout_admin.py` — «П-9»: «Макети наклейок» — the versions of a layout listed, previewed, saved, restored and test-printed — `list_layouts`, `layout_detail`, `save_layout`, `restore_layout`, `test_print_layout`
+- `Backend/services/label_layouts.py` — pure «П-9»: a label as a template of fields, the rules of the roll at the widest value, and the seam the print paths go through — `clean_items`, `validate_layout`, `fill_layout`, `items_for`
 - `Backend/services/label_render.py` — a label as printer commands, and the same label as a picture — `plan_label`, `ezpl_items`, `render_items`
 - `Backend/services/merge_settings.py` — the rule a disputed day is settled by, as a row a director may edit — `load_rule`, `set_rule`
 - `Backend/services/model_jobs.py` — «Р-25»: a model export up to 500 MB streamed to the spool, checked by its JSON alone, queued, then confirmed onto the card or discarded — `receive_upload`, `pending_state`, `confirm`, `discard`, `worker_check`
@@ -224,6 +226,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/netpolicy.py` — pure: whether a request came from the factory network — `require_factory_lan`
 - `Backend/core/origin.py` — the CORS list and the refusal of a write made by a page of another site — `foreign_origin`, `CORS_ORIGINS`
 - `Backend/core/eta.py` — pure: an order's bar by stage weights and its date from each article's standard time and the queue ahead — `weighted_percent`, `passed`, `standard_time`, `estimate_queue`, `working_day_after`
+- `Backend/core/label_layout_registry.py` — the printing version of every saved label layout, cached for the print path with the printer registry's floor — `refresh_label_layouts`, `active_layout`
 - `Backend/core/tempo.py` — pure: a day's scans cut into runs, the median between them and the breaks it cuts out — `person_tempo`, `marked_intervals`, `summarise`
 - `Backend/core/norms.py` — pure: percent of norm, over-norm units, the bonus, the clock to the norm and the day in segments — `percent_of_norm`, `over_norm_units`, `norm_clock`
 - `Backend/core/notification_kinds.py` — pure: every notification kind, and which may be muted

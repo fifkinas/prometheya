@@ -155,7 +155,7 @@ class LabelOverflowError(ValueError):
     """
 
 
-def assert_items_fit(items: list[TextItem], printer: PrinterRecord, repair: str) -> None:
+def assert_items_fit(items: Sequence[LabelItem], printer: PrinterRecord, repair: str) -> None:
     """Refuse a fixed-coordinate label whose ink would leave the roll.
 
     `plan_label` searches for a size that fits and refuses when none does. The
@@ -175,12 +175,14 @@ def assert_items_fit(items: list[TextItem], printer: PrinterRecord, repair: str)
     years; font G's is a reconstruction (see `EZPL_CELLS`), and a guard built on
     a reconstruction would start refusing the worker badges the plant prints
     every morning. A G item is skipped, and so is anything at a negative x —
-    neither is a shape this system emits.
+    neither is a shape this system emits. A QR is not text and is not measured
+    here: a saved layout's symbol was placed inside the roll when it was saved
+    («П-9», `label_layouts.validate_layout`).
     """
     limit = printer.width_mm * DOTS_PER_MM
     cell = EZPL_CELLS["D"][0]
     for item in items:
-        if item.font != "D" or item.x < 0:
+        if not isinstance(item, TextItem) or item.font != "D" or item.x < 0:
             continue
         width = len(item.text) * cell * item.mult
         if item.x + width <= limit:

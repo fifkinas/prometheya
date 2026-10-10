@@ -37,6 +37,7 @@ from api.routers import (
 )
 from core import http
 from core.errors import DomainError
+from core.label_layout_registry import refresh_label_layouts
 from core.log_context import log_context
 from core.logger import logger
 from core.observability import init_sentry
@@ -87,6 +88,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # leaves the map that ships in the image, so the shop keeps printing on
         # this morning's geometry rather than not at all.
         await refresh_printers(db)
+        # The saved label layouts («П-9»), same floor: a failed read leaves the map
+        # empty and every label prints as the code lays it out.
+        await refresh_label_layouts(db)
         # The tablet password, same trade again: until this read succeeds the
         # kiosk checks answer from TABLET_KIOSK_PASSWORD exactly as they did
         # before the table existed, so a database that is up but not yet
@@ -434,6 +438,18 @@ CONSTRAINT_MESSAGES = {
     "ck_canvas_documents_key": "Ключ схеми — латиниця, цифри й підкреслення, до 32 символів",
     "ck_canvas_documents_items": "Схема має бути списком елементів",
     "ck_canvas_documents_version": "Версія схеми починається з 1",
+    # «П-9»: the label editor's versions. The service validates every template
+    # and serialises the saves of one key, so these are the backstop.
+    "uq_label_layouts_version": (
+        "Таку версію макета вже збережено — відкрийте макет заново і збережіть ще раз"
+    ),
+    "uq_label_layouts_active": (
+        "Для цього рулону вже друкується інша версія макета — відкрийте макет заново"
+    ),
+    "ck_label_layouts_kind": "Код виду наклейки — латиниця, цифри й підкреслення, до 32 символів",
+    "ck_label_layouts_roll": "Розміри рулону мають бути більші за нуль",
+    "ck_label_layouts_version": "Версія макета починається з 1",
+    "ck_label_layouts_items": "Макет має бути списком полів",
     "uq_workplace_bindings_open_wp": (
         "За цим столом уже хтось закріплений — спершу звільніть місце"
     ),

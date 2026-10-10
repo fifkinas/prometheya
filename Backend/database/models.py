@@ -3125,6 +3125,69 @@ class LabelKind(Base):
     __table_args__ = (UniqueConstraint("code", name="uq_label_kinds_code"),)
 
 
+class LabelLayout(Base):
+    """One saved version of a label's layout, for one kind on one roll («П-9», 10.10.2026).
+
+    The owner, 19.09.2026: the fields of a sticker switched on and dragged into
+    place with the mouse, printed exactly as shown, every change kept with a way
+    back. `items` is a template, never the label itself: `{kind, field, x, y,
+    ...}` per element, where `field` names what fills it -- the serial, the
+    date, the article, a free line -- because a unit label's serial changes on
+    every pack and a list of literal strings could not be what is stored.
+
+    Keyed by kind AND roll: a layout drawn for 58 x 40 must not follow the kind
+    onto a 30 x 20 roll when somebody repoints it, and one layout serves every
+    station printer that holds the same roll.
+
+    Append-only. A save INSERTs the next version and moves `is_active` to it;
+    «Повернути цю версію» INSERTs a copy as the newest. Nothing UPDATEs `items`
+    and nothing deletes a row, so the history is the table read top to bottom.
+    The partial unique index is what keeps one printing version per key -- the
+    database, not the service. No rows are seeded: until the first save the
+    code's own builders print, byte for byte as before
+    (`services/label_layouts.py`).
+    """
+
+    __tablename__ = "label_layouts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    label_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    roll_w_mm: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    roll_h_mm: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    items: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_text("false"), nullable=False
+    )
+    note: Mapped[str] = mapped_column(
+        String(200), default="", server_default=sa_text("''"), nullable=False
+    )
+    # A copied name, like every actor column: the version keeps saying who
+    # drew it after the account is gone.
+    created_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "label_kind", "roll_w_mm", "roll_h_mm", "version", name="uq_label_layouts_version"
+        ),
+        CheckConstraint("label_kind ~ '^[a-z][a-z0-9_]{0,31}$'", name="ck_label_layouts_kind"),
+        CheckConstraint("roll_w_mm > 0 AND roll_h_mm > 0", name="ck_label_layouts_roll"),
+        CheckConstraint("version >= 1", name="ck_label_layouts_version"),
+        CheckConstraint("jsonb_typeof(items) = 'array'", name="ck_label_layouts_items"),
+        Index(
+            "uq_label_layouts_active",
+            "label_kind",
+            "roll_w_mm",
+            "roll_h_mm",
+            unique=True,
+            postgresql_where=sa_text("is_active"),
+        ),
+    )
+
+
 # 🔥 ENTITY 17: the station PC that owns a printer of its own
 class PrintAgent(Base):
     """The station PC, and the key it dials the server with.
