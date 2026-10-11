@@ -115,9 +115,9 @@ Tuesday windows are not used; no new code until both are on the plant.
 the sound were confirmed on the plant 10.10.2026 — «people · Спосіб: ТЕКСТ» printed and the raster half came
 off blank, the radio and the chimed announcements play); Р-25's first run with
 the 145 MB export (the memory peak read off `docker stats` into `docs/3d-models.md`); И-8's seven
-steps (`docs/database.md`); split DNS — **being done today, 10.10.2026, at the owner's word from the plant** (five sudo commands, the doc «Четыре дела»), then a week of
+steps (`docs/database.md`); split DNS — **the owner's five sudo commands and the two router fields, not typed yet as of 11.10.2026** (the step-by-step re-issued in the chat 11.10; from home the laptop's WireGuard tunnel must first point at `95.46.73.84:51820` — it pointed at the router's LAN address, so the plant did not answer), then a week of
 logs and `95.46.73.84/32` leaves `FACTORY_LAN_CIDRS`; Т-0 the tablet (Shostka ₴9,500) → Т-4 →
-Т-6's two weeks; the Deco 3-pack; two USB speakers and the spare XB-D30 (СК-1, СК-5); the kiosk unit re-installed on the station
+Т-6's two weeks; the Deco 3-pack; two USB speakers and the spare XB-D30 (СК-1, СК-5) — **the whole purchase list with the prices read on 11.10.2026 is the page «Закупка Прометеи»** (https://claude.ai/artifact/CUfAWM7xMJ6EMuLDxq8qSB: ≈ ₴47,9k now, ≈ ₴23,8k recommended beside it, Ц after the director, the waves after the pilot; nothing ordered yet); the kiosk unit re-installed on the station
 PCs (Opus over SSH, the owner types sudo), Fully «Autoplay of media» on; О-3 rename before the hall
 seed, О-6's twelve checks per PC, the hall's metres, the server room, the TV; E1 pick by order, E2
 the scan write-off after a stock count, E3 norms and rates on the cards; the И-2 box (A); the 8S4P `.glb`; M2-20n the repository-only token.
