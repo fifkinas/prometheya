@@ -237,7 +237,10 @@ CONSTRAINT_MESSAGES = {
     "ck_workers_permission_overlap": "Право не може бути водночас наданим і знятим",
     # «К-N16»: the archive card says why somebody left, and says it only about
     # somebody who is in the archive.
-    "ck_workers_archive_reason": "Причина архівації — «звільнено» або «не пройшов стажування»",
+    # «Ш-6» added the third, the card typed twice.
+    "ck_workers_archive_reason": (
+        "Причина архівації — «звільнено», «не пройшов стажування» або «дубль реєстрації»"
+    ),
     "ck_workers_archive_reason_archived": (
         "Причину архівації вказують лише для архівованого працівника"
     ),
@@ -409,11 +412,17 @@ CONSTRAINT_MESSAGES = {
     # names the days when it can (it inserts ON CONFLICT and reads back what
     # landed); this is the sentence for the race it cannot name — two people
     # pressing «Оплатити зараз» on the same person in the same second.
-    "uq_paid_days_worker_date": "Цей день уже оплачено — оновіть сторінку",
+    # Partial since «Ш-6»: a voided line no longer counts, so this is the race
+    # between two LIVE receipts for one day.
+    "uq_paid_days_worker_date_live": "Цей день уже оплачено — оновіть сторінку",
     "ck_paid_days_hours": "День без годин оплатити не можна",
     "ck_paid_days_amount": "Сума оплати не може бути відʼємною",
     "ck_payouts_total": "Сума оплати не може бути відʼємною",
     "ck_payouts_rates": "Ставка має бути більшою за нуль",
+    # «Ш-6»: a voided mark says which of the two reset buttons removed it.
+    "ck_voided_attendances_reason": (
+        "Скинута відмітка — або скидання явки однієї людини, або скидання явки всім за день"
+    ),
     # The scanned shop floor, a3f7d1c5e982. The stations send codes, never
     # free text, so most of these are floors under the service rather than
     # sentences a worker will meet; the two open-binding uniques and the

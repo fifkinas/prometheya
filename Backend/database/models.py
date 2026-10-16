@@ -376,8 +376,13 @@ class Worker(Base):
         # as failed on a tablet — and a reason left behind on a person who came
         # back would put «Звільнений» on the roster beside somebody at work.
         # Messages in CONSTRAINT_MESSAGES.
+        #
+        # «Ш-6» (f3a8c6d2e914) added the third code, `duplicate` — a card typed
+        # twice, archived rather than deleted («Ш-3»). Until then a duplicate
+        # was stored as NULL and only its journal line said why.
         CheckConstraint(
-            "archive_reason IS NULL OR archive_reason IN ('dismissed', 'internship_failed')",
+            "archive_reason IS NULL OR archive_reason IN "
+            "('dismissed', 'internship_failed', 'duplicate')",
             name="ck_workers_archive_reason",
         ),
         CheckConstraint(
@@ -1183,6 +1188,83 @@ class AttendanceAudit(Base):
     )
 
     __table_args__ = (Index("ix_attendance_audit_attendance_id", "attendance_id"),)
+
+
+class VoidedAttendance(Base):
+    """A mark «Скинути явку» removed, kept with who removed it and when («Ш-6»).
+
+    The owner's rule of 16.10.2026 is that nothing is deleted. Both director
+    resets still DELETE the day's `attendances` — the live table has a unique
+    key three write paths upsert against and fourteen readers in the payroll
+    path, and a status on the live row would have turned every one of them
+    into a filter. So the reset copies first, here, and deletes after.
+
+    Every column of `attendances` except `id`, same name and type —
+    `tests/test_voided_history.py` compares the two column sets, so a column
+    added to `attendances` fails that test until it is added here too — plus
+    the void's own columns. No foreign key but `worker_id`: `shift_id` stays
+    a plain integer because the shift may leave later, and the shift's date
+    and foreman are copied beside it for the same reason.
+
+    Read by nothing yet: the dossier's «Журнал» already lists what a reset
+    removed (the history line names the marks), and this table is what a
+    future screen or a script reads, like the restore of «Ш-2».
+    """
+
+    __tablename__ = "voided_attendances"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+    # -- the columns of `attendances`, as they were ---------------------------
+    shift_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
+    is_present: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False
+    )
+    hours: Mapped[int] = mapped_column(Integer, default=9, server_default="9", nullable=False)
+    minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    absence_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    edited_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_auto_self: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_text("false"), nullable=False
+    )
+    comment: Mapped[str | None] = mapped_column(String, nullable=True)
+    spec_code: Mapped[str | None] = mapped_column(String, nullable=True)
+    marked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    locked_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # -- the void ---------------------------------------------------------------
+    # `attendances.id` of the row this was; nothing references it any more.
+    original_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    work_date: Mapped[date] = mapped_column(Date, nullable=False)
+    # The shift's foreman when the mark was made, copied by name.
+    shift_foreman_name: Mapped[str] = mapped_column(String, nullable=False, server_default="")
+    # The row's `attendance_audit` lines, frozen as a list of objects — the
+    # CASCADE takes the live ones with the delete.
+    audit: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=sa_text("'[]'::jsonb")
+    )
+    voided_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    voided_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
+    voided_by_name: Mapped[str] = mapped_column(String, nullable=False)
+    # Which of the two buttons: one person's day, or everybody's.
+    reason: Mapped[str] = mapped_column(String(16), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "reason IN ('reset_worker', 'reset_day')", name="ck_voided_attendances_reason"
+        ),
+        # One person's voided days, the way a dossier screen would read them.
+        Index("ix_voided_attendances_worker_date", "worker_id", "work_date"),
+        Index("ix_voided_attendances_voided_at", "voided_at"),
+    )
 
 
 class AttendanceReset(Base):
@@ -4765,6 +4847,15 @@ class Payout(Base):
 
     comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
+    # «Ш-6»: a void is a status, not a delete. «Скасувати виплату» stamps the
+    # receipt and its days; the receipt stays listed as «Скасовано» and its
+    # days return to the debt, because the debt reads live lines only.
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    voided_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
+    voided_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
     days: Mapped[list["PaidDay"]] = relationship(
         "PaidDay", back_populates="payout", cascade="all, delete-orphan"
     )
@@ -4812,6 +4903,10 @@ class PaidDay(Base):
     spec_code: Mapped[str] = mapped_column(String, nullable=False, server_default="")
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
 
+    # The payout's `voided_at`, stamped with it («Ш-6»). On this table as well
+    # because the unique index below needs it here.
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     payout: Mapped["Payout"] = relationship("Payout", back_populates="days")
 
     __table_args__ = (
@@ -4823,7 +4918,17 @@ class PaidDay(Base):
         # A deleted worker's rows all go worker_id NULL and stop conflicting
         # with each other, which is correct: they are receipts for somebody who
         # no longer has days to pay.
-        UniqueConstraint("worker_id", "work_date", name="uq_paid_days_worker_date"),
+        #
+        # Partial since «Ш-6»: a voided line stays as history and must not stop
+        # the same day being paid again. `pay_days` names this index in its
+        # ON CONFLICT (`index_elements` + `index_where`).
+        Index(
+            "uq_paid_days_worker_date_live",
+            "worker_id",
+            "work_date",
+            unique=True,
+            postgresql_where=sa_text("voided_at IS NULL"),
+        ),
         CheckConstraint("hours > 0", name="ck_paid_days_hours"),
         CheckConstraint("amount >= 0", name="ck_paid_days_amount"),
     )

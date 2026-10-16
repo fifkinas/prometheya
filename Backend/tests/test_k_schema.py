@@ -408,8 +408,9 @@ class TestArchiveReasonAndTrialOutcome:
         assert name == self.OUTCOME
 
     def test_the_messages_are_the_plans(self):
+        # «Ш-6» added the third reason, and its sentence with it.
         assert CONSTRAINT_MESSAGES[self.REASON] == (
-            "Причина архівації — «звільнено» або «не пройшов стажування»"
+            "Причина архівації — «звільнено», «не пройшов стажування» або «дубль реєстрації»"
         )
         assert CONSTRAINT_MESSAGES[self.REASON_ARCHIVED] == (
             "Причину архівації вказують лише для архівованого працівника"

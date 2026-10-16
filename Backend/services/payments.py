@@ -35,7 +35,7 @@ from sqlalchemy.orm import selectinload
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.money import hryvnia, rate_pair
 from core.post_groups import POST_GROUP_LABELS
-from core.timeutils import today_kyiv
+from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
     PaidDay,
@@ -179,8 +179,45 @@ async def default_rates(db: AsyncSession) -> dict:
 
 
 async def _paid_by_date(db: AsyncSession, worker_id: int) -> dict[date, PaidDay]:
-    rows = (await db.execute(select(PaidDay).where(PaidDay.worker_id == worker_id))).scalars().all()
+    """The person's LIVE receipt lines by date — a voided one settles nothing («Ш-6»)."""
+    rows = (
+        (
+            await db.execute(
+                select(PaidDay).where(PaidDay.worker_id == worker_id, PaidDay.voided_at.is_(None))
+            )
+        )
+        .scalars()
+        .all()
+    )
     return {row.work_date: row for row in rows}
+
+
+async def _voided_by_date(db: AsyncSession, worker_id: int) -> dict[date, list[dict]]:
+    """The person's voided receipt lines by date, newest void first («Ш-6»).
+
+    A voided receipt stays listed: the day is a debt again, and the screen
+    still shows what was once handed over for it and who took it back.
+    """
+    rows = (
+        await db.execute(
+            select(PaidDay, Payout.voided_by_name)
+            .join(Payout, Payout.id == PaidDay.payout_id)
+            .where(PaidDay.worker_id == worker_id, PaidDay.voided_at.isnot(None))
+            .order_by(desc(PaidDay.voided_at), desc(PaidDay.id))
+        )
+    ).all()
+    found: dict[date, list[dict]] = {}
+    for line, voided_by_name in rows:
+        found.setdefault(line.work_date, []).append(
+            {
+                "payout_id": line.payout_id,
+                "hours": line.hours.quantize(Decimal("0.01")),
+                "amount": line.amount,
+                "voided_at": line.voided_at.isoformat(),
+                "voided_by_name": voided_by_name,
+            }
+        )
+    return found
 
 
 async def _marker_names(db: AsyncSession, days: Sequence[WorkedDay]) -> dict[int, str]:
@@ -204,7 +241,11 @@ async def _marker_names(db: AsyncSession, days: Sequence[WorkedDay]) -> dict[int
 
 
 def _day_view(
-    day: WorkedDay, amount: Decimal, paid: PaidDay | None, markers: dict[int, str]
+    day: WorkedDay,
+    amount: Decimal,
+    paid: PaidDay | None,
+    markers: dict[int, str],
+    voided: list[dict] | None = None,
 ) -> dict:
     """One calendar cell: what was worked, what it is worth, whether it is settled.
 
@@ -236,6 +277,9 @@ def _day_view(
         # settles an argument.
         "marked_by": (markers.get(day.marked_by_id) if day.marked_by_id is not None else None),
         "marked_at": day.marked_at.isoformat() if day.marked_at is not None else None,
+        # «Ш-6»: receipts for this day that were cancelled, struck through on
+        # «Оплати» with who cancelled them and when. Never a void button.
+        "voided_receipts": voided or [],
     }
 
 
@@ -265,6 +309,7 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
     days = await load_worked_days(db, worker_ids=[worker_id])
     high_codes = await load_high_rate_codes(db)
     paid = await _paid_by_date(db, worker_id)
+    voided = await _voided_by_date(db, worker_id)
     rates = await default_rates(db)
     # Absences are drawn only for the month on screen: they explain a gap in
     # the calendar, and a gap is only visible where the calendar is. The debt,
@@ -289,10 +334,11 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
     for day in days:
         amount = day_amount(day, rates["rate_high"], rates["rate_low"], high_codes)
         receipt = paid.get(day.work_date)
+        cancelled = voided.get(day.work_date)
         if first <= day.work_date <= last:
-            month_days.append(_day_view(day, amount, receipt, markers))
+            month_days.append(_day_view(day, amount, receipt, markers, cancelled))
         if receipt is None:
-            unpaid.append(_day_view(day, amount, None, markers))
+            unpaid.append(_day_view(day, amount, None, markers, cancelled))
             debt_hours += day.hours
             debt_amount += amount
         # A settled day counts at the receipt's figure, an open one at the
@@ -384,7 +430,9 @@ async def pay_days(
     # below takes the payout with it.
     await db.flush()
 
-    # ON CONFLICT DO NOTHING against the natural key (invariant 8), and then
+    # ON CONFLICT DO NOTHING against the natural key (invariant 8) — the
+    # partial unique index over LIVE lines since «Ш-6», so a day whose receipt
+    # was voided can be paid again — and then
     # count what actually landed. Two people pressing «Оплатити зараз» on the
     # same person at the same second is the case this exists for: the loser
     # writes nothing and is told which days were already settled, rather than
@@ -406,7 +454,10 @@ async def pay_days(
                         for day, amount in priced
                     ]
                 )
-                .on_conflict_do_nothing(constraint="uq_paid_days_worker_date")
+                .on_conflict_do_nothing(
+                    index_elements=["worker_id", "work_date"],
+                    index_where=PaidDay.voided_at.is_(None),
+                )
                 .returning(PaidDay.work_date)
             )
         )
@@ -466,26 +517,42 @@ async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
 
     All-or-nothing on purpose. A receipt records one handing-over of cash, and
     half a handing-over is not a thing that happened — a wrong receipt is
-    cancelled and the correct days are paid again. The `paid_days` rows ride
-    the CASCADE off the payout, so the debt definition («a day worked with no
-    receipt line») recovers the days without touching the attendance.
+    cancelled and the correct days are paid again.
+
+    A status since «Ш-6», never a delete (the owner's rule of 16.10.2026): the
+    receipt and its `paid_days` are stamped `voided_at` together, the debt
+    definition («a day worked with no live receipt line») recovers the days
+    without touching the attendance, and the receipt stays listed as
+    «Скасовано: {ПІБ}, {дата}». Locked, so two people cancelling one receipt
+    at once serialise and the second is told who was first.
     """
     payout = (
         await db.execute(
-            select(Payout).options(selectinload(Payout.days)).where(Payout.id == payout_id)
+            select(Payout)
+            .options(selectinload(Payout.days))
+            .where(Payout.id == payout_id)
+            .with_for_update(of=Payout)
         )
     ).scalar_one_or_none()
     if payout is None:
         raise NotFoundError("Виплату не знайдено")
+    if payout.voided_at is not None:
+        raise ConflictError(
+            f"Виплату вже скасовано: {payout.voided_by_name or 'невідомо хто'}, "
+            f"{to_kyiv(payout.voided_at):%d.%m.%Y}"
+        )
 
     days_count = len(payout.days)
     total = payout.total_amount
     worker_name = payout.worker_name
-    # Read before the delete: `payouts.worker_id` is the key the journal line
-    # hangs on, and it is gone from the instance the moment the row is.
     worker_id = payout.worker_id
 
-    await db.delete(payout)
+    stamp = now_kyiv()
+    payout.voided_at = stamp
+    payout.voided_by_id = actor.id
+    payout.voided_by_name = actor.full_name
+    for line in payout.days:
+        line.voided_at = stamp
     voided = (
         f"Скасував виплату №{payout_id} '{worker_name}': "
         f"{days_count} дн., {hryvnia(total)} — дні повернуто в борг"
@@ -582,7 +649,10 @@ async def period_grid(db: AsyncSession, first: date, last: date) -> dict:
     rates = await default_rates(db)
 
     markers = await _marker_names(db, days)
-    paid_rows = (await db.execute(select(PaidDay))).scalars().all()
+    # Live lines only («Ш-6»): a voided receipt settles nothing.
+    paid_rows = (
+        (await db.execute(select(PaidDay).where(PaidDay.voided_at.is_(None)))).scalars().all()
+    )
     paid_keys = {(row.worker_id, row.work_date): row for row in paid_rows}
 
     # Only people who actually appear in the days: a person with no closed

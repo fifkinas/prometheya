@@ -46,8 +46,18 @@ def not_yet_started() -> ColumnElement[bool]:
     variant 2. A hire entered for next Monday is archived exactly like somebody
     who left the plant, and every list that says «архів» would otherwise call
     them a leaver three weeks before their first shift.
+
+    A reason says the opposite («Ш-6»): a pre-registered card archived on
+    purpose — a duplicate, or a hire who never came — is in the archive
+    because somebody decided so, not because the date is still ahead. The
+    reason is NULL on every card that is not archived (the CHECK), so this
+    changes nothing for the live roster.
     """
-    return and_(Worker.starts_on.isnot(None), Worker.starts_on > today_kyiv())
+    return and_(
+        Worker.starts_on.isnot(None),
+        Worker.starts_on > today_kyiv(),
+        Worker.archive_reason.is_(None),
+    )
 
 
 def had_left_before(worker: Worker | None, work_date: date) -> bool:
@@ -104,12 +114,18 @@ async def unarchive_started() -> None:
             # `archived_at IS NOT NULL` on purpose — somebody HR already
             # un-archived by hand is not this job's business, and the log line
             # would be a second announcement of the same event.
+            #
+            # `archive_reason IS NULL` («Ш-6»): a card archived with a reason
+            # was archived on purpose — a duplicate, a hire who never came —
+            # and the date it carries must not undo that. It stays, and its
+            # journal says why.
             due = (
                 await db.execute(
                     select(Worker.id, Worker.full_name, Worker.starts_on).where(
                         Worker.starts_on.isnot(None),
                         Worker.starts_on <= today,
                         Worker.archived_at.isnot(None),
+                        Worker.archive_reason.is_(None),
                     )
                 )
             ).all()

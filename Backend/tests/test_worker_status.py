@@ -471,21 +471,26 @@ class TestComingBackOutOfTheArchive:
         assert person.archive_reason is None
         assert status_of(person.archived_at, person.archive_reason) == "Працює"
 
-    async def test_the_00_05_job_clears_it_too(self, db, make_worker, job_session, quiet_telegram):
-        # The archive has two exits, and the automatic one is the dangerous
-        # place to forget the column. A leaver whose card was later given a
-        # return date carries a reason AND a due `starts_on` — nothing in
-        # `update_worker_profile` forbids that pair — and the job releases the
-        # whole backlog in ONE update. With the reason left behind, that update
-        # violates `ck_workers_archive_reason_archived`, the batch rolls back,
-        # and nobody due that morning comes out of the archive at all.
-        returning = await make_worker(
+    async def test_the_00_05_job_leaves_a_reasoned_card_and_releases_the_rest(
+        self, db, make_worker, job_session, quiet_telegram
+    ):
+        # A card carrying a reason AND a due `starts_on` — a leaver whose card
+        # was given a return date before «К-N16b» froze the field. Until «Ш-6»
+        # the job released it and had to clear the reason in the same UPDATE,
+        # or `ck_workers_archive_reason_archived` rolled back the whole batch.
+        # Since «Ш-6» a reason means the card was archived on purpose and the
+        # date never undoes that: it stays, and the batch beside it still
+        # comes out.
+        reasoned = await make_worker(
             role="worker",
             unique_code="N16RET",
             starts_on=today_kyiv(),
             archived_at=now_kyiv(),
         )
-        returning.archive_reason = "dismissed"
+        reasoned.archive_reason = "dismissed"
+        starter = await make_worker(
+            role="worker", unique_code="N16NEW", starts_on=today_kyiv(), archived_at=now_kyiv()
+        )
         await db.flush()
 
         await employment_dates.unarchive_started()
@@ -494,7 +499,10 @@ class TestComingBackOutOfTheArchive:
         # UPDATE carrying `synchronize_session=False`, so the row in the
         # session's identity map still holds the pre-job values and a plain
         # query would hand back that object unchanged.
-        await db.refresh(returning)
-        assert returning.archived_at is None
-        assert returning.archive_reason is None
-        assert status_of(returning.archived_at, returning.archive_reason) == "Працює"
+        await db.refresh(reasoned)
+        await db.refresh(starter)
+        assert reasoned.archived_at is not None
+        assert reasoned.archive_reason == "dismissed"
+        assert status_of(reasoned.archived_at, reasoned.archive_reason) == "Звільнений"
+        assert starter.archived_at is None
+        assert status_of(starter.archived_at, starter.archive_reason) == "Працює"

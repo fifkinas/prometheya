@@ -28,7 +28,7 @@ from sqlalchemy.orm import aliased
 from core.role_registry import management_roles
 from core.schemas import post_label
 from core.sessions import revoke_all
-from core.timeutils import now_kyiv
+from core.timeutils import now_kyiv, today_kyiv
 from core.worker_status import DISMISSED, DUPLICATE, INTERNSHIP_FAILED
 from database.models import (
     AdminActionLog,
@@ -59,10 +59,14 @@ PEOPLE_ARE_NOT_DELETED = (
     "Людей не видаляють — архівуйте з причиною. Архівна картка зберігає всю історію людини"
 )
 
-# The journal line of a card archived as a duplicate registration. The stored
-# reason is NULL (see `archive`), so this sentence is the only place the plant
-# keeps WHY the card went.
+# The journal line of a card archived as a duplicate registration. Until
+# «Ш-6» the stored reason was NULL and this sentence was the only place the
+# plant kept WHY the card went; f3a8c6d2e914 backfilled the reason from it.
 DUPLICATE_LINE = "Архівовано як дубль реєстрації"
+
+# «Ш-6»: a pre-registered card (archived until its `starts_on`) archived on
+# purpose before that date. The date no longer releases it.
+BEFORE_START = "до дати виходу"
 
 
 async def _close_open_promotion(db: AsyncSession, worker: Worker, actor: Worker) -> bool:
@@ -124,12 +128,10 @@ async def archive(
 
     `reason` is stored, never the word a screen prints: `core/worker_status.py`
     derives that from this column and `archived_at` together, so no screen has
-    to invent a third word. It is one of the two codes
-    `ck_workers_archive_reason` allows — or `DUPLICATE` («Ш-3»), which that
-    CHECK does not know yet: a duplicate registration is stored with
-    `archive_reason = NULL` (legal beside `archived_at`) and its journal line
-    says «Архівовано як дубль реєстрації». A `duplicate` literal waits for the
-    next migration bundle (`docs/database.md`).
+    to invent a third word. It is one of the codes
+    `ck_workers_archive_reason` allows — `DUPLICATE` («Ш-3») among them since
+    «Ш-6» (f3a8c6d2e914); before that a duplicate was stored as NULL and only
+    its journal line «Архівовано як дубль реєстрації» said why.
 
     The caller commits. A failed trial period stamps the card, closes the
     question and archives the person in ONE transaction, and half of that
@@ -149,7 +151,7 @@ async def archive(
 
     worker.archived_at = now_kyiv()
     worker.archived_by_id = actor.id
-    worker.archive_reason = None if reason == DUPLICATE else reason
+    worker.archive_reason = reason
     # Archiving is the end of somebody's access, and until this line it was
     # not: the column filtered every roster in the plant and no auth path
     # read it, so an archived manager went on signing in with their password
@@ -273,6 +275,21 @@ async def remove_worker(
     name = str(worker.full_name)
     code = str(worker.unique_code)
 
+    if (
+        worker.archived_at is not None
+        and worker.archive_reason is None
+        and worker.starts_on is not None
+        and worker.starts_on > today_kyiv()
+    ):
+        # «Ш-6»: a hire entered before their first day waits in the archive
+        # with no reason, and the 00:05 job would let them out on the date.
+        # Archiving such a card on purpose — a duplicate, or a hire who will
+        # not come — takes the reason instead of answering «вже в архіві», and
+        # the reason is what keeps the date from releasing it.
+        await _archive_before_start(db, worker, actor=current_user, reason=reason)
+        await db.commit()
+        return {"mode": "archive", "full_name": name, "unique_code": code}
+
     if worker.archived_at is not None:
         # Unlike the two guards that share `STALE_ROW`, this one fires while
         # the person is still off the roster, so the reason that put them
@@ -296,6 +313,39 @@ async def remove_worker(
     await archive(db, worker, actor=current_user, reason=reason)
     await db.commit()
     return {"mode": "archive", "full_name": name, "unique_code": code}
+
+
+async def _archive_before_start(
+    db: AsyncSession, worker: Worker, *, actor: Worker, reason: str
+) -> None:
+    """Give a pre-registered card its archive reason before its first day. No commit.
+
+    The card is already archived (that is how a future hire waits), so access,
+    the seat and the badge are already shut; what changes is the reason and
+    who decided it, and both journals say so.
+    """
+    name = str(worker.full_name)
+    code = str(worker.unique_code)
+    worker.archive_reason = reason
+    worker.archived_by_id = actor.id
+    if reason == DUPLICATE:
+        line = (
+            f"{DUPLICATE_LINE} ({BEFORE_START}): '{name}' (№{code}). "
+            f"Табельний номер {code} закріплено за цією карткою назавжди."
+        )
+    else:
+        line = (
+            f"Переведено в архів ({BEFORE_START}) '{name}' (№{code}): дата виходу "
+            "більше не поверне картку зі списку архіву."
+        )
+    db.add(AdminActionLog(admin_name=actor.full_name, action_type="Архів", description=line))
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=actor.full_name,
+        action_type="archive",
+        details=line,
+    )
 
 
 async def _post_is_a_trial_post(db: AsyncSession, code: str | None) -> bool:

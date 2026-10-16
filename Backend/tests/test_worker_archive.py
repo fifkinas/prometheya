@@ -647,11 +647,11 @@ async def test_no_mode_archives(client, db, make_worker, auth_cookie):
     assert len(prints) == 1
 
 
-async def test_a_duplicate_is_archived_with_no_stored_reason_and_a_named_line(
+async def test_a_duplicate_is_archived_with_its_reason_and_a_named_line(
     client, db, make_worker, auth_cookie
 ):
-    """`ck_workers_archive_reason` knows two codes, so the duplicate is NULL
-    beside `archived_at` and the journal line is what says why."""
+    """Since «Ш-6» `ck_workers_archive_reason` knows `duplicate`, so the reason
+    is stored, and the journal line still says why in words."""
     director = await make_worker(role="super_admin", tg_chat_id="2000012")
     twice = await make_worker(role="worker", full_name="Двічі Записаний", unique_code="303")
     twice_id = twice.id
@@ -665,7 +665,7 @@ async def test_a_duplicate_is_archived_with_no_stored_reason_and_a_named_line(
     db.expire_all()
     row = (await db.execute(select(Worker).where(Worker.id == twice_id))).scalar_one()
     assert row.archived_at is not None
-    assert row.archive_reason is None
+    assert row.archive_reason == "duplicate"
     lines = (
         (
             await db.execute(

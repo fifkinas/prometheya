@@ -6,7 +6,9 @@ Two kinds of correction, and they are not the same act:
   itself — and every one leaves an audited row saying who changed what;
 - a **reset** removes the marks so the day can be recorded again from scratch,
   which is why it is tombstoned rather than simply deleted (see
-  `AttendanceReset` in database/models.py).
+  `AttendanceReset` in database/models.py). Since «Ш-6» the marks it removes
+  are copied first, with their audit trail, into `voided_attendances` — the
+  owner's rule of 16.10.2026 is that nothing is deleted from history.
 
 Both refuse a day that has already gone to Drive: that is
 `assert_day_not_exported`, and the way past it is `reopen_exported_day`.
@@ -16,9 +18,21 @@ from datetime import date, timedelta
 from typing import Any, cast
 
 from fastapi import HTTPException
-from sqlalchemy import CursorResult, delete, desc, func, or_, select
+from sqlalchemy import (
+    ColumnElement,
+    CursorResult,
+    delete,
+    desc,
+    func,
+    literal,
+    literal_column,
+    or_,
+    select,
+)
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from core.role_registry import management_roles
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
@@ -29,6 +43,7 @@ from database.models import (
     AttendanceHistory,
     AttendanceReset,
     Shift,
+    VoidedAttendance,
     Worker,
 )
 from services.director_common import assert_day_not_exported
@@ -57,6 +72,124 @@ def _describe_mark(is_present: bool, hours: int, minutes: int, reason: str | Non
             desc += f" {minutes} хв"
         return desc
     return f"відсутній ({_REASON_LABELS.get(reason or 'truancy', 'Прогул')})"
+
+
+# How many marks a reset's history line names before it counts the rest.
+_LISTED_MARKS = 5
+
+# The columns a voided copy carries over, read off the live table so that a
+# column added to `attendances` is copied the day it is added (the structural
+# test in test_voided_history.py makes the voided table follow it).
+_COPIED = tuple(c.name for c in Attendance.__table__.columns if c.name != "id")
+
+
+def _audit_of_row() -> ColumnElement[Any]:
+    """The row's `attendance_audit` lines as one JSONB list, oldest first."""
+    audit = AttendanceAudit.__table__
+    line = func.jsonb_build_object(
+        "id",
+        audit.c.id,
+        "director_id",
+        audit.c.director_id,
+        "old_is_present",
+        audit.c.old_is_present,
+        "new_is_present",
+        audit.c.new_is_present,
+        "old_hours",
+        audit.c.old_hours,
+        "new_hours",
+        audit.c.new_hours,
+        "old_reason",
+        audit.c.old_reason,
+        "new_reason",
+        audit.c.new_reason,
+        "changed_at",
+        audit.c.changed_at,
+    )
+    return (
+        select(
+            func.coalesce(
+                func.jsonb_agg(aggregate_order_by(line, audit.c.changed_at, audit.c.id)),
+                literal_column("'[]'::jsonb"),
+            )
+        )
+        .where(audit.c.attendance_id == Attendance.id)
+        .scalar_subquery()
+    )
+
+
+async def _void_marks(
+    db: AsyncSession,
+    work_date: date,
+    director: Worker,
+    reason: str,
+    worker_id: int | None = None,
+) -> list[Any]:
+    """Copy the date's marks (one person's, or everybody's) into `voided_attendances`.
+
+    One INSERT … SELECT, before the caller's DELETE and in its transaction, so
+    a reset either keeps every mark it removes or removes none. Returns what
+    was copied — worker, foreman, the mark — for the history lines.
+    """
+    foreman = aliased(Worker)
+    copied = select(
+        *(getattr(Attendance, name) for name in _COPIED),
+        Attendance.id,
+        Shift.date,
+        func.coalesce(foreman.full_name, ""),
+        _audit_of_row(),
+        literal(director.id),
+        literal(director.full_name),
+        literal(reason),
+    ).select_from(Attendance)
+    copied = (
+        copied.join(Shift, Shift.id == Attendance.shift_id)
+        .outerjoin(foreman, foreman.id == Shift.foreman_id)
+        .where(Shift.date == work_date)
+        .order_by(Attendance.worker_id, Attendance.id)
+    )
+    if worker_id is not None:
+        copied = copied.where(Attendance.worker_id == worker_id)
+    stmt = (
+        pg_insert(VoidedAttendance)
+        .from_select(
+            [
+                *_COPIED,
+                "original_id",
+                "work_date",
+                "shift_foreman_name",
+                "audit",
+                "voided_by_id",
+                "voided_by_name",
+                "reason",
+            ],
+            copied,
+        )
+        .returning(
+            VoidedAttendance.worker_id,
+            VoidedAttendance.shift_foreman_name,
+            VoidedAttendance.is_present,
+            VoidedAttendance.hours,
+            VoidedAttendance.minutes,
+            VoidedAttendance.absence_reason,
+            VoidedAttendance.original_id,
+        )
+    )
+    rows = (await db.execute(stmt)).all()
+    return sorted(rows, key=lambda r: r.original_id)
+
+
+def _what_was_there(rows: list[Any]) -> str:
+    """«було: Бригадир: присутній 9 год; …» — the first five marks, then the count."""
+    if not rows:
+        return "відміток не було"
+    shown = "; ".join(
+        f"{r.shift_foreman_name or 'бригадир невідомий'}: "
+        f"{_describe_mark(r.is_present, r.hours, r.minutes, r.absence_reason)}"
+        for r in rows[:_LISTED_MARKS]
+    )
+    rest = len(rows) - _LISTED_MARKS
+    return f"було: {shown}" + (f" та ще {rest}" if rest > 0 else "")
 
 
 async def _actor_shift_for(
@@ -382,6 +515,9 @@ async def reset_worker_attendance(
 
     await assert_day_not_exported(db, work_date)
 
+    # «Ш-6»: kept before it goes — the marks, their audit, who and when.
+    voided = await _void_marks(db, work_date, director, "reset_worker", worker_id=worker_id)
+
     result = await db.execute(
         delete(Attendance)
         .where(
@@ -410,7 +546,9 @@ async def reset_worker_attendance(
             work_date=work_date,
             actor_name=director.full_name,
             action="reset",
-            details=f"скинув явку (видалено відміток: {removed})",
+            # The dossier's «Журнал» is where the removed marks are read back,
+            # so the line names them rather than counting them.
+            details=f"скинув явку — {_what_was_there(voided)}",
         )
     )
     db.add(
@@ -461,6 +599,13 @@ async def reset_day_attendance(db: AsyncSession, work_date: date, director: Work
     )
     tombstone_ids = sorted(marked_ids | set(eligible_res.scalars().all()))
 
+    # «Ш-6»: every mark of the date kept before it goes.
+    voided = await _void_marks(db, work_date, director, "reset_day")
+    voided_by_worker: dict[int, list[Any]] = {}
+    for row in voided:
+        if row.worker_id is not None:
+            voided_by_worker.setdefault(row.worker_id, []).append(row)
+
     result = await db.execute(
         delete(Attendance)
         .where(Attendance.shift_id.in_(select(Shift.id).where(Shift.date == work_date)))
@@ -493,7 +638,9 @@ async def reset_day_attendance(db: AsyncSession, work_date: date, director: Work
             work_date=work_date,
             actor_name=director.full_name,
             action="reset_day",
-            details=f"скинув явку всім за день (видалено відміток: {removed})",
+            details=(
+                f"скинув явку всім за день — {_what_was_there(voided_by_worker.get(wid, []))}"
+            ),
         )
         for wid in sorted(marked_ids)
     )

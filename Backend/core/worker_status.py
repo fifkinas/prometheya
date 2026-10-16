@@ -1,4 +1,4 @@
-"""«Працює», «Звільнений», «Не пройшов стажування» — one rule, read twice.
+"""«Працює», «Звільнений», «Не пройшов стажування», «Дубль реєстрації» — one rule, read twice.
 
 The owner, 11.09.2026: a person's card should say what they ARE, and the
 archive should say why somebody is in it. Until this module the plant had one
@@ -27,7 +27,7 @@ carries neither column, and that is why.
 
 from datetime import datetime
 
-# The two codes `ck_workers_archive_reason` allows, spelled once. Three writers
+# Codes `ck_workers_archive_reason` allows, spelled once. Three writers
 # stamp this column — the dossier's archive button, a trial resolved as failed
 # on a tablet, and the office door to the same question — and a typo in any of
 # them would reach the database as a constraint violation instead of a screen.
@@ -35,12 +35,9 @@ DISMISSED = "dismissed"
 INTERNSHIP_FAILED = "internship_failed"
 
 # «Ш-3»: a card typed twice is archived, never deleted, with the reason
-# «Дубль реєстрації». This is the code the archive DOOR takes, not a value of
-# the column: `ck_workers_archive_reason` admits the two codes above, so a
-# duplicate is stored with `archive_reason = NULL` and its journal line names
-# it («Архівовано як дубль реєстрації»). Reading it back as «Звільнений» is
-# the rule below for NULL; a `duplicate` literal in the CHECK waits for the
-# next migration bundle.
+# «Дубль реєстрації». A value of the column since «Ш-6» (f3a8c6d2e914): before
+# it the CHECK knew two codes, a duplicate was stored as NULL and read back as
+# «Звільнений», and the migration backfilled those from their journal line.
 DUPLICATE = "duplicate"
 
 # What a person reads. Ordinary string literals, because these ARE the UI: the
@@ -48,6 +45,7 @@ DUPLICATE = "duplicate"
 WORKING_LABEL = "Працює"
 DISMISSED_LABEL = "Звільнений"
 INTERNSHIP_FAILED_LABEL = "Не пройшов стажування"
+DUPLICATE_LABEL = "Дубль реєстрації"
 
 
 def status_of(archived_at: datetime | None, archive_reason: str | None) -> str:
@@ -59,6 +57,7 @@ def status_of(archived_at: datetime | None, archive_reason: str | None) -> str:
       read: `ck_workers_archive_reason_archived` already forbids a reason on
       somebody who works, so a row that got this far cannot carry one.
     - **archived, `internship_failed`** → «Не пройшов стажування».
+    - **archived, `duplicate`** → «Дубль реєстрації» («Ш-6»).
     - **archived, anything else** → «Звільнений». «Anything else» is `dismissed`
       and, just as importantly, NULL: everybody archived before this column
       existed is in the archive with no reason recorded, and the plant knows
@@ -70,4 +69,6 @@ def status_of(archived_at: datetime | None, archive_reason: str | None) -> str:
         return WORKING_LABEL
     if archive_reason == INTERNSHIP_FAILED:
         return INTERNSHIP_FAILED_LABEL
+    if archive_reason == DUPLICATE:
+        return DUPLICATE_LABEL
     return DISMISSED_LABEL

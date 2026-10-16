@@ -635,10 +635,14 @@ class TestFlexiblePayments:
 
         assert result["days"] == 2
         assert result["total_amount"] == Decimal("2560.00")
-        # The receipt and its day rows are gone together (the CASCADE), so the
-        # debt definition — a worked day with no receipt line — recovers both.
-        assert (await db.execute(select(Payout))).scalars().all() == []
-        assert (await db.execute(select(PaidDay))).scalars().all() == []
+        # «Ш-6»: the receipt and its day rows are stamped together, never
+        # deleted, and the debt definition — a worked day with no LIVE receipt
+        # line — recovers both.
+        payouts = (await db.execute(select(Payout))).scalars().all()
+        assert [p.voided_at is not None for p in payouts] == [True]
+        lines = (await db.execute(select(PaidDay))).scalars().all()
+        assert len(lines) == 2
+        assert all(line.voided_at is not None for line in lines)
         data = await payments.worker_payments(db, person.id, today_kyiv())
         assert data["debt"]["days"] == 2
 
@@ -667,9 +671,14 @@ class TestFlexiblePayments:
         assert f"№{paid['payout_id']}" in entry.description
         assert "повернуто в борг" in entry.description
 
-        with pytest.raises(NotFoundError) as exc:
+        # «Ш-6»: the receipt is still there, so a second void is told who was first.
+        with pytest.raises(ConflictError) as exc:
             await payments.void_payout(db, paid["payout_id"], boss)
-        assert "Виплату не знайдено" in str(exc.value)
+        assert str(exc.value).startswith("Виплату вже скасовано: Скасувальник Тест, ")
+
+        with pytest.raises(NotFoundError) as missing:
+            await payments.void_payout(db, 999_999_999, boss)
+        assert "Виплату не знайдено" in str(missing.value)
 
     async def test_a_foreman_may_not_void_a_payout(
         self, client, db, make_worker, make_post, worked, auth_cookie
@@ -691,7 +700,9 @@ class TestFlexiblePayments:
         allowed = await client.delete(url, headers=auth_cookie(boss))
         assert allowed.status_code == 200, allowed.text
         assert allowed.json()["days"] == 1
-        assert (await db.execute(select(Payout))).scalars().all() == []
+        db.expire_all()
+        voided = (await db.execute(select(Payout))).scalars().all()
+        assert [p.voided_at is not None for p in voided] == [True]
 
 
 class TestWhoMayLook:

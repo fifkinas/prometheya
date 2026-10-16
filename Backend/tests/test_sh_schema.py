@@ -1,5 +1,6 @@
 """Batch «Ш»'s schema: `retention_windows` refuses what it must, and b9d4e2a7c813
-adopts what somebody built by hand.
+adopts what somebody built by hand; f3a8c6d2e914 («Ш-6») does the same for
+`voided_attendances`, the payout void and the archive reason.
 
 The shape of `test_k_schema.py`: a CHECK is tried against a row it has to throw
 out and the refusal is asserted by the constraint's NAME (the key
@@ -185,3 +186,285 @@ class TestTheMigration:
             "SELECT count(*) FROM pg_constraint WHERE conrelid = 'retention_windows'::regclass "
             "AND contype = 'f'",
         )
+
+
+# ==============================================================================
+# f3a8c6d2e914 («Ш-6»): voided history, the payout void, the `duplicate` literal
+# ==============================================================================
+
+VOIDED_STEM = "f3a8c6d2e914_voided_history"
+LIVE_UNIQUE = "uq_paid_days_worker_date_live"
+
+
+async def run_voided(db, step: str) -> None:
+    module = load(VOIDED_STEM)
+    await db.run_sync(lambda session: getattr(module, step)(session.connection()))
+
+
+async def a_receipt(db, worker_id: int, day: str, *, voided: bool = False) -> int:
+    """One payout with one day line, voided or live, by plain SQL."""
+    payout_id = (
+        await db.execute(
+            text(
+                "INSERT INTO payouts (worker_id, worker_name, rate_high, rate_low, total_amount, "
+                "voided_at, voided_by_name) VALUES (:w, 'Отримувач', 200, 160, 1280, "
+                "CASE WHEN :v THEN now() END, :by) RETURNING id"
+            ),
+            {"w": worker_id, "v": voided, "by": "Касир" if voided else None},
+        )
+    ).scalar_one()
+    await db.execute(
+        text(
+            "INSERT INTO paid_days (payout_id, worker_id, work_date, hours, amount, voided_at) "
+            "VALUES (:p, :w, CAST(:d AS date), 8, 1280, CASE WHEN :v THEN now() END)"
+        ),
+        {"p": payout_id, "w": worker_id, "d": day, "v": voided},
+    )
+    return payout_id
+
+
+class TestTheVoidedHistoryMigration:
+    async def test_the_round_trip(self, db, make_worker, capsys):
+        """Down: the marks and the voided receipts go (named), the constraint
+        and the two-word CHECK come back. Up: the duplicate is read back from
+        its journal line and the partial index is in place again."""
+        person = await make_worker("worker")
+        twice = await make_worker("worker", archived_at=None)
+        await db.execute(
+            text(
+                "UPDATE workers SET archived_at = now(), archive_reason = 'duplicate' WHERE id = :i"
+            ),
+            {"i": twice.id},
+        )
+        await db.execute(
+            text(
+                "INSERT INTO worker_journal (worker_id, actor_name, action_type, details) "
+                "VALUES (:i, 'Кадровик', 'archive', 'Архівовано як дубль реєстрації: ''X'' (№1).')"
+            ),
+            {"i": twice.id},
+        )
+        await db.execute(
+            text(
+                "INSERT INTO voided_attendances (worker_id, original_id, work_date, "
+                "voided_by_name, reason) VALUES (:w, 7, DATE '2026-10-01', 'Директор', "
+                "'reset_worker')"
+            ),
+            {"w": person.id},
+        )
+        await a_receipt(db, person.id, "2026-10-01", voided=True)
+        live = await a_receipt(db, person.id, "2026-10-01")
+
+        await run_voided(db, "revert")
+
+        log = capsys.readouterr().out
+        assert "Буде втрачено скинутих відміток: 1" in log
+        assert "Буде видалено скасованих виплат: 1" in log
+        assert await one(db, "SELECT to_regclass('public.voided_attendances') IS NULL")
+        receipts = (
+            await db.execute(text("SELECT id FROM payouts WHERE worker_id = :w"), {"w": person.id})
+        ).all()
+        assert [r[0] for r in receipts] == [live]
+        assert await one(
+            db, "SELECT count(*) FROM pg_constraint WHERE conname = 'uq_paid_days_worker_date'"
+        )
+        assert (
+            await one(
+                db,
+                "SELECT count(*) FROM information_schema.columns WHERE column_name = 'voided_at' "
+                "AND table_name IN ('payouts', 'paid_days')",
+            )
+            == 0
+        )
+        reason = (
+            await db.execute(
+                text("SELECT archive_reason FROM workers WHERE id = :i"), {"i": twice.id}
+            )
+        ).scalar_one()
+        assert reason is None
+
+        await run_voided(db, "apply")
+
+        reason = (
+            await db.execute(
+                text("SELECT archive_reason FROM workers WHERE id = :i"), {"i": twice.id}
+            )
+        ).scalar_one()
+        assert reason == "duplicate"
+        assert await one(
+            db,
+            f"SELECT count(*) FROM pg_indexes WHERE indexname = '{LIVE_UNIQUE}' "  # noqa: S608
+            "AND indexdef LIKE '%WHERE (voided_at IS NULL)%'",
+        )
+        assert await one(
+            db,
+            "SELECT convalidated FROM pg_constraint WHERE conname = 'ck_workers_archive_reason'",
+        )
+
+    async def test_a_hand_made_voided_table_with_a_text_audit_is_adopted(self, db, capsys):
+        await run_voided(db, "revert")
+        await db.execute(
+            text(
+                "CREATE TABLE voided_attendances (original_id INTEGER, work_date DATE, "
+                "audit TEXT, voided_by_name TEXT, reason TEXT)"
+            )
+        )
+        await db.execute(
+            text(
+                "INSERT INTO voided_attendances (original_id, work_date, audit, voided_by_name, "
+                "reason) VALUES "
+                "(1, DATE '2026-10-01', 'не json', 'Директор', 'reset_day'), "
+                "(2, DATE '2026-10-01', '{\"new_hours\": 9}', 'Директор', NULL), "
+                "(3, NULL, NULL, NULL, 'reset_worker')"
+            )
+        )
+
+        await run_voided(db, "apply")
+
+        log = capsys.readouterr().out
+        assert "слід правок «не json» не є JSON" in log
+        assert "причина порожньо невідома" in log
+        found = await rows(
+            db,
+            "SELECT original_id, audit::text, reason, work_date IS NOT NULL, voided_by_name "
+            "FROM voided_attendances ORDER BY original_id",
+        )
+        assert found == [
+            (1, "[]", "reset_day", True, "Директор"),
+            (2, '[{"new_hours": 9}]', "reset_worker", True, "Директор"),
+            (3, "[]", "reset_worker", True, ""),
+        ]
+        types = dict(
+            await rows(
+                db,
+                "SELECT column_name, data_type FROM information_schema.columns "
+                "WHERE table_name = 'voided_attendances'",
+            )
+        )
+        assert types["audit"] == "jsonb"
+        assert types["hours"] == "integer"
+        assert (
+            await refusal(
+                db,
+                "INSERT INTO voided_attendances (original_id, work_date, voided_by_name, reason) "
+                "VALUES (4, CURRENT_DATE, 'x', 'deleted')",
+            )
+            == "ck_voided_attendances_reason"
+        )
+
+    async def test_a_text_voided_at_on_payouts_is_read_and_the_days_follow(
+        self, db, make_worker, capsys
+    ):
+        person = await make_worker("worker")
+        await run_voided(db, "revert")
+        await db.execute(text("ALTER TABLE payouts ADD COLUMN voided_at TEXT"))
+        ids = []
+        for day, stamp in (
+            ("2026-10-01", "2026-10-02 10:00"),
+            ("2026-10-03", "так"),
+            ("2026-10-04", None),
+        ):
+            payout_id = (
+                await db.execute(
+                    text(
+                        "INSERT INTO payouts (worker_id, worker_name, rate_high, rate_low, "
+                        "total_amount, voided_at) VALUES (:w, 'Отримувач', 200, 160, 1280, :s) "
+                        "RETURNING id"
+                    ),
+                    {"w": person.id, "s": stamp},
+                )
+            ).scalar_one()
+            await db.execute(
+                text(
+                    "INSERT INTO paid_days (payout_id, worker_id, work_date, hours, amount) "
+                    "VALUES (:p, :w, CAST(:d AS date), 8, 1280)"
+                ),
+                {"p": payout_id, "w": person.id, "d": day},
+            )
+            ids.append(payout_id)
+
+        await run_voided(db, "apply")
+
+        log = capsys.readouterr().out
+        assert "позначка скасування «так» не є датою" in log
+        stamps = await rows(
+            db,
+            "SELECT p.id, p.voided_at IS NOT NULL, d.voided_at = p.voided_at "
+            "FROM payouts p JOIN paid_days d ON d.payout_id = p.id ORDER BY p.id",
+        )
+        assert [(s[1], s[2]) for s in stamps if s[0] in ids] == [
+            (True, True),
+            (True, True),
+            (False, None),
+        ]
+        first = (
+            await db.execute(
+                text("SELECT to_char(voided_at, 'YYYY-MM-DD') FROM payouts WHERE id = :i"),
+                {"i": ids[0]},
+            )
+        ).scalar_one()
+        assert first == "2026-10-02"
+
+    async def test_a_check_already_holding_duplicate_and_a_hand_made_index_are_adopted(self, db):
+        await run_voided(db, "revert")
+        await db.execute(
+            text(
+                "ALTER TABLE workers DROP CONSTRAINT ck_workers_archive_reason, "
+                "ADD CONSTRAINT ck_workers_archive_reason CHECK (archive_reason IS NULL OR "
+                "archive_reason IN ('dismissed', 'internship_failed', 'duplicate'))"
+            )
+        )
+        await db.execute(text("ALTER TABLE paid_days ADD COLUMN voided_at TIMESTAMPTZ"))
+        await db.execute(
+            text(
+                f"CREATE UNIQUE INDEX {LIVE_UNIQUE} ON paid_days (worker_id, work_date) "
+                "WHERE voided_at IS NULL"
+            )
+        )
+        before = await one(db, f"SELECT '{LIVE_UNIQUE}'::regclass::oid")
+
+        await run_voided(db, "apply")
+
+        assert await one(db, f"SELECT '{LIVE_UNIQUE}'::regclass::oid") == before
+        assert (
+            await one(
+                db, "SELECT count(*) FROM pg_constraint WHERE conname = 'uq_paid_days_worker_date'"
+            )
+            == 0
+        )
+
+    async def test_an_unknown_archive_reason_is_named_and_left_unvalidated(
+        self, db, make_worker, capsys
+    ):
+        person = await make_worker("worker")
+        await run_voided(db, "revert")
+        await db.execute(text("ALTER TABLE workers DROP CONSTRAINT ck_workers_archive_reason"))
+        await db.execute(
+            text(
+                "UPDATE workers SET archived_at = now(), archive_reason = 'пішов сам' WHERE id = :i"
+            ),
+            {"i": person.id},
+        )
+
+        await run_voided(db, "apply")
+
+        assert "причина архівації «пішов сам» невідома" in capsys.readouterr().out
+        assert (
+            await one(
+                db,
+                "SELECT convalidated FROM pg_constraint WHERE conname = 'ck_workers_archive_reason'",
+            )
+            is False
+        )
+        # Not valid for the old row, but it bites on every new write.
+        assert (
+            await refusal(
+                db, "UPDATE workers SET archive_reason = 'інше' WHERE archived_at IS NOT NULL"
+            )
+            == "ck_workers_archive_reason"
+        )
+
+    def test_the_messages_are_the_plans(self):
+        assert CONSTRAINT_MESSAGES["ck_workers_archive_reason"] == (
+            "Причина архівації — «звільнено», «не пройшов стажування» або «дубль реєстрації»"
+        )
+        assert CONSTRAINT_MESSAGES[LIVE_UNIQUE] == "Цей день уже оплачено — оновіть сторінку"
