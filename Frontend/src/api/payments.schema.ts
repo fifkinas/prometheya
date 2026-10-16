@@ -53,8 +53,27 @@ export const PayDaySchema = z.object({
      */
     marked_by: z.string().nullish(),
     marked_at: z.string().nullish(),
+    /**
+     * Receipts for this day that were cancelled («Ш-6»). A void is a status
+     * since then, not a delete: the receipt stays, struck through, with who
+     * cancelled it and when, and the day is a debt again. Optional, so a
+     * rolled-back server that never sends it draws no line rather than no
+     * calendar.
+     */
+    voided_receipts: z
+        .array(
+            z.object({
+                payout_id: z.number(),
+                hours: z.number(),
+                amount: z.number(),
+                voided_at: z.string(),
+                voided_by_name: z.string().nullable(),
+            }),
+        )
+        .optional(),
 });
 export type PayDay = z.infer<typeof PayDaySchema>;
+export type VoidedReceipt = NonNullable<PayDay['voided_receipts']>[number];
 
 /**
  * One ask from a phone and whatever the office answered.

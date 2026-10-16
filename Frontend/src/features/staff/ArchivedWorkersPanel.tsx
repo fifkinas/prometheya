@@ -2,11 +2,21 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RotateCcw } from 'lucide-react';
 
-import { Button, Card, EmptyState, Input, Spinner, useConfirm, useToast } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    Card,
+    EmptyState,
+    Input,
+    Spinner,
+    useConfirm,
+    useToast,
+} from '@/components/ui';
 import { adminApi, type ArchivedWorker } from '@/api/admin.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import ArchivedWorkerCard from '@/features/staff/ArchivedWorkerCard';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
+import { WORKER_STATUS_LABELS, WORKER_STATUS_TONE } from '@/lib/workerStatus';
 
 /**
  * Everyone the plant has parted with, and the payroll number each still holds.
@@ -27,6 +37,8 @@ import { useSpecLabels } from '@/features/staff/useSpecLabels';
  * of their own — «Не пройшли стажування» — and is never called archived
  * anywhere (owner, 12.09.2026). The reason chips that stood here are gone with
  * them: with one ending left they could only ever have said «Звільнений».
+ * Since «Ш-6» a second ending is stored — a card typed twice — and only that
+ * row is badged, «Дубль реєстрації»; a leaver's row still carries no word.
  *
  * Nothing here deletes, since «Ш-3» (the owner, 16.10.2026:
  * «ничего не удаляется»). «Видалити назавжди» stood beside «Повернути» and took the
@@ -192,6 +204,11 @@ export default function ArchivedWorkersPanel({
                             <span className="block truncate font-semibold text-ink">
                                 {person.full_name}
                             </span>
+                            {person.archive_reason === 'duplicate' && (
+                                <Badge tone={WORKER_STATUS_TONE.duplicate} size="sm">
+                                    {WORKER_STATUS_LABELS.duplicate}
+                                </Badge>
+                            )}
                             <span className="block text-sm text-ink-muted">
                                 № {person.unique_code} · {specLabel(person.specialization)}
                             </span>

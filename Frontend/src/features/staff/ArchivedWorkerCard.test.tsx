@@ -84,6 +84,7 @@ describe('ArchivedWorkerCard', () => {
         showCard();
 
         expect(await screen.findByText('Звільнений')).toBeInTheDocument();
+        expect(screen.queryByText('Дубль реєстрації')).not.toBeInTheDocument();
     });
 
     it('says a failed trial ended, and never that the person is in an archive', async () => {

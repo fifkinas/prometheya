@@ -101,7 +101,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 
 ## Backend — services (`Backend/services/`)
 
-- `Backend/services/admin_archive.py` — archiving and restoring a person without losing their history; a person is never deleted («Ш-3») — `archive`, `remove_worker`, `restore_worker`
+- `Backend/services/admin_archive.py` — archiving and restoring a person without losing their history; a person is never deleted («Ш-3»); a pre-registered card takes a reason before its date («Ш-6») — `archive`, `remove_worker`, `restore_worker`
 - `Backend/services/admin_authority.py` — pure: the rank ladder that decides who may edit whose card — `can_manage`, `assert_can_manage`, `role_grant_refusal`
 - `Backend/services/admin_incomplete.py` — which cards are missing a field somebody has to fill — `list_incomplete_workers`, `missing_fields`
 - `Backend/services/admin_leaderboard.py` — the roster behind every management screen and the wall board — `get_public_leaderboard`, `get_leaderboard_data`
@@ -125,7 +125,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/device_admin.py` — the «Пристрої» page: the list, the names, the kind a person corrects, «Забути», «Додати ПК» and П-11's attach — `list_devices`, `attach_printer_device`, `forget_absent_devices`
 - `Backend/services/device_inventory.py` — what a station PC's poll says about itself and every device on it; a transition becomes a message — `record_poll`, `sync_devices`, `confirm_lost`, `deliver`
 - `Backend/services/director_analytics.py` — today's output, by stage and by person — `get_phases_analytics`, `get_worker_output`
-- `Backend/services/director_attendance.py` — the director's overrides and resets of a recorded day — `reset_worker_attendance`, `reset_day_attendance`
+- `Backend/services/director_attendance.py` — the director's overrides and resets of a recorded day; a reset keeps what it removes in the voided table («Ш-6») — `reset_worker_attendance`, `reset_day_attendance`, `_void_marks`
 - `Backend/services/director_batteries.py` — the battery cards: creating, editing, their label lines — `create_battery_config`, `update_battery_config`
 - `Backend/services/director_cells.py` — the cell, manufacturer and material-kind dictionaries an article is built from — `create_cell`, `update_cell`
 - `Backend/services/director_common.py` — pure: the one rule that an exported day is closed — `assert_day_not_exported`
@@ -134,7 +134,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/director_live.py` — the live shift and attendance boards, read-only — `get_live_shifts_status`, `get_live_attendance_board`
 - `Backend/services/director_salary.py` — the payroll workbook, built from merged hours — `generate_salary_report`
 - `Backend/services/director_service.py` — the facade that re-exports the split director modules
-- `Backend/services/employment_dates.py` — the daily passes that start and stamp employment by date — `had_left_before`
+- `Backend/services/employment_dates.py` — the daily passes that start and stamp employment by date; a reasoned archive is never released by its date («Ш-6») — `had_left_before`, `not_yet_started`, `unarchive_started`
 - `Backend/services/excel_service.py` — building the workbooks every export hands back — `create_excel_response`
 - `Backend/services/export_job.py` — the evening export: consolidate the day, write the books, upload, report — `execute_export_for_date`
 - `Backend/services/export_settings.py` — when the export may upload to Drive, and when it may not — `upload_blocked_reason`
@@ -157,7 +157,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/order_reads.py` — an order as the screens read it: stage counts from the scan log, the bar and the date by the queue, revisions in words, what this viewer may do, the sheet — `list_orders`, `order_detail`, `change_line`, `acts`, `estimate`, `order_eta`, `sheet_rows`
 - `Backend/services/order_service.py` — the order's writes, the file allowlist read from the bytes, the word to everyone — `place_order`, `update_order`, `cancel_order`, `ship_order`, `add_file`, `sniff`, `check_draft`, `set_shortage`, `announce_stock`, `recheck_short`
 - `Backend/services/order_stock.py` — «У-6», a pure read: the components an order needs from the bill of material against the shelf and the other orders in work — `check`, `answers`, `arrival_orders`, `arrivals`, `notice`, `transition`
-- `Backend/services/payments.py` — which worked days are paid, and settling the ones that are not — `worker_payments`, `month_grid`, `period_grid`
+- `Backend/services/payments.py` — which worked days are paid, and settling the ones that are not; a void is a status, the receipt stays listed («Ш-6») — `worker_payments`, `month_grid`, `period_grid`, `void_payout`
 - `Backend/services/photo_service.py` — decoding, cropping and storing a worker's photograph
 - `Backend/services/post_roles.py` — a post's trade group and sticker series, read from the post dictionary — `post_trades`, `post_trade`, `print_role_of`
 - `Backend/services/print_agent_service.py` — the server half of a station's print agent: enrol, dispatch, poll, ack — `dispatch`, `wait_for_jobs`, `probe_agent_printer`

@@ -7,7 +7,11 @@ import { directorKeys } from '@/api/queryKeys';
 import { Button, Input, Modal, Select, useConfirm, useToast } from '@/components/ui';
 import { REASON_LABELS } from '@/features/control-panel/sections/director.utils';
 import { REASON_OPTIONS } from '@/features/control-panel/sections/dossier/attendance.utils';
-import { hours, markedByLine } from '@/features/control-panel/sections/payments/payments.utils';
+import {
+    hours,
+    markedByLine,
+    voidedLine,
+} from '@/features/control-panel/sections/payments/payments.utils';
 import { money } from '@/lib/money';
 import { formatFullDate } from '@/lib/date';
 
@@ -69,6 +73,10 @@ function draftFor(day: PayDay | undefined, absenceReason: string | undefined): D
  * the correction: what was handed over is what was handed over, and when the
  * timesheet moves afterwards the difference stays visible on purpose. The only
  * undo is cancelling the receipt whole, which puts its days back into the debt.
+ *
+ * A cancelled receipt does not disappear («Ш-6»): it stays under the day,
+ * struck through, with who cancelled it and when — and with no button, because
+ * there is nothing left to cancel.
  */
 export default function PayDayModal({
     workerId,
@@ -188,6 +196,21 @@ export default function PayDayModal({
                         )}
                     </div>
                 )}
+
+                {/* RECEIPTS CANCELLED FOR THIS DAY («Ш-6») */}
+                {day?.voided_receipts?.map((voided) => (
+                    <div
+                        key={voided.payout_id}
+                        className="flex flex-col gap-1 rounded-lg border border-line px-4 py-3 text-sm text-ink-muted"
+                    >
+                        <span className="line-through">
+                            Чек №{voided.payout_id}: {money(voided.amount)} за {hours(voided.hours)}
+                        </span>
+                        <span className="text-xs">
+                            {voidedLine(voided.voided_by_name, voided.voided_at)}
+                        </span>
+                    </div>
+                ))}
 
                 {/* THE CORRECTION - the same override-day the dossier writes */}
                 {canOverride && (

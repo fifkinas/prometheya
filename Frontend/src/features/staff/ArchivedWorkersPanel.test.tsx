@@ -318,6 +318,25 @@ describe('the archive after the failed trainees left it', () => {
         ).not.toBeInTheDocument();
     });
 
+    it('badges a card typed twice «Дубль реєстрації», and only that one («Ш-6»)', async () => {
+        vi.mocked(adminApi.getArchivedWorkers).mockResolvedValue([
+            leaver,
+            person({
+                id: 15,
+                unique_code: '304',
+                full_name: 'Двічі Внесений',
+                archive_reason: 'duplicate',
+            }),
+        ]);
+        renderPanel();
+
+        const twice = await screen.findByRole('button', { name: /Двічі Внесений/ });
+        expect(within(twice).getByText('Дубль реєстрації')).toBeInTheDocument();
+        const row = screen.getByRole('button', { name: /Пішов Петро/ });
+        expect(within(row).queryByText('Дубль реєстрації')).not.toBeInTheDocument();
+        expect(within(row).queryByText('Звільнений')).not.toBeInTheDocument();
+    });
+
     it('badges nobody, and says the word «архів» only about the archive', async () => {
         renderPanel();
 

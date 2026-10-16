@@ -153,6 +153,22 @@ export function markedByLine(
 }
 
 /**
+ * «Скасовано: Ольга Касир, 16.10.2026» — a cancelled receipt, named («Ш-6»).
+ *
+ * The same sentence the server refuses a second cancellation with, so the line
+ * on screen and the refusal agree. The date alone: who took the money back and
+ * on which day is what an argument about it needs. An unknown canceller is
+ * said out loud rather than left as a gap after the colon.
+ */
+export function voidedLine(voidedBy: string | null | undefined, voidedAt: string): string {
+    const at = new Date(voidedAt);
+    const day = Number.isNaN(at.getTime())
+        ? voidedAt
+        : at.toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    return `Скасовано: ${voidedBy || 'невідомо хто'}, ${day}`;
+}
+
+/**
  * The longest period «Оплати» draws, mirrored from the server's
  * `payments.MAX_PERIOD_DAYS` («Р-21»). The server refuses a longer one with
  * its own sentence; the screen says it first so nobody waits for a refusal.

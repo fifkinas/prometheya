@@ -1,8 +1,8 @@
 import type { BadgeTone } from '@/components/ui';
 
 /**
- * «Працює», «Звільнений», «Не пройшов стажування» — the screens' half of one
- * rule the server also holds.
+ * «Працює», «Звільнений», «Не пройшов стажування», «Дубль реєстрації» — the
+ * screens' half of one rule the server also holds.
  *
  * The owner, 11.09.2026: the archive should say why somebody is in it. The
  * reason is STORED on the person (`workers.archive_reason`, one of two codes)
@@ -17,16 +17,16 @@ import type { BadgeTone } from '@/components/ui';
  * archive with no reason on them, so that payload carries neither column and
  * deliberately asks this nothing.
  */
-export type WorkerStatus = 'working' | 'dismissed' | 'internship_failed';
+export type WorkerStatus = 'working' | 'dismissed' | 'internship_failed' | 'duplicate';
 
-/** The two codes the CHECK allows in `workers.archive_reason`. */
-export type ArchiveReason = 'dismissed' | 'internship_failed';
+/** The codes the CHECK allows in `workers.archive_reason` (`duplicate` since «Ш-6»). */
+export type ArchiveReason = 'dismissed' | 'internship_failed' | 'duplicate';
 
 /**
  * What the archive DOOR takes as `reason` («Ш-3»): a leaver, or a card typed
- * twice. `duplicate` is not a column value — the CHECK above does not know it
- * yet, so the server stores NULL and the journal line names the duplicate.
- * A failed trial period is never chosen in a card; it is the tablet's answer.
+ * twice. Both are stored as they are since «Ш-6»; before it a duplicate was
+ * stored as NULL and read «Звільнений». A failed trial period is never chosen
+ * in a card; it is the tablet's answer.
  */
 export type ArchiveChoice = 'dismissed' | 'duplicate';
 
@@ -34,6 +34,7 @@ export const WORKER_STATUS_LABELS: Record<WorkerStatus, string> = {
     working: 'Працює',
     dismissed: 'Звільнений',
     internship_failed: 'Не пройшов стажування',
+    duplicate: 'Дубль реєстрації',
 };
 
 /**
@@ -50,13 +51,16 @@ export const WORKER_STATUS_TONE: Record<WorkerStatus, BadgeTone> = {
     working: 'success',
     dismissed: 'neutral',
     internship_failed: 'warning',
+    // A card typed twice is a clerical fact, not an alarm: neutral, like a leaver.
+    duplicate: 'neutral',
 };
 
 /**
  * What this person is, from the two fields that know.
  *
- * Three cases, in the order they are decided: no `archived_at` is «Працює»;
- * `internship_failed` is «Не пройшов стажування»; everything else — the code
+ * Four cases, in the order they are decided: no `archived_at` is «Працює»;
+ * `internship_failed` is «Не пройшов стажування»; `duplicate` is
+ * «Дубль реєстрації» («Ш-6»); everything else — the code
  * `dismissed`, and equally a null on everybody archived before the column
  * existed — is «Звільнений». A missing reason is not a fourth state: the plant
  * knows those people left and not why, and inventing a word for that would put
@@ -68,6 +72,7 @@ export function statusOf(
 ): WorkerStatus {
     if (!archivedAt) return 'working';
     if (archiveReason === 'internship_failed') return 'internship_failed';
+    if (archiveReason === 'duplicate') return 'duplicate';
     return 'dismissed';
 }
 

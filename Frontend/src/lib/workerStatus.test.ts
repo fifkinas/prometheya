@@ -27,6 +27,13 @@ describe('statusOf', () => {
         expect(workerStatusLabel(archived, 'internship_failed')).toBe('Не пройшов стажування');
     });
 
+    it('calls a card typed twice «Дубль реєстрації»', () => {
+        const archived = '2026-10-16T14:00:00+03:00';
+
+        expect(statusOf(archived, 'duplicate')).toBe('duplicate');
+        expect(workerStatusLabel(archived, 'duplicate')).toBe('Дубль реєстрації');
+    });
+
     it('calls every other archived person «Звільнений»', () => {
         const archived = '2026-09-12T08:30:00+03:00';
 

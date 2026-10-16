@@ -360,6 +360,35 @@ describe('a day opened from the calendar', () => {
         await waitFor(() => expect(directorApi.voidPayout).toHaveBeenCalledWith(12));
     });
 
+    it('keeps a cancelled receipt on its day, struck through, with no button («Ш-6»)', async () => {
+        const cancelled = day('2026-08-03', {
+            voided_receipts: [
+                {
+                    payout_id: 12,
+                    hours: 8,
+                    amount: 1440,
+                    voided_at: '2026-08-10T12:00:00+03:00',
+                    voided_by_name: 'Ольга Касир',
+                },
+            ],
+        });
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(
+            payload({ days: [cancelled], unpaid: [cancelled] }),
+        );
+        // An open day is a button only where it can be corrected.
+        renderPanel(true, true);
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Відкрити день 03.08.2026' }),
+        );
+
+        const line = screen.getByText(/Чек №12:/);
+        expect(line).toHaveClass('line-through');
+        expect(screen.getByText('Скасовано: Ольга Касир, 10.08.2026')).toBeInTheDocument();
+        expect(screen.queryByText(/Оплачено:/)).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Скасувати виплату' })).not.toBeInTheDocument();
+    });
+
     it('marks an absence with its reason, named on the cell', async () => {
         vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(
             payload({ absences: [{ date: '2026-08-05', reason: 'sick' }] }),
