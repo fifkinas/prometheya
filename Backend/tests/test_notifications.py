@@ -231,15 +231,15 @@ async def test_scheduled_notifications_go_through_the_retrying_sender():
         conflict_watch,
         export_job,
         scheduler_service,
-        shift_cleanup,
         stock_prediction,
+        unexported_shifts,
     )
 
     for module in (
         scheduler_service,
         export_job,
         conflict_watch,
-        shift_cleanup,
+        unexported_shifts,
         stock_prediction,
         backup_job,
     ):
@@ -611,9 +611,9 @@ def test_no_recipient_list_is_kept_by_hand_any_more():
         broadcast_service,
         conflict_watch,
         export_job,
-        shift_cleanup,
         stealth_expiry,
         stock_prediction,
+        unexported_shifts,
     )
     from services import telegram_service as telegram_module
 
@@ -624,7 +624,7 @@ def test_no_recipient_list_is_kept_by_hand_any_more():
         export_job,
         backup_job,
         conflict_watch,
-        shift_cleanup,
+        unexported_shifts,
         stock_prediction,
     ):
         source = inspect.getsource(module)

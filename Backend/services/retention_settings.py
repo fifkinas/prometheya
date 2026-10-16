@@ -1,26 +1,31 @@
-"""How long the plant keeps what it deletes on a clock, and who may change it.
+"""How long the plant keeps its technical records, and who may change it.
 
-«К-N5» (owner, 11.09.2026). Four retention windows were a Python constant or
-an environment variable, so changing one was a deploy — and one of them,
-`SHIFT_RETENTION_DAYS`, was an environment variable a runbook still told
-people to set. They live in `retention_settings` now: one row, `id = 1`,
-seeded by `a4c6e8f1d257` with the values the code ran on that morning, so the
-deploy changed nothing.
+«К-N5» (owner, 11.09.2026) moved four retention windows out of Python
+constants and the environment into `retention_settings`: one row, `id = 1`,
+seeded by `a4c6e8f1d257` with the values the code ran on that morning.
+
+«Ш-1» (owner, 16.10.2026) took three of them away again, in his words:
+«журнал на сайті повний, абсолютно повний; нічого не видаляється».
+Shifts with their
+attendance and output, the dossier's journal with `attendance_history`, and
+the action journal's cosmetic lines are kept for all time, so they have no
+window and no nightly purge. The columns `shift_days`, `worker_journal_days`
+and `cosmetic_journal_days` stay in the table, unread and unwritten, until the
+next migration bundle drops them; a PUT naming one of them is refused as an
+unknown setting. ONE window is left, `session_history_days`: finished device
+sessions, a technical record.
 
 Two readers, deliberately different:
 
   * `get_settings` is the `export_settings.py` shape — get-or-seed, for the
     two routes. It may write, so it belongs inside a request's transaction.
-  * `windows` is what the four nightly purges call: one SELECT, no write, and
-    a fallback to the constants the row was seeded FROM when there is no row
-    at all. A cleanup must never be the thing that creates a settings row, and
-    it must never decline to run because one is missing.
+  * `windows` is what the sessions purge calls: one SELECT, no write, and a
+    fallback to the constant the row was seeded FROM when there is no row at
+    all. A cleanup must never be the thing that creates a settings row, and it
+    must never decline to run because one is missing.
 
-What is NOT here is the point of the card that edits it. Payroll facts, the
-journal's `keep_forever` rows, stock movements, catalogue photos and models,
-and worker requests have no window and no column, so no value written here can
-shorten them. Backup keep-days stay in the environment: the backup job runs
-before the application is up and cannot read this table (question 10).
+Backup keep-days stay in the environment: the backup job runs before the
+application is up and cannot read this table (question 10).
 """
 
 from dataclasses import dataclass
@@ -30,7 +35,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ValidationError
-from core.journal_policy import COSMETIC_RETENTION_DAYS, WORKER_JOURNAL_RETENTION_DAYS
 from core.logger import logger
 from database.models import AdminActionLog, RetentionSettings, Worker
 
@@ -40,8 +44,8 @@ JOURNAL_ACTION = "Система"
 
 # Each window's bounds and the sentence a value outside them is refused with.
 #
-# The sentences are the ones `main.CONSTRAINT_MESSAGES` carries for the five
-# CHECKs on this table, repeated here rather than imported because `main`
+# The sentence is the one `main.CONSTRAINT_MESSAGES` carries for the CHECK on
+# this column, repeated here rather than imported because `main`
 # imports the routers and the routers import this module. A test asserts the
 # two copies are the same string, which is what keeps them from drifting —
 # the person who reads a refusal must not be able to tell whether it came
@@ -49,51 +53,38 @@ JOURNAL_ACTION = "Система"
 #
 # The card keeps no copy at all: `as_dict` serves this table beside the values,
 # so a floor moved by a later migration reaches the browser with the next GET.
+#
+# One entry since «Ш-1» (16.10.2026): the three business windows are gone, and
+# a key missing here is what `set_windows` refuses by name.
 FIELD_BOUNDS: dict[str, tuple[int, int, str]] = {
-    "shift_days": (30, 3650, "Зміни зберігаються щонайменше 30 днів"),
-    "worker_journal_days": (30, 3650, "Журнал працівника зберігається щонайменше 30 днів"),
-    "cosmetic_journal_days": (7, 3650, "Косметичні записи журналу — щонайменше 7 днів"),
     "session_history_days": (7, 365, "Історія сеансів — від 7 до 365 днів"),
 }
 
 # What each window is called in the journal line. Lower case: they are read
 # inside a sentence, never on their own.
 FIELD_LABELS: dict[str, str] = {
-    "shift_days": "зміни",
-    "worker_journal_days": "журнал працівника",
-    "cosmetic_journal_days": "косметичні записи журналу",
     "session_history_days": "історія сеансів",
 }
 
 
 @dataclass(frozen=True)
 class RetentionWindows:
-    """The four windows as the purges need them: days, already integers."""
+    """The window as the sessions purge needs it: days, already an integer."""
 
-    shift_days: int
-    worker_journal_days: int
-    cosmetic_journal_days: int
     session_history_days: int
 
 
 def _fallbacks() -> RetentionWindows:
-    """The windows the code ran on before the row existed.
+    """The window the code ran on before the row existed.
 
-    Imported inside the function because `shift_cleanup` and `session_cleanup`
-    import this module: by the time anything calls this they are loaded, while
-    at import time one of them is halfway through loading. The constants stay
-    where they are rather than moving here — they are what the migration
-    seeded the row from, and `tests/test_k_schema.py` pins the seed to them.
+    Imported inside the function because `session_cleanup` imports this
+    module: by the time anything calls this it is loaded, while at import time
+    it is halfway through loading. The constant stays where it is rather than
+    moving here — it is what the migration seeded the row from.
     """
     from services.session_cleanup import HISTORY
-    from services.shift_cleanup import SHIFT_RETENTION_DAYS
 
-    return RetentionWindows(
-        shift_days=SHIFT_RETENTION_DAYS,
-        worker_journal_days=WORKER_JOURNAL_RETENTION_DAYS,
-        cosmetic_journal_days=COSMETIC_RETENTION_DAYS,
-        session_history_days=HISTORY.days,
-    )
+    return RetentionWindows(session_history_days=HISTORY.days)
 
 
 async def get_settings(db: AsyncSession) -> RetentionSettings:
@@ -114,7 +105,7 @@ async def get_settings(db: AsyncSession) -> RetentionSettings:
 
 
 async def windows(db: AsyncSession) -> RetentionWindows:
-    """What the four nightly purges measure their cutoffs from.
+    """What the sessions purge measures its cutoff from.
 
     A plain SELECT: this runs inside a cleanup's own transaction, and a
     cleanup that silently created a settings row would make «хто це змінив»
@@ -132,12 +123,7 @@ async def windows(db: AsyncSession) -> RetentionWindows:
         )
         return _fallbacks()
 
-    return RetentionWindows(
-        shift_days=row.shift_days,
-        worker_journal_days=row.worker_journal_days,
-        cosmetic_journal_days=row.cosmetic_journal_days,
-        session_history_days=row.session_history_days,
-    )
+    return RetentionWindows(session_history_days=row.session_history_days)
 
 
 def _validate(field: str, days: int) -> None:
@@ -147,7 +133,7 @@ def _validate(field: str, days: int) -> None:
 
 
 async def set_windows(db: AsyncSession, changes: dict[str, int], actor: Worker) -> dict:
-    """Change one window or several. An omitted one is left where it is.
+    """Change the window. An omitted one is left where it is.
 
     Every value is checked against its CHECK's own range before anything is
     written, and refused with the sentence that CHECK carries: a 422 naming

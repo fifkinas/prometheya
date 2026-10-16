@@ -2,7 +2,7 @@
 """Job registration only.
 
 The jobs themselves live in cohesive modules — export_job, conflict_watch,
-shift_cleanup, stock_prediction, backup_job — each of which re-raises after
+unexported_shifts, stock_prediction, backup_job — each of which re-raises after
 logging (invariant 22) so job_guard here can report the failure to Telegram
 and Sentry. This module owns the scheduler object, the guard, and nothing
 else; it was an 1100-line file holding every job body until Phase C.
@@ -33,16 +33,14 @@ from services.export_job import (
 )
 from services.heartbeat import pulse
 from services.idle_watch import notify_idle_workers
-from services.journal_retention import purge_cosmetic_entries
 from services.production_service import close_open_bindings
 from services.role_service import reload_role_registry
 from services.session_cleanup import cleanup_old_sessions
-from services.shift_cleanup import cleanup_old_shifts
 from services.stealth_expiry import expire_stealth
 from services.stock_prediction import analyze_stock_and_predict
 from services.telegram_service import management_chat_ids, notify_chats
 from services.trainee_promotions import open_promotions
-from services.worker_journal import purge_worker_journal
+from services.unexported_shifts import remind_unexported_shifts
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -116,10 +114,15 @@ def start_scheduler():
     scheduler.add_job(
         job_guard("Щоденний експорт 17:40")(scheduled_daily_export), CronTrigger(hour=17, minute=40)
     )
+    # The 03:00 slot was the retention pass over exported shifts until «Ш-1»
+    # (owner, 16.10.2026: nothing on the site is deleted). The reminder about
+    # old unexported days it also sent is what stays here; no job in this file
+    # deletes a shift, an attendance mark, an output line or a journal line.
     scheduler.add_job(
-        job_guard("Очищення старих змін")(cleanup_old_shifts), CronTrigger(hour=3, minute=0)
+        job_guard("Нагадування про невивантажені зміни")(remind_unexported_shifts),
+        CronTrigger(hour=3, minute=0),
     )
-    # Five minutes after the retention pass rather than alongside it: both are
+    # Five minutes after the reminder rather than alongside it: both are
     # night work nobody watches, and interleaved log lines from two jobs are
     # exactly what log_context was introduced to stop.
     scheduler.add_job(
@@ -155,24 +158,6 @@ def start_scheduler():
     # and a log that reads in order.
     scheduler.add_job(
         job_guard("Закінчення стажувань")(open_promotions), CronTrigger(hour=0, minute=15)
-    )
-    # The first of the month, and the only job in this file that deletes
-    # anything from the journal. It can reach nothing but the rows the database
-    # itself marked cosmetic — see services/journal_retention.py — and 03:30
-    # puts it after the retention pass and the stealth expiry, so a night when
-    # all three run reads in order.
-    scheduler.add_job(
-        job_guard("Очищення журналу")(purge_cosmetic_entries),
-        CronTrigger(day=1, hour=3, minute=30),
-    )
-    # Nightly, unlike the monthly pass above, because this one enforces a
-    # contract rather than tidying: the dossier's «Журнал» tab promises two
-    # months and no more (owner, 03.09.2026), and a promise checked monthly
-    # would run up to thirty days late. 03:35 continues the night queue —
-    # one job at a time, a log that reads in order.
-    scheduler.add_job(
-        job_guard("Очищення журналу працівників")(purge_worker_journal),
-        CronTrigger(hour=3, minute=35),
     )
     # The permission bundles, every minute. The API already refreshes its own
     # registry after each edit, so this is a safety net rather than the path:

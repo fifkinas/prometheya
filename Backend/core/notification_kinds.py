@@ -312,7 +312,7 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         importance=ROUTINE,
         offered_to=Permission.OVERRIDE_ATTENDANCE,
         mutable=True,
-        sent_by="shift_cleanup.cleanup_old_shifts",
+        sent_by="unexported_shifts.remind_unexported_shifts",
         audience_note="narrowed at the emitter to «Керівник зміни» and above",
     ),
     NotificationKind(

@@ -947,15 +947,11 @@ const RetentionBoundSchema = z.object({
     message: z.string(),
 });
 
+// One window since «Ш-1» (owner, 16.10.2026): shifts, attendance, output and
+// both journals are kept for all time, so only the sessions window is served.
 export const RetentionSettingsSchema = z.object({
-    shift_days: z.number(),
-    worker_journal_days: z.number(),
-    cosmetic_journal_days: z.number(),
     session_history_days: z.number(),
     bounds: z.object({
-        shift_days: RetentionBoundSchema,
-        worker_journal_days: RetentionBoundSchema,
-        cosmetic_journal_days: RetentionBoundSchema,
         session_history_days: RetentionBoundSchema,
     }),
     // The PUT alone answers it — «did anything actually move». Optional rather
@@ -999,9 +995,8 @@ export const directorApi = {
     },
 
     /**
-     * Change one window or several. What is omitted is left where it is: the
-     * card sends only the fields that actually moved, so a browser that has
-     * been open all afternoon cannot write back the three it merely read.
+     * Change the window. What is omitted is left where it is: the card sends
+     * only a field that actually moved.
      */
     saveRetentionSettings: async (
         patch: Partial<Record<RetentionWindow, number>>,

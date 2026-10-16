@@ -785,20 +785,19 @@ standing, replaces the third with the path that was tried and the mount to
 repair, and the verdict is the worst of what was measured. «И-1» adds the
 remaining cards and moves `KioskPasswordCard` here from «Принтери».
 
-The second card is `RetentionPanel` («К-N5», 12.09.2026): four number fields —
-shifts, the worker journal, cosmetic journal lines, device history — over
-`GET/PUT /director/retention-settings`. Each field's floor, ceiling and refusal
-sentence come down with the GET rather than being repeated in the card:
-`services/retention_settings.FIELD_BOUNDS` serves them beside the values, and
-those sentences are the ones `main.CONSTRAINT_MESSAGES` carries for the CHECKs,
-so the browser's refusal and PostgreSQL's are the same words and a floor moved
-by a later migration cannot leave the card refusing by yesterday's number.
-«Зберегти» is disabled while anything is out of range or nothing has
-moved, and the PUT carries only the windows that actually changed — a browser
-left open all afternoon cannot write back numbers it read before somebody else
-changed them. Under the fields stands the list of what no window reaches
-(payroll, the journal's kept-forever lines, stock movements, catalogue media,
-worker requests), because that half of the answer cannot be read off a field.
+The second card is `RetentionPanel` («К-N5», 12.09.2026; one field since «Ш-1», 16.10.2026):
+one number field, «Історія сеансів, днів», over `GET/PUT /director/retention-settings`, and above
+it one sentence stating the owner's rule: «Журнал, зміни, явка і виробіток зберігаються назавжди
+(правило власника, 16.10.2026). Видаляються лише технічні записи: сеанси за вікном нижче і зниклі
+пристрої через 30 днів». The three business windows (shifts, the worker journal, cosmetic journal
+lines) left the card with the purges they measured. The field's floor, ceiling and refusal sentence
+come down with the GET rather than being repeated in the card:
+`services/retention_settings.FIELD_BOUNDS` serves them beside the value, and the sentence is the one
+`main.CONSTRAINT_MESSAGES` carries for the CHECK, so the browser's refusal and PostgreSQL's are the
+same words and a floor moved by a later migration cannot leave the card refusing by yesterday's
+number. «Зберегти» is disabled while the value is out of range or has not moved, and the PUT carries
+only a window that actually changed. The dossier's «Журнал» tab says in its empty state that its
+lines are kept for all time (`PersonJournal`).
 
 The third card is `MergeRulesPanel` («Р-22», 25.09.2026) over `GET/PUT
 /director/merge-settings`: how a day two foremen marked differently is paid. A

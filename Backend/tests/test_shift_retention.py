@@ -1,14 +1,13 @@
 """
-What the 03:00 cleanup is allowed to delete.
+The 03:00 job deletes nothing, and still reminds about the days nobody exported.
 
-A Shift carries the day's attendance -- which is payroll -- and its output,
-which is piece rate, and an attendance_audit trail that cascades away with it.
-The job deleted every shift older than 60 days by date alone. For an exported
-shift there is at least an Excel report on Drive; for one still in `draft` there
-is nothing, because the 17:40 export takes `status == 'closed'` only and so does
-the catch-up. Backups are kept 30 days. So an unclosed shift left the backup
-rotation at day 30 and was deleted here at day 60, after which it existed
-nowhere -- silently, because the job also swallowed its own exception.
+Until «Ш-1» (owner, 16.10.2026) this slot was `cleanup_old_shifts`: it deleted
+every exported shift older than `retention_settings.shift_days` together with
+its attendance (payroll) and output (piece rate), and reported the unexported
+ones to the supervisors instead. The owner's rule is that the site keeps
+everything for all time, so the delete half is gone. The reminder half is
+pinned here unchanged: an unexported shift two months old is a payroll day
+nobody reconciled, and the person who can fix it does not read the log.
 """
 
 from datetime import timedelta
@@ -17,8 +16,8 @@ import pytest
 from sqlalchemy import select
 
 from core.timeutils import today_kyiv
-from database.models import Attendance, Shift
-from services import shift_cleanup as sched
+from database.models import Attendance, Shift, WorkLog
+from services import unexported_shifts as sched
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -39,12 +38,12 @@ class _Handle:
 @pytest.fixture
 def run_cleanup(db, monkeypatch):
     """
-    cleanup_old_shifts opens its own session, which would commit outside the
-    test's transaction. Pointing it at the test's session keeps the rollback
+    remind_unexported_shifts opens its own session, which would commit outside
+    the test's transaction. Pointing it at the test's session keeps the rollback
     fixture honest -- and `commit()` there only releases a savepoint.
     """
     monkeypatch.setattr(sched, "AsyncSessionLocal", lambda: _Handle(db))
-    return sched.cleanup_old_shifts
+    return sched.remind_unexported_shifts
 
 
 @pytest.fixture
@@ -69,13 +68,41 @@ async def _exists(db, shift_id: int) -> bool:
     ).scalar_one_or_none() is not None
 
 
-async def test_an_exported_shift_past_the_cutoff_is_deleted(db, run_cleanup, old_shift):
-    """The job still does its job: an exported day exists in the report on Drive."""
-    shift = await old_shift("exported")
+async def test_an_exported_shift_older_than_any_window_survives(
+    db, run_cleanup, old_shift, make_worker
+):
+    """Ten years old and exported: the night job leaves it, its attendance and
+    its output where they are. Before «Ш-1» it went at sixty days."""
+    shift = await old_shift("exported", days_old=3650)
+    attendance_before = (
+        (await db.execute(select(Attendance.id).where(Attendance.shift_id == shift.id)))
+        .scalars()
+        .all()
+    )
+    worker = await make_worker("worker")
+    db.add(WorkLog(shift_id=shift.id, worker_id=worker.id, amount=5, task_type="solder"))
+    await db.flush()
 
     await run_cleanup()
 
-    assert not await _exists(db, shift.id)
+    assert await _exists(db, shift.id), "an exported shift was deleted by the night job"
+    attendance_after = (
+        (await db.execute(select(Attendance.id).where(Attendance.shift_id == shift.id)))
+        .scalars()
+        .all()
+    )
+    assert attendance_after == attendance_before and attendance_after
+    work_logs = (
+        (await db.execute(select(WorkLog.id).where(WorkLog.shift_id == shift.id))).scalars().all()
+    )
+    assert len(work_logs) == 1
+
+
+async def test_the_module_offers_no_way_to_delete_a_shift():
+    """The deleting function and its window constant left with «Ш-1»."""
+    assert not hasattr(sched, "cleanup_old_shifts")
+    assert not hasattr(sched, "SHIFT_RETENTION_DAYS")
+    assert sched.UNEXPORTED_REMINDER_DAYS == 60
 
 
 async def test_a_shift_that_was_never_exported_is_kept(db, run_cleanup, old_shift):
@@ -93,16 +120,16 @@ async def test_a_shift_that_was_never_exported_is_kept(db, run_cleanup, old_shif
     assert await _exists(db, closed.id), "a closed but unexported shift was deleted"
 
 
-async def test_the_timesheet_goes_with_the_shift_it_belongs_to(db, run_cleanup, old_shift):
-    """The attendance of a kept shift is kept; of a deleted one, deleted."""
-    kept = await old_shift("draft")
-    gone = await old_shift("exported")
+async def test_every_timesheet_stays_with_its_shift(db, run_cleanup, old_shift):
+    """The attendance of an unexported shift and of an exported one: both stay."""
+    draft = await old_shift("draft")
+    exported = await old_shift("exported")
 
     await run_cleanup()
 
     remaining = set((await db.execute(select(Attendance.shift_id))).scalars().all())
-    assert kept.id in remaining
-    assert gone.id not in remaining
+    assert draft.id in remaining
+    assert exported.id in remaining
 
 
 async def test_a_shift_reopened_for_a_correction_is_kept(
@@ -131,8 +158,11 @@ async def test_a_shift_reopened_for_a_correction_is_kept(
 
     await run_cleanup()
 
-    assert await _exists(db, shift.id), "a correction in progress was shredded by retention"
-    assert sent and "відкрито для виправлення" in sent[0]
+    assert await _exists(db, shift.id), "a correction in progress was deleted"
+    assert len(sent) == 1, "the reminder goes once per night"
+    assert "СТАРІ ЗМІНИ БЕЗ ВИВАНТАЖЕННЯ" in sent[0]
+    assert "відкрито для виправлення" in sent[0]
+    assert "«Фінальне зведення дня»" in sent[0]
 
 
 async def test_a_recent_shift_is_not_touched(db, run_cleanup, old_shift):
@@ -163,8 +193,31 @@ async def test_the_admins_are_told_about_a_shift_nothing_else_holds(
 
     await run_cleanup()
 
-    assert sent, "nobody was told"
+    assert len(sent) == 1, "the reminder goes once per night"
     assert "СТАРІ ЗМІНИ БЕЗ ВИВАНТАЖЕННЯ" in sent[0]
+    assert "старших за 60 дн." in sent[0]
+    assert "Закрийте зміну, щоб вона потрапила у звіт." in sent[0]
+    assert "відкрито для виправлення" not in sent[0]
+
+
+async def test_only_exported_old_days_send_no_reminder(
+    db, run_cleanup, old_shift, make_worker, monkeypatch
+):
+    """An old exported day is in a report already: nothing to remind about."""
+    sent = []
+
+    async def record(chat_ids, text, **kwargs):
+        sent.append(text)
+        return True
+
+    monkeypatch.setattr(sched, "notify_chats", record)
+    await make_worker("super_admin")
+    shift = await old_shift("exported")
+
+    await run_cleanup()
+
+    assert sent == []
+    assert await _exists(db, shift.id)
 
 
 async def test_the_shift_lead_is_told_and_a_foreman_is_not(
@@ -205,14 +258,14 @@ async def test_the_shift_lead_is_told_and_a_foreman_is_not(
     assert "chat-foreman" not in told, "чужа незакрита зміна бригадира не стосується"
 
 
-async def test_the_cleanup_reports_its_own_failure(db, run_cleanup, old_shift, monkeypatch):
+async def test_the_reminder_reports_its_own_failure(db, run_cleanup, old_shift, monkeypatch):
     """
     It used to end in `except Exception: logger.error(...)` with no re-raise, so
     job_guard -- which is what turns a failed job into a Telegram message and a
-    Sentry event -- never saw it. A cleanup that fails silently looks exactly
-    like a cleanup that had nothing to do.
+    Sentry event -- never saw it. A job that fails silently looks exactly like
+    a quiet night.
     """
-    await old_shift("exported")
+    await old_shift("draft")
 
     async def explode(*args, **kwargs):
         raise RuntimeError("no connection")

@@ -1234,12 +1234,11 @@ class AttendanceHistory(Base):
     («щоб можна було знайти крайнього») after the marks, the shift, or the
     director's own account are gone.
 
-    It no longer survives TIME, and that is a deliberate contract change
-    (owner, 03.09.2026): these rows feed the dossier's «Журнал» tab, the tab
-    keeps two months, and `purge_worker_journal` ages this table out on the
-    same clock as `worker_journal` — one screen, one retention. On the
-    attendance record itself the history shows for one day only; older
-    entries are the journal's to show, until the journal too lets them go.
+    It survives TIME too. From 03.09.2026 to «Ш-1» (owner, 16.10.2026)
+    `purge_worker_journal` aged this table out at sixty days on the same clock
+    as `worker_journal`; «Ш-1» removed the purge — the site keeps everything for
+    all time. On the attendance record itself the history shows for one day
+    only; older entries are the dossier journal's to show.
     """
 
     __tablename__ = "attendance_history"
@@ -1286,9 +1285,10 @@ class WorkerJournalEntry(Base):
     change it describes (`services/worker_journal.record`, beside the
     AdminActionLog line, never instead of it), and read by one indexed query.
 
-    Two months and gone — `purge_worker_journal`, the owner's retention rule
-    for this tab. That is why the dual write is not a move: the payout that
-    leaves here at sixty days still stands in the plant-wide journal forever.
+    Kept for all time since «Ш-1» (owner, 16.10.2026); until then
+    `purge_worker_journal` forgot it at sixty days. The dual write is still a
+    copy, not a move: the plant-wide journal is the record, this table is one
+    person's view of it.
 
     `action_type` is an English code (the global rule: enum-like values in
     the database are English; Ukrainian is the UI's), and `details` is the
@@ -1580,8 +1580,9 @@ class MaterialTransaction(Base):
     # material again. The already-charged quantity is now a fact that can be read
     # back per shift, so a repeat applies the difference (usually zero) instead.
     #
-    # SET NULL rather than CASCADE: cleanup_old_shifts deletes shifts over 90 days
-    # old, and the ledger is a financial record that has to outlive them.
+    # SET NULL rather than CASCADE: the ledger is a financial record that has
+    # to outlive any shift. The nightly shift purge this was written against
+    # left the code with «Ш-1» (16.10.2026); the rule stands for any delete.
     shift_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("shifts.id", ondelete="SET NULL"), nullable=True
     )
@@ -4542,33 +4543,32 @@ class ExportSettings(Base):
 
 
 class RetentionSettings(Base):
-    """How long the plant keeps what it deletes on a clock, in one row.
+    """How long the plant keeps its technical records, in one row.
 
     «К-N5» (owner, 11.09.2026): every retention window was a Python constant
-    or an environment variable, so changing one was a deploy. Four move here,
-    seeded by a4c6e8f1d257 with the values the code ran on that morning —
-    `shift_days` read from `SHIFT_RETENTION_DAYS` exactly where
-    `shift_cleanup.py` read it — so the deploy changed nothing.
+    or an environment variable, so changing one was a deploy. Four moved here,
+    seeded by a4c6e8f1d257 with the values the code ran on that morning.
 
-    Each CHECK is a floor as much as a range: 30 days of shifts and of a
-    person's journal, 7 of cosmetic lines and of session history, because a
-    window shorter than a week is a question about last Tuesday nobody can
-    answer. What is kept forever is not here at all — payroll facts, the
-    journal's `keep_forever` rows, stock movements, catalogue media, worker
-    requests — so no knob on this row can reach them. Backup keep-days stay in
-    the environment. The singleton shape of `export_settings`.
+    «Ш-1» (owner, 16.10.2026): nothing on the site is deleted — shifts,
+    attendance, output and both journals are kept for all time. Only
+    `session_history_days` is read since then. `shift_days`,
+    `worker_journal_days` and `cosmetic_journal_days` are unused since «Ш-1»
+    (16.10.2026) and dropped with the next migration bundle; they and their
+    CHECKs stay in the model only so the model matches the schema.
+    Backup keep-days stay in the environment. The singleton shape of
+    `export_settings`.
     """
 
     __tablename__ = "retention_settings"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    # Exported shifts only; an unexported old one is reported, never deleted.
+    # Unused since «Ш-1» (16.10.2026); dropped with the next migration bundle.
     shift_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("60"))
-    # The dossier's «Журнал» and `attendance_history`, on one clock.
+    # Unused since «Ш-1» (16.10.2026); dropped with the next migration bundle.
     worker_journal_days: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=sa_text("60")
     )
-    # Cosmetic lines of the plant-wide action journal; everything else in it stays.
+    # Unused since «Ш-1» (16.10.2026); dropped with the next migration bundle.
     cosmetic_journal_days: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=sa_text("30")
     )

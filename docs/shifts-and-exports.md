@@ -246,7 +246,7 @@ From the pilot on, a pack's welding, soldering and testing are recorded twice: b
 
 ## Background jobs
 
-APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stealth expiry 03:05, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30, release of today's starters 00:05, «Працює з» stamping 00:10, end of trial periods 00:15, journal cleanup on the 1st at 03:30, worker-journal purge 03:35, release of every bound production table 23:50 (`close_open_bindings`, `docs/stations.md`). Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
+APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), unexported-shift reminder 03:00 (deletes nothing since «Ш-1»), stealth expiry 03:05, session and absent-device purge 03:10, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30, release of today's starters 00:05, «Працює з» stamping 00:10, end of trial periods 00:15, release of every bound production table 23:50 (`close_open_bindings`, `docs/stations.md`). Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
 
 Every job is wrapped in `job_guard("name")` at registration: an escaping exception is logged with a traceback, sent to Sentry, and Telegrammed to `super_admin`/`director`. **A job that swallows its own exception defeats this** — the export and backup deliberately re-raise after logging, and new jobs should too. A silent nightly failure used to be indistinguishable from success.
 
@@ -254,63 +254,21 @@ Sentry (`core/observability.py`, and `Sentry.init` in `main.tsx`) is a no-op unl
 
 Structural check: `scheduler_service` must not contain a Telegram URL — that would mean it had gone back to sending notifications without retries. Everything goes through `telegram_service.send_message`.
 
-## What the cleanup may delete
+## Nothing business is deleted («Ш-1», 16.10.2026)
 
-`cleanup_old_shifts` (03:00) deletes shifts older than `retention_settings.shift_days` (seeded 60) **only when `status == 'exported'`**. A Shift carries the day's attendance, which is payroll, its output, which is piece rate, and an `attendance_audit` trail that cascades away with it.
+The owner's rule from the plant, 16.10.2026: «журнал на сайті повний, абсолютно повний; нічого не видаляється; вся інформація за весь час». Shifts with their attendance and output, the dossier journal with `attendance_history`, and every line of the action journal are kept for all time. Three nightly purges left the code that day:
 
-It used to delete by date alone. For an exported shift there is at least an Excel report on Drive; for one still in `draft` there is nothing — the 17:40 export takes `status == 'closed'` only, and so does the catch-up. Backups are kept 30 days. So a shift a foreman never closed left the backup rotation at day 30 and was deleted at day 60, after which it existed nowhere. Anything old enough to delete but unexported is now Telegrammed to the admins instead: it is a payroll day nobody reconciled, not garbage. `tests/test_shift_retention.py`.
+- 03:00 `cleanup_old_shifts` — deleted every **exported** shift older than `retention_settings.shift_days` (seeded 60) with its `work_logs` and `attendances`. It existed since 22.07.2026 (3 days by date, then 60 by date from 28.07, exported only from 08.08, a setting from 12.09); the plant's exported days before 18.08.2026 were gone by 16.10.
+- 03:30 on the 1st `journal_retention.purge_cosmetic_entries` — deleted `admin_action_logs` rows with `keep_forever = false` («Профіль», «Паролі», «Фото») older than `cosmetic_journal_days` (30).
+- 03:35 `worker_journal.purge_worker_journal` — deleted `worker_journal` and `attendance_history` rows older than `worker_journal_days` (60).
 
-A shift reopened for a correction is `closed`, so it lands in that report rather than in the deletion — which is what we want, since its corrected figures exist in no file yet. The alert names those separately: closing the shift is not what is missing there, re-exporting the day is.
+**What the 03:00 slot does now.** `services/unexported_shifts.remind_unexported_shifts` keeps the half of the old job that was never a deletion: shifts older than `UNEXPORTED_REMINDER_DAYS` (60, a constant inherited from the old window, not a setting) whose `status != 'exported'` are Telegrammed to every bundle at or above `SUPERVISOR_RANK` (kind `stale_shifts`). For a shift still in `draft` there is no Excel report on Drive — the 17:40 export takes `status == 'closed'` only, and so does the catch-up — so an old unexported day is a payroll day nobody reconciled. A shift reopened for a correction is `closed`, lands in the same reminder, and the message names it separately: re-exporting the day is what is missing there, not closing it. Nothing is deleted, exported or not. `tests/test_shift_retention.py`, `tests/test_scheduler_jobs.py`.
 
-All four retention windows — shifts here, the two journals below, and device history in `docs/auth.md` — are columns of `retention_settings` since «К-N5» (owner, 12.09.2026). Each job reads the row at run time rather than importing a constant at start-up, so a window changed in «Система» → «Зберігання даних» applies on the next pass instead of on the next deploy. The old constants (`SHIFT_RETENTION_DAYS`, `COSMETIC_RETENTION_DAYS`, `WORKER_JOURNAL_RETENTION_DAYS`, `session_cleanup.HISTORY`) are what the row was seeded from and what a database without one falls back to; `SHIFT_RETENTION_DAYS` in the environment is read by the migration alone, and `.env.example` says so. `tests/test_retention_settings.py`.
-
-## What the journal cleanup may delete (1st of the month, 03:30)
-
-`services/journal_retention.purge_cosmetic_entries` is the only thing in this
-repository that deletes from `admin_action_logs`, and it is deliberately narrow:
-it takes **no argument**, so it cannot be aimed. It removes rows the database
-itself marked cosmetic (`keep_forever IS FALSE`, a generated column — see
-`docs/database.md`) and older than `retention_settings.cosmetic_journal_days`
-(seeded 30), and nothing
-else. Monthly rather than nightly because the thing it fixes is a journal too
-long to read, which is not a daily problem.
-
-What goes: a replaced photograph, a corrected telephone number, a reset
-password. What stays, however old: every «Явка» and «Табель», every «Архів»,
-«Реєстрація» and «Видалення», all of production — **and «Ролі» and «Доступ»**,
-which in this codebase are role changes and panel grants rather than bundle
-edits. `docs/database.md` has the reasoning and the list.
-
-It writes one «Журнал» line saying how many rows went, and writes nothing at all
-in a month where nothing qualified — a journal that quietly loses rows is not a
-journal, and «видалено 0» is noise. It re-raises after logging, like every other
-job (invariant 22). `tests/test_journal_retention.py`.
-
-## What the worker-journal cleanup may delete (03:35)
-
-`services/worker_journal.purge_worker_journal` deletes rows older than
-`retention_settings.worker_journal_days` (seeded 60) from **two** tables: `worker_journal` and
-`attendance_history`. For the second that is a deliberate contract change
-(owner, 03.09.2026) — its docstring used to promise the rows survived
-everything, and now they survive every *deletion* but not time, because both
-tables feed the dossier's «Журнал» tab and one screen cannot honestly run on
-two retention clocks. Nothing is actually lost by it: every `worker_journal`
-line is a copy written beside an `AdminActionLog` line in the same
-transaction, and the plant-wide journal keeps its copy forever.
-
-Nightly rather than monthly because the window is editable from «Система» →
-«Зберігання даних» since «К-N5» (12.09.2026): a monthly pass would run up to
-thirty days behind whatever was typed there. The dossier tab no longer prints a
-figure of its own — it points at that card, because the number it used to
-promise is now one somebody can change and that tab cannot read. It writes
-no «Журнал» line about itself, unlike the cosmetic pass: retention IS the
-tab's contract, and a nightly «видалено N» would be the noise that pass exists
-to remove. The count goes to the log; it re-raises after logging (invariant
-22). `tests/test_worker_journal.py`.
+**What is still deleted is technical:** 03:10 `cleanup_old_sessions` (revoked or expired `worker_sessions` past `retention_settings.session_history_days`, the one window left on «Система» → «Зберігання даних») and `station_devices` absent for 30 days without a printer (`docs/auth.md`). The columns `shift_days`, `worker_journal_days` and `cosmetic_journal_days` stay in `retention_settings` unread until the next migration bundle drops them (`docs/database.md`). `tests/test_retention_settings.py`, `tests/test_journal_retention.py`, `tests/test_worker_journal.py`.
 
 ## Stealth expiry (03:05)
 
-`services/stealth_expiry.expire_stealth` is the only writer of `workers.stealth_until`. It clears the stealth flags — and the reason, author and deadline with them — for everyone whose deadline is behind us (`stealth_until < today_kyiv()`, so the deadline day itself is still a hidden day), logs each one to `AdminActionLog` under «Система», and Telegrams the list to director/super_admin. Nothing else reads the deadline: keeping it out of the six visibility filters is the whole reason it is a column. Five minutes after the retention pass so their log lines do not interleave. `tests/test_stealth_metadata.py`.
+`services/stealth_expiry.expire_stealth` is the only writer of `workers.stealth_until`. It clears the stealth flags — and the reason, author and deadline with them — for everyone whose deadline is behind us (`stealth_until < today_kyiv()`, so the deadline day itself is still a hidden day), logs each one to `AdminActionLog` under «Система», and Telegrams the list to director/super_admin. Nothing else reads the deadline: keeping it out of the six visibility filters is the whole reason it is a column. Five minutes after the unexported-shift reminder so their log lines do not interleave. `tests/test_stealth_metadata.py`.
 
 ## «Дата виходу»: a hire waits in the archive (00:05)
 

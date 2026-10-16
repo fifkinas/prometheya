@@ -779,11 +779,14 @@ async def put_export_settings(
 
 
 class RetentionSettingsPayload(BaseModel):
-    """The four retention windows, each optional. Omitted means «не чіпати».
+    """The retention window, optional. Omitted means «не чіпати».
 
-    Days throughout, because days is the unit all four CHECKs are written in.
-    A field offered in weeks or months would have to be converted somewhere,
-    and the floor is what would eventually be lost in the conversion.
+    Only `session_history_days` is a setting since «Ш-1» (16.10.2026). The
+    three business windows stay declared so that a stale client naming one is
+    refused by name («Невідоме налаштування зберігання») rather than answered
+    200 with the field silently dropped.
+
+    Days throughout, because days is the unit the CHECK is written in.
     """
 
     shift_days: int | None = None
@@ -797,7 +800,7 @@ async def get_retention_settings(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
-    """How long the plant keeps shifts, both journals and device history."""
+    """How long the plant keeps device history; everything else is kept for all time."""
     settings = await retention_settings.get_settings(db)
     return {"status": "success", "data": retention_settings.as_dict(settings)}
 
@@ -810,8 +813,8 @@ async def put_retention_settings(
     payload: RetentionSettingsPayload,
     db: AsyncSession = Depends(get_db),
     # MANAGE_SYSTEM, the right every card in «Система» is behind: this one
-    # decides when a record stops existing, and the four jobs that act on it
-    # run at night with nobody watching.
+    # decides when a record stops existing, and the job that acts on it runs
+    # at night with nobody watching.
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
     """Change one window or several, each refused before the CHECK sees it."""

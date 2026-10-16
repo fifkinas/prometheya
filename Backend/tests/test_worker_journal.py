@@ -10,15 +10,15 @@ that are decisions rather than plumbing:
 - **the dual write is a copy, never a move.** Every call site still writes its
   AdminActionLog line; the journal line is added beside it, in the same
   transaction, so the two land or fail together. The plant-wide journal keeps
-  the payout forever, this table forgets it at sixty days.
+  the payout forever, and since «Ш-1» (16.10.2026) so does this table.
 - **the vocabulary lives in the database.** `ck_worker_journal_action` is what
   a typo'd writer meets, and `JOURNAL_ACTION_TYPES` has to say the same thing
   the constraint does or the tab renders an English token.
 - **what is deliberately NOT copied here.** Stealth, because the tab sits
   behind VIEW_ALL_LOGS which foremen hold and the stealth papers are
   director-only (audit 26.08.2026, H-3); photographs and passwords, because
-  the plant-wide journal purges them at thirty days and a sixty-day copy would
-  invert that; attendance edits, because they already have a per-person table
+  the plant-wide journal classes them cosmetic and the dossier is for the
+  lines that matter; attendance edits, because they already have a per-person table
   and the read merges it rather than duplicating it.
 - **one day on the attendance card, the rest here** (owner, 03.09.2026).
 """
@@ -34,7 +34,6 @@ from PIL import Image
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
-from core.journal_policy import WORKER_JOURNAL_RETENTION_DAYS
 from core.redis_client import redis_client
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
@@ -45,10 +44,7 @@ from database.models import (
 )
 from services import payments, photo_service, worker_journal
 from services.director_attendance import get_worker_attendance_history
-from services.worker_journal import (
-    JOURNAL_ACTION_TYPES,
-    purge_worker_journal,
-)
+from services.worker_journal import JOURNAL_ACTION_TYPES
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -56,24 +52,6 @@ REGISTER = "/api/v1/admin/workers"
 CARD = "/api/v1/admin/worker/{id}/specialization"
 REMOVE = "/api/v1/admin/worker/{id}"
 JOURNAL = "/api/v1/admin/worker/{id}/journal"
-
-
-class _Handle:
-    """Hands the nightly job the test's session instead of opening its own."""
-
-    def __init__(self, session):
-        self._session = session
-
-    async def __aenter__(self):
-        return self._session
-
-    async def __aexit__(self, *exc):
-        return False
-
-
-@pytest.fixture
-def job_session(db, monkeypatch):
-    monkeypatch.setattr(worker_journal, "AsyncSessionLocal", lambda: _Handle(db))
 
 
 @pytest.fixture
@@ -298,15 +276,20 @@ class TestTheMergedRead:
         assert await worker_journal.worker_journal(db, person.id, include_sensitive=True) == []
 
 
-# --- forgetting at sixty days ------------------------------------------------
+# --- kept for all time («Ш-1») ----------------------------------------------
 
 
-class TestForgettingAtSixtyDays:
-    async def test_both_tables_age_out_on_the_same_clock(self, db, make_worker, job_session):
-        """One screen, one retention. A tab whose two halves forget at
-        different ages cannot answer «чому цього немає»."""
+class TestKeptForAllTime:
+    """«Нічого не видаляється» (owner, 16.10.2026). Until «Ш-1» a nightly pass
+    forgot both tables at sixty days; the pass is gone from the code."""
+
+    async def test_the_purge_no_longer_exists(self):
+        assert not hasattr(worker_journal, "purge_worker_journal")
+
+    async def test_lines_older_than_sixty_days_are_still_on_the_tab(self, db, make_worker):
+        """A year old in both tables, and the tab still shows both."""
         person = await make_worker()
-        old_age = WORKER_JOURNAL_RETENTION_DAYS + 5
+        old_age = 365
         db.add(
             WorkerJournalEntry(
                 worker_id=person.id,
@@ -328,94 +311,17 @@ class TestForgettingAtSixtyDays:
         )
         await db.flush()
 
-        removed = await purge_worker_journal()
-
-        assert removed >= 2
-        assert await lines_for(db, person.id) == []
-        assert await worker_journal.worker_journal(db, person.id, include_sensitive=True) == []
-
-    async def test_what_is_still_inside_the_two_months_stays(self, db, make_worker, job_session):
-        person = await make_worker()
-        young = WORKER_JOURNAL_RETENTION_DAYS - 1
-        db.add(
-            WorkerJournalEntry(
-                worker_id=person.id,
-                actor_name="Директор",
-                action_type="other",
-                details="Ще не забуто",
-                created_at=now_kyiv() - timedelta(days=young),
-            )
-        )
-        db.add(
-            AttendanceHistory(
-                worker_id=person.id,
-                work_date=today_kyiv() - timedelta(days=young),
-                actor_name="Директор",
-                action="reset",
-                details="скинув явку",
-                created_at=now_kyiv() - timedelta(days=young),
-            )
-        )
-        await db.flush()
-
-        await purge_worker_journal()
-
+        assert [row.details for row in await lines_for(db, person.id)] == ["Старий запис"]
         assert len(await worker_journal.worker_journal(db, person.id, include_sensitive=True)) == 2
 
-    async def test_a_row_exactly_60_days_old_is_kept_and_one_second_older_is_not(
-        self, db, make_worker, job_session, monkeypatch
-    ):
-        """Where the edge actually sits, which nothing pinned before.
+    async def test_no_scheduled_job_reaches_either_table(self):
+        """The scheduler registers nothing from this module."""
+        import inspect
 
-        The comparison is `created_at < now - 60 days`, strictly, so a row
-        stamped exactly sixty days ago is the youngest thing the cutoff can
-        reach and survives the pass. The job's clock is frozen for the same
-        reason the boundary is worth a test at all: with the real one, the
-        instant the job reads is a few milliseconds later than the instant the
-        rows were stamped against, and «exactly sixty days» would land on
-        whichever side the scheduler happened to fall.
-        """
-        person = await make_worker()
-        frozen = now_kyiv()
-        monkeypatch.setattr(worker_journal, "now_kyiv", lambda: frozen)
-        exactly = frozen - timedelta(days=WORKER_JOURNAL_RETENTION_DAYS)
-        for details, stamp in (
-            ("Рівно шістдесят днів", exactly),
-            ("На секунду старше", exactly - timedelta(seconds=1)),
-        ):
-            db.add(
-                WorkerJournalEntry(
-                    worker_id=person.id,
-                    actor_name="Директор",
-                    action_type="other",
-                    details=details,
-                    created_at=stamp,
-                )
-            )
-        await db.flush()
+        from services import scheduler_service
 
-        await purge_worker_journal()
-
-        assert [row.details for row in await lines_for(db, person.id)] == ["Рівно шістдесят днів"]
-
-    async def test_the_count_it_returns_is_what_it_deleted(self, db, make_worker, job_session):
-        # Whatever the database arrived with goes first, so the number below
-        # is this test's own rows and nothing else.
-        await purge_worker_journal()
-        person = await make_worker()
-        for n in range(3):
-            db.add(
-                WorkerJournalEntry(
-                    worker_id=person.id,
-                    actor_name="Директор",
-                    action_type="other",
-                    details=f"Старий запис {n}",
-                    created_at=now_kyiv() - timedelta(days=WORKER_JOURNAL_RETENTION_DAYS + 1),
-                )
-            )
-        await db.flush()
-
-        assert await purge_worker_journal() == 3
+        source = inspect.getsource(scheduler_service)
+        assert "worker_journal" not in source
 
 
 # --- the dual writes ---------------------------------------------------------
@@ -642,8 +548,8 @@ class TestWhatIsDeliberatelyNotCopiedHere:
         assert "стелс" not in written[0].details
 
     async def test_a_new_photograph_writes_no_line(self, client, db, make_worker, auth_cookie):
-        """Cosmetic: the plant-wide journal purges «Фото» at thirty days, and
-        a sixty-day copy of it here would invert that decision."""
+        """Cosmetic: the plant-wide journal classes «Фото» as noise, and the
+        dossier copies only the lines that matter."""
         hr = await make_worker(role="hr")
         person = await make_worker(role="worker", full_name="Фотогенічний Федір")
         await db.commit()

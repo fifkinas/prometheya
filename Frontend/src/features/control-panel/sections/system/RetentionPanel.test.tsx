@@ -11,30 +11,20 @@ vi.mock('@/api/director.api', () => ({
     directorApi: { getRetentionSettings: vi.fn(), saveRetentionSettings: vi.fn() },
 }));
 
-/** The bounds the server sends with the values — the CHECKs on the row. */
+/** The bounds the server sends with the value — the CHECK on the row. */
 const BOUNDS: RetentionSettings['bounds'] = {
-    shift_days: { min: 30, max: 3650, message: 'Зміни зберігаються щонайменше 30 днів' },
-    worker_journal_days: {
-        min: 30,
-        max: 3650,
-        message: 'Журнал працівника зберігається щонайменше 30 днів',
-    },
-    cosmetic_journal_days: {
-        min: 7,
-        max: 3650,
-        message: 'Косметичні записи журналу — щонайменше 7 днів',
-    },
     session_history_days: { min: 7, max: 365, message: 'Історія сеансів — від 7 до 365 днів' },
 };
 
-/** The windows the plant shipped with, which the migration seeded the row from. */
+/** The window the plant shipped with, which the migration seeded the row from. */
 const SEEDED: RetentionSettings = {
-    shift_days: 60,
-    worker_journal_days: 60,
-    cosmetic_journal_days: 30,
     session_history_days: 30,
     bounds: BOUNDS,
 };
+
+const THE_RULE =
+    'Журнал, зміни, явка і виробіток зберігаються назавжди (правило власника, 16.10.2026). ' +
+    'Видаляються лише технічні записи: сеанси за вікном нижче і зниклі пристрої через 30 днів.';
 
 function renderPanel() {
     const queryClient = new QueryClient({
@@ -53,21 +43,23 @@ beforeEach(() => {
     vi.clearAllMocks();
 });
 
-describe('RetentionPanel («К-N5»)', () => {
-    it('draws the four windows and names what no window reaches', async () => {
+describe('RetentionPanel («К-N5», one window since «Ш-1»)', () => {
+    it('draws the one window and states the rule above it', async () => {
         vi.mocked(directorApi.getRetentionSettings).mockResolvedValue(SEEDED);
         renderPanel();
 
-        expect(await screen.findByLabelText('Зміни, днів')).toHaveValue(60);
-        expect(screen.getByLabelText('Журнал працівника, днів')).toHaveValue(60);
-        expect(screen.getByLabelText('Косметичні записи журналу, днів')).toHaveValue(30);
-        expect(screen.getByLabelText('Історія сеансів, днів')).toHaveValue(30);
+        expect(await screen.findByLabelText('Історія сеансів, днів')).toHaveValue(30);
+        expect(screen.getByText(THE_RULE)).toBeInTheDocument();
+        // The three business windows «Ш-1» removed are gone from the card.
+        expect(screen.queryByLabelText('Зміни, днів')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Журнал працівника, днів')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Косметичні записи журналу, днів')).not.toBeInTheDocument();
+        expect(screen.getAllByRole('spinbutton')).toHaveLength(1);
         // The range in the hint is composed from the served bounds, and the
         // session line says what the cleanup actually measures.
         expect(screen.getByText(/Від 7 до 365\./)).toHaveTextContent(
             'останнього використання пристрою',
         );
-        expect(screen.getByText(/Зберігається назавжди/)).toHaveTextContent('зарплатні відомості');
         // Nothing has moved yet, so the only thing the button could do is fail.
         expect(screen.getByRole('button', { name: 'Зберегти' })).toBeDisabled();
     });
@@ -77,11 +69,11 @@ describe('RetentionPanel («К-N5»)', () => {
         const user = userEvent.setup();
         renderPanel();
 
-        const shifts = await screen.findByLabelText('Зміни, днів');
-        await user.clear(shifts);
-        await user.type(shifts, '29');
+        const sessions = await screen.findByLabelText('Історія сеансів, днів');
+        await user.clear(sessions);
+        await user.type(sessions, '6');
 
-        expect(screen.getByText('Зміни зберігаються щонайменше 30 днів')).toBeInTheDocument();
+        expect(screen.getByText('Історія сеансів — від 7 до 365 днів')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Зберегти' })).toBeDisabled();
         expect(directorApi.saveRetentionSettings).not.toHaveBeenCalled();
     });
@@ -89,32 +81,31 @@ describe('RetentionPanel («К-N5»)', () => {
     it('refuses by the floor the server sent, not by a copy of its own', async () => {
         // The card holds no bounds table. A floor moved by a later migration
         // reaches it with the next GET, and this is what proves it: the server
-        // answers 45 and the field refuses 40, which no constant here allows.
+        // answers 14 and the field refuses 10, which no constant here allows.
         vi.mocked(directorApi.getRetentionSettings).mockResolvedValue({
             ...SEEDED,
             bounds: {
-                ...BOUNDS,
-                shift_days: {
-                    min: 45,
-                    max: 3650,
-                    message: 'Зміни зберігаються щонайменше 45 днів',
+                session_history_days: {
+                    min: 14,
+                    max: 365,
+                    message: 'Історія сеансів — від 14 до 365 днів',
                 },
             },
         });
         const user = userEvent.setup();
         renderPanel();
 
-        const shifts = await screen.findByLabelText('Зміни, днів');
-        expect(shifts).toHaveAttribute('min', '45');
-        await user.clear(shifts);
-        await user.type(shifts, '40');
+        const sessions = await screen.findByLabelText('Історія сеансів, днів');
+        expect(sessions).toHaveAttribute('min', '14');
+        await user.clear(sessions);
+        await user.type(sessions, '10');
 
-        expect(screen.getByText('Зміни зберігаються щонайменше 45 днів')).toBeInTheDocument();
+        expect(screen.getByText('Історія сеансів — від 14 до 365 днів')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Зберегти' })).toBeDisabled();
         expect(directorApi.saveRetentionSettings).not.toHaveBeenCalled();
     });
 
-    it('sends only the windows that moved', async () => {
+    it('sends the window that moved and nothing else', async () => {
         vi.mocked(directorApi.getRetentionSettings).mockResolvedValue(SEEDED);
         vi.mocked(directorApi.saveRetentionSettings).mockResolvedValue({
             ...SEEDED,
@@ -129,16 +120,13 @@ describe('RetentionPanel («К-N5»)', () => {
         await user.type(sessions, '90');
         await user.click(screen.getByRole('button', { name: 'Зберегти' }));
 
-        // The three untouched windows are absent from the payload: a browser
-        // left open all afternoon must not write back numbers it read before
-        // somebody else changed them.
         expect(directorApi.saveRetentionSettings).toHaveBeenCalledWith({
             session_history_days: 90,
         });
-        expect(await screen.findByText('Терміни зберігання збережено')).toBeInTheDocument();
+        expect(await screen.findByText('Термін історії сеансів збережено')).toBeInTheDocument();
     });
 
-    it('says what the server refused and leaves the fields alone', async () => {
+    it('says what the server refused and leaves the field alone', async () => {
         vi.mocked(directorApi.getRetentionSettings).mockResolvedValue(SEEDED);
         vi.mocked(directorApi.saveRetentionSettings).mockRejectedValue(
             new Error('Історія сеансів — від 7 до 365 днів'),

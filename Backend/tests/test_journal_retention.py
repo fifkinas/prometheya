@@ -1,56 +1,36 @@
-"""What the action journal forgets, and what it may never forget.
+"""The action journal forgets nothing, and what the schema still computes.
 
-Until 27.08.2026 nothing ever deleted from `admin_action_logs` — there was no
-job, no route, no policy. The owner's instruction that day was not «clean it
-up»: «журнал целиком не чистится никогда». What may go is the noise that makes
-the rest unreadable — a replaced photograph, a corrected telephone number, a
-reset password — and only once it is a month old.
+Until 27.08.2026 nothing ever deleted from `admin_action_logs`. From then a
+monthly pass removed the rows the database marks cosmetic (a replaced
+photograph, a corrected telephone number, a reset password) once they were
+thirty days old. «Ш-1» (owner, 16.10.2026, in his words
+«журнал на сайті повний, абсолютно повний; нічого не видаляється»)
+removed that pass and its module
+`services/journal_retention.py`, so the journal is back to never forgetting.
 
-One mechanism now, and one door that was closed («Р-9», owner 20.09.2026):
+What is pinned here:
 
-* the **monthly pass**, which takes no argument and therefore cannot be aimed;
-* `DELETE /director/action-logs/{id}`, which could be aimed at anything and was
-  held by «Програміст» alone, is **gone** — the last group below pins that the
-  route answers nothing, for anybody.
-
-The third group is the one that catches the mistake nobody would notice: that
-`keep_forever` is computed by PostgreSQL, so no writer anywhere — ORM, raw SQL
-in a migration, psql by hand — can produce a row that is purgeable when it
-should not be.
+* the pass and its module are **gone**, and a year-old cosmetic line stands;
+* `keep_forever` is still computed by PostgreSQL, so no writer anywhere — ORM,
+  raw SQL in a migration, psql by hand — can mislabel a row;
+* `DELETE /director/action-logs/{id}`, closed by «Р-9» (owner 20.09.2026),
+  still answers nothing, for anybody.
 """
 
+import importlib.util
+import inspect
 from datetime import timedelta
 
 import pytest
 from sqlalchemy import select, text
 
-from core.journal_policy import COSMETIC_ACTIONS, COSMETIC_RETENTION_DAYS, KEEP_FOREVER_SQL
+from core.journal_policy import COSMETIC_ACTIONS, KEEP_FOREVER_SQL
 from core.timeutils import now_kyiv
 from database.models import AdminActionLog
-from services import journal_retention
-from services.journal_retention import JOURNAL_ACTION, purge_cosmetic_entries
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
 ROUTE = "/api/v1/director/action-logs/{id}"
-
-
-class _Handle:
-    """Hands the job the test's session instead of opening its own."""
-
-    def __init__(self, session):
-        self._session = session
-
-    async def __aenter__(self):
-        return self._session
-
-    async def __aexit__(self, *exc):
-        return False
-
-
-@pytest.fixture
-def job_session(db, monkeypatch):
-    monkeypatch.setattr(journal_retention, "AsyncSessionLocal", lambda: _Handle(db))
 
 
 async def _write(db, action: str, *, days_old: int, description: str = "Щось сталося"):
@@ -70,106 +50,27 @@ async def _survivors(db) -> set[int]:
     return set(rows)
 
 
-# --- the monthly pass --------------------------------------------------------
+# --- nothing is purged («Ш-1») ----------------------------------------------
 
 
-class TestTheMonthlyPass:
-    async def test_an_old_photograph_change_goes(self, db, job_session):
-        old = await _write(db, "Фото", days_old=45)
+class TestNothingIsPurged:
+    def test_the_monthly_pass_and_its_module_are_gone(self):
+        assert importlib.util.find_spec("services.journal_retention") is None
 
-        removed = await purge_cosmetic_entries()
+    def test_the_scheduler_registers_no_journal_purge(self):
+        from services import scheduler_service
 
-        assert removed >= 1
-        assert old.id not in await _survivors(db)
+        source = inspect.getsource(scheduler_service)
+        assert "purge_cosmetic_entries" not in source
+        assert "journal_retention" not in source
 
-    async def test_a_photograph_changed_this_month_stays(self, db, job_session):
-        recent = await _write(db, "Фото", days_old=COSMETIC_RETENTION_DAYS - 1)
+    async def test_a_year_old_cosmetic_line_still_stands(self, db):
+        """«Фото» is cosmetic by class, and a year old: it is still here."""
+        entry_id = (await _write(db, "Фото", days_old=365)).id
+        db.expire_all()
 
-        await purge_cosmetic_entries()
-
-        assert recent.id in await _survivors(db), "«що було минулого тижня» лишається цілим"
-
-    async def test_who_got_which_role_is_never_forgotten(self, db, job_session):
-        """The reason «Ролі» and «Доступ» are not on the cosmetic list.
-
-        The owner's own list named them beside the telephone numbers, but in
-        THIS codebase «Ролі» is «Змінено роль 'Іваненко': Бригадир → Директор»
-        and «Доступ» is «Надано доступ до Панелі керування» — the two lines the
-        audit of 26.08.2026 existed to be able to read. A year is not too old
-        for the question «коли ми дали цій людині панель».
-        """
-        role_change = await _write(db, "Ролі", days_old=400)
-        access = await _write(db, "Доступ", days_old=400)
-
-        await purge_cosmetic_entries()
-
-        assert {role_change.id, access.id} <= await _survivors(db)
-
-    async def test_an_action_type_nobody_here_has_heard_of_is_kept(self, db, job_session):
-        """The safe default, and the reason the column is a NOT IN rather than
-        an IN: a kind of entry invented next spring is kept without anybody
-        having remembered this file."""
-        future = await _write(db, "Транспорт", days_old=999)
-
-        await purge_cosmetic_entries()
-
-        assert future.id in await _survivors(db)
-
-    async def test_attendance_and_production_are_kept_however_old(self, db, job_session):
-        kept = [await _write(db, action, days_old=365) for action in ("Явка", "Табель", "Батареї")]
-
-        await purge_cosmetic_entries()
-
-        assert {row.id for row in kept} <= await _survivors(db)
-
-    async def test_the_pass_writes_down_what_it_took(self, db, job_session):
-        await _write(db, "Паролі", days_old=90)
-
-        removed = await purge_cosmetic_entries()
-
-        line = (
-            (
-                await db.execute(
-                    select(AdminActionLog)
-                    .where(AdminActionLog.action_type == JOURNAL_ACTION)
-                    .order_by(AdminActionLog.id.desc())
-                )
-            )
-            .scalars()
-            .first()
-        )
-        assert line is not None, "журнал, який мовчки втрачає рядки, — не журнал"
-        assert str(removed) in line.description
-        assert line.admin_name == "Система"
-
-    async def test_its_own_record_is_not_cosmetic(self, db, job_session):
-        """Otherwise the record of a purge would be purged by the next one."""
-        await _write(db, "Профіль", days_old=90)
-        await purge_cosmetic_entries()
-
-        line = (
-            (
-                await db.execute(
-                    select(AdminActionLog)
-                    .where(AdminActionLog.action_type == JOURNAL_ACTION)
-                    .order_by(AdminActionLog.id.desc())
-                )
-            )
-            .scalars()
-            .first()
-        )
-        assert line is not None
-        assert line.keep_forever is True
-
-    async def test_a_quiet_month_writes_nothing_at_all(self, db, job_session):
-        # Whatever the database arrived with goes first: this asserts the
-        # SECOND pass is silent, which is the ordinary month.
-        await purge_cosmetic_entries()
-        before = len((await db.execute(select(AdminActionLog.id))).scalars().all())
-
-        assert await purge_cosmetic_entries() == 0
-        after = len((await db.execute(select(AdminActionLog.id))).scalars().all())
-        assert after == before, "порожній прогін не залишає рядка «видалено 0»"
+        assert entry_id in await _survivors(db)
+        assert (await db.get(AdminActionLog, entry_id)).keep_forever is False
 
 
 # --- what the database computes, and nobody may write ------------------------
@@ -235,8 +136,8 @@ class TestTheGeneratedColumn:
         assert "NOT IN" in KEEP_FOREVER_SQL, "список — це те, що МОЖНА видалити"
 
     async def test_the_partial_index_covers_exactly_the_purgeable_rows(self, db):
-        """The one table in this schema that only ever grows, scanned monthly
-        for the oldest of a shrinking minority."""
+        """The index the monthly pass read stays in the schema until a
+        migration drops it; «Ш-1» changed no schema."""
         definition = (
             await db.execute(
                 text(
@@ -257,7 +158,8 @@ class TestTheGeneratedColumn:
 class TestDeletingOneEntryIsGone:
     """«Записи из журнала не должны удаляться» (the owner, 20.09.2026).
 
-    The route, `journal_retention.delete_entry` and the bin on every row of
+    The route, `journal_retention.delete_entry` (the whole module went with
+    «Ш-1», 16.10.2026) and the bin on every row of
     «Журнал дій» went together. `DELETE_ACTION_LOGS` stays in the registry
     because it is the one right that separates «Програміст» from «Директор»
     and two structural tests read it as that marker, but it now opens nothing:
@@ -277,4 +179,4 @@ class TestDeletingOneEntryIsGone:
         assert entry_id in await _survivors(db)
 
     async def test_the_service_no_longer_offers_a_way_to_delete_one_row(self):
-        assert not hasattr(journal_retention, "delete_entry")
+        assert importlib.util.find_spec("services.journal_retention") is None

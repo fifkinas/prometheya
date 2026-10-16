@@ -9,9 +9,11 @@ import { Button, Card, CardHeader, Input, Skeleton, useToast } from '@/component
 /**
  * «Зберігання даних» — the second card of «Система» («К-N5», 11.09.2026).
  *
- * Four windows the plant's nightly cleanups measure from, and a list of what
- * no window reaches. Every one of the four used to be a Python constant or an
- * environment variable, so shortening the journal by a fortnight was a deploy.
+ * One window, and the rule above it. «К-N5» put four windows here; «Ш-1»
+ * (owner, 16.10.2026: «нічого не видаляється») took the three business ones
+ * away — shifts, attendance, output and both journals are kept for all time.
+ * What is left is the technical one, finished device sessions, and the
+ * sentence above the field says which records are still deleted and when.
  *
  * The card refuses an out-of-range value before the request rather than after
  * it, and it is told what the ranges are: the floors are CHECKs on the row and
@@ -21,14 +23,14 @@ import { Button, Card, CardHeader, Input, Skeleton, useToast } from '@/component
  * while anything is out of range or nothing has moved — a button that can
  * only fail is worse than no button.
  *
- * The read-only list underneath is the half of the answer the fields cannot
- * give. What is kept forever has no column here and no knob anywhere, which
- * is exactly why it has to be printed next to the ones that do.
+ * The rule sentence is the half of the answer the field cannot give: what is
+ * kept forever has no column here and no knob anywhere, which is exactly why
+ * it has to be printed next to the one that does.
  */
 
 type Draft = Record<RetentionWindow, number>;
 
-// What each window is called and what it actually reaches. The range in front
+// What the window is called and what it actually reaches. The range in front
 // of the explanation is composed from the bounds the GET sent, so these strings
 // carry no number that can go stale.
 const FIELDS: readonly {
@@ -36,21 +38,6 @@ const FIELDS: readonly {
     label: string;
     explain: string;
 }[] = [
-    {
-        id: 'shift_days',
-        label: 'Зміни, днів',
-        explain: 'Видаляються лише вивантажені зміни.',
-    },
-    {
-        id: 'worker_journal_days',
-        label: 'Журнал працівника, днів',
-        explain: 'Разом із історією змін явки — це один екран.',
-    },
-    {
-        id: 'cosmetic_journal_days',
-        label: 'Косметичні записи журналу, днів',
-        explain: 'Це фото, контакти і скидання пароля; решта журналу не видаляється.',
-    },
     {
         id: 'session_history_days',
         label: 'Історія сеансів, днів',
@@ -61,14 +48,14 @@ const FIELDS: readonly {
     },
 ];
 
-const KEEP_FOREVER =
-    'Зберігається назавжди: зарплатні відомості, журнал дій (крім косметичних записів), ' +
-    'складські рухи, фото і 3D-моделі каталогу, запити працівників';
+// The owner's rule of 16.10.2026, printed above the one field. The 30 days
+// for absent devices is a constant in `device_admin.forget_absent_devices`,
+// not a setting, which is why it is spelled out here and not in a field.
+const THE_RULE =
+    'Журнал, зміни, явка і виробіток зберігаються назавжди (правило власника, 16.10.2026). ' +
+    'Видаляються лише технічні записи: сеанси за вікном нижче і зниклі пристрої через 30 днів.';
 
 const windowsOf = (settings: RetentionSettings): Draft => ({
-    shift_days: settings.shift_days,
-    worker_journal_days: settings.worker_journal_days,
-    cosmetic_journal_days: settings.cosmetic_journal_days,
     session_history_days: settings.session_history_days,
 });
 
@@ -92,11 +79,13 @@ export default function RetentionPanel() {
             setDraft(null);
             queryClient.setQueryData(directorKeys.retentionSettings(), answer);
             toast.success(
-                answer.changed ? 'Терміни зберігання збережено' : 'Терміни зберігання не змінилися',
+                answer.changed
+                    ? 'Термін історії сеансів збережено'
+                    : 'Термін історії сеансів не змінився',
             );
         },
         onError: (error: Error) =>
-            toast.error(error.message || 'Не вдалося зберегти терміни зберігання', 6000),
+            toast.error(error.message || 'Не вдалося зберегти термін історії сеансів', 6000),
     });
 
     const saved = data ? windowsOf(data) : null;
@@ -123,7 +112,7 @@ export default function RetentionPanel() {
                         Зберігання даних
                     </span>
                 }
-                subtitle="Через скільки днів нічні очищення видаляють ці записи"
+                subtitle="Що сайт зберігає назавжди і що видаляє нічне очищення"
                 action={
                     <Button
                         variant="success"
@@ -140,16 +129,20 @@ export default function RetentionPanel() {
                 }
             />
 
-            {isLoading && <Skeleton lines={4} />}
+            {isLoading && <Skeleton lines={2} />}
 
             {!isLoading && !data && isError && (
                 <p className="rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink">
-                    Не вдалося прочитати терміни зберігання: сервер не відповів. Оновіть сторінку.
+                    Не вдалося прочитати термін зберігання: сервер не відповів. Оновіть сторінку.
                 </p>
             )}
 
             {shown && bounds && (
                 <div className="flex flex-col gap-5">
+                    <p className="rounded-lg border border-line bg-surface-raised/40 px-4 py-3 text-sm text-ink">
+                        {THE_RULE}
+                    </p>
+
                     <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
                         {FIELDS.map((field) => {
                             const bound = bounds[field.id];
@@ -178,10 +171,6 @@ export default function RetentionPanel() {
                             );
                         })}
                     </div>
-
-                    <p className="rounded-lg border border-line bg-surface-raised/40 px-4 py-3 text-sm text-ink-muted">
-                        {KEEP_FOREVER}
-                    </p>
                 </div>
             )}
         </Card>

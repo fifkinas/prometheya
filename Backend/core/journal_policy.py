@@ -1,19 +1,19 @@
-"""How long a line in the action journal is kept.
+"""Which lines in the action journal are cosmetic — a class, no longer a clock.
 
-The journal has never been purged — there is no deletion job in the history of
-this repository — and the owner's instruction of 27.08.2026 is that it stays
-that way for anything that matters: «журнал целиком не чистится никогда».
+**Nothing in the journal is deleted** («Ш-1», owner 16.10.2026, in his words:
+«журнал на сайті повний, абсолютно повний; нічого не видаляється»).
+Until then the
+monthly pass `journal_retention.purge_cosmetic_entries` removed the rows this
+module names once they were thirty days old; the pass, its module and its
+window left the code with «Ш-1».
 
-What may go is the noise that buries the rest. Two kinds of entry account for
-more than a third of the plant's journal and neither answers a question anybody
-asks a month later: somebody replaced a photograph, somebody corrected a
-telephone number, somebody reset a password. They are useful the week they
-happen and they are what makes «що сталося у серпні» unreadable.
-
-**Everything not named here is kept forever.** That is the whole shape of this
-module: an allow-list of what may be deleted rather than a list of what must be
-kept, so a new kind of entry added next year is safe by default rather than
-safe only if somebody remembered this file.
+What stays is the classification. `admin_action_logs.keep_forever` is a
+generated column computed from `KEEP_FOREVER_SQL` below and stays in the
+schema, and the owner's reasoning of 27.08.2026 for it still reads true: a
+replaced photograph, a corrected telephone number, a reset password are noise
+beside the lines that answer «хто, що і коли». The list is an allow-list of
+what is cosmetic rather than a list of what matters, so a new kind of entry
+added next year lands on the «matters» side by default.
 
 Two categories from the owner's list are deliberately NOT here:
 
@@ -23,13 +23,14 @@ Two categories from the owner's list are deliberately NOT here:
   thing said another way.
 
 Both are exactly what an audit journal exists to answer, and the audit of
-26.08.2026 was about who could reach what. Deleting them after thirty days
-would remove the record of when the plant handed somebody the panel. «Фото»
+26.08.2026 was about who could reach what. Calling them noise would have put
+the record of when the plant handed somebody the panel among the purgeable. «Фото»
 takes their place instead: the owner's own list said «Профіль (контакты/аватар)»
 and an avatar change is logged here under its own type.
 """
 
-# The action types a monthly pass may remove once they are old enough.
+# The action types the journal classes as cosmetic. Kept for all time like
+# every other line since «Ш-1» (16.10.2026); the class is a label, not a deadline.
 COSMETIC_ACTIONS: tuple[str, ...] = (
     # Contacts and the card's own fields — the telephone number that was
     # mistyped on Monday and fixed on Tuesday.
@@ -41,23 +42,6 @@ COSMETIC_ACTIONS: tuple[str, ...] = (
     # journal, and the one nobody has ever gone looking for.
     "Фото",
 )
-
-# How old a cosmetic entry must be before the monthly pass may take it. Thirty
-# days, from the owner's instruction — long enough that last week is still
-# answerable in full, whatever kind of question is asked of it.
-COSMETIC_RETENTION_DAYS = 30
-
-# How long the PER-WORKER journal keeps a line — the owner's rule for the
-# dossier's «Журнал» tab (03.09.2026): two months, and the whole tab lives by
-# it. A different constant from the cosmetic one above on purpose: that one
-# names what may go from a journal that otherwise never forgets, this one
-# names how long a journal remembers at all. The plant-wide action journal is
-# untouched by it — a payout line purged HERE at sixty days still stands
-# THERE forever, so nothing about money or access is ever actually lost.
-# `attendance_history` ages out on the same clock (the deliberate contract
-# change recorded on its model): its rows feed the same tab, and two
-# retention clocks over one screen would make «чому цього немає» unanswerable.
-WORKER_JOURNAL_RETENTION_DAYS = 60
 
 # The SQL predicate behind `admin_action_logs.keep_forever`, kept here so the
 # column and this module cannot drift apart. It is spelled out as a literal

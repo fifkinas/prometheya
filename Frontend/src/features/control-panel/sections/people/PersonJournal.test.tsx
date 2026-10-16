@@ -96,15 +96,15 @@ describe('PersonJournal', () => {
         expect(chips).toEqual(['Оплата', 'Явка']);
     });
 
-    it('says the journal is empty and where its retention window is set', async () => {
+    it('says the journal is empty and that its lines are kept for all time', async () => {
         vi.mocked(adminApi.getWorkerJournal).mockResolvedValue([]);
 
         renderJournal();
 
         expect(await screen.findByText('Журнал порожній')).toBeInTheDocument();
-        // Not a number: the window is editable since «К-N5», and a sentence
-        // naming a figure this screen cannot read would go stale silently.
-        expect(screen.getByText(/термін задає директор/)).toBeInTheDocument();
+        // «Ш-1» (16.10.2026): nothing ages out of this tab any more.
+        expect(screen.getByText(/Записи зберігаються назавжди\./)).toBeInTheDocument();
+        expect(screen.queryByText(/термін задає директор/)).not.toBeInTheDocument();
     });
 
     it("shows the server's own sentence when the read is refused", async () => {

@@ -1475,7 +1475,8 @@ the tablet in his hand. So since `a9f4d21e6b70` the cookie also carries a
 | `DELETE /auth/sessions/{id}` | ends one; if it is the one asking, the cookie is cleared in the same response and `ended_self` says so |
 | `DELETE /auth/sessions` | ends the others **and** bumps `token_version`, then re-mints this device at the new version |
 | `POST /auth/logout` | ends the row behind the cookie. Reads the cookie softly, with no `get_current_user`: signing out has to work from a broken session, which is often why somebody is pressing it |
-| 03:10 nightly | `cleanup_old_sessions` deletes finished sessions unused for longer than `retention_settings.session_history_days` (seeded 30, edited in «Система» → «Зберігання даних») — a live row is never in range, whatever its dates say |
+| 03:00 nightly | `unexported_shifts.remind_unexported_shifts` reminds the supervisors about shifts older than 60 days that never reached a report; it deletes nothing («Ш-1», 16.10.2026 — the site keeps shifts, attendance, output and both journals for all time) |
+| 03:10 nightly | `cleanup_old_sessions` deletes finished sessions unused for longer than `retention_settings.session_history_days` (seeded 30, edited in «Система» → «Зберігання даних», the one window left there since «Ш-1») — a live row is never in range, whatever its dates say |
 
 Three rules the rest of the code depends on.
 
@@ -1726,7 +1727,7 @@ the resolve test is there so the column cannot rot again.
 | `export_done` | Табель дня вивантажено | routine | `SUBMIT_REPORTS` | yes | `export_job._notify_export_result` |
 | `export_failed` | Помилка вивантаження табеля | important | `SUBMIT_REPORTS` | **no** | `export_job._notify_export_result` |
 | `day_unlocked` | Табель за день розблоковано | important | `OVERRIDE_ATTENDANCE` | yes | `director_day_export.reopen_exported_day` |
-| `stale_shifts` | Старі зміни без вивантаження | routine | `OVERRIDE_ATTENDANCE` | yes | `shift_cleanup.cleanup_old_shifts` |
+| `stale_shifts` | Старі зміни без вивантаження | routine | `OVERRIDE_ATTENDANCE` | yes | `unexported_shifts.remind_unexported_shifts` |
 | `defect_weekly` | Тижневий звіт про брак | routine | `ACCESS_CONTROL_PANEL` | yes | `conflict_watch.weekly_defect_report` |
 | `worker_request_new` | Новий запит працівника | routine | `EXPORT_SALARY` | yes | `worker_requests._tell_the_office` |
 | `worker_request_answer` | Відповідь на ваш запит | important | — | **no** | `worker_requests._tell_the_worker` |

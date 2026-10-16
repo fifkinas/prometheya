@@ -1,11 +1,13 @@
-"""The dossier's «Журнал»: writing one line, reading one person, forgetting at 60 days.
+"""The dossier's «Журнал»: writing one line, reading one person, kept for all time.
 
-Three functions, one subsystem. `record` is the dual write — every call site
+Two functions, one subsystem. `record` is the dual write — every call site
 already writes an AdminActionLog line about the same change, in the same
 transaction, and this adds the per-person copy beside it, never instead of it.
 `worker_journal` is the read: one person's lines merged with their attendance
-history, newest first, which is exactly what the tab draws. `purge_worker_journal`
-is the owner's retention rule made into a nightly pass.
+history, newest first, which is exactly what the tab draws. Nothing here
+deletes: `purge_worker_journal`, the nightly pass that aged both tables out at
+sixty days, left the code with «Ш-1» (owner, 16.10.2026 — the site keeps
+everything for all time).
 
 What deliberately does NOT land here:
 
@@ -26,22 +28,19 @@ without EXPORT_SALARY. See `SENSITIVE_ACTION_TYPES` and `include_sensitive`.
 import datetime as dt
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.logger import logger
-from core.timeutils import now_kyiv, to_kyiv
-from database.config import AsyncSessionLocal
+from core.timeutils import to_kyiv
 from database.models import AttendanceHistory, WorkerJournalEntry
-from services import retention_settings
 
 # The vocabulary of ck_worker_journal_action, importable so a writer that
 # invents a code fails a test rather than a director's save.
 JOURNAL_ACTION_TYPES = ("registration", "post", "rights", "archive", "payout", "profile", "other")
 
-# One screen of lines. Both tables are purged at the plant's own window, so
-# this is a guard against a very busy card rather than against growth
-# (invariant 20).
+# One screen of lines, the newest. Both tables are kept for all time since
+# «Ш-1» (16.10.2026), so this is the guard against growth (invariant 20): a
+# card with years behind it still answers with one screen.
 JOURNAL_READ_LIMIT = 200
 
 # The codes a reader without EXPORT_SALARY never receives. A journal line is a
@@ -173,43 +172,3 @@ async def worker_journal(
     ]
     stamped.sort(key=lambda pair: pair[0], reverse=True)
     return [row for _, row in stamped[:JOURNAL_READ_LIMIT]]
-
-
-async def purge_worker_journal() -> int:
-    """The 03:35 pass: both per-person tables forget what the window lets them.
-
-    The owner's rule for the dossier tab (03.09.2026): it keeps two months.
-    Two months is what «К-N5» (11.09.2026) seeded the row with; the window
-    itself is `retention_settings.worker_journal_days` now, read on every run.
-    `attendance_history` ages out on the same clock — the deliberate contract
-    change recorded on its model — because the two tables are one screen, and
-    a screen with two memories cannot answer «чому цього немає».
-
-    No journal line about the purge, unlike the cosmetic pass: retention IS
-    the tab's contract, printed on the tab itself, and a nightly «видалено N»
-    in the plant-wide journal would be the noise that pass exists to remove.
-    The count goes to the log. Re-raises after logging (invariant 22).
-    """
-    async with AsyncSessionLocal() as db:
-        try:
-            days = (await retention_settings.windows(db)).worker_journal_days
-            cutoff = now_kyiv() - dt.timedelta(days=days)
-            removed = 0
-            for table, stamp in (
-                (WorkerJournalEntry, WorkerJournalEntry.created_at),
-                (AttendanceHistory, AttendanceHistory.created_at),
-            ):
-                removed += (
-                    await db.execute(select(func.count()).select_from(table).where(stamp < cutoff))
-                ).scalar_one()
-                await db.execute(delete(table).where(stamp < cutoff))
-            await db.commit()
-            if removed:
-                logger.info(
-                    "[ЖУРНАЛ] Purged %d worker-journal lines older than %d days", removed, days
-                )
-            return removed
-        except Exception:
-            await db.rollback()
-            logger.exception("[ЖУРНАЛ] Failed to purge the worker journal")
-            raise

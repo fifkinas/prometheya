@@ -143,7 +143,6 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/host_metrics.py` — the processor, memory and disk figures on the system card
 - `Backend/services/idle_watch.py` — the 15-minute job that tells a trade's foremen and seniors about a bound person with no scans past the threshold — `notify_idle_workers`, `idle_text`
 - `Backend/services/instruction_service.py` — the instruction base: filing, ordering, attachments — `list_instructions`, `create_instruction`
-- `Backend/services/journal_retention.py` — the monthly pass over the action journal, and nothing else — `purge_cosmetic_entries`
 - `Backend/services/kiosk_service.py` — the shared tablet password: read it, change it, reset it — `change_kiosk_password`, `reset_kiosk_password`
 - `Backend/services/label_layout_admin.py` — «П-9»: «Макети наклейок» — the versions of a layout listed, previewed, saved, restored and test-printed — `list_layouts`, `layout_detail`, `save_layout`, `restore_layout`, `test_print_layout`
 - `Backend/services/label_layouts.py` — pure «П-9»: a label as a template of fields, the rules of the roll at the widest value, and the seam the print paths go through — `clean_items`, `validate_layout`, `fill_layout`, `items_for`
@@ -166,7 +165,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/production_reads.py` — the floor read-only: the board, the reconciliation, one person's day, the racks by age, one pack's history, whose defect it is, the tempo — `dashboard`, `rack_ages`, `rack_units`, `unit_timeline`, `defects_made`, `defects_made_by`
 - `Backend/services/production_service.py` — the floor's writes: units, scans, bindings, defects, tables — `create_units`, `record_scan`, `bind_worker`, `tables_for`
 - `Backend/services/radio_service.py` — talking to the music daemon about the station and the volume
-- `Backend/services/retention_settings.py` — how long each kind of row is kept, as a row a director may edit
+- `Backend/services/retention_settings.py` — the one retention window left after «Ш-1», finished device sessions, as a row a director may edit; everything else is kept for all time — `windows`, `set_windows`, `FIELD_BOUNDS`
 - `Backend/services/role_service.py` — the permission bundles themselves, and who may edit one — `create_role`, `update_role`, `list_roles`
 - `Backend/services/scheduler_service.py` — every background job, registered and guarded in one place — `start_scheduler`, `job_guard`
 - `Backend/services/self_attendance.py` — marking one's own day, and who is allowed to — `may_mark_self`; where the switch starts by post and the repair for the cards before it («Ч-1», run by hand through `scripts/apply_self_mark_defaults.py`) — `SELF_MARK_DEFAULT_POSTS`, `default_can_mark_self`, `follow_post_default`, `cards_below_post_default`, `apply_post_defaults`
@@ -174,7 +173,6 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/self_production.py` — what a person may see about their own scanned day — `own_production`
 - `Backend/services/self_profile.py` — what a person may change about their own account — `own_profile`
 - `Backend/services/session_cleanup.py` — the nightly purge of old session rows
-- `Backend/services/shift_cleanup.py` — the nightly retention pass over exported shifts
 - `Backend/services/spec_order.py` — the canonical order of people: post, then surname, then id
 - `Backend/services/station_pin.py` — the table password: setting it, and signing in with it
 - `Backend/services/worker_badges.py` — «Т-1»: printing a badge, revoking it, and seating its holder at a table — `issue_badge`, `issue_for_own_people`, `revoke_badge`, `authenticate_badge`, `badge_state`
@@ -190,12 +188,13 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/telegram_service.py` — every message the plant sends over Telegram — `send_message`, `management_chat_ids`
 - `Backend/services/trainee_promotions.py` — finished trial periods, and how a promotion is resolved — `resolve_promotion`, `may_end_a_trial`
 - `Backend/services/ui_settings.py` — one person's own screen preferences
+- `Backend/services/unexported_shifts.py` — the 03:00 reminder to the supervisors about old days that never reached a report; deletes nothing («Ш-1») — `remind_unexported_shifts`, `UNEXPORTED_REMINDER_DAYS`
 - `Backend/services/unit_labels.py` — queueing the unit QR label for each serial just minted — `queue_unit_labels`
 - `Backend/services/view_as_service.py` — entering and leaving the read-only view-as-another mode
 - `Backend/services/warehouse_service.py` — materials, their movements, and the bill of materials — `process_transaction`
 - `Backend/services/scan_write_off.py` — «У-7»: the assembly scan writes its pack's components off the shelf behind the warehouse switch, and the days it did — `write_off_unit`, `auto_spend_on`, `set_auto_spend`, `write_off_days`
 - `Backend/services/worked_days.py` — which days a person worked, priced by the post they held that day — `days_from_marks`
-- `Backend/services/worker_journal.py` — the journal on a person's own dossier — `purge_worker_journal`
+- `Backend/services/worker_journal.py` — the journal on a person's own dossier, kept for all time — `record`, `worker_journal`
 - `Backend/services/post_requests.py` — «Запросити видалення»: a post retired by request below rank 5, and the answer — `open_request`, `decide_request`, `list_requests`
 - `Backend/services/worker_requests.py` — the worker's own requests: pay me, raise me, this day is wrong
 - `Backend/services/workplace_qr.py` — the sheet and the single card of table QR codes — `render_qr_sheet`, `render_qr_card`
@@ -217,7 +216,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/errors.py` — pure: the domain exceptions, translated to HTTP in one place — `NotFoundError`, `ConflictError`, `ForbiddenError`
 - `Backend/core/glb.py` — pure: reading and writing binary glTF with the standard library, and the JSON chunk alone off a file on disk — `read_glb`, `read_glb_json`, `write_glb`
 - `Backend/core/http.py` — the one outbound HTTP client the whole backend shares
-- `Backend/core/journal_policy.py` — pure: which journal entries are cosmetic enough to purge
+- `Backend/core/journal_policy.py` — pure: which journal entries are cosmetic — a class behind the generated column on the action journal, no longer a purge («Ш-1») — `COSMETIC_ACTIONS`, `KEEP_FOREVER_SQL`
 - `Backend/core/log_context.py` — pure: the correlation tag carried through one request or job
 - `Backend/core/logger.py` — the shared rotating-file and console logger
 - `Backend/core/material_looks.py` — pure: repairing the materials a CAD exporter renders wrong — `apply_looks`, `split_by_layer`

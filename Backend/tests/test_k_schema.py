@@ -177,11 +177,13 @@ class TestRetentionSettings:
         assert name in CONSTRAINT_MESSAGES
 
     async def test_the_row_holds_what_the_code_ran_on(self, db):
-        """The deploy changes nothing: the seed is the constants the four
-        cleanups read on 11.09.2026, and the env where shift_cleanup reads it."""
-        from core.journal_policy import COSMETIC_RETENTION_DAYS, WORKER_JOURNAL_RETENTION_DAYS
+        """The deploy changed nothing: the seed is the values the four cleanups
+        read on 11.09.2026. Three of those constants left the code with «Ш-1»
+        (16.10.2026), so the migration's own spelled-out seeds stand in for
+        them; the sessions window is still the constant its purge falls back to."""
         from services.session_cleanup import HISTORY
-        from services.shift_cleanup import SHIFT_RETENTION_DAYS
+
+        seeds = load("a4c6e8f1d257_retention_settings").seeds()
 
         row = (
             await db.execute(
@@ -192,11 +194,12 @@ class TestRetentionSettings:
             )
         ).one()
         assert tuple(row) == (
-            SHIFT_RETENTION_DAYS,
-            WORKER_JOURNAL_RETENTION_DAYS,
-            COSMETIC_RETENTION_DAYS,
+            seeds["shift_days"],
+            seeds["worker_journal_days"],
+            seeds["cosmetic_journal_days"],
             HISTORY.days,
         )
+        assert seeds["session_history_days"] == HISTORY.days
 
     def test_an_env_below_the_floor_is_clamped_and_nonsense_falls_back(self, monkeypatch):
         migration = load("a4c6e8f1d257_retention_settings")

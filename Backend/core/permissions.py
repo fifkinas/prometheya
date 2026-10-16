@@ -135,9 +135,9 @@ class Permission(str, Enum):
     # the record of what management did and a record its subjects can edit is
     # not a record. The owner's instruction is that no line leaves the journal
     # at all, so the route, the service function and the bin on every row went
-    # together. What still shortens the journal is the monthly pass over rows
-    # the DATABASE marks cosmetic (`journal_retention`), which answers to no
-    # right because nobody aims it.
+    # together. Nothing shortens the journal since «Ш-1» (owner, 16.10.2026):
+    # the monthly pass over the rows the database marks cosmetic left the code
+    # too.
     #
     # The member stays because it is the one difference between «Програміст»
     # and «Директор», and two structural tests read it as exactly that marker

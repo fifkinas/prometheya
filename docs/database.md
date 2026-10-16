@@ -447,8 +447,9 @@ differently, which is why one is backfilled and the other is not.
 
 Nothing had ever deleted from this table — no job, no route, no policy. Since
 27.08.2026 that is a written rule rather than an accident: **the journal is
-never cleared wholesale**, and a monthly pass removes only cosmetic entries
-older than thirty days.
+never cleared wholesale**. From then until «Ш-1» (owner, 16.10.2026) a monthly
+pass removed cosmetic entries older than thirty days; Ш-1 removed the pass, so
+nothing leaves this table at all and the cosmetic class below is a label.
 
 - **`keep_forever` is a GENERATED column** (`sa.Computed(..., persisted=True)`),
   not a flag a writer sets. Forty-six places in this codebase create a journal
@@ -473,17 +474,16 @@ older than thirty days.
   `pg_get_expr(...)` — against what PostgreSQL stored, not against the migration
   file, which could be edited after it ran.
 - **`ix_admin_action_logs_purgeable` is partial** — `(timestamp) WHERE NOT
-  keep_forever`. This is the one table in the schema that only ever grows, and
-  the monthly pass reads it the opposite way from every other reader: the oldest
-  of a shrinking minority. The majority of rows are `keep_forever` and have no
-  business in that index.
+  keep_forever`. It served the monthly pass, which read the table the opposite
+  way from every other reader: the oldest of a shrinking minority. The pass left
+  the code with «Ш-1» (16.10.2026); the index stays until a migration drops it.
 - **No row is deleted by hand any more** («Р-9», the owner, 20.09.2026).
   `DELETE /director/action-logs/{id}` behind `delete_action_logs` removed one
   line by id, `keep_forever` rows included, and that was the point of it; the
   route and the service function are gone, and the right stays only as the
-  marker separating «Програміст» from «Директор» (`docs/auth.md`). The monthly
-  pass is the whole mechanism now, and the «Журнал» line it writes about itself
-  is never cosmetic, so the record of a purge outlives what it purged.
+  marker separating «Програміст» from «Директор» (`docs/auth.md`). Since «Ш-1»
+  (owner, 16.10.2026) the monthly pass over cosmetic rows is gone too: no line
+  leaves `admin_action_logs` at all, and `keep_forever` is a class, not a clock.
 
 ## One person's journal (`worker_journal`, `b5d8e2c1a794`)
 
@@ -495,10 +495,10 @@ shape it:
 
 - **Every write is a copy, never a move.** `services/worker_journal.record`
   runs in the same transaction as the AdminActionLog line about the same
-  change — beside it, not instead of it. The reason is the retention gap:
-  this table forgets at sixty days (`WORKER_JOURNAL_RETENTION_DAYS`), the
-  plant-wide journal never does, so a payout line purged here still stands
-  there forever.
+  change — beside it, not instead of it. Until «Ш-1» (16.10.2026) the reason
+  was a retention gap — this table forgot at sixty days, the plant-wide
+  journal never did. Since Ш-1 both are kept for all time; the plant-wide
+  journal stays the record and this table one person's view of it.
 - **`action_type` is an English code, `details` a finished Ukrainian
   sentence.** The program's global rule (enum-like values in the database are
   English) meets the house rule for rendered history (compose the wording at
@@ -540,16 +540,16 @@ shape it:
   number, «дата виходу») as `post`/`other`, the office half (the employment
   columns and the contacts) as `profile`. The plant-wide log still gets one
   undivided sentence.
-- **`attendance_history` joined the same retention clock** — the deliberate
-  contract change of 03.09.2026, recorded on its model. Both tables feed one
-  tab, merged newest-first by `GET /admin/worker/{id}/journal`; two retention
-  clocks over one screen would make «чому цього немає» unanswerable. On the
-  attendance record itself the change history shows for one day only; older
-  entries are the journal tab's to show.
+- **`attendance_history` shares the journal's retention** — from 03.09.2026 a
+  sixty-day clock, since «Ш-1» (16.10.2026) none: both tables are kept for all
+  time. Both feed one tab, merged newest-first by
+  `GET /admin/worker/{id}/journal` (the newest 200, `JOURNAL_READ_LIMIT`). On
+  the attendance record itself the change history shows for one day only;
+  older entries are the journal tab's to show.
 
 `worker_id` is SET NULL like the tombstones around it: deleting the card
-keeps the lines and forgets only which card they pointed at — the sixty-day
-purge is this table's only eraser. `tests/test_worker_journal.py`.
+keeps the lines and forgets only which card they pointed at. Since «Ш-1»
+(16.10.2026) nothing erases this table. `tests/test_worker_journal.py`.
 
 ## A worker's ask (`worker_requests`, `c2d7f4b8e163`)
 
@@ -1055,22 +1055,37 @@ at that moment shrinks to its first day, which `skip_upload_date` still holds.
 
 ## How long the plant remembers (`retention_settings`, `a4c6e8f1d257`)
 
+**The rule since «Ш-1» (owner, 16.10.2026): nothing on the site is deleted.** «Журнал на сайті
+повний, абсолютно повний; нічого не видаляється; вся інформація за весь час.» Shifts with their
+attendance and output (`shifts`, `attendances`, `work_logs`), the dossier journal
+(`worker_journal`, `attendance_history`) and every line of the action journal (`admin_action_logs`,
+cosmetic or not) are kept for all time; no job deletes them. The three nightly business purges —
+03:00 `cleanup_old_shifts`, 03:30 on the 1st `purge_cosmetic_entries`, 03:35 `purge_worker_journal`
+— left the code; the 03:00 slot keeps only the reminder about unexported days
+(`services/unexported_shifts.remind_unexported_shifts`, threshold `UNEXPORTED_REMINDER_DAYS` = 60,
+a constant, not a setting). **What is still deleted is technical:** 03:10 `cleanup_old_sessions`
+removes revoked or expired `worker_sessions` unused for longer than `session_history_days`, and
+the same pass forgets `station_devices` absent for 30 days without a printer
+(`device_admin.forget_absent_devices`, a constant). No migration came with Ш-1: the schema below is
+unchanged, and three of its four columns are simply never read or written again.
+
 Batch К, item К-N5 (owner, 11.09.2026). Every retention window was a Python constant or an env var,
 so changing one was a deploy. Four move into one row, `id = 1` pinned by
 `ck_retention_settings_singleton` (the `export_settings` shape):
 
 | Column | Window | Seeded from | CHECK | Message |
 |---|---|---|---|---|
-| `shift_days` | exported shifts | env `SHIFT_RETENTION_DAYS` (60) | 30–3650 | «Зміни зберігаються щонайменше 30 днів» |
-| `worker_journal_days` | the dossier's «Журнал» + `attendance_history` | `WORKER_JOURNAL_RETENTION_DAYS` (60) | 30–3650 | «Журнал працівника зберігається щонайменше 30 днів» |
-| `cosmetic_journal_days` | cosmetic action-journal lines | `COSMETIC_RETENTION_DAYS` (30) | 7–3650 | «Косметичні записи журналу — щонайменше 7 днів» |
+| `shift_days` | exported shifts — **unused since Ш-1 (16.10.2026), dropped with the next migration bundle** | env `SHIFT_RETENTION_DAYS` (60) | 30–3650 | «Зміни зберігаються щонайменше 30 днів» |
+| `worker_journal_days` | the dossier's «Журнал» + `attendance_history` — **unused since Ш-1 (16.10.2026), dropped with the next migration bundle** | `WORKER_JOURNAL_RETENTION_DAYS` (60) | 30–3650 | «Журнал працівника зберігається щонайменше 30 днів» |
+| `cosmetic_journal_days` | cosmetic action-journal lines — **unused since Ш-1 (16.10.2026), dropped with the next migration bundle** | `COSMETIC_RETENTION_DAYS` (30) | 7–3650 | «Косметичні записи журналу — щонайменше 7 днів» |
 | `session_history_days` | finished `worker_sessions` | `session_cleanup.HISTORY` (30) | 7–365 | «Історія сеансів — від 7 до 365 днів» |
 
 - **The seed is what the code ran on, so the deploy changes nothing.** `shift_days` is read from
-  the environment exactly where `shift_cleanup.py` reads it — the migration runs in the same
-  container with the same `.env`. An env value outside 30–3650 is clamped into it with a log line
+  the environment exactly where `shift_cleanup.py` read it — the migration runs in the same
+  container with the same `.env`. The migration spells every seed out and imports nothing, so the
+  constants leaving the services with Ш-1 changed nothing it does. An env value outside 30–3650 is clamped into it with a log line
   (the CHECK could not hold it, and clamping up keeps shifts longer); a non-number falls back to 60,
-  which is all the plant can have been running on, since `shift_cleanup` would not import otherwise.
+  which is all the plant could have been running on, since `shift_cleanup` would not import otherwise.
 - **The floors are the point.** A window under a week is a question about last Tuesday nobody can
   answer. What is kept forever has no column — payroll facts, the journal's `keep_forever` rows,
   stock movements, catalogue media, worker requests — so no knob on this row can shorten it. Backup
@@ -1084,10 +1099,12 @@ so changing one was a deploy. Four move into one row, `id = 1` pinned by
 - The singleton line is new copy: «Налаштування зберігання даних зберігаються одним рядком».
 
 The downgrade drops the table (`[49/49]`): one release back every window is a constant again, and
-those constants are what the row was seeded from. Since «К-N5» shipped (12.09.2026) the four
-cleanups read the row at run time through `services/retention_settings.windows` and fall back to
-those same constants when there is no row at all — so a database one release behind, or one built
-straight from the models, forgets exactly what the plant forgets. `tests/test_retention_settings.py`.
+those constants are what the row was seeded from. From «К-N5» (12.09.2026) to «Ш-1» (16.10.2026)
+the four cleanups read the row at run time; since Ш-1 only the sessions purge does, through
+`services/retention_settings.windows`, falling back to `session_cleanup.HISTORY` (30 days) when there
+is no row. `GET /director/retention-settings` serves `session_history_days` and its bounds alone; a
+`PUT` naming one of the three unused columns is refused 422 «Невідоме налаштування зберігання: …».
+`tests/test_retention_settings.py`, `tests/test_scheduler_jobs.py`.
 
 ## Which roster lists a person sees (`worker_ui_settings.show_present` / `show_absent`, `b5d7f9a2c368`)
 
