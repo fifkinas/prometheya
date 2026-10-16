@@ -17,10 +17,11 @@ only the three bundles above can save at all. The page polls; no socket topic
 carries the board.
 """
 
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,10 +30,10 @@ from core.errors import ValidationError
 from core.ratelimit import RateLimit
 from core.role_registry import SUPERVISOR_RANK
 from core.security import RequireRank
-from core.timeutils import today_kyiv
+from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
 from database.models import Worker
-from services import canvas_service, day_plan
+from services import canvas_service, day_plan, day_plan_export
 
 router = APIRouter(prefix="/api/v1/personnel", tags=["personnel"])
 
@@ -64,12 +65,17 @@ def _ok(data: Any) -> dict:
     return {"status": "success", "data": data}
 
 
-def _key(day: str | None) -> str:
-    """The document `?day=` names: the default without it, the day's own with it."""
+def _day(day: str | None) -> date | None:
+    """`?day=` as a date, None without it; a malformed one is a 422 with the sentence."""
     try:
-        parsed = day_plan.parse_day(day)
+        return day_plan.parse_day(day)
     except ValueError as exc:
         raise ValidationError(str(exc)) from None
+
+
+def _key(day: str | None) -> str:
+    """The document `?day=` names: the default without it, the day's own with it."""
+    parsed = _day(day)
     return canvas_service.PERSONNEL if parsed is None else day_plan.day_key(parsed)
 
 
@@ -110,3 +116,23 @@ async def get_tables(db: AsyncSession = Depends(get_db)) -> dict:
     floor's right must still see the tables it is planning.
     """
     return _ok(await canvas_service.board_tables(db))
+
+
+@router.get("/board/export.xlsx")
+async def export_board(
+    day: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_may_arrange),
+) -> StreamingResponse:
+    """«Завантажити Excel» («И-6f»): the plan, «Без стола» and «Вільні столи» in one workbook.
+
+    The day reads as the board shows it: a day with no plan of its own is the
+    default's content under that day's title.
+    """
+    parsed = _day(day)
+    output = await day_plan_export.workbook(db, parsed, user)
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers=content_disposition(day_plan_export.file_name(parsed)),
+    )

@@ -29,6 +29,7 @@ vi.mock('@/api/personnel.api', async (importOriginal) => {
             saveBoard: vi.fn(),
             getDays: vi.fn(),
             getTables: vi.fn(),
+            exportUrl: actual.personnelApi.exportUrl,
         },
     };
 });
@@ -599,5 +600,50 @@ describe('PersonnelBoard and its days', () => {
                 'за столом «Пайка 1_1»',
             ),
         );
+    });
+
+    // «И-6f»: the plan on paper and as the managers' workbook.
+    it('prints from the toolbar, and the sheet carries the day, the counts and the legend', async () => {
+        signIn(5);
+        const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+        vi.mocked(personnelApi.getTables).mockResolvedValue({ tables: [TABLE], posts: [] });
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(dayBoard([desk({ people: [2] })], 2));
+        renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: /Друкувати/ }));
+        expect(print).toHaveBeenCalledTimes(1);
+
+        act(() => {
+            window.dispatchEvent(new Event('beforeprint'));
+        });
+        const sheet = document.body.querySelector('.personnel-print');
+        expect(sheet).not.toBeNull();
+        expect(sheet).toHaveTextContent(
+            `Розподіл персоналу — План на ${todayKyivISO().split('-').reverse().join('.')}`,
+        );
+        expect(sheet).toHaveTextContent('Розставлено 1 з 2; без стола: 1');
+        expect(sheet).toHaveTextContent('Рамка: зона і скільки людей у ній');
+
+        act(() => {
+            window.dispatchEvent(new Event('afterprint'));
+        });
+        expect(document.body.querySelector('.personnel-print')).toBeNull();
+        print.mockRestore();
+    });
+
+    it('opens the day’s workbook in a new tab', async () => {
+        signIn(5);
+        const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(dayBoard([], 0, true));
+        renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: /Завантажити Excel/ }));
+
+        expect(open).toHaveBeenCalledWith(
+            `/api/v1/personnel/board/export.xlsx?day=${todayKyivISO()}`,
+            '_blank',
+            'noopener',
+        );
+        open.mockRestore();
     });
 });

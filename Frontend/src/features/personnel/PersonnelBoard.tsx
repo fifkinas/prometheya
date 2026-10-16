@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Maximize, Minus, Plus, UserPlus } from 'lucide-react';
+import { ArrowLeft, FileSpreadsheet, Maximize, Minus, Plus, Printer, UserPlus } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
 import { ApiError } from '@/api/client';
@@ -75,6 +76,36 @@ const NO_MARKS: LiveAttendanceRow[] = [];
 
 /** Where the camera starts on an empty board: the first cell in the corner. */
 const START_VIEW: HallView = { x: -GRID, y: -GRID, scale: 1 };
+
+/*
+ * «И-6f» — the board on an A4 sheet, landscape. The sheet's copy of the
+ * canvas is 277 × 160 mm (the page less its 10 mm margins, a header line and
+ * the legend); at 96 px an inch that is the box the camera is fitted to.
+ */
+const PRINT_WIDTH = 1047;
+const PRINT_HEIGHT = 605;
+const ignore = () => undefined;
+
+/**
+ * Only the sheet's copy prints: everything else under `body` (the app, the
+ * panel around it, any dialog) is taken out of the layout, so the paper holds
+ * one page. Black on white whatever the theme, since the shop floor's default
+ * is the dark one and a printer has no dark paper.
+ */
+const PRINT_CSS = `
+@media print {
+  @page { size: A4 landscape; margin: 10mm; }
+  html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
+  body > *:not(.personnel-print) { display: none !important; }
+  .personnel-print {
+    display: flex !important;
+    color-scheme: light;
+    --p-canvas: #ffffff; --p-surface: #ffffff; --p-surface-raised: #ffffff;
+    --p-ink: #000000; --p-ink-muted: #333333; --p-ink-subtle: #555555;
+    --p-line: #bbbbbb; --p-line-strong: #333333; --p-accent-text: #6b3d00;
+  }
+}
+`;
 
 interface BoardProps {
     /** Inside the control panel: no top bar, the canvas sized to the panel. */
@@ -206,6 +237,9 @@ function BoardScreen({
     // camera shows the whole board in whatever space the frame has.
     const [camera, setCamera] = useState<HallView | null>(null);
     const [frame, setFrame] = useState({ width: 800, height: 600 });
+    // «И-6f»: true from the browser's `beforeprint` to its `afterprint`, while
+    // the sheet's own copy of the board is in the document.
+    const [printing, setPrinting] = useState(false);
 
     const frameRef = useRef<HTMLDivElement>(null);
 
@@ -271,6 +305,20 @@ function BoardScreen({
         observer.observe(element);
         return () => observer.disconnect();
     }, [hasDoc]);
+
+    // The print dialog lays the page out right after `beforeprint`, so the
+    // sheet's copy is committed synchronously; Ctrl+P takes the same road as
+    // the button.
+    useEffect(() => {
+        const before = () => flushSync(() => setPrinting(true));
+        const after = () => setPrinting(false);
+        window.addEventListener('beforeprint', before);
+        window.addEventListener('afterprint', after);
+        return () => {
+            window.removeEventListener('beforeprint', before);
+            window.removeEventListener('afterprint', after);
+        };
+    }, []);
 
     const view =
         camera ??
@@ -516,9 +564,59 @@ function BoardScreen({
         />
     ) : null;
 
+    const renderItem = (item: PersonnelItem) => {
+        const member = memberOf(item);
+        return (
+            <BoardItemView
+                item={item}
+                member={member}
+                rosterLoaded={roster.isSuccess}
+                postLabel={postLabel}
+                attendance={lineOf(item, member)}
+                count={counts.get(item.id)}
+                table={
+                    item.kind === 'workplace'
+                        ? tablesById.get(item.payload.workplace_id ?? -1)
+                        : undefined
+                }
+                tablesLoaded={tables.isSuccess}
+                chip={item.kind === 'workplace' ? ruleChip(item, nameOf, postLabel) : undefined}
+            />
+        );
+    };
+
     const saveLine = <SaveLine status={status} doc={doc} onRetry={() => autosave.flush()} />;
     return (
         <Page embedded={embedded} status={embedded ? undefined : saveLine}>
+            <style>{PRINT_CSS}</style>
+            {printing &&
+                createPortal(
+                    <PrintSheet
+                        title={day === null ? 'Типовий план' : `План на ${dayWords(day)}`}
+                        counts={roster.isSuccess ? rosterCounts(roster.data, items) : null}
+                        canvas={
+                            <HallCanvas<PersonnelItem>
+                                items={items}
+                                selectedId={null}
+                                editable={false}
+                                view={
+                                    items.length > 0
+                                        ? fitView(bounds(items), PRINT_WIDTH, PRINT_HEIGHT)
+                                        : START_VIEW
+                                }
+                                onView={ignore}
+                                onSelect={ignore}
+                                onChange={ignore}
+                                onPoint={ignore}
+                                onRemove={ignore}
+                                renderItem={renderItem}
+                                label={CANVAS_LABEL}
+                                idPrefix="print-personnel"
+                            />
+                        }
+                    />,
+                    document.body,
+                )}
             {/* «И-6d»: which plan is on screen. A dot marks a day with a plan
                 of its own; every other day runs on «Типовий план». */}
             <nav
@@ -637,6 +735,24 @@ function BoardScreen({
                 >
                     Взяти столи з плану залу
                 </Button>
+                {/* «И-6f»: the plan on paper (the browser's dialog also saves
+                    it as PDF) and as the managers' workbook. */}
+                <Button size="sm" variant="outline" onClick={() => window.print()}>
+                    <Printer size={16} aria-hidden="true" />
+                    Друкувати
+                </Button>
+                <Button
+                    size="sm"
+                    variant="outline"
+                    title="План, люди без стола і вільні столи — три аркуші"
+                    onClick={() => {
+                        autosave.flush();
+                        window.open(personnelApi.exportUrl(day), '_blank', 'noopener');
+                    }}
+                >
+                    <FileSpreadsheet size={16} aria-hidden="true" />
+                    Завантажити Excel
+                </Button>
                 {marks.isError && (
                     <span className="text-xs text-danger">
                         Явку на сьогодні не прочитано: {stationErrorText(marks.error)}
@@ -677,30 +793,7 @@ function BoardScreen({
                         onChange={patch}
                         onPoint={(x, y) => setPoint({ x, y })}
                         onRemove={remove}
-                        renderItem={(item) => {
-                            const member = memberOf(item);
-                            return (
-                                <BoardItemView
-                                    item={item}
-                                    member={member}
-                                    rosterLoaded={roster.isSuccess}
-                                    postLabel={postLabel}
-                                    attendance={lineOf(item, member)}
-                                    count={counts.get(item.id)}
-                                    table={
-                                        item.kind === 'workplace'
-                                            ? tablesById.get(item.payload.workplace_id ?? -1)
-                                            : undefined
-                                    }
-                                    tablesLoaded={tables.isSuccess}
-                                    chip={
-                                        item.kind === 'workplace'
-                                            ? ruleChip(item, nameOf, postLabel)
-                                            : undefined
-                                    }
-                                />
-                            );
-                        }}
+                        renderItem={renderItem}
                         label={CANVAS_LABEL}
                         idPrefix="canvas-personnel"
                     />
@@ -865,5 +958,57 @@ function DayButton({
         >
             {children}
         </button>
+    );
+}
+
+/** The sheet the print dialog lays out: the day, the counts, the board, the legend. */
+function PrintSheet({
+    title,
+    counts,
+    canvas,
+}: {
+    title: string;
+    counts: { placed: number; total: number; without: number } | null;
+    canvas: ReactNode;
+}) {
+    return (
+        <div className="personnel-print hidden w-[277mm] flex-col gap-2 bg-canvas text-ink">
+            <p className="m-0 flex items-baseline justify-between gap-4 text-sm">
+                <span className="font-semibold">Розподіл персоналу — {title}</span>
+                {counts && (
+                    <span className="text-ink-muted">
+                        {`Розставлено ${counts.placed} з ${counts.total}; без стола: ${counts.without}`}
+                    </span>
+                )}
+            </p>
+            <div className="h-[160mm] w-[277mm] overflow-hidden border border-line">{canvas}</div>
+            <ul className="m-0 flex list-none flex-wrap gap-x-5 gap-y-1 p-0 text-xs text-ink-muted">
+                <LegendEntry swatch="rounded-md border border-line-strong">
+                    Людина: ім'я, посада, сьогоднішня відмітка
+                </LegendEntry>
+                <LegendEntry swatch="rounded-md border-2 border-line-strong">
+                    Стіл: «Закріплено» — хто сідає, «Лише» — посади, «Будь-хто» — відкритий
+                </LegendEntry>
+                <LegendEntry swatch="rounded-md border-2 border-dashed border-line">
+                    Стіл вимкнено
+                </LegendEntry>
+                <LegendEntry swatch="rounded-md border-2 border-dashed border-line-strong">
+                    Рамка: зона і скільки людей у ній
+                </LegendEntry>
+                <LegendEntry swatch="rounded-sm border border-dashed border-line">
+                    Текст
+                </LegendEntry>
+                <LegendEntry swatch="rounded-sm border border-line">Таблиця</LegendEntry>
+            </ul>
+        </div>
+    );
+}
+
+function LegendEntry({ swatch, children }: { swatch: string; children: ReactNode }) {
+    return (
+        <li className="flex items-center gap-1.5">
+            <span aria-hidden="true" className={`inline-block h-3 w-5 shrink-0 ${swatch}`} />
+            {children}
+        </li>
     );
 }

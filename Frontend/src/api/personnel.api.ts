@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { api } from '@/api/client';
+import { api, API_BASE_URL } from '@/api/client';
 import { validate } from '@/api/validate';
 
 /**
@@ -126,4 +126,12 @@ export const personnelApi = {
         const res = await api.get<Envelope>(`${BASE}/tables`);
         return validate(BoardTablesSchema, res.data, 'personnel/tables');
     },
+
+    /**
+     * «Завантажити Excel» («И-6f»): the plan, «Без стола» and «Вільні столи».
+     * An address the browser opens in a new tab rather than a blob: the session
+     * cookie travels with it and the file name comes from the server.
+     */
+    exportUrl: (day: string | null = null): string =>
+        `${API_BASE_URL}${BASE}/board/export.xlsx${dayQuery(day)}`,
 };
