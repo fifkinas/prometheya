@@ -449,11 +449,10 @@ async def test_deleting_a_card_takes_its_lines_and_its_write_off_rule(db, make_w
 
 
 @pytest.mark.asyncio
-async def test_deleting_a_card_leaves_the_output_already_recorded_alone(
-    db, make_worker, make_shift
-):
-    # This is what makes the delete safe at all: `work_logs.battery_name` is a
-    # string with no foreign key, so a shift keeps the name it was paid under.
+async def test_a_card_with_recorded_output_is_retired_not_deleted(db, make_worker, make_shift):
+    # «Ш-3» (the owner, 16.10.2026: «ничего не удаляется»): `work_logs.battery_name`
+    # is a string with no foreign key, so the database would let the card go
+    # under recorded output — the service refuses instead and names the switch.
     director = await make_worker(role="super_admin")
     foreman = await make_worker(role="senior")
     shift = await make_shift(foreman)
@@ -469,8 +468,16 @@ async def test_deleting_a_card_leaves_the_output_already_recorded_alone(
     )
     await db.flush()
 
-    await director_service.delete_battery_config(db, created["id"], director)
+    with pytest.raises(HTTPException) as exc:
+        await director_service.delete_battery_config(db, created["id"], director)
 
+    assert exc.value.status_code == 409
+    assert exc.value.detail == (
+        "Є записи історії з батареєю «PRO-6S3P» (записів виробітку: 1): "
+        "виведіть її з обігу кнопкою «В архів» замість видалення"
+    )
+    kept = await db.execute(select(BatteryConfig).where(BatteryConfig.id == created["id"]))
+    assert kept.scalar_one_or_none() is not None
     logs = (await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))).scalars().all()
     assert [(log.battery_name, log.amount) for log in logs] == [("PRO-6S3P", 7)]
 

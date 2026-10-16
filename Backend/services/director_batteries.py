@@ -823,10 +823,14 @@ async def delete_battery_config(db: AsyncSession, battery_id: int, director: Wor
     a delete, and a catalogue that only ever grows is a dropdown a foreman has
     to read past every shift.
 
-    **Past output is not touched, and cannot be.** `work_logs.battery_name` is
-    a string with no foreign key behind it (models.py), so shifts already
-    recorded keep the name they were recorded under, and payroll for them is
-    unchanged. That is what makes deleting safe here.
+    **A card history names is not deleted («Ш-3», the owner, 16.10.2026:
+    «ничего не удаляется»).** `work_logs.battery_name` is a string with no
+    foreign key behind it (models.py), so the database would let the card go
+    under recorded output; the refusal below is what stops it, and its sentence
+    names the repair — the switch «Архів». A card with units, erased labels or
+    order lines is refused by the RESTRICT keys and their sentences in
+    `main.CONSTRAINT_MESSAGES`. What may still be deleted is a card nothing has
+    been recorded against: a model typed wrong and noticed the same day.
 
     **The warehouse specification goes with it.** `battery_specs` rows are
     keyed by the same name string, so leaving them would leave a material
@@ -864,6 +868,19 @@ async def delete_battery_config(db: AsyncSession, battery_id: int, director: Wor
             f"потім видаліть картку.",
         )
 
+    recorded = int(
+        (
+            await db.execute(select(func.count(WorkLog.id)).where(WorkLog.battery_name == name))
+        ).scalar_one()
+        or 0
+    )
+    if recorded:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Є записи історії з батареєю «{name}» (записів виробітку: {recorded}): "
+            "виведіть її з обігу кнопкою «В архів» замість видалення",
+        )
+
     lines = await db.execute(
         select(func.count(BatteryLabelLine.id)).where(BatteryLabelLine.battery_id == battery_id)
     )
@@ -888,7 +905,7 @@ async def delete_battery_config(db: AsyncSession, battery_id: int, director: Wor
             action_type="Видалення",
             description=f"Видалив батарею «{name}» (рядків наклейки: {line_count}, "
             f"позицій у складській специфікації: {spec_count}). "
-            f"Виробіток за минулі зміни збережено.",
+            f"Записів виробітку за нею не було.",
         )
     )
     try:

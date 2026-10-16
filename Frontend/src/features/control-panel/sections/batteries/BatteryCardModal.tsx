@@ -418,15 +418,24 @@ export default function BatteryCardModal({
             usage?.label_lines ? `рядків великої наклейки: ${usage.label_lines}` : undefined,
             usage?.specs ? `позицій специфікації: ${usage.specs}` : undefined,
         ].filter((part) => part !== undefined);
-        const output = usage?.work_log_shifts
-            ? `Виробіток за минулі зміни залишиться — ${usage.work_log_shifts} ${plural(usage.work_log_shifts, 'зміна', 'зміни', 'змін')} і ${usage.work_log_units} шт. — у змінах зберігається назва.`
-            : 'Виробіток за минулі зміни залишиться — у змінах зберігається назва.';
+        // «Ш-3» (the owner, 16.10.2026: «ничего не удаляется»): a card that
+        // recorded output names is retired, never deleted, and the server
+        // refuses it. Said here before the dialog, in the server's words, when
+        // `/details` already knows; otherwise the server's 409 says it.
+        if (usage?.work_log_shifts) {
+            toast.error(
+                `Є записи історії з батареєю «${card.name}» (змін із виробітком: ${usage.work_log_shifts}): ` +
+                    'виведіть її з обігу кнопкою «В архів» замість видалення',
+                6000,
+            );
+            return;
+        }
 
         const yes = await confirm({
             title: `Видалити батарею «${card.name}»?`,
             message:
                 `Зникне картка${goes.length ? `, ${goes.join(', ')}` : ''}. ` +
-                `${output} ` +
+                'Видалити можна лише картку, за якою не записано виробітку. ' +
                 'Якщо потрібно лише сховати модель від бригадирів — оберіть «В архів».',
             confirmLabel: 'Видалити назавжди',
             danger: true,

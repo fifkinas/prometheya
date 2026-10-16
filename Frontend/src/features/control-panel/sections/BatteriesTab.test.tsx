@@ -246,18 +246,42 @@ describe('BatteriesTab', () => {
         );
     });
 
-    it('asks before deleting, names what goes, and says past output stays', async () => {
+    it('asks before deleting a card with no output, and names what goes', async () => {
         const user = await openCard();
 
         await user.click(screen.getByRole('button', { name: /^Видалити$/ }));
 
         expect(await screen.findByText(/Видалити батарею «PRO-6S3P»/)).toBeInTheDocument();
-        expect(screen.getByText(/Виробіток за минулі зміни залишиться/)).toBeInTheDocument();
+        expect(
+            screen.getByText(/Видалити можна лише картку, за якою не записано виробітку/),
+        ).toBeInTheDocument();
         expect(screen.getByText(/«В архів»/)).toBeInTheDocument();
 
         await user.click(screen.getByRole('button', { name: 'Видалити назавжди' }));
 
         await waitFor(() => expect(directorApi.deleteBattery).toHaveBeenCalledWith(7));
+    });
+
+    it('refuses to delete a card with recorded output and points at «В архів»', async () => {
+        // «Ш-3» (the owner, 16.10.2026: «ничего не удаляется»).
+        vi.mocked(directorApi.getBatteryDetails).mockResolvedValue({
+            components: [],
+            bonuses: [],
+            renames: [],
+            usage: { work_log_shifts: 4, work_log_units: 40, specs: 3, label_lines: 1 },
+        });
+        const user = await openCard();
+        await waitFor(() => expect(directorApi.getBatteryDetails).toHaveBeenCalled());
+
+        await user.click(screen.getByRole('button', { name: /^Видалити$/ }));
+
+        expect(
+            await screen.findByText(
+                /Є записи історії з батареєю «PRO-6S3P» \(змін із виробітком: 4\)/,
+            ),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/Видалити батарею «PRO-6S3P»\?/)).not.toBeInTheDocument();
+        expect(directorApi.deleteBattery).not.toHaveBeenCalled();
     });
 
     /**

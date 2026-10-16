@@ -23,7 +23,15 @@ from core.errors import ConflictError, NotFoundError, ValidationError
 from core.output import consolidate_output, defect_rate
 from core.schemas import post_label
 from core.timeutils import today_kyiv
-from database.models import AdminActionLog, DefectReason, Shift, Worker, WorkLog
+from database.models import (
+    AdminActionLog,
+    BatteryUnit,
+    DefectReason,
+    Shift,
+    StageEvent,
+    Worker,
+    WorkLog,
+)
 
 # Shown wherever a defect was recorded without naming a cause. Not a dictionary
 # entry: it is the absence of one, and a director must be able to tell a blank
@@ -122,11 +130,13 @@ async def delete_reason(db: AsyncSession, reason_id: int, current_user: Worker) 
     What retirement is not is a way to undo a typo, and a dictionary that only
     ever grows is a dropdown a foreman reads past every shift.
 
-    **Records that name it are not touched, and cannot be.**
-    `work_logs.defect_reason` is a text column with no foreign key behind it
-    (models.py), so a defect already filed keeps the words it was filed under
-    and every report keeps counting it. That is what makes this safe here, and
-    it is the same reason the battery card can be deleted.
+    **A reason history names is not deleted («Ш-3», the owner, 16.10.2026:
+    «ничего не удаляется»).** `work_logs.defect_reason`, `battery_units` and
+    `stage_events` carry the reason as text with no foreign key behind it
+    (models.py), so the database would let it go under filed defects; the
+    refusal below stops it and names the repair — retirement, which keeps the
+    word on every record and takes it out of the foreman's dropdown. What may
+    still be deleted is a reason no record names: a typo noticed the same day.
 
     Returns what went, so the confirmation the director accepted can be
     checked against what actually happened.
@@ -138,20 +148,22 @@ async def delete_reason(db: AsyncSession, reason_id: int, current_user: Worker) 
 
     code = str(reason.code)
 
-    # How many records will keep naming it after it stops existing. Read before
-    # the delete for the journal line: the point of the entry is that a
-    # director can see the history was left standing.
-    kept = (
-        await db.execute(select(func.count(WorkLog.id)).where(WorkLog.defect_reason == code))
-    ).scalar_one()
+    # Every record that names it, across the three places a defect is filed.
+    kept = 0
+    for column in (WorkLog.defect_reason, BatteryUnit.defect_reason, StageEvent.defect_reason):
+        kept += int((await db.execute(select(func.count()).where(column == code))).scalar_one())
+    if kept:
+        raise ConflictError(
+            f"Є записи історії з причиною браку «{code}» (записів: {kept}): "
+            "виведіть її з ужитку замість видалення"
+        )
 
     await db.delete(reason)
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Якість",
-            description=f"Видалено причину браку «{code}» "
-            f"(записів у журналах, де вона залишилась текстом: {kept})",
+            description=f"Видалено причину браку «{code}» (жоден запис її не називав)",
         )
     )
     await db.commit()

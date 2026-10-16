@@ -2,6 +2,7 @@ import json
 import os
 import secrets
 import traceback
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -1550,6 +1551,52 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
         )
 
 
+# «Ш-3» (the owner, 16.10.2026: «ничего не удаляется»): a shift its author has
+# handed in is history, and a replay of the submit may no longer take rows out
+# of it. The draft rule (fork f) still lets the author remove what he has not
+# submitted; once he has, the correction is a supervisor's (or the director's
+# day unlock), and this is what the author's replay is told.
+SUBMITTED_NO_REMOVALS = "Зміну вже здано — виправлення робить керівник зміни"
+
+
+def _removals_refused(shift: Shift, actor: Worker) -> bool:
+    """Whether a submit replayed onto this shift may remove rows from it.
+
+    Read before the submit stamps the shift, so it answers for the state the
+    replay found. `exported` is refused for everybody — the day is a file on
+    Drive, and its way back is the director's whole-day unlock. `closed` with a
+    `submitted_at` is the author's handed-in shift: refused unless the replay
+    is a supervisor's, who walks past `closed` on purpose
+    (`assert_can_edit_shift`). `closed` WITHOUT `submitted_at` is the
+    self-mark's shift («ДФ-1») — nothing was handed in, so it is still a draft.
+    A replay that removes nothing — the same payload again after a lost
+    response, the ordinary case — is never refused.
+    """
+    if shift.status == "exported":
+        return True
+    return (
+        shift.status == "closed"
+        and shift.submitted_at is not None
+        and actor.system_role not in supervisor_roles()
+    )
+
+
+def _output_key(row) -> tuple:
+    """One output row as the fields a submit writes, for the replay comparison."""
+    task = row.task_type.value if hasattr(row.task_type, "value") else row.task_type
+    return (
+        row.worker_id,
+        getattr(row, "battery_name", UNKNOWN_BATTERY),
+        getattr(row, "order_id", None),
+        task,
+        row.amount,
+        getattr(row, "time_period", "MORNING"),
+        bool(getattr(row, "is_defect", False)),
+        getattr(row, "defect_reason", None),
+        getattr(row, "defect_stage", None),
+    )
+
+
 async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, foreman: Worker) -> None:
     """Write the payload's attendance over whatever the shift already holds.
 
@@ -1724,6 +1771,8 @@ async def _delete_rows_the_payload_left_out(
     rows = (await db.execute(doomed)).all()
     if not rows:
         return
+    if _removals_refused(shift, foreman):
+        raise ShiftStateError(SUBMITTED_NO_REMOVALS)
     worker_ids = [row.worker_id for row in rows]
 
     # `AdminActionLog` and not `AttendanceHistory`, for one reason that is worth
@@ -1787,8 +1836,25 @@ async def _replace_shift_output(db: AsyncSession, shift: Shift, work_logs, forem
     work_logs = kept
 
     res_wl = await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
-    for old_log in res_wl.scalars().all():
-        await db.delete(old_log)
+    old_logs = list(res_wl.scalars().all())
+    to_write = work_logs
+    if _removals_refused(shift, foreman):
+        # «Ш-3»: the rows already handed in stay as they are. Every one of them
+        # must be in the replay; what the replay carries beyond them is added.
+        # A lost response replayed is therefore a no-op — the ids, too, stay.
+        unmatched = Counter(_output_key(row) for row in old_logs)
+        to_write = []
+        for w in work_logs:
+            key = _output_key(w)
+            if unmatched[key]:
+                unmatched[key] -= 1
+            else:
+                to_write.append(w)
+        if +unmatched:
+            raise ShiftStateError(SUBMITTED_NO_REMOVALS)
+    else:
+        for old_log in old_logs:
+            await db.delete(old_log)
 
     # task_type arrives as an enum (WorkLogItem inherits WorkLogCreate) --
     # store .value so the column holds the same format as it does in the router.
@@ -1806,7 +1872,7 @@ async def _replace_shift_output(db: AsyncSession, shift: Shift, work_logs, forem
                 defect_reason=getattr(w, "defect_reason", None),
                 defect_stage=getattr(w, "defect_stage", None),
             )
-            for w in work_logs
+            for w in to_write
         ]
     )
     await db.flush()

@@ -221,22 +221,25 @@ class TestDeletingAReason:
         everything = await defect_service.get_defect_reasons(db, include_retired=True)
         assert "Тріщина корпусу" not in [r.code for r in everything]
 
-    async def test_records_that_name_it_keep_naming_it(self, db, make_worker, make_shift):
+    async def test_a_reason_records_name_is_refused_and_keeps_its_records(
+        self, db, make_worker, make_shift
+    ):
         """
-        The one that matters. `work_logs.defect_reason` is the chosen text and
-        not a reference, so a defect filed last month keeps the words it was
-        filed under after the dictionary entry stops existing — and every
-        report keeps counting it under those words.
+        «Ш-3» (the owner, 16.10.2026: «ничего не удаляется»). `work_logs.defect_reason`
+        is the chosen text and not a reference, so the database would let the
+        entry go; the service refuses while any record names it and points at
+        retirement, and the record keeps its words either way.
         """
         director = await make_worker("super_admin")
         foreman = await make_worker("sub_admin")
         worker = await make_worker("worker")
         shift = await make_shift(foreman, status="draft")
+        shift_id = shift.id
 
         reason = await defect_service.create_defect_reason(db, "Тріщина корпусу", director)
         db.add(
             WorkLog(
-                shift_id=shift.id,
+                shift_id=shift_id,
                 worker_id=worker.id,
                 battery_name="6СТ-190",
                 task_type="Паяння",
@@ -247,14 +250,16 @@ class TestDeletingAReason:
         )
         await db.flush()
 
-        gone = await defect_service.delete_reason(db, reason.id, director)
+        from core.errors import ConflictError
 
+        with pytest.raises(ConflictError) as exc:
+            await defect_service.delete_reason(db, reason.id, director)
+
+        assert "виведіть її з ужитку" in exc.value.detail
         stored = (
-            await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
+            await db.execute(select(WorkLog).where(WorkLog.shift_id == shift_id))
         ).scalar_one()
         assert stored.defect_reason == "Тріщина корпусу"
-        # And the director was told how many such records they were leaving.
-        assert gone["work_logs"] == 1
 
     async def test_the_journal_says_what_went(self, db, make_worker):
         from database.models import AdminActionLog

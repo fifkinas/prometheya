@@ -67,7 +67,7 @@ describe('deleting a defect reason', () => {
         expect(screen.queryByRole('button', { name: 'Вивести' })).not.toBeInTheDocument();
     });
 
-    it('promises the records keep the words they were filed under', async () => {
+    it('says only a reason no record names can go', async () => {
         renderPanel();
         await screen.findByText('Тріщина корпусу');
 
@@ -75,7 +75,7 @@ describe('deleting a defect reason', () => {
         const dialog = await screen.findByRole('dialog');
 
         expect(
-            within(dialog).getByText(/Записи браку в журналах збережуть цю причину як текст/),
+            within(dialog).getByText(/якої не названо в жодному записі браку/),
         ).toBeInTheDocument();
         // And points at the reversible half for the case that wants it.
         expect(within(dialog).getByText(/«Вивести»/)).toBeInTheDocument();

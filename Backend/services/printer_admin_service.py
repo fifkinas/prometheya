@@ -29,14 +29,14 @@ import re
 from datetime import UTC, datetime
 from typing import Protocol
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.netpolicy import FACTORY_NETWORKS
 from core.printer_registry import BUILTIN_PRINTERS, refresh_printers
-from database.models import AdminActionLog, LabelKind, PrintAgent, Printer, Worker
+from database.models import AdminActionLog, LabelKind, LabelRun, PrintAgent, Printer, Worker
 from services.print_agent_service import (
     ENROLL_TTL_SECONDS,
     agent_state,
@@ -351,7 +351,7 @@ async def update_printer(db: AsyncSession, code: str, data: PrinterPatch, actor:
 
 
 async def delete_printer(db: AsyncSession, code: str, actor: Worker) -> None:
-    """Remove a machine nothing prints on any more."""
+    """Remove a machine nothing prints on and nothing has printed on."""
     printer = await _load_printer(db, code)
 
     if code in BUILTIN_PRINTERS:
@@ -367,6 +367,22 @@ async def delete_printer(db: AsyncSession, code: str, actor: Worker) -> None:
     if users:
         names = ", ".join(f"«{k.label_uk}»" for k in users)
         raise ConflictError(f"Спочатку переназначте наклейки на інший принтер: {names}")
+
+    # «Ш-3» (the owner, 16.10.2026: «ничего не удаляется»): a machine the
+    # print history names is switched off, not deleted. `label_runs` keeps the
+    # code as text (no foreign key — models.py), so the database would let the
+    # card go; this is what stops it, and the sentence names the repair.
+    runs = int(
+        (
+            await db.execute(select(func.count(LabelRun.id)).where(LabelRun.printer_code == code))
+        ).scalar_one()
+        or 0
+    )
+    if runs:
+        raise ConflictError(
+            f"Є записи історії з принтером «{printer.label_uk}» (запусків друку: {runs}): "
+            "вимкніть його замість видалення"
+        )
 
     # Since «С-2» the PC is its own row and outlives a card: deleting the card
     # of a station printer leaves an enrolled PC where it was, on «Пристрої»,

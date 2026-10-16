@@ -1128,6 +1128,55 @@ windows in one row, seeded from the code's constants and env `SHIFT_RETENTION_DA
 CHECK per column and a singleton CHECK; its repair is still rehearsed by `check_migration_repairs.py`
 stage `[25/50]` on the real chain, because every older database passes through it.
 
+## What is never deleted (Ш, 16.10.2026)
+
+The owner, 16.10.2026: «журнал на сайте полный, абсолютно полный; ничего не удаляется; вся
+информация за всё время». The windows above are the one deliberate way a business row leaves (a
+choice somebody makes on the card, journaled); everything else follows three rules, by what the row
+is. «Ш-3» applied them site by site; no migration — where a rule needs a column the bundle owes it.
+
+- **History** — something that happened (a mark, an output line of a handed-in shift, a scan, a
+  payout, a print, a journal line). Never deleted: a correction writes a new row or a status and the
+  journal names who and why.
+- **A draft** its author has not handed in (an output line before the shift is submitted, a mark
+  before the sheet is locked) may be removed by that author, as before (fork f).
+- **A dictionary row** (a battery card, a cell, a defect reason, an instruction, a role, a printer,
+  catalogue media, an order file) is retired (`is_active` / `is_retired`) while history names it, and
+  deleted only when nothing does. A RESTRICT key refuses by itself; a name kept as text (no key) is
+  refused by the service with «Є записи історії з … : виведіть … замість видалення».
+
+**A person** is archived, never deleted: `DELETE /admin/worker/{id}` defaults to `mode=archive`,
+`mode=delete` answers 422 «Людей не видаляють — архівуйте з причиною. Архівна картка зберігає всю
+історію людини», and the hard-delete branch (which cascaded `print_logs`, `worker_photos`, badges and
+the open promotion row) left `admin_archive.py`. A duplicate registration is archived with
+`archive_reason = NULL` and the journal line «Архівовано як дубль реєстрації» — see the table under
+«Why somebody left». `delete_workers` stays in the enum and the seeded bundles and opens nothing.
+
+| Site | Kind | What it does now |
+|---|---|---|
+| `admin_archive.remove_worker` | person | archive only; `mode=delete` → 422 |
+| `director_attendance.reset_worker_attendance` / `reset_day_attendance` | history | still hard-deletes the day's `attendances` (tombstone + `attendance_history` + journal line kept; `attendance_audit` cascades) — **owed:** `attendances.voided_at TIMESTAMPTZ NULL`, `voided_by_id INTEGER NULL → workers ON DELETE SET NULL`, and every reader skipping voided rows |
+| `payments.void_payout` | history | still deletes the receipt (`paid_days` cascade; journal line kept) — **owed:** `payouts.voided_at`, `voided_by_id`, `voided_by_name`, and `uq_paid_days_worker_date` made partial on unvoided rows so the days can be paid again |
+| `foreman_service.remove_work_log`, `clear_attendance` | draft | refused on a handed-in shift by `assert_can_edit_shift` («Зміну вже здано — зміни неможливі»; a supervisor walks past `closed`, nobody past `exported`) — unchanged |
+| `foreman_service._delete_rows_the_payload_left_out`, `_replace_shift_output` (the submit replayed) | draft → history | on a draft, the whole book as before; on a handed-in shift (`exported`, or `closed` with `submitted_at` for a non-supervisor) a replay may add rows but a removal answers 409 «Зміну вже здано — виправлення робить керівник зміни»; an identical replay keeps the rows and their ids |
+| `director_batteries.delete_battery_config` | dictionary | RESTRICT from `battery_units`, `erased_labels`, `production_order_items`; refused by the service while `work_logs.battery_name` names the card (repair: «В архів») |
+| `director_cells.delete_cell` | dictionary | refused while a card is built on it, `fk_battery_configs_cell` RESTRICT — unchanged |
+| `defect_service.delete_reason` | dictionary | refused while `work_logs`, `battery_units` or `stage_events` name it as text (repair: «Вивести») |
+| `instruction_service.delete_instruction` | dictionary | nothing history-side references it; its files go with it — unchanged |
+| `catalog_media_service.remove` | dictionary | nothing references a picture or a model — unchanged |
+| `photo_service.delete_worker_photo` | dictionary | the person's current photo; no print keeps a photo — unchanged |
+| `role_service.delete_role` | dictionary | refused while a person or a post holds it, RESTRICT — unchanged |
+| `printer_admin_service.delete_printer` | dictionary | refused while a label kind points at it; refused by the service while `label_runs.printer_code` names it (repair: switch it off) |
+| `order_service.delete_file` | dictionary | allowed only while the order is in work — unchanged |
+| `production_service` «Стерти назавжди» (П-8) | label bin | stays: the tombstone in `erased_labels` is the record (Ш-4) |
+
+**Owed to the next migration bundle:** a `duplicate` literal in `ck_workers_archive_reason` (so the
+status can say «Дубль реєстрації» instead of the NULL reading «Звільнений»), and the two status
+columns above.
+
+`tests/test_worker_archive.py`, `tests/test_worker_removal.py`, `tests/test_history_rule.py`,
+`tests/test_battery_label_config.py`.
+
 ## Which roster lists a person sees (`worker_ui_settings.show_present` / `show_absent`, `b5d7f9a2c368`)
 
 Batch К, item К-N11, the persistence half (owner, 11.09.2026). F3 gave the roster's «присутні» /
