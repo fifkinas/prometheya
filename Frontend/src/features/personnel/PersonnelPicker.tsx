@@ -13,6 +13,10 @@ interface PersonnelPickerProps {
     loading: boolean;
     /** The roster's own refusal or a lost connection, said as it is. */
     failure: string | null;
+    /** «И-6d»: how many of the offered people the day's plan puts at a table. */
+    counts?: { placed: number; total: number; without: number };
+    /** The table a planned person is at, in words. */
+    seatLabel?: (seat: NonNullable<PickerGroup['people'][number]['seat']>) => string;
 }
 
 /**
@@ -30,6 +34,8 @@ export default function PersonnelPicker({
     onDone,
     loading,
     failure,
+    counts,
+    seatLabel,
 }: PersonnelPickerProps) {
     return (
         <section aria-label="Додати людину" className="flex flex-col gap-3">
@@ -42,6 +48,11 @@ export default function PersonnelPicker({
             <p className="m-0 text-xs text-ink-muted">
                 Картка стає туди, де ви востаннє клацнули на дошці, наступна — під нею.
             </p>
+            {counts && (
+                <p className="m-0 text-sm font-semibold text-ink tnum">
+                    {`Розставлено ${counts.placed} з ${counts.total}; без стола: ${counts.without}`}
+                </p>
+            )}
             <Input
                 label="Пошук за прізвищем"
                 inputSize="sm"
@@ -69,13 +80,13 @@ export default function PersonnelPicker({
                                 {group.label}
                             </h3>
                             <ul className="m-0 flex list-none flex-col gap-1 p-0">
-                                {group.people.map(({ worker, placed }) => (
+                                {group.people.map(({ worker, placed, seat }) => (
                                     <li key={worker.id}>
                                         <button
                                             type="button"
                                             disabled={placed}
                                             onClick={() => onPick(worker)}
-                                            className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-ink hover:bg-surface-hover disabled:cursor-default disabled:text-ink-subtle disabled:hover:bg-transparent md:min-h-9"
+                                            className={`flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-surface-hover disabled:cursor-default disabled:text-ink-subtle disabled:hover:bg-transparent md:min-h-9 ${seat ? 'text-ink-subtle' : 'text-ink'}`}
                                         >
                                             <Avatar
                                                 name={worker.full_name}
@@ -89,10 +100,16 @@ export default function PersonnelPicker({
                                             <span className="min-w-0 flex-1 truncate">
                                                 {shortenName(worker.full_name)}
                                             </span>
-                                            {placed && (
-                                                <span className="text-xs text-ink-subtle">
-                                                    вже на дошці
+                                            {seat ? (
+                                                <span className="truncate text-xs text-ink-subtle">
+                                                    {seatLabel ? seatLabel(seat) : 'за столом'}
                                                 </span>
+                                            ) : (
+                                                placed && (
+                                                    <span className="text-xs text-ink-subtle">
+                                                        вже на дошці
+                                                    </span>
+                                                )
                                             )}
                                         </button>
                                     </li>

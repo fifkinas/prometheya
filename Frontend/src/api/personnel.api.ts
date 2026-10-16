@@ -22,9 +22,10 @@ interface Envelope {
 
 /**
  * `person` is one worker's card; `frame` a labelled rectangle behind cards;
- * `text` a note that keeps its lines; `table` a grid of single-line cells.
+ * `text` a note that keeps its lines; `table` a grid of single-line cells;
+ * `workplace` a table of the floor with today's rule for it («И-6d»).
  */
-export const PersonnelItemKindSchema = z.enum(['person', 'frame', 'text', 'table']);
+export const PersonnelItemKindSchema = z.enum(['person', 'frame', 'text', 'table', 'workplace']);
 export type PersonnelItemKind = z.infer<typeof PersonnelItemKindSchema>;
 
 /** One payload shape for the four kinds, each key optional: a kind carries its own. */
@@ -37,6 +38,14 @@ export const PersonnelPayloadSchema = z.object({
     label: z.string().nullish(),
     text: z.string().nullish(),
     rows: z.array(z.array(z.string())).nullish(),
+    /** A table card («И-6d»): the `workplaces` row it stands for. */
+    workplace_id: z.number().int().nullish(),
+    /** Who may sit there that day, by name: up to three worker ids. */
+    people: z.array(z.number().int()).nullish(),
+    /** …or by post: post codes. Neither = «Будь-хто». */
+    posts: z.array(z.string()).nullish(),
+    /** One line on the card, up to 120 characters. */
+    note: z.string().nullish(),
 });
 export type PersonnelPayload = z.infer<typeof PersonnelPayloadSchema>;
 
@@ -59,12 +68,36 @@ export const PersonnelBoardSchema = z.object({
     items: z.array(PersonnelItemSchema),
     updated_by_name: z.string().nullable(),
     updated_at: z.string().nullable(),
+    /** A day with no plan of its own: the default's items, offered as its draft. */
+    from_default: z.boolean().optional(),
 });
 export type PersonnelBoard = z.infer<typeof PersonnelBoardSchema>;
 
+/** One table of the floor as the board's cards read it, and its box on the hall plan. */
+export const BoardTableSchema = z.object({
+    id: z.number().int(),
+    code: z.string(),
+    label_uk: z.string(),
+    station_kind: z.string().nullable(),
+    is_active: z.boolean(),
+    hall: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).nullable(),
+});
+export type BoardTable = z.infer<typeof BoardTableSchema>;
+
+export const BoardTablesSchema = z.object({
+    tables: z.array(BoardTableSchema),
+    posts: z.array(z.object({ code: z.string(), label_uk: z.string() })),
+});
+export type BoardTables = z.infer<typeof BoardTablesSchema>;
+
+const DaysSchema = z.object({ days: z.array(z.string()) });
+
+/** `null` is «Типовий план»; a date is that day's own plan. */
+const dayQuery = (day: string | null) => (day ? `?day=${day}` : '');
+
 export const personnelApi = {
-    getBoard: async (): Promise<PersonnelBoard> => {
-        const res = await api.get<Envelope>(`${BASE}/board`);
+    getBoard: async (day: string | null = null): Promise<PersonnelBoard> => {
+        const res = await api.get<Envelope>(`${BASE}/board${dayQuery(day)}`);
         return validate(PersonnelBoardSchema, res.data, 'personnel/board');
     },
 
@@ -73,8 +106,24 @@ export const personnelApi = {
      * the row; a save over an older version comes back as a 409 whose `code`
      * is `stale_version` and whose sentence names who saved last.
      */
-    saveBoard: async (version: number, items: PersonnelItem[]): Promise<PersonnelBoard> => {
-        const res = await api.put<Envelope>(`${BASE}/board`, { version, items });
+    saveBoard: async (
+        version: number,
+        items: PersonnelItem[],
+        day: string | null = null,
+    ): Promise<PersonnelBoard> => {
+        const res = await api.put<Envelope>(`${BASE}/board${dayQuery(day)}`, { version, items });
         return validate(PersonnelBoardSchema, res.data, 'personnel/board/save');
+    },
+
+    /** The days from a week back on that have a plan of their own: the strip's dots. */
+    getDays: async (): Promise<string[]> => {
+        const res = await api.get<Envelope>(`${BASE}/days`);
+        return validate(DaysSchema, res.data, 'personnel/days').days;
+    },
+
+    /** Every table, where the hall plan puts it, and the posts a card may name. */
+    getTables: async (): Promise<BoardTables> => {
+        const res = await api.get<Envelope>(`${BASE}/tables`);
+        return validate(BoardTablesSchema, res.data, 'personnel/tables');
     },
 };

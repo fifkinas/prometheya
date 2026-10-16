@@ -12,9 +12,12 @@ import {
     type PersonnelItem,
 } from '@/api/personnel.api';
 import { personnelKeys } from '@/api/queryKeys';
-import { Button, FullScreenLoader, Skeleton } from '@/components/ui';
+import { Button, FullScreenLoader, Skeleton, useConfirm } from '@/components/ui';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
-import { resolveAttendanceStatus } from '@/features/control-panel/sections/director.utils';
+import {
+    resolveAttendanceStatus,
+    shortenName,
+} from '@/features/control-panel/sections/director.utils';
 import { kyivDayClock } from '@/features/control-panel/sections/production/kyivClock';
 import HallCanvas from '@/features/hall/HallCanvas';
 import {
@@ -38,6 +41,10 @@ import PersonnelInspector from './PersonnelInspector';
 import PersonnelPicker from './PersonnelPicker';
 import {
     attendanceLine,
+    cardsFromHall,
+    dayLabel,
+    dayWords,
+    dropPerson,
     firstPlaceIn,
     frameCounts,
     makeFrame,
@@ -45,7 +52,11 @@ import {
     makeText,
     pickerGroups,
     placePerson,
+    rosterCounts,
+    ruleChip,
+    seatedAt,
     SIZES,
+    stripDays,
 } from './personnelCodes';
 
 /** The server's own refusal (`personnel.BOARD_REFUSAL`), said before a request is made. */
@@ -114,7 +125,7 @@ export default function PersonnelBoard({ embedded = false, onOpenCard }: BoardPr
     // Rank 5 and up hold the roster's right by the bundle rule; a custom bundle
     // without it gets the board without the marks rather than a 403 a minute.
     return (
-        <BoardScreen
+        <DayBoard
             seesAttendance={permissions.includes('view_all_logs')}
             embedded={embedded}
             {...(onOpenCard && { onOpenCard })}
@@ -122,33 +133,68 @@ export default function PersonnelBoard({ embedded = false, onOpenCard }: BoardPr
     );
 }
 
-function BoardScreen({
-    seesAttendance,
-    embedded,
-    onOpenCard,
-}: {
+/**
+ * The day on screen («И-6d»): «Типовий план» (`null`) or a date. Opens on
+ * today — the day the floor is running on. Each day is its own document, so
+ * the screen under the strip is mounted afresh for each: the autosave of the
+ * day being left sends what waits for THAT day as it goes.
+ */
+function DayBoard(props: {
     seesAttendance: boolean;
     embedded: boolean;
     onOpenCard?: (workerId: number) => void;
 }) {
+    const [day, setDay] = useState<string | null>(() => todayKyivISO());
+    return <BoardScreen key={day ?? 'default'} {...props} day={day} onDay={setDay} />;
+}
+
+function BoardScreen({
+    seesAttendance,
+    embedded,
+    onOpenCard,
+    day,
+    onDay,
+}: {
+    seesAttendance: boolean;
+    embedded: boolean;
+    onOpenCard?: (workerId: number) => void;
+    day: string | null;
+    onDay: (day: string | null) => void;
+}) {
     const queryClient = useQueryClient();
+    const confirm = useConfirm();
     const board = useQuery({
-        queryKey: personnelKeys.board(),
-        queryFn: () => personnelApi.getBoard(),
+        queryKey: personnelKeys.board(day),
+        queryFn: () => personnelApi.getBoard(day),
         refetchInterval: 30_000,
+    });
+    const days = useQuery({
+        queryKey: personnelKeys.days(),
+        queryFn: () => personnelApi.getDays(),
+        refetchInterval: 60_000,
+    });
+    const tables = useQuery({
+        queryKey: personnelKeys.tables(),
+        queryFn: () => personnelApi.getTables(),
+        staleTime: 60_000,
     });
     const roster = useStaffQuery();
     const postLabel = useSpecLabels();
     // The roster's own «Показати чернетки», read and never written here: a
     // draft mark reads on the board exactly as it reads on «Персонал та явка».
     const [showDrafts] = usePersistentState<boolean>('director_show_drafts', false);
-    const day = todayKyivISO();
+    const today = todayKyivISO();
+    // Today's marks belong on today's plan and on the default, which is what
+    // today runs on until it has its own; on another day they would describe
+    // a shift the plan is not about.
     const marks = useQuery({
-        queryKey: personnelKeys.attendance(day, showDrafts),
-        queryFn: () => directorApi.getLiveAttendance(day, showDrafts),
-        enabled: seesAttendance,
+        queryKey: personnelKeys.attendance(today, showDrafts),
+        queryFn: () => directorApi.getLiveAttendance(today, showDrafts),
+        enabled: seesAttendance && (day === null || day === today),
         refetchInterval: ATTENDANCE_POLL_MS,
     });
+    /** What «Скинути день», «Зберегти як типовий» and «Взяти столи» did, in words. */
+    const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
 
     const [draft, setDraft] = useState<Draft | null>(null);
     const [status, setStatus] = useState<SaveStatus>({ kind: 'clean' });
@@ -165,9 +211,13 @@ function BoardScreen({
 
     const [autosave] = useState(() =>
         createAutosave({
-            save: (version, items) => personnelApi.saveBoard(version, items),
+            save: (version, items) => personnelApi.saveBoard(version, items, day),
             onSaved: (saved) => {
-                queryClient.setQueryData(personnelKeys.board(), saved);
+                queryClient.setQueryData(personnelKeys.board(day), saved);
+                // A day's first save makes it a day of its own: its dot.
+                if (saved.version === 1) {
+                    void queryClient.invalidateQueries({ queryKey: personnelKeys.days() });
+                }
                 // The screen keeps its own list: the server's cleaned copy
                 // would take a trailing space from under a cursor mid-word.
                 setDraft((current) => (current ? { ...current, base: saved.version } : current));
@@ -242,6 +292,19 @@ function BoardScreen({
         [marks.data],
     );
     const counts = useMemo(() => frameCounts(items), [items]);
+    const seats = useMemo(() => seatedAt(items), [items]);
+    const tablesById = useMemo(
+        () => new Map((tables.data?.tables ?? []).map((table) => [table.id, table])),
+        [tables.data],
+    );
+    const nameOf = (id: number) => {
+        const member = rosterById.get(id);
+        return member ? shortenName(member.full_name) : undefined;
+    };
+    const fromHall = useMemo(
+        () => (tables.data ? cardsFromHall(tables.data.tables, items) : []),
+        [tables.data, items],
+    );
     const selected = items.find((item) => item.id === selectedId) ?? null;
     const memberOf = (item: PersonnelItem) =>
         typeof item.payload.worker_id === 'number'
@@ -271,8 +334,14 @@ function BoardScreen({
         if (frameItem?.kind === 'frame') setPoint(firstPlaceIn(frameItem));
     };
 
+    // A person card let go may land on a table card or leave one («И-6d»);
+    // every other change is the item as it now stands.
     const patch = (item: PersonnelItem) =>
-        change((current) => current.map((existing) => (existing.id === item.id ? item : existing)));
+        change((current) =>
+            item.kind === 'person'
+                ? dropPerson(current, item)
+                : current.map((existing) => (existing.id === item.id ? item : existing)),
+        );
     const remove = (id: string) => {
         change((current) => current.filter((item) => item.id !== id));
         setSelectedId(null);
@@ -303,6 +372,74 @@ function BoardScreen({
         setSelectedId(made.id);
         // A new frame is where the brigade goes next.
         if (made.kind === 'frame') setPoint(firstPlaceIn(made));
+    };
+
+    /** «Взяти столи з плану залу»: a card for every table on, where the hall puts it. */
+    const takeHall = () => {
+        if (fromHall.length === 0) return;
+        const made = fromHall;
+        change((current) => [...current, ...made]);
+        setCamera(null);
+        setNote({ text: `Додано столів: ${made.length}`, failed: false });
+    };
+
+    const freshDefault = () =>
+        queryClient.fetchQuery({
+            queryKey: personnelKeys.board(null),
+            queryFn: () => personnelApi.getBoard(null),
+            staleTime: 0,
+        });
+
+    /** «Скинути день до типового»: the day's items become the default's. */
+    const resetDay = async () => {
+        if (day === null) return;
+        const yes = await confirm({
+            title: `Скинути план на ${dayWords(day)} до типового?`,
+            message:
+                'Усе, що змінено на цей день, зникне: дошка не зберігає попередніх версій. Типовий план не зміниться.',
+            confirmLabel: 'Скинути день',
+            danger: true,
+        });
+        if (!yes) return;
+        try {
+            const fresh = await freshDefault();
+            change(() => fresh.items);
+            setSelectedId(null);
+            setCamera(null);
+            setNote({ text: `План на ${dayWords(day)} тепер такий, як типовий`, failed: false });
+        } catch (error) {
+            setNote({
+                text: `Типовий план не прочитано: ${stationErrorText(error)}`,
+                failed: true,
+            });
+        }
+    };
+
+    /** «Зберегти як типовий»: the default's items become this day's. */
+    const promoteDay = async () => {
+        if (day === null) return;
+        const yes = await confirm({
+            title: `Зробити план на ${dayWords(day)} типовим?`,
+            message:
+                'Типовий план заміниться цим, і його попередній вигляд не збережеться. Дні, що мають свій план, не зміняться.',
+            confirmLabel: 'Зберегти як типовий',
+            danger: true,
+        });
+        if (!yes) return;
+        try {
+            const fresh = await freshDefault();
+            const saved = await personnelApi.saveBoard(fresh.version, items, null);
+            queryClient.setQueryData(personnelKeys.board(null), saved);
+            setNote({
+                text: `Типовий план тепер такий, як план на ${dayWords(day)}`,
+                failed: false,
+            });
+        } catch (error) {
+            setNote({
+                text: `Типовий план не збережено: ${stationErrorText(error)}`,
+                failed: true,
+            });
+        }
     };
 
     const reloadNewer = async () => {
@@ -357,6 +494,10 @@ function BoardScreen({
             onDone={closePanel}
             loading={roster.isLoading}
             failure={roster.isError ? stationErrorText(roster.error) : null}
+            counts={rosterCounts(roster.data ?? [], items)}
+            seatLabel={(seat) =>
+                `за столом «${tablesById.get(seat.payload.workplace_id ?? -1)?.label_uk ?? '…'}»`
+            }
         />
     ) : selected ? (
         <PersonnelInspector
@@ -369,12 +510,84 @@ function BoardScreen({
             onRestack={(id, where) => change((current) => restack(current, id, where))}
             onDone={closePanel}
             {...(onOpenCard && { onOpenCard })}
+            tables={tables.data}
+            roster={roster.data ?? []}
+            seats={seats}
         />
     ) : null;
 
     const saveLine = <SaveLine status={status} doc={doc} onRetry={() => autosave.flush()} />;
     return (
         <Page embedded={embedded} status={embedded ? undefined : saveLine}>
+            {/* «И-6d»: which plan is on screen. A dot marks a day with a plan
+                of its own; every other day runs on «Типовий план». */}
+            <nav
+                aria-label="День плану"
+                className="flex flex-wrap items-center gap-1 border-b border-line px-4 py-2"
+            >
+                <DayButton active={day === null} onClick={() => onDay(null)}>
+                    Типовий план
+                </DayButton>
+                {stripDays(today).map((date) => (
+                    <DayButton key={date} active={day === date} onClick={() => onDay(date)}>
+                        {dayLabel(date, today)}
+                        {days.data?.includes(date) && (
+                            <>
+                                <span
+                                    aria-hidden="true"
+                                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+                                />
+                                <span className="sr-only">, має свій план</span>
+                            </>
+                        )}
+                    </DayButton>
+                ))}
+                <label className="ml-1 flex items-center gap-2 text-xs text-ink-muted">
+                    Інший день
+                    <input
+                        type="date"
+                        value={day ?? ''}
+                        onChange={(e) => {
+                            if (e.target.value) onDay(e.target.value);
+                        }}
+                        className="min-h-11 rounded-md border border-line bg-surface px-2 text-sm text-ink md:min-h-8"
+                    />
+                </label>
+                {day !== null && (
+                    <span className="ml-auto flex flex-wrap gap-2">
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={stale || doc.from_default === true || doc.version === 0}
+                            title={
+                                doc.from_default
+                                    ? 'Цей день і так іде за типовим планом'
+                                    : undefined
+                            }
+                            onClick={() => void resetDay()}
+                        >
+                            Скинути день до типового
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={stale}
+                            onClick={() => void promoteDay()}
+                        >
+                            Зберегти як типовий
+                        </Button>
+                    </span>
+                )}
+            </nav>
+            {note && (
+                <p
+                    role={note.failed ? 'alert' : 'status'}
+                    className={`m-0 border-b border-line px-4 py-2 text-sm ${note.failed ? 'text-danger' : 'text-ink-muted'}`}
+                >
+                    {note.text}
+                </p>
+            )}
+
             <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
                 <Button
                     size="sm"
@@ -410,6 +623,19 @@ function BoardScreen({
                     onClick={() => addDrawn(makeFrame)}
                 >
                     Рамка
+                </Button>
+                <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={stale || fromHall.length === 0}
+                    title={
+                        tables.data && fromHall.length === 0
+                            ? 'Усі ввімкнені столи вже на дошці'
+                            : undefined
+                    }
+                    onClick={takeHall}
+                >
+                    Взяти столи з плану залу
                 </Button>
                 {marks.isError && (
                     <span className="text-xs text-danger">
@@ -461,6 +687,17 @@ function BoardScreen({
                                     postLabel={postLabel}
                                     attendance={lineOf(item, member)}
                                     count={counts.get(item.id)}
+                                    table={
+                                        item.kind === 'workplace'
+                                            ? tablesById.get(item.payload.workplace_id ?? -1)
+                                            : undefined
+                                    }
+                                    tablesLoaded={tables.isSuccess}
+                                    chip={
+                                        item.kind === 'workplace'
+                                            ? ruleChip(item, nameOf, postLabel)
+                                            : undefined
+                                    }
                                 />
                             );
                         }}
@@ -510,8 +747,10 @@ function BoardScreen({
                         <p className="m-0 text-sm text-ink-muted">
                             Клацніть на порожньому місці або на рамці — туди стане наступна картка.
                             Тягніть картку, щоб пересунути, квадрат у куті — щоб змінити розмір.
-                            Рамка рахує людей, чиї картки стоять у ній. Стрілки пересувають вибране,
-                            Delete прибирає його з дошки. Дошка зберігається сама.
+                            Рамка рахує людей, чиї картки стоять у ній. Картка людини, кинута на
+                            стіл, закріплює стіл за нею; станція тоді пускає лише її. Стрілки
+                            пересувають вибране, Delete прибирає його з дошки. Дошка зберігається
+                            сама.
                         </p>
                     )}
                 </aside>
@@ -588,6 +827,9 @@ function SaveLine({
         case 'stale':
             return <span className="text-danger">Не збережено</span>;
         case 'clean':
+            if (doc.from_default) {
+                return <>Цей день іде за типовим планом — перша зміна збереже його окремо</>;
+            }
             if (doc.version === 0 || !doc.updated_at) {
                 return <>Зберігається сама після кожної зміни</>;
             }
@@ -598,4 +840,30 @@ function SaveLine({
                 </>
             );
     }
+}
+
+/** One day on the strip: pressed while it is the plan on screen. */
+function DayButton({
+    active,
+    onClick,
+    children,
+}: {
+    active: boolean;
+    onClick: () => void;
+    children: ReactNode;
+}) {
+    return (
+        <button
+            type="button"
+            aria-pressed={active}
+            onClick={onClick}
+            className={`inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm md:min-h-8 ${
+                active
+                    ? 'bg-accent font-semibold text-on-accent'
+                    : 'text-ink-muted hover:bg-surface-hover hover:text-ink'
+            }`}
+        >
+            {children}
+        </button>
+    );
 }

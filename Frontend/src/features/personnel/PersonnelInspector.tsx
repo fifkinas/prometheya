@@ -1,11 +1,12 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowDownToLine, ArrowUpToLine, IdCard, Trash2 } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
-import type { PersonnelItem } from '@/api/personnel.api';
+import type { BoardTables, PersonnelItem } from '@/api/personnel.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
-import { Avatar, Button, Input } from '@/components/ui';
+import { Avatar, Button, Input, Select } from '@/components/ui';
+import { shortenName } from '@/features/control-panel/sections/director.utils';
 import {
     addColumn,
     addRow,
@@ -14,12 +15,14 @@ import {
     canRemoveColumn,
     canRemoveRow,
     LABEL_MAX,
+    PEOPLE_MAX,
     removeColumn,
     removeRow,
     setCell,
     CELL_MAX,
     TABLE_CAPS,
     TEXT_MAX,
+    WORKPLACE_NOTE_MAX,
 } from './personnelCodes';
 
 const KIND_WORDS: Record<PersonnelItem['kind'], string> = {
@@ -27,6 +30,7 @@ const KIND_WORDS: Record<PersonnelItem['kind'], string> = {
     text: 'Текст',
     table: 'Таблиця',
     frame: 'Рамка',
+    workplace: 'Стіл',
 };
 
 const TEXTAREA =
@@ -52,6 +56,12 @@ interface PersonnelInspectorProps {
      * the button is a link back through `?worker=`.
      */
     onOpenCard?: (workerId: number) => void;
+    /** «И-6d»: the tables and posts a table card names, once read. */
+    tables?: BoardTables | undefined;
+    /** The people a table card may name, in the picker's order. */
+    roster?: readonly StaffMember[];
+    /** Which table card each person is planned at, so nobody is put on two. */
+    seats?: ReadonlyMap<number, PersonnelItem>;
 }
 
 /**
@@ -98,6 +108,7 @@ export default function PersonnelInspector(props: PersonnelInspectorProps) {
             {item.kind === 'text' && <TextSection {...props} />}
             {item.kind === 'table' && <TableSection {...props} />}
             {item.kind === 'frame' && <FrameSection {...props} />}
+            {item.kind === 'workplace' && <WorkplaceSection key={item.id} {...props} />}
 
             <Button
                 variant="outline"
@@ -271,3 +282,180 @@ function FrameSection({ item, onPatch }: PersonnelInspectorProps) {
         />
     );
 }
+
+type Who = 'anyone' | 'posts' | 'people';
+
+/**
+ * «Хто може сісти» for a table card («И-6d»): anybody, the posts ticked, or
+ * up to three people by name. The same fields a drop of a person card sets,
+ * in words; switching the choice clears the other list, so a card states one
+ * rule a person reads at a glance.
+ */
+function WorkplaceSection({ item, onPatch, tables, roster = [], seats }: PersonnelInspectorProps) {
+    const p = item.payload;
+    const people = p.people ?? [];
+    const posts = p.posts ?? [];
+    const [who, setWho] = useState<Who>(
+        people.length > 0 ? 'people' : posts.length > 0 ? 'posts' : 'anyone',
+    );
+    const table = tables?.tables.find((row) => row.id === p.workplace_id);
+    const byId = new Map(roster.map((worker) => [worker.id, worker]));
+    const put = (payload: Partial<PersonnelItem['payload']>) =>
+        onPatch({ ...item, payload: { ...p, ...payload } });
+
+    const choose = (next: Who) => {
+        setWho(next);
+        const cleared: Partial<PersonnelItem['payload']> = {};
+        if (next !== 'people' && people.length > 0) cleared.people = [];
+        if (next !== 'posts' && posts.length > 0) cleared.posts = [];
+        if (Object.keys(cleared).length > 0) put(cleared);
+    };
+
+    const offered = roster
+        .filter((worker) => !worker.is_external && !worker.is_hidden)
+        .filter((worker) => !people.includes(worker.id))
+        .map((worker) => {
+            const seat = seats?.get(worker.id);
+            const elsewhere = seat !== undefined && seat.id !== item.id;
+            const at = elsewhere
+                ? tables?.tables.find((row) => row.id === seat.payload.workplace_id)
+                : undefined;
+            return {
+                value: worker.id,
+                label: elsewhere
+                    ? `${shortenName(worker.full_name)} — за столом «${at?.label_uk ?? '…'}»`
+                    : shortenName(worker.full_name),
+                disabled: elsewhere,
+            };
+        });
+
+    return (
+        <div className="flex flex-col gap-4">
+            <div>
+                <p className="m-0 text-base font-semibold text-ink">
+                    {table?.label_uk ?? (tables ? 'Стола немає' : '…')}
+                </p>
+                {table && <p className="m-0 font-mono text-xs text-ink-subtle">{table.code}</p>}
+                {table && !table.is_active && (
+                    <p className="m-0 text-sm text-ink-muted">
+                        Стіл вимкнено: станція за ним не приймає сканів, доки його не ввімкнуть на
+                        «Столи».
+                    </p>
+                )}
+            </div>
+
+            <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+                <legend className="mb-1 pl-2 overline">Хто може сісти</legend>
+                {WHO_CHOICES.map(([value, label]) => (
+                    <label
+                        key={value}
+                        className="flex min-h-11 items-center gap-2 text-sm text-ink md:min-h-8"
+                    >
+                        <input
+                            type="radio"
+                            name={`who-${item.id}`}
+                            checked={who === value}
+                            onChange={() => choose(value)}
+                        />
+                        {label}
+                    </label>
+                ))}
+            </fieldset>
+
+            {who === 'posts' && (
+                <div className="flex flex-col gap-1">
+                    {(tables?.posts ?? []).map((post) => (
+                        <label
+                            key={post.code}
+                            className="flex min-h-11 items-center gap-2 text-sm text-ink md:min-h-8"
+                        >
+                            <input
+                                type="checkbox"
+                                checked={posts.includes(post.code)}
+                                onChange={(e) =>
+                                    put({
+                                        posts: e.target.checked
+                                            ? [...posts, post.code]
+                                            : posts.filter((code) => code !== post.code),
+                                    })
+                                }
+                            />
+                            {post.label_uk}
+                        </label>
+                    ))}
+                    {posts.length === 0 && (
+                        <p className="m-0 text-xs text-ink-muted">
+                            Поки не позначено жодної посади, за стіл може сісти будь-хто.
+                        </p>
+                    )}
+                </div>
+            )}
+
+            {who === 'people' && (
+                <div className="flex flex-col gap-2">
+                    <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                        {people.map((id) => {
+                            const worker = byId.get(id);
+                            return (
+                                <li key={id} className="flex items-center gap-2 text-sm text-ink">
+                                    <span className="min-w-0 flex-1 truncate">
+                                        {worker ? worker.full_name : `Картка №${id}`}
+                                    </span>
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() =>
+                                            put({ people: people.filter((other) => other !== id) })
+                                        }
+                                    >
+                                        Прибрати зі стола
+                                    </Button>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                    {people.length < PEOPLE_MAX ? (
+                        <Select
+                            label="Додати людину до стола"
+                            selectSize="sm"
+                            value=""
+                            placeholder="Оберіть людину"
+                            options={offered}
+                            onChange={(e) => {
+                                const id = Number(e.target.value);
+                                if (id) put({ people: [...people, id], posts: [] });
+                            }}
+                        />
+                    ) : (
+                        <p className="m-0 text-xs text-ink-muted">
+                            За столом щонайбільше {PEOPLE_MAX} людини.
+                        </p>
+                    )}
+                    {people.length === 0 && (
+                        <p className="m-0 text-xs text-ink-muted">
+                            Поки нікого не додано, за стіл може сісти будь-хто. Можна й перетягнути
+                            картку людини на стіл.
+                        </p>
+                    )}
+                </div>
+            )}
+
+            <Input
+                label="Примітка"
+                value={p.note ?? ''}
+                maxLength={WORKPLACE_NOTE_MAX}
+                onChange={(e) => put({ note: e.target.value })}
+            />
+            <p className="m-0 text-xs text-ink-muted">
+                Станція пускає за цей стіл лише тих, кого тут названо. Пересадити може керівник
+                зміни — з панелі або з цього плану.
+            </p>
+        </div>
+    );
+}
+
+const WHO_CHOICES: readonly (readonly [Who, string])[] = [
+    ['anyone', 'Будь-хто'],
+    ['posts', 'Посади…'],
+    ['people', 'Люди…'],
+];

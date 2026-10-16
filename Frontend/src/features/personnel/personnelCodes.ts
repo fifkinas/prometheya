@@ -1,10 +1,11 @@
 import type { StaffMember } from '@/api/admin.api';
-import type { PersonnelItem, PersonnelItemKind } from '@/api/personnel.api';
+import type { BoardTable, PersonnelItem, PersonnelItemKind } from '@/api/personnel.api';
 import {
     formatTime,
     type AttendanceStatus,
 } from '@/features/control-panel/sections/director.utils';
 import { GRID, newItemId, snap, SNAP } from '@/features/hall/hallCodes';
+import { daysBeforeISO } from '@/lib/date';
 import { compareWorkers } from '@/lib/roles';
 
 /**
@@ -21,6 +22,9 @@ export const LABEL_MAX = 60;
 export const TABLE_MAX_ROWS = 20;
 export const TABLE_MAX_COLS = 10;
 export const CELL_MAX = 200;
+/** A table card («И-6d»): up to three people, a one-line note. */
+export const PEOPLE_MAX = 3;
+export const WORKPLACE_NOTE_MAX = 120;
 
 /** The table caps as the server words them. */
 export const TABLE_CAPS = 'Таблиця — до 20 рядків і 10 стовпців, комірка до 200 знаків';
@@ -35,6 +39,8 @@ export const SIZES: Readonly<Record<PersonnelItemKind, { w: number; h: number }>
     text: { w: 6 * GRID, h: 3 * GRID },
     table: { w: 8 * GRID, h: 4 * GRID },
     frame: { w: 12 * GRID, h: 8 * GRID },
+    // A header with the table's name, one person card's slot, the rule's chip.
+    workplace: { w: 5 * GRID, h: 5 * GRID },
 };
 
 const topZ = (items: readonly PersonnelItem[]) => Math.max(0, ...items.map((item) => item.z)) + 1;
@@ -183,6 +189,213 @@ export function attendanceLine(status: AttendanceStatus, isManagement = false): 
     };
 }
 
+// =============================================================================
+// «И-6d»: the table cards and the day plan
+// =============================================================================
+
+/** The header a table card keeps above its first slot. */
+const SLOT_TOP = GRID;
+/** One slot: a person card and the gap under it. */
+const SLOT_STEP = SIZES.person.h + SNAP;
+/** The chip's line under the last slot. */
+const CHIP_H = GRID;
+
+/** Where the n-th person card dropped on a table card stands. */
+export function slotFor(table: PersonnelItem, index: number): { x: number; y: number } {
+    return {
+        x: table.x + Math.round((table.w - SIZES.person.w) / 2),
+        y: table.y + SLOT_TOP + index * SLOT_STEP,
+    };
+}
+
+/** A table card tall enough for this many people (at least one slot). */
+export function heightFor(people: number): number {
+    return SLOT_TOP + Math.max(1, people) * SLOT_STEP + CHIP_H - SNAP;
+}
+
+const peopleOf = (item: PersonnelItem): number[] => item.payload.people ?? [];
+
+/**
+ * A person card let go on the board: the table rule follows the drop.
+ *
+ * Dropped on a table card that has room, the person joins its `people` and
+ * the card snaps into the next slot; a table that had a post rule becomes a
+ * table for named people, since a drop names one. Dragged off the table he was
+ * on, he leaves its `people`. A nudge inside his own table changes nothing.
+ * The rule is the card's data from here on: moving the TABLE card afterwards
+ * never changes it.
+ */
+export function dropPerson(items: readonly PersonnelItem[], moved: PersonnelItem): PersonnelItem[] {
+    const workerId = moved.payload.worker_id;
+    const replaced = () => items.map((item) => (item.id === moved.id ? moved : item));
+    if (moved.kind !== 'person' || typeof workerId !== 'number') return replaced();
+    const tables = items.filter((item) => item.kind === 'workplace');
+    const before = tables.find((table) => peopleOf(table).includes(workerId));
+    const target = tables.filter((table) => insideFrame(table, moved)).sort((a, b) => b.z - a.z)[0];
+    if (target !== undefined && target.id === before?.id) return replaced();
+
+    const joins = target !== undefined && peopleOf(target).length < PEOPLE_MAX;
+    let placed = moved;
+    const next = items.map((item) => {
+        if (item.id === before?.id) {
+            return {
+                ...item,
+                payload: {
+                    ...item.payload,
+                    people: peopleOf(item).filter((id) => id !== workerId),
+                },
+            };
+        }
+        if (joins && item.id === target.id) {
+            const people = [...peopleOf(item), workerId];
+            placed = {
+                ...moved,
+                ...slotFor(item, people.length - 1),
+                z: Math.max(moved.z, item.z + 1),
+            };
+            return {
+                ...item,
+                h: Math.max(item.h, heightFor(people.length)),
+                payload: { ...item.payload, people, posts: [] },
+            };
+        }
+        return item;
+    });
+    return next.map((item) => (item.id === moved.id ? placed : item));
+}
+
+/** The rule a table card states, in the words of its chip. */
+export function ruleChip(
+    item: PersonnelItem,
+    nameOf: (workerId: number) => string | undefined,
+    postLabel: (code: string) => string,
+): string {
+    const people = peopleOf(item);
+    if (people.length > 0) {
+        return `Закріплено: ${people.map((id) => nameOf(id) ?? `№${id}`).join(', ')}`;
+    }
+    const posts = item.payload.posts ?? [];
+    if (posts.length > 0) return `Лише: ${posts.map(postLabel).join(', ')}`;
+    return 'Будь-хто';
+}
+
+/** Which table every person is planned at: worker id → the table card. */
+export function seatedAt(items: readonly PersonnelItem[]): Map<number, PersonnelItem> {
+    const seats = new Map<number, PersonnelItem>();
+    for (const item of items) {
+        if (item.kind !== 'workplace') continue;
+        for (const id of peopleOf(item)) seats.set(id, item);
+    }
+    return seats;
+}
+
+/** A table card for one table, at a point, with nobody on it yet. */
+export function makeWorkplace(
+    tableId: number,
+    x: number,
+    y: number,
+    items: readonly PersonnelItem[],
+): PersonnelItem {
+    return {
+        id: newItemId('workplace', items),
+        kind: 'workplace',
+        x: snap(x),
+        y: snap(y),
+        ...SIZES.workplace,
+        // Under the person cards, which snap into it; above the frames, which
+        // `drawingOrder` keeps at the bottom whatever their `z`.
+        z: Math.min(0, ...items.map((item) => item.z)) - 1,
+        payload: { workplace_id: tableId, people: [], posts: [], note: null },
+    };
+}
+
+/**
+ * How far apart the hall's tables stand on the board. A hall table is one
+ * 40 px cell and its neighbour the next cell; a board card is five cells
+ * square, so the hall's layout is spread six times — a cell of air between
+ * two neighbours.
+ */
+export const HALL_SPREAD = 6;
+
+/**
+ * «Взяти столи з плану залу»: a card for every table that is on and not on
+ * the board yet, where the hall plan puts it, spread to the board's scale and
+ * set to the right of whatever the board already holds. A table the hall does
+ * not place goes in a row under them, in the floor's own order.
+ */
+export function cardsFromHall(
+    tables: readonly BoardTable[],
+    items: readonly PersonnelItem[],
+): PersonnelItem[] {
+    const onBoard = new Set(
+        items.filter((item) => item.kind === 'workplace').map((item) => item.payload.workplace_id),
+    );
+    const wanted = tables.filter((table) => table.is_active && !onBoard.has(table.id));
+    if (wanted.length === 0) return [];
+    const right =
+        items.length > 0 ? Math.max(...items.map((item) => item.x + item.w)) + 2 * GRID : 0;
+    const top = items.length > 0 ? Math.min(...items.map((item) => item.y)) : 0;
+    const made: PersonnelItem[] = [];
+    let bottom = top;
+    for (const table of wanted) {
+        if (!table.hall) continue;
+        const card = makeWorkplace(
+            table.id,
+            right + table.hall.x * HALL_SPREAD,
+            top + table.hall.y * HALL_SPREAD,
+            [...items, ...made],
+        );
+        made.push(card);
+        bottom = Math.max(bottom, card.y + card.h);
+    }
+    const rowY = made.length > 0 ? bottom + 2 * GRID : top;
+    wanted
+        .filter((table) => !table.hall)
+        .forEach((table, column) => {
+            made.push(
+                makeWorkplace(table.id, right + column * (SIZES.workplace.w + GRID), rowY, [
+                    ...items,
+                    ...made,
+                ]),
+            );
+        });
+    return made;
+}
+
+/** «Розставлено N з M; без стола: K» over the people the picker offers. */
+export function rosterCounts(
+    roster: readonly StaffMember[],
+    items: readonly PersonnelItem[],
+): { placed: number; total: number; without: number } {
+    const seats = seatedAt(items);
+    const people = roster.filter((worker) => !worker.is_external && !worker.is_hidden);
+    const placed = people.filter((worker) => seats.has(worker.id)).length;
+    return { placed, total: people.length, without: people.length - placed };
+}
+
+/** The strip's days: today and the seven after it. */
+export function stripDays(today: string): string[] {
+    return Array.from({ length: 8 }, (_, n) => daysBeforeISO(today, -n));
+}
+
+const WEEKDAYS = ['Нд', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+
+/** «Сьогодні», «Завтра», or «Пт 17.10» — a day as the strip names it. */
+export function dayLabel(day: string, today: string): string {
+    if (day === today) return 'Сьогодні';
+    if (day === daysBeforeISO(today, -1)) return 'Завтра';
+    const [y, m, d] = day.split('-').map(Number);
+    if (!y || !m || !d) return day;
+    const weekday = WEEKDAYS[new Date(Date.UTC(y, m - 1, d, 12)).getUTCDay()] ?? '';
+    return `${weekday} ${String(d).padStart(2, '0')}.${String(m).padStart(2, '0')}`;
+}
+
+/** «17.10.2026», for the confirms. */
+export function dayWords(day: string): string {
+    const [y, m, d] = day.split('-');
+    return y && m && d ? `${d}.${m}.${y}` : day;
+}
+
 /** The worker ids that already have a card. */
 export function placedIds(items: readonly PersonnelItem[]): Set<number> {
     const ids = new Set<number>();
@@ -198,6 +411,8 @@ export interface PickerPerson {
     worker: StaffMember;
     /** Already on the board: shown muted, never offered twice. */
     placed: boolean;
+    /** The table card he is planned at that day («И-6d»), or null: drawn grey. */
+    seat: PersonnelItem | null;
 }
 
 export interface PickerGroup {
@@ -221,6 +436,7 @@ export function pickerGroups(
     query = '',
 ): PickerGroup[] {
     const placed = placedIds(items);
+    const seats = seatedAt(items);
     const needle = query.trim().toLocaleLowerCase('uk');
     const people = roster
         .filter((worker) => !worker.is_external && !worker.is_hidden)
@@ -237,7 +453,11 @@ export function pickerGroups(
             byLabel.set(label, group);
             groups.push(group);
         }
-        group.people.push({ worker, placed: placed.has(worker.id) });
+        group.people.push({
+            worker,
+            placed: placed.has(worker.id),
+            seat: seats.get(worker.id) ?? null,
+        });
     }
     return groups;
 }

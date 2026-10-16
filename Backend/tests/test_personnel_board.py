@@ -482,3 +482,73 @@ async def test_the_hall_refuses_a_person_card(client, db, make_worker, auth_cook
     assert resp.json()["detail"] == (
         "Елемент №1 схеми має неправильну будову: невідомий вид «person»."
     )
+
+
+# --------------------------------------------------------------------------
+# Days («И-6d»): a day reads as the default until its first save
+# --------------------------------------------------------------------------
+
+
+async def test_a_day_without_its_own_plan_reads_as_the_default_at_version_0(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    await client.put(API, json={"version": 0, "items": [FRAME, NOTE]}, headers=auth_cookie(lead))
+
+    resp = await client.get(f"{API}?day=2026-11-02", headers=auth_cookie(lead))
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["key"] == "personnel_2026_11_02"
+    assert data["version"] == 0
+    assert data["from_default"] is True
+    assert [item["id"] for item in data["items"]] == ["f-1", "t-1"]
+
+
+async def test_a_day_s_first_save_makes_it_its_own_and_leaves_the_default(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    await client.put(API, json={"version": 0, "items": [FRAME]}, headers=auth_cookie(lead))
+
+    day = await client.put(
+        f"{API}?day=2026-11-02", json={"version": 0, "items": [NOTE]}, headers=auth_cookie(lead)
+    )
+    default = (await client.get(API, headers=auth_cookie(lead))).json()["data"]
+    again = (await client.get(f"{API}?day=2026-11-02", headers=auth_cookie(lead))).json()["data"]
+
+    assert day.status_code == 200, day.text
+    assert day.json()["data"]["key"] == "personnel_2026_11_02"
+    assert day.json()["data"]["version"] == 1
+    assert [item["id"] for item in default["items"]] == ["f-1"]
+    assert [item["id"] for item in again["items"]] == ["t-1"]
+    assert "from_default" not in again
+    assert await board_journal(db, lead.full_name) == [
+        "Змінив дошку розподілу персоналу: версія 1, людей 0, рамок 1, текстів 0, таблиць 0",
+        "Змінив план розподілу на 02.11.2026: версія 1, людей 0, рамок 0, текстів 1, таблиць 0",
+    ]
+
+
+async def test_a_day_has_its_own_version_lock(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    await client.put(API, json={"version": 0, "items": [FRAME]}, headers=auth_cookie(lead))
+    await client.put(
+        f"{API}?day=2026-11-02", json={"version": 0, "items": [NOTE]}, headers=auth_cookie(lead)
+    )
+
+    late = await client.put(
+        f"{API}?day=2026-11-02", json={"version": 0, "items": [TABLE]}, headers=auth_cookie(lead)
+    )
+
+    assert late.status_code == 409
+    assert late.json()["code"] == "stale_version"
+
+
+@pytest.mark.parametrize("role", ["sub_admin", "worker"])
+async def test_a_day_is_behind_the_same_door(client, make_worker, auth_cookie, role):
+    person_ = await make_worker(role)
+
+    resp = await client.get(f"{API}?day=2026-11-02", headers=auth_cookie(person_))
+
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == BOARD_REFUSAL

@@ -1,5 +1,5 @@
 import type { StaffMember } from '@/api/admin.api';
-import type { PersonnelItem } from '@/api/personnel.api';
+import type { BoardTable, PersonnelItem } from '@/api/personnel.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { Avatar } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
@@ -16,6 +16,12 @@ interface BoardItemViewProps {
     attendance?: AttendanceLine | undefined;
     /** A frame's «У рамці: N». */
     count?: number | undefined;
+    /** A table card's table, read live; undefined while loading or once deleted. */
+    table?: BoardTable | undefined;
+    /** False until the tables are read: «стола немає» cannot be said yet. */
+    tablesLoaded?: boolean;
+    /** A table card's rule in words: «Будь-хто», «Лише: …», «Закріплено: …». */
+    chip?: string | undefined;
 }
 
 /**
@@ -36,6 +42,9 @@ export default function BoardItemView({
     postLabel,
     attendance,
     count,
+    table,
+    tablesLoaded = false,
+    chip,
 }: BoardItemViewProps) {
     const p = item.payload;
     switch (item.kind) {
@@ -107,6 +116,45 @@ export default function BoardItemView({
                     </table>
                 </div>
             );
+        case 'workplace': {
+            // «И-6d»: the table, its rule, and a slot a dropped person snaps
+            // into. The rule chip is the card's data, never its position.
+            const gone = tablesLoaded && !table;
+            const off = table !== undefined && !table.is_active;
+            const empty = (p.people ?? []).length === 0;
+            return (
+                <div
+                    className={`flex h-full w-full flex-col overflow-hidden rounded-md border-2 bg-surface-raised px-2 py-1 ${
+                        gone || off
+                            ? 'border-dashed border-line text-ink-subtle'
+                            : 'border-line-strong text-ink'
+                    }`}
+                >
+                    <div className="flex items-baseline gap-2">
+                        <span className="truncate text-sm font-semibold">
+                            {table?.label_uk ?? (gone ? 'Стола немає' : '…')}
+                        </span>
+                        {table && (
+                            <span className="shrink-0 font-mono text-xs text-ink-subtle">
+                                {table.code}
+                            </span>
+                        )}
+                        {off && <span className="shrink-0 text-xs">вимкнено</span>}
+                    </div>
+                    <div className="min-h-0 flex-1">
+                        {empty && (
+                            <p className="m-0 mt-1 rounded-sm border border-dashed border-line px-1 py-2 text-center text-xs text-ink-subtle">
+                                Перетягніть сюди картку людини
+                            </p>
+                        )}
+                    </div>
+                    {p.note && <p className="m-0 truncate text-xs text-ink-muted">{p.note}</p>}
+                    {chip && (
+                        <p className="m-0 truncate text-xs font-semibold text-ink-muted">{chip}</p>
+                    )}
+                </div>
+            );
+        }
         case 'frame':
             return (
                 <div className="flex h-full w-full items-baseline gap-3 rounded-md border-2 border-dashed border-line-strong px-3 py-2">

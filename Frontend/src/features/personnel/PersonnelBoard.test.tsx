@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
+
+import { ConfirmProvider } from '@/components/ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { StaffMember } from '@/api/admin.api';
@@ -14,13 +16,21 @@ import {
 } from '@/api/personnel.api';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
-import { todayKyivISO } from '@/lib/date';
+import { daysBeforeISO, todayKyivISO } from '@/lib/date';
 import { AUTOSAVE_DEBOUNCE_MS } from './boardAutosave';
 import PersonnelBoard, { BOARD_REFUSAL } from './PersonnelBoard';
 
 vi.mock('@/api/personnel.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/personnel.api')>();
-    return { ...actual, personnelApi: { getBoard: vi.fn(), saveBoard: vi.fn() } };
+    return {
+        ...actual,
+        personnelApi: {
+            getBoard: vi.fn(),
+            saveBoard: vi.fn(),
+            getDays: vi.fn(),
+            getTables: vi.fn(),
+        },
+    };
 });
 vi.mock('@/api/director.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/director.api')>();
@@ -111,7 +121,9 @@ function renderBoard(props: { embedded?: boolean; onOpenCard?: (workerId: number
     });
     const wrapper = ({ children }: { children: ReactNode }) => (
         <MemoryRouter>
-            <QueryClientProvider client={client}>{children}</QueryClientProvider>
+            <QueryClientProvider client={client}>
+                <ConfirmProvider>{children}</ConfirmProvider>
+            </QueryClientProvider>
         </MemoryRouter>
     );
     return render(<PersonnelBoard {...props} />, { wrapper });
@@ -127,6 +139,8 @@ beforeEach(() => {
         error: null,
     } as unknown as ReturnType<typeof useStaffQuery>);
     vi.mocked(directorApi.getLiveAttendance).mockResolvedValue([]);
+    vi.mocked(personnelApi.getDays).mockResolvedValue([]);
+    vi.mocked(personnelApi.getTables).mockResolvedValue({ tables: [], posts: [] });
 });
 
 afterEach(() => {
@@ -412,5 +426,178 @@ describe('PersonnelBoard and today’s marks', () => {
         renderBoard();
 
         expect(await screen.findByText(/Явку на сьогодні не прочитано/)).toBeInTheDocument();
+    });
+});
+
+/**
+ * «И-6d»: the board has days and table cards. Opens on today; a day with no
+ * plan of its own is the default offered as its draft; the reset and
+ * «Зберегти як типовий» go through a confirm; a table card states its rule in a chip; the
+ * hall's tables arrive in one press; the picker counts who has a table.
+ */
+describe('PersonnelBoard and its days', () => {
+    const TABLE = {
+        id: 7,
+        code: 's1_1',
+        label_uk: 'Пайка 1_1',
+        station_kind: 'soldering',
+        is_active: true,
+        hall: { x: 40, y: 80, w: 40, h: 40 },
+    };
+    const desk = (over: Partial<PersonnelItem['payload']> = {}): PersonnelItem => ({
+        id: 'workplace-1',
+        kind: 'workplace',
+        x: 400,
+        y: 0,
+        w: 200,
+        h: 200,
+        z: 0,
+        payload: { workplace_id: 7, people: [], posts: [], note: null, ...over },
+    });
+    const dayBoard = (items: PersonnelItem[], version: number, fromDefault = false): Board => ({
+        ...board(items, version),
+        key: `personnel_${todayKyivISO().replaceAll('-', '_')}`,
+        ...(fromDefault && { from_default: true }),
+    });
+
+    it('opens on today, names the days, and marks a day with a plan of its own', async () => {
+        signIn(5);
+        const tomorrow = daysBeforeISO(todayKyivISO(), -1);
+        vi.mocked(personnelApi.getDays).mockResolvedValue([tomorrow]);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([]));
+        renderBoard();
+
+        const strip = await screen.findByRole('navigation', { name: 'День плану' });
+        expect(within(strip).getByRole('button', { name: 'Сьогодні' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        expect(personnelApi.getBoard).toHaveBeenCalledWith(todayKyivISO());
+        expect(
+            await within(strip).findByRole('button', { name: 'Завтра, має свій план' }),
+        ).toBeInTheDocument();
+
+        fireEvent.click(within(strip).getByRole('button', { name: 'Типовий план' }));
+        await waitFor(() => expect(personnelApi.getBoard).toHaveBeenCalledWith(null));
+    });
+
+    it('shows the default on a day that has no plan of its own, and says so', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(dayBoard([card(1)], 0, true));
+        const { container } = renderBoard();
+
+        await waitFor(() =>
+            expect(container.querySelector('[data-hall-item="person-1"]')).not.toBeNull(),
+        );
+        expect(
+            screen.getByText('Цей день іде за типовим планом — перша зміна збереже його окремо'),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Скинути день до типового' })).toBeDisabled();
+    });
+
+    it('resets the day to the default only after the confirm', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        signIn(5);
+        const fallback = board([card(2)], 4);
+        vi.mocked(personnelApi.getBoard).mockImplementation((day) =>
+            Promise.resolve(day === null ? fallback : dayBoard([card(1)], 2)),
+        );
+        vi.mocked(personnelApi.saveBoard).mockImplementation((version, items) =>
+            Promise.resolve(dayBoard(items, version + 1)),
+        );
+        renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Скинути день до типового' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('дошка не зберігає попередніх версій');
+        expect(personnelApi.saveBoard).not.toHaveBeenCalled();
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Скинути день' }));
+
+        await screen.findByText(/тепер такий, як типовий/);
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS);
+        });
+        const [version, items, day] = vi.mocked(personnelApi.saveBoard).mock.calls[0] ?? [];
+        expect([version, day]).toEqual([2, todayKyivISO()]);
+        expect(items).toEqual(fallback.items);
+    });
+
+    it('saves the day as the default behind a confirm', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getBoard).mockImplementation((day) =>
+            Promise.resolve(day === null ? board([], 6) : dayBoard([card(1)], 2)),
+        );
+        vi.mocked(personnelApi.saveBoard).mockImplementation((version, items) =>
+            Promise.resolve(board(items, version + 1)),
+        );
+        renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Зберегти як типовий' }));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Зберегти як типовий' }));
+
+        await screen.findByText(/Типовий план тепер такий, як план на/);
+        expect(personnelApi.saveBoard).toHaveBeenCalledWith(6, [card(1)], null);
+    });
+
+    it('draws a table card with its name, its code and its rule', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getTables).mockResolvedValue({ tables: [TABLE], posts: [] });
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([desk({ people: [1] })], 2));
+        renderBoard();
+
+        await waitFor(() => expect(screen.getByText('Пайка 1_1')).toBeInTheDocument());
+        expect(screen.getByText('s1_1')).toBeInTheDocument();
+        expect(screen.getByText('Закріплено: Бондар І. П.')).toBeInTheDocument();
+    });
+
+    it('lays out the hall’s tables in one press and saves them', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        signIn(5);
+        vi.mocked(personnelApi.getTables).mockResolvedValue({
+            tables: [TABLE, { ...TABLE, id: 8, code: 's1_2', is_active: false }],
+            posts: [],
+        });
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([]));
+        vi.mocked(personnelApi.saveBoard).mockImplementation((version, items) =>
+            Promise.resolve(board(items, version + 1)),
+        );
+        renderBoard();
+
+        const take = await screen.findByRole('button', { name: 'Взяти столи з плану залу' });
+        await waitFor(() => expect(take).toBeEnabled());
+        fireEvent.click(take);
+        expect(screen.getByText('Додано столів: 1')).toBeInTheDocument();
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS);
+        });
+
+        const [, items] = vi.mocked(personnelApi.saveBoard).mock.calls[0] ?? [];
+        expect(items).toEqual([
+            expect.objectContaining({
+                kind: 'workplace',
+                x: 240,
+                y: 480,
+                payload: { workplace_id: 7, people: [], posts: [], note: null },
+            }),
+        ]);
+        expect(screen.getByRole('button', { name: 'Взяти столи з плану залу' })).toBeDisabled();
+    });
+
+    it('counts who has a table in the picker and greys the placed', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getTables).mockResolvedValue({ tables: [TABLE], posts: [] });
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([desk({ people: [2] })], 2));
+        renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: /Додати людину/ }));
+        const picker = screen.getByRole('region', { name: 'Додати людину' });
+
+        expect(within(picker).getByText('Розставлено 1 з 2; без стола: 1')).toBeInTheDocument();
+        await waitFor(() =>
+            expect(within(picker).getByRole('button', { name: /Шевчук О\./ })).toHaveTextContent(
+                'за столом «Пайка 1_1»',
+            ),
+        );
     });
 });

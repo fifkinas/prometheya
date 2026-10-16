@@ -35,7 +35,16 @@ The board's kinds:
   * `frame` -- a labelled rectangle behind the cards (the hall's zone without
     a letter);
   * `text` -- a note that keeps its line breaks;
-  * `table` -- a small grid of text cells.
+  * `table` -- a small grid of text cells;
+  * `workplace` -- a table of the floor by id («И-6d»), with the day's rule
+    for it: `people` (up to three worker ids), `posts` (post codes) and a
+    `note`. The rule is what `day_plan` reads at every seat; the card's place
+    on the board decides nothing.
+
+The board is a set of documents since «И-6d»: `personnel` is «Типовий план»
+and `personnel_YYYY_MM_DD` one day's own plan, created by its first save. A
+day without a document reads as the default's items at version 0, so the
+first save of a day starts from what the floor was running on.
 
 A save names the version it was drawn over. A save over an older version is
 refused with who saved the newer one and when -- two people arranging at once
@@ -47,7 +56,8 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -60,8 +70,16 @@ from core.logger import logger
 from core.plural import plural
 from core.redis_client import redis_client
 from core.schemas import post_label
-from core.timeutils import now_kyiv, to_kyiv
-from database.models import AdminActionLog, CanvasDocument, Role, Worker, Workplace
+from core.timeutils import now_kyiv, to_kyiv, today_kyiv
+from database.models import (
+    AdminActionLog,
+    CanvasDocument,
+    Role,
+    Specialization,
+    Worker,
+    Workplace,
+)
+from services import day_plan
 from services.production_service import JOURNAL_ACTION
 from services.ws_manager import manager
 
@@ -75,7 +93,7 @@ TOPIC = "production"
 HALL_LAYOUT = Path(__file__).with_name("hall_layout.json")
 
 ITEM_KINDS = ("zone", "workplace", "feeder", "rack", "wall", "door", "text")
-PERSONNEL_KINDS = ("person", "frame", "text", "table")
+PERSONNEL_KINDS = ("person", "frame", "text", "table", "workplace")
 LINE_KINDS = ("wall", "door")
 STATION_KINDS = ("assembly", "welding", "soldering", "testing")
 
@@ -94,6 +112,11 @@ BOARD_TEXT_MAX = 2000
 TABLE_MAX_ROWS = 20
 TABLE_MAX_COLS = 10
 CELL_MAX = 200
+# A table card on the board («И-6d»): one person a table is the common case,
+# three the most a bench seats across a day; the note is one line on the card.
+PEOPLE_MAX = 3
+POSTS_MAX = 20
+WORKPLACE_NOTE_MAX = 120
 # On top of every item cap: the hall's 123 items are kilobytes, and a document
 # a megabyte long is a runaway client or a board nobody can read on a phone.
 MAX_DOCUMENT_BYTES = 1024 * 1024
@@ -139,6 +162,14 @@ BOARD_TOO_BIG = "Дошка завелика: {kb} КБ понад 1 МБ — з
 NO_SUCH_WORKER = "Працівника з карткою №{worker_id} немає в базі — оновіть сторінку."
 EXTERNAL_WORKER = "{name} — зовнішній партнер, не працівник заводу."
 PERSON_TWICE = "{name} уже на дошці."
+BOARD_TABLE_TWICE = "Стіл «{label}» стоїть на дошці двічі — залиште одну картку."
+BOARD_TABLE_OFF = (
+    "Стіл «{label}» вимкнено — увімкніть його на «Столи» або приберіть картку з дошки."
+)
+PERSON_ON_TWO_TABLES = (
+    "{name} закріплено і за столом «{first}», і за столом «{second}» — залиште один."
+)
+BOARD_UNKNOWN_POST = "Посади «{code}» немає в довіднику — оберіть посаду зі списку."
 TABLE_CAPS = (
     f"таблиця — до {TABLE_MAX_ROWS} рядків і {TABLE_MAX_COLS} стовпців, "
     f"комірка до {CELL_MAX} знаків"
@@ -215,14 +246,86 @@ async def _document(db: AsyncSession, key: str, *, lock: bool = False) -> Canvas
     return document
 
 
+def profile_for(key: str) -> CanvasProfile:
+    """The rules of one document: a day's plan keeps the board's, under its own key."""
+    if key.startswith(day_plan.DAY_PREFIX):
+        return replace(PROFILES[PERSONNEL], key=key)
+    return PROFILES[key]
+
+
 async def load_document(db: AsyncSession, key: str) -> dict[str, Any]:
-    profile = PROFILES[key]
+    profile = profile_for(key)
     document = await _find(db, key)
     if document is None:
+        if key.startswith(day_plan.DAY_PREFIX):
+            # A day nobody has planned yet is the default, offered as its
+            # draft: the first save makes it the day's own («И-6d»).
+            default = await _find(db, PERSONNEL)
+            view = _empty(key)
+            view["items"] = list(default.items or []) if default is not None else []
+            view["from_default"] = True
+            return view
         if profile.empty_when_missing:
             return _empty(key)
         raise NotFoundError(UNKNOWN_DOCUMENT)
     return document_dict(document)
+
+
+async def board_days(db: AsyncSession, since: date) -> list[str]:
+    """The days from `since` on that have a plan of their own, for the strip's dots."""
+    keys = (
+        await db.execute(
+            select(CanvasDocument.doc_key).where(
+                CanvasDocument.doc_key.startswith(day_plan.DAY_PREFIX, autoescape=True),
+                CanvasDocument.doc_key >= day_plan.day_key(since),
+            )
+        )
+    ).scalars()
+    days = (day_plan.day_of(key) for key in keys)
+    return sorted(day.isoformat() for day in days if day is not None)
+
+
+async def board_tables(db: AsyncSession) -> dict[str, Any]:
+    """What the board's table cards read live («И-6d»): every table, where the hall puts it.
+
+    The label, the code and whether the table is on come from `workplaces`
+    (one truth, as `person` reads the roster); `hall` is the table's box on the
+    hall plan, or null when the hall does not place it -- the board's
+    «Взяти столи з плану залу» lays the cards out from it. `posts` are the
+    codes a card may name.
+    """
+    rows = (
+        (await db.execute(select(Workplace).order_by(Workplace.display_order, Workplace.id)))
+        .scalars()
+        .all()
+    )
+    hall = await _find(db, HALL)
+    boxes: dict[int, dict[str, int]] = {}
+    for item in (hall.items if hall is not None else None) or []:
+        payload = item.get("payload") or {}
+        if item.get("kind") == "workplace" and isinstance(payload.get("workplace_id"), int):
+            boxes[payload["workplace_id"]] = {k: item[k] for k in ("x", "y", "w", "h")}
+    posts = (
+        await db.execute(
+            select(Specialization.code, Specialization.label_uk)
+            .where(Specialization.is_retired.is_(False))
+            .order_by(Specialization.display_order, Specialization.code)
+        )
+    ).all()
+    return {
+        "tables": [
+            {
+                "id": row.id,
+                "code": row.code,
+                "label_uk": row.label_uk,
+                "station_kind": row.station_kind,
+                "is_active": row.is_active,
+                "hall": boxes.get(row.id),
+            }
+            for row in rows
+        ],
+        "posts": [{"code": code, "label_uk": label} for code, label in posts],
+    }
 
 
 async def hall_for_phone(db: AsyncSession) -> dict[str, Any] | None:
@@ -371,8 +474,39 @@ def _board_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
         return {"label": _text(payload, "label", LABEL_MAX, required=True)}
     if kind == "table":
         return {"rows": _rows(payload)}
+    if kind == "workplace":
+        return _workplace_card(payload)
     # text
     return {"text": _note(payload, "text", BOARD_TEXT_MAX)}
+
+
+def _workplace_card(payload: dict[str, Any]) -> dict[str, Any]:
+    """A table card's rule: who may sit there, by name or by post, and a note."""
+    people = payload.get("people")
+    if people is None:
+        people = []
+    if not isinstance(people, list) or any(
+        not isinstance(p, int) or isinstance(p, bool) for p in people
+    ):
+        raise ValueError("«people» має бути списком номерів карток")
+    if len(set(people)) != len(people):
+        raise ValueError("одна людина двічі на одному столі")
+    if len(people) > PEOPLE_MAX:
+        raise ValueError(f"за столом щонайбільше {PEOPLE_MAX} людини")
+    posts = payload.get("posts")
+    if posts is None:
+        posts = []
+    if not isinstance(posts, list) or any(not isinstance(p, str) for p in posts):
+        raise ValueError("«posts» має бути списком кодів посад")
+    clean_posts = list(dict.fromkeys(p.strip() for p in posts if p.strip()))
+    if len(clean_posts) > POSTS_MAX:
+        raise ValueError(f"щонайбільше {POSTS_MAX} посад на стіл")
+    return {
+        "workplace_id": _id_field(payload, "workplace_id"),
+        "people": people,
+        "posts": clean_posts,
+        "note": _text(payload, "note", WORKPLACE_NOTE_MAX, required=False),
+    }
 
 
 def _item(n: int, raw: Any, profile: CanvasProfile | None = None) -> dict[str, Any]:
@@ -516,6 +650,88 @@ async def _check_people(
             raise ValidationError(EXTERNAL_WORKER.format(name=row.full_name))
 
 
+async def _check_board_tables(
+    db: AsyncSession, items: list[dict[str, Any]], previous: Sequence[Any] = ()
+) -> None:
+    """Every table card names a table of the floor once, and real people and posts.
+
+    A card the previous version already held keeps its table when that table
+    has since been switched off -- one bench switched off must not refuse
+    every save of the plan until somebody finds its card. Only a card placed
+    now must name a table that is on.
+    """
+    cards = [item for item in items if item["kind"] == "workplace"]
+    if not cards:
+        return
+    held = {
+        (entry.get("payload") or {}).get("workplace_id")
+        for entry in previous
+        if isinstance(entry, dict) and entry.get("kind") == "workplace"
+    }
+    ids = {card["payload"]["workplace_id"] for card in cards}
+    tables = {
+        row.id: row
+        for row in (await db.execute(select(Workplace).where(Workplace.id.in_(ids)))).scalars()
+    }
+    seen: set[int] = set()
+    for card in cards:
+        workplace_id = card["payload"]["workplace_id"]
+        row = tables.get(workplace_id)
+        if row is None:
+            raise ValidationError(NO_SUCH_TABLE.format(workplace_id=workplace_id))
+        if workplace_id in seen:
+            raise ValidationError(BOARD_TABLE_TWICE.format(label=row.label_uk))
+        seen.add(workplace_id)
+        if not row.is_active and workplace_id not in held:
+            raise ValidationError(BOARD_TABLE_OFF.format(label=row.label_uk))
+
+    people = {pid for card in cards for pid in card["payload"]["people"]}
+    if people:
+        rows = (
+            await db.execute(
+                select(Worker.id, Worker.full_name, Role.is_external)
+                .outerjoin(Role, Role.code == Worker.system_role)
+                .where(Worker.id.in_(people))
+            )
+        ).all()
+        workers = {row.id: row for row in rows}
+        placed: dict[int, str] = {}
+        for card in cards:
+            label = tables[card["payload"]["workplace_id"]].label_uk
+            for pid in card["payload"]["people"]:
+                person = workers.get(pid)
+                if person is None:
+                    raise ValidationError(NO_SUCH_WORKER.format(worker_id=pid))
+                if person.is_external:
+                    raise ValidationError(EXTERNAL_WORKER.format(name=person.full_name))
+                if pid in placed:
+                    raise ValidationError(
+                        PERSON_ON_TWO_TABLES.format(
+                            name=person.full_name, first=placed[pid], second=label
+                        )
+                    )
+                placed[pid] = label
+
+    codes = {code for card in cards for code in card["payload"]["posts"]}
+    if codes:
+        known = set(
+            (
+                await db.execute(select(Specialization.code).where(Specialization.code.in_(codes)))
+            ).scalars()
+        )
+        for card in cards:
+            for code in card["payload"]["posts"]:
+                if code not in known:
+                    raise ValidationError(BOARD_UNKNOWN_POST.format(code=code))
+
+
+async def _check_board(
+    db: AsyncSession, items: list[dict[str, Any]], previous: Sequence[Any] = ()
+) -> None:
+    await _check_people(db, items, previous)
+    await _check_board_tables(db, items, previous)
+
+
 async def clean_items(
     db: AsyncSession,
     raw: Any,
@@ -594,11 +810,20 @@ def _board_journal(document: CanvasDocument, items: list[dict[str, Any]]) -> str
     counts = dict.fromkeys(PERSONNEL_KINDS, 0)
     for item in items:
         counts[item["kind"]] += 1
-    return (
-        f"Змінив дошку розподілу персоналу: версія {document.version}, "
+    day = day_plan.day_of(document.doc_key)
+    what = (
+        f"Змінив план розподілу на {day.strftime('%d.%m.%Y')}"
+        if day is not None
+        else "Змінив дошку розподілу персоналу"
+    )
+    line = (
+        f"{what}: версія {document.version}, "
         f"людей {counts['person']}, рамок {counts['frame']}, "
         f"текстів {counts['text']}, таблиць {counts['table']}"
     )
+    if counts["workplace"]:
+        line += f", столів {counts['workplace']}"
+    return line
 
 
 async def _journal_due(profile: CanvasProfile, actor: Worker) -> bool:
@@ -644,19 +869,27 @@ async def save_document(
     db: AsyncSession, actor: Worker, key: str, version: int, raw_items: Any
 ) -> dict[str, Any]:
     """Replace the drawing, provided it was drawn over the version stored now."""
-    profile = PROFILES[key]
+    profile = profile_for(key)
     document = await _find(db, key, lock=True)
+    # What the floor ran on before this save -- the baseline of the plan's
+    # signal («И-6d»), and the cards a save may keep although their table or
+    # their person has gone since.
+    before: list[dict[str, Any]] = []
     if document is None:
         if not profile.empty_when_missing:
             raise NotFoundError(UNKNOWN_DOCUMENT)
         if version != 0:
             raise ConflictError(BOARD_GONE, code="stale_version")
-        items = await clean_items(db, raw_items, profile)
+        if key.startswith(day_plan.DAY_PREFIX):
+            default = await _find(db, PERSONNEL)
+            before = list(default.items or []) if default is not None else []
+        items = await clean_items(db, raw_items, profile, before)
         document = await _first_save(db, profile, actor, items)
     else:
         if version != document.version:
             raise _stale(document, profile)
-        items = await clean_items(db, raw_items, profile, document.items or [])
+        before = list(document.items or [])
+        items = await clean_items(db, raw_items, profile, before)
         document.items = items
         document.version += 1
     document.updated_by_name = actor.full_name
@@ -675,7 +908,34 @@ async def save_document(
 
     if profile.signal:
         await _notify(profile.signal)
+    if day_plan.is_board_key(key):
+        await _plan_saved(db, key, before, items)
     return view
+
+
+async def _plan_saved(
+    db: AsyncSession, key: str, before: list[dict[str, Any]], after: list[dict[str, Any]]
+) -> None:
+    """After a board save: the seat cache forgotten, and the floor told what changed («И-6d»).
+
+    Only the document the floor runs on today reaches a table -- today's own
+    plan, or the default while today has none -- and only the tables whose
+    rule changed are signalled; the station refetches its view on the signal,
+    so the plan line and the lock arrive within a couple of seconds.
+    """
+    await day_plan.drop_cache()
+    today = day_plan.day_key(today_kyiv())
+    if key != today and (key != PERSONNEL or await _find(db, today) is not None):
+        return
+    changed = day_plan.changed_tables(before, after)
+    if not changed:
+        return
+    codes = (await db.execute(select(Workplace.code).where(Workplace.id.in_(changed)))).scalars()
+    for code in codes:
+        try:
+            await manager.notify_topic(f"station:{code}", "plan")
+        except Exception as exc:
+            logger.warning("[DAY PLAN] Station signal %s failed: %s", code, exc)
 
 
 def load_hall_layout() -> list[dict[str, Any]]:
@@ -793,7 +1053,7 @@ PROFILES: dict[str, CanvasProfile] = {
         kinds=PERSONNEL_KINDS,
         words=Words(nom="Дошка", gen="дошки", loc="дошці", acc="Дошку"),
         payload=_board_payload,
-        check=_check_people,
+        check=_check_board,
         too_big=BOARD_TOO_BIG,
         journal_action=BOARD_JOURNAL_ACTION,
         journal=_board_journal,

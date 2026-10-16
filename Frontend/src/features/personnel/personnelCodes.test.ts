@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { StaffMember } from '@/api/admin.api';
-import type { PersonnelItem } from '@/api/personnel.api';
+import type { BoardTable, PersonnelItem } from '@/api/personnel.api';
 import {
     findAbsenceReason,
     type AttendanceStatus,
@@ -10,6 +10,16 @@ import {
     addColumn,
     addRow,
     attendanceLine,
+    cardsFromHall,
+    dayLabel,
+    dayWords,
+    dropPerson,
+    HALL_SPREAD,
+    heightFor,
+    rosterCounts,
+    ruleChip,
+    slotFor,
+    stripDays,
     canAddColumn,
     canAddRow,
     firstPlaceIn,
@@ -260,5 +270,215 @@ describe('today’s mark on a card', () => {
     it('says not marked, and needs no mark for management', () => {
         expect(attendanceLine(status({})).text).toBe('Без відмітки');
         expect(attendanceLine(status({}), true).text).toBe('Не потребує відмітки');
+    });
+});
+
+// =============================================================================
+// «И-6d»: the table cards and the day plan
+// =============================================================================
+
+const desk = (
+    id: string,
+    payload: Partial<PersonnelItem['payload']> = {},
+    over: Partial<PersonnelItem> = {},
+): PersonnelItem => ({
+    id,
+    kind: 'workplace',
+    x: 400,
+    y: 0,
+    w: 200,
+    h: 200,
+    z: -1,
+    payload: { workplace_id: 7, people: [], posts: [], note: null, ...payload },
+    ...over,
+});
+const personAt = (workerId: number, x: number, y: number): PersonnelItem => ({
+    ...placePerson(workerId, 0, 0, []),
+    id: `person-${workerId}`,
+    x,
+    y,
+    z: 3,
+});
+
+describe('ruleChip', () => {
+    const names = (id: number) => ({ 1: 'Бондар І. П.', 2: 'Шевчук О.' })[id];
+    const posts = (code: string) => ({ welder: 'Зварник', solderer: 'Паяльник' })[code] ?? code;
+
+    it('says «Будь-хто» for a table with no rule', () => {
+        expect(ruleChip(desk('d'), names, posts)).toBe('Будь-хто');
+    });
+
+    it('names the posts', () => {
+        expect(ruleChip(desk('d', { posts: ['solderer', 'welder'] }), names, posts)).toBe(
+            'Лише: Паяльник, Зварник',
+        );
+    });
+
+    it('names the people, and a number for one the roster does not hold', () => {
+        expect(ruleChip(desk('d', { people: [1, 2, 9] }), names, posts)).toBe(
+            'Закріплено: Бондар І. П., Шевчук О., №9',
+        );
+    });
+});
+
+describe('dropPerson', () => {
+    it('snaps a person dropped on a table into its slot and names him on it', () => {
+        const table = desk('d', { posts: ['welder'] });
+        const moved = personAt(1, 430, 60);
+
+        const next = dropPerson([table, moved], moved);
+
+        const card = next.find((item) => item.id === 'person-1');
+        expect(next.find((item) => item.id === 'd')?.payload).toMatchObject({
+            people: [1],
+            posts: [],
+        });
+        expect(card).toMatchObject(slotFor(table, 0));
+        expect(card?.z).toBeGreaterThan(table.z);
+    });
+
+    it('adds a second person under the first and grows the table to fit', () => {
+        const table = desk('d', { people: [1] });
+        const moved = personAt(2, 430, 60);
+
+        const next = dropPerson([table, moved], moved);
+
+        const grown = next.find((item) => item.id === 'd');
+        expect(grown?.payload.people).toEqual([1, 2]);
+        expect(grown?.h).toBe(heightFor(2));
+        expect(next.find((item) => item.id === 'person-2')).toMatchObject(slotFor(table, 1));
+    });
+
+    it('takes nobody past three', () => {
+        const table = desk('d', { people: [1, 2, 3] });
+        const moved = personAt(4, 430, 60);
+
+        const next = dropPerson([table, moved], moved);
+
+        expect(next.find((item) => item.id === 'd')?.payload.people).toEqual([1, 2, 3]);
+        expect(next.find((item) => item.id === 'person-4')).toEqual(moved);
+    });
+
+    it('clears a person dragged off his table', () => {
+        const table = desk('d', { people: [1] });
+        const moved = personAt(1, 0, 600);
+
+        const next = dropPerson([table, moved], moved);
+
+        expect(next.find((item) => item.id === 'd')?.payload.people).toEqual([]);
+    });
+
+    it('moves a person from one table to another', () => {
+        const first = desk('a', { people: [1] });
+        const second = desk('b', { workplace_id: 8 }, { x: 800 });
+        const moved = personAt(1, 830, 60);
+
+        const next = dropPerson([first, second, moved], moved);
+
+        expect(next.find((item) => item.id === 'a')?.payload.people).toEqual([]);
+        expect(next.find((item) => item.id === 'b')?.payload.people).toEqual([1]);
+    });
+
+    it('leaves the rule alone for a nudge inside his own table', () => {
+        const table = desk('d', { people: [1] });
+        const moved = personAt(1, 440, 60);
+
+        const next = dropPerson([table, moved], moved);
+
+        expect(next.find((item) => item.id === 'd')).toEqual(table);
+        expect(next.find((item) => item.id === 'person-1')).toEqual(moved);
+    });
+});
+
+describe('cardsFromHall', () => {
+    const table = (id: number, hall: BoardTable['hall'], active = true): BoardTable => ({
+        id,
+        code: `t${id}`,
+        label_uk: `Стіл ${id}`,
+        station_kind: 'welding',
+        is_active: active,
+        hall,
+    });
+
+    it('lays the hall out spread to the board, leaving out a table off or already there', () => {
+        const made = cardsFromHall(
+            [
+                table(1, { x: 40, y: 80, w: 40, h: 40 }),
+                table(2, { x: 80, y: 80, w: 40, h: 40 }),
+                table(3, { x: 0, y: 0, w: 40, h: 40 }, false),
+                table(4, { x: 0, y: 0, w: 40, h: 40 }),
+            ],
+            [desk('d', { workplace_id: 4 }, { x: 0, y: 0 })],
+        );
+
+        expect(made.map((card) => card.payload.workplace_id)).toEqual([1, 2]);
+        // To the right of what the board holds: its right edge plus two cells.
+        expect(made[0]).toMatchObject({ x: 280 + 40 * HALL_SPREAD, y: 80 * HALL_SPREAD });
+        expect(made[1]?.x).toBe(280 + 80 * HALL_SPREAD);
+        expect(new Set(made.map((card) => card.id)).size).toBe(2);
+    });
+
+    it('puts a table the hall does not place in a row under the rest', () => {
+        const made = cardsFromHall(
+            [table(1, { x: 0, y: 0, w: 40, h: 40 }), table(2, null), table(3, null)],
+            [],
+        );
+
+        expect(made[1]?.y).toBe(made[2]?.y);
+        expect(made[1]?.y).toBeGreaterThan((made[0]?.y ?? 0) + (made[0]?.h ?? 0));
+    });
+
+    it('makes nothing when every table on is already there', () => {
+        expect(cardsFromHall([table(1, null, false)], [])).toEqual([]);
+    });
+});
+
+describe('rosterCounts and the picker', () => {
+    const people: StaffMember[] = [
+        { id: 1, full_name: 'Бондар Ірина', specialization: 'solderer' } as StaffMember,
+        { id: 2, full_name: 'Шевчук Олег', specialization: 'welder' } as StaffMember,
+        { id: 3, full_name: 'Партнер', specialization: 'x', is_external: true } as StaffMember,
+    ];
+
+    it('counts who the plan puts at a table, out of the people offered', () => {
+        expect(rosterCounts(people, [desk('d', { people: [2] })])).toEqual({
+            placed: 1,
+            total: 2,
+            without: 1,
+        });
+    });
+
+    it('carries the table card a person is planned at', () => {
+        const table = desk('d', { people: [2] });
+        const groups = pickerGroups(people, [table], (code) => code);
+
+        expect(
+            groups.flatMap((g) => g.people.map((p) => [p.worker.id, p.seat?.id ?? null])),
+        ).toEqual([
+            [1, null],
+            [2, 'd'],
+        ]);
+    });
+});
+
+describe('the strip', () => {
+    it('is today and the seven days after it', () => {
+        expect(stripDays('2026-10-30')).toEqual([
+            '2026-10-30',
+            '2026-10-31',
+            '2026-11-01',
+            '2026-11-02',
+            '2026-11-03',
+            '2026-11-04',
+            '2026-11-05',
+            '2026-11-06',
+        ]);
+    });
+
+    it('names today, tomorrow, and then the weekday with the date', () => {
+        expect(dayLabel('2026-10-16', '2026-10-16')).toBe('Сьогодні');
+        expect(dayLabel('2026-10-17', '2026-10-16')).toBe('Завтра');
+        expect(dayLabel('2026-10-19', '2026-10-16')).toBe('Пн 19.10');
+        expect(dayWords('2026-10-19')).toBe('19.10.2026');
     });
 });
