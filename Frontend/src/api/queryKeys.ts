@@ -324,8 +324,11 @@ export const directorKeys = {
     dayExports: (workDate: string) => ['director', 'day-exports', workDate] as const,
     /** Which weekdays the reports go to Google Drive on, and today's skip. */
     exportSettings: () => ['director', 'export-settings'] as const,
-    /** How long the plant keeps shifts, both journals and device history («К-N5»). */
-    retentionSettings: () => ['director', 'retention-settings'] as const,
+    /** How long the plant keeps each kind of record, per kind («Ш-5»). */
+    retentionWindows: () => ['director', 'retention-windows'] as const,
+    /** What a window not yet saved would reach now — the confirm's number. */
+    retentionPreview: (kind: string, days: number) =>
+        ['director', 'retention-windows', 'preview', kind, days] as const,
     /** How a day two foremen marked differently is settled («Р-22»). */
     mergeSettings: () => ['director', 'merge-settings'] as const,
     /** «Хто скільки зробив» for one day — the same figures the export will carry. */

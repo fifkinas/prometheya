@@ -71,3 +71,39 @@ export function validateList<S extends z.ZodType>(
 
     return validate(z.array(schema), data, label);
 }
+
+/**
+ * Thrown by `validateStrict` when a payload is not the shape this bundle reads.
+ *
+ * A screen that catches it knows the answer came from another version of the
+ * site — the bundle in the tab is older or newer than the server — and says so,
+ * rather than printing a field it cannot find.
+ */
+export class ContractMismatchError extends Error {
+    constructor(label: string) {
+        super(`API contract mismatch: ${label}`);
+        this.name = 'ContractMismatchError';
+    }
+}
+
+/**
+ * The strict variant, for a screen that cannot render a foreign shape.
+ *
+ * `validate` above passes a mismatched payload through, and for most screens
+ * that is right. It is wrong for a card that reads nested fields of every
+ * entry: on 16.10.2026 ≈ 12:20 the «Зберігання даних» card, opened before a
+ * deploy and refetched after it, read `bounds.shift_days.min` out of the new
+ * one-field payload and took the whole panel down. A card that opts in here
+ * gets an error its query can hold instead — reported the same way, then
+ * thrown — and draws its own «іншої версії сайту» state.
+ */
+export function validateStrict<S extends z.ZodType>(
+    schema: S,
+    data: unknown,
+    label: string,
+): z.infer<S> {
+    const result = schema.safeParse(data);
+    if (result.success) return result.data;
+    validate(schema, data, label);
+    throw new ContractMismatchError(label);
+}

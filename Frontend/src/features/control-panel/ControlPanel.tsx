@@ -397,7 +397,7 @@ export default function ControlPanel() {
                 <AudioTab />
             </TabPanel>
             <TabPanel id="system" active={activeTab}>
-                <SystemTab />
+                <SystemTab viewerRole={role || ''} viewerRank={viewerRank} />
             </TabPanel>
             <TabPanel id="devices" active={activeTab}>
                 <DevicesTab />

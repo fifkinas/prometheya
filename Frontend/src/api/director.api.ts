@@ -4,7 +4,7 @@ import { CatalogMediaSchema } from '@/api/catalog.api';
 import { api } from '@/api/client';
 import { PayDaySchema, WorkerRequestSchema } from '@/api/payments.schema';
 import { BatteryLabelKindSchema, type BatteryLabelKind } from '@/api/staff.api';
-import { validate, validateList } from '@/api/validate';
+import { validate, validateList, validateStrict } from '@/api/validate';
 
 // The two rows the worker's phone reads as well. Defined in their own module
 // and re-exported here so the existing imports keep working — see that file
@@ -933,34 +933,56 @@ export const HostLoadSchema = z.object({
 export type HostLoad = z.infer<typeof HostLoadSchema>;
 
 /**
- * GET/PUT /director/retention-settings («К-N5»). Four windows in days, each
- * with the floor, the ceiling and the refusal sentence its CHECK carries.
+ * GET/PUT /director/retention-windows («Ш-5», owner 16.10.2026). One entry per
+ * kind of record that may have a window, in the order the card draws them;
+ * the registry is the server's (`services/retention_windows.py`), so the card
+ * holds no field ids. `days` null is «назавжди». `tonight` is what the 03:10
+ * pass would remove under the current window, null when kept forever. `unit`
+ * is the noun the kind is counted in, as the three Ukrainian count forms —
+ * nominative («потрапляє 1 зміна»); `unit_acc` the accusative («видалити 1 зміну»).
  *
- * Those three travel with the values rather than being repeated here. They are
- * CHECKs on the row and their sentences live in `main.CONSTRAINT_MESSAGES`; a
- * copy in the browser would refuse by yesterday's numbers the day a migration
- * moves one, and nothing would go red.
+ * Parsed with `validateStrict`, not the lenient `validate`: the card reads
+ * nested fields of every entry, and a payload of another version of the site
+ * must reach its own error state rather than a TypeError in render — the crash
+ * of 16.10.2026 ≈ 12:20, when a card opened before the deploy refetched after it.
  */
-const RetentionBoundSchema = z.object({
-    min: z.number(),
-    max: z.number(),
-    message: z.string(),
+const RetentionTallySchema = z.object({
+    rows: z.number(),
+    oldest: z.string().nullable(),
+    until: z.string(),
 });
+export type RetentionTally = z.infer<typeof RetentionTallySchema>;
 
-// One window since «Ш-1» (owner, 16.10.2026): shifts, attendance, output and
-// both journals are kept for all time, so only the sessions window is served.
-export const RetentionSettingsSchema = z.object({
-    session_history_days: z.number(),
-    bounds: z.object({
-        session_history_days: RetentionBoundSchema,
-    }),
-    // The PUT alone answers it — «did anything actually move». Optional rather
-    // than defaulted: a card that read `changed: false` out of a GET would
-    // report every save as a save that changed nothing.
+export const RetentionKindSchema = z.object({
+    code: z.string(),
+    label: z.string(),
+    explain: z.string(),
+    group: z.string(),
+    floor: z.number(),
+    ceiling: z.number(),
+    default_days: z.number().nullable(),
+    days: z.number().nullable(),
+    changed_at: z.string().nullable(),
+    changed_by: z.string().nullable(),
+    unit: z.tuple([z.string(), z.string(), z.string()]),
+    unit_acc: z.tuple([z.string(), z.string(), z.string()]),
+    tonight: RetentionTallySchema.nullable(),
+});
+export type RetentionKind = z.infer<typeof RetentionKindSchema>;
+
+export const RetentionWindowsSchema = z.object({
+    kinds: z.array(RetentionKindSchema),
+    night_at: z.string(),
+    // The PUT alone answers it — «did anything actually move».
     changed: z.boolean().optional(),
 });
-export type RetentionSettings = z.infer<typeof RetentionSettingsSchema>;
-export type RetentionWindow = keyof RetentionSettings['bounds'];
+export type RetentionWindows = z.infer<typeof RetentionWindowsSchema>;
+
+/** One kind's new window: days, or null for «назавжди». */
+export interface RetentionChange {
+    kind: string;
+    days: number | null;
+}
 
 /**
  * GET/PUT /director/merge-settings («Р-22», owner #32, 20.09.2026). How a day
@@ -986,26 +1008,30 @@ export const directorApi = {
         return validate(HostLoadSchema, res.data, 'director/host-load');
     },
 
-    /** How long the plant keeps shifts, both journals and device history. */
-    getRetentionSettings: async (): Promise<RetentionSettings> => {
+    /** Every kind's window, who chose it, and what tonight's pass would remove. */
+    getRetentionWindows: async (): Promise<RetentionWindows> => {
         const res = await api.get<{ status: string; data: unknown }>(
-            '/api/v1/director/retention-settings',
+            '/api/v1/director/retention-windows',
         );
-        return validate(RetentionSettingsSchema, res.data, 'director/retention-settings');
+        return validateStrict(RetentionWindowsSchema, res.data, 'director/retention-windows');
     },
 
-    /**
-     * Change the window. What is omitted is left where it is: the card sends
-     * only a field that actually moved.
-     */
-    saveRetentionSettings: async (
-        patch: Partial<Record<RetentionWindow, number>>,
-    ): Promise<RetentionSettings> => {
-        const res = await api.put<{ status: string; data: unknown }>(
-            '/api/v1/director/retention-settings',
-            patch,
+    /** What a window not yet saved would reach now — the number the confirm shows. */
+    previewRetentionWindow: async (kind: string, days: number): Promise<RetentionTally> => {
+        const query = new URLSearchParams({ kind, days: String(days) });
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/director/retention-windows/preview?${query.toString()}`,
         );
-        return validate(RetentionSettingsSchema, res.data, 'director/retention-settings PUT');
+        return validateStrict(RetentionTallySchema, res.data, 'director/retention-windows/preview');
+    },
+
+    /** Change the kinds that moved; a kind not named is left where it is. */
+    saveRetentionWindows: async (changes: RetentionChange[]): Promise<RetentionWindows> => {
+        const res = await api.put<{ status: string; data: unknown }>(
+            '/api/v1/director/retention-windows',
+            { changes },
+        );
+        return validateStrict(RetentionWindowsSchema, res.data, 'director/retention-windows PUT');
     },
 
     /** How a disputed day is settled, in every export and on every payslip. */
