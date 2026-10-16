@@ -571,7 +571,11 @@ displace?, expected_occupant_id?}`:
   у панелі («Столи» → «Хто працює за столом») або оберіть інший стіл.» The
   station's modal prints the server's sentence verbatim (`stationErrorText`),
   so the person reads the cause and its repair instead of being sent to check
-  a password that was correct.
+  a password that was correct. Today's plan («И-6d», `docs/stations.md`)
+  answers in the same class from the same place: a table pinned to other
+  people or posts, or a reserved table somebody holds, is a 409 with the
+  sentence (`table_reserved`, `table_reserved_occupied`) on the PIN, the badge
+  and the phone alike — only the foreman's seat from the panel passes it.
 - The station's modal forgets what was typed, and the occupied step with it,
   after 60 seconds untouched (`STATION_LOGIN_IDLE_MS`), so a number and PIN
   left behind «Пересісти сюди» cannot seat an absent person.

@@ -2027,7 +2027,15 @@ without a place; the owner kept the hall in «СХЕМА ЗАЛУ НАРЯД.xls
   И-6, 08.10.2026) is the second key, with no migration — its row is created
   by the first save and never by a read (a missing row reads as an empty
   version 0), and its items (`person`, `frame`, `text`, `table`) keep their own
-  rules in `canvas_service`'s `personnel` profile.
+  rules in `canvas_service`'s `personnel` profile. Since «И-6d» (16.10.2026) it
+  is «Типовий план», and a day's own plan is a row `personnel_YYYY_MM_DD`
+  (20 characters; the CHECK admits no colon or hyphen, so the design's
+  `personnel:YYYY-MM-DD` became underscores rather than a migration), created
+  by that day's first save; until then the day reads as the default's items at
+  version 0. The board gained the kind `workplace` — a table by id with the
+  day's rule (`people` ≤ 3 worker ids, `posts` codes, `note` ≤ 120), checked
+  against `workplaces`, `workers` and `specializations` on every save; it is
+  what `services/day_plan.py` reads at every seat.
 - **`items`** (JSONB NOT NULL, default `[]`, `ck_canvas_documents_items`: an
   array) — the whole drawing, `{id, kind, x, y, w, h, z, payload}` per item, in
   pixels of the constructor's 40 px grid. One document rather than a row per
