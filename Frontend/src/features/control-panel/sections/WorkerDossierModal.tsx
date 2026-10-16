@@ -1,4 +1,4 @@
-import { Archive, FileText, Save, ShieldOff, Trash2 } from 'lucide-react';
+import { Archive, FileText, Save, ShieldOff } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow, ShiftLiveStatus } from '@/api/director.api';
@@ -60,15 +60,13 @@ interface WorkerDossierModalProps {
      */
     canViewProduction: boolean;
     /**
-     * Whether the viewer holds `archive_workers` — «В архів» only. Both
-     * buttons used to be drawn for everyone who could open the dossier and
-     * let the server 403 — a control that only teases a refusal is not a
-     * control. The two rights split in batch «Г5»: HR archives leavers but
-     * may not delete a row, so each button reads its own right.
+     * Whether the viewer holds `archive_workers` — «Архівувати». The button
+     * used to be drawn for everyone who could open the dossier and let the
+     * server 403 — a control that only teases a refusal is not a control.
+     * Since «Ш-3» it is the only way off the roster: «Видалити» and the
+     * `delete_workers` right behind it open nothing any more.
      */
     canArchive: boolean;
-    /** Whether the viewer holds `delete_workers` — «Видалити» only. */
-    canDelete: boolean;
     /** The viewer's own payroll number — a dossier may be their own. */
     viewerCode: string | null;
     /** The viewer's own system role: it decides which roles the Select offers. */
@@ -116,7 +114,6 @@ export default function WorkerDossierModal({
     canSeePay,
     canViewProduction,
     canArchive,
-    canDelete,
     viewerCode,
     viewerRole,
     viewerRank = null,
@@ -180,7 +177,7 @@ export default function WorkerDossierModal({
                 className="flex-[2]"
                 onClick={d.handleSaveWorker}
                 isLoading={d.isSaving}
-                disabled={d.removingMode !== null}
+                disabled={d.isArchiving}
             >
                 <Save size={16} aria-hidden="true" />
                 Зберегти
@@ -190,26 +187,15 @@ export default function WorkerDossierModal({
                     variant="secondary"
                     className="flex-1"
                     disabled={d.isFounder || d.isSaving}
-                    isLoading={d.removingMode === 'archive'}
+                    isLoading={d.isArchiving}
                     onClick={d.handleArchiveWorker}
-                >
-                    <Archive size={16} aria-hidden="true" />В архів
-                </Button>
-            )}
-            {canDelete && (
-                <Button
-                    variant="danger"
-                    className="flex-1"
-                    disabled={d.isFounder || d.isSaving}
-                    isLoading={d.removingMode === 'delete'}
-                    onClick={d.handleDeleteWorker}
                 >
                     {d.isFounder ? (
                         'Творець'
                     ) : (
                         <>
-                            <Trash2 size={16} aria-hidden="true" />
-                            Видалити
+                            <Archive size={16} aria-hidden="true" />
+                            Архівувати
                         </>
                     )}
                 </Button>
@@ -255,6 +241,8 @@ export default function WorkerDossierModal({
             )}
             {/* «К-N6»: «Змінити посаду?» — decided in the hook, drawn here. */}
             {d.postChangeDialog}
+            {/* «Ш-3»: «Архівувати …?» with its reason. */}
+            {d.archiveDialog}
 
             <Tabs
                 tabs={tabs}

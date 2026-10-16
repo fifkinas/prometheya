@@ -3,6 +3,7 @@ import { foremanApi } from '@/api/foreman.api';
 import type { SyncShiftPayload, TaskType } from '@/types';
 import { foremanKeys } from '@/api/queryKeys';
 import type { TraineeAnswer } from '@/lib/traineePick';
+import type { ArchiveChoice } from '@/lib/workerStatus';
 
 export const useUpdateAttendanceMutation = () => {
     const queryClient = useQueryClient();
@@ -136,15 +137,15 @@ export const useSyncShiftMutation = () => {
     });
 };
 
-// ADDED: deletion mutation
-export const useDeleteWorkerMutation = () => {
+// «Ш-3»: the archive, the only way a person leaves the roster.
+export const useArchiveWorkerMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
-        // `mode` rides along instead of a second mutation: the two removals
-        // differ in what they do to the payroll number, not in what the
-        // roster has to do afterwards.
-        mutationFn: ({ workerId, mode }: { workerId: number; mode: 'archive' | 'delete' }) =>
-            foremanApi.deleteWorker(workerId, mode),
+        // `reason` rides along instead of a second mutation: the two reasons
+        // differ in what the journal says, not in what the roster has to do
+        // afterwards.
+        mutationFn: ({ workerId, reason }: { workerId: number; reason: ArchiveChoice }) =>
+            foremanApi.archiveWorker(workerId, reason),
         onSuccess: () => {
             // Refresh the worker list automatically
             void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });

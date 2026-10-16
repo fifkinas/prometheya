@@ -634,10 +634,10 @@ the period is over.
   (`resolve_promotion`), and a dossier post change that makes the question moot
   (`note_post_change`, the force-complete) — and a half-closed row is a person
   who is neither promoted nor on anybody's list. In the schema (invariant 9)
-  for exactly that reason. A deleted card takes its OPEN row with it (the one
-  manual child delete in `remove_worker`, because SET NULL must keep the
-  resolved rows and one FK cannot carry two ondeletes); resolved rows survive
-  with `worker_id = NULL`.
+  for exactly that reason. No door deletes a card since «Ш-3»: archiving closes
+  the OPEN row (`outcome = 'failed'`) and every row keeps its `worker_id`. The
+  key stays SET NULL for a row removed by hand outside the site; resolved rows
+  then survive with `worker_id = NULL`.
 - **The counting query lives in `_finished_trials_query()`** and reads
   `attendances.spec_code`, not `workers.specialization`: five days IN the trial
   post, so a packer of two years moved onto one does not finish it the same
@@ -1190,6 +1190,11 @@ downgrade is rehearsed rather than assumed.
   (`core/worker_status.py`, `lib/workerStatus.ts`), so the database never stores a sentence and two
   writers cannot disagree about one. NULL on everybody archived before this column existed: the
   plant knows they left and not why, which is the truth rather than a guess.
+- **A duplicate registration is NULL too («Ш-3», 16.10.2026).** The archive door takes the reason
+  «Дубль реєстрації» (`duplicate`), which this CHECK does not admit: the row is stored with
+  `archive_reason = NULL` beside `archived_at` and the journal line says «Архівовано як дубль
+  реєстрації», so the status reads «Звільнений». The `duplicate` literal is owed to the next migration
+  bundle.
 - **`ck_trainee_promotions_resolved`, rewritten.** `c4d8b1f7a293` demanded `resolved_at` +
   `chosen_spec` + `resolved_by_name` of every closed row; a failed trial ends in no post, so the
   rule now reads: resolved rows carry `resolved_at` + `resolved_by_name` + (`outcome = 'failed'` OR

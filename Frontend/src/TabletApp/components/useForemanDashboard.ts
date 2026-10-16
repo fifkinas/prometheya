@@ -12,10 +12,11 @@ import {
     useMarkEverybodyPresentMutation,
     useUpdateAttendanceMutation,
     useSyncShiftMutation,
-    useDeleteWorkerMutation,
+    useArchiveWorkerMutation,
     useReopenShiftMutation,
 } from '@/features/foreman/api/foremanMutations';
 import { useConfirm } from '@/components/ui';
+import type { ArchiveChoice } from '@/lib/workerStatus';
 import { UNORDERED_SPEC, compareWorkers, normalizeRoleKey } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
 import type { AttendanceRecord } from '@/TabletApp/components/tabs/AttendanceTab';
@@ -66,7 +67,7 @@ export function useForemanDashboard({
     const clearAttMut = useClearAttendanceMutation();
     const allPresentMut = useMarkEverybodyPresentMutation();
     const syncShiftMut = useSyncShiftMutation();
-    const deleteWorkerMut = useDeleteWorkerMutation();
+    const archiveWorkerMut = useArchiveWorkerMutation();
     const reopenShiftMut = useReopenShiftMutation();
     const confirm = useConfirm();
 
@@ -714,22 +715,20 @@ export function useForemanDashboard({
     }, [attendance, foremanCode, setModalConfig, showStatus, syncShiftMut, queryClient]);
 
     /**
-     * Takes somebody off the crew, the way the person at the tablet chose.
-     *
-     * The old signature was `(workerId, confirmed)` — a boolean that only ever
-     * meant «the modal already asked». `mode` replaces it and carries the
-     * answer to the question the owner wanted asked (20.08.2026): the archive
-     * keeps the payroll number theirs, deletion hands it to the next hire.
+     * Takes somebody off the crew — into the archive, with the reason the
+     * person at the tablet chose («Ш-3», the owner, 16.10.2026:
+     * «ничего не удаляется»). Until then the card also offered the hard delete, which
+     * cascaded the person's print journal and freed the payroll number.
      */
-    const deleteWorker = async (workerId: number, mode: 'archive' | 'delete') => {
+    const archiveWorker = async (workerId: number, reason: ArchiveChoice) => {
         try {
-            await deleteWorkerMut.mutateAsync({ workerId, mode });
+            await archiveWorkerMut.mutateAsync({ workerId, reason });
             setInfoModalWorker(null);
             setDeleteConfirmWorkerId(null);
             showStatus(
-                mode === 'archive'
-                    ? 'Співробітника переведено в архів. Табельний номер лишається за ним.'
-                    : 'Співробітника видалено. Табельний номер звільнено.',
+                reason === 'duplicate'
+                    ? 'Дубль реєстрації переведено в архів. Табельний номер лишається за карткою.'
+                    : 'Співробітника переведено в архів. Табельний номер лишається за ним.',
                 'success',
             );
         } catch (e) {
@@ -737,7 +736,7 @@ export function useForemanDashboard({
             setDeleteConfirmWorkerId(null);
             // ApiError has already pulled `detail` out of the FastAPI response; the
             // e.response.data.detail path (axios style) never existed here.
-            const detail = e instanceof Error ? e.message : 'Помилка видалення';
+            const detail = e instanceof Error ? e.message : 'Помилка архівування';
             showStatus(`Помилка: ${detail}`, 'error');
         }
     };
@@ -895,7 +894,7 @@ export function useForemanDashboard({
             showStatus,
             executeCloseShift,
             setAbsenceReasonLocally,
-            deleteWorker,
+            archiveWorker,
             saveComment,
             notifyConflict,
         },

@@ -1,7 +1,9 @@
 import { createElement, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import ArchiveWorkerDialog from '@/features/staff/ArchiveWorkerDialog';
 import PostChangeRightsDialog from '@/features/staff/PostChangeRightsDialog';
+import type { ArchiveChoice } from '@/lib/workerStatus';
 import {
     fetchRightsExceptions,
     rightsResetLine,
@@ -683,19 +685,26 @@ export function useWorkerDossier({
         onError: (e: Error) => setModalError(e.message || "Помилка з'єднання з сервером"),
     });
 
-    const removeMutation = useMutation({
-        mutationFn: (mode: 'archive' | 'delete') => foremanApi.deleteWorker(worker.id, mode),
-        onSuccess: (res) => {
+    // «Ш-3»: the archive, the only way off the roster. The dialog asking for
+    // the reason is open while `archiveAsked` is true.
+    const [archiveAsked, setArchiveAsked] = useState(false);
+    const archiveMutation = useMutation({
+        mutationFn: (reason: ArchiveChoice) => foremanApi.archiveWorker(worker.id, reason),
+        onSuccess: (res, reason) => {
+            setArchiveAsked(false);
             onClose();
             void queryClient.invalidateQueries({ queryKey: directorKeys.archivedWorkers() });
             loadData();
             toast.success(
-                res.data.mode === 'archive'
-                    ? `${res.data.full_name} — в архіві. Номер ${res.data.unique_code} лишається за ним.`
-                    : `${res.data.full_name} видалений. Номер ${res.data.unique_code} вільний.`,
+                reason === 'duplicate'
+                    ? `${res.data.full_name} — в архіві як дубль реєстрації. Номер ${res.data.unique_code} лишається за карткою.`
+                    : `${res.data.full_name} — в архіві. Номер ${res.data.unique_code} лишається за ним.`,
             );
         },
-        onError: (e: Error) => setModalError(e.message || 'Помилка сервера'),
+        onError: (e: Error) => {
+            setArchiveAsked(false);
+            setModalError(e.message || 'Помилка сервера');
+        },
     });
 
     // The draft travels as the mutation's variable rather than being read
@@ -769,42 +778,31 @@ export function useWorkerDossier({
 
     /**
      * The archive: the person stops being on every roster, and keeps their
-     * number. Reversible from «Штат» → «Архів», which is why the confirmation
-     * is calm and says so.
+     * number. Reversible from «Штат» → «Архів», which is why the dialog is
+     * calm and says so. Since «Ш-3» (the owner, 16.10.2026:
+     * «ничего не удаляется») it is the only way off the roster — the hard delete beside
+     * it, which cascaded the print journal and freed the number, is gone, and
+     * a card typed twice is archived under the reason «Дубль реєстрації».
      */
-    const handleArchiveWorker = async () => {
+    const handleArchiveWorker = () => {
         setModalError(null);
-        if (isFounder) return setModalError('Неможливо видалити найпершого Творця.');
-        const ok = await confirm({
-            title: `Перевести ${worker.full_name} в архів?`,
-            message:
-                `Зникне з явки, з ростера і з дошки в цеху. Табельний номер ` +
-                `${worker.unique_code} лишається закріпленим за ним назавжди — ` +
-                'нікому іншому його видати не можна. Явка та виробіток за минулі ' +
-                'зміни залишаються у звітах і у зарплаті. Повернути можна у «Штат» → «Архів».',
-            confirmLabel: 'Перевести в архів',
-        });
-        if (!ok) return;
-        removeMutation.mutate('archive');
+        if (isFounder) return setModalError('Неможливо архівувати найпершого Творця.');
+        setArchiveAsked(true);
     };
-
-    /** The other half of the owner's choice, and the one that cannot be undone. */
-    const handleDeleteWorker = async () => {
-        setModalError(null);
-        if (isFounder) return setModalError('Неможливо видалити найпершого Творця.');
-        const ok = await confirm({
-            title: `Видалити ${worker.full_name} назавжди?`,
-            message:
-                'Явка та виробіток залишаться у звітах як «Видалений працівник», ' +
-                `журнал друку зникне. Табельний номер ${worker.unique_code} ` +
-                'звільниться і дістанеться наступному новачку. Дію не можна скасувати — ' +
-                'якщо людина може повернутися, оберіть «В архів».',
-            confirmLabel: 'Видалити назавжди',
-            danger: true,
-        });
-        if (!ok) return;
-        removeMutation.mutate('delete');
-    };
+    // Built here and drawn by the frame, like `postChangeDialog`.
+    const archiveDialog = archiveAsked
+        ? createElement(ArchiveWorkerDialog, {
+              fullName: worker.full_name,
+              message:
+                  `Зникне з явки, з ростера і з дошки в цеху. Табельний номер ` +
+                  `${worker.unique_code} лишається закріпленим за карткою назавжди — ` +
+                  'нікому іншому його видати не можна. Явка, виробіток і журнал друку ' +
+                  'залишаються у звітах і у зарплаті. Повернути можна у «Штат» → «Архів».',
+              isPending: archiveMutation.isPending,
+              onConfirm: (reason: ArchiveChoice) => archiveMutation.mutate(reason),
+              onCancel: () => setArchiveAsked(false),
+          })
+        : null;
 
     const handleOverrideSubmit = () => {
         if (!overrideData) return;
@@ -978,8 +976,8 @@ export function useWorkerDossier({
         postChangeDialog,
         isSaving: saveMutation.isPending,
         handleArchiveWorker,
-        handleDeleteWorker,
         /** Which removal is in flight, or null — the two buttons differ by it. */
-        removingMode: removeMutation.isPending ? (removeMutation.variables ?? null) : null,
+        isArchiving: archiveMutation.isPending,
+        archiveDialog,
     };
 }

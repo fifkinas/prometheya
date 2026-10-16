@@ -52,7 +52,7 @@ vi.mock('@/api/staff.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/staff.api')>();
     return { ...actual, staffApi: { getSpecializations: vi.fn() } };
 });
-vi.mock('@/api/foreman.api', () => ({ foremanApi: { deleteWorker: vi.fn() } }));
+vi.mock('@/api/foreman.api', () => ({ foremanApi: { archiveWorker: vi.fn() } }));
 
 const FOREMAN = {
     id: 21,
@@ -119,7 +119,6 @@ function renderMainTab(data: DashboardData, options: { canManagePosts?: boolean 
             canManageProduction={false}
             canEraseLabels={false}
             canArchive
-            canDelete
             viewerCode={null}
             viewerRole="super_admin"
             loadData={vi.fn()}

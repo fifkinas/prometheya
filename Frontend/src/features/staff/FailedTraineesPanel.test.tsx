@@ -20,7 +20,6 @@ vi.mock('@/api/admin.api', () => ({
 
 vi.mock('@/api/foreman.api', () => ({
     foremanApi: {
-        deleteWorker: vi.fn(),
         // `useSpecLabels` reads the session before it asks the dictionary.
         checkSession: vi.fn(),
     },
@@ -54,7 +53,7 @@ const person = (over: Partial<ArchivedWorker> = {}): ArchivedWorker => ({
 
 const STEPAN = person();
 
-function renderPanel({ canDelete = false }: { canDelete?: boolean } = {}) {
+function renderPanel() {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -65,7 +64,7 @@ function renderPanel({ canDelete = false }: { canDelete?: boolean } = {}) {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<FailedTraineesPanel canDelete={canDelete} />, { wrapper });
+    return render(<FailedTraineesPanel />, { wrapper });
 }
 
 beforeEach(() => {
@@ -292,57 +291,16 @@ describe('putting a failed trainee back on the trial', () => {
 });
 
 /**
- * The same irreversible action as in the archive, and deliberately the same
- * words: `removeForeverDialog` is one file both panels call, because the
- * sentence that would drift between two copies is the one about money.
+ * «Ш-3» (the owner, 16.10.2026: «ничего не удаляется»): «Видалити назавжди»
+ * went from this panel with no replacement — these people are already off
+ * every roster, and their card keeps all of their history.
  */
-describe('erasing a failed trainee for good', () => {
-    const dialogButton = async () =>
-        within(await screen.findByRole('dialog')).getByRole('button', {
-            name: 'Видалити назавжди',
-        });
-
-    beforeEach(() => {
-        vi.mocked(foremanApi.deleteWorker).mockResolvedValue({
-            status: 'success',
-            data: { mode: 'delete', full_name: 'Стажер Степан', unique_code: '301' },
-        });
-    });
-
-    it('draws no delete at all for a viewer without the right', async () => {
+describe('nothing here deletes a person', () => {
+    it('draws «Повернути на стажування» and no delete', async () => {
         renderPanel();
         await screen.findByText('Стажер Степан');
 
-        expect(screen.queryByRole('button', { name: /Видалити назавжди/ })).not.toBeInTheDocument();
-    });
-
-    it('says what goes, what stays, and that nothing brings the person back', async () => {
-        renderPanel({ canDelete: true });
-
-        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
-        const dialog = await screen.findByRole('dialog');
-
-        expect(within(dialog).getByText(/табельний номер 301/)).toBeInTheDocument();
-        expect(within(dialog).getByText(/зникне з екранів оплати/)).toBeInTheDocument();
-        expect(within(dialog).getByText(/неоплачені дні, сервер відмовить/)).toBeInTheDocument();
-        // The shared sentence says «цю людину», not «з архіву» — one of the two
-        // panels that call it is not an archive.
-        expect(
-            within(dialog).getByText(/Повернути цю людину після цього неможливо/),
-        ).toBeInTheDocument();
-    });
-
-    it('will not fire until the surname has been typed back', async () => {
-        renderPanel({ canDelete: true });
-
-        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
-        const go = await dialogButton();
-        expect(go).toBeDisabled();
-
-        await userEvent.type(screen.getByLabelText(/Щоб підтвердити, введіть «Стажер»/), 'Стажер');
-        await userEvent.click(go);
-
-        await waitFor(() => expect(foremanApi.deleteWorker).toHaveBeenCalledWith(21, 'delete'));
-        expect(await screen.findByText(/Номер 301 звільнено/)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Повернути на стажування/ })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Видалити/ })).not.toBeInTheDocument();
     });
 });

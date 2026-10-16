@@ -355,7 +355,7 @@ describe('HRDashboardDirect', () => {
         expect(screen.queryByText('Архів звільнених')).not.toBeInTheDocument();
     });
 
-    it('puts «В архів» on the worker card exactly when the right is held', async () => {
+    it('puts «Архівувати» on the worker card exactly when the right is held', async () => {
         session.permissions = ['view_all_logs', 'register_workers', 'archive_workers'];
         const user = userEvent.setup();
         const { unmount } = renderDashboard();
@@ -363,7 +363,7 @@ describe('HRDashboardDirect', () => {
         await user.click(screen.getByRole('button', { name: 'Штат' }));
         await user.click(screen.getByRole('button', { name: 'Картка працівника: Пайщик Павло' }));
         expect(
-            within(await screen.findByRole('dialog')).getByRole('button', { name: /В архів/ }),
+            within(await screen.findByRole('dialog')).getByRole('button', { name: /Архівувати/ }),
         ).toBeEnabled();
         unmount();
 
@@ -373,7 +373,7 @@ describe('HRDashboardDirect', () => {
         await user.click(screen.getByRole('button', { name: 'Штат' }));
         await user.click(screen.getByRole('button', { name: 'Картка працівника: Пайщик Павло' }));
         expect(
-            within(await screen.findByRole('dialog')).queryByRole('button', { name: /В архів/ }),
+            within(await screen.findByRole('dialog')).queryByRole('button', { name: /Архівувати/ }),
         ).not.toBeInTheDocument();
     });
 

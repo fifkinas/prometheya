@@ -66,10 +66,8 @@ interface MainTabProps {
     canManageProduction: boolean;
     /** erase_labels — whether the label bin offers «Стерти назавжди». */
     canEraseLabels: boolean;
-    /** archive_workers — whether the dossier offers «В архів». */
+    /** archive_workers — whether the dossier offers «Архівувати». */
     canArchive: boolean;
-    /** delete_workers — whether the dossier offers «Видалити». */
-    canDelete: boolean;
     /**
      * Switch the panel to «Журнал». Handed down rather than routed because the
      * panel's sections are tab state, not URLs — the same reason the global
@@ -136,7 +134,6 @@ export default function MainTab({
     canManageProduction,
     canEraseLabels,
     canArchive,
-    canDelete,
     goToJournal,
     viewerRole,
     viewerRank = null,
@@ -223,7 +220,6 @@ export default function MainTab({
                     canSeePay={canSeePay}
                     canViewProduction={canViewProduction}
                     canArchive={canArchive}
-                    canDelete={canDelete}
                     viewerCode={viewerCode}
                     viewerRole={viewerRole}
                     viewerRank={viewerRank}

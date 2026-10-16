@@ -24,7 +24,18 @@ from sqlalchemy.future import select
 
 from core.errors import ConflictError
 from core.timeutils import now_kyiv, today_kyiv
-from database.models import AdminActionLog, Attendance, Specialization, Worker, WorkLog
+from core.worker_status import DUPLICATE
+from database.models import (
+    AdminActionLog,
+    Attendance,
+    PrintLog,
+    Specialization,
+    Worker,
+    WorkerJournalEntry,
+    WorkerPhoto,
+    WorkLog,
+)
+from services.admin_archive import DUPLICATE_LINE, PEOPLE_ARE_NOT_DELETED
 from services.admin_service import (
     archived_worker_card,
     create_worker_manually,
@@ -175,16 +186,18 @@ async def test_the_code_allocator_walks_past_a_reserved_number(db, make_worker):
     assert await get_next_worker_code_async(db) == after_the_third
 
 
-async def test_deleting_outright_gives_the_number_back(db, make_worker):
-    # The other half of the owner's choice, and the reason the confirmation on
-    # screen has to say which one is being pressed.
+async def test_deleting_outright_is_refused_and_the_number_stays_reserved(db, make_worker):
+    """«Ш-3»: the other half of the owner's choice of 20.08.2026 is gone — the
+    service refuses the word by name and the number is never handed back."""
     boss = await make_worker(role="super_admin")
-    middle, leaver, _ = await _three_in_a_row(make_worker, db)
+    _middle, leaver, after_the_third = await _three_in_a_row(make_worker, db)
 
-    result = await remove_worker(db, leaver.id, boss, mode="delete")
+    with pytest.raises(HTTPException) as exc:
+        await remove_worker(db, leaver.id, boss, mode="delete")
 
-    assert result["mode"] == "delete"
-    assert await get_next_worker_code_async(db) == middle
+    assert exc.value.status_code == 422
+    assert exc.value.detail == PEOPLE_ARE_NOT_DELETED
+    assert await get_next_worker_code_async(db) == after_the_third
 
 
 # --- who still sees them ---------------------------------------------------
@@ -518,18 +531,18 @@ async def test_an_unknown_mode_is_refused_rather_than_guessed(db, make_worker):
     assert exc.value.status_code == 422
 
 
-async def test_both_choices_are_written_down(db, make_worker):
+async def test_both_reasons_are_written_down(db, make_worker):
     boss = await make_worker(role="super_admin")
     archived = await make_worker(role="worker", full_name="Архів Андрій", unique_code="201")
-    deleted = await make_worker(role="worker", full_name="Видалений Вадим", unique_code="202")
+    twice = await make_worker(role="worker", full_name="Двічі Дмитро", unique_code="202")
 
     await remove_worker(db, archived.id, boss, mode="archive")
-    await remove_worker(db, deleted.id, boss, mode="delete")
+    await remove_worker(db, twice.id, boss, mode="archive", reason=DUPLICATE)
 
     logs = (await db.execute(select(AdminActionLog))).scalars().all()
     texts = [log.description for log in logs]
     assert any("Архів Андрій" in t and "закріплено" in t for t in texts)
-    assert any("Видалений Вадим" in t and "звільнено" in t for t in texts)
+    assert any("Двічі Дмитро" in t and t.startswith(DUPLICATE_LINE) for t in texts)
 
 
 # --- batch «Г5»: archiving splits off deletion -------------------------------
@@ -576,10 +589,134 @@ async def test_hr_may_not_delete_outright(client, db, make_worker, auth_cookie):
         f"/api/v1/admin/worker/{worker_id}?mode=delete", headers=auth_cookie(hr)
     )
 
-    assert res.status_code == 403, res.text
-    assert "delete_workers" in res.json()["detail"]
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == PEOPLE_ARE_NOT_DELETED
     db.expire_all()
     row = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one()
+    assert row.archived_at is None
+
+
+# --- «Ш-3»: a person is archived, never deleted -------------------------------
+
+
+async def test_mode_delete_answers_the_rule_and_touches_nothing(
+    client, db, make_worker, auth_cookie
+):
+    """Even the director: the row, its print journal and its photograph stay."""
+    director = await make_worker(role="super_admin", tg_chat_id="2000010")
+    person = await make_worker(role="worker", full_name="Лишається Лука")
+    person_id = person.id
+    db.add(PrintLog(worker_id=person_id, role="solderer", amount=3))
+    db.add(WorkerPhoto(worker_id=person_id, full=b"f", thumb=b"t", version=1))
+    await db.flush()
+
+    res = await client.delete(
+        f"/api/v1/admin/worker/{person_id}?mode=delete", headers=auth_cookie(director)
+    )
+
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == (
+        "Людей не видаляють — архівуйте з причиною. Архівна картка зберігає всю історію людини"
+    )
+    db.expire_all()
+    row = (await db.execute(select(Worker).where(Worker.id == person_id))).scalar_one()
+    assert row.archived_at is None
+    prints = (await db.execute(select(PrintLog).where(PrintLog.worker_id == person_id))).all()
+    assert len(prints) == 1
+    photos = (await db.execute(select(WorkerPhoto).where(WorkerPhoto.worker_id == person_id))).all()
+    assert len(photos) == 1
+
+
+async def test_no_mode_archives(client, db, make_worker, auth_cookie):
+    """The default used to be the hard delete; a client that sends nothing archives."""
+    director = await make_worker(role="super_admin", tg_chat_id="2000011")
+    person = await make_worker(role="worker")
+    person_id = person.id
+    db.add(PrintLog(worker_id=person_id, role="solderer", amount=1))
+    await db.flush()
+
+    res = await client.delete(f"/api/v1/admin/worker/{person_id}", headers=auth_cookie(director))
+
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["mode"] == "archive"
+    db.expire_all()
+    row = (await db.execute(select(Worker).where(Worker.id == person_id))).scalar_one()
+    assert row.archived_at is not None
+    assert row.archive_reason == "dismissed"
+    prints = (await db.execute(select(PrintLog).where(PrintLog.worker_id == person_id))).all()
+    assert len(prints) == 1
+
+
+async def test_a_duplicate_is_archived_with_no_stored_reason_and_a_named_line(
+    client, db, make_worker, auth_cookie
+):
+    """`ck_workers_archive_reason` knows two codes, so the duplicate is NULL
+    beside `archived_at` and the journal line is what says why."""
+    director = await make_worker(role="super_admin", tg_chat_id="2000012")
+    twice = await make_worker(role="worker", full_name="Двічі Записаний", unique_code="303")
+    twice_id = twice.id
+
+    res = await client.delete(
+        f"/api/v1/admin/worker/{twice_id}?mode=archive&reason=duplicate",
+        headers=auth_cookie(director),
+    )
+
+    assert res.status_code == 200, res.text
+    db.expire_all()
+    row = (await db.execute(select(Worker).where(Worker.id == twice_id))).scalar_one()
+    assert row.archived_at is not None
+    assert row.archive_reason is None
+    lines = (
+        (
+            await db.execute(
+                select(WorkerJournalEntry).where(WorkerJournalEntry.worker_id == twice_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert any(line.details.startswith("Архівовано як дубль реєстрації") for line in lines)
+    plant = (await db.execute(select(AdminActionLog))).scalars().all()
+    assert any(
+        "Архівовано як дубль реєстрації" in log.description and "Двічі Записаний" in log.description
+        for log in plant
+    )
+
+
+async def test_an_unknown_reason_is_refused(client, make_worker, auth_cookie):
+    director = await make_worker(role="super_admin", tg_chat_id="2000013")
+    person = await make_worker(role="worker")
+
+    res = await client.delete(
+        f"/api/v1/admin/worker/{person.id}?reason=whatever", headers=auth_cookie(director)
+    )
+
+    assert res.status_code == 422, res.text
+
+
+async def test_delete_workers_alone_opens_nothing(client, db, make_worker, auth_cookie):
+    """The dormant key: held without ARCHIVE_WORKERS it neither deletes nor archives."""
+    holder = await make_worker(
+        role="hr",
+        tg_chat_id="2000014",
+        granted_permissions=["delete_workers"],
+        revoked_permissions=["archive_workers"],
+    )
+    person = await make_worker(role="worker")
+    person_id = person.id
+
+    deleting = await client.delete(
+        f"/api/v1/admin/worker/{person_id}?mode=delete", headers=auth_cookie(holder)
+    )
+    archiving = await client.delete(
+        f"/api/v1/admin/worker/{person_id}", headers=auth_cookie(holder)
+    )
+
+    assert deleting.status_code == 422, deleting.text
+    assert archiving.status_code == 403, archiving.text
+    assert "archive_workers" in archiving.json()["detail"]
+    db.expire_all()
+    row = (await db.execute(select(Worker).where(Worker.id == person_id))).scalar_one()
     assert row.archived_at is None
 
 

@@ -373,7 +373,7 @@ export default function ForemanDashboard({
                                 handleHoursChange={actions.handleHoursChange}
                                 handleHoursBlur={actions.handleHoursBlur}
                                 handleMinutesChange={actions.handleMinutesChange}
-                                deleteWorker={actions.deleteWorker}
+                                archiveWorker={actions.archiveWorker}
                                 onRequireAbsenceReason={(worker: WorkerInfo) => {
                                     setSelectedWorkerForAbsence(worker);
                                     setAbsenceModalOpen(true);

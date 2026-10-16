@@ -317,10 +317,7 @@ export default function HRDashboardDirect() {
                         bring them back from. Behind the right, not the role —
                         a bundle without it gets no empty section. */}
                     {permissions.includes('archive_workers') && (
-                        <ArchivedWorkersPanel
-                            title="Архів"
-                            canDelete={permissions.includes('delete_workers')}
-                        />
+                        <ArchivedWorkersPanel title="Архів" />
                     )}
                 </div>
             )}

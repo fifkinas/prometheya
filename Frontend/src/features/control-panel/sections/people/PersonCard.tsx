@@ -1,4 +1,4 @@
-import { Archive, Save, ShieldOff, Trash2 } from 'lucide-react';
+import { Archive, Save, ShieldOff } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow } from '@/api/director.api';
@@ -60,13 +60,11 @@ interface PersonCardProps {
      */
     canViewProduction: boolean;
     /**
-     * archive_workers — whether «В архів» is drawn. Without the right the
-     * button only teased a 403 from the server. Split from `canDelete` in
-     * batch «Г5»: HR archives leavers but may not delete a row.
+     * archive_workers — whether «Архівувати» is drawn. Without the right the
+     * button only teased a 403 from the server. Since «Ш-3» it is the only
+     * way off the roster: «Видалити» and `delete_workers` open nothing.
      */
     canArchive: boolean;
-    /** delete_workers — whether «Видалити» is drawn. */
-    canDelete: boolean;
     viewerCode: string | null;
     viewerRole: string;
     /**
@@ -131,7 +129,6 @@ export default function PersonCard({
     canSeePay,
     canViewProduction,
     canArchive,
-    canDelete,
     viewerCode,
     viewerRole,
     viewerRank = null,
@@ -217,6 +214,8 @@ export default function PersonCard({
             )}
             {/* «К-N6»: «Змінити посаду?» — decided in the hook, drawn here. */}
             {d.postChangeDialog}
+            {/* «Ш-3»: «Архівувати …?» with its reason. */}
+            {d.archiveDialog}
 
             <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                 <h2 className="min-w-0 truncate text-lg font-semibold tracking-tight text-ink">
@@ -363,7 +362,7 @@ export default function PersonCard({
                             className="flex-[2]"
                             onClick={d.handleSaveWorker}
                             isLoading={d.isSaving}
-                            disabled={d.removingMode !== null}
+                            disabled={d.isArchiving}
                         >
                             <Save size={16} aria-hidden="true" />
                             Зберегти
@@ -373,26 +372,15 @@ export default function PersonCard({
                                 variant="secondary"
                                 className="flex-1"
                                 disabled={d.isFounder || d.isSaving}
-                                isLoading={d.removingMode === 'archive'}
+                                isLoading={d.isArchiving}
                                 onClick={d.handleArchiveWorker}
-                            >
-                                <Archive size={16} aria-hidden="true" />В архів
-                            </Button>
-                        )}
-                        {canDelete && (
-                            <Button
-                                variant="danger"
-                                className="flex-1"
-                                disabled={d.isFounder || d.isSaving}
-                                isLoading={d.removingMode === 'delete'}
-                                onClick={d.handleDeleteWorker}
                             >
                                 {d.isFounder ? (
                                     'Творець'
                                 ) : (
                                     <>
-                                        <Trash2 size={16} aria-hidden="true" />
-                                        Видалити
+                                        <Archive size={16} aria-hidden="true" />
+                                        Архівувати
                                     </>
                                 )}
                             </Button>

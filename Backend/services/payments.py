@@ -183,25 +183,6 @@ async def _paid_by_date(db: AsyncSession, worker_id: int) -> dict[date, PaidDay]
     return {row.work_date: row for row in rows}
 
 
-async def unpaid_worked_days(db: AsyncSession, worker_id: int) -> int:
-    """How many days this person has worked that no receipt covers.
-
-    The module's own debt definition — «a day worked with no receipt line
-    against it» — counted rather than priced, and over the whole history for
-    the same reason the debt is unbounded everywhere else here. The same two
-    reads `worker_payments` makes, so the number cannot disagree with the debt
-    column beside it.
-
-    The caller is `admin_archive.remove_worker`, which has to refuse a hard
-    delete while anything is outstanding: deleting the card pools its
-    attendance under the DELETED bucket (D-3), and from there no screen in
-    «Оплати» can name the money again.
-    """
-    days = await load_worked_days(db, worker_ids=[worker_id])
-    paid = await _paid_by_date(db, worker_id)
-    return sum(1 for day in days if day.work_date not in paid)
-
-
 async def _marker_names(db: AsyncSession, days: Sequence[WorkedDay]) -> dict[int, str]:
     """Who the `marked_by_id` on each day belongs to, in one query.
 

@@ -25,7 +25,9 @@ import {
 } from '@/lib/validators';
 import { hasStarted, todayLocalISO } from '@/lib/date';
 import { employmentAfterPost, isTraineePost, traineePostHint } from '@/lib/employment';
+import type { ArchiveChoice } from '@/lib/workerStatus';
 
+import ArchiveWorkerDialog from './ArchiveWorkerDialog';
 import PostChangeRightsDialog from './PostChangeRightsDialog';
 import { fetchRightsExceptions, rightsResetLine, type RightsException } from './rightsExceptions';
 
@@ -67,7 +69,7 @@ export default function WorkerCardModal({
      */
     highlightFields?: string[];
     /**
-     * archive_workers — whether «В архів» is offered on this card.
+     * archive_workers — whether «Архівувати» is offered on this card.
      *
      * «This person has left» lands on the HR manager's desk first, and until
      * batch «Г5» she had to walk the card to the director: the only right
@@ -291,14 +293,19 @@ export default function WorkerCardModal({
         if (ok) photoRemoval.mutate();
     };
 
-    // The same route and the same words as the dossier's «В архів» — two
-    // doors, one act. Everything that draws this person refetches: the
-    // director prefix also covers the «Архів» list the row lands in.
+    // The same route, the same dialog and the same words as the dossier's
+    // «Архівувати» — two doors, one act («Ш-3»: the only way off the roster).
+    // Everything that draws this person refetches: the director prefix also
+    // covers the «Архів» list the row lands in.
+    const [archiveAsked, setArchiveAsked] = useState(false);
     const archiveMut = useMutation({
-        mutationFn: () => foremanApi.deleteWorker(worker.id, 'archive'),
-        onSuccess: (res) => {
+        mutationFn: (reason: ArchiveChoice) => foremanApi.archiveWorker(worker.id, reason),
+        onSuccess: (res, reason) => {
+            setArchiveAsked(false);
             toast.success(
-                `${res.data.full_name} — в архіві. Номер ${res.data.unique_code} лишається за ним.`,
+                reason === 'duplicate'
+                    ? `${res.data.full_name} — в архіві як дубль реєстрації. Номер ${res.data.unique_code} лишається за карткою.`
+                    : `${res.data.full_name} — в архіві. Номер ${res.data.unique_code} лишається за ним.`,
                 6000,
             );
             void queryClient.invalidateQueries({ queryKey: directorKeys.all });
@@ -306,21 +313,11 @@ export default function WorkerCardModal({
             void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
             onClose();
         },
-        onError: (e: Error) => setError(e.message || 'Помилка сервера'),
+        onError: (e: Error) => {
+            setArchiveAsked(false);
+            setError(e.message || 'Помилка сервера');
+        },
     });
-
-    const askThenArchive = async () => {
-        const ok = await confirm({
-            title: `Перевести ${worker.full_name} в архів?`,
-            message:
-                `Зникне з явки, з ростера і з дошки в цеху. Табельний номер ` +
-                `${worker.unique_code} лишається закріпленим за ним назавжди — ` +
-                'нікому іншому його видати не можна. Явка та виробіток за минулі ' +
-                'зміни залишаються у звітах і у зарплаті. Повернути можна у «Штат» → «Архів».',
-            confirmLabel: 'Перевести в архів',
-        });
-        if (ok) archiveMut.mutate();
-    };
 
     const save = useMutation({
         // `keepOverrides` is the answer to «Змінити посаду?» («К-N6»), false
@@ -415,17 +412,32 @@ export default function WorkerCardModal({
                             variant="secondary"
                             size="lg"
                             className="flex-1"
-                            onClick={() => void askThenArchive()}
+                            onClick={() => setArchiveAsked(true)}
                             isLoading={archiveMut.isPending}
                             disabled={save.isPending}
                         >
-                            <Archive size={16} aria-hidden="true" />В архів
+                            <Archive size={16} aria-hidden="true" />
+                            Архівувати
                         </Button>
                     )}
                 </>
             }
         >
             <div className="flex flex-col gap-4">
+                {archiveAsked && (
+                    <ArchiveWorkerDialog
+                        fullName={worker.full_name}
+                        message={
+                            `Зникне з явки, з ростера і з дошки в цеху. Табельний номер ` +
+                            `${worker.unique_code} лишається закріпленим за карткою назавжди — ` +
+                            'нікому іншому його видати не можна. Явка, виробіток і журнал друку ' +
+                            'залишаються у звітах і у зарплаті. Повернути можна у «Штат» → «Архів».'
+                        }
+                        isPending={archiveMut.isPending}
+                        onConfirm={(reason) => archiveMut.mutate(reason)}
+                        onCancel={() => setArchiveAsked(false)}
+                    />
+                )}
                 {postChange && (
                     <PostChangeRightsDialog
                         fullName={worker.full_name}

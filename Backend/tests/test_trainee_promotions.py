@@ -1100,9 +1100,10 @@ class TestTheOfficeDoor:
 
 
 class TestAQuestionAboutSomebodyWhoIsGone:
-    """A card deleted under an open question. The question has to go too."""
+    """A card taken off the roster under an open question. The question has to
+    leave the tablets — closed, never deleted («Ш-3»: a person is archived)."""
 
-    async def test_deleting_the_card_takes_the_open_question_with_it(
+    async def test_archiving_the_card_closes_the_open_question_and_keeps_it(
         self,
         client,
         db,
@@ -1129,18 +1130,20 @@ class TestAQuestionAboutSomebodyWhoIsGone:
         await db.commit()
 
         res = await client.delete(
-            f"/api/v1/admin/worker/{trainee.id}?mode=delete",
+            f"/api/v1/admin/worker/{trainee.id}",
             headers=auth_cookie(boss),
         )
 
         assert res.status_code == 200, res.text
         db.expunge_all()
         assert await open_rows(db) == []
-        assert (
+        kept = (
             await db.execute(select(TraineePromotion).where(TraineePromotion.id == row.id))
-        ).scalar_one_or_none() is None
+        ).scalar_one()
+        assert kept.resolved_at is not None
+        assert kept.outcome == "failed"
 
-    async def test_a_resolved_row_survives_the_delete_as_history(
+    async def test_a_resolved_row_survives_the_archive_as_history(
         self,
         client,
         db,
@@ -1151,9 +1154,8 @@ class TestAQuestionAboutSomebodyWhoIsGone:
         job_session,
         quiet_telegram,
     ):
-        # SET NULL on the foreign key, on purpose: what the plant decided about
-        # somebody is not undone by their card being removed a year later. Only
-        # the OPEN row is deleted, because an open row is a live question.
+        # What the plant decided about somebody is not undone by their card
+        # leaving the roster a year later: the archive keeps the row and its key.
         await make_post("solder_end")
         await make_post("connector_end")
         await make_post(
@@ -1174,8 +1176,9 @@ class TestAQuestionAboutSomebodyWhoIsGone:
             headers=auth_cookie(foreman),
         )
 
+        trainee_id = trainee.id
         res = await client.delete(
-            f"/api/v1/admin/worker/{trainee.id}?mode=delete",
+            f"/api/v1/admin/worker/{trainee_id}",
             headers=auth_cookie(boss),
         )
         assert res.status_code == 200, res.text
@@ -1184,7 +1187,7 @@ class TestAQuestionAboutSomebodyWhoIsGone:
         kept = (
             await db.execute(select(TraineePromotion).where(TraineePromotion.id == row.id))
         ).scalar_one()
-        assert kept.worker_id is None
+        assert kept.worker_id == trainee_id
         assert kept.worker_name == "Коваль Петро"
         assert kept.chosen_spec == "solder_end"
 

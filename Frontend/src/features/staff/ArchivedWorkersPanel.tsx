@@ -1,13 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RotateCcw, Trash2 } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 
 import { Button, Card, EmptyState, Input, Spinner, useConfirm, useToast } from '@/components/ui';
 import { adminApi, type ArchivedWorker } from '@/api/admin.api';
-import { foremanApi } from '@/api/foreman.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import ArchivedWorkerCard from '@/features/staff/ArchivedWorkerCard';
-import { removeForeverDialog } from '@/features/staff/removeForeverDialog';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
 /**
@@ -29,6 +27,11 @@ import { useSpecLabels } from '@/features/staff/useSpecLabels';
  * of their own — «Не пройшли стажування» — and is never called archived
  * anywhere (owner, 12.09.2026). The reason chips that stood here are gone with
  * them: with one ending left they could only ever have said «Звільнений».
+ *
+ * Nothing here deletes, since «Ш-3» (the owner, 16.10.2026:
+ * «ничего не удаляется»). «Видалити назавжди» stood beside «Повернути» and took the
+ * person's print journal, photographs and payroll number with the row; the
+ * card is already archived, so the button went and nothing replaced it.
  */
 function formatStamp(iso: string | null): string {
     if (!iso) return '';
@@ -45,7 +48,6 @@ function formatStamp(iso: string | null): string {
 
 export default function ArchivedWorkersPanel({
     title,
-    canDelete = false,
 }: {
     /**
      * A heading inside the card, for hosts that stack it under other panels.
@@ -54,14 +56,6 @@ export default function ArchivedWorkersPanel({
      * two different archives.
      */
     title?: string;
-    /**
-     * `delete_workers` — whether «Видалити назавжди» is drawn at all.
-     *
-     * Threaded from the host rather than read here: both hosts already hold
-     * the viewer's permission list, and archiving (`archive_workers`, which
-     * is what puts people in this list) is a separate right held by HR.
-     */
-    canDelete?: boolean;
 } = {}) {
     const toast = useToast();
     const confirm = useConfirm();
@@ -129,45 +123,6 @@ export default function ArchivedWorkersPanel({
         if (ok) restoreMut.mutate(person.id);
     };
 
-    const deleteMut = useMutation({
-        mutationFn: (workerId: number) => foremanApi.deleteWorker(workerId, 'delete'),
-        onSuccess: (res) => {
-            // The card of the person just erased must not stay open over a
-            // list they are no longer in.
-            setOpenId(null);
-            // «Картку … видалено», not «… видалений»: half the plant is women,
-            // and the masculine participle was printed over every one of them.
-            // The neuter form agrees with «картку» and so fits any name.
-            toast.success(
-                `Картку ${res.data.full_name} видалено назавжди. Номер ${res.data.unique_code} звільнено.`,
-                6000,
-            );
-            void queryClient.invalidateQueries({ queryKey: directorKeys.archivedWorkers() });
-        },
-        // Invariant 29: the server's own sentence, and for this route that is
-        // the 409 naming how many unpaid days stand in the way and what closes
-        // them. A generic «не вдалося» would hide the only thing the operator
-        // needs to act on. The fallback covers a failure with no body at all.
-        onError: (err: Error) => toast.error(err.message || 'Не вдалося видалити', 6000),
-    });
-
-    /**
-     * The one action here that no screen can undo — hence the typed surname.
-     *
-     * Restoring is the opposite of archiving and archiving is the opposite of
-     * restoring; this row is the only place in the panel where a wrong tap
-     * costs something that cannot be tapped back.
-     *
-     * The words live in `removeForeverDialog` because «Не пройшли стажування»
-     * asks the identical question about the identical action («К-N16b»), and
-     * the sentence that would have drifted between two copies is the one about
-     * money: what the payroll workbook keeps, what the payments screens lose,
-     * and the refusal that comes back while a day is still unpaid.
-     */
-    const remove = async (person: ArchivedWorker) => {
-        if (await confirm(removeForeverDialog(person))) deleteMut.mutate(person.id);
-    };
-
     return (
         <Card>
             <div className="flex flex-col gap-3">
@@ -192,7 +147,7 @@ export default function ArchivedWorkersPanel({
                 {!isLoading && archived.length === 0 && (
                     <EmptyState
                         title="Архів порожній"
-                        description="Сюди потрапляють ті, кого прибрали зі штату через «В архів»."
+                        description="Сюди потрапляють ті, кого прибрали зі штату через «Архівувати»."
                     />
                 )}
 
@@ -247,30 +202,15 @@ export default function ArchivedWorkersPanel({
                                 </span>
                             )}
                         </button>
-                        <div className="flex shrink-0 flex-wrap items-center gap-3">
-                            <Button
-                                variant="secondary"
-                                onClick={() => void restore(person)}
-                                isLoading={
-                                    restoreMut.isPending && restoreMut.variables === person.id
-                                }
-                            >
-                                <RotateCcw size={16} aria-hidden="true" />
-                                Повернути
-                            </Button>
-                            {canDelete && (
-                                <Button
-                                    variant="danger"
-                                    onClick={() => void remove(person)}
-                                    isLoading={
-                                        deleteMut.isPending && deleteMut.variables === person.id
-                                    }
-                                >
-                                    <Trash2 size={16} aria-hidden="true" />
-                                    Видалити назавжди
-                                </Button>
-                            )}
-                        </div>
+                        <Button
+                            variant="secondary"
+                            className="shrink-0"
+                            onClick={() => void restore(person)}
+                            isLoading={restoreMut.isPending && restoreMut.variables === person.id}
+                        >
+                            <RotateCcw size={16} aria-hidden="true" />
+                            Повернути
+                        </Button>
                     </div>
                 ))}
             </div>

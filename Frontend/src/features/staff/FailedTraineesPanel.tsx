@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RotateCcw, Trash2 } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 
 import {
     Badge,
@@ -13,10 +13,8 @@ import {
     useToast,
 } from '@/components/ui';
 import { adminApi, type ArchivedWorker } from '@/api/admin.api';
-import { foremanApi } from '@/api/foreman.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import ArchivedWorkerCard from '@/features/staff/ArchivedWorkerCard';
-import { removeForeverDialog } from '@/features/staff/removeForeverDialog';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
 import { WORKER_STATUS_LABELS, WORKER_STATUS_TONE } from '@/lib/workerStatus';
 
@@ -63,8 +61,12 @@ function formatStamp(iso: string | null): string {
  * where that is not what happens is a post the director has since turned into
  * an ordinary one, and the toast says so rather than promising a question that
  * will never come.
+ *
+ * Nothing here deletes, since «Ш-3» (the owner, 16.10.2026:
+ * «ничего не удаляется»): «Видалити назавжди» went, and nothing replaced it — these
+ * people are already off every roster.
  */
-export default function FailedTraineesPanel({ canDelete = false }: { canDelete?: boolean } = {}) {
+export default function FailedTraineesPanel() {
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
@@ -139,25 +141,6 @@ export default function FailedTraineesPanel({ canDelete = false }: { canDelete?:
         if (ok) restoreMut.mutate(person.id);
     };
 
-    const deleteMut = useMutation({
-        mutationFn: (workerId: number) => foremanApi.deleteWorker(workerId, 'delete'),
-        onSuccess: (res) => {
-            setOpenId(null);
-            toast.success(
-                `Картку ${res.data.full_name} видалено назавжди. Номер ${res.data.unique_code} звільнено.`,
-                6000,
-            );
-            void queryClient.invalidateQueries({ queryKey: directorKeys.failedTrainees() });
-        },
-        // Invariant 29: the server's own sentence — for this route the 409 that
-        // names how many unpaid days stand in the way and what closes them.
-        onError: (err: Error) => toast.error(err.message || 'Не вдалося видалити', 6000),
-    });
-
-    const remove = async (person: ArchivedWorker) => {
-        if (await confirm(removeForeverDialog(person))) deleteMut.mutate(person.id);
-    };
-
     return (
         <Card>
             <div className="flex flex-col gap-3">
@@ -227,30 +210,15 @@ export default function FailedTraineesPanel({ canDelete = false }: { canDelete?:
                                 </span>
                             )}
                         </button>
-                        <div className="flex shrink-0 flex-wrap items-center gap-3">
-                            <Button
-                                variant="secondary"
-                                onClick={() => void restore(person)}
-                                isLoading={
-                                    restoreMut.isPending && restoreMut.variables === person.id
-                                }
-                            >
-                                <RotateCcw size={16} aria-hidden="true" />
-                                Повернути на стажування
-                            </Button>
-                            {canDelete && (
-                                <Button
-                                    variant="danger"
-                                    onClick={() => void remove(person)}
-                                    isLoading={
-                                        deleteMut.isPending && deleteMut.variables === person.id
-                                    }
-                                >
-                                    <Trash2 size={16} aria-hidden="true" />
-                                    Видалити назавжди
-                                </Button>
-                            )}
-                        </div>
+                        <Button
+                            variant="secondary"
+                            className="shrink-0"
+                            onClick={() => void restore(person)}
+                            isLoading={restoreMut.isPending && restoreMut.variables === person.id}
+                        >
+                            <RotateCcw size={16} aria-hidden="true" />
+                            Повернути на стажування
+                        </Button>
                     </div>
                 ))}
             </div>

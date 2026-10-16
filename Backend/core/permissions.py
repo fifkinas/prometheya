@@ -48,6 +48,12 @@ class Permission(str, Enum):
     # document from a day's attendance, not a heavier one.
     EXPORT_SALARY = "export_salary"
     REGISTER_WORKERS = "register_workers"
+    # Opening nothing since «Ш-3» (the owner, 16.10.2026:
+    # «ничего не удаляется»), the way DELETE_ACTION_LOGS opens nothing since «Р-9». It
+    # gated `mode=delete` on `DELETE /admin/worker/{id}`, the hard delete that
+    # cascaded a person's print journal, photographs and badges; that mode now
+    # answers 422 and the service code is gone. The member and the seeded
+    # bundle rows stay (no migration); the label says so on the «Права» tab.
     DELETE_WORKERS = "delete_workers"
     # Putting a person into the archive and bringing them back, split off
     # DELETE_WORKERS on 29.08.2026 for the HR manager. She registers everybody
@@ -290,7 +296,10 @@ PERMISSION_LABELS = {
     Permission.DOWNLOAD_EXCEL: "Завантажує Excel-звіти",
     Permission.EXPORT_SALARY: "Завантажує зарплатну відомість",
     Permission.REGISTER_WORKERS: "Додає нових працівників",
-    Permission.DELETE_WORKERS: "Видаляє працівників",
+    Permission.DELETE_WORKERS: (
+        "Службовий ключ — нічого не відкриває. Видалення людей вимкнено правилом власника "
+        "16.10.2026"
+    ),
     Permission.ARCHIVE_WORKERS: "Архівує і повертає працівників",
     Permission.SUBMIT_REPORTS: "Здає звіти змін (панель бригадира)",
     Permission.VIEW_WAREHOUSE: "Бачить склад і залишки",
@@ -441,9 +450,8 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
             Permission.ASSIGN_ROLES,
             # Not named by the owner: the post dictionary every card picks from.
             Permission.MANAGE_POSTS,
-            # Not named by the owner: the archive and the deletion of a card.
+            # Not named by the owner: the archive of a card.
             Permission.ARCHIVE_WORKERS,
-            Permission.DELETE_WORKERS,
             # Not named by the owner: rewriting somebody else's attendance.
             Permission.OVERRIDE_ATTENDANCE,
             Permission.VIEW_AS_OTHER,
@@ -453,10 +461,17 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
     PermissionGroup(
         code="programmer",
         label_uk="Лише програміст",
-        opens_uk="Ці права тримає лише «Програміст»; нікому іншому їх не видають.",
+        opens_uk=(
+            "Права, які тримає лише «Програміст» і нікому іншому не видають, "
+            "та службові ключі, що нічого не відкривають."
+        ),
         members=(
             Permission.DELETE_ACTION_LOGS,
             Permission.ASSIGN_EXTERNAL_POSTS,
+            # «Ш-3»: dormant beside DELETE_ACTION_LOGS. Still seeded in the
+            # top-tier bundles, so it is not in PROGRAMMER_ONLY_PERMISSIONS —
+            # the group is where the dormant keys sit, not who may hold them.
+            Permission.DELETE_WORKERS,
         ),
     ),
 )

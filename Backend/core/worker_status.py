@@ -34,6 +34,15 @@ from datetime import datetime
 DISMISSED = "dismissed"
 INTERNSHIP_FAILED = "internship_failed"
 
+# «Ш-3»: a card typed twice is archived, never deleted, with the reason
+# «Дубль реєстрації». This is the code the archive DOOR takes, not a value of
+# the column: `ck_workers_archive_reason` admits the two codes above, so a
+# duplicate is stored with `archive_reason = NULL` and its journal line names
+# it («Архівовано як дубль реєстрації»). Reading it back as «Звільнений» is
+# the rule below for NULL; a `duplicate` literal in the CHECK waits for the
+# next migration bundle.
+DUPLICATE = "duplicate"
+
 # What a person reads. Ordinary string literals, because these ARE the UI: the
 # badge in the archive prints exactly these words.
 WORKING_LABEL = "Працює"

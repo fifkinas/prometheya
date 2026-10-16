@@ -548,7 +548,11 @@ def test_the_groups_are_the_five_the_design_names_in_order():
     by_code = {g.code: g for g in PERMISSION_GROUPS}
     assert by_code["control_panel"].members[0] is Permission.ACCESS_CONTROL_PANEL
     assert by_code["attendance"].flags == ("can_mark_self", "is_hidden_from_rating")
-    assert set(by_code["programmer"].members) == set(PROGRAMMER_ONLY_PERMISSIONS)
+    # The programmer's pair, and the dormant key «Ш-3» parked beside
+    # DELETE_ACTION_LOGS: still seeded in the top-tier bundles, opening nothing.
+    assert set(by_code["programmer"].members) == set(PROGRAMMER_ONLY_PERMISSIONS) | {
+        Permission.DELETE_WORKERS
+    }
     assert {Permission.VIEW_AS_OTHER, Permission.ERASE_LABELS} <= set(by_code["people"].members)
     assert all(g.opens_uk for g in PERMISSION_GROUPS), "заголовок групи каже, що вона відкриває"
 

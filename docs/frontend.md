@@ -1212,6 +1212,21 @@ named the person, and the screen ended there.
 
 Pinned by `RegisterWorkerPanel.test.tsx` and `test_registration_namesake.py`.
 
+## A person leaves the roster one way: «Архівувати» («Ш-3», 16.10.2026)
+
+The owner: «ничего не удаляется». No screen offers the hard delete of a person any more. Every door
+that took somebody off the roster — the dossier (`WorkerDossierModal` and «Люди» → `PersonCard`,
+both through `useWorkerDossier`), HR's `WorkerCardModal`, and the foreman's `WorkerInfoModal` on the
+tablet — draws one button, **«Архівувати»** (it read «В архів»; the red «Видалити» / «Видалити
+працівника» beside it is gone), and the button opens `features/staff/ArchiveWorkerDialog`: the
+screen's own sentence about what the archive keeps, and the reason as a choice — **«Звільнений»**
+(the default) or **«Дубль реєстрації»** for a card typed twice. The button is «Архівувати», not
+red: the archive is reversible from «Штат» → «Архів». Where the hard delete was the only action — an
+already archived card in `ArchivedWorkersPanel`, a failed trainee in `FailedTraineesPanel` — the
+button went and nothing replaced it; `removeForeverDialog.ts` went with them. The client calls
+`foremanApi.archiveWorker(id, reason)`, which sends `mode=archive` explicitly; the `canDelete` prop
+and its `delete_workers` reading left every host.
+
 ## A month is for reading; the debt is not a month
 
 «Оплати» is drawn twice from one component — `WorkerPaymentsPanel`, as a tab of

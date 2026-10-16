@@ -29,7 +29,7 @@ useful fact about it, so it comes first in the clause.
 - `Frontend/src/features/personnel` — «Розподіл персоналу», the board of people for rank 5 and up: cards with today's mark, frames that count the cards inside, notes and tables, saved by itself — `PersonnelBoard`, `boardAutosave.createAutosave`, `personnelCodes` (`frameCounts`, `attendanceLine`, `pickerGroups`), `PersonnelInspector`, `PersonnelPicker`
 - `Frontend/src/features/production` — pure labels and row state shared by every production screen — `stageLabels`, `unitRowState`, `printerLine`; «до норми» in words `normClock.clockLines`, `boardCell`, `segmentText` («У-5»); refused scans in words `refusals.refusalLine` («СК-2»)
 - `Frontend/src/features/profile` — «Мій профіль», which any signed-in person opens about themselves — `MyProfileModal`, `DevicesPanel`, `NotificationsPanel`
-- `Frontend/src/features/staff` — the HR panels inside the control panel: register, archive, print for somebody — `RegisterWorkerPanel`, `ArchivedWorkersPanel`, `PrintPanel`; the targets with the holder's own «Я — …» row first («Ч-4») `PrintTargetList`
+- `Frontend/src/features/staff` — the HR panels inside the control panel: register, archive, print for somebody — `RegisterWorkerPanel`, `ArchivedWorkersPanel`, `PrintPanel`; the targets with the holder's own «Я — …» row first («Ч-4») `PrintTargetList`; the one archive dialog every door opens, with its reason («Ш-3») `ArchiveWorkerDialog`
 - `Frontend/src/features/stations` — the wall PC at one bench: assembly, weld or solder, testing — `StationApp`, `AssemblyStation`, `TestingStation`; the seated person's cabinet panel `StationCabinet` and the burst classifier `scans.classifyScan` («Т-2a»); the tablet's minute beat and its two acts `useTabletBeat` («Т-2b»); the pilot's wedge meter `wedgeMeter` — every burst's length, slowest pause and shape, carried on the beat («СК-3»); the pick by order and the run card `OrderPicker`, `RunConfirmCard`, `runSubject.checkRows`, the article preview `BatteryPreview`, the article-change watch `scanWatch.useArticleWatch` («У-4»)
 - `Frontend/src/features/workplace` — the worker's phone screen that binds them to a table and lets them leave it, and what every door to a table shares: the take, the camera, reading a scanned code — `WorkplaceBindScreen`, `useTakeTable`, `QrScanner`, `readTableCode`, `OccupiedDialog`
 
@@ -101,7 +101,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 
 ## Backend — services (`Backend/services/`)
 
-- `Backend/services/admin_archive.py` — archiving, restoring and removing a person without losing their history — `archive`, `remove_worker`, `restore_worker`
+- `Backend/services/admin_archive.py` — archiving and restoring a person without losing their history; a person is never deleted («Ш-3») — `archive`, `remove_worker`, `restore_worker`
 - `Backend/services/admin_authority.py` — pure: the rank ladder that decides who may edit whose card — `can_manage`, `assert_can_manage`, `role_grant_refusal`
 - `Backend/services/admin_incomplete.py` — which cards are missing a field somebody has to fill — `list_incomplete_workers`, `missing_fields`
 - `Backend/services/admin_leaderboard.py` — the roster behind every management screen and the wall board — `get_public_leaderboard`, `get_leaderboard_data`

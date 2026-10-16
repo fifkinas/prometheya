@@ -20,7 +20,6 @@ vi.mock('@/api/admin.api', () => ({
 
 vi.mock('@/api/foreman.api', () => ({
     foremanApi: {
-        deleteWorker: vi.fn(),
         // The card names the post through the dictionary since «Е5», and the
         // hook behind it reads the session to learn whether it may ask.
         checkSession: vi.fn(),
@@ -52,7 +51,7 @@ const CROWD = [
     person({ id: 14, unique_code: '203', full_name: 'Звільнився Богдан' }),
 ];
 
-function renderPanel({ canDelete = false }: { canDelete?: boolean } = {}) {
+function renderPanel() {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -63,7 +62,7 @@ function renderPanel({ canDelete = false }: { canDelete?: boolean } = {}) {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<ArchivedWorkersPanel canDelete={canDelete} />, { wrapper });
+    return render(<ArchivedWorkersPanel />, { wrapper });
 }
 
 const search = () => screen.getByLabelText('Пошук в архіві');
@@ -272,131 +271,23 @@ describe('opening an archived person', () => {
 });
 
 /**
- * The archive holds the payroll number, and holding it is the whole point —
- * so releasing one is the single action in this panel that no other screen
- * can take back. It is gated twice: on `delete_workers`, and on the surname.
+ * «Ш-3» (the owner, 16.10.2026: «ничего не удаляется»): the archive holds the
+ * payroll number for good, and nothing on this panel erases a person. The
+ * «Видалити назавжди» that stood beside «Повернути» went with no replacement —
+ * the card is already archived.
  */
-describe('erasing an archived person for good', () => {
-    /** The row's button and the dialog's carry the same words; scope matters. */
-    const dialogButton = async () =>
-        within(await screen.findByRole('dialog')).getByRole('button', {
-            name: 'Видалити назавжди',
-        });
-
+describe('nothing here deletes a person', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(adminApi.getArchivedWorkers).mockResolvedValue([leaver]);
-        vi.mocked(foremanApi.deleteWorker).mockResolvedValue({
-            status: 'success',
-            data: { mode: 'delete', full_name: 'Пішов Петро', unique_code: '101' },
-        });
     });
 
-    it('draws no delete at all for a viewer without the right', async () => {
-        // HR archives people (`archive_workers`) and that is a separate right
-        // from erasing them — an HR viewer sees this list and no delete on it.
+    it('draws «Повернути» and no delete', async () => {
         renderPanel();
         await screen.findByText('Пішов Петро');
 
-        expect(screen.queryByRole('button', { name: /Видалити назавжди/ })).not.toBeInTheDocument();
-    });
-
-    it('says what goes and what stays without the name on it', async () => {
-        renderPanel({ canDelete: true });
-
-        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
-        const dialog = await screen.findByRole('dialog');
-
-        expect(within(dialog).getByText(/табельний номер 101/)).toBeInTheDocument();
-        expect(within(dialog).getByText(/«Видалений працівник»/)).toBeInTheDocument();
-        expect(within(dialog).getByText(/неможливо/)).toBeInTheDocument();
-    });
-
-    it('does not promise that the money survives, because the debt does not', async () => {
-        // The old wording promised «залишаться в журналах» of the past shifts'
-        // pay — true of the payroll workbook's pooled row and false of
-        // everything to do with what is still owed: after the delete the
-        // person's days and payouts are gone from every payments screen. It
-        // read as «нічого не втратиться» to the one operator who has to find
-        // them again.
-        renderPanel({ canDelete: true });
-
-        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
-        const dialog = await screen.findByRole('dialog');
-
-        expect(within(dialog).getByText(/зникне з екранів оплати/)).toBeInTheDocument();
-        expect(within(dialog).getByText(/неоплачені дні, сервер відмовить/)).toBeInTheDocument();
-        expect(within(dialog).queryByText(/залишаться в журналах/)).not.toBeInTheDocument();
-    });
-
-    it('repeats the server refusal about the unpaid days word for word', async () => {
-        // Invariant 29: the server now refuses the delete with 409 and names
-        // the count and the repair. A generic «не вдалося видалити» would hide
-        // the only sentence the operator can act on.
-        vi.mocked(foremanApi.deleteWorker).mockRejectedValue(
-            new Error('За цією людиною 3 неоплачені дні — спершу закрийте виплату.'),
-        );
-        renderPanel({ canDelete: true });
-
-        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
-        await userEvent.type(screen.getByLabelText(/Щоб підтвердити/), 'Пішов');
-        await userEvent.click(await dialogButton());
-
-        expect(
-            await screen.findByText('За цією людиною 3 неоплачені дні — спершу закрийте виплату.'),
-        ).toBeInTheDocument();
-    });
-
-    it('reports the deletion without guessing the person’s gender', async () => {
-        // The masculine «видалений» was printed over every woman in the
-        // archive. The neuter «видалено» agrees with «картку», not the name.
-        renderPanel({ canDelete: true });
-
-        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
-        await userEvent.type(screen.getByLabelText(/Щоб підтвердити/), 'Пішов');
-        await userEvent.click(await dialogButton());
-
-        expect(await screen.findByText(/Картку Пішов Петро видалено назавжди/)).toBeInTheDocument();
-        expect(screen.queryByText(/видалений назавжди/)).not.toBeInTheDocument();
-    });
-
-    it('will not fire until the surname has been typed back', async () => {
-        renderPanel({ canDelete: true });
-
-        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
-        const go = await dialogButton();
-        const box = screen.getByLabelText(/Щоб підтвердити, введіть «Пішов»/);
-
-        expect(go).toBeDisabled();
-
-        // A prefix is not the name: half a surname is half a reflex.
-        await userEvent.type(box, 'Пішо');
-        expect(go).toBeDisabled();
-
-        await userEvent.type(box, 'в');
-        expect(go).toBeEnabled();
-
-        await userEvent.click(go);
-
-        await waitFor(() => {
-            expect(foremanApi.deleteWorker).toHaveBeenCalledWith(12, 'delete');
-        });
-        expect(await screen.findByText(/Номер 101 звільнено/)).toBeInTheDocument();
-    });
-
-    it('does not ask the surname of the person the last dialog was about', async () => {
-        // The typed answer is cleared when a dialog opens, not when it closes:
-        // otherwise cancelling and reopening arrives already satisfied.
-        renderPanel({ canDelete: true });
-
-        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
-        await userEvent.type(screen.getByLabelText(/Щоб підтвердити/), 'Пішов');
-        await userEvent.click(screen.getByRole('button', { name: 'Скасувати' }));
-
-        await userEvent.click(await screen.findByRole('button', { name: /Видалити назавжди/ }));
-
-        expect(await dialogButton()).toBeDisabled();
-        expect(foremanApi.deleteWorker).not.toHaveBeenCalled();
+        expect(screen.getByRole('button', { name: /Повернути/ })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Видалити/ })).not.toBeInTheDocument();
     });
 });
 

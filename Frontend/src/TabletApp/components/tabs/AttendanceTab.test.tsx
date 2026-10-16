@@ -78,7 +78,7 @@ vi.mock('@/features/foreman/api/foremanMutations', async (importOriginal) => {
         ...actual,
         useUpdateAttendanceMutation: () => ({ mutate: vi.fn() }),
         useSyncShiftMutation: () => ({ mutateAsync: vi.fn() }),
-        useDeleteWorkerMutation: () => ({ mutateAsync: vi.fn() }),
+        useArchiveWorkerMutation: () => ({ mutateAsync: vi.fn() }),
         useReopenShiftMutation: () => ({ mutateAsync: vi.fn() }),
     };
 });
@@ -193,7 +193,7 @@ function renderTab(overrides: {
                         handleHoursChange={vi.fn()}
                         handleHoursBlur={vi.fn()}
                         handleMinutesChange={vi.fn()}
-                        deleteWorker={vi.fn()}
+                        archiveWorker={vi.fn()}
                         onSaveComment={overrides.onSaveComment ?? vi.fn()}
                     />
                 </ConfirmProvider>
@@ -349,7 +349,7 @@ describe('AttendanceTab and management', () => {
                     handleHoursChange={vi.fn()}
                     handleHoursBlur={vi.fn()}
                     handleMinutesChange={vi.fn()}
-                    deleteWorker={vi.fn()}
+                    archiveWorker={vi.fn()}
                     onSaveComment={vi.fn()}
                 />,
             ),
@@ -480,7 +480,7 @@ describe('AttendanceTab post-group chips', () => {
                     handleHoursChange={vi.fn()}
                     handleHoursBlur={vi.fn()}
                     handleMinutesChange={vi.fn()}
-                    deleteWorker={vi.fn()}
+                    archiveWorker={vi.fn()}
                     onSaveComment={vi.fn()}
                 />,
             ),
@@ -651,7 +651,7 @@ describe('AttendanceTab presence switches', () => {
                 handleHoursChange={actions.handleHoursChange}
                 handleHoursBlur={actions.handleHoursBlur}
                 handleMinutesChange={actions.handleMinutesChange}
-                deleteWorker={actions.deleteWorker}
+                archiveWorker={actions.archiveWorker}
                 onSaveComment={actions.saveComment}
             />
         );

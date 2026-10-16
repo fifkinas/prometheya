@@ -31,10 +31,8 @@ interface PeopleTabProps {
      * above since 20.09.2026 («Р-17»), from check-session.
      */
     mayEndTrial?: boolean;
-    /** archive_workers — «В архів», «Повернути» and the «Архів» section. */
+    /** archive_workers — «Архівувати», «Повернути» and the «Архів» section. */
     canArchive: boolean;
-    /** delete_workers — «Видалити» on the person's card. Split in batch «Г5». */
-    canDelete: boolean;
     /** Whether «Оформлення» is asked for on the registration form (export_salary). */
     canSetEmployment: boolean;
     /** view_production — the person's «Сканування» tab («З-8»). */
@@ -93,7 +91,6 @@ export default function PeopleTab({
     canRegister,
     mayEndTrial = false,
     canArchive,
-    canDelete,
     canSetEmployment,
     canViewProduction,
     viewerCode,
@@ -256,7 +253,6 @@ export default function PeopleTab({
                             canSeePay={canSetEmployment}
                             canViewProduction={canViewProduction}
                             canArchive={canArchive}
-                            canDelete={canDelete}
                             viewerCode={viewerCode}
                             viewerRole={viewerRole}
                             viewerRank={viewerRank}
@@ -287,13 +283,13 @@ export default function PeopleTab({
 
             {canArchive && (
                 <TabPanel id="archive" active={section}>
-                    <ArchivedWorkersPanel canDelete={canDelete} />
+                    <ArchivedWorkersPanel />
                 </TabPanel>
             )}
 
             {canArchive && (
                 <TabPanel id="failed" active={section}>
-                    <FailedTraineesPanel canDelete={canDelete} />
+                    <FailedTraineesPanel />
                 </TabPanel>
             )}
         </div>

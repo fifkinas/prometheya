@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +21,7 @@ vi.mock('@/api/admin.api', () => ({
     },
 }));
 vi.mock('@/api/foreman.api', () => ({
-    foremanApi: { deleteWorker: vi.fn() },
+    foremanApi: { archiveWorker: vi.fn() },
 }));
 // Spread rather than replaced: `postOptions` ships from this module too, and
 // the card's «Посада» dropdown is built with it.
@@ -644,52 +644,52 @@ describe('WorkerCardModal marks the blanks it was opened for', () => {
 
 /**
  * Batch «Г5»: «ця людина звільнилась» lands on the HR manager's desk first,
- * and archive_workers split off delete_workers so she can act on it from her
- * own card — the same route and the same words as the dossier's «В архів»,
- * without the delete button that frees a payroll number.
+ * so she archives from her own card — the same route, the same dialog and the
+ * same words as the dossier's «Архівувати» («Ш-3»: the only way off the roster).
  */
 describe('WorkerCardModal archives for a holder of archive_workers', () => {
-    it('offers no «В архів» unless the caller says the viewer holds the right', async () => {
+    it('offers no «Архівувати» unless the caller says the viewer holds the right', async () => {
         renderCard();
         await contactsLoaded();
 
-        expect(screen.queryByRole('button', { name: /В архів/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Архівувати/ })).not.toBeInTheDocument();
     });
 
     it('archives with the number kept, and says so before it happens', async () => {
-        vi.mocked(foremanApi.deleteWorker).mockResolvedValue({
+        vi.mocked(foremanApi.archiveWorker).mockResolvedValue({
             status: 'success',
             data: { mode: 'archive', full_name: 'Тестовий Працівник', unique_code: '007' },
         });
         renderCard(worker, undefined, true);
         await contactsLoaded();
 
-        await userEvent.click(screen.getByRole('button', { name: /В архів/ }));
+        await userEvent.click(screen.getByRole('button', { name: /Архівувати/ }));
 
         expect(
-            await screen.findByText(/лишається закріпленим за ним назавжди/),
+            await screen.findByText(/лишається закріпленим за карткою назавжди/),
         ).toBeInTheDocument();
-        await userEvent.click(screen.getByRole('button', { name: 'Перевести в архів' }));
+        const dialog = screen.getByRole('dialog', { name: /Архівувати Тестовий Працівник/ });
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Архівувати' }));
 
-        await waitFor(() => expect(foremanApi.deleteWorker).toHaveBeenCalledWith(7, 'archive'));
+        await waitFor(() => expect(foremanApi.archiveWorker).toHaveBeenCalledWith(7, 'dismissed'));
         await waitFor(() => expect(onClose).toHaveBeenCalled());
     });
 
-    it('sends nothing when the confirmation is dismissed', async () => {
+    it('sends nothing when the dialog is dismissed', async () => {
         renderCard(worker, undefined, true);
         await contactsLoaded();
 
-        await userEvent.click(screen.getByRole('button', { name: /В архів/ }));
+        await userEvent.click(screen.getByRole('button', { name: /Архівувати/ }));
         await userEvent.click(await screen.findByRole('button', { name: 'Скасувати' }));
 
-        expect(foremanApi.deleteWorker).not.toHaveBeenCalled();
+        expect(foremanApi.archiveWorker).not.toHaveBeenCalled();
         expect(onClose).not.toHaveBeenCalled();
     });
 
     it('keeps the card open and says why when the server refuses', async () => {
         // The ladder still stands: HR archives workers, not foremen. The
         // refusal arrives as the server's own words, not as a silent close.
-        vi.mocked(foremanApi.deleteWorker).mockRejectedValue(
+        vi.mocked(foremanApi.archiveWorker).mockRejectedValue(
             new Error(
                 'Відмова: архівувати керівництво можуть лише керівник зміни, директор і програміст!',
             ),
@@ -697,8 +697,9 @@ describe('WorkerCardModal archives for a holder of archive_workers', () => {
         renderCard(worker, undefined, true);
         await contactsLoaded();
 
-        await userEvent.click(screen.getByRole('button', { name: /В архів/ }));
-        await userEvent.click(await screen.findByRole('button', { name: 'Перевести в архів' }));
+        await userEvent.click(screen.getByRole('button', { name: /Архівувати/ }));
+        const dialog = await screen.findByRole('dialog', { name: /Архівувати Тестовий Працівник/ });
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Архівувати' }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent(/архівувати керівництво/);
         expect(onClose).not.toHaveBeenCalled();

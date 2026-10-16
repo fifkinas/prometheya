@@ -60,6 +60,7 @@ from services import (
     worker_badges,
     worker_journal,
 )
+from services.admin_archive import PEOPLE_ARE_NOT_DELETED
 from services.admin_authority import assert_can_manage, can_manage
 from services.excel_service import create_excel_response, generate_shift_report_buffer
 from services.spec_order import spec_priority_map
@@ -1552,30 +1553,35 @@ async def reset_kiosk_password(
 @router.delete("/worker/{worker_id}")
 async def delete_worker(
     worker_id: int,
-    mode: Literal["archive", "delete"] = "delete",
+    mode: Literal["archive", "delete"] = "archive",
+    reason: Literal["dismissed", "duplicate"] = "dismissed",
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(get_current_user),
 ):
-    """Take a person off the roster, one of the two ways the owner asked for.
+    """Take a person off the roster: into the archive, with a reason.
 
-    «Или удалить человека полностью, или поместить его тоже в архив»
-    (20.08.2026). `mode` defaults to `delete` so a client that has not been
-    updated behaves exactly as it did; every screen sends it explicitly.
+    «Ш-3» (the owner, 16.10.2026: «ничего не удаляется»): a person is archived,
+    never deleted. `mode=delete` — the hard delete the owner had asked for on
+    20.08.2026, which cascaded the print journal, the photographs and the
+    badges — answers 422 with the rule and the repair, before any right is
+    read, so a stale tab learns why rather than which right it lacks. The
+    default is the archive now; `mode` stays in the signature only so that the
+    old word is answered by name. `reason` is «Звільнений» (`dismissed`) or
+    «Дубль реєстрації» (`duplicate`).
 
-    One route, two rights, checked by mode rather than by RequirePermission:
-    archiving became HR's work (ARCHIVE_WORKERS), while deleting outright —
-    which frees the payroll number and cannot be undone — stays behind
-    DELETE_WORKERS. The rights are independently editable data, so neither
-    may gate the other's mode.
+    ARCHIVE_WORKERS is the only right this route reads. DELETE_WORKERS stays in
+    the enum and in the seeded bundles (no migration) and opens nothing.
     """
-    required = Permission.DELETE_WORKERS if mode == "delete" else Permission.ARCHIVE_WORKERS
-    if required not in permissions_for(current_user):
+    if mode == "delete":
+        raise HTTPException(status_code=422, detail=PEOPLE_ARE_NOT_DELETED)
+    if Permission.ARCHIVE_WORKERS not in permissions_for(current_user):
         # Word for word what RequirePermission answers, so the two refusals
         # are indistinguishable to a client.
         raise HTTPException(
-            status_code=403, detail=f"Відмова в доступі. Потрібне право: {required.value}"
+            status_code=403,
+            detail=f"Відмова в доступі. Потрібне право: {Permission.ARCHIVE_WORKERS.value}",
         )
-    data = await admin_service.remove_worker(db, worker_id, current_user, mode)
+    data = await admin_service.remove_worker(db, worker_id, current_user, mode, reason=reason)
     return {"status": "success", "data": data}
 
 

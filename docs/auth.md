@@ -1130,6 +1130,21 @@ verbs name the mode («архівувати»/«видаляти»/«повер�
 403 says which door was tried. `tests/test_worker_archive.py` (the «Г5»
 section) and the two structural pins in `tests/test_permissions.py`.
 
+**Since «Ш-3» (the owner, 16.10.2026: «ничего не удаляется») `delete_workers`
+is dormant**, the way `delete_action_logs` has been since «Р-9». The route's
+default is `mode=archive`; `mode=delete` answers 422 «Людей не видаляють —
+архівуйте з причиною. Архівна картка зберігає всю історію людини» before any
+right is read, and the hard-delete branch is gone from `admin_archive.py`. The
+only right the route reads is `archive_workers`, so a bundle holding
+`delete_workers` alone opens nothing. The member stays in the enum and in the
+seeded bundles (no migration); its label on «Права» says «Службовий ключ —
+нічого не відкриває. Видалення людей вимкнено правилом власника 16.10.2026»,
+and it sits in the group «Лише програміст» beside `delete_action_logs` — that
+group is where the dormant keys sit, not who may hold them, so it is not in
+`PROGRAMMER_ONLY_PERMISSIONS`. `?reason=` is `dismissed` (default) or
+`duplicate` («Дубль реєстрації», stored as NULL — `docs/database.md`, «What is
+never deleted»). `tests/test_worker_archive.py` (the «Ш-3» section).
+
 ### What the roster answers with, and to whom
 
 Gating a screen is not gating a payload. `GET /admin/leaderboard` is the plant's people list and it is open to every `VIEW_ALL_LOGS` holder — every foreman, and HR. Its four pay rates were already gated on `FULL_AUTHORITY_RANK` (`api/routers/admin.py`) and have since left the payload altogether — nothing read them, so finding M-6 took the fields off the screens and the roster both; four columns beside them were not gated at all, and went to everybody: `stealth_reason`, `stealth_set_by_id`, `stealth_set_at`, `stealth_until` (audit 26.08.2026, finding H-3). The reason somebody is hidden is written by a director for a director; «на лікарняному, не поширювати» reaching a foreman's browser is the disclosure the feature exists to prevent, and it never appeared on any screen — it sat in the JSON.

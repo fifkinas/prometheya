@@ -298,7 +298,6 @@ export default function ControlPanel() {
                         canManageProduction={permissions.includes('manage_production')}
                         canEraseLabels={permissions.includes('erase_labels')}
                         canArchive={permissions.includes('archive_workers')}
-                        canDelete={permissions.includes('delete_workers')}
                         goToJournal={() => setActiveTab('audit')}
                         viewerRole={role || ''}
                         viewerRank={viewerRank}
@@ -345,12 +344,11 @@ export default function ControlPanel() {
                         canOverrideAttendance={permissions.includes('override_attendance')}
                         canRegister={permissions.includes('register_workers')}
                         mayEndTrial={mayEndTrial}
-                        // Two rights since batch «Г5»: «This person has left»
-                        // lands on HR's desk first, so HR archives and
-                        // restores; deleting a row outright stays a separate,
-                        // rarer right.
+                        // «This person has left» lands on HR's desk first, so
+                        // HR archives and restores. Since «Ш-3» the archive is
+                        // the only way off the roster; `delete_workers` opens
+                        // nothing.
                         canArchive={permissions.includes('archive_workers')}
-                        canDelete={permissions.includes('delete_workers')}
                         canSetEmployment={permissions.includes('export_salary')}
                         canViewProduction={permissions.includes('view_production')}
                         viewerCode={adminCode ?? null}

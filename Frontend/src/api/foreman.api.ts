@@ -559,18 +559,18 @@ export const foremanApi = {
         api.post<{ status: string; detail?: string }>('/api/v1/foreman/sync-shift', payload),
 
     /**
-     * Takes a person off the roster, one of the two ways the owner asked for
-     * («или удалить человека полностью, или поместить его тоже в архив»,
-     * 20.08.2026). `mode` is explicit at every call site because the two are
-     * not variations of one action: an archived person keeps their payroll
-     * number for good, a deleted one hands it to the next new hire.
+     * Takes a person off the roster — into the archive, the only way left
+     * («Ш-3», the owner, 16.10.2026: «ничего не удаляется»). `mode=archive` is
+     * sent explicitly although it is the server's default now: until «Ш-3» the
+     * default was the hard delete, and an old server behind a stale proxy must
+     * not read silence as that. `reason` is «Звільнений» or «Дубль реєстрації».
      */
-    deleteWorker: (workerId: number, mode: 'archive' | 'delete') =>
+    archiveWorker: (workerId: number, reason: 'dismissed' | 'duplicate' = 'dismissed') =>
         api.delete<{
             status: string;
             detail?: string;
             data: { mode: string; full_name: string; unique_code: string };
-        }>(`/api/v1/admin/worker/${workerId}`, { params: { mode } }),
+        }>(`/api/v1/admin/worker/${workerId}`, { params: { mode: 'archive', reason } }),
 
     getActiveBatteries: async (): Promise<BatteryOption[]> => {
         const data = await api.get<unknown>('/api/v1/foreman/batteries/active');

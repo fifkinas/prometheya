@@ -11,6 +11,7 @@ import MyAttendanceBlock from '@/TabletApp/components/tabs/MyAttendanceBlock';
 import OtherMarkLine from '@/TabletApp/components/tabs/OtherMarkLine';
 import { differingMarks } from '@/TabletApp/components/tabs/otherMarks';
 import WorkerInfoModal from '@/TabletApp/components/modals/WorkerInfoModal';
+import type { ArchiveChoice } from '@/lib/workerStatus';
 import { useAttendanceVisibility } from '@/TabletApp/components/tabs/useAttendanceVisibility';
 import {
     MACRO_CATS,
@@ -118,7 +119,8 @@ interface AttendanceTabProps {
     handleHoursChange: (workerId: number, value: string) => void;
     handleHoursBlur: (workerId: number) => void;
     handleMinutesChange: (workerId: number, value: number) => void;
-    deleteWorker: (workerId: number, mode: 'archive' | 'delete') => void;
+    /** «Ш-3»: the archive, with a reason — a person is never deleted. */
+    archiveWorker: (workerId: number, reason: ArchiveChoice) => void;
     onRequireAbsenceReason?: (worker: WorkerInfo) => void;
     onSaveComment: (workerId: number, text: string) => void;
 }
@@ -142,7 +144,7 @@ export default function AttendanceTab({
     handleHoursChange,
     handleHoursBlur,
     handleMinutesChange,
-    deleteWorker,
+    archiveWorker,
     onRequireAbsenceReason,
     onSaveComment,
 }: AttendanceTabProps) {
@@ -302,8 +304,8 @@ export default function AttendanceTab({
             <WorkerInfoModal
                 worker={infoModalWorker}
                 onClose={() => setInfoModalWorker(null)}
-                onRemove={(id, mode) => {
-                    deleteWorker(id, mode);
+                onArchive={(id, reason) => {
+                    archiveWorker(id, reason);
                     setInfoModalWorker(null);
                 }}
             />

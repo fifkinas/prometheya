@@ -22,6 +22,14 @@ export type WorkerStatus = 'working' | 'dismissed' | 'internship_failed';
 /** The two codes the CHECK allows in `workers.archive_reason`. */
 export type ArchiveReason = 'dismissed' | 'internship_failed';
 
+/**
+ * What the archive DOOR takes as `reason` («Ш-3»): a leaver, or a card typed
+ * twice. `duplicate` is not a column value — the CHECK above does not know it
+ * yet, so the server stores NULL and the journal line names the duplicate.
+ * A failed trial period is never chosen in a card; it is the tablet's answer.
+ */
+export type ArchiveChoice = 'dismissed' | 'duplicate';
+
 export const WORKER_STATUS_LABELS: Record<WorkerStatus, string> = {
     working: 'Працює',
     dismissed: 'Звільнений',

@@ -399,27 +399,31 @@ class TestLeavingThePlant:
         assert [row.action_type for row in written] == ["archive"]
         assert "в архів" in written[0].details
 
-    async def test_a_deleted_card_leaves_an_unkeyed_line_naming_the_person(
+    async def test_a_duplicate_card_is_archived_with_a_keyed_line_naming_it(
         self, client, db, make_worker, auth_cookie
     ):
-        """worker_id NULL on purpose: the row is deleted in the same
-        transaction and the FK would blank the key a moment later anyway. The
-        name is inside the sentence, and the plant-wide journal is where a
-        deleted card's story stays readable."""
+        """«Ш-3»: the card typed by mistake, which used to be deleted with an
+        unkeyed line, is archived — the line stays keyed to the row and says
+        it was a duplicate registration."""
         owner = await make_worker(role="super_admin")
         person = await make_worker(role="worker", full_name="Помилковий Пилип")
+        person_id = person.id
         await db.commit()
         before = {row.id for row in await unkeyed_lines(db)}
 
         res = await client.delete(
-            REMOVE.format(id=person.id), params={"mode": "delete"}, headers=auth_cookie(owner)
+            REMOVE.format(id=person_id),
+            params={"mode": "archive", "reason": "duplicate"},
+            headers=auth_cookie(owner),
         )
 
         assert res.status_code == 200, res.text
         db.expunge_all()
-        fresh = [row for row in await unkeyed_lines(db) if row.id not in before]
-        assert [row.action_type for row in fresh] == ["archive"]
-        assert "Помилковий Пилип" in fresh[0].details
+        assert [row for row in await unkeyed_lines(db) if row.id not in before] == []
+        written = await lines_for(db, person_id)
+        assert [row.action_type for row in written] == ["archive"]
+        assert written[0].details.startswith("Архівовано як дубль реєстрації")
+        assert "Помилковий Пилип" in written[0].details
 
 
 class TestSavingTheCard:

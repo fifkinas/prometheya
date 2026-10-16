@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -51,7 +51,7 @@ vi.mock('@/api/staff.api', async (importOriginal) => {
     };
 });
 vi.mock('@/api/foreman.api', () => ({
-    foremanApi: { deleteWorker: vi.fn() },
+    foremanApi: { archiveWorker: vi.fn() },
 }));
 
 const worker: StaffMember = {
@@ -96,7 +96,6 @@ function renderDossier(
         canSeePay?: boolean;
         canViewProduction?: boolean;
         canArchive?: boolean;
-        canDelete?: boolean;
         viewerRole?: string;
         /** Set to the subject's own code to render their own dossier. */
         viewerCode?: string | null;
@@ -123,7 +122,6 @@ function renderDossier(
             canSeePay={overrides.canSeePay ?? false}
             canViewProduction={overrides.canViewProduction ?? false}
             canArchive={overrides.canArchive ?? true}
-            canDelete={overrides.canDelete ?? true}
             viewerCode={overrides.viewerCode ?? null}
             viewerRole={overrides.viewerRole ?? 'super_admin'}
             onClose={vi.fn()}
@@ -1411,93 +1409,85 @@ describe('WorkerDossierModal passwords', () => {
 });
 
 /**
- * The owner, 20.08.2026: «или удалить человека полностью, или в архив».
- *
- * The two are not severities of one action. What separates them is the payroll
- * number — reserved forever, or handed to the next new hire — so each
- * confirmation says which, and the test asserts on that sentence rather than
- * on the button alone.
+ * «Ш-3» (the owner, 16.10.2026: «ничего не удаляется»): a person is archived,
+ * never deleted. «Видалити» went from the dossier; «Архівувати» asks for the
+ * reason — «Звільнений» or «Дубль реєстрації» — and the number stays the
+ * card's for good, which the dialog says before it happens.
  */
 describe('WorkerDossierModal taking somebody off the roster', () => {
     const founder = { ...worker, id: 1, system_role: 'super_admin' };
 
     beforeEach(() => {
-        vi.mocked(foremanApi.deleteWorker).mockResolvedValue({
+        vi.mocked(foremanApi.archiveWorker).mockResolvedValue({
             status: 'success',
             data: { mode: 'archive', full_name: 'Тестовий Працівник', unique_code: '007' },
         });
     });
 
-    it('archives with the number kept, and says so before it happens', async () => {
+    it('archives a leaver with the number kept, and says so before it happens', async () => {
         renderDossier();
 
-        await userEvent.click(await screen.findByRole('button', { name: /В архів/ }));
+        await userEvent.click(await screen.findByRole('button', { name: /Архівувати/ }));
 
         expect(
-            await screen.findByText(/лишається закріпленим за ним назавжди/),
+            await screen.findByText(/лишається закріпленим за карткою назавжди/),
         ).toBeInTheDocument();
-        await userEvent.click(screen.getByRole('button', { name: 'Перевести в архів' }));
+        expect(screen.getByRole('radio', { name: /Звільнений/ })).toHaveAttribute(
+            'aria-checked',
+            'true',
+        );
+        const dialog = screen.getByRole('dialog', { name: /Архівувати Тестовий Працівник/ });
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Архівувати' }));
 
         await waitFor(() => {
-            expect(foremanApi.deleteWorker).toHaveBeenCalledWith(7, 'archive');
+            expect(foremanApi.archiveWorker).toHaveBeenCalledWith(7, 'dismissed');
         });
     });
 
-    it('deletes with the number freed, and says that instead', async () => {
-        vi.mocked(foremanApi.deleteWorker).mockResolvedValue({
-            status: 'success',
-            data: { mode: 'delete', full_name: 'Тестовий Працівник', unique_code: '007' },
-        });
+    it('archives a duplicate registration under its own reason', async () => {
         renderDossier();
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Видалити' }));
-
-        // The number and its fate, both in the sentence the director reads.
-        expect(await screen.findByText(/007 звільниться/)).toBeInTheDocument();
-        expect(screen.getByText(/оберіть «В архів»/)).toBeInTheDocument();
-        await userEvent.click(screen.getByRole('button', { name: 'Видалити назавжди' }));
+        await userEvent.click(await screen.findByRole('button', { name: /Архівувати/ }));
+        await userEvent.click(await screen.findByRole('radio', { name: /Дубль реєстрації/ }));
+        const dialog = screen.getByRole('dialog', { name: /Архівувати Тестовий Працівник/ });
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Архівувати' }));
 
         await waitFor(() => {
-            expect(foremanApi.deleteWorker).toHaveBeenCalledWith(7, 'delete');
+            expect(foremanApi.archiveWorker).toHaveBeenCalledWith(7, 'duplicate');
         });
     });
 
-    it('sends nothing when the confirmation is dismissed', async () => {
+    it('offers no hard delete at all', async () => {
         renderDossier();
 
-        await userEvent.click(await screen.findByRole('button', { name: /В архів/ }));
+        expect(await screen.findByRole('button', { name: /Архівувати/ })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Видалити' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Видалити назавжди/ })).not.toBeInTheDocument();
+    });
+
+    it('sends nothing when the dialog is dismissed', async () => {
+        renderDossier();
+
+        await userEvent.click(await screen.findByRole('button', { name: /Архівувати/ }));
         await userEvent.click(await screen.findByRole('button', { name: 'Скасувати' }));
 
-        expect(foremanApi.deleteWorker).not.toHaveBeenCalled();
+        expect(foremanApi.archiveWorker).not.toHaveBeenCalled();
     });
 
-    it('offers neither for the very first account', async () => {
+    it('offers no archive for the very first account', async () => {
         renderDossier({ worker: founder });
 
-        // The delete button turns into «Творець»; the archive one is disabled
-        // beside it, because the founder must not vanish by the softer door.
+        // The founder must not leave the roster by any door.
         expect(await screen.findByRole('button', { name: 'Творець' })).toBeDisabled();
-        expect(screen.getByRole('button', { name: /В архів/ })).toBeDisabled();
     });
 
-    it('draws neither button for a viewer with neither right', async () => {
-        // They used to be drawn for anybody who could open the dossier and
-        // tease a 403 — the owner's «дыры в безопасности» list, 28.08.2026.
-        renderDossier({ canArchive: false, canDelete: false });
+    it('draws no archive button for a viewer without archive_workers', async () => {
+        // It used to be drawn for anybody who could open the dossier and tease
+        // a 403 — the owner's «дыры в безопасности» list, 28.08.2026.
+        renderDossier({ canArchive: false });
 
         expect(await screen.findByRole('button', { name: 'Зберегти' })).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: /В архів/ })).not.toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Видалити' })).not.toBeInTheDocument();
-    });
-
-    it('draws «В архів» without «Видалити» for archive_workers alone', async () => {
-        // Batch «Г5»: the two rights split so HR archives leavers without
-        // holding the door that frees a payroll number. Each button now reads
-        // its own right.
-        renderDossier({ canArchive: true, canDelete: false });
-
-        expect(await screen.findByRole('button', { name: /В архів/ })).toBeEnabled();
-        expect(screen.queryByRole('button', { name: 'Видалити' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Архівувати/ })).not.toBeInTheDocument();
     });
 });
 

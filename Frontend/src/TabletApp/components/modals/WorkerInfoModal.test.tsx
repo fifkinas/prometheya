@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -14,13 +14,13 @@ const worker: WorkerInfo = {
     specialization: 'solderer',
 };
 
-function renderCard(onRemove = vi.fn(), subject: WorkerInfo = worker) {
+function renderCard(onArchive = vi.fn(), subject: WorkerInfo = worker) {
     render(
         <ConfirmProvider>
-            <WorkerInfoModal worker={subject} onClose={vi.fn()} onRemove={onRemove} />
+            <WorkerInfoModal worker={subject} onClose={vi.fn()} onArchive={onArchive} />
         </ConfirmProvider>,
     );
-    return onRemove;
+    return onArchive;
 }
 
 /**
@@ -68,46 +68,47 @@ describe('WorkerInfoModal as a card', () => {
 /**
  * The owner, 20.08.2026: «через панель бригадира — тоже должна быть опция».
  *
- * This card is the foreman's door, and the choice has to be here rather than
- * in the control panel — a person stops coming in while the shop is running,
- * and the tablet in the shop is what is open at that moment.
+ * This card is the foreman's door — a person stops coming in while the shop is
+ * running, and the tablet in the shop is what is open at that moment. Since
+ * «Ш-3» (16.10.2026: «ничего не удаляется») the door archives, with a reason;
+ * «Видалити працівника» is gone.
  */
-describe('WorkerInfoModal removing somebody', () => {
-    it('offers both ways out, not one', async () => {
+describe('WorkerInfoModal taking somebody off the crew', () => {
+    it('offers the archive and no hard delete', async () => {
         renderCard();
 
-        expect(await screen.findByRole('button', { name: /В архів/ })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: /Видалити працівника/ })).toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: /Архівувати/ })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Видалити/ })).not.toBeInTheDocument();
     });
 
-    it('archives, promising the payroll number stays theirs', async () => {
-        const onRemove = renderCard();
+    it('archives a leaver, promising the payroll number stays with the card', async () => {
+        const onArchive = renderCard();
 
-        await userEvent.click(screen.getByRole('button', { name: /В архів/ }));
-        // The number itself, because that is the whole difference between the
-        // two buttons and the foreman has to see which one they pressed.
+        await userEvent.click(screen.getByRole('button', { name: /Архівувати/ }));
         expect(await screen.findByText(/101 лишається закріпленим/)).toBeInTheDocument();
-        await userEvent.click(screen.getByRole('button', { name: 'Перевести в архів' }));
+        const dialog = screen.getByRole('dialog', { name: 'Архівувати Пішов Петро?' });
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Архівувати' }));
 
-        expect(onRemove).toHaveBeenCalledWith(5, 'archive');
+        expect(onArchive).toHaveBeenCalledWith(5, 'dismissed');
     });
 
-    it('deletes, warning the number goes to the next new hire', async () => {
-        const onRemove = renderCard();
+    it('archives a duplicate registration under its own reason', async () => {
+        const onArchive = renderCard();
 
-        await userEvent.click(screen.getByRole('button', { name: /Видалити працівника/ }));
-        expect(await screen.findByText(/101 звільниться/)).toBeInTheDocument();
-        await userEvent.click(screen.getByRole('button', { name: 'Видалити назавжди' }));
+        await userEvent.click(screen.getByRole('button', { name: /Архівувати/ }));
+        await userEvent.click(await screen.findByRole('radio', { name: /Дубль реєстрації/ }));
+        const dialog = screen.getByRole('dialog', { name: 'Архівувати Пішов Петро?' });
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Архівувати' }));
 
-        expect(onRemove).toHaveBeenCalledWith(5, 'delete');
+        expect(onArchive).toHaveBeenCalledWith(5, 'duplicate');
     });
 
-    it('does nothing at all when the confirmation is dismissed', async () => {
-        const onRemove = renderCard();
+    it('does nothing at all when the dialog is dismissed', async () => {
+        const onArchive = renderCard();
 
-        await userEvent.click(screen.getByRole('button', { name: /В архів/ }));
+        await userEvent.click(screen.getByRole('button', { name: /Архівувати/ }));
         await userEvent.click(await screen.findByRole('button', { name: 'Скасувати' }));
 
-        expect(onRemove).not.toHaveBeenCalled();
+        expect(onArchive).not.toHaveBeenCalled();
     });
 });

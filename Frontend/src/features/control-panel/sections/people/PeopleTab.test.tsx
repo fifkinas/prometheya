@@ -54,7 +54,7 @@ vi.mock('@/api/staff.api', async (importOriginal) => {
 });
 vi.mock('@/api/foreman.api', () => ({
     foremanApi: {
-        deleteWorker: vi.fn(),
+        archiveWorker: vi.fn(),
         // The post under each name in the list is resolved through the
         // dictionary since «Е5», and the hook behind it reads the session to
         // learn whether it may ask for it at all.
@@ -99,7 +99,6 @@ interface Overrides {
     canViewActionLogs?: boolean;
     canAssignRoles?: boolean;
     canArchive?: boolean;
-    canDelete?: boolean;
     canRegister?: boolean;
     focusWorkerId?: number;
     workers?: StaffMember[];
@@ -114,7 +113,6 @@ const baseProps = (over: Overrides = {}) => ({
     canOverrideAttendance: false,
     canRegister: over.canRegister ?? true,
     canArchive: over.canArchive ?? true,
-    canDelete: over.canDelete ?? true,
     canSetEmployment: false,
     canViewProduction: false,
     viewerCode: null,
@@ -346,28 +344,27 @@ describe('PeopleTab', () => {
         expect(screen.queryByRole('tablist', { name: 'Про людину' })).not.toBeInTheDocument();
     });
 
-    it('draws no «В архів» or «Видалити» on the card without the rights', async () => {
-        // They used to be drawn for anybody who could open the card and tease
+    it('draws no «Архівувати» on the card without archive_workers', async () => {
+        // It used to be drawn for anybody who could open the card and tease
         // a 403 — the owner's «дыры в безопасности» list, 28.08.2026.
         const user = userEvent.setup();
-        renderTab({ canArchive: false, canDelete: false });
+        renderTab({ canArchive: false });
 
         await user.click(screen.getByText('Петренко Петро'));
 
         expect(screen.getByRole('button', { name: 'Зберегти' })).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: /В архів/ })).not.toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Видалити' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Архівувати/ })).not.toBeInTheDocument();
     });
 
-    it('draws «В архів» without «Видалити» for archive_workers alone', async () => {
-        // Batch «Г5»: the rights split so HR archives leavers without holding
-        // the door that frees a payroll number.
+    it('draws «Архівувати» and never «Видалити» for archive_workers', async () => {
+        // «Ш-3» (the owner, 16.10.2026: «ничего не удаляется»): a person is
+        // archived, never deleted.
         const user = userEvent.setup();
-        renderTab({ canArchive: true, canDelete: false });
+        renderTab({ canArchive: true });
 
         await user.click(screen.getByText('Петренко Петро'));
 
-        expect(screen.getByRole('button', { name: /В архів/ })).toBeEnabled();
+        expect(screen.getByRole('button', { name: /Архівувати/ })).toBeEnabled();
         expect(screen.queryByRole('button', { name: 'Видалити' })).not.toBeInTheDocument();
     });
 });

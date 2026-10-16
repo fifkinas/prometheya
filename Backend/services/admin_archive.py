@@ -1,9 +1,14 @@
 """Taking somebody off the roster without taking their work off the reports.
 
-Archiving and deleting are two different answers to "this person has left".
-The archive keeps the row, so their output still has a name on every report
-already printed and their payroll number never comes back round to somebody
-else. Deleting outright is for a card typed by mistake.
+A person is archived, never deleted («Ш-3», the owner's rule of 16.10.2026:
+«ничего не удаляется; вся информация за всё время»). The archive keeps the
+row, so their output still has a name on every report already printed, their
+print journal and photographs stay theirs, and their payroll number never comes
+back round to somebody else. Until «Ш-3» a second answer existed — the hard
+delete, «для картки, набраної помилково» — and it cascaded the print journal,
+the photographs and the badges away with the row. That answer is gone: the
+route refuses it by name and this module no longer holds the code. A card typed
+twice by mistake is archived as well, with the reason «Дубль реєстрації».
 
 Archiving also ENDS ACCESS, and it is worth saying out loud because for a long
 while it did not: `archived_at` filtered every roster in the plant and no
@@ -15,24 +20,23 @@ as they answer an unknown one.
 """
 
 from fastapi import HTTPException
-from sqlalchemy import delete, desc, not_
+from sqlalchemy import desc, not_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import aliased
 
-from core.plural import plural
 from core.role_registry import management_roles
 from core.schemas import post_label
 from core.sessions import revoke_all
 from core.timeutils import now_kyiv
-from core.worker_status import DISMISSED, INTERNSHIP_FAILED
+from core.worker_status import DISMISSED, DUPLICATE, INTERNSHIP_FAILED
 from database.models import (
     AdminActionLog,
     Specialization,
     TraineePromotion,
     Worker,
 )
-from services import payments, worker_badges, worker_journal
+from services import worker_badges, worker_journal
 from services.admin_authority import assert_can_manage, has_supervisor_authority
 from services.employment_dates import not_yet_started
 from services.photo_service import photo_versions
@@ -47,6 +51,18 @@ from services.production_service import release_for_worker
 # and of a future hire alike. It names the state and the repair — «не в архіві»
 # named neither, and left the reader with nothing to do about it.
 STALE_ROW = "{name} вже в списку працівників — цей запис застарів. Оновіть сторінку."
+
+# «Ш-3»: what `mode=delete` answers now, word for word the owner's rule. A
+# stale tab or an old tablet bundle still sends it, and the sentence names the
+# one way that is left.
+PEOPLE_ARE_NOT_DELETED = (
+    "Людей не видаляють — архівуйте з причиною. Архівна картка зберігає всю історію людини"
+)
+
+# The journal line of a card archived as a duplicate registration. The stored
+# reason is NULL (see `archive`), so this sentence is the only place the plant
+# keeps WHY the card went.
+DUPLICATE_LINE = "Архівовано як дубль реєстрації"
 
 
 async def _close_open_promotion(db: AsyncSession, worker: Worker, actor: Worker) -> bool:
@@ -109,7 +125,11 @@ async def archive(
     `reason` is stored, never the word a screen prints: `core/worker_status.py`
     derives that from this column and `archived_at` together, so no screen has
     to invent a third word. It is one of the two codes
-    `ck_workers_archive_reason` allows.
+    `ck_workers_archive_reason` allows — or `DUPLICATE` («Ш-3»), which that
+    CHECK does not know yet: a duplicate registration is stored with
+    `archive_reason = NULL` (legal beside `archived_at`) and its journal line
+    says «Архівовано як дубль реєстрації». A `duplicate` literal waits for the
+    next migration bundle (`docs/database.md`).
 
     The caller commits. A failed trial period stamps the card, closes the
     question and archives the person in ONE transaction, and half of that
@@ -129,7 +149,7 @@ async def archive(
 
     worker.archived_at = now_kyiv()
     worker.archived_by_id = actor.id
-    worker.archive_reason = reason
+    worker.archive_reason = None if reason == DUPLICATE else reason
     # Archiving is the end of somebody's access, and until this line it was
     # not: the column filtered every roster in the plant and no auth path
     # read it, so an archived manager went on signing in with their password
@@ -164,6 +184,11 @@ async def archive(
     archived = (
         f"Переведено в архів '{name}' (№{code}). Табельний номер {code} закріплено за ним назавжди."
     )
+    if reason == DUPLICATE:
+        archived = (
+            f"{DUPLICATE_LINE}: '{name}' (№{code}). "
+            f"Табельний номер {code} закріплено за цією карткою назавжди."
+        )
     if closed:
         archived += " Питання про стажування знято з планшетів."
 
@@ -187,141 +212,90 @@ async def archive(
 
 
 async def remove_worker(
-    db: AsyncSession, worker_id: int, current_user: Worker, mode: str = "delete"
+    db: AsyncSession,
+    worker_id: int,
+    current_user: Worker,
+    mode: str = "archive",
+    *,
+    reason: str = DISMISSED,
 ) -> dict:
-    """Take a person off the roster — into the archive, or out of the database.
+    """Take a person off the roster — into the archive, which is the only way.
 
-    The owner, 20.08.2026: «или удалить человека полностью, или в архив».
-    The two are genuinely different, and the difference is the payroll number.
+    The owner, 20.08.2026, offered two answers:
+    «или удалить человека полностью, или в архив». The owner, 16.10.2026, took the first one back:
+    nothing on the site is deleted, a person included («Ш-3»). `mode` stays as
+    a parameter only so that the old word is refused by name — `delete` answers
+    `PEOPLE_ARE_NOT_DELETED` and anything else «Невідома дія» — and the code
+    that deleted the row, freed the payroll number and cascaded the print
+    journal, the photographs and the badges is gone with it.
 
-    `archive` keeps the row. Every roster stops showing them, reports and
+    The archive keeps the row. Every roster stops showing them, reports and
     payroll do not (invariant 3 — a person who left in March is still owed for
     March), and `unique_code` stays theirs for good: the unique index on that
     column reserves it, and `get_next_worker_code_async` reads the table
     unfiltered, so the gap is never offered to a new hire.
 
-    `delete` is what this function always did. The number goes back into
-    circulation with the row — the code allocator fills gaps from below — so
-    the confirmation on the screen has to say so.
+    `reason` is `dismissed` («Звільнений», the door's default) or `duplicate`
+    («Дубль реєстрації» — a card typed twice, the case the hard delete used to
+    answer). A failed trial period is never chosen here: that ending is a
+    foreman's judgement and has its own door (`resolve_promotion`).
     """
-    if mode not in ("archive", "delete"):
+    if mode == "delete":
+        raise HTTPException(status_code=422, detail=PEOPLE_ARE_NOT_DELETED)
+    if mode != "archive":
         raise HTTPException(status_code=422, detail="Невідома дія над працівником")
+    if reason not in (DISMISSED, DUPLICATE):
+        raise HTTPException(status_code=422, detail="Невідома причина архівування")
 
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
     if worker.id == current_user.id:
-        raise HTTPException(status_code=400, detail="Не можна видалити самого себе")
+        raise HTTPException(status_code=400, detail="Не можна архівувати самого себе")
     assert_can_manage(current_user, worker)
 
-    # Management leaves the roster only from the top tier, whichever door it
-    # is. assert_can_manage stops peers and superiors, but `hr` ranked BELOW a
-    # foreman for a long while — without this line a foreman could delete the
-    # HR manager's account outright, and since ARCHIVE_WORKERS reached HR the
-    # archive half genuinely fires: she archives workers, not foremen. The
-    # message names the bundle rather than a job title, and the verb names the
-    # mode that was refused. «Керівник зміни» joined the top tier here with
-    # «Х-2» (07.10.2026); the ladder above still keeps the target below him.
+    # Management leaves the roster only from the top tier. assert_can_manage
+    # stops peers and superiors, but `hr` ranked BELOW a foreman for a long
+    # while, and since ARCHIVE_WORKERS reached HR she archives workers, not
+    # foremen. «Керівник зміни» joined the top tier here with «Х-2»
+    # (07.10.2026); the ladder above still keeps the target below him.
     if worker.system_role in management_roles() and not has_supervisor_authority(current_user):
-        verb = "архівувати" if mode == "archive" else "видаляти"
         raise HTTPException(
             status_code=403,
-            detail=f"Відмова: {verb} керівництво можуть лише керівник зміни, директор і програміст!",
+            detail=(
+                "Відмова: архівувати керівництво можуть лише керівник зміни, директор і програміст!"
+            ),
         )
     if worker.system_role == "super_admin" and worker.id == 1:
-        raise HTTPException(status_code=403, detail="Неможливо видалити найпершого Творця!")
+        raise HTTPException(status_code=403, detail="Неможливо архівувати найпершого Творця!")
 
-    # No manual child deletes, and no except-everything (A-30: the old handler
-    # turned every failure into an anonymous 500 with nothing in the log). The
-    # schema owns what deletion means now: attendances and work_logs keep their
-    # rows with worker_id = NULL (D-3), shifts they ran are orphaned with the
-    # whole crew's data intact (D-4), print_logs cascade. An IntegrityError
-    # reaches the central CONSTRAINT_MESSAGES handler; anything else reaches
-    # the log as itself, with its traceback, and get_db rolls the session back.
     name = str(worker.full_name)
     code = str(worker.unique_code)
 
-    if mode == "archive":
-        if worker.archived_at is not None:
-            # Unlike the two guards that share `STALE_ROW`, this one fires while
-            # the person is still off the roster, so the reason that put them
-            # there is still readable — and for a failed trial it has to be
-            # read, because the word «архів» is never written about them. The
-            # door itself is a stale tab: neither ending is listed anywhere an
-            # «Архівувати» button is drawn.
-            if worker.archive_reason == INTERNSHIP_FAILED:
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        f"{name} — стажування не пройдено, "
-                        "і з роботи цю людину вже знято. Оновіть сторінку."
-                    ),
-                )
-            raise HTTPException(status_code=409, detail=f"{name} вже в архіві")
-        # «Звільнений» is what this door means and the only reason it writes.
-        # A failed trial period is the other door (`resolve_promotion`), and it
-        # is a foreman's judgement rather than a button in the dossier — HR
-        # archiving somebody must not silently file them as having failed.
-        await archive(db, worker, actor=current_user, reason=DISMISSED)
-        await db.commit()
-        return {"mode": "archive", "full_name": name, "unique_code": code}
-
-    # Money still owed is not a card typed by mistake, which is the only thing
-    # `delete` is for. The attendance survives the delete (D-3) but pools under
-    # the DELETED bucket, and «Оплати» cannot reach it there — `month_grid`
-    # skips every non-int worker_id and `worker_payments` has no id left to be
-    # asked about — so the debt column, the totals and the dossier all lose
-    # their one actionable record that somebody is owed a fortnight. Refused in
-    # this branch only: the archive keeps the row, and settling the last
-    # fortnight of somebody who has left is the payments module's MAIN case.
-    unpaid = await payments.unpaid_worked_days(db, worker.id)
-    if unpaid:
-        days = plural(unpaid, "день", "дні", "днів")
-        worked = plural(unpaid, "відпрацьований", "відпрацьовані", "відпрацьованих")
-        unpaid_uk = plural(unpaid, "неоплачений", "неоплачені", "неоплачених")
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Не можна видалити назавжди: у {name} є {unpaid} {worked} "
-                f"{unpaid_uk} {days}. Спершу закрийте виплату на вкладці «Оплати»."
-            ),
-        )
-
-    deleted = f"Видалено співробітника '{name}' (№{code}). Табельний номер {code} звільнено."
-    db.add(
-        AdminActionLog(
-            admin_name=current_user.full_name,
-            action_type="Видалення",
-            description=deleted,
-        )
-    )
-    # worker_id=None deliberately, and not because the id is unknown: the card
-    # is deleted three lines below, in this same transaction, and the FK would
-    # blank the key a moment later anyway. A NULL-keyed line is the honest
-    # shape — the name is inside the sentence, and this person's story stays
-    # readable in the plant-wide journal, which is where a deleted card is
-    # looked for.
-    worker_journal.record(
-        db,
-        worker_id=None,
-        actor_name=current_user.full_name,
-        action_type="archive",
-        details=deleted,
-    )
-    # The one manual child delete, and only because the schema cannot say it:
-    # `trainee_promotions.worker_id` is SET NULL so a RESOLVED row survives as
-    # history, but an OPEN row is a question on every tablet, and orphaned it
-    # would ask about nobody forever — one FK cannot carry two ondeletes.
-    await db.execute(
-        delete(TraineePromotion).where(
-            TraineePromotion.worker_id == worker.id,
-            TraineePromotion.resolved_at.is_(None),
-        )
-    )
-    await db.delete(worker)
+    if worker.archived_at is not None:
+        # Unlike the two guards that share `STALE_ROW`, this one fires while
+        # the person is still off the roster, so the reason that put them
+        # there is still readable — and for a failed trial it has to be
+        # read, because the word «архів» is never written about them. The
+        # door itself is a stale tab: neither ending is listed anywhere an
+        # «Архівувати» button is drawn.
+        if worker.archive_reason == INTERNSHIP_FAILED:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"{name} — стажування не пройдено, "
+                    "і з роботи цю людину вже знято. Оновіть сторінку."
+                ),
+            )
+        raise HTTPException(status_code=409, detail=f"{name} вже в архіві")
+    # «Звільнений» or «Дубль реєстрації» is what this door means. A failed
+    # trial period is the other door (`resolve_promotion`), and it is a
+    # foreman's judgement rather than a button in the dossier — HR archiving
+    # somebody must not silently file them as having failed.
+    await archive(db, worker, actor=current_user, reason=reason)
     await db.commit()
-    return {"mode": "delete", "full_name": name, "unique_code": code}
+    return {"mode": "archive", "full_name": name, "unique_code": code}
 
 
 async def _post_is_a_trial_post(db: AsyncSession, code: str | None) -> bool:

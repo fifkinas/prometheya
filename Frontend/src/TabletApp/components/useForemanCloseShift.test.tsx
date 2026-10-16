@@ -45,7 +45,7 @@ vi.mock('@/features/foreman/api/foremanMutations', () => ({
     useClearAttendanceMutation: () => ({ mutate: vi.fn() }),
     useMarkEverybodyPresentMutation: () => ({ mutate: vi.fn() }),
     useSyncShiftMutation: () => ({ mutateAsync: syncShift }),
-    useDeleteWorkerMutation: () => ({ mutateAsync: vi.fn() }),
+    useArchiveWorkerMutation: () => ({ mutateAsync: vi.fn() }),
     useReopenShiftMutation: () => ({ mutateAsync: vi.fn() }),
 }));
 
