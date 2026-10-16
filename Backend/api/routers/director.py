@@ -15,7 +15,8 @@ from sqlalchemy.future import select
 from core.battery_article import SPEC_TITLE_MAX, compose, resolve
 from core.logger import logger
 from core.ratelimit import RateLimit
-from core.security import Permission, RequirePermission
+from core.role_registry import SUPERVISOR_RANK
+from core.security import Permission, RequirePermission, RequireRank
 from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Shift, Worker
@@ -31,7 +32,7 @@ from services import (
     host_metrics,
     merge_settings,
     payments,
-    retention_settings,
+    retention_windows,
     worker_requests,
 )
 from services.announce_service import speak_text
@@ -778,48 +779,59 @@ async def put_export_settings(
     return {"status": "success", "data": data}
 
 
-class RetentionSettingsPayload(BaseModel):
-    """The retention window, optional. Omitted means «не чіпати».
+class RetentionChange(BaseModel):
+    """One kind's new window: a number of days, or null for «назавжди»."""
 
-    Only `session_history_days` is a setting since «Ш-1» (16.10.2026). The
-    three business windows stay declared so that a stale client naming one is
-    refused by name («Невідоме налаштування зберігання») rather than answered
-    200 with the field silently dropped.
-
-    Days throughout, because days is the unit the CHECK is written in.
-    """
-
-    shift_days: int | None = None
-    worker_journal_days: int | None = None
-    cosmetic_journal_days: int | None = None
-    session_history_days: int | None = None
+    kind: str
+    days: int | None
 
 
-@router.get("/retention-settings")
-async def get_retention_settings(
+class RetentionWindowsPayload(BaseModel):
+    """The kinds that moved. A kind not named is left where it is («Ш-5»)."""
+
+    changes: list[RetentionChange]
+
+
+# «Ш-5» (owner, 16.10.2026): the three posts he named and nobody else, whatever
+# is ticked on a card -- a rank, not a right (`RequireRank`'s own docstring).
+_may_keep = RequireRank(SUPERVISOR_RANK, retention_windows.REFUSAL)
+
+
+@router.get("/retention-windows")
+async def get_retention_windows(
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(_may_keep),
 ):
-    """How long the plant keeps device history; everything else is kept for all time."""
-    settings = await retention_settings.get_settings(db)
-    return {"status": "success", "data": retention_settings.as_dict(settings)}
+    """Every kind's window, who chose it, and what tonight's pass would remove."""
+    return {"status": "success", "data": await retention_windows.as_payload(db)}
+
+
+@router.get(
+    "/retention-windows/preview",
+    dependencies=[Depends(RateLimit("retention_preview", limit=60, window=600))],
+)
+async def preview_retention_window(
+    kind: str,
+    days: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_keep),
+):
+    """What a window not yet saved would reach now: the number the confirm shows."""
+    return {"status": "success", "data": await retention_windows.preview(db, kind, days)}
 
 
 @router.put(
-    "/retention-settings",
+    "/retention-windows",
     dependencies=[Depends(RateLimit("retention_settings", limit=30, window=600))],
 )
-async def put_retention_settings(
-    payload: RetentionSettingsPayload,
+async def put_retention_windows(
+    payload: RetentionWindowsPayload,
     db: AsyncSession = Depends(get_db),
-    # MANAGE_SYSTEM, the right every card in «Система» is behind: this one
-    # decides when a record stops existing, and the job that acts on it runs
-    # at night with nobody watching.
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(_may_keep),
 ):
-    """Change one window or several, each refused before the CHECK sees it."""
-    changes = payload.model_dump(exclude_none=True)
-    data = await retention_settings.set_windows(db, changes, current_user)
+    """Change one window or several, each refused in its kind's own words before any write."""
+    changes = [(change.kind, change.days) for change in payload.changes]
+    data = await retention_windows.set_windows(db, changes, current_user)
     await db.commit()
     return {"status": "success", "data": data}
 

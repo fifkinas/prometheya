@@ -34,8 +34,8 @@ from services.export_job import (
 from services.heartbeat import pulse
 from services.idle_watch import notify_idle_workers
 from services.production_service import close_open_bindings
+from services.retention_job import apply_retention_windows
 from services.role_service import reload_role_registry
-from services.session_cleanup import cleanup_old_sessions
 from services.stealth_expiry import expire_stealth
 from services.stock_prediction import analyze_stock_and_predict
 from services.telegram_service import management_chat_ids, notify_chats
@@ -129,9 +129,14 @@ def start_scheduler():
         job_guard("Закінчення терміну стелсу")(expire_stealth), CronTrigger(hour=3, minute=5)
     )
     # Same reasoning again, five minutes further on: night work, one job at a
-    # time, so a failure in the log belongs to exactly one of them.
+    # time, so a failure in the log belongs to exactly one of them. Since «Ш-5»
+    # (16.10.2026) the slot purges every kind of record by its window in
+    # «Зберігання даних» -- the sessions and absent devices it always did, and a
+    # business kind only once somebody at rank 5 or above has chosen a window
+    # for it (their default is «назавжди»). `NIGHT_AT` in
+    # `services/retention_windows.py` is this time as the card prints it.
     scheduler.add_job(
-        job_guard("Очищення записів про пристрої")(cleanup_old_sessions),
+        job_guard("Очищення за вікнами зберігання")(apply_retention_windows),
         CronTrigger(hour=3, minute=10),
     )
     # 00:05, not 03:00 with the rest: this one has a deadline the others do

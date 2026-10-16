@@ -8,6 +8,11 @@ that the site keeps everything for all time, in his words
 «журнал на сайті повний, абсолютно повний; нічого не видаляється» —
 so the delete half is gone and the
 report half is what is left. Registered in scheduler_service under job_guard.
+
+«Ш-5» (the same day) made the exported-shift purge a choice again — a window
+in «Зберігання даних», «назавжди» by default, applied at 03:10 by
+`retention_job`. That is not this job: the reminder is not a window and stays
+a constant.
 """
 
 from datetime import timedelta

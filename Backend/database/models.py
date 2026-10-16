@@ -4542,58 +4542,46 @@ class ExportSettings(Base):
     )
 
 
-class RetentionSettings(Base):
-    """How long the plant keeps its technical records, in one row.
+class RetentionWindow(Base):
+    """How long the plant keeps one kind of record: a row per kind somebody chose.
 
-    «К-N5» (owner, 11.09.2026): every retention window was a Python constant
-    or an environment variable, so changing one was a deploy. Four moved here,
-    seeded by a4c6e8f1d257 with the values the code ran on that morning.
+    «Ш-5» (owner, 16.10.2026): «Зберігання даних» comes back as a choice per
+    kind, with «Назавжди» a value a person can pick, for rank 5 and up only.
+    The kinds themselves -- their labels, floors, ceilings, defaults and the
+    predicate each one is purged by -- are the registry in
+    `services/retention_windows.py`, not rows here.
 
-    «Ш-1» (owner, 16.10.2026): nothing on the site is deleted — shifts,
-    attendance, output and both journals are kept for all time. Only
-    `session_history_days` is read since then. `shift_days`,
-    `worker_journal_days` and `cosmetic_journal_days` are unused since «Ш-1»
-    (16.10.2026) and dropped with the next migration bundle; they and their
-    CHECKs stay in the model only so the model matches the schema.
-    Backup keep-days stay in the environment. The singleton shape of
-    `export_settings`.
+    **No row is the kind's default; a row is somebody's choice**, with who and
+    when. `days` NULL is «назавжди». The four business kinds default to
+    forever, so they have no row until a person picks a window; the two
+    technical ones were seeded by the migration with the 30 days the code ran
+    on (`changed_by_id` NULL, «з міграції»).
+
+    One CHECK, 1-3650 or NULL: the per-kind floors are the registry's, and the
+    service refuses by kind with the kind's own sentence. No CHECK on `kind`:
+    a row of a kind the registry no longer knows is ignored and named in the
+    log, where a literal list would cost a migration per new kind.
+
+    Replaces `retention_settings` («К-N5», 11.09.2026), dropped by the same
+    migration that created this table.
     """
 
-    __tablename__ = "retention_settings"
+    __tablename__ = "retention_windows"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    # Unused since «Ш-1» (16.10.2026); dropped with the next migration bundle.
-    shift_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("60"))
-    # Unused since «Ш-1» (16.10.2026); dropped with the next migration bundle.
-    worker_journal_days: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=sa_text("60")
+    kind: Mapped[str] = mapped_column(String(32), primary_key=True)
+    days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
-    # Unused since «Ш-1» (16.10.2026); dropped with the next migration bundle.
-    cosmetic_journal_days: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=sa_text("30")
-    )
-    # Finished `worker_sessions`, measured from last use.
-    session_history_days: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=sa_text("30")
-    )
-    updated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    # SET NULL: the choice outlives the account that made it, and the journal
+    # line under «Система» still names the person.
+    changed_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
     )
 
     __table_args__ = (
-        CheckConstraint("id = 1", name="ck_retention_settings_singleton"),
-        CheckConstraint("shift_days BETWEEN 30 AND 3650", name="ck_retention_settings_shift_days"),
         CheckConstraint(
-            "worker_journal_days BETWEEN 30 AND 3650",
-            name="ck_retention_settings_worker_journal_days",
-        ),
-        CheckConstraint(
-            "cosmetic_journal_days BETWEEN 7 AND 3650",
-            name="ck_retention_settings_cosmetic_journal_days",
-        ),
-        CheckConstraint(
-            "session_history_days BETWEEN 7 AND 365",
-            name="ck_retention_settings_session_history_days",
+            "days IS NULL OR days BETWEEN 1 AND 3650", name="ck_retention_windows_days"
         ),
     )
 
@@ -4612,7 +4600,7 @@ class MergeSettings(Base):
     `absence_order` is an array rather than four rank columns because the order
     is the fact: four integers would admit two reasons at one rank, and the
     CHECK below says the array holds the four codes once each, nothing else.
-    The singleton shape of `retention_settings`.
+    The singleton shape `retention_settings` had until «Ш-5» dropped it.
     """
 
     __tablename__ = "merge_settings"

@@ -6,7 +6,8 @@ reason, and both were code. The owner fixed the order of the reasons and asked
 for the rule as a setting: `merge_settings`, one row, `id = 1`, seeded by
 `d9a4c7e2f318` with `lowest` and «Лікарняний, Відпустка, Відгул, Прогул».
 
-Two readers, deliberately different -- the `retention_settings.py` shape:
+Two readers, deliberately different -- the shape `retention_settings.py` had
+until «Ш-5» (16.10.2026) replaced it with `retention_windows.py`:
 
   * `get_settings` is get-or-seed, for the two routes. It may write, so it
     belongs inside a request's transaction.

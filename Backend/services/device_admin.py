@@ -20,6 +20,7 @@ touches.
 import asyncio
 import re
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -66,7 +67,8 @@ PC_REVOKED = "revoked"
 # How long an absent, unattached device row is kept (the 03:10 job). A month is
 # long enough for «сканер зник у вівторок» to still be answerable, and short
 # enough that a hundred PCs with rotating scanners do not keep every port ever
-# used.
+# used. Since «Ш-5» (16.10.2026) the window is the «Зниклі пристрої столів» row
+# of `retention_windows`, which the migration seeded from this number.
 DEVICE_FORGET_DAYS = 30
 
 # The order devices are listed in under their PC: what somebody acts on first.
@@ -526,22 +528,33 @@ async def forget_agent(db: AsyncSession, agent_id: int, actor: Worker) -> None:
     logger.info(f"[ПРИСТРОЇ] {actor.full_name} забув ПК «{pc}»")
 
 
-async def forget_absent_devices(db: AsyncSession, now: datetime | None = None) -> int:
-    """The 03:10 step: rows absent for `DEVICE_FORGET_DAYS`, attached to no card.
+async def forget_absent_devices(
+    db: AsyncSession, days: int = DEVICE_FORGET_DAYS, now: datetime | None = None
+) -> int:
+    """The 03:10 step: rows absent for `days`, attached to no card.
 
+    `days` is the «Зниклі пристрої столів» window since «Ш-5» (16.10.2026);
+    `DEVICE_FORGET_DAYS` is what the migration seeded that window with.
     Does not commit -- the job that calls it does.
     """
-    cutoff = (now or datetime.now(UTC)) - timedelta(days=DEVICE_FORGET_DAYS)
+    cutoff = (now or datetime.now(UTC)) - timedelta(days=days)
     result = await db.execute(
-        delete(StationDevice)
-        .where(
-            StationDevice.present.is_(False),
-            StationDevice.printer_id.is_(None),
-            StationDevice.absent_since < cutoff,
-        )
-        .returning(StationDevice.id)
+        delete(StationDevice).where(*forgettable(cutoff)).returning(StationDevice.id)
     )
     return len(result.scalars().all())
+
+
+def forgettable(cutoff: datetime) -> tuple[Any, ...]:
+    """The rows `forget_absent_devices` deletes, as a WHERE clause.
+
+    Shared with the count on «Зберігання даних» («Ш-5»), so the number the card
+    shows before the night is the number the night removes.
+    """
+    return (
+        StationDevice.present.is_(False),
+        StationDevice.printer_id.is_(None),
+        StationDevice.absent_since < cutoff,
+    )
 
 
 # ==========================================

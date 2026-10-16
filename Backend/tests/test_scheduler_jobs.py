@@ -8,6 +8,11 @@ their attendance and output (03:00), the action journal's cosmetic lines
 left the code. The 03:00 slot keeps the reminder about unexported days the old
 job also sent; the technical sessions purge at 03:10 stays.
 
+«Ш-5» (the owner, the same day ≈ 12:25) gave the windows back as a choice per
+kind, «назавжди» the business default: ONE job at 03:10 reads them all
+(`retention_job.apply_retention_windows`), under its own label. The three old
+labels stay absent — a window is not a job of its own.
+
 Pinned structurally, by the job_guard label each job is registered under: a
 purge that came back under its old name, or the reminder that went missing,
 fails here before it reaches a night.
@@ -25,6 +30,8 @@ REMOVED_PURGES = (
     "Очищення старих змін",
     "Очищення журналу",
     "Очищення журналу працівників",
+    # The 03:10 label until «Ш-5»: the sessions and devices pass alone.
+    "Очищення записів про пристрої",
 )
 
 
@@ -80,11 +87,15 @@ def test_the_unexported_reminder_runs_at_three(registered):
     assert _at(jobs[0]) == ("3", "0")
 
 
-def test_the_sessions_purge_still_runs_at_ten_past_three(registered):
-    jobs = registered.get("Очищення записів про пристрої", [])
+def test_the_retention_windows_run_at_ten_past_three(registered):
+    from services.retention_windows import NIGHT_AT
+
+    jobs = registered.get("Очищення за вікнами зберігання", [])
     assert len(jobs) == 1
-    assert jobs[0].func.__name__ == "cleanup_old_sessions"
+    assert jobs[0].func.__name__ == "apply_retention_windows"
     assert _at(jobs[0]) == ("3", "10")
+    # The card prints the time; it must be the time the job runs at.
+    assert NIGHT_AT == "03:10"
 
 
 def test_every_job_is_registered_under_a_label(registered):

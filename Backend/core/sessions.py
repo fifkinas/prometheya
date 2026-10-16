@@ -503,11 +503,18 @@ async def prune_expired(db: AsyncSession, older_than: timedelta = timedelta(days
     Not «delete as soon as it expires»: the list is a record too, and the
     answer «цей телефон вийшов о 14:20» has to survive being asked about later.
     """
-    now = _now()
-    result = await db.execute(
-        delete(WorkerSession).where(
-            (WorkerSession.revoked_at.isnot(None)) | (WorkerSession.expires_at < now),
-            WorkerSession.last_seen_at < now - older_than,
-        )
-    )
+    result = await db.execute(delete(WorkerSession).where(*prunable(_now(), older_than)))
     return int(cast("CursorResult[Any]", result).rowcount or 0)
+
+
+def prunable(now: datetime, older_than: timedelta) -> tuple[Any, ...]:
+    """The rows `prune_expired` deletes, as a WHERE clause.
+
+    One predicate for the purge and for the count «Зберігання даних» shows
+    before it («Ш-5», 16.10.2026): the card's «цієї ночі буде видалено: N» is
+    only worth printing if it is the same N the 03:10 pass removes.
+    """
+    return (
+        (WorkerSession.revoked_at.isnot(None)) | (WorkerSession.expires_at < now),
+        WorkerSession.last_seen_at < now - older_than,
+    )

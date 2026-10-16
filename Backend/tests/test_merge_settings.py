@@ -35,7 +35,7 @@ LATE = EARLY + timedelta(minutes=10)
 
 @pytest_asyncio.fixture(autouse=True)
 async def fresh_redis_connections():
-    """See test_retention_settings.py: the PUT goes through the rate limiter,
+    """See test_retention_windows.py: the PUT goes through the rate limiter,
     so this file dirties the module-level pool, and the next file to run would
     open on connections bound to a loop that has already closed."""
     from core.redis_client import redis_client

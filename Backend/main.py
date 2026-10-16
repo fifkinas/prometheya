@@ -381,14 +381,10 @@ CONSTRAINT_MESSAGES = {
     # list beside it has no CHECK — a kind code is a catalogue entry, not a
     # schema value.
     "ck_worker_notification_prefs_mode": "Режим сповіщень — «усі», «лише важливі» або «вимкнено»",
-    # «К-N5», the retention windows: one row, and a floor under each window.
-    "ck_retention_settings_singleton": "Налаштування зберігання даних зберігаються одним рядком",
-    "ck_retention_settings_shift_days": "Зміни зберігаються щонайменше 30 днів",
-    "ck_retention_settings_worker_journal_days": (
-        "Журнал працівника зберігається щонайменше 30 днів"
-    ),
-    "ck_retention_settings_cosmetic_journal_days": "Косметичні записи журналу — щонайменше 7 днів",
-    "ck_retention_settings_session_history_days": "Історія сеансів — від 7 до 365 днів",
+    # «Ш-5», the retention windows: a row per kind somebody chose, NULL is
+    # «назавжди». The per-kind floors are the registry's and refused by the
+    # service in the kind's own words; this is the one range the table holds.
+    "ck_retention_windows_days": "Вікно зберігання — від 1 до 3650 днів або назавжди",
     # These are floors under `services/trainee_promotions.py` rather than
     # anything a foreman can type: the tablet sends a post code and the row is
     # filled in by the nightly pass. They are here because a half-closed
