@@ -22,7 +22,7 @@ useful fact about it, so it comes first in the clause.
 
 - `Frontend/src/features/auth` — sign-in for both worker and management, plus the session hooks every screen reads — `UnifiedLogin`, `useWorkerAuth`, `useManagementSession`
 - `Frontend/src/features/catalog-media` — catalogue photos and the 3D viewer, opened from the control panel — `MediaPanel`, `ModelViewer`, `useModelScene`; the server queue for a model over 6 MB («Р-25») `ModelQueueBlock`, `useModelQueue`
-- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Журнал» hangs off here, «Пристрої» and «Замовлення» among them — `ControlPanel`, `GlobalSearch`, `nav`, `DevicesTab`, the table tablets' group `TabletGroup` («Т-2b»), `OrdersTab`, `StationPrintersCard`, the network-printer card `NetworkPrinterDialog`, the assembly pick-mode switch `PickModeForm`, the write-off-by-scan switch `ScanWriteOffCard`; the one rights matrix, grouped and hinted («Ч-2», «Ч-3») `PermissionMatrix`, `permissionHints.hintsFor`, the card's two switches in «Права» `DossierRights`
+- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Журнал» hangs off here, «Пристрої» and «Замовлення» among them — `ControlPanel`, `GlobalSearch`, `nav`, `DevicesTab`, the table tablets' group `TabletGroup` («Т-2b»), `OrdersTab`, `StationPrintersCard`, the network-printer card `NetworkPrinterDialog`, the assembly pick-mode switch `PickModeForm`, the write-off-by-scan switch `ScanWriteOffCard`; the one rights matrix, grouped and hinted («Ч-2», «Ч-3») `PermissionMatrix`, `permissionHints.hintsFor`, the card's two switches in «Права» `DossierRights`; «Система» with «Зберігання даних» at rank 5 and up, a window per kind («Ш-5») `SystemTab`, `RetentionPanel`
 - `Frontend/src/features/foreman` — the foreman's shift, roster and battery queries and mutations, no screens of its own — `foremanQueries`, `foremanMutations`
 - `Frontend/src/features/hall` — «Схема залу», the hall plan: tables where they stand and who sits at them, arranged by whoever manages the floor — `HallPlan`, `HallCanvas`, `hallCodes`
 - `Frontend/src/features/instructions` — the instruction knowledge base as a worker and a station read it — `InstructionsViewer`, `InstructionBody`, `EmbeddedInstructions`
@@ -37,7 +37,7 @@ useful fact about it, so it comes first in the clause.
 
 - `Frontend/src/App` — the router, the lazy screens and the gates that run before any of them — `App`, `PasswordChangeGate`, `ViewAsBanner`
 - `Frontend/src/MobileAuth` — the worker's phone cabinet: overview, pay, print, instructions, and the table — the one held, or three doors to one — `MobileAuth`, `Dashboard`, `TakeTableTab`, `AdminDashboard`; the newest scan with its model `LatestScanCard` («У-4»); «до норми» in the «Норма» card `NormClockLines` («У-5»)
-- `Frontend/src/TabletApp` — the wall kiosk a badge unlocks, and the foreman dashboard it also carries — `TabletApp`, `useTabletCore`, `ForemanDashboard`
+- `Frontend/src/TabletApp` — the wall kiosk a badge unlocks, and the foreman dashboard it also carries — `TabletApp`, `useTabletCore`, `ForemanDashboard`; the root `ErrorBoundary` and the per-card `CardBoundary` («Ш-5»)
 - `Frontend/src/api` — the typed server contract: fetchers, zod schemas, cache keys (listed below)
 - `Frontend/src/data` — typed content the bundle ships, checked by the compiler rather than parsed at run time — `CHANGES`, `unseenChanges`
 - `Frontend/src/components` — the shared UI kit and the app shell around every management screen — `AppShell`, `TopBar`, `Sidebar`
@@ -57,7 +57,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Frontend/src/api/catalog.api.ts` — catalogue photo and model URLs, and their uploads — `catalogApi`, `CatalogMediaSchema`, `CatalogLayerSchema`
 - `Frontend/src/api/client.ts` — the fetch wrapper every call goes through, and the error type they all throw — `api`, `ApiError`, `setSessionExpiredHandler`
 - `Frontend/src/api/devices.api.ts` — «Пристрої» and «Принтери столів»: every station PC, its cards and what it reported plugged in — `devicesApi`, `StationPcSchema`, `DevicesPageSchema`
-- `Frontend/src/api/director.api.ts` — materials, battery cards, label lines, payments — `directorApi`, `MaterialSchema`, `BatterySpecSchema`
+- `Frontend/src/api/director.api.ts` — materials, battery cards, label lines, payments, the retention windows («Ш-5») — `directorApi`, `MaterialSchema`, `BatterySpecSchema`, `RetentionWindowsSchema`
 - `Frontend/src/api/foreman.api.ts` — the shift, the roster, the batteries and the defect reasons — `foremanApi`, `CurrentShiftSchema`, `WorkerInfoSchema`
 - `Frontend/src/api/instructions.api.ts` — the instruction base and its attachments — `instructionsApi`, `InstructionSummarySchema`, `InstructionMediaSchema`
 - `Frontend/src/api/notificationPrefs.schema.ts` — what a person may mute and what always reaches them — `NotificationPrefsSchema`, `NotificationModeSchema`
@@ -72,7 +72,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Frontend/src/api/stats.api.ts` — the worker's own counters on the cabinet's first screen — `statsApi`, `WorkerStatsSchema`, `WorkSummarySchema`
 - `Frontend/src/api/uiSettings.schema.ts` — the per-account screen preferences the server keeps — `UiSettingsSchema`
 - `Frontend/src/api/upload.ts` — the one upload that reports progress: `XMLHttpRequest`, because `fetch` has none («Р-25») — `xhrUpload`, `UploadCancelledError`, `MODEL_UPLOAD_DEADLINE_MS`
-- `Frontend/src/api/validate.ts` — report-only runtime validation of every response, and it strips unknown keys — `validate`, `validateList`
+- `Frontend/src/api/validate.ts` — report-only runtime validation of every response, and it strips unknown keys — `validate`, `validateList`; the strict variant for a card that cannot draw a foreign shape («Ш-5») — `validateStrict`, `ContractMismatchError`
 - `Frontend/src/api/viewAs.api.ts` — the read-only «очима іншого» mode — `viewAsApi`, `ViewAsSchema`
 - `Frontend/src/api/workerPhotos.api.ts` — builds a photo URL and fetches nothing — `workerPhotoUrl`, `workerPhotoSourceUrl`, `WorkerPhotoSize`
 
@@ -166,14 +166,14 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/production_reads.py` — the floor read-only: the board, the reconciliation, one person's day, the racks by age, one pack's history, whose defect it is, the tempo — `dashboard`, `rack_ages`, `rack_units`, `unit_timeline`, `defects_made`, `defects_made_by`
 - `Backend/services/production_service.py` — the floor's writes: units, scans, bindings, defects, tables — `create_units`, `record_scan`, `bind_worker`, `tables_for`
 - `Backend/services/radio_service.py` — talking to the music daemon about the station and the volume
-- `Backend/services/retention_settings.py` — the one retention window left after «Ш-1», finished device sessions, as a row a director may edit; everything else is kept for all time — `windows`, `set_windows`, `FIELD_BOUNDS`
+- `Backend/services/retention_job.py` — «Ш-5»: the 03:10 pass, every kind purged by its window, «назавжди» skipped, one journal line for the business kinds — `apply_retention_windows`
+- `Backend/services/retention_windows.py` — «Ш-5»: how long each kind of record is kept, a row per choice, «назавжди» a value, rank 5 and up; the registry with one predicate per kind for its count and its purge — `RETENTION_KINDS`, `effective_windows`, `as_payload`, `preview`, `set_windows`
 - `Backend/services/role_service.py` — the permission bundles themselves, and who may edit one — `create_role`, `update_role`, `list_roles`
 - `Backend/services/scheduler_service.py` — every background job, registered and guarded in one place — `start_scheduler`, `job_guard`
 - `Backend/services/self_attendance.py` — marking one's own day, and who is allowed to — `may_mark_self`; where the switch starts by post and the repair for the cards before it («Ч-1», run by hand through `scripts/apply_self_mark_defaults.py`) — `SELF_MARK_DEFAULT_POSTS`, `default_can_mark_self`, `follow_post_default`, `cards_below_post_default`, `apply_post_defaults`; HR never marks herself, by bundle or by post (16.10.2026) — `SELF_MARK_EXCLUDED_ROLES`, `SELF_MARK_EXCLUDED_POSTS`, `self_mark_is_offered`
 - `Backend/services/self_mark_repair.py` — closing the drafts «ДФ-1» left behind, run by hand through `scripts/repair_self_marked_drafts.py` — `plan_repair`, `apply_repair`
 - `Backend/services/self_production.py` — what a person may see about their own scanned day — `own_production`
 - `Backend/services/self_profile.py` — what a person may change about their own account — `own_profile`
-- `Backend/services/session_cleanup.py` — the nightly purge of old session rows
 - `Backend/services/spec_order.py` — the canonical order of people: post, then surname, then id
 - `Backend/services/station_pin.py` — the table password: setting it, and signing in with it
 - `Backend/services/worker_badges.py` — «Т-1»: printing a badge, revoking it, and seating its holder at a table — `issue_badge`, `issue_for_own_people`, `revoke_badge`, `authenticate_badge`, `badge_state`

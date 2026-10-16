@@ -500,6 +500,8 @@ PERMISSION_CONDITIONS: dict[Permission, str] = {
         "Діє лише на посаді, що веде ділянку, і лише для людей цієї ділянки; хто має "
         "«Додає нових працівників», змінює посаду в картці людини."
     ),
+    # «Ш-5» (16.10.2026): the one card in «Система» behind a rank, not this right.
+    Permission.MANAGE_SYSTEM: "Вікна зберігання даних — з рівня керівника зміни.",
 }
 
 # The rights the control panel's sections are behind (`nav.ts`, plus the

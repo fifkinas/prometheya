@@ -610,6 +610,10 @@ def test_the_catalog_ships_every_right_once_in_group_order():
     assert by_code["delete_action_logs"]["programmer_only"] is True
     assert by_code["print_for_others"]["condition_uk"]
     assert by_code["assign_trade_posts"]["condition_uk"]
+    # «Ш-5»: «Зберігання даних» opens by rank, whatever this right says.
+    assert by_code["manage_system"]["condition_uk"] == (
+        "Вікна зберігання даних — з рівня керівника зміни."
+    )
     assert by_code["view_warehouse"]["requires"] == ["access_control_panel"]
     assert by_code["view_action_logs"]["requires_partial"] == {
         "view_all_logs": "вкладки «Журнал» у картці людини"

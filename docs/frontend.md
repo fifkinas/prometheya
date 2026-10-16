@@ -788,19 +788,38 @@ standing, replaces the third with the path that was tried and the mount to
 repair, and the verdict is the worst of what was measured. «И-1» adds the
 remaining cards and moves `KioskPasswordCard` here from «Принтери».
 
-The second card is `RetentionPanel` («К-N5», 12.09.2026; one field since «Ш-1», 16.10.2026):
-one number field, «Історія сеансів, днів», over `GET/PUT /director/retention-settings`, and above
-it one sentence stating the owner's rule: «Журнал, зміни, явка і виробіток зберігаються назавжди
-(правило власника, 16.10.2026). Видаляються лише технічні записи: сеанси за вікном нижче і зниклі
-пристрої через 30 днів». The three business windows (shifts, the worker journal, cosmetic journal
-lines) left the card with the purges they measured. The field's floor, ceiling and refusal sentence
-come down with the GET rather than being repeated in the card:
-`services/retention_settings.FIELD_BOUNDS` serves them beside the value, and the sentence is the one
-`main.CONSTRAINT_MESSAGES` carries for the CHECK, so the browser's refusal and PostgreSQL's are the
-same words and a floor moved by a later migration cannot leave the card refusing by yesterday's
-number. «Зберегти» is disabled while the value is out of range or has not moved, and the PUT carries
-only a window that actually changed. The dossier's «Журнал» tab says in its empty state that its
-lines are kept for all time (`PersonJournal`).
+The second card is `RetentionPanel` («К-N5», 12.09.2026; a window per kind since «Ш-5»,
+16.10.2026), over `GET/PUT /director/retention-windows`, and **only at rank 5 and up**:
+`ControlPanel` passes `viewerRole` / `viewerRank` to `SystemTab`, which draws the card when
+`rankOf(viewerRank, viewerRole) >= SUPERVISOR_RANK` and, below it, one line in its place: «Вікна
+зберігання даних змінюють керівник зміни, директор і програміст» (the route is behind
+`RequireRank`, and a card that answers 403 is worse than none). Under view-as the rank is the viewed
+person's.
+
+The card draws what the server sends and names no kind itself: the kinds, their labels and
+explanations, bounds, defaults, who chose the window and when, and `tonight` (what the 03:10 pass
+would remove) all come down with the GET. Two groups with their sentence — «Ділові записи» (forever
+by the owner's rule until somebody picks a window) and «Технічні записи» — and a kind of a group the
+card does not know lands under «Інше». Per kind: a `Select` «Зберігати» with «Назавжди», the presets
+that fit the kind's bounds (30 / 60 / 90 / 180 днів, 1 рік, 3 роки) and «Інший строк…» (a number
+field, «від {floor} до {ceiling}»); the state line («Зараз: назавжди — ніхто не змінював», «Зараз:
+60 днів — встановив {ПІБ} 19.10.2026 09:12»); and under a window the tonight line. A draft that
+**shortens** a window fetches `GET …/retention-windows/preview` once it has been still for 400 ms
+and says how many records fall under it now; «Зберегти вікна» then asks («Видалити назавжди N … до
+{дата} — цієї ночі о 03:10?», button «Встановити вікно і видаляти») when the new window reaches any
+record, and saves without a question when it widens a window or picks «Назавжди». The PUT carries
+only the kinds that moved.
+
+**Version tolerance, two layers** (the crash of 16.10.2026 ≈ 12:20: the card of the morning, opened
+before a deploy and refetched after it, read a field the new server no longer sent and took the panel
+down). The card parses with `validateStrict` (`api/validate.ts`: reported like `validate`, then
+`ContractMismatchError` is thrown instead of the foreign shape passing through) and a mismatch — or a
+404 from a server that has no such route — is its own state: «Картка отримала відповідь іншої версії
+сайту — перезавантажте сторінку». And `SystemTab` wraps every card in `CardBoundary`
+(`TabletApp/components/CardBoundary.tsx`, a small boundary beside the root `ErrorBoundary`):
+a card that throws in render shows «Картка «{назва}» не відкрилася — перезавантажте сторінку» and
+the button, and the other cards keep working. The dossier's «Журнал» tab says in its empty state
+that its lines are kept for all time (`PersonJournal`).
 
 The third card is `MergeRulesPanel` («Р-22», 25.09.2026) over `GET/PUT
 /director/merge-settings`: how a day two foremen marked differently is paid. A
