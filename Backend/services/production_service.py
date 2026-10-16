@@ -81,6 +81,7 @@ from database.models import (
 )
 from services import (
     catalog_media_service,
+    day_plan,
     norms_service,
     scan_write_off,
     station_tablets,
@@ -358,6 +359,19 @@ TABLE_RESTRICTED = (
     "Бригадир може відкрити стіл для вас у панелі («Столи» → «Хто працює за столом») "
     "або оберіть інший стіл."
 )
+# The day plan («И-6d»): the board's table card names who may sit here today.
+# Both name the leader who can change it, because the person standing at the
+# table cannot -- and a refusal that named only the rule would send him looking.
+TABLE_RESERVED = "Стіл «{label}» сьогодні закріплено за {names} — зверніться до керівника зміни"
+TABLE_RESERVED_POSTS = "Стіл «{label}» сьогодні лише для: {posts} — зверніться до керівника зміни"
+# A reserved table somebody already holds: no «Пересісти сюди» here, the move
+# is the shift lead's -- the panel's seat, or the day's plan, which reaches the
+# table in seconds. The owner's word of 11.10.2026 (badges deferred).
+TABLE_RESERVED_OCCUPIED = (
+    "За столом «{label}» зараз працює {name} (з {since}). "
+    "Пересадити може керівник зміни — з панелі або з плану на день"
+)
+RESERVED_NOBODY = "іншою людиною"
 # What «{post}» reads for a card whose post was never filled in. It is not
 # «Без посади» -- the archive's word for somebody who has left; this one is
 # standing at a bench right now, and the gap is the dictionary's to close.
@@ -744,6 +758,87 @@ def table_refusal(
         allowed=", ".join(post_label(code) for code in allowed),
         post=post_label(post) or NO_POST,
     )
+
+
+def plan_refusal(
+    workplace: Workplace,
+    rule: day_plan.Rule | None,
+    worker: Worker,
+    is_trainee: bool,
+    next_posts: list[str],
+    names: dict[int, str],
+) -> str | None:
+    """The day plan's rule without a query («И-6d»): why this person may not sit here today.
+
+    `people` first -- the common case, one named person per table -- then
+    `posts`, read the way «О-4» reads `allowed_posts`: a trainee of no decided
+    trade belongs at every bench, one heading for an admitted trade is
+    admitted on it. `names` are the full names of the people the card names;
+    one gone from the books since reads as «іншою людиною».
+    """
+    if rule is None or not rule.reserved:
+        return None
+    if rule.people and worker.id not in rule.people:
+        listed = [names[pid] for pid in rule.people if pid in names]
+        return TABLE_RESERVED.format(
+            label=workplace.label_uk,
+            names=day_plan.names_joined(listed) if listed else RESERVED_NOBODY,
+        )
+    if rule.posts:
+        post = worker.specialization
+        admitted = (post is not None and post in rule.posts) or (
+            is_trainee and (not next_posts or any(code in rule.posts for code in next_posts))
+        )
+        if not admitted:
+            return TABLE_RESERVED_POSTS.format(
+                label=workplace.label_uk,
+                posts=", ".join(post_label(code) for code in rule.posts),
+            )
+    return None
+
+
+async def _planned_names(db: AsyncSession, ids: Iterable[int]) -> dict[int, str]:
+    wanted = set(ids)
+    if not wanted:
+        return {}
+    rows = (
+        await db.execute(select(Worker.id, Worker.full_name).where(Worker.id.in_(wanted)))
+    ).all()
+    return {int(row.id): str(row.full_name) for row in rows}
+
+
+async def _assert_plan_admits(
+    db: AsyncSession, worker: Worker, workplace: Workplace, occupant: WorkplaceBinding | None
+) -> None:
+    """Refuse a seat today's plan does not allow («И-6d»), for every door but the foreman's.
+
+    Two refusals by the rule (`plan_refusal`), then a third for a reserved
+    table somebody already holds: nobody displaces at a reserved table by his
+    own scan. The leader's ways stay open -- the panel's seat (`seated_by`
+    skips this function) and the day's plan, which reaches the table the
+    moment it is saved.
+    """
+    rule = await day_plan.rule_for(db, workplace.id, today_kyiv())
+    if rule is None or not rule.reserved:
+        return
+    is_trainee, next_posts = (
+        await _post_facts(db, worker.specialization) if rule.posts else (False, [])
+    )
+    names = await _planned_names(db, rule.people)
+    refusal = plan_refusal(workplace, rule, worker, is_trainee, next_posts, names)
+    if refusal is not None:
+        raise ConflictError(refusal, code="table_reserved")
+    if occupant is not None and occupant.worker_id is not None:
+        holder = await db.get(Worker, occupant.worker_id)
+        since = to_kyiv(occupant.bound_at)
+        raise ConflictError(
+            TABLE_RESERVED_OCCUPIED.format(
+                label=workplace.label_uk,
+                name=holder.full_name if holder is not None else RESERVED_NOBODY,
+                since=since.strftime("%H:%M") if since else "—",
+            ),
+            code="table_reserved_occupied",
+        )
 
 
 async def _active_workplace_by_id(db: AsyncSession, workplace_id: int | None) -> Workplace:
@@ -2587,6 +2682,10 @@ async def bind_worker(
     # binding re-enterable, so a re-scan of his own sticker never traps the
     # page in a refusal he cannot answer.
     await _assert_may_take(db, worker, workplace)
+    # «И-6d»: today's plan narrows what «О-4» admits. The foreman's seat from
+    # the panel passes it -- he «присвоює когось прямо зараз».
+    if seated_by is None:
+        await _assert_plan_admits(db, worker, workplace, occupant)
 
     somebody_else = (
         occupant is not None
@@ -3036,6 +3135,8 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
         # The page refetches this view on every push of its topic and beats
         # at once when this is true, so the command does not wait a minute.
         "tablet_command_waiting": station_tablets.command_waiting(workplace.code),
+        # «И-6d»: who today's plan puts here, or null for a table anyone may take.
+        "plan": await day_plan.plan_block(db, workplace.id, today_kyiv()),
     }
 
 
@@ -3099,7 +3200,14 @@ async def phone_workplace(db: AsyncSession, worker: Worker, code: str) -> dict[s
     if own is not None and own.workplace_id != workplace.id:
         elsewhere = await db.get(Workplace, own.workplace_id)
         own_ref = _workplace_ref(elsewhere) if elsewhere is not None else None
-    return {"workplace": workplace_dict(workplace), "occupant": occupant, "own_binding": own_ref}
+    return {
+        "workplace": workplace_dict(workplace),
+        "occupant": occupant,
+        "own_binding": own_ref,
+        # «И-6d»: the same block the station draws -- a reserved table that is
+        # occupied answers its refusal at `/bind` instead of «Пересісти сюди».
+        "plan": await day_plan.plan_block(db, workplace.id, today_kyiv()),
+    }
 
 
 # =============================================================================
@@ -3331,10 +3439,17 @@ async def tables_for(
         if item.get("kind") == "workplace"
     }
 
+    # «И-6d»: today's plan, read once for the list, through the bind's own rule.
+    rules = await day_plan.rules_for_day(db, today_kyiv())
+    names = await _planned_names(db, (pid for rule in rules.values() for pid in rule.people))
+
     tables = []
     for workplace in workplaces:
         refusal = (
             table_refusal(workplace, post, is_trainee, next_posts)
+            or plan_refusal(
+                workplace, rules.get(workplace.id), worker, is_trainee, next_posts, names
+            )
             if workplace.is_active
             else INACTIVE_WORKPLACE.format(label=workplace.label_uk)
         )

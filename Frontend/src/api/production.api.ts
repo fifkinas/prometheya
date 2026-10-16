@@ -261,6 +261,28 @@ const EventCountsSchema = z.object({
 });
 
 /**
+ * Today's plan for one table («И-6d»), from the personnel board: who may sit
+ * here by name, or by post, and the card's note. Null for a table anyone may
+ * take that carries no note. `reserved` = the plan names people or posts,
+ * and then nobody displaces the person at the table by his own scan.
+ */
+export const TablePlanSchema = z.object({
+    people: z.array(
+        z.object({
+            worker_id: z.number().int(),
+            full_name: z.string(),
+            unique_code: z.string().nullable(),
+            photo_version: z.number().int().nullable(),
+        }),
+    ),
+    posts: z.array(z.string()),
+    note: z.string().nullable(),
+    frame_label: z.string().nullable(),
+    reserved: z.boolean(),
+});
+export type TablePlan = z.infer<typeof TablePlanSchema>;
+
+/**
  * One station's whole screen in one answer.
  *
  * `today.printed` is plant-wide, because a unit carries no workplace; the
@@ -302,6 +324,8 @@ export const StationViewSchema = z.object({
     printer: TablePrinterSchema.nullable(),
     /** «Т-2b»: «Пристрої» sent a command to a tablet at this table; beat now. */
     tablet_command_waiting: z.boolean().default(false),
+    /** «И-6d»: who today's plan puts at this table. */
+    plan: TablePlanSchema.nullish(),
 });
 export type StationView = z.infer<typeof StationViewSchema>;
 
@@ -1013,6 +1037,8 @@ export const PhoneWorkplaceSchema = z.object({
     workplace: WorkplaceSchema,
     occupant: BoundWorkerSchema.nullable(),
     own_binding: WorkplaceRefSchema.nullable(),
+    /** «И-6d»: the same plan block the station draws. */
+    plan: TablePlanSchema.nullish(),
 });
 export type PhoneWorkplace = z.infer<typeof PhoneWorkplaceSchema>;
 

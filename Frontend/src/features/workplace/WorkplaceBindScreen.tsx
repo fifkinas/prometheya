@@ -16,6 +16,7 @@ import { Avatar, Button, Card, EmptyState, FullScreenLoader, useToast } from '@/
 
 import { BoundCard } from './BoundCard';
 import { OccupiedDialog } from './OccupiedDialog';
+import { PlanLine } from './PlanLine';
 import { formatKyivMoment } from './kyivTime';
 import {
     REFRESH_MS,
@@ -298,7 +299,7 @@ export default function WorkplaceBindScreen() {
         );
     }
 
-    const { workplace, occupant, own_binding: ownBinding } = data;
+    const { workplace, occupant, own_binding: ownBinding, plan } = data;
     // A poll that failed while the card is up (a 429, a restart mid-deploy):
     // the card stays, and the reason it may be stale is said under it.
     const staleReason = error ? refusalText(error, "Немає зв'язку із сервером.") : null;
@@ -377,6 +378,14 @@ export default function WorkplaceBindScreen() {
                             </div>
                         ) : (
                             <p className="mt-6 text-base text-ink-muted">Стіл вільний.</p>
+                        )}
+
+                        {/* «И-6d»: today's plan for this table — whom the shift
+                            lead put here, or the posts it is for. */}
+                        {plan && (
+                            <div className="mt-5">
+                                <PlanLine plan={plan} photos size="phone" />
+                            </div>
                         )}
 
                         {ownBinding && (

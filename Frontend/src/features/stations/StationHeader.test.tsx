@@ -281,3 +281,66 @@ describe('StationHeader badge', () => {
         expect(authApi.stationBadge).not.toHaveBeenCalled();
     });
 });
+
+/** «И-6d»: today's plan on the wall, and the reserved table's refusal. */
+describe('StationHeader and the day plan', () => {
+    const PLAN = {
+        people: [
+            { worker_id: 9, full_name: 'Іваненко Іван', unique_code: '009', photo_version: 3 },
+        ],
+        posts: [],
+        note: 'До обіду',
+        frame_label: 'Пайка',
+        reserved: true,
+    };
+
+    it('names whom the plan puts at a free table, with initials and the note', () => {
+        const { container } = renderHeader(makeStationView({}, { plan: PLAN }));
+
+        expect(screen.getByText('Сьогодні за цим столом: Іваненко Іван')).toBeInTheDocument();
+        expect(screen.getByText('До обіду')).toBeInTheDocument();
+        expect(screen.getByText('На плані: Пайка')).toBeInTheDocument();
+        // A station holds only the kiosk cookie: no photo request.
+        expect(container.querySelector('img')).toBeNull();
+    });
+
+    it('names the posts a table is for today', () => {
+        renderHeader(
+            makeStationView(
+                {},
+                {
+                    plan: {
+                        ...PLAN,
+                        people: [],
+                        note: null,
+                        frame_label: null,
+                        posts: ['Зварник'],
+                    },
+                },
+            ),
+        );
+
+        expect(screen.getByText('Сьогодні цей стіл — для: Зварник')).toBeInTheDocument();
+    });
+
+    it('draws no plan line while somebody sits there', () => {
+        renderHeader({ ...seatedView(51, 'Ткач Марія'), plan: PLAN });
+
+        expect(screen.queryByText(/Сьогодні за цим столом/)).not.toBeInTheDocument();
+    });
+
+    it('shows the reserved table’s refusal and offers no «Пересісти сюди»', async () => {
+        const sentence =
+            'За столом «Зварювання 1» зараз працює Іваненко Іван (з 08:12). ' +
+            'Пересадити може керівник зміни — з панелі або з плану на день';
+        vi.mocked(authApi.stationBadge).mockRejectedValue(
+            new ApiError(409, { detail: sentence, code: 'table_reserved_occupied' }),
+        );
+        renderHeader({ ...seatedView(9, 'Іваненко Іван'), plan: PLAN });
+
+        await scan(BADGE);
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(sentence);
+        expect(screen.queryByRole('button', { name: 'Пересісти сюди' })).not.toBeInTheDocument();
+    });
+});

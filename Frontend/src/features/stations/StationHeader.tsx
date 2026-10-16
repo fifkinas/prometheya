@@ -7,6 +7,7 @@ import { clockLines } from '@/features/production/normClock';
 import { printerLine } from '@/features/production/printerLine';
 import { stationKindLabel } from '@/features/production/stageLabels';
 import { StationLoginModal } from '@/features/workplace/StationLoginModal';
+import { PlanLine } from '@/features/workplace/PlanLine';
 import { StationOccupiedModal } from '@/features/workplace/StationOccupiedModal';
 import { useStationChannel } from '@/hooks/useStationChannel';
 
@@ -99,9 +100,14 @@ export default function StationHeader({ code, view, isError, updatedAt }: Statio
                         </div>
                     </>
                 ) : (
-                    <p className="text-2xl font-semibold text-warning">
-                        Стіл вільний — відскануйте свій бейдж або QR стола телефоном
-                    </p>
+                    <div className="flex min-w-0 flex-col gap-3">
+                        <p className="text-2xl font-semibold text-warning">
+                            Стіл вільний — відскануйте свій бейдж або QR стола телефоном
+                        </p>
+                        {/* «И-6d»: whom today's plan puts here, before anybody
+                            sits — the name a stranger reads before he scans. */}
+                        {view.plan && <PlanLine plan={view.plan} photos={false} size="wall" />}
+                    </div>
                 )}
             </div>
 

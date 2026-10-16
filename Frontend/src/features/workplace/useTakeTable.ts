@@ -122,11 +122,12 @@ export function useTakeTable({ isMine, onBound }: TakeTableOptions) {
             }
             setAsked(null);
             if (result.binding) {
-                queryClient.setQueryData<PhoneWorkplace>(queryKey, {
+                queryClient.setQueryData<PhoneWorkplace>(queryKey, (prev) => ({
                     workplace: result.workplace,
                     occupant: result.binding,
                     own_binding: null,
-                });
+                    plan: prev?.plan ?? null,
+                }));
             }
             onBound?.(result);
             void queryClient.invalidateQueries({ queryKey });
@@ -172,6 +173,11 @@ export function useTakeTable({ isMine, onBound }: TakeTableOptions) {
         const now = await readNow(code);
         if (!now) return;
         if (now.occupant === null) bindMutation.mutate({ code, displace: false });
+        // «И-6d»: a table today's plan reserves offers no «Пересісти сюди».
+        // `/bind` answers why with the occupant's name and who can move him,
+        // and that sentence is the one the card shows.
+        else if (!isMine(now.occupant) && now.plan?.reserved)
+            bindMutation.mutate({ code, displace: false });
         else if (!isMine(now.occupant)) setAsked({ code, seenId: now.occupant.worker_id });
         // Already one's own: the screens that show it refetch and say so.
         else void queryClient.invalidateQueries({ queryKey: authKeys.myTable() });

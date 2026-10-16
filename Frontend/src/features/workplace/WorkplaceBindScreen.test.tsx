@@ -91,7 +91,7 @@ const BOUND: BindResult = {
 };
 
 function answers(over: Partial<PhoneWorkplace> = {}): PhoneWorkplace {
-    return { workplace: TABLE, occupant: null, own_binding: null, ...over };
+    return { workplace: TABLE, occupant: null, own_binding: null, plan: null, ...over };
 }
 
 function renderScreen(auth: Partial<ReturnType<typeof useWorkerAuth>> = {}) {
@@ -192,6 +192,65 @@ describe('WorkplaceBindScreen', () => {
         await waitFor(() =>
             expect(productionApi.bind).toHaveBeenCalledWith('W-03', true, COLLEAGUE.worker_id),
         );
+    });
+
+    it('names whom today’s plan puts at the table, with the face', async () => {
+        vi.mocked(productionApi.getWorkplaceForPhone).mockResolvedValue(
+            answers({
+                plan: {
+                    people: [
+                        {
+                            worker_id: 77,
+                            full_name: 'Іваненко Іван',
+                            unique_code: '077',
+                            photo_version: 2,
+                        },
+                    ],
+                    posts: [],
+                    note: null,
+                    frame_label: null,
+                    reserved: true,
+                },
+            }),
+        );
+
+        renderScreen();
+
+        expect(
+            await screen.findByText('Сьогодні за цим столом: Іваненко Іван'),
+        ).toBeInTheDocument();
+        // The phone is signed in: the face comes from the photo route.
+        expect(document.querySelector('img')).not.toBeNull();
+    });
+
+    it('asks the server, not the dialog, at a reserved table somebody holds', async () => {
+        const sentence =
+            'За столом «W-03» зараз працює Петренко Олена (з 08:12). ' +
+            'Пересадити може керівник зміни — з панелі або з плану на день';
+        vi.mocked(productionApi.getWorkplaceForPhone).mockResolvedValue(
+            answers({
+                occupant: COLLEAGUE,
+                plan: {
+                    people: [],
+                    posts: ['Зварник'],
+                    note: null,
+                    frame_label: null,
+                    reserved: true,
+                },
+            }),
+        );
+        vi.mocked(productionApi.bind).mockRejectedValue(
+            new ApiError(409, { detail: sentence, code: 'table_reserved_occupied' }),
+        );
+
+        renderScreen();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Зайняти стіл' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(sentence);
+        expect(productionApi.bind).toHaveBeenCalledWith('W-03', undefined);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Пересісти сюди' })).not.toBeInTheDocument();
     });
 
     it('turns a table taken between the read and the tap into the dialog, not a displacement', async () => {

@@ -172,6 +172,7 @@ beforeEach(() => {
         workplace: { ...PLACE, id: 1, code: 'w1_1', label_uk: 'Зварка 1_1' },
         occupant: null,
         own_binding: null,
+        plan: null,
     });
     vi.mocked(productionApi.bind).mockResolvedValue(BOUND);
     Object.defineProperty(navigator, 'mediaDevices', {
@@ -228,6 +229,7 @@ describe('TakeTableTab', () => {
             workplace: PLACE,
             occupant: COLLEAGUE,
             own_binding: null,
+            plan: null,
         });
         renderTab();
 
